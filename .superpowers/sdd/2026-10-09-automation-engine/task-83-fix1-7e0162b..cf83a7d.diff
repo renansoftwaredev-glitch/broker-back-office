@@ -1,0 +1,701 @@
+cf83a7d fix(twilio): recording and forward-leg callbacks find their call by its id, each forward phone reports its answer, a refused disconnect leaves Twilio alone, and the voicemail has a plain link (review C1, I1, M4, M6)
+ src/app/api/hooks/twilio/voice/[step]/route.ts    | 62 +++++++++++------
+ src/components/contact-sections.tsx               | 11 ++-
+ src/lib/actions/connections.ts                    | 35 ++++++----
+ src/lib/connectors/twilio/voice.ts                | 18 ++---
+ tests/e2e/calls.spec.ts                           |  2 +
+ tests/integration/connectors-twilio-voice.test.ts | 83 ++++++++++++++++++++++-
+ tests/integration/db.ts                           | 16 +++++
+ tests/unit/admin-client-guard.test.ts             |  1 +
+ tests/unit/connectors/twilio-card.test.ts         |  5 ++
+ tests/unit/connectors/twilio-voice.test.ts        | 12 +++-
+ 10 files changed, 198 insertions(+), 47 deletions(-)
+diff --git a/src/app/api/hooks/twilio/voice/[step]/route.ts b/src/app/api/hooks/twilio/voice/[step]/route.ts
+index 9724ec5..9f83285 100644
+--- a/src/app/api/hooks/twilio/voice/[step]/route.ts
++++ b/src/app/api/hooks/twilio/voice/[step]/route.ts
+@@ -12,100 +12,124 @@ import { failureCode } from "@/lib/sync/worker";
+ // A call to one of a client's numbers (engine Task 83): POST /api/hooks/twilio/voice/<step>, form-encoded, from the client's own Twilio
+ // account (saveNumberCalls points the number here). The called number (To) names the client; one Trifecta does not manage (or, for a new
+ // call, one with calls switched off) is refused 403. The form's AccountSid must be that client's account and X-Twilio-Signature the HMAC of
+ // this address and every field under that client's own Auth Token, else 403 and nothing written (task-83-verify.md row 61). Then:
+ //   in        the caller's contact is found or made (source "Phone call"; a withheld number makes none), the call row, and the answer:
+ //             the forward numbers ring, or the voicemail at once
+ //   after     the Dial ended: completed is answered (a forward phone's own voicemail too, row 10); else unanswered and the voicemail
+ //   recorded  the Record ended: hang up (its request has no recording id, row 25)
+ //   recording the recording's callback: its RE id and length (EN142)
+ //   status    the end of the call, the only callback Twilio always sends: its length; never answered means missed (EN144)
++//   leg       a forward phone answered (<Number statusCallbackEvent="answered">): the call is answered, whatever comes after (review I1)
+ //   fallback  the number's fallback when `in` fails (EN145): a plain apology, nothing read or written
+-// Callbacks come in any order and some never come (EN144): call_record builds one row by CallSid from whichever arrives. A client in
++// The recording callback has no To (verify row 27) and a leg's To is the forward phone, so those two find the client by the call instead:
++// the one Twilio call row with that CallSid (recording) or ParentCallSid (leg), which `in` made (review C1); the same AccountSid and
++// signature checks follow. Callbacks come in any order and some never come (EN144): call_record builds one row by CallSid from whichever arrives. A client in
+ // Deleted gets a plain "not taking calls" and nothing is written (EN100). Every answer is TwiML well inside Twilio's 15 seconds (row 62).
+ // Outside the proxy's session check (src/proxy.ts): the signature guards it. Logs hold codes and ids only: never a number, a recording
+ // address or a token.
+ export const maxDuration = 20;
+ 
+ const MAX_BODY = 65_536; // [A] a voice request is a few kilobytes
+ const E164 = /^\+[1-9][0-9]{1,14}$/;
+ const CALL = /^CA[0-9a-f]{32}$/;
+ const RECORDING = /^RE[0-9a-f]{32}$/;
+ const ENDED = new Set(["completed", "busy", "no-answer", "failed", "canceled"]);
+ const xml = (body: string) => new Response(body, { status: 200, headers: { "Content-Type": "text/xml", "Cache-Control": "no-store" } });
+ const refused = () => new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
+ const seconds = (value: string | undefined) => (value !== undefined && /^[0-9]{1,6}$/.test(value) ? Number(value) : undefined);
+ 
++// The steps whose request does not name the called number, and the parameter that names the call `in` recorded
++const BY_CALL: Partial<Record<VoiceStep, "CallSid" | "ParentCallSid">> = { recording: "CallSid", leg: "ParentCallSid" };
++
++type Owner = { client_id: number; clients: { name: string; deleted_at: string | null } | null };
+ type NumberRow = { id: number; client_id: number; voice_on: boolean; forward_to: string[]; ring_seconds: number; voicemail_greeting: string | null; clients: { name: string; deleted_at: string | null } | null };
+ 
+ export async function POST(request: Request, context: RouteContext<"/api/hooks/twilio/voice/[step]">) {
+   const { step: raw } = await context.params;
+   if (!(VOICE_STEPS as readonly string[]).includes(raw)) return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
+   const step = raw as VoiceStep;
+   if (step === "fallback") return xml(sayOnly(FALLBACK_WORDS));
+   let clientId: number | undefined;
+   try {
+     const body = await readCapped(request);
+     if (body === null) return refused();
+     const params = Object.fromEntries(new URLSearchParams(body));
+-    if (!E164.test(params.To ?? "")) return refused();
++    const byCall = BY_CALL[step];
++    const callSid = byCall ? (params[byCall] ?? "") : (params.CallSid ?? "");
++    if (byCall ? !CALL.test(callSid) : !E164.test(params.To ?? "")) return refused();
+ 
+     const admin = createAdminSupabase();
+-    // the one cross-client lookup (ruling 53): the client that owns the called number; everything after it is that client's only
+-    const { data: found, error } = await admin
+-      .from("phone_numbers")
+-      .select("id, client_id, voice_on, forward_to, ring_seconds, voicemail_greeting, clients(name, deleted_at)")
+-      .eq("provider", "twilio")
+-      .eq("e164", params.To!)
+-      .limit(2);
+-    if (error) throw new DbError("find the number", error.code);
+-    const number = (found as NumberRow[] | null)?.length === 1 ? (found as NumberRow[])[0]! : null;
+-    if (!number?.clients || (step === "in" && !number.voice_on)) return refused();
+-    if (number.clients.deleted_at !== null) return xml(step === "in" ? sayOnly(NOT_TAKING_CALLS) : twiml("")); // EN100: nothing written
+-    clientId = number.client_id;
+-    const db = scopedDb(admin, number.client_id);
++    // the one cross-client lookup (ruling 53): the client that owns the called number, or (recording, leg) the call `in` recorded;
++    // everything after it is that client's only
++    let number: NumberRow | null = null;
++    let owner: Owner | null;
++    if (byCall) {
++      const { data: found, error } = await admin.from("calls").select("client_id, clients(name, deleted_at)").eq("provider", "twilio").eq("provider_call_id", callSid).limit(2);
++      if (error) throw new DbError("find the call", error.code);
++      owner = (found as Owner[] | null)?.length === 1 ? (found as Owner[])[0]! : null;
++    } else {
++      const { data: found, error } = await admin
++        .from("phone_numbers")
++        .select("id, client_id, voice_on, forward_to, ring_seconds, voicemail_greeting, clients(name, deleted_at)")
++        .eq("provider", "twilio")
++        .eq("e164", params.To!)
++        .limit(2);
++      if (error) throw new DbError("find the number", error.code);
++      owner = number = (found as NumberRow[] | null)?.length === 1 ? (found as NumberRow[])[0]! : null;
++      if (step === "in" && !number?.voice_on) return refused();
++    }
++    if (!owner?.clients) return refused();
++    if (owner.clients.deleted_at !== null) return xml(step === "in" ? sayOnly(NOT_TAKING_CALLS) : twiml("")); // EN100: nothing written
++    const business = owner.clients.name;
++    clientId = owner.client_id;
++    const db = scopedDb(admin, owner.client_id);
+ 
+     const settings = await db.select("messaging_settings", "twilio_account_sid").maybeSingle();
+     if (settings.error) throw new DbError("read the Twilio account", settings.error.code);
+     const account = (settings.data as { twilio_account_sid: string | null } | null)?.twilio_account_sid;
+     if (!account || account !== params.AccountSid) return refused();
+     let token: string;
+     try {
+       token = (await twilioCredentials(db, { connected: false })).auth.authToken; // an invalid connection still takes its calls
+     } catch (failure) {
+       if (failure instanceof ProviderError && failure.code === "TWILIO_NOT_CONNECTED") return refused();
+       throw failure;
+     }
+     if (!twilioSignatureMatches(token, voiceStepUrl(step), params, request.headers.get("x-twilio-signature"))) return refused();
+-    if (!CALL.test(params.CallSid ?? "")) return xml(step === "in" || step === "after" ? HANG_UP : twiml(""));
++    if (!CALL.test(callSid)) return xml(step === "in" || step === "after" ? HANG_UP : twiml(""));
+ 
+-    const call = { provider: "twilio", provider_call_id: params.CallSid!, direction: "in", phone_number_id: number.id };
++    const call = { provider: "twilio", provider_call_id: callSid, direction: "in", ...(number && { phone_number_id: number.id }) };
+     const record = async (fields: Record<string, Json>) => {
+       const saved = await db.rpc("call_record", { p_call: { ...call, ...fields } });
+       if (saved.error) throw new DbError("record the call", saved.error.code);
+     };
+     switch (step) {
+       case "in": {
++        if (!number) return refused();
+         const from = E164.test(params.From ?? "") ? params.From! : null; // a withheld caller (anonymous, restricted …) makes no contact
+         const contact = from ? await contactFor(db, from, "Phone call") : null;
+         await record({ contact_id: contact?.id ?? null, started_at: new Date().toISOString() });
+-        return xml(voiceAnswer(number, number.clients.name, voiceUrls()));
++        return xml(voiceAnswer(number, business, voiceUrls()));
+       }
+       case "after": {
+         const answered = params.DialCallStatus === "completed";
+         await record({ answered });
+         if (answered) return xml(HANG_UP);
+         kickEngine(); // a missed call starts its workflows within the minute
+-        return xml(voicemailTwiml(number.voicemail_greeting ?? defaultGreeting(number.clients.name), voiceUrls()));
++        return xml(voicemailTwiml(number?.voicemail_greeting ?? defaultGreeting(business), voiceUrls()));
+       }
+       case "recorded":
+         return xml(HANG_UP);
++      case "leg":
++        if (params.CallStatus === "in-progress") await record({ answered: true }); // the "answered" event (Twilio's CallStatus in-progress)
++        return xml(twiml(""));
+       case "recording":
+         if (params.RecordingStatus === "completed" && RECORDING.test(params.RecordingSid ?? "")) {
+           await record({ voicemail_ref: params.RecordingSid!, voicemail_seconds: seconds(params.RecordingDuration) ?? null });
+         }
+         return xml(twiml(""));
+       case "status":
+         if (ENDED.has(params.CallStatus ?? "")) {
+           // a call never marked answered by `after` was not picked up (no forward number, or the caller hung up at the greeting)
+           await record({ duration_seconds: seconds(params.CallDuration) ?? null, answered: false });
+           kickEngine();
+diff --git a/src/components/contact-sections.tsx b/src/components/contact-sections.tsx
+index 5a1eb50..7f1a860 100644
+--- a/src/components/contact-sections.tsx
++++ b/src/components/contact-sections.tsx
+@@ -170,17 +170,26 @@ export function Timeline({
+           call?.text ??
+           sent ??
+           ("text" in body && typeof body.text === "string" ? body.text : activity.type === "stage_change" ? stageChangeText(body, stageNames, dealNames.get(activity.opportunity_id ?? 0)) : "");
+         return (
+           <li key={activity.id} className="min-w-0 rounded-md border p-3">
+             <p className="meta">
+               {ACTIVITY_LABEL[activity.type] ?? activity.type},{" "}
+               <time dateTime={activity.created_at}>{formatDateTime(activity.created_at, timeZone)}</time>
+             </p>
+             {text && <p className="mt-1 whitespace-pre-wrap break-words">{text}</p>}
+-            {call?.voicemail && <audio controls preload="none" src={call.voicemail} aria-label={call.label} className="mt-2 w-full max-w-sm" />}
++            {call?.voicemail && (
++              <div className="mt-2 flex flex-col gap-1">
++                <audio controls preload="none" src={call.voicemail} aria-label={call.label} className="w-full max-w-sm" />
++                {/* the player shows no words when the audio is not ready; the link opens the same address, which says why (review M4) */}
++                <a href={call.voicemail} className="text-sm underline underline-offset-4 hover:no-underline">
++                  Open the voicemail
++                </a>
++                <p className="meta">A new voicemail can take a minute to be ready.</p>
++              </div>
++            )}
+           </li>
+         );
+       })}
+     </ol>
+   );
+ }
+diff --git a/src/lib/actions/connections.ts b/src/lib/actions/connections.ts
+index 5b5a89f..fc5026e 100644
+--- a/src/lib/actions/connections.ts
++++ b/src/lib/actions/connections.ts
+@@ -1052,58 +1052,67 @@ export async function saveNumberCalls(input: {
+         await setNumberVoice(auth, number.provider_ref, false, before).catch((failure: unknown) =>
+           console.error("twilio: calls not put back", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client }),
+         );
+       }
+       throw dbFailure(saved.error, "save the call settings");
+     }
+     return { ok: true, data: { voice_on: data.voice_on } };
+   });
+ }
+ 
+-// Before Twilio is disconnected, each number taking calls gets back what answered it before (EN143): the numbers' rows go with the
+-// connection, and calls would otherwise meet a refusal. Best effort, at most 20 numbers [A]: a failure is logged by code and the
+-// disconnect goes on (the owner can set the number in Twilio's Console).
+-async function restoreCalls(client: number) {
+-  const db = clientDb(client);
+-  const read = await db.select("phone_numbers", "id, provider_ref").eq("voice_on", true).order("id").limit(20);
+-  if (read.error || !read.data?.length) return;
++// What a disconnect must put back in Twilio (EN143): each number taking calls, with what answered it before, and the token to do it with.
++// Read before the disconnect, since the numbers' rows and the token go with the connection; put back only after it succeeded (review M6),
++// so a refused disconnect changes nothing at Twilio. Best effort, at most 20 numbers [A]: a failure is logged by code and the disconnect
++// stands (the owner can set the number in Twilio's Console).
++type CallsToRestore = { auth: TwilioAuth; numbers: { ref: string; before: VoiceBefore | null }[] } | null;
++async function callsToRestore(client: number): Promise<CallsToRestore> {
+   try {
++    const db = clientDb(client);
++    const read = await db.select("phone_numbers", "id, provider_ref").eq("voice_on", true).order("id").limit(20);
++    if (read.error || !read.data?.length) return null;
+     const { auth } = await twilioCredentials(db, { connected: false });
+-    for (const n of read.data as { id: number; provider_ref: string }[]) {
+-      await setNumberVoice(auth, n.provider_ref, false, await keptVoice(db, n.id)).catch((failure: unknown) =>
+-        console.error("twilio: calls not put back", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client }),
+-      );
+-    }
++    const numbers = [];
++    for (const n of read.data as { id: number; provider_ref: string }[]) numbers.push({ ref: n.provider_ref, before: await keptVoice(db, n.id) });
++    return { auth, numbers };
+   } catch (failure) {
+     console.error("twilio: calls not put back", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
++    return null;
++  }
++}
++async function restoreCalls(client: number, calls: CallsToRestore) {
++  for (const n of calls?.numbers ?? []) {
++    await setNumberVoice(calls!.auth, n.ref, false, n.before).catch((failure: unknown) =>
++      console.error("twilio: calls not put back", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client }),
++    );
+   }
+ }
+ 
+ // ---------------------------------------------------------------- Disconnect (Task 26's interface, built by Task 27: EN99)
+ 
+ const DISCONNECTABLE: string[] = CONNECTOR_CARDS.filter((card) => card.afterDisconnect).map((card) => card.key);
+ const disconnectSchema = z.object({ client_id: clientId, provider: z.string().refine((key) => DISCONNECTABLE.includes(key), "Choose a connection") });
+ 
+ /**
+  * Disconnects a provider for the client (EN28 16): connection_disconnect (owners and admins, after MFA) deletes the connection, and with
+  * it the saved secret in the same transaction, and audits it with the provider only. The answer is the card's sentence on what to change
+  * at the provider. Task 26 adds Stripe's own deauthorize call before it.
+  */
+ export async function disconnectProvider(input: { client_id: number; provider: string }): Promise<ActionResult<{ message: string }>> {
+   return attempt(async () => {
+     const { data, supabase, userId } = await begin(disconnectSchema, input);
+     await requireClientAdmin(supabase, userId, data.client_id);
+     const card = CONNECTOR_CARDS.find((c) => c.key === data.provider)!;
+-    if (data.provider === "twilio") await restoreCalls(data.client_id); // Task 83
++    const calls = data.provider === "twilio" ? await callsToRestore(data.client_id) : null; // Task 83
+     const { data: deleted, error } = await supabase.rpc("connection_disconnect", { p_client_id: data.client_id, p_provider: data.provider });
+     if (error) throw dbFailure(error, `disconnect ${card.label}`);
+     if (!deleted) throw fail(`${card.label} is not connected.`);
++    await restoreCalls(data.client_id, calls);
+     return { ok: true, data: { message: card.afterDisconnect! } };
+   });
+ }
+ 
+ // ---------------------------------------------------------------- GoHighLevel texting (Task 70)
+ 
+ const ghlClientSchema = z.object({ client_id: clientId });
+ const ghlA2pSchema = z.object({ client_id: clientId, approved: z.boolean("Tick or untick the box") });
+ const GHL_NO_READ =
+   "GoHighLevel did not let this key read messages. Add the Conversations permissions (send and read) to the GoHighLevel key, then press Turn on again.";
+diff --git a/src/lib/connectors/twilio/voice.ts b/src/lib/connectors/twilio/voice.ts
+index f26eec7..bca1dbb 100644
+--- a/src/lib/connectors/twilio/voice.ts
++++ b/src/lib/connectors/twilio/voice.ts
+@@ -2,29 +2,29 @@
+ // with (<Dial> rows 1-18, <Record> 19-33, <Say> 35-39), a number's voice settings (IncomingPhoneNumber rows 50-54, Ruling EN143) and a
+ // voicemail's audio (Recording rows 55-60). No call is recorded (lawyer question 9): only a voicemail the caller chooses to leave after a
+ // greeting that says so; the audio stays in the client's account and Trifecta keeps its RE id.
+ import "server-only";
+ import { ProviderError } from "@/lib/automation/errors";
+ import { appUrl } from "@/lib/app-url";
+ import { providerFetch } from "@/lib/connectors/http";
+ import { type TwilioAuth, twilioCall, twilioError, twilioUrl } from "./client";
+ import { readNumber } from "./numbers";
+ 
+-/** The voice route's steps: the call comes in, the Dial ended, the Record ended, the recording is ready, the call ended; and the number's
+- *  fallback when the first one fails (EN145). */
+-export const VOICE_STEPS = ["in", "after", "recorded", "recording", "status", "fallback"] as const;
++/** The voice route's steps: the call comes in, the Dial ended, the Record ended, the recording is ready, the call ended, a forward phone
++ *  answered (review I1); and the number's fallback when the first one fails (EN145). */
++export const VOICE_STEPS = ["in", "after", "recorded", "recording", "status", "leg", "fallback"] as const;
+ export type VoiceStep = (typeof VOICE_STEPS)[number];
+ /** The address Twilio calls for a step; the signature is made over exactly this. */
+ export const voiceStepUrl = (step: VoiceStep) => appUrl(`/api/hooks/twilio/voice/${step}`);
+ 
+-export type VoiceUrls = { after: string; recorded: string; recording: string };
+-export const voiceUrls = (): VoiceUrls => ({ after: voiceStepUrl("after"), recorded: voiceStepUrl("recorded"), recording: voiceStepUrl("recording") });
++export type VoiceUrls = { after: string; recorded: string; recording: string; leg: string };
++export const voiceUrls = (): VoiceUrls => ({ after: voiceStepUrl("after"), recorded: voiceStepUrl("recorded"), recording: voiceStepUrl("recording"), leg: voiceStepUrl("leg") });
+ 
+ // EN145: a named standard voice, so the client's account default (perhaps a premium one, billed per 100 characters) is not used.
+ export const VOICE = "Polly.Joanna";
+ export const VOICEMAIL_NOTICE = "Please leave a message after the tone.";
+ export const defaultGreeting = (business: string) => `You've reached ${business}. We can't answer right now. ${VOICEMAIL_NOTICE}`;
+ export const NOT_TAKING_CALLS = "This number is not taking calls right now.";
+ export const FALLBACK_WORDS = "Sorry, we cannot take your call right now. Please try again later.";
+ 
+ const XML = '<?xml version="1.0" encoding="UTF-8"?>';
+ const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
+@@ -33,30 +33,32 @@ const say = (text: string) => `<Say voice="${VOICE}" language="en-US">${esc(text
+ 
+ export const twiml = (inner: string) => `${XML}<Response>${inner}</Response>`;
+ export const sayOnly = (text: string) => twiml(say(text));
+ export const HANG_UP = twiml("<Hangup/>");
+ 
+ /**
+  * The greeting, then the voicemail: up to 120 seconds [A] after the beep; the Record's action only ends the call (it carries no recording
+  * id, row 25), and the recording's own callback brings the RE id (EN142). An owner's greeting is followed by the notice, so the caller is
+  * always told a message is recorded.
+  */
+-export function voicemailTwiml(greeting: string, urls: Omit<VoiceUrls, "after">): string {
++export function voicemailTwiml(greeting: string, urls: Pick<VoiceUrls, "recorded" | "recording">): string {
+   const notice = greeting.includes(VOICEMAIL_NOTICE) ? "" : say(VOICEMAIL_NOTICE);
+   return twiml(`${say(greeting)}${notice}<Record maxLength="120" playBeep="true" action="${esc(urls.recorded)}" recordingStatusCallback="${esc(urls.recording)}"/><Hangup/>`);
+ }
+ 
+ /** A call to the number: every forward number rings at once for the ring time (Twilio adds about 5 seconds, row 5), and what the Dial did
+- *  goes to `after`; with none, the voicemail at once. No callerId: Twilio shows the caller's number by default, with no promise (EN145). */
++ *  goes to `after`; with none, the voicemail at once. Each <Number> reports its own answer to `leg` (review I1; Twilio's <Number> page:
++ *  statusCallbackEvent "answered", statusCallback, POST by default), so a call whose caller hangs up first, with no Dial action, still reads
++ *  as answered. No callerId: Twilio shows the caller's number by default, with no promise (EN145). */
+ export function voiceAnswer(n: { forward_to: string[]; ring_seconds: number; voicemail_greeting: string | null }, business: string, urls: VoiceUrls): string {
+   if (n.forward_to.length === 0) return voicemailTwiml(n.voicemail_greeting ?? defaultGreeting(business), urls);
+-  const numbers = n.forward_to.map((e164) => `<Number>${esc(e164)}</Number>`).join("");
++  const numbers = n.forward_to.map((e164) => `<Number statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}">${esc(e164)}</Number>`).join("");
+   return twiml(`<Dial timeout="${n.ring_seconds}" action="${esc(urls.after)}">${numbers}</Dial>`);
+ }
+ 
+ /** What answered the number's calls before Trifecta (IncomingPhoneNumber's own fields), kept to put back when calls are switched off. */
+ export type VoiceBefore = {
+   voice_url: string;
+   voice_method: string;
+   voice_fallback_url: string;
+   voice_fallback_method: string;
+   status_callback: string;
+diff --git a/tests/e2e/calls.spec.ts b/tests/e2e/calls.spec.ts
+index 24dc265..9d7de30 100644
+--- a/tests/e2e/calls.spec.ts
++++ b/tests/e2e/calls.spec.ts
+@@ -94,20 +94,22 @@ test.describe.serial("calls", () => {
+     twilio.recordings.set(recording, { account: account.sid, status: "completed", body: Buffer.from("ID3 e2e voicemail") });
+     voicemailPath = `/clients/${clientId}/calls/${callId}/voicemail`;
+     await loginWithMfa(page, staff);
+     await page.goto(`/clients/${clientId}/contacts/${contactId}`);
+     await hydrated(page);
+     const line = page.getByRole("listitem").filter({ hasText: "Missed call, voicemail 0:42" });
+     await expect(line).toBeVisible();
+     const audio = line.getByLabel("Voicemail, 0:42");
+     await expect(audio).toHaveAttribute("src", voicemailPath);
+     await expect(audio).toHaveAttribute("controls", "");
++    await expect(line.getByRole("link", { name: "Open the voicemail" })).toHaveAttribute("href", voicemailPath);
++    await expect(line).toContainText("A new voicemail can take a minute to be ready.");
+     // the one click (Play) loads the audio from the app's own address, never Twilio's
+     await audio.evaluate((a: HTMLAudioElement) => a.play().catch(() => undefined));
+     const played = await page.request.get(voicemailPath);
+     expect(played.status()).toBe(200);
+     expect(played.headers()["content-type"]).toBe("audio/mpeg");
+     expect(played.headers()["cache-control"]).toBe("no-store");
+     expect(await page.content()).not.toContain("twilio.com");
+     const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+     expect(violations.map((v) => v.id)).toEqual([]);
+   });
+diff --git a/tests/integration/connectors-twilio-voice.test.ts b/tests/integration/connectors-twilio-voice.test.ts
+index 478c2e9..fc5aeea 100644
+--- a/tests/integration/connectors-twilio-voice.test.ts
++++ b/tests/integration/connectors-twilio-voice.test.ts
+@@ -60,20 +60,45 @@ async function voice(step: string, fields: Record<string, string>, token: string
+ const callFields = (account: MockAccount, number: MockNumber, sid: string, extra: Record<string, string> = {}) => ({
+   AccountSid: account.sid,
+   CallSid: sid,
+   From: CALLER,
+   To: number.phone_number,
+   Direction: "inbound",
+   CallStatus: "ringing",
+   ApiVersion: "2010-04-01",
+   ...extra,
+ });
++// Twilio's recordingStatusCallback: only the fields task-83-verify.md row 27 lists (no To, no From)
++const recordingFields = (account: MockAccount, sid: string, recording: string, seconds: string) => ({
++  AccountSid: account.sid,
++  CallSid: sid,
++  RecordingSid: recording,
++  RecordingUrl: `https://api.twilio.com/2010-04-01/Accounts/${account.sid}/Recordings/${recording}`,
++  RecordingStatus: "completed",
++  RecordingDuration: seconds,
++  RecordingChannels: "1",
++  RecordingSource: "RecordVerb",
++});
++// The forwarded leg's status callback for "answered" (<Number statusCallbackEvent="answered">): the child call's own CallSid, its parent's
++// as ParentCallSid, and To the forward number (the NUM page: every TwiML request parameter plus CallSid, ParentCallSid, CallStatus ...)
++const legFields = (account: MockAccount, parent: string, forward: string) => ({
++  AccountSid: account.sid,
++  CallSid: callSid(),
++  ParentCallSid: parent,
++  CallStatus: "in-progress",
++  From: CALLER,
++  To: forward,
++  Direction: "outbound-dial",
++  ApiVersion: "2010-04-01",
++  CallbackSource: "call-progress-events",
++  SequenceNumber: "0",
++});
+ const callOf = async (sid: string) =>
+   (await admin.from("calls").select("client_id, contact_id, phone_number_id, direction, answered, duration_seconds, voicemail_ref, voicemail_seconds").eq("provider_call_id", sid).maybeSingle()).data;
+ 
+ beforeAll(async () => {
+   vi.stubEnv("APP_URL", APP);
+   twilio = await startTwilioMock();
+   fx = await Fixture.create(admin);
+   owner = await fx.owner();
+   for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) {
+     const { error } = await admin.rpc("engine_match_events", { p_limit: 50 });
+@@ -184,21 +209,21 @@ test("a number on a Twilio app or trunk is refused in words, and nothing changes
+   expect(number.voice_url).toBe("");
+   expect(ok(await admin.from("phone_numbers").select("voice_on").eq("id", numberId).single(), "read").voice_on).toBe(false);
+ });
+ 
+ test("an answered forwarded call is on the timeline and starts nothing", async () => {
+   const { clientId, account, number, numberId } = await callingClient("Answered", ["+13125550100", "+13125550101"]);
+   const known = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", phone: CALLER }).select("id").single(), "make a contact").id;
+   const sid = callSid();
+   const answer = await voice("in", callFields(account, number, sid), account.token);
+   expect(answer).toMatchObject({ status: 200, type: "text/xml" });
+-  expect(answer.body).toContain(`<Dial timeout="20" action="${APP}/api/hooks/twilio/voice/after"><Number>+13125550100</Number><Number>+13125550101</Number></Dial>`);
++  expect(answer.body).toContain(`<Dial timeout="20" action="${APP}/api/hooks/twilio/voice/after"><Number statusCallbackEvent="answered" statusCallback="${APP}/api/hooks/twilio/voice/leg">+13125550100</Number><Number statusCallbackEvent="answered" statusCallback="${APP}/api/hooks/twilio/voice/leg">+13125550101</Number></Dial>`);
+   expect((await voice("after", callFields(account, number, sid, { DialCallStatus: "completed", DialCallDuration: "170" }), account.token)).body).toContain("<Hangup/>");
+   expect((await voice("status", callFields(account, number, sid, { CallStatus: "completed", CallDuration: "180" }), account.token)).status).toBe(200);
+   expect(await callOf(sid)).toEqual({ client_id: clientId, contact_id: known, phone_number_id: numberId, direction: "in", answered: true, duration_seconds: 180, voicemail_ref: null, voicemail_seconds: null });
+   const lines = ok(await admin.from("activities").select("type, body").eq("contact_id", known), "read the timeline");
+   expect(lines).toEqual([{ type: "call", body: { call_id: expect.any(Number) } }]);
+   expect(await missedCount(clientId)).toBe(0);
+   expect(ok(await admin.from("contacts").select("id").eq("client_id", clientId), "contacts")).toHaveLength(1); // the caller was found, not added
+ });
+ 
+ test("an unanswered call plays the greeting, keeps the voicemail id and emits call.missed once", async () => {
+@@ -207,27 +232,68 @@ test("an unanswered call plays the greeting, keeps the voicemail id and emits ca
+   const sid = callSid();
+   await voice("in", callFields(account, number, sid), account.token);
+   const after = await voice("after", callFields(account, number, sid, { DialCallStatus: "no-answer" }), account.token);
+   expect(after.body).toContain("Please leave a message after the tone.</Say>");
+   expect(after.body).toContain(`<Record maxLength="120" playBeep="true" action="${APP}/api/hooks/twilio/voice/recorded" recordingStatusCallback="${APP}/api/hooks/twilio/voice/recording"/>`);
+   expect(await missedCount(clientId)).toBe(1);
+   // the Record action has no RecordingSid (task-83-verify.md row 25): nothing is read from it
+   expect((await voice("recorded", callFields(account, number, sid, { RecordingUrl: "https://api.twilio.com/x", RecordingDuration: "44", Digits: "hangup" }), account.token)).body).toContain("<Hangup/>");
+   expect((await callOf(sid))?.voicemail_ref).toBeNull();
+   const recording = `RE${hex()}`;
+-  await voice("recording", { AccountSid: account.sid, CallSid: sid, To: number.phone_number, RecordingSid: recording, RecordingStatus: "completed", RecordingDuration: "42", RecordingUrl: `https://api.twilio.com/2010-04-01/Accounts/${account.sid}/Recordings/${recording}` }, account.token);
++  expect((await voice("recording", recordingFields(account, sid, recording, "42"), account.token)).status).toBe(200);
+   // the end of the call, twice (a retry): still one missed call
+   for (let i = 0; i < 2; i++) await voice("status", callFields(account, number, sid, { CallStatus: "completed", CallDuration: "61" }), account.token);
+   expect(await callOf(sid)).toMatchObject({ contact_id: known, answered: false, duration_seconds: 61, voicemail_ref: recording, voicemail_seconds: 42 });
+   expect(await missedCount(clientId)).toBe(1);
+ });
+ 
++test("a recording request without To stores the RE id, and is refused when signed with another token or for an unknown call (C1)", async () => {
++  const { account, number } = await callingClient("Recording only");
++  const sid = callSid();
++  await voice("in", callFields(account, number, sid), account.token);
++  const recording = `RE${hex()}`;
++  const other = twilio.addAccount();
++  expect((await voice("recording", recordingFields(account, sid, recording, "30"), other.token)).status).toBe(403);
++  expect((await voice("recording", { ...recordingFields(account, sid, recording, "30"), AccountSid: other.sid }, account.token)).status).toBe(403);
++  expect((await voice("recording", recordingFields(account, callSid(), recording, "30"), account.token)).status).toBe(403);
++  expect((await callOf(sid))?.voicemail_ref).toBeNull();
++  expect((await voice("recording", recordingFields(account, sid, recording, "30"), account.token)).status).toBe(200);
++  expect(await callOf(sid)).toMatchObject({ voicemail_ref: recording, voicemail_seconds: 30 });
++});
++
++test("each forward number reports its answer, so a caller who hangs up first is not a missed call (I1)", async () => {
++  const { clientId, account, number } = await callingClient("Answered leg", ["+13125550100", "+13125550101"]);
++  ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", phone: CALLER }).select("id").single(), "make a contact");
++  const sid = callSid();
++  const answer = await voice("in", callFields(account, number, sid), account.token);
++  expect(answer.body).toContain(`<Number statusCallbackEvent="answered" statusCallback="${APP}/api/hooks/twilio/voice/leg">+13125550100</Number>`);
++  // the forward phone picks up; the caller hangs up first: the end of the call comes, and no Dial action
++  expect((await voice("leg", legFields(account, sid, "+13125550100"), account.token)).status).toBe(200);
++  await voice("status", callFields(account, number, sid, { CallStatus: "completed", CallDuration: "95" }), account.token);
++  expect(await callOf(sid)).toMatchObject({ answered: true, duration_seconds: 95 });
++  expect(await missedCount(clientId)).toBe(0);
++  // the end of the call before the Dial's action on an answered call: still not missed
++  const second = callSid();
++  await voice("in", callFields(account, number, second), account.token);
++  await voice("leg", legFields(account, second, "+13125550101"), account.token);
++  await voice("status", callFields(account, number, second, { CallStatus: "completed", CallDuration: "40" }), account.token);
++  await voice("after", callFields(account, number, second, { DialCallStatus: "completed" }), account.token);
++  expect(await callOf(second)).toMatchObject({ answered: true });
++  expect(await missedCount(clientId)).toBe(0);
++  // a leg signed with another token, or for an unknown call, is refused and changes nothing
++  const third = callSid();
++  await voice("in", callFields(account, number, third), account.token);
++  expect((await voice("leg", legFields(account, third, "+13125550100"), twilio.addAccount().token)).status).toBe(403);
++  expect((await voice("leg", legFields(account, callSid(), "+13125550100"), account.token)).status).toBe(403);
++  expect((await callOf(third))?.answered).toBeNull();
++});
++
+ test("a call that ends at the greeting with no forward number is missed, from the end-of-call callback alone", async () => {
+   const { clientId, account, number } = await callingClient("Greeting only");
+   ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", phone: CALLER }).select("id").single(), "make a contact");
+   const sid = callSid();
+   const answer = await voice("in", callFields(account, number, sid), account.token);
+   expect(answer.body).not.toContain("<Dial");
+   expect(answer.body).toContain("You&apos;ve reached");
+   expect(await missedCount(clientId)).toBe(0);
+   await voice("status", callFields(account, number, sid, { CallStatus: "completed", CallDuration: "4" }), account.token);
+   expect(await callOf(sid)).toMatchObject({ answered: false, duration_seconds: 4, voicemail_ref: null });
+@@ -319,21 +385,21 @@ test("the missed-call template makes one app alert and one call-back task, sends
+   expect(ok(await admin.from("enrollments").select("id").eq("workflow_id", workflowId), "read the runs")).toHaveLength(1);
+   expect(ok(await admin.from("tasks").select("title").eq("client_id", clientId), "read the tasks")).toHaveLength(1);
+   expect(ok(await admin.from("notifications").select("repeats").eq("client_id", clientId), "read the alerts")).toEqual([{ repeats: 1 }]);
+ });
+ 
+ test("the voicemail address streams the recording from the client's account, says when it is still processed, and is 404 to anyone else", async () => {
+   const { clientId, account, number } = await callingClient("Playback");
+   const sid = callSid();
+   await voice("in", callFields(account, number, sid), account.token);
+   const recording = `RE${hex()}`;
+-  await voice("recording", { AccountSid: account.sid, CallSid: sid, To: number.phone_number, RecordingSid: recording, RecordingStatus: "completed", RecordingDuration: "12" }, account.token);
++  await voice("recording", recordingFields(account, sid, recording, "12"), account.token);
+   const callId = ok(await admin.from("calls").select("id").eq("provider_call_id", sid).single(), "read the call").id;
+   const play = (member: Member, client = clientId, call = callId) =>
+     as(member, () => voicemailRoute(new Request(`${APP}/clients/${client}/calls/${call}/voicemail`), { params: Promise.resolve({ clientId: String(client), callId: String(call) }) }));
+ 
+   // still being processed at Twilio (no media yet): words, not an error page
+   const early = await play(owner);
+   expect(early.status).toBe(503);
+   expect(await early.text()).toBe("The voicemail is still being processed. Try again in a minute.");
+ 
+   const audio = Buffer.from("ID3 fake mp3 bytes");
+@@ -376,16 +442,27 @@ test("after a number joins texting, a changed voice address is reported (EN143)"
+   try {
+     expect(await as(owner, () => attachTwilioNumbers({ client_id: clientId, provider_refs: [number.sid] }))).toEqual({
+       ok: true,
+       data: { attached: ["+13125550162"], elsewhere: [], voice_changed: ["+13125550162"] },
+     });
+   } finally {
+     twilio.voiceOnAttach = null;
+   }
+ });
+ 
++test("a refused disconnect changes nothing at Twilio (M6)", async () => {
++  const { clientId, number } = await callingClient("Disconnect refused");
++  const allow = fx.refuseDisconnect(clientId);
++  try {
++    expect(await as(owner, () => disconnectProvider({ client_id: clientId, provider: "twilio" }))).toMatchObject({ ok: false });
++  } finally {
++    allow();
++  }
++  expect(number).toMatchObject({ voice_url: `${APP}/api/hooks/twilio/voice/in`, status_callback: `${APP}/api/hooks/twilio/voice/status` });
++});
++
+ test("disconnecting Twilio puts each number's calls back as they were", async () => {
+   const { clientId, number } = await callingClient("Disconnect calls");
+   expect(number.voice_url).toBe(`${APP}/api/hooks/twilio/voice/in`);
+   expect(await as(owner, () => disconnectProvider({ client_id: clientId, provider: "twilio" }))).toMatchObject({ ok: true });
+   expect(number).toMatchObject({ voice_url: "", status_callback: "", voice_fallback_url: "" });
+ });
+diff --git a/tests/integration/db.ts b/tests/integration/db.ts
+index 6cdc5e7..3770387 100644
+--- a/tests/integration/db.ts
++++ b/tests/integration/db.ts
+@@ -278,20 +278,36 @@ export class Fixture {
+         if new.client_id = ${n} then
+           raise exception 'refused for the test' using errcode = 'P0001';
+         end if;
+         return new;
+       end $$`);
+     runLocal(`create trigger zz_test_refuse_numbers_${n} before update on public.phone_numbers
+       for each row execute function private.zz_test_refuse_numbers_${n}()`);
+     return () => void runLocal(`drop function private.zz_test_refuse_numbers_${n}() cascade`);
+   }
+ 
++  /** Until the returned function is called, the database refuses to delete this client's connections (a refused disconnect; Task 83). */
++  refuseDisconnect(clientId: number): () => void {
++    const n = Number(clientId);
++    if (!Number.isSafeInteger(n) || n < 1) throw new Error("not a client id");
++    runLocal(`create function private.zz_test_refuse_disconnect_${n}() returns trigger language plpgsql set search_path = '' as $$
++      begin
++        if old.client_id = ${n} then
++          raise exception 'refused for the test' using errcode = 'P0001';
++        end if;
++        return old;
++      end $$`);
++    runLocal(`create trigger zz_test_refuse_disconnect_${n} before delete on public.connections
++      for each row execute function private.zz_test_refuse_disconnect_${n}()`);
++    return () => void runLocal(`drop function private.zz_test_refuse_disconnect_${n}() cascade`);
++  }
++
+   /** How many call.missed events a client has, matched or not (engine Task 83). */
+   missedCalls(clientId: number): number {
+     const [row] = superuserQuery(`select count(*)::int as n from private.automation_events where client_id = ${Number(clientId)} and kind = 'call.missed'`) as { n: number }[];
+     return row!.n;
+   }
+ 
+   /** Moves a deal's stage clock `days` back, as if it had sat in its stage that long (engine Task 79). No API role can: the keep-trigger
+    *  holds the clock, so it is off for this one statement (a DO block is one transaction, so no other session sees it off). */
+   ageDeal(dealId: number, days: number): void {
+     runLocal(`do $$ begin
+diff --git a/tests/unit/admin-client-guard.test.ts b/tests/unit/admin-client-guard.test.ts
+index e58019a..28b863a 100644
+--- a/tests/unit/admin-client-guard.test.ts
++++ b/tests/unit/admin-client-guard.test.ts
+@@ -128,20 +128,21 @@ test("the check and the globs catch what they must", () => {
+ // a step, an alias) is listed, and fails the test until it gets its own reviewed line.
+ const ENGINE_FILES = ["src/lib/automation/**", "src/app/api/engine/**", "src/app/api/hooks/**", "src/app/api/oauth/**"];
+ const ENGINE_DIRECT_CALLS = [
+   // the owners' and admins' addresses for the daily alert, by user id, through the auth admin API in the engine route only (Task 21)
+   "src/app/api/engine/route.ts: auth (not a literal name)",
+   "src/app/api/engine/route.ts: getUserById (not a literal name)",
+   "src/app/api/hooks/in/[publicId]/route.ts: rpc webhook_endpoint_resolve", // the endpoint and its client, by public id
+   "src/app/api/hooks/resend/[publicId]/route.ts: from webhook_endpoints", // the Resend endpoint and its client, by public id (Task 58)
+   "src/app/api/hooks/twilio/inbound/route.ts: from messaging_settings", // the client that owns the Messaging Service (Task 28)
+   "src/app/api/hooks/twilio/status/route.ts: from messages", // the message's client, by our own message id (Task 27)
++  "src/app/api/hooks/twilio/voice/[step]/route.ts: from calls", // the client of the call a recording or a forward leg is for (Task 83, C1)
+   "src/app/api/hooks/twilio/voice/[step]/route.ts: from phone_numbers", // the client that owns the called number (Task 83)
+   "src/lib/automation/run.ts: from clients", // the run's client's own row, by its id
+   "src/lib/automation/run.ts: rpc engine_claim",
+   "src/lib/automation/run.ts: rpc engine_claim_polls",
+   "src/lib/automation/run.ts: rpc engine_due_alerts", // the daily alert's workflows across clients (Task 21)
+   "src/lib/automation/run.ts: rpc engine_fire_schedules",
+   "src/lib/automation/run.ts: rpc engine_match_round",
+ ];
+ const HANDED_TO = new Set(["scopedDb", "readClient"]);
+ 
+diff --git a/tests/unit/connectors/twilio-card.test.ts b/tests/unit/connectors/twilio-card.test.ts
+index fe10e11..4c6c688 100644
+--- a/tests/unit/connectors/twilio-card.test.ts
++++ b/tests/unit/connectors/twilio-card.test.ts
+@@ -123,12 +123,17 @@ describe("calls", () => {
+         ]),
+       }),
+     );
+     expect(html).toContain("Call, 3 min, answered");
+     expect(html).toContain("Missed call, voicemail 0:42");
+     expect(html).toContain('<audio controls="" preload="none" src="/clients/7/calls/2/voicemail" aria-label="Voicemail, 0:42"');
+     expect(html).toContain(">Missed call<");
+     expect(html).toContain("Call, 45 sec, answered");
+     expect(html).toContain("Call older than 13 months");
+     expect(html.match(/<audio/g)).toHaveLength(1);
++    // review M4: the player shows no error words, so a plain link opens the same address, with a line on new voicemails
++    expect(html).toContain('<a href="/clients/7/calls/2/voicemail"');
++    expect(html).toContain(">Open the voicemail</a>");
++    expect(html).toContain("A new voicemail can take a minute to be ready.");
++    expect(html.match(/Open the voicemail/g)).toHaveLength(1);
+   });
+ });
+diff --git a/tests/unit/connectors/twilio-voice.test.ts b/tests/unit/connectors/twilio-voice.test.ts
+index 57d370f..014ef28 100644
+--- a/tests/unit/connectors/twilio-voice.test.ts
++++ b/tests/unit/connectors/twilio-voice.test.ts
+@@ -1,25 +1,31 @@
+ import { expect, test } from "vitest";
+ import { defaultGreeting, VOICE, voiceAnswer, voicemailTwiml, VOICEMAIL_NOTICE } from "@/lib/connectors/twilio/voice";
+ 
+ // The TwiML the voice route answers with (engine Task 83; task-83-verify.md rows 1-9, 19-23, 35-38): every forward number rings at once
+ // inside one <Dial> for the number's ring time, and what the Dial did goes to `after`; with no forward number the greeting and the voicemail
+ // come at once. The greeting is said in a named standard voice (EN145) and always ends with the notice that a message is recorded (lawyer
+ // question 9: voicemail only after a greeting that says so). Every value is XML-escaped.
+-const URLS = { after: "https://app.test/api/hooks/twilio/voice/after", recorded: "https://app.test/api/hooks/twilio/voice/recorded", recording: "https://app.test/api/hooks/twilio/voice/recording" };
++const URLS = {
++  after: "https://app.test/api/hooks/twilio/voice/after",
++  recorded: "https://app.test/api/hooks/twilio/voice/recorded",
++  recording: "https://app.test/api/hooks/twilio/voice/recording",
++  leg: "https://app.test/api/hooks/twilio/voice/leg",
++};
+ const number = (forward_to: string[], voicemail_greeting: string | null = null) => ({ forward_to, ring_seconds: 25, voicemail_greeting });
+ const say = (text: string) => `<Say voice="${VOICE}" language="en-US">${text.replaceAll("'", "&apos;")}</Say>`;
+ const record = `<Record maxLength="120" playBeep="true" action="${URLS.recorded}" recordingStatusCallback="${URLS.recording}"/>`;
+ 
+-test("voiceAnswer rings every forward number at once for ring_seconds", () => {
++test("voiceAnswer rings every forward number at once for ring_seconds, and each one reports when it answers (review I1)", () => {
++  const leg = `statusCallbackEvent="answered" statusCallback="${URLS.leg}"`;
+   expect(voiceAnswer(number(["+13125550100", "+13125550101"]), "Northside Heating", URLS)).toBe(
+-    `<?xml version="1.0" encoding="UTF-8"?><Response><Dial timeout="25" action="${URLS.after}"><Number>+13125550100</Number><Number>+13125550101</Number></Dial></Response>`,
++    `<?xml version="1.0" encoding="UTF-8"?><Response><Dial timeout="25" action="${URLS.after}"><Number ${leg}>+13125550100</Number><Number ${leg}>+13125550101</Number></Dial></Response>`,
+   );
+ });
+ 
+ test("no forward number goes straight to the greeting and the recording", () => {
+   const twiml = `<?xml version="1.0" encoding="UTF-8"?><Response>${say(defaultGreeting("Northside Heating"))}${record}<Hangup/></Response>`;
+   expect(voiceAnswer(number([]), "Northside Heating", URLS)).toBe(twiml);
+   expect(voicemailTwiml(defaultGreeting("Northside Heating"), URLS)).toBe(twiml);
+   expect(defaultGreeting("Northside Heating")).toBe("You've reached Northside Heating. We can't answer right now. Please leave a message after the tone.");
+ });
+ 

@@ -182,3 +182,53 @@ CALL_TRIGGER_SMS exemption, the `send_sms` step).
 - The 15 s budget is met by a few database calls per request; nothing bounds a very slow database (Twilio then uses the fallback for `in`).
 
 Status: DONE_WITH_CONCERNS (all built and green; the text-back waits for counsel; go-live must confirm the Auth Token plays recording media; concerns above).
+
+## Fix round 1 (review C1, I1, M1, M2, M4, M6)
+
+Commit: `cf83a7d fix(twilio): recording and forward-leg callbacks find their call by its id, each forward phone reports its answer, a refused
+disconnect leaves Twilio alone, and the voicemail has a plain link (review C1, I1, M4, M6)`. Staged by path, not pushed. No SQL changed, so
+no `calls_fixes` migration was made and send_gate was not re-created.
+
+### Twilio's <Number> page (I1, read first: https://www.twilio.com/docs/voice/twiml/number)
+- statusCallbackEvent: you can "subscribe to receive webhooks for the different call progress events" (initiated, ringing, answered,
+  completed); with none given, "the `completed` event will be sent by default."
+- statusCallback: "a URL for Twilio to send webhook requests to on each event specified in the `statusCallbackEvent` attribute";
+  statusCallbackMethod: "The default is `POST`."
+- The request carries "all parameters passed in a synchronous request to retrieve TwiML" plus CallSid, ParentCallSid ("A unique
+  identifier for the parent call"), CallStatus, CallDuration, Timestamp, CallbackSource, SequenceNumber.
+- So the page supports the reviewer's fix. It does not say outright that the dialed leg's ParentCallSid is the inbound call's CallSid, nor
+  which CallStatus the "answered" event carries; the code reads CallStatus `in-progress` (the value an answered call has). Carry to
+  go-live: check one answered forward on a real account.
+
+### Changes
+| Item | Where | Change |
+|---|---|---|
+| C1 | `voice/[step]/route.ts` | Steps whose request has no called number find the client by the call `in` recorded: `recording` by `CallSid`, `leg` by `ParentCallSid` (`calls`, provider twilio, exactly one row; else 403). The AccountSid match and the signature with that client's own token follow, as for every step. ENGINE_DIRECT_CALLS += `from calls`. |
+| I1 | `voice.ts`, route | Each `<Number>` gets `statusCallbackEvent="answered" statusCallback="<appUrl voice/leg>"`. The new `leg` step records `answered: true` on the parent call when CallStatus is `in-progress`. Because answered stays answered in call_record, a later `status` (with or without the Dial's action) cannot make it missed. No delayed decision was needed. |
+| M1 | not changed | The gate was not re-created in this round, so there is no new `ponytail:` comment. Ceiling: gate 1 checks live runs of the workflow by contact. A `from_call` run on one deal or appointment also blocks texts in a sibling run of the same workflow for the same contact (it over-blocks, fail-safe). Upgrade: pass the run id to the gate. Put the comment in the next migration that re-creates send_gate. |
+| M2 | report only | EN32b's `from_call` follows every event a call-started run causes, not only "Add to another workflow". A tag, field or deal step in a call workflow that starts another workflow also marks that run, and its texts are blocked. This fits the parked lawyer question 1 (no text after a call). |
+| M4 | `contact-sections.tsx` | Beside the player, a plain link "Open the voicemail" (the same route, which shows its words, such as "still being processed") and the line "A new voicemail can take a minute to be ready." |
+| M6 | `connections.ts` | `callsToRestore` reads, before the disconnect, the numbers taking calls, what was kept for each and the token. `connection_disconnect` runs next, and only after it succeeds does `restoreCalls` put each number's earlier setup back. A refused disconnect changes nothing at Twilio. |
+
+### Tests (RED first)
+- Integration RED, `connectors-twilio-voice.test.ts`: 5 failed / 13 passed (18):
+  - the two old tests, now sending only verify row 27's recording fields (no To);
+  - the new "a recording request without To stores the RE id …" (C1: also another token, another AccountSid, an unknown call → 403);
+  - the new "each forward number reports its answer, so a caller who hangs up first is not a missed call" (I1): leg then status with no Dial action → answered, no call.missed; leg, then status before `after` → no call.missed; a leg with another token or an unknown parent → 403;
+  - the new "a refused disconnect changes nothing at Twilio" (M6). The refusal comes from a test trigger on connections, `Fixture.refuseDisconnect`. An aal1 session cannot reach this point: requireClientAdmin already refuses it before any Twilio call.
+- Integration GREEN: 18/18. One older test was updated for the new `<Number>` attributes.
+- Unit RED: 2 failed. twilio-voice.test.ts expects the attributes on each `<Number>`; twilio-card.test.ts expects the link and the line. GREEN after the code.
+- e2e: `calls.spec.ts` now also checks the "Open the voicemail" link and the line.
+
+### Counts (after `npx supabase db reset && npm run seed:packs && npm run demo:seed`)
+| Check | Result |
+|---|---|
+| `npm run test:db` | 75 files, 4102 tests, PASS |
+| `npm test` | 171 files, 4511 passed |
+| `npm run test:int` (NODE_OPTIONS=--max-old-space-size=4096) | 37 files, 366 passed |
+| `npm run typecheck` / `npm run lint` | exit 0 / exit 0 |
+| `npm run gen:types` | no diff (line endings only) |
+| `npx playwright test tests/e2e/calls.spec.ts tests/e2e/twilio.spec.ts tests/e2e/connections.spec.ts` | 17 passed |
+| `npm run demo:reset` | exit 0 |
+
+Not done: the review's optional REST fallback that lists recordings by CallSid when the recording callback never arrives. M3 (voice quiet hours, a Carry for outbound calls) and M5 (pack v4 edited in place) were not in this round's list.
