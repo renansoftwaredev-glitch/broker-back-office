@@ -766,3 +766,9 @@ Task 29: fix round 1/5 (7 addressed, 0 open; commits 9541157..8673d91).
 Task 29: minor (deferred): the brand-type check runs only on Submit — an owner's own direct RLS write of form.brand_type/brand_type can steer the guide and skip the sole-prop identity check (derive from fees_brand_type later); no pgTAP for twilio_disconnected's Deleted/cascade branch.
 Task 29: complete (commits 917ae8b..8673d91, review clean after fix round 1).
 Task 70: brief extracted (task-70-brief.md); verify-first dispatched (sonnet: GHL send-message API, scopes, DND fields, rate limits, A2P read, inbound replies/STOP webhook vs poll, GHL opt-out footer → task-70-verify.md).
+Task 70: verify-first DONE (task-70-verify.md: 47 rows, VERIFIED 25, DIFFERS 9, NOT FOUND 13). Carries 1–14 written (task-70-carries.md).
+Ruling EN131: GHL replies and STOP by polling (GET /conversations/messages/export every 5 min [A]) plus a DND read before each send; no inbound route, no webhook preset — why: a private integration cannot receive GHL webhooks and the workflow payload has no message id — cost: up to ~5 min delay for replies/STOP.
+Ruling EN132: the GHL send body follows the official v3 spec exactly (mock enforces it); 400 permanent; at most once — cost: none.
+Ruling EN133: GHL DND (true, active or permanent) blocks via a contact_dnd 'ghl' row and GHL_DND; no sms_opt_out from the DND read (GHL also sets DND after delivery errors) — cost: a GHL-side STOP we never see as text blocks via DND only.
+Ruling EN134: GHL A2P confirmed by the owner by hand (no API); words include the number's "A2P Verified"; 30034 → hold GHL_A2P_UNREGISTERED — cost: none.
+Ruling EN135: keep our own opt-out line even though GHL may add its own on first texts — cost: an occasional doubled line.
