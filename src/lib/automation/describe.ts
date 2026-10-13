@@ -60,6 +60,16 @@ export const REASON_TEXT: Record<string, string> = {
   TWILIO_30002: "the texting account was suspended",
   TWILIO_NOT_CONNECTED: "texting is not connected for this client",
   TWILIO_ANSWER_INVALID: "the texting service's answer could not be read",
+  // texting through the client's own GoHighLevel account (Task 70)
+  GHL_DND: "they are on do-not-disturb in GoHighLevel",
+  GHL_TEXTING_OFF: "GoHighLevel texting is off for this client",
+  GHL_A2P_UNREGISTERED: "GoHighLevel refused the text: check that this account's approved texting campaign is there and the sending number shows A2P Verified",
+  GHL_HTTP_401: "GoHighLevel did not accept the saved key for texting",
+  GHL_HTTP_403: "GoHighLevel did not accept the saved key for texting",
+  GHL_HTTP_429: "GoHighLevel asked to slow down",
+  GHL_UNREACHABLE: "GoHighLevel could not be reached, so it tries again",
+  GHL_TIMEOUT: "no answer in time, so the text may have gone and is not sent again",
+  GHL_ANSWER_INVALID: "GoHighLevel's answer could not be read",
   // records (Tasks 7, 9) and the database refusing a change (EF6)
   FIELD_UNKNOWN: "that field does not exist for this client",
   FIELD_INVALID: "the value does not fit the field",

@@ -51,7 +51,7 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
   const [client, location, settings, connections, endpoints] = await Promise.all([
     supabase.from("clients").select("name, timezone, booking_url, review_url, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(),
     supabase.from("locations").select("phone, address").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
-    supabase.from("messaging_settings").select("email_provider, sms_provider, a2p_status").eq("client_id", clientId).maybeSingle(),
+    supabase.from("messaging_settings").select("email_provider, sms_provider, a2p_status, a2p_provider").eq("client_id", clientId).maybeSingle(),
     supabase.from("connections").select("provider, status, scopes, account_ref").eq("client_id", clientId),
     supabase.from("webhook_endpoints").select("id, name, direction, field_list").eq("client_id", clientId).order("name"),
   ]);
@@ -66,7 +66,8 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
     email: emailReady(sending, live, connectionRows.some((c) => c.provider === "google" && (c.scopes ?? []).includes(GOOGLE_SCOPES.gmail))),
     sms: live.has(connectionProviders(["sms_provider"], sending)[0]!),
     sending,
-    a2p: settingsRow?.a2p_status ?? "not_started",
+    // gate 5: the approval counts only for the provider that texts (a Twilio approval never opens GoHighLevel texts, Task 70)
+    a2p: settingsRow && settingsRow.a2p_provider === (settingsRow.sms_provider ?? "twilio") ? settingsRow.a2p_status : "not_started",
     payments: false,
     // Google Calendar (Task 22): the Google connection works and allows adding events
     calendar: connectionRows.some((c) => c.provider === "google" && c.status === "connected" && (c.scopes ?? []).includes(GOOGLE_SCOPES.calendar)),

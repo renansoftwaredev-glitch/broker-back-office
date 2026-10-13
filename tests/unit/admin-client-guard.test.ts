@@ -72,6 +72,11 @@ test("Twilio (Task 27): the status route and the connections actions are on the 
   for (const file of globSync("src/lib/connectors/twilio/*.ts")) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
 });
 
+test("GoHighLevel texting (Task 70) has no route of its own and its connector code never reaches the service role", () => {
+  expect(existsSync("src/app/api/hooks/ghl")).toBe(false); // EN131: replies and STOP come by the poll
+  for (const file of globSync("src/lib/connectors/ghl-sms/*.ts")) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
+});
+
 test("the admin module stays server-only", () => {
   expect(readFileSync(ADMIN_MODULE, "utf8")).toMatch(/^import "server-only";$/m);
 });

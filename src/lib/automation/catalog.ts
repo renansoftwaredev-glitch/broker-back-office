@@ -5,6 +5,7 @@ import { DND_CHANNEL_WORDS, DND_CHANNELS } from "@/lib/contacts/dnd";
 import { CALC_OPS, CALC_TYPES, calcSentence } from "./calc";
 import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type DescribeNames, type TriggerSpec } from "./registry";
 import { googleActions, googleCard, googleTriggers } from "@/lib/connectors/google/spec";
+import { ghlTextingCard } from "@/lib/connectors/ghl-sms/spec";
 import { twilioCard } from "@/lib/connectors/twilio/spec";
 import { webhookActions, webhookTriggers } from "@/lib/connectors/webhooks/spec";
 
@@ -554,9 +555,10 @@ export const listTriggers = (): TriggerSpec[] => [...TRIGGERS];
 // never in the page (Task 15).
 // `hiddenForPacks`: the packs whose clients never see the card (Task 26's interface; Twilio for funding and credit repair, whose texts go
 // through GoHighLevel only, gate 2a); `afterDisconnect`: the sentence shown after "Disconnect" (EN28 16), and a card with one has the
-// button. Twilio is a card, not a step connector: "Send text" is a core step whose sender the sending settings name (Task 27).
+// button. Twilio and GoHighLevel texting are cards, not step connectors: "Send text" is a core step whose sender the sending settings name
+// (Tasks 27 and 70).
 export type ConnectorCard = {
-  key: ConnectorKey | "webhooks_in" | "webhooks_out" | "twilio";
+  key: ConnectorKey | "webhooks_in" | "webhooks_out" | "twilio" | "ghl";
   label: string;
   does: string;
   outsideWait: string | null;
@@ -569,4 +571,5 @@ export const CONNECTOR_CARDS: readonly ConnectorCard[] = [
   { key: "webhooks_out", label: "Webhooks out", does: "Send records to Zapier, Make, n8n or any tool.", outsideWait: null },
   googleCard,
   twilioCard,
+  ghlTextingCard,
 ];

@@ -885,6 +885,12 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
         ctx.log.error("engine: an opt-out was not recorded", { code: failureCode(failure), runId: ctx.run.id, clientId: ctx.run.client_id }),
       );
     }
+    // GoHighLevel says do not disturb (Task 70, EN133): the sender turned on the contact's texts switch, so the step is freed (its text
+    // failed, nothing was sent) and the gate, asked again at once, blocks it as DND: the email fallback, else the run goes on. A second
+    // GHL_DND in a row (the switch did not hold) fails the step instead, so it never loops.
+    if (channel === "sms" && error instanceof ProviderError && error.code === "GHL_DND" && ctx.run.error_code !== "GHL_DND") {
+      return void (await hold(ctx, iso(ctx.now), "GHL_DND", { release: true }));
+    }
     return providerFailed(ctx, node, spec, begun.step_run_id, connection, error, channel);
   }
   await finish(ctx, begun.step_run_id, "done", providerId, null, { node_id: nextNodeId(ctx.def, node.id) });

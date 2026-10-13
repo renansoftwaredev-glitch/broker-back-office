@@ -12,7 +12,7 @@
 //   * 5xx, network errors and timeouts -> retried 3 times (500, 1000, 2000 ms), then GhlRequestError (status 0 when
 //     GHL could not be reached), but ONLY for calls that give the same result when repeated: reads, the contact upsert
 //     (GHL matches the existing contact), adding tags, and the PUTs (updateContact, updateOpportunity, updateTask, updateNote).
-//     The creates (custom field, pipeline, opportunity, task, note) are tried once: after a 5xx or a timeout GHL may
+//     The creates (custom field, pipeline, opportunity, task, note, a text) are tried once: after a 5xx or a timeout GHL may
 //     have made the record anyway, a retry would make a second one, and sync_map is written only once an answer arrives.
 //     The caller gets the error and reports that record as failed.
 // The client never logs, and a thrown error carries only the status and GHL's own error text (with the token cut out):
@@ -32,6 +32,7 @@ import {
   type GhlCustomField,
   type GhlDataType,
   type GhlLocation,
+  type GhlMessagePage,
   type GhlModel,
   type GhlNote,
   type GhlOpportunity,
@@ -382,6 +383,33 @@ export function createGhlClient(opts: {
       const note = r.note ?? r;
       need(note.id, "note id");
       return note;
+    },
+
+    // POST /conversations/messages { type: "SMS", contactId, message, status, toNumber } -> { conversationId, messageId }
+    // docs: ghl/conversations/send-a-new-message (v3; task-70-verify.md rows 1-13, EN132). Scope conversations/message.write. The v3 schema
+    // marks `status` required (enum delivered, failed, pending, read; row 4): a text still to go is "pending" [A]. `toNumber` is the number
+    // the send gate checked, so a GHL contact whose own phone differs is never texted at another number. Tried once, like the other creates:
+    // GHL documents no idempotency key (row 13), so a lost answer may have sent it, and it is never sent again.
+    async sendSms(input: { contactId: string; message: string; toNumber?: string }): Promise<{ messageId: string }> {
+      const body = { type: "SMS", contactId: input.contactId, message: input.message, status: "pending", ...(input.toNumber ? { toNumber: input.toNumber } : {}) };
+      const r = await request<{ messageId?: string }>("POST", "/conversations/messages", { body });
+      return { messageId: need(r.messageId, "messageId") };
+    },
+
+    // GET /conversations/messages/export?locationId=&channel=SMS&sortBy=createdAt&sortOrder=asc&limit=&startDate=&cursor=
+    //   -> { messages: [{ id, contactId, body, direction, status, dateAdded, from, to, ... }], nextCursor, total }
+    // docs: ghl/conversations/export-messages-by-location (row 37). Scope conversations/message.readonly. limit 10 to 1000; the next page
+    // needs nextCursor within 2 minutes. The date format is not documented (row 38): ISO 8601 is sent [A]. No direction filter: the
+    // caller keeps the inbound ones.
+    async exportMessages({ startDate, cursor, limit }: { startDate: string; cursor?: string | null; limit: number }): Promise<GhlMessagePage> {
+      const size = Math.min(Math.max(10, Math.floor(limit)), 1000);
+      const r = await request<{ messages?: GhlMessagePage["messages"]; nextCursor?: string | null }>("GET", "/conversations/messages/export", {
+        query: { locationId, channel: "SMS", sortBy: "createdAt", sortOrder: "asc", limit: size, startDate, cursor: cursor ?? undefined },
+      });
+      const messages = r.messages ?? [];
+      const next = typeof r.nextCursor === "string" && r.nextCursor !== "" && messages.length > 0 ? r.nextCursor : null;
+      if (next !== null && next === cursor) throw new GhlRequestError(200, "pagination did not advance");
+      return { messages, nextCursor: next };
     },
 
     // GET /contacts/:contactId/notes -> { notes: [{ id, body, userId, dateAdded, contactId }] } (no paging)

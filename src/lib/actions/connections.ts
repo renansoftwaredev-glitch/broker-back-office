@@ -4,8 +4,11 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
 import { CONNECTOR_CARDS } from "@/lib/automation/catalog";
+import { isStatusOnly } from "@/lib/automation/content";
 import { ProviderError } from "@/lib/automation/errors";
 import { mappingSchema, PRESETS } from "@/lib/automation/webhooks";
+import { countGhlRequests, type GhlTexting, ghlTexting, toProviderError } from "@/lib/connectors/ghl-sms/sms";
+import { CONNECT_GHL_FIRST } from "@/lib/connectors/ghl-sms/spec";
 import { googleAuthUrl, googleConfigured, googleRedirectUri, stateParam } from "@/lib/connectors/google/oauth";
 import { GOOGLE_SCOPE_KEYS, GOOGLE_SCOPES, type GoogleScopeKey } from "@/lib/connectors/google/spec";
 import { pollA2p, readSite, readStep, REGISTRATION_COLUMNS, type Registration, registrationStatus, statusLabel, type StepDone, stepRefusal, stepsOf } from "@/lib/connectors/twilio/a2p";
@@ -42,6 +45,7 @@ import { attachNumber, buyNumber, ensureService, findLocal, listNumbers, localPr
 import { ACCOUNT_SID, AUTH_TOKEN, INACTIVE_WORDS, twilioCard, type TwilioNumber } from "@/lib/connectors/twilio/spec";
 import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
 import type { Json, TablesInsert } from "@/lib/database.types";
+import { GhlAuthError } from "@/lib/ghl/types";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { CONTACT_ZONES } from "@/lib/time";
@@ -331,6 +335,9 @@ const twilioConnectSchema = z.object({
 // (review M2), so a direct call can never connect Twilio or take gate 5's provider.
 const TWILIO_NOT_FOR_PACK = "This client texts through GoHighLevel, so Twilio is not used here.";
 
+// The client's own database handle through the service role (EF13): only ever after requireClientAdmin, only through scopedDb.
+const clientDb = (client: number) => scopedDb(createAdminSupabase(), client);
+
 async function twilioAdmin<S extends z.ZodType<{ client_id: number }>>(schema: S, input: unknown) {
   const { data, supabase, userId } = await begin(schema, input);
   const client = data.client_id;
@@ -338,7 +345,7 @@ async function twilioAdmin<S extends z.ZodType<{ client_id: number }>>(schema: S
   const { data: row, error } = await supabase.from("clients").select("pack_key").eq("id", client).maybeSingle();
   if (error) throw dbFailure(error, "check the client");
   if (row?.pack_key && twilioCard.hiddenForPacks?.includes(row.pack_key)) throw fail(TWILIO_NOT_FOR_PACK);
-  return { data, supabase, userId, db: scopedDb(createAdminSupabase(), client), client };
+  return { data, supabase, userId, db: clientDb(client), client };
 }
 
 // A Twilio call's failure in words; the code is logged with the client's id only.
@@ -970,6 +977,80 @@ export async function disconnectProvider(input: { client_id: number; provider: s
   });
 }
 
+// ---------------------------------------------------------------- GoHighLevel texting (Task 70)
+
+const ghlClientSchema = z.object({ client_id: clientId });
+const ghlA2pSchema = z.object({ client_id: clientId, approved: z.boolean("Tick or untick the box") });
+const GHL_NO_READ =
+  "GoHighLevel did not let this key read messages. Add the Conversations permissions (send and read) to the GoHighLevel key, then press Turn on again.";
+const GHL_NO_ANSWER = "GoHighLevel did not answer. Try again in a minute.";
+
+/**
+ * Turns on texting through the client's own GoHighLevel account (EN131): the core GHL connection must be connected; one export read of the
+ * last minute proves the key may read messages (conversations/message.readonly, needed for replies and STOP). No endpoint lists a key's
+ * scopes, so the send permission is proven by the first text (task-70-verify.md row 12). Then the texting switch (connections 'ghl', the
+ * location as its account, no secret: the core token is never copied), audited as connection.connected with this member (Task 20's
+ * trigger), its poll from now (a switch turned on again keeps where its poll got to), the client's texts set to go through GoHighLevel,
+ * and steps held for GoHighLevel go on. Texts still wait for the client's own campaign: confirmGhlA2p (gate 5).
+ */
+export async function enableGhlTexting(input: { client_id: number }): Promise<ActionResult<{ client_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(ghlClientSchema, input);
+    const client = data.client_id;
+    await requireClientAdmin(supabase, userId, client);
+    const db = clientDb(client);
+    let texting: GhlTexting;
+    try {
+      texting = await ghlTexting(db, { texting: false });
+    } catch (failure) {
+      if (failure instanceof ProviderError && failure.code === "GHL_TEXTING_OFF") throw fail(CONNECT_GHL_FIRST);
+      console.error("ghl: texting not turned on", { code: toProviderError(failure).code, clientId: client });
+      throw fail(GHL_NO_ANSWER);
+    }
+    try {
+      await texting.ghl.exportMessages({ startDate: new Date(Date.now() - 60_000).toISOString(), limit: 10 });
+    } catch (failure) {
+      console.error("ghl: texting check failed", { code: toProviderError(failure).code, clientId: client });
+      throw fail(failure instanceof GhlAuthError ? GHL_NO_READ : GHL_NO_ANSWER);
+    } finally {
+      await countGhlRequests(db, texting.count());
+    }
+    const now = new Date().toISOString();
+    const on = await db.upsert(
+      "connections",
+      { provider: "ghl", status: "connected", account_ref: texting.locationId, vault_secret_name: null, last_error_code: null, connected_by: userId, next_poll_at: now },
+      { onConflict: "client_id,provider" },
+    );
+    if (on.error) throw dbFailure(on.error, "turn on GoHighLevel texting");
+    const cursor = await db.update("connections", { poll_cursor: now }).eq("provider", "ghl").is("poll_cursor", null);
+    if (cursor.error) throw dbFailure(cursor.error, "turn on GoHighLevel texting");
+    await writeSettings(supabase, client, { sms_provider: "ghl" });
+    const woken = await db.rpc("engine_connection_restored", { p_provider: "ghl" });
+    if (woken.error) console.error("ghl: held runs not woken", { code: `DB_${woken.error.code}`, clientId: client }); // they go on when their hold ends
+    return { ok: true, data: { client_id: client } };
+  });
+}
+
+/** Turns GoHighLevel texting off (connection_disconnect: owners and admins after MFA, audited). The core GHL connection and its token stay. */
+export async function disableGhlTexting(input: { client_id: number }): Promise<ActionResult<{ message: string }>> {
+  return disconnectProvider({ ...input, provider: "ghl" });
+}
+
+/**
+ * The owner's or admin's word that the client's own GoHighLevel location shows its own approved campaign and that the sending number
+ * shows A2P Verified (EN134: no API reads it; Trifecta's own approval never counts, EN28 13). ghl_a2p_confirm checks the member and MFA,
+ * and audits it. Unticked takes it back.
+ */
+export async function confirmGhlA2p(input: { client_id: number; approved: boolean }): Promise<ActionResult<{ approved: boolean }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(ghlA2pSchema, input);
+    const { error } = await supabase.rpc("ghl_a2p_confirm", { p_client_id: data.client_id, p_approved: data.approved });
+    if (error?.code === "22023") throw fail("Turn on GoHighLevel texting first.");
+    if (error) throw dbFailure(error, "save the texting registration");
+    return { ok: true, data: { approved: data.approved } };
+  });
+}
+
 // ---------------------------------------------------------------- agency alerts (Task 21)
 
 const ALERTS_OWNER_ONLY = "Only the agency owner can choose where agency alerts come from.";
@@ -1007,6 +1088,8 @@ const rulesSchema = z
     sms_per_day: z.int("Enter a whole number").min(0, "Use 0 or more").max(5, HIGHER),
     hold_all: z.boolean(),
     held_workflow_ids: z.array(recordId("Choose a workflow")).max(500).transform((ids) => [...new Set(ids)]),
+    // "Text through" (Task 70); left out keeps the provider. Telnyx joins with Task 59.
+    sms_provider: z.enum(["twilio", "ghl"], "Choose how texts go out").optional(),
   })
   .superRefine((r, ctx) => {
     // Owners may narrow the window, never widen it (Decision 3): the law's 9 AM to 8 PM, from noon on Sundays, is the widest.
@@ -1056,10 +1139,17 @@ export async function saveSendingRules(input: {
   sms_per_day: number;
   hold_all: boolean;
   held_workflow_ids: number[];
+  sms_provider?: string;
 }): Promise<ActionResult<{ client_id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(rulesSchema, input);
     await requireClientAdmin(supabase, userId, data.client_id);
+    if (data.sms_provider === "twilio") {
+      // funding and credit-repair clients text through GoHighLevel only (gate 2a, F rule 14)
+      const { data: row, error } = await supabase.from("clients").select("pack_key").eq("id", data.client_id).maybeSingle();
+      if (error) throw dbFailure(error, "check the client");
+      if (isStatusOnly(row?.pack_key ?? null)) throw invalid({ sms_provider: "This client texts through GoHighLevel only." });
+    }
     const stored = await storedHolds(supabase, data.client_id);
     const ids = [...new Set([...data.held_workflow_ids, ...stored])];
     let kept: number[] = [];
@@ -1077,6 +1167,7 @@ export async function saveSendingRules(input: {
       marketing_sms_per_day: data.marketing_sms_per_day,
       sms_per_day: data.sms_per_day,
       holds: { all: data.hold_all, workflows: [...data.held_workflow_ids, ...kept] },
+      ...(data.sms_provider ? { sms_provider: data.sms_provider } : {}),
     });
     return { ok: true, data: { client_id: data.client_id } };
   });

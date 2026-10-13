@@ -134,7 +134,9 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     let cursor = connection.poll_cursor;
     let code: string | null = null;
     try {
-      if (spec) cursor = (await spec.run({ db, connection, now: now(), providers, deadline })).cursor;
+      // the client's name, read only by a poll that needs it (an inbound text's opt-out confirmation names the business, Task 70)
+      const clientName = async () => (await once(clients, connection.client_id, () => readClient(admin, db, connection.client_id))).name;
+      if (spec) cursor = (await spec.run({ db, connection, now: now(), providers, deadline, clientName })).cursor;
     } catch (error) {
       const failed = failureCode(error);
       code = /^[A-Z0-9_]{1,64}$/.test(failed) ? failed : "UNEXPECTED";

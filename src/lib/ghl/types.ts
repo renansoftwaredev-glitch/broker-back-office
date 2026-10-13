@@ -111,12 +111,19 @@ export type GhlContact = {
   customFields?: { id: string; value?: unknown }[];
   /** "Do not disturb" for every channel. */
   dnd?: boolean;
-  /** Per channel; a status of "active" means do not disturb. */
+  /** Per channel; a status of "active" or "permanent" means do not disturb (task-70-verify.md row 15). */
   dndSettings?: Partial<Record<GhlDndChannel, { status?: string; message?: string; code?: string }>>;
   dateAdded?: string;
   /** The cursor GHL sorts this contact by; searchContacts turns the last one into the next page's cursor. */
   searchAfter?: unknown[];
 };
+
+/** Whether GHL says do not disturb for this channel: on the whole contact (`dnd`), or the channel's status "active" or "permanent". */
+export const dndOn = (contact: Pick<GhlContact, "dnd" | "dndSettings">, channel: GhlDndChannel): boolean =>
+  contact.dnd === true || ["active", "permanent"].includes(contact.dndSettings?.[channel]?.status ?? "");
+
+/** GHL's do-not-disturb for texts (the pre-send read of engine Task 70). */
+export const smsDndOn = (contact: Pick<GhlContact, "dnd" | "dndSettings">): boolean => dndOn(contact, "SMS");
 
 export type GhlStage = { id: string; name: string; position?: number };
 export type GhlPipeline = { id: string; name: string; stages: GhlStage[] };
@@ -153,3 +160,18 @@ export type GhlNote = { id: string; body: string; contactId?: string; userId?: s
 // as `startAfterId` (it is not a GHL id: GHL pages contacts by an array and opportunities by a time plus an id).
 export type GhlContactPage = { contacts: GhlContact[]; total: number; nextStartAfterId: string | null };
 export type GhlOpportunityPage = { opportunities: GhlOpportunity[]; total: number; nextStartAfterId: string | null };
+
+/** One message of the location's export (GET /conversations/messages/export). Only the fields the inbound poll reads are named. */
+export type GhlExportMessage = {
+  id: string;
+  contactId?: string;
+  body?: string | null;
+  /** "inbound" (the contact wrote) or "outbound". */
+  direction?: string;
+  status?: string;
+  dateAdded?: string;
+  from?: string | null;
+  to?: string | null;
+};
+/** One page of the export. `nextCursor` is null on the last page; GHL keeps it valid for 2 minutes from the last request. */
+export type GhlMessagePage = { messages: GhlExportMessage[]; nextCursor: string | null };

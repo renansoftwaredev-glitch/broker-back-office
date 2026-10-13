@@ -181,6 +181,22 @@ test("dndSettings revoke the channels that are active, one at a time; WhatsApp, 
   expect(dnd(localContact("a@x.com").id)).toEqual(["sms", "email", "voice"]);
 });
 
+test("GoHighLevel's permanent do-not-disturb counts like active (engine Task 70, verify row 15)", async () => {
+  ghl.contacts[1]!.dndSettings = { SMS: { status: "permanent" } };
+  await runToEnd("contacts_only");
+  expect(store.dnd.filter((d) => d.contactId === localContact("b@x.com").id).map((d) => d.channel)).toEqual(["sms"]);
+});
+
+test("a member's Do not disturb off is not undone by the next import while GoHighLevel's stays the same (Task 28b M4, Task 70 carry 3)", async () => {
+  ghl.contacts[1]!.dndSettings = { SMS: { status: "active" } };
+  await runToEnd("contacts_only");
+  const id = localContact("b@x.com").id;
+  expect(store.dnd.filter((d) => d.contactId === id)).toHaveLength(1);
+  store.dnd = store.dnd.filter((d) => d.contactId !== id); // a member turns it off
+  await runToEnd("contacts_only");
+  expect(store.dnd.filter((d) => d.contactId === id)).toEqual([]); // GoHighLevel's value did not change: the member's off stays
+});
+
 test("a revoked consent that is already the newest for its channel is not added again; a granted one is revoked", async () => {
   store.contacts.push(contact({ id: 10, email: "a@x.com" }));
   const row = (channel: "sms" | "email" | "voice", status: "granted" | "revoked", id: number) =>

@@ -98,7 +98,8 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
     out.push(emailSenderWait(status.sending, status.connected) ?? (sender ? `Connect ${sender} to send email` : "Choose an email sender in the sending settings"));
   }
   if (needs.has("sms_provider")) {
-    if (!status.sms) out.push(`Connect ${senderName("sms_provider", status.sending)} to send texts`);
+    // GoHighLevel texting is a switch on the client's GHL connection (Task 70), not a connection of its own
+    if (!status.sms) out.push(status.sending?.sms_provider === "ghl" ? "Turn on GoHighLevel texting" : `Connect ${senderName("sms_provider", status.sending)} to send texts`);
     if (status.a2p !== "approved") out.push("Texts wait for A2P approval");
   }
   if (needs.has("payment_provider") && !status.payments) out.push("Connect a payment provider");
@@ -112,7 +113,6 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
 export const PROVIDER_WORDS: Record<string, string> = { google: "Google", microsoft: "Microsoft", resend: "Resend", twilio: "Twilio", telnyx: "Telnyx", ghl: "GoHighLevel" };
 
 // The provider the sending settings point at for email or texts, in words ("Microsoft"); null for email when no sender is chosen yet.
-// ponytail: GoHighLevel texting reads "Connect GoHighLevel"; Task 70 gives it its own step ("Turn on GoHighLevel texting").
 export function senderName(need: "email_provider" | "sms_provider", sending: Sending): string | null {
   if (need === "email_provider" && !sending?.email_provider) return null;
   const provider = connectionProviders([need], sending)[0]!;

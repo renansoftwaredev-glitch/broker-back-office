@@ -9,6 +9,10 @@
 //   POST /contacts/upsert                       matches a contact by email, then phone, else makes one
 //   PUT  /contacts/:id                          updates a contact (404 when it does not exist)
 //   POST /contacts/:id/tags                     adds tags to a contact (404 when it does not exist)
+//   GET  /contacts/:id                          a contact with its do-not-disturb fields (404 when it does not exist; engine Task 70)
+//   POST /conversations/messages                sends a text: the v3 body exactly (type SMS, contactId, status, message; EN132)
+//   GET  /conversations/messages/export         the location's texts (`texts`), oldest first from startDate, in pages with a cursor
+// `fail` (engine Task 70) answers the next requests whose "METHOD /path" matches with a status, or drops the connection ("drop").
 // Every request needs `Authorization: Bearer <token>` and `Version: v3` (written out here, not imported: a change of the client's
 // header must be made on purpose). The mock keeps what it was sent in memory: `hits` (path and token), `calls` (everything) and `contacts`.
 import { createServer, type IncomingMessage, type Server } from "node:http";
@@ -17,7 +21,18 @@ import { GHL_MOCK_PORT } from "./app-url"; // GHL_MOCK_PORT from the environment
 export const GHL_MOCK_URL = `http://127.0.0.1:${GHL_MOCK_PORT}`;
 
 export type MockCall = { method: string; path: string; body: unknown };
-export type MockContact = { id: string; email?: string; phone?: string; tags: string[] };
+export type MockContact = {
+  id: string;
+  email?: string;
+  phone?: string;
+  firstName?: string;
+  tags: string[];
+  dnd?: boolean;
+  dndSettings?: Record<string, { status: string }>;
+};
+/** A text of the location as the export lists it (task-70-verify.md row 37). */
+export type MockText = { id: string; contactId: string; body: string; direction: "inbound" | "outbound"; dateAdded: string; from: string; to: string; status?: string };
+export type MockFailure = { match: RegExp; status: number | "drop"; body?: unknown };
 export type MockGhl = {
   server: Server;
   hits: { path: string; authorization: string | undefined }[];
@@ -25,6 +40,12 @@ export type MockGhl = {
   calls: MockCall[];
   /** The contacts GHL holds, by id. */
   contacts: Map<string, MockContact>;
+  /** The texts sent through POST /conversations/messages, in order, with GHL's message id. */
+  sent: { messageId: string; contactId: string; message: string; toNumber?: string }[];
+  /** The location's texts the export lists; a sent text is added as outbound. */
+  texts: MockText[];
+  /** Answers for the next matching requests, used once each, in order. */
+  fail: MockFailure[];
   close: () => Promise<void>;
 };
 
@@ -44,6 +65,9 @@ export async function startMockGhl(locationName = "E2E Mock Location"): Promise<
   const calls: MockCall[] = [];
   const contacts = new Map<string, MockContact>();
   const customFields: CustomField[] = [];
+  const sent: MockGhl["sent"] = [];
+  const texts: MockText[] = [];
+  const fail: MockFailure[] = [];
   let nextId = 1;
 
   const server = createServer(async (request, response) => {
@@ -61,6 +85,12 @@ export async function startMockGhl(locationName = "E2E Mock Location"): Promise<
       const body = (await readJson(request)) as Record<string, unknown> | undefined;
       calls.push({ method, path: pathname + (searchParams.size > 0 ? `?${searchParams}` : ""), body });
       const route = (verb: string, pattern: RegExp) => (method === verb ? pattern.exec(pathname) : null);
+      const failure = fail.findIndex((f) => f.match.test(`${method} ${pathname}`));
+      if (failure >= 0) {
+        const [f] = fail.splice(failure, 1);
+        if (f!.status === "drop") return void request.socket.destroy(); // the answer is lost
+        return send(f!.status, f!.body ?? { message: "mock failure" });
+      }
 
       let match;
       if ((match = route("GET", /^\/locations\/([^/]+)$/))) {
@@ -88,6 +118,7 @@ export async function startMockGhl(locationName = "E2E Mock Location"): Promise<
         const contact = found ?? { id: `contact-${nextId++}`, tags: [] };
         contact.email = email ?? contact.email;
         contact.phone = phone ?? contact.phone;
+        contact.firstName = text(body?.firstName) ?? contact.firstName;
         contacts.set(contact.id, contact);
         return send(found ? 200 : 201, { new: !found, contact: { id: contact.id, email: contact.email, phone: contact.phone }, traceId: "mock" });
       }
@@ -105,6 +136,39 @@ export async function startMockGhl(locationName = "E2E Mock Location"): Promise<
         contact.tags = [...new Set([...contact.tags, ...(body.tags as string[])])];
         return send(201, { tags: contact.tags });
       }
+      if ((match = route("GET", /^\/contacts\/([^/]+)$/))) {
+        const contact = contacts.get(decodeURIComponent(match[1]!));
+        if (!contact) return send(404, { message: "Contact not found" });
+        return send(200, { contact });
+      }
+      if (route("POST", /^\/conversations\/messages$/)) {
+        // the v3 schema (task-70-verify.md rows 3-5, EN132): type, contactId and status are required; message is the text
+        const keys = Object.keys(body ?? {}).sort().join(",");
+        if (!["contactId,message,status,type", "contactId,message,status,toNumber,type"].includes(keys)) return send(400, { message: `unexpected fields: ${keys}` });
+        if (body?.type !== "SMS" || !["delivered", "failed", "pending", "read"].includes(String(body?.status))) return send(400, { message: "type and status" });
+        const contact = contacts.get(String(body?.contactId));
+        if (!contact) return send(400, { message: "Contact not found" });
+        if (typeof body?.message !== "string" || body.message === "") return send(400, { message: "message is required" });
+        const messageId = `msg-${nextId++}`;
+        const toNumber = text(body?.toNumber);
+        sent.push({ messageId, contactId: contact.id, message: body.message, ...(toNumber ? { toNumber } : {}) });
+        texts.push({ id: messageId, contactId: contact.id, body: body.message, direction: "outbound", dateAdded: new Date().toISOString(), from: "+13125550100", to: toNumber ?? contact.phone ?? "" });
+        return send(200, { conversationId: `conv-${contact.id}`, messageId });
+      }
+      if (route("GET", /^\/conversations\/messages\/export$/)) {
+        if (!searchParams.get("locationId")) return send(422, { message: "locationId is required" });
+        if (searchParams.get("channel") !== "SMS") return send(422, { message: "channel" });
+        const limit = Number(searchParams.get("limit") ?? 100);
+        if (!Number.isInteger(limit) || limit < 10 || limit > 1000) return send(422, { message: "limit must be 10 to 1000" });
+        // the date format is not documented (row 38): this mock takes ISO 8601 or Unix milliseconds [A]
+        const raw = searchParams.get("startDate");
+        const start = raw === null ? 0 : /^\d+$/.test(raw) ? Number(raw) : Date.parse(raw);
+        if (!Number.isFinite(start)) return send(422, { message: "startDate" });
+        const listed = texts.filter((t) => Date.parse(t.dateAdded) >= start).sort((a, b) => Date.parse(a.dateAdded) - Date.parse(b.dateAdded));
+        const from = Number(searchParams.get("cursor") ?? 0);
+        const page = listed.slice(from, from + limit);
+        return send(200, { messages: page, nextCursor: from + limit < listed.length ? String(from + limit) : null, total: listed.length });
+      }
       send(404, { message: "not found" });
     } catch {
       send(400, { message: "bad request" });
@@ -114,5 +178,5 @@ export async function startMockGhl(locationName = "E2E Mock Location"): Promise<
     server.once("error", reject);
     server.listen(GHL_MOCK_PORT, "127.0.0.1", resolve);
   });
-  return { server, hits, calls, contacts, close: () => new Promise((resolve) => server.close(() => resolve())) };
+  return { server, hits, calls, contacts, sent, texts, fail, close: () => new Promise((resolve) => server.close(() => resolve())) };
 }
