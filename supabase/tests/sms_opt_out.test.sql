@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(26);
+select plan(27);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -79,6 +79,17 @@ select ok(sms_opt_out((select a from fx), '+13125550111', 'opt_out_phrase'), 'an
 select is((select row(source, lifted_at)::text from private.sms_suppressions
            where client_id = (select a from fx) and phone_sha256 = private.phone_hash('+13125550111')), '(opt_out_phrase,)',
   'with the new source and no lift');
+
+-- review I1: a kind of text the person withdrew before the STOP stays withdrawn after START
+insert into contacts (client_id, first_name, phone) select a, 'k5', '+13125550133' from fx;
+insert into consents (client_id, contact_id, channel, purpose, status, source, captured_at)
+select a, (select id from contacts where first_name = 'k5'), 'sms', 'marketing', 'granted', 'form', now() - interval '2 hours' from fx
+union all select a, (select id from contacts where first_name = 'k5'), 'sms', 'transactional', 'granted', 'form', now() - interval '2 hours' from fx
+union all select a, (select id from contacts where first_name = 'k5'), 'sms', 'marketing', 'revoked', 'ghl_import', now() - interval '1 hour' from fx;
+select sms_opt_out((select a from fx), '+13125550133', 'stop');
+select sms_opt_in((select a from fx), '+13125550133');
+select is((select array_agg(purpose order by purpose) from consents where contact_id = (select id from contacts where first_name = 'k5') and source = 'sms_start'),
+  array['transactional'], 'START gives back only what was still agreed to when the STOP came: a marketing revoke before it stays');
 
 -- ---------------------------------------------------------------- the suppression outlives its contacts
 
