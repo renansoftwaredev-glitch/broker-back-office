@@ -726,3 +726,8 @@ Task 28: fix round 1/5 (6 addressed, 1 open — OPTOUT keyword; commits 846ce1f.
 Ruling: round 2 restores OPTOUT as opt_out_keyword (no Trifecta confirmation; "Opt-out"/"opt out" stay phrases) and adds the collapsed-letters check (text with spaces removed, ≤ 12 letters, matched against the eight keywords) so "S.T.O.P"/"un-subscribe" count — cost: none.
 Task 28: fix round 2 sent (resume implementer).
 Task 28: fix round 2 implementer DONE 38ea901 (OPTOUT keyword again; ≤ 12-letter collapsed-letters check: S.T.O.P, un-subscribe, Q-U-I-T! → keyword; 'o-p-t o-u-t' → phrase; RED 6 unit rows; opt-out unit 68/68, inbound int 15/15, unit 4338, typecheck/lint clean). Scoped re-review 2 (resume reviewer, 8a7b0f3..38ea901).
+Task 28: re-review 2 (opus; task-28-re-review-2.md): OPTOUT ADDRESSED; new Important — keywords recognised only by collapsing letters ("s t o p", "S.T.O.P", "un-subscribe", "stop all" — a regression) are classed opt_out_keyword, but Twilio's one-word matcher does not catch them, so nobody confirms.
+Task 28: fix round 2/5 (1 addressed, 1 open — collapsed hits need Trifecta's confirmation; commits 8a7b0f3..38ea901).
+Ruling: round 3 = collapsed hits → opt_out_phrase; "stop all" → phrase; filler words removed before collapsing; OPT_OUT_PHRASES gains "stop" followed by texts / messages / sending / the texts / all texts [A] — cost: none (the list goes to the lawyer packet with M5).
+Carry → go-live: send "Stop." and "STOP!!!" to a test number and see whether Twilio replies; if it does not, punctuated exact keywords must become opt_out_phrase.
+Task 28: fix round 3 sent (resume implementer).
