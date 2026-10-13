@@ -1,0 +1,647 @@
+687cf61 fix(templates): the reminders' reply wait ends 2 hours before the visit and calls only while it is ahead; a rebooked no-show ends; Mark replied counts every live run; live regions stay rendered (EN116, EN117, review M3-M5)
+ packs/shared/workflows.json            |  3 +-
+ src/components/contact-automations.tsx |  4 +--
+ src/components/step-card.tsx           |  1 +
+ src/lib/automation/definition.ts       |  5 +++-
+ src/lib/automation/describe.ts         |  4 +--
+ src/lib/automation/gallery.ts          |  3 +-
+ src/lib/automation/load.ts             |  7 +++--
+ src/lib/automation/step.ts             | 26 +++++++++++++----
+ tests/integration/templates-e2.test.ts | 52 ++++++++++++++++++++++++++++++++++
+ tests/unit/automation/load.test.ts     | 11 +++++--
+ tests/unit/automation/step.test.ts     | 40 ++++++++++++++++++++++++++
+ tests/unit/packs/content.test.ts       |  3 ++
+ 12 files changed, 142 insertions(+), 17 deletions(-)
+diff --git a/packs/shared/workflows.json b/packs/shared/workflows.json
+index 56415eb..8f58b4a 100644
+--- a/packs/shared/workflows.json
++++ b/packs/shared/workflows.json
+@@ -98,20 +98,21 @@
+           },
+           "on_fail": { "mode": "task" }
+         },
+         {
+           "id": "n_reply001",
+           "type": "wait",
+           "wait": {
+             "kind": "event",
+             "event": "message.replied",
+             "timeout_minutes": 1200,
++            "ends_by": { "field": "appointment.starts_at", "offset_minutes": -120 },
+             "on_timeout": [
+               {
+                 "id": "n_call0001",
+                 "type": "action",
+                 "kind": "create_task",
+                 "params": { "title": "Call {{contact.first_name}} to confirm" },
+                 "on_fail": { "mode": "task" }
+               }
+             ]
+           },
+@@ -138,21 +139,21 @@
+         }
+       ]
+     }
+   },
+   "no_show_rebook": {
+     "name": "No-show rebook",
+     "definition": {
+       "schema": 1,
+       "triggers": [{ "id": "t_noshow01", "kind": "appointment.no_show", "params": {} }],
+       "settings": { "subject": "appointment", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false },
+-      "goals": [],
++      "goals": [{ "on": "appointment.booked", "then": { "exit": true } }],
+       "nodes": [
+         { "id": "n_hour0001", "type": "wait", "wait": { "kind": "duration", "minutes": 60 }, "max_days": 1 },
+         {
+           "id": "n_rebook01",
+           "type": "action",
+           "kind": "send_email",
+           "purpose": "transactional",
+           "content_class": "appointment",
+           "params": {
+             "subject": "Sorry we missed you",
+diff --git a/src/components/contact-automations.tsx b/src/components/contact-automations.tsx
+index b5923cd..dc49f10 100644
+--- a/src/components/contact-automations.tsx
++++ b/src/components/contact-automations.tsx
+@@ -35,21 +35,21 @@ export function MarkReplied({ contactId }: { contactId: number }) {
+     <div className="flex min-w-0 flex-col gap-2">
+       <div className="flex flex-wrap items-center gap-3">
+         <Button type="button" variant="outline" disabled={busy} onClick={press} aria-describedby={`mark-replied-hint-${contactId}`}>
+           Mark replied
+         </Button>
+         <span id={`mark-replied-hint-${contactId}`} className="meta">
+           They answered your email? Their follow-ups stop.
+         </span>
+       </div>
+       <FormError id={`mark-replied-error-${contactId}`} message={error} />
+-      <p role="status" className="text-sm empty:hidden">
++      <p role="status" className="min-h-5 text-sm">
+         {notice}
+       </p>
+     </div>
+   );
+ }
+ 
+ export function ContactAutomations({ contactId, runs, startable, open }: { contactId: number; runs: Run[]; startable: { id: number; name: string }[]; open: boolean }) {
+   const [busy, setBusy] = useState(false);
+   const [error, setError] = useState<string | null>(null);
+   const [notice, setNotice] = useState("");
+@@ -101,16 +101,16 @@ export function ContactAutomations({ contactId, runs, startable, open }: { conta
+                 </option>
+               ))}
+             </SelectField>
+           </div>
+           <Button type="submit" variant="outline" disabled={busy}>
+             Start
+           </Button>
+         </form>
+       )}
+       <FormError id="start-error" message={error} />
+-      <p aria-live="polite" className="text-sm empty:hidden">
++      <p aria-live="polite" className="min-h-5 text-sm">
+         {notice}
+       </p>
+     </div>
+   );
+ }
+diff --git a/src/components/step-card.tsx b/src/components/step-card.tsx
+index a6e9169..719a53f 100644
+--- a/src/components/step-card.tsx
++++ b/src/components/step-card.tsx
+@@ -1516,19 +1516,20 @@ function WaitBody({ node, update, zone }: { node: WaitNode; update: (change: (no
+           }}
+         />
+       )}
+       {wait.kind === "event" && (
+         <>
+           <SelectField id={`${node.id}-event`} label="Until" value={wait.event} onChange={(event) => setWait({ ...wait, event: event.target.value })}>
+             {GOAL_EVENTS.map((name) => <option key={name} value={name}>{EVENT_WORDS[name] ?? name}</option>)}
+           </SelectField>
+           <NumberField id={`${node.id}-days`} label="Stop waiting after (days)" value={node.max_days} min={1} max={365} onChange={(max_days) => max_days !== undefined && update((n) => (n.type === "wait" ? { ...n, max_days } : n))} />
+           {wait.timeout_minutes !== undefined && <p className="meta">Stops waiting after {wait.timeout_minutes} minutes.</p>}
++          {wait.ends_by && <p className="meta">Stops waiting {duration(Math.abs(wait.ends_by.offset_minutes))} before the appointment at the latest; then its steps run only while the appointment is still ahead.</p>}
+           <Nested title="If it does not happen in time">
+             <StepList list={{ parent: node.id, slot: "on_timeout" }} nodes={wait.on_timeout} label="Steps if the wait runs out" />
+           </Nested>
+         </>
+       )}
+     </>
+   );
+ }
+ 
+diff --git a/src/lib/automation/definition.ts b/src/lib/automation/definition.ts
+index 4ac657d..081ac39 100644
+--- a/src/lib/automation/definition.ts
++++ b/src/lib/automation/definition.ts
+@@ -26,21 +26,23 @@ export const GOAL_EVENTS: readonly string[] = [
+   "appointment.confirmed", // Task 22
+   "appointment.cancelled", // Task 22: the reminders template's goal (Task 23)
+ ];
+ 
+ export type OnFail = { mode: "stop" } | { mode: "continue" } | { mode: "task"; title?: string } | { mode: "path"; nodes: WorkflowNode[] };
+ 
+ type Wait =
+   | { kind: "duration"; minutes: number }
+   | { kind: "until"; at: string } // an instant: ISO 8601 date and time with its offset (EN19)
+   | { kind: "record"; field: "appointment.starts_at" | "invoice.due_on"; offset_minutes: number }
+-  | { kind: "event"; event: string; timeout_minutes?: number; on_timeout: WorkflowNode[] } // on_timeout runs after timeout_minutes, else after max_days (EN18)
++  // on_timeout runs after timeout_minutes, else after max_days (EN18). ends_by (Task 23, EN116): the wait also ends by a time around the run's
++  // appointment, whichever comes first; at that end its on_timeout steps run only while the visit is still ahead.
++  | { kind: "event"; event: string; timeout_minutes?: number; ends_by?: { field: "appointment.starts_at"; offset_minutes: number }; on_timeout: WorkflowNode[] }
+   // Task 74: the next of these days at a local time ("HH:MM") in the workflow's zone (settings.timezone); weekdays 0 = Sunday … 6
+   | { kind: "recurring"; weekdays?: number[]; month_days?: number[]; at: string }
+   // Task 74: until the run's records meet `when` (Task 73's conditions), checked every recheck_minutes and at once on any event for the
+   // run; on_timeout after timeout_minutes, else after max_days (EN18)
+   | { kind: "conditions"; when: BranchWhen; recheck_minutes: number; timeout_minutes?: number; on_timeout: WorkflowNode[] };
+ 
+ // Every new node type that holds lists of nodes also gets a case in `childLists` below.
+ export type WorkflowNode =
+   | { id: string; type: "action"; kind: string; params: unknown; on_fail?: OnFail; purpose?: "marketing" | "transactional"; content_class?: ContentClass; send_anyway?: boolean }
+   | { id: string; type: "wait"; wait: Wait; max_days: number; if_passed?: "continue" | "skip" | "exit" }
+@@ -132,20 +134,21 @@ const waitSchema: z.ZodType<Wait> = z.discriminatedUnion("kind", [
+   z.strictObject({ kind: z.literal("until"), at: z.iso.datetime({ offset: true, error: "Choose a date and time, with its time zone" }) }),
+   z.strictObject({
+     kind: z.literal("record"),
+     field: z.enum(["appointment.starts_at", "invoice.due_on"]),
+     offset_minutes: z.number().int().min(-maxMinutes).max(maxMinutes),
+   }),
+   z.strictObject({
+     kind: z.literal("event"),
+     event: z.string(),
+     timeout_minutes: waitTimeout.optional(),
++    ends_by: z.strictObject({ field: z.literal("appointment.starts_at"), offset_minutes: z.number().int().min(-maxMinutes).max(0) }).optional(),
+     get on_timeout(): z.ZodType<WorkflowNode[]> {
+       return nodeList();
+     },
+   }),
+   z
+     .strictObject({
+       kind: z.literal("recurring"),
+       weekdays: days(0, 6, "A day of the week is 0 (Sunday) to 6 (Saturday)").optional(),
+       month_days: days(1, 28, "A day of the month is 1 to 28").optional(),
+       at: z.string().regex(TIME_OF_DAY, "Choose a time"),
+diff --git a/src/lib/automation/describe.ts b/src/lib/automation/describe.ts
+index c38573d..46d3a79 100644
+--- a/src/lib/automation/describe.ts
++++ b/src/lib/automation/describe.ts
+@@ -1,23 +1,23 @@
+ // The run log in plain words (spec 9, like src/lib/sync/describe.ts): a sentence for every reason code the engine writes, one for every
+ // history line, why a run started, and the names of steps and triggers. Names are joined in when a page renders, never stored.
+ // No server imports: the run log (server), the builder's test panel (client) and the executor's task titles (step.ts) read it.
+ import { formatCount } from "@/lib/format";
+ import { actionSpec, triggerSpec } from "./catalog";
+ import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "./definition";
+ import { type ActionSpec, OPTION_WORDS } from "./registry";
+ 
+-// Every reason code the engine can write, in the words a client reads after "Held:", "Blocked:" or "Failed:". No codes and no tool or AI
+-// names in them (describe.test.ts reads the engine's source for code literals and checks each has words here). Tasks append theirs.
+ // A done step that did nothing, and why (the step's reason code).
+ const DONE_SKIPPED = new Set(["ALREADY_IN_CALENDAR", "DIGEST_EMPTY", "NO_EMAIL_SENDER"]);
+ 
++// Every reason code the engine can write, in the words a client reads after "Held:", "Blocked:" or "Failed:". No codes and no tool or AI
++// names in them (describe.test.ts reads the engine's source for code literals and checks each has words here). Tasks append theirs.
+ export const REASON_TEXT: Record<string, string> = {
+   // the send gate (Task 5) and a message's own checks (Tasks 7, 8, 9)
+   QUIET_HOURS: "quiet hours",
+   NO_CONSENT: "no consent for this message",
+   OPTED_OUT: "they opted out",
+   A2P_NOT_APPROVED: "texts wait for A2P approval",
+   CLOSED_DAY: "the business is closed that day",
+   CAP_MARKETING: "the daily limit of marketing texts",
+   CAP_SMS: "the daily limit of texts",
+   CAP_CHASE: "one payment reminder a day",
+diff --git a/src/lib/automation/gallery.ts b/src/lib/automation/gallery.ts
+index 30fede2..3d5a1af 100644
+--- a/src/lib/automation/gallery.ts
++++ b/src/lib/automation/gallery.ts
+@@ -244,21 +244,22 @@ export function describeDefinition(def: WorkflowDefinition, names: GalleryNames
+       case "duration":
+         return `Wait ${duration(w.minutes)}`;
+       case "until":
+         return "Wait until a set date and time";
+       case "record": {
+         const what = w.field === "appointment.starts_at" ? "the appointment starts" : "the invoice is due";
+         if (w.offset_minutes === 0) return `Wait until ${what}`;
+         return `Wait until ${duration(Math.abs(w.offset_minutes))} ${w.offset_minutes < 0 ? "before" : "after"} ${what}`;
+       }
+       case "event":
+-        return `Wait up to ${limit(w.timeout_minutes)} for ${EVENT_WORDS[w.event] ?? "something to happen"}${timeout(w.on_timeout)}`;
++        // EN116: a wait that also ends by a time before the appointment says so
++        return `Wait up to ${limit(w.timeout_minutes)}${w.ends_by ? ` (and no later than ${duration(Math.abs(w.ends_by.offset_minutes))} before the appointment)` : ""} for ${EVENT_WORDS[w.event] ?? "something to happen"}${timeout(w.on_timeout)}`;
+       case "recurring":
+         return `Wait until ${recurringWords(w, def.settings.timezone)}`;
+       case "conditions":
+         return `Wait until ${when(w.when)}, for up to ${limit(w.timeout_minutes)}${timeout(w.on_timeout, "they are not met in time")}`;
+     }
+   }
+ 
+   function lines(list: WorkflowNode[]): string[] {
+     return list.flatMap((node): string[] => {
+       switch (node.type) {
+diff --git a/src/lib/automation/load.ts b/src/lib/automation/load.ts
+index 4e53a1d..98027b5 100644
+--- a/src/lib/automation/load.ts
++++ b/src/lib/automation/load.ts
+@@ -553,44 +553,47 @@ export async function loadRunLog(clientId: number, workflowId: number, filters:
+       id: e.id,
+       text: `${triggerSpec(e.kind)?.label ?? "An event"}, ${when(e.created_at)}: it could not be checked against this workflow (${reasonText(e.error_code)}).`,
+     })),
+   };
+ }
+ 
+ // A contact's runs, newest first (test runs left out), each with its workflow's name, status in words, step now and a link to its
+ // timeline; and the workflows a member may start for the contact by hand (on, with a "Started from a contact" trigger).
+ export async function loadContactRuns(clientId: number, contactId: number) {
+   const supabase = await createServerSupabase();
+-  const [runResult, workflowRows] = await Promise.all([
++  const [runResult, workflowRows, liveResult] = await Promise.all([
+     supabase
+       .from("enrollments")
+       .select("id, workflow_id, version_id, status, node_id, error_code, next_run_at")
+       .eq("client_id", clientId)
+       .eq("contact_id", contactId)
+       .eq("test", false)
+       .order("started_at", { ascending: false })
+       .order("id", { ascending: false })
+       .limit(20),
+     supabase.from("workflows").select("id, name, enabled, trigger_kinds, deleted_at").eq("client_id", clientId).order("name"),
++    // Task 23 fix round 1 (review M4): "Mark replied" while any run of theirs is going, the ones beyond the 20 listed too
++    supabase.from("enrollments").select("id", { count: "exact", head: true }).eq("client_id", clientId).eq("contact_id", contactId).eq("test", false).eq("status", "active"),
+   ]);
+   const runs = rows(runResult, "load the contact's runs");
++  rows(liveResult, "count the contact's live runs"); // a failed count is an error page, as every read here
+   const workflows = rows(workflowRows, "load the workflows");
+   const versionIds = [...new Set(runs.flatMap((r) => (r.version_id === null ? [] : [r.version_id])))];
+   const versionRows = versionIds.length ? rows(await supabase.from("workflow_versions").select("id, definition").eq("client_id", clientId).in("id", versionIds), "load the versions") : [];
+   const defs = new Map(versionRows.map((v) => [v.id, draftOf(v.definition)]));
+   const names = new Map(workflows.map((w) => [w.id, w.name]));
+   // a workflow in the trash (Task 78) has no run log until it is restored: its run points to the Deleted list
+   const trashed = new Set(workflows.filter((w) => w.deleted_at !== null).map((w) => w.id));
+   const now = Date.now();
+   return {
+     runs: runs.map((r) => ({
+       id: r.id,
+       workflow: names.has(r.workflow_id) ? `${names.get(r.workflow_id)}${trashed.has(r.workflow_id) ? " (deleted)" : ""}` : "A deleted workflow",
+       status: runStatus(r, now),
+       step: ["active", "paused", "failed"].includes(r.status) ? stepNames(r.version_id === null ? null : (defs.get(r.version_id) ?? null)).title(r.node_id) : "—",
+       href: trashed.has(r.workflow_id) ? `/clients/${clientId}/workflows?status=deleted` : `/clients/${clientId}/workflows/${r.workflow_id}/runs?run=${r.id}`,
+     })),
+     startable: workflows.filter((w) => w.enabled && w.deleted_at === null && w.trigger_kinds.includes("manual")).map((w) => ({ id: w.id, name: w.name })),
+     // Task 23: "Mark replied" shows while any of their runs is still going
+-    open: runs.some((r) => r.status === "active"),
++    open: (liveResult.count ?? 0) > 0,
+   };
+ }
+diff --git a/src/lib/automation/step.ts b/src/lib/automation/step.ts
+index 694ae7c..90b9c9a 100644
+--- a/src/lib/automation/step.ts
++++ b/src/lib/automation/step.ts
+@@ -10,21 +10,21 @@
+ // Logs carry codes and ids only, never a message, an address or a provider's words. History lines the executor writes itself hold codes,
+ // ids, times and placeholder keys (the step functions mask what they are given).
+ import { appUrl } from "@/lib/app-url";
+ import { emailSenderFor } from "@/lib/connectors/email";
+ import { SCOPE_FAILURES } from "@/lib/connectors/google/spec";
+ import type { Json, Tables, TablesUpdate } from "@/lib/database.types";
+ import { stripSensitive } from "@/lib/funding/sensitive";
+ import type { ScopedDb } from "@/lib/sync/scoped-db";
+ import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
+ import { actionSpec } from "./catalog";
+-import { loadAppointment, loadAppointmentById, loadFacts, matchesWhen, type RunAppointment } from "./conditions";
++import { appointmentOpen, loadAppointment, loadAppointmentById, loadFacts, matchesWhen, type RunAppointment } from "./conditions";
+ import { clientCopyProblem, contentCheck } from "./content";
+ import { findNode, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
+ import { failureTitle } from "./describe";
+ import { buildEffect, type Effect, loadRecord } from "./effects";
+ import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, ProviderError, retryDelayMs } from "./errors";
+ import { type ActionNode, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor } from "./executors";
+ import { linkToken } from "./links";
+ import { connectionProviders } from "./needs";
+ import { type PlaceholderContext, placeholderKeys, renderText } from "./placeholders";
+ import type { ActionSpec, Delivery, SubjectType } from "./registry";
+@@ -381,22 +381,22 @@ async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
+   // EF18: the appointment's start from Task 22; an invoice's due date waits for Task 24's reader
+   if (w.kind === "record") return w.field === "appointment.starts_at" ? runRecordWait(ctx, node, w, wait) : void (await stop(ctx, "failed", "NOT_BUILT"));
+   if (w.kind === "conditions") return runConditions(ctx, node, w, wait);
+ 
+   const armed = wait.node === node.id && (w.kind === "event" ? wait.event === w.event && typeof wait.timeout_at === "string" : typeof wait.until === "string");
+   if (!armed) {
+     let until: number;
+     if (w.kind === "duration") until = ctx.now + w.minutes * MINUTE;
+     else if (w.kind === "until") until = Date.parse(w.at);
+     else if (w.kind === "recurring") until = await nextFire(ctx, w);
+-    // EN18: an event wait's own timeout, else its limit
+-    else until = ctx.now + (w.timeout_minutes ?? node.max_days * 1_440) * MINUTE;
++    // EN18: an event wait's own timeout, else its limit; EN116: or its time around the appointment, if that comes first
++    else until = Math.min(ctx.now + (w.timeout_minutes ?? node.max_days * 1_440) * MINUTE, await endsBy(ctx, w) ?? Number.POSITIVE_INFINITY);
+     if (Number.isNaN(until)) return void (await stop(ctx, "failed", "INVALID_DEFINITION")); // no next time: not a recurring wait's days
+     if (until <= ctx.now) return passed(ctx, node);
+     if (until - ctx.now > node.max_days * DAY) return void (await stop(ctx, "exited", "WAIT_MAX"));
+     const time = iso(until);
+     const set = w.kind === "event" ? { node: node.id, event: w.event, timeout_at: time } : { node: node.id, until: time };
+     line(ctx, "waiting", null, { until: time });
+     return void (await apply(ctx, NONE, { node_id: node.id, next_run_at: time, wait: set }));
+   }
+ 
+   if (w.kind === "event" && wait.fired === w.event) {
+@@ -405,53 +405,69 @@ async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
+   }
+   const time = w.kind === "event" ? wait.timeout_at : wait.until;
+   const until = time ? Date.parse(time) : Number.NaN;
+   // the claim compared next_run_at with the database's clock; a run whose next_run_at is before its wait's time was woken early
+   if ((ms(ctx.run.next_run_at) ?? Number.POSITIVE_INFINITY) < until) {
+     const set = w.kind === "event" ? { node: node.id, event: w.event, timeout_at: time } : { node: node.id, until: time };
+     return void (await apply(ctx, NONE, { node_id: node.id, next_run_at: iso(until), wait: set }));
+   }
+   if (w.kind === "event") {
+     line(ctx, "resumed", "WAIT_TIMEOUT");
+-    return void (await apply(ctx, NONE, { node_id: w.on_timeout[0]?.id ?? next }));
++    // EN116: a wait bounded by the appointment takes its timeout steps only while the visit is still ahead
++    const ahead = !w.ends_by || (await visitAhead(ctx));
++    return void (await apply(ctx, NONE, { node_id: (ahead ? w.on_timeout[0]?.id : undefined) ?? next }));
+   }
+   await apply(ctx, NONE, { node_id: next });
+ }
+ 
++// An event wait's end around the run's appointment (Task 23, EN116: the reminders' wait for a reply ends 2 hours before the visit at the
++// latest), or null with no appointment to read.
++async function endsBy(ctx: StepContext, w: Extract<WaitNode["wait"], { kind: "event" }>): Promise<number | null> {
++  if (!w.ends_by) return null;
++  const appointment = await loadAppointment(ctx.db, ctx.run, ctx.now);
++  return appointment ? Date.parse(appointment.starts_at) + w.ends_by.offset_minutes * MINUTE : null;
++}
++async function visitAhead(ctx: StepContext): Promise<boolean> {
++  const appointment = await loadAppointment(ctx.db, ctx.run, ctx.now);
++  return !!appointment && appointmentOpen(appointment) && Date.parse(appointment.starts_at) > ctx.now;
++}
++
+ // A time around the run's appointment (Task 22, EF18): its start plus the offset (-1440 is a day before), the appointment read as the
+ // branches read it (the run's own, else the contact's next booked or confirmed one). The run waits for that time and for
+ // appointment.changed (the matcher wakes a run waiting for an event of its contact or subject): a change comes back here as a new visit and
+ // works the time out again from the new start, so a moved appointment moves its reminders. One already past follows if_passed.
+ // Review I1: the appointment is read again at every visit, the time's own included, because some moves wake nothing (a quiet full sync, a
+ // move matched while the run was leased here): gone ends the run (NO_APPOINTMENT), cancelled or over ends it (APPOINTMENT_CLOSED), and
+ // one moved later than the time the wait was set for waits for its new time. The stored time, not the app's clock, decides "moved
+ // later" (the claim compared next_run_at with the database's clock, M7).
+ // Re-review N1: the wait keeps the appointment it was set for (wait.appointment) and reads that one again by id, so a contact's later
+ // booking never takes its place. A cancellation always ends it; a no-show or a completed visit ends only a wait before the visit (a
+ // reminder): a wait after it ("2 hours after the appointment") is for exactly that visit.
+ const CHANGED = "appointment.changed";
++const ON_TIME_MS = 5 * MINUTE; // [A] EN116
+ const closed = (appointment: RunAppointment, offset: number) =>
+   appointment.status === "cancelled" || (offset < 0 && (appointment.status === "no_show" || appointment.status === "completed"));
+ async function runRecordWait(ctx: StepContext, node: WaitNode, w: Extract<WaitNode["wait"], { kind: "record" }>, wait: RunWait) {
+   const armed = wait.node === node.id && wait.event === CHANGED && typeof wait.timeout_at === "string" && wait.fired !== CHANGED;
+   const kept = wait.node === node.id && typeof wait.appointment === "number" ? wait.appointment : null;
+   const appointment = kept === null ? await loadAppointment(ctx.db, ctx.run, ctx.now) : await loadAppointmentById(ctx.db, ctx.run.client_id, kept);
+   if (!appointment) return void (await stop(ctx, "exited", "NO_APPOINTMENT"));
+   if (closed(appointment, w.offset_minutes)) return void (await stop(ctx, "exited", "APPOINTMENT_CLOSED"));
+   const until = Date.parse(appointment.starts_at) + w.offset_minutes * MINUTE;
+   const arm = (quiet: boolean) => {
+     const time = iso(until);
+     if (!quiet) line(ctx, "waiting", null, { until: time });
+     return apply(ctx, NONE, { node_id: node.id, next_run_at: time, wait: { node: node.id, event: CHANGED, timeout_at: time, appointment: appointment.id } });
+   };
+   if (!armed) {
+-    if (until <= ctx.now) return passed(ctx, node);
++    // EN116: reached within a few minutes after its time (the step before it ended right then, and the tick ran a little later), it is on time
++    if (until <= ctx.now) return until >= ctx.now - ON_TIME_MS ? void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) })) : passed(ctx, node);
+     if (until - ctx.now > node.max_days * DAY) return void (await stop(ctx, "exited", "WAIT_MAX"));
+     return void (await arm(false));
+   }
+   const set = Date.parse(wait.timeout_at!);
+   const early = (ms(ctx.run.next_run_at) ?? Number.POSITIVE_INFINITY) < set; // woken before its time (a retry)
+   // at its time with the appointment where it was (or earlier): it goes on
+   if (!early && until <= set) return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
+   // moved later since the wait was set, or woken early: it waits for the time the appointment gives now
+   if (until - ctx.now > node.max_days * DAY) return void (await stop(ctx, "exited", "WAIT_MAX"));
+   // re-review N2: moved earlier into the past, as on arrival (if_passed); fix round 3: its own time just came, so it goes on
+diff --git a/tests/integration/templates-e2.test.ts b/tests/integration/templates-e2.test.ts
+index 8cf8d03..5173c3b 100644
+--- a/tests/integration/templates-e2.test.ts
++++ b/tests/integration/templates-e2.test.ts
+@@ -168,20 +168,48 @@ test("reminders: confirmation now, 24 h and 2 h before, and a moved appointment
+   expect(email.sent).toHaveLength(2);
+ 
+   // 2 hours before: the last reminder, and the run is done
+   await due(run.id);
+   await tick({ now: () => later - 2 * HOUR, providers: { email: email.sender } });
+   expect(email.sent).toHaveLength(3);
+   expect(email.sent[2]!.body).toContain(when(later));
+   expect((await runOf(workflowId)).status).toBe("completed");
+ });
+ 
++// Fix round 1 (EN116): booked 6 hours ahead, the day-before reminder has passed and the wait for a reply ends 2 hours before the visit, so
++// the 2-hour reminder still goes and the call task is made before the visit, never after it.
++test("reminders: a booking 6 h before the visit gets the confirmation and the 2-hour reminder, and no call task after the visit", async () => {
++  const c = await client("Same day");
++  const ana = await contact(c);
++  const { workflowId } = await publishWorkflow(fx, { id: c }, template("appointment_reminders"));
++  const email = fakeEmail();
++  const T0 = minute(Date.now());
++  const start = T0 + 6 * HOUR;
++  await appointment(c, ana, start);
++
++  await tick({ now: () => T0, providers: { email: email.sender } });
++  expect(email.sent).toHaveLength(1); // the confirmation; the day-before reminder's time has passed
++  let run = await runOf(workflowId);
++  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_reply001", start - 2 * HOUR]);
++
++  // the wait for a reply ends 2 hours before (the tick a little after that): the call task, then the 2-hour reminder at once
++  await due(run.id);
++  await tick({ now: () => start - 2 * HOUR + 30_000, providers: { email: email.sender } });
++  expect(email.sent).toHaveLength(2);
++  expect(email.sent[1]!.body).toContain(when(start));
++  const tasks = ok(await admin.from("tasks").select("title, due_at").eq("client_id", c), "read the tasks");
++  expect(tasks.map((t) => t.title)).toEqual(["Call Ana to confirm"]);
++  expect(Date.parse(tasks[0]!.due_at!)).toBeLessThan(start);
++  run = await runOf(workflowId);
++  expect(run.status).toBe("completed");
++});
++
+ test("reminders: a cancelled appointment ends them", async () => {
+   const c = await client("Cancelled");
+   const ana = await contact(c);
+   const { workflowId } = await publishWorkflow(fx, { id: c }, template("appointment_reminders"));
+   const email = fakeEmail();
+   const id = await appointment(c, ana, minute(Date.now()) + 3 * DAY);
+   await tick({ providers: { email: email.sender } });
+   expect(email.sent).toHaveLength(1);
+   ok(await admin.from("appointments").update({ status: "cancelled" }).eq("id", id).select("id"), "cancel the appointment");
+   await tick({ providers: { email: email.sender } });
+@@ -254,20 +282,44 @@ test("no-show rebook sends within an hour, again after 2 days, then a task", asy
+   expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_days0001", T0 + HOUR + 2 * DAY]);
+ 
+   await due(run.id);
+   await tick({ now: () => T0 + HOUR + 2 * DAY, providers: { email: email.sender } });
+   expect(email.sent).toHaveLength(2);
+   expect(email.sent[1]!.body).toContain("https://book.example.test/northside");
+   expect(await tasksOf(c)).toEqual(["Call to rebook"]);
+   expect((await runOf(workflowId)).status).toBe("completed");
+ });
+ 
++// Fix round 1 (EN117): a customer who books again after the first rebook email is not asked again.
++test("no-show rebook ends when they book again", async () => {
++  const c = await client("Rebooked");
++  const ana = await contact(c);
++  const { workflowId } = await publishWorkflow(fx, { id: c }, template("no_show_rebook"));
++  const email = fakeEmail();
++  const T0 = minute(Date.now());
++  const id = await appointment(c, ana, T0 - 2 * HOUR);
++  ok(await admin.from("appointments").update({ status: "no_show" }).eq("id", id).select("id"), "mark the no-show");
++  await tick({ now: () => T0, providers: { email: email.sender } });
++  let run = await runOf(workflowId);
++  await due(run.id);
++  await tick({ now: () => T0 + HOUR, providers: { email: email.sender } });
++  expect(email.sent).toHaveLength(1);
++
++  // they book a new time through the booking page
++  await appointment(c, ana, T0 + 3 * DAY);
++  await tick({ now: () => T0 + HOUR + MINUTE, providers: { email: email.sender } });
++  run = await runOf(workflowId);
++  expect([run.status, run.error_code]).toEqual(["exited", "GOAL"]);
++  expect(email.sent).toHaveLength(1);
++  expect(await tasksOf(c)).toEqual([]);
++});
++
+ test("review request ends when the link is clicked", async () => {
+   const c = await client("Reviews");
+   const ana = await contact(c);
+   ok(
+     await admin.from("consents").insert({ client_id: c, contact_id: ana, channel: "email", purpose: "marketing", status: "granted", source: "form", captured_at: iso(Date.now() - MINUTE) }).select("id"),
+     "record consent",
+   );
+   const pipeline = ok(await admin.from("pipelines").insert({ client_id: c, key: "sales", name: "Sales" }).select("id").single(), "add a pipeline");
+   const won = ok(await admin.from("pipeline_stages").insert({ client_id: c, pipeline_id: pipeline.id, key: "won", name: "Won", kind: "won" }).select("id").single(), "add a won stage");
+   const { workflowId } = await publishWorkflow(fx, { id: c }, template("review_request"));
+diff --git a/tests/unit/automation/load.test.ts b/tests/unit/automation/load.test.ts
+index 68754f9..c149bb8 100644
+--- a/tests/unit/automation/load.test.ts
++++ b/tests/unit/automation/load.test.ts
+@@ -145,16 +145,21 @@ test("a contact's run of a deleted workflow is named as deleted and links to the
+   ]);
+   const { runs, startable, open } = await loadContactRuns(7, 12);
+   expect(runs).toEqual([
+     expect.objectContaining({ workflow: "Old promo (deleted)", status: "Ended: the workflow was deleted", href: "/clients/7/workflows?status=deleted" }),
+     expect.objectContaining({ workflow: "Kept", href: "/clients/7/workflows/5/runs?run=31" }),
+   ]);
+   expect(startable).toEqual([{ id: 5, name: "Kept" }]);
+   expect(open).toBe(false); // Task 23: nothing going, so no "Mark replied"
+ });
+ 
+-// Task 23: "Mark replied" shows on the contact page while one of their runs is still going.
+-test("a contact with a run still going can be marked as replied", async () => {
+-  fake.ok("enrollments.select", [{ id: 32, workflow_id: 5, version_id: null, status: "active", error_code: null, node_id: null, next_run_at: null }]);
++// Task 23: "Mark replied" shows on the contact page while one of their runs is still going. Fix round 1 (review M4): whether one is going is
++// its own count of the contact's active runs, so a live run older than the 20 listed still counts.
++test("a contact with a run still going can be marked as replied, even beyond the 20 runs listed", async () => {
++  const done = Array.from({ length: 20 }, (_, i) => ({ id: 100 + i, workflow_id: 5, version_id: null, status: "completed", error_code: null, node_id: null, next_run_at: null }));
++  fake.okOnce("enrollments.select", done);
++  fake.count("enrollments.select", 1);
+   fake.ok("workflows.select", [{ id: 5, name: "Speed to lead", enabled: true, trigger_kinds: ["lead.received"], deleted_at: null }]);
+   expect((await loadContactRuns(7, 12)).open).toBe(true);
++  const counted = fake.all("enrollments.select").find((call) => JSON.stringify(call.filters).includes('"status","active"'));
++  expect(counted?.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "contact_id", 12], ["eq", "test", false], ["eq", "status", "active"]]));
+ });
+diff --git a/tests/unit/automation/step.test.ts b/tests/unit/automation/step.test.ts
+index f9dc7ab..e456ca1 100644
+--- a/tests/unit/automation/step.test.ts
++++ b/tests/unit/automation/step.test.ts
+@@ -533,20 +533,60 @@ describe("a time around the appointment", () => {
+ 
+   // Fix round 3: made due just before its time and claimed just after it, with the appointment where it was: the reminder still goes
+   test("claimed early by the database's clock but after its time by ours, an unchanged appointment goes on, whatever if_passed says", async () => {
+     const db = stub({}, null, null, appointment(NOW + DAY_MS - 30_000));
+     const exitIfPassed: WorkflowNode = { ...before(), if_passed: "exit" } as WorkflowNode;
+     await runStep(context(db.db, [exitIfPassed, after], { ...forAppointment, next_run_at: iso(NOW - 60_000), wait: { node: "n_wait0001", event: "appointment.changed", timeout_at: iso(NOW - 30_000), appointment: 9 } }));
+     expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+     expect(db.call("engine_stop")).toBeUndefined();
+   });
+ 
++  // Task 23 fix round 1 (EN116): the reminders' wait for a reply ends no later than 2 hours before the visit, its "call to confirm" task is
++  // made only while the visit is ahead, and a time around the appointment reached moments after it (the tick's lag) is on time.
++  const replyWait = (): WorkflowNode =>
++    ({
++      id: "n_reply001",
++      type: "wait",
++      wait: { kind: "event", event: "message.replied", timeout_minutes: 1200, ends_by: { field: "appointment.starts_at", offset_minutes: -120 }, on_timeout: [{ id: "n_call0001", type: "action", kind: "create_task", params: { title: "Call" } }] },
++      max_days: 1,
++    }) as WorkflowNode;
++
++  test("a wait for a reply bounded by the appointment ends at the sooner of its timeout and 2 hours before the visit", async () => {
++    let db = stub({}, null, null, appointment(NOW + 6 * 3_600_000));
++    await runStep(context(db.db, [replyWait(), after], forAppointment));
++    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_reply001", next_run_at: iso(NOW + 4 * 3_600_000), wait: { event: "message.replied", timeout_at: iso(NOW + 4 * 3_600_000) } } });
++    db = stub({}, null, null, appointment(NOW + 3 * DAY_MS));
++    await runStep(context(db.db, [replyWait(), after], forAppointment));
++    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_reply001", next_run_at: iso(NOW + 20 * 3_600_000) } });
++  });
++
++  test("its time out runs the call task while the visit is ahead, and skips it once the visit has started", async () => {
++    const due = { ...forAppointment, next_run_at: iso(NOW), wait: { node: "n_reply001", event: "message.replied", timeout_at: iso(NOW) } };
++    let db = stub({}, null, null, appointment(NOW + 2 * 3_600_000));
++    await runStep(context(db.db, [replyWait(), after], due));
++    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_call0001" } });
++    db = stub({}, null, null, appointment(NOW - 60_000));
++    await runStep(context(db.db, [replyWait(), after], due));
++    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
++  });
++
++  test("a time around the appointment reached within 5 minutes after it is on time; later it follows if_passed", async () => {
++    const twoHours = (): WorkflowNode => ({ id: "n_wait0001", type: "wait", wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -120 }, max_days: 30, if_passed: "skip" }) as WorkflowNode;
++    const remind: WorkflowNode = { id: "n_remind01", type: "action", kind: "add_tag", params: { tag: "reminded" } };
++    let db = stub({}, null, null, appointment(NOW + 2 * 3_600_000 - 30_000));
++    await runStep(context(db.db, [twoHours(), remind, after], forAppointment));
++    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_remind01" } });
++    db = stub({}, null, null, appointment(NOW + 3_600_000));
++    await runStep(context(db.db, [twoHours(), remind, after], forAppointment));
++    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
++  });
++
+   test("at its time: an appointment unchanged (or moved earlier) goes on", async () => {
+     for (const start of [NOW + DAY_MS, NOW + DAY_MS - 3_600_000]) {
+       const db = stub({}, null, null, appointment(start, "confirmed"));
+       await runStep(context(db.db, [before(), after], atItsTime(iso(NOW))));
+       expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+     }
+   });
+ });
+ 
+ describe("every step-function call follows EN43 (EN45)", () => {
+diff --git a/tests/unit/packs/content.test.ts b/tests/unit/packs/content.test.ts
+index 85c7aeb..5e56c8a 100644
+--- a/tests/unit/packs/content.test.ts
++++ b/tests/unit/packs/content.test.ts
+@@ -804,27 +804,30 @@ test("appointment reminders: a confirmation, a reminder a day before, a call tas
+   expect(pack("hvac").workflows!.appointment_reminders!.name).toBe("Appointment reminders");
+   const def = strict("appointment_reminders");
+   expect(def.triggers.map((t) => [t.kind, t.params])).toEqual([["appointment.booked", {}]]);
+   expect(def.settings.subject).toBe("appointment");
+   expect(def.goals).toEqual([{ on: "appointment.cancelled", then: { exit: true } }]);
+   expect(shape("appointment_reminders")).toEqual(["0:send_email", "0:wait", "0:send_email", "0:wait", "1:create_task", "0:wait", "0:send_email"]);
+   const [confirm, day, , reply, hours] = def.nodes;
+   expect(confirm).toMatchObject({ purpose: "transactional", params: { body: expect.stringContaining("{{appointment.when}}") } });
+   expect(day).toMatchObject({ wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -1440 }, if_passed: "skip" });
+   expect(reply).toMatchObject({ wait: { kind: "event", event: "message.replied", timeout_minutes: 1200, on_timeout: [{ kind: "create_task", params: { title: "Call {{contact.first_name}} to confirm" } }] } });
++  // fix round 1 (EN116): the wait for a reply ends no later than 2 hours before the visit, so the 2-hour reminder always has its turn
++  expect(reply).toMatchObject({ wait: { ends_by: { field: "appointment.starts_at", offset_minutes: -120 } } });
+   expect(hours).toMatchObject({ wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -120 } });
+ });
+ 
+ test("no-show rebook: an email with the booking link after an hour, another after 2 days, then a call task", () => {
+   expect(pack("hvac").workflows!.no_show_rebook!.name).toBe("No-show rebook");
+   const def = strict("no_show_rebook");
+   expect(def.triggers.map((t) => [t.kind, t.params])).toEqual([["appointment.no_show", {}]]);
++  expect(def.goals).toEqual([{ on: "appointment.booked", then: { exit: true } }]); // fix round 1 (EN117): booked again, it ends
+   expect(def.settings.subject).toBe("appointment");
+   expect(shape("no_show_rebook")).toEqual(["0:wait", "0:send_email", "0:wait", "0:send_email", "0:create_task"]);
+   const [hour, email, days, , task] = def.nodes;
+   expect(hour).toMatchObject({ wait: { kind: "duration", minutes: 60 } });
+   expect(email).toMatchObject({ params: { body: expect.stringContaining("{{business.booking_link}}") } });
+   expect(days).toMatchObject({ wait: { kind: "duration", minutes: 2880 } });
+   expect(task).toMatchObject({ params: { title: "Call to rebook" } });
+ });
+ 
+ test("review request: a day after a deal is won, the review link; a reminder 3 days later; a click or a review ends it", () => {

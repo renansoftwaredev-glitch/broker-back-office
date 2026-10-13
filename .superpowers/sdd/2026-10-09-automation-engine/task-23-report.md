@@ -154,3 +154,60 @@ One run each, after 6425723 (the e2e follow-ups after it change spec files only)
 
 The dev-server line "The destination stream errored while writing data" appeared twice in each whole run (seen since Task 13); no test failed
 on it. Nothing of mine is left running.
+
+## Fix round 1 (EN116, EN117, M3, M4, M5)
+
+Status: DONE. Commit 687cf61 fix(templates): the reminders' reply wait ends 2 hours before the visit and calls only while it is ahead; a
+rebooked no-show ends; Mark replied counts every live run; live regions stay rendered (EN116, EN117, review M3-M5). Staged by path, not
+pushed. Packs stay at version 3 (no bump). No SQL change: no migration, gen:types no diff.
+
+### Per finding
+- **EN116 (M1)**: the engine can now bound an event wait by a record time, which is a small change; branches cannot compare hours.
+  - `definition.ts`: the event wait has an optional `ends_by: { field: "appointment.starts_at", offset_minutes ≤ 0 }`.
+  - `step.ts` `runWait`: on arrival the timeout is the sooner of `timeout_minutes` and the appointment's start plus the offset. If that
+    time has already passed, the wait follows `passed()` as before, so no call task is made.
+  - At the timeout, a wait with `ends_by` runs its on_timeout steps only while the visit is still ahead: the appointment exists, is booked
+    or confirmed, and starts after `now`. Otherwise it goes to the next step.
+  - `runRecordWait`: a record time reached within 5 minutes after it (`ON_TIME_MS` [A]) counts as on time, so the run goes on instead of
+    taking if_passed. Reason: the reply wait ends exactly at the −2 h point, and the tick runs a moment later; without this the 2-hour
+    reminder would be skipped.
+  - Template: `n_reply001` gets `ends_by {appointment.starts_at, −120}`.
+  - Words: gallery.ts says "(and no later than 2 hours before the appointment)"; the builder's wait card adds a line. The test run does
+    not read record waits (unchanged: NOT_BUILT).
+- **EN117 (M2)**: `no_show_rebook` goals = `appointment.booked` → exit. The match is on the contact: a new booking is a new appointment,
+  matched through the run's contact_id.
+- **M3**: both live regions in contact-automations.tsx use `min-h-5 text-sm`, as contact-forms.tsx does, instead of `empty:hidden`.
+- **M4**: `loadContactRuns` counts the contact's live runs with its own query (`count: exact, head`, client, contact, not test,
+  status active). `open = count > 0`; a failed count is an error page, as every other read there.
+- **M5**: `DONE_SKIPPED` now sits above REASON_TEXT's header comment, so that comment describes REASON_TEXT again.
+
+### RED (tests first)
+- Unit step.test.ts: 3 failed / 93 passed.
+  - The bounded wait armed at the 20 h timeout instead of start − 2 h.
+  - The call task ran after the visit had started.
+  - A −2 h wait reached 30 s late took if_passed skip.
+- Unit content.test.ts: 2 failed (no `ends_by`; no-show goals empty).
+- Unit load.test.ts: 1 failed (`open` false with 20 completed runs listed and one live run counted).
+- Integration templates-e2: 2 failed / 7 passed.
+  - 6 h booking: next_run_at was start + 14 h, not start − 2 h.
+  - Rebooked no-show: `['active', null]`, expected `['exited', 'GOAL']`.
+
+### GREEN and checks
+| Step | Result |
+|---|---|
+| unit content + automation | 1183 passed |
+| templates-e2.test.ts | 9 passed (the 3-day case unchanged; + the 6 h booking; + the rebooked no-show) |
+| `npx supabase db reset && npm run seed:packs && npm run demo:seed` | 0 / "Seeded 13 new pack(s)" / 0 |
+| `npm run test:db` | 66 files, 3779 tests, PASS |
+| `npm test` | 161 files, 4259 passed |
+| `npm run test:int` | 28 files, 233 passed |
+| `npm run typecheck` / `npm run lint` | exit 0 / exit 0 |
+| `npm run gen:types` | no diff |
+| `npx playwright test tests/e2e/workflows.spec.ts tests/e2e/clients-contacts.spec.ts` | 45 passed (3.2 m) |
+| `npm run demo:reset` | exit 0 |
+
+### Notes
+- The 5-minute "on time" margin applies to every time around an appointment reached on arrival. A step before it that ends up to 5
+  minutes late no longer skips it.
+- A booking made less than 2 hours before the visit gets the confirmation only: the reply wait's end has passed, and the 2-hour reminder's
+  time is more than 5 minutes past. No call task is made.
