@@ -174,7 +174,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     // cannot be made, this signer's drawing goes again (fix round 1, M6)
     let stored: { id: number; sha256: string };
     try {
-      stored = await storeSigned(db, admin, link.signerId, await stampLast(db, admin, link, signers, original, { name, method, png, signedAt, ip, userAgent }, fields));
+      stored = await storeSigned(db, admin, link.signerId, await stampLast(db, admin, link, signers, original, { name, method, png, signedAt, ip, userAgent }));
     } catch (caught) {
       await removeSigned(db, admin, drawing);
       throw caught;
@@ -218,9 +218,14 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
 type Current = { name: string; method: "typed" | "drawn"; png?: Uint8Array; signedAt: Date; ip: string | null; userAgent: string | null };
 
 // The signed copy the last signer's route stores: every signer in order, each with their drawing (read again from the vault) or typed name,
-// their consent, whether they saw the document, their own events and, when hosted, the host's email. `current` is the signer signing now.
-async function stampLast(db: ScopedDb, admin: ReturnType<typeof createAdminSupabase>, link: SigningLink, signers: SignerRow[], original: Uint8Array, current: Current, fields: FieldRow[]) {
+// their consent, whether they saw the document, their own events and, when hosted, the host's email; and every field (Task 85b). `current`
+// is the signer signing now.
+async function stampLast(db: ScopedDb, admin: ReturnType<typeof createAdminSupabase>, link: SigningLink, signers: SignerRow[], original: Uint8Array, current: Current) {
   const { name, method, png, signedAt, ip, userAgent } = current;
+  // the fields as they are now: this signer's own typed values were filled a moment ago (Task 85b)
+  const { data: fieldData, error: fieldsError } = await db.select("signing_fields", FIELD_COLUMNS).eq("request_id", link.requestId).order("id");
+  if (fieldsError) throw failure("read the fields", fieldsError.code);
+  const fields = (fieldData ?? []) as unknown as FieldRow[];
   const { data: eventData, error: eventsError } = await db
     .select("signing_events", "signer_id, kind, at, ip, user_agent, email, detail")
     .in("signer_id", signers.map((s) => s.id))
