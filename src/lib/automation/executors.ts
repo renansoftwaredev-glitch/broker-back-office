@@ -15,6 +15,7 @@ import { appointmentOpen, loadAppointment } from "./conditions";
 import type { WorkflowNode } from "./definition";
 import { DbError, ProviderError } from "./errors";
 import { connectionProviders } from "./needs";
+import { redact } from "./redact";
 import type { StepContext } from "./step";
 
 export type ActionNode = Extract<WorkflowNode, { type: "action" }>;
@@ -118,7 +119,8 @@ const internalNotice: Executor = async (ctx, node, key, step) => {
   const notice = noticeOf(node);
   const { users, assignee, note } = await noticeUsers(ctx, notice.to);
   const name = await workflowName(ctx);
-  const words = stripSensitive(notice.message ?? "").text.trim();
+  // the message as the task and the alert keep it: no SSN, card number or link token (a {{review.link}} included), Task 5's rules
+  const words = (redact(notice.message ?? "") as string).trim();
   if (notice.channels.includes("task")) {
     const { error } = await ctx.db.upsert(
       "tasks",

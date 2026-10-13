@@ -3,7 +3,7 @@
 // assigned tells the owners and admins and says so, and Task 21's older step still makes its task and its email. The email sender is a
 // fake that records what it was given (and can fail once, to retry the step).
 import { randomUUID } from "node:crypto";
-import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 import { describeEvent } from "@/lib/automation/describe";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { ProviderError } from "@/lib/automation/errors";
@@ -155,4 +155,21 @@ test("the same alert from the same workflow within 10 minutes shows once, with a
   await tick();
 
   expect(await alertsOf(c)).toEqual([{ user_id: owner.id, text: "A new lead came in", link: expect.stringMatching(new RegExp(`^/clients/${c}/contacts/\\d+$`)), repeats: 3 }]);
+});
+
+test("the task and the alert never keep a link token, even one the message asks for", async () => {
+  vi.stubEnv("APP_URL", "http://app.example.test");
+  vi.stubEnv("LINK_TOKEN_SECRET", "integration-alerts-link-secret-0123456789");
+  try {
+    const c = await client("Redacted");
+    await publishWorkflow(fx, { id: c }, flow([notice({ to: { user_id: owner.id }, channels: ["task", "in_app"], message: "Their link: {{unsubscribe.link}}" })]));
+    await contact(c);
+    await tick();
+
+    const [task] = ok(await admin.from("tasks").select("title").eq("client_id", c), "read the tasks");
+    const [alert] = await alertsOf(c);
+    expect([task!.title, alert!.text]).toEqual(["Their link: [unsubscribe link]", "Their link: [unsubscribe link]"]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
