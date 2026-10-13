@@ -261,3 +261,38 @@ Each was run once, after `npx supabase db reset && npm run seed:packs && npm run
 ### Notes
 - `handleInboundSms` gained the outcome `"no_number"`. Tasks 59 and 70 should treat it as "nothing to suppress".
 - The callback's `To` is signed by Twilio (it is part of the HMAC), so it is trusted as much as the rest of the callback.
+
+## Fix round 2 (OPTOUT keyword, collapsed letters)
+
+Commit: 38ea901 fix(twilio): OPTOUT stays Twilio's keyword, and a short keyword spelt out letter by letter counts (2 files, staged by path, not pushed).
+
+### Changes (`src/lib/connectors/sms-inbound.ts`)
+- **OPTOUT is Twilio's keyword again (EN118).**
+  - `optout` is back in the matching set, and the rewrite of `optout` to "opt out" is gone.
+  - "OPTOUT" alone is `opt_out_keyword`, so Trifecta sends no confirmation.
+  - "Opt-out" and "opt out" stay `opt_out_phrase`: punctuation becomes a space, giving the FCC's two words, which Twilio does not catch.
+  - "optout please" stays a phrase through the filler rule.
+- **Collapsed letters, [A] at most 12 letters (`COLLAPSE_MAX_LETTERS`).**
+  - A text with at most 12 letters is also compared, with every space removed, against the eight keywords.
+  - So "S.T.O.P", "s t o p", "un-subscribe" and "Q-U-I-T!" are `opt_out_keyword`.
+  - A collapsed "optout" that was not typed as one word ("o-p-t o-u-t") is `opt_out_phrase`, because Twilio's one-word matcher does not
+    catch it.
+  - The check runs after the exact keyword, opt-in and help checks, and before the filler and phrase rules.
+
+### TDD evidence
+- **New unit rows:**
+  - OPTOUT → `opt_out_keyword`; the keyword-map rows again include all eight.
+  - "S.T.O.P", "s t o p", "un-subscribe" and "Q-U-I-T!" → `opt_out_keyword`.
+  - Guard rows: "see you" → `reply`, "the end" → `reply`; "end it" stays an `opt_out_phrase` row.
+- **RED:** 6 failed (OPTOUT twice, through the map row and the explicit row, plus the four spelt-out rows).
+- **GREEN:** `opt-out.test.ts` 68/68; the describe guard 26/26.
+
+### Commands and outputs
+| Command | Output |
+|---|---|
+| `npx vitest run tests/unit/connectors/opt-out.test.ts` | 68 passed |
+| `NODE_OPTIONS=--max-old-space-size=4096 npx vitest run --config vitest.integration.config.ts tests/integration/connectors-twilio-inbound.test.ts` | 15 passed |
+| `npm test` | 164 files, 4338 passed |
+| `npm run typecheck` / `npm run lint` | clean / clean (exit 0) |
+
+No SQL change, so no db reset and no test:db run. No page changed, so no e2e.

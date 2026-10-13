@@ -725,3 +725,4 @@ Task 28: re-review 1 (opus; task-28-re-review-1.md): I1, M1, M2, M3, M4, M6 ADDR
 Task 28: fix round 1/5 (6 addressed, 1 open — OPTOUT keyword; commits 846ce1f..8a7b0f3).
 Ruling: round 2 restores OPTOUT as opt_out_keyword (no Trifecta confirmation; "Opt-out"/"opt out" stay phrases) and adds the collapsed-letters check (text with spaces removed, ≤ 12 letters, matched against the eight keywords) so "S.T.O.P"/"un-subscribe" count — cost: none.
 Task 28: fix round 2 sent (resume implementer).
+Task 28: fix round 2 implementer DONE 38ea901 (OPTOUT keyword again; ≤ 12-letter collapsed-letters check: S.T.O.P, un-subscribe, Q-U-I-T! → keyword; 'o-p-t o-u-t' → phrase; RED 6 unit rows; opt-out unit 68/68, inbound int 15/15, unit 4338, typecheck/lint clean). Scoped re-review 2 (resume reviewer, 8a7b0f3..38ea901).
