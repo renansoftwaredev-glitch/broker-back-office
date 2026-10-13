@@ -679,3 +679,5 @@ Task 23: re-review 2 (opus; task-23-re-review-2.md): the margin cap ADDRESSED; n
 Task 23: fix round 2/5 (1 addressed, 0 open; commits 687cf61..5d0c276).
 Task 23: complete (commits 580e702..5d0c276, review approved, 2 fix rounds). PHASE E2 GATE PASSED on 5d0c276 (test:db 3779/66, unit 4260/161, int 233/28, typecheck/lint clean, gen:types none, build OK, whole e2e 262/262).
 Task 27: implementer dispatched (opus; brief, verify, carries 1–15, EN111–EN115).
+Task 27: BASE dad5b25.
+Task 28: brief extracted (task-28-brief.md); verify-first dispatched (sonnet: Twilio Advanced Opt-Out, inbound webhook, FCC TCPA revocation rule, CTIA → task-28-verify.md).
