@@ -1,0 +1,208 @@
+d35c4da fix(twilio): a keyword spelt out or broken up is confirmed once, since Twilio's matcher misses it; more stop phrases
+diff --git a/src/lib/connectors/sms-inbound.ts b/src/lib/connectors/sms-inbound.ts
+index c01cd8a..895ea2a 100644
+--- a/src/lib/connectors/sms-inbound.ts
++++ b/src/lib/connectors/sms-inbound.ts
+@@ -6,68 +6,82 @@ import { DbError, ProviderError } from "@/lib/automation/errors";
+ import { normalizePhone } from "@/lib/contacts/phone";
+ import { prepareImportRows } from "@/lib/contacts/prepare-import";
+ import type { Json } from "@/lib/database.types";
+ import type { ScopedDb } from "@/lib/sync/scoped-db";
+ import { failureCode } from "@/lib/sync/worker";
+ import { smsSenderFor } from "./sms";
+ 
+ /** Twilio's eight opt-out keywords (verify row 2), any case. Twilio blocks the number and replies to each by itself, free (rows 1, 5, 6). */
+ export const OPT_OUT_KEYWORDS = ["stop", "stopall", "unsubscribe", "cancel", "end", "quit", "revoke", "optout"] as const;
+ /** [A] Plain-language opt-outs, anywhere in a text (the build's own list, not the FCC's: row 35). Twilio catches none of them. */
+-export const OPT_OUT_PHRASES = ["stop texting", "stop messaging", "remove me", "unsubscribe me", "do not text", "don't text", "take me off", "opt out", "no more texts"] as const;
++export const OPT_OUT_PHRASES = [
++  "stop texting",
++  "stop messaging",
++  "stop texts",
++  "stop messages",
++  "stop sending",
++  "stop the texts",
++  "stop all texts",
++  "stop sending me texts",
++  "remove me",
++  "unsubscribe me",
++  "do not text",
++  "don't text",
++  "take me off",
++  "opt out",
++  "no more texts",
++] as const;
+ 
+ export type InboundClass = "opt_out_keyword" | "opt_out_phrase" | "opt_in" | "help" | "reply";
+ // no_number: an opt-out from a sender with no E.164 number (a short code, say): nothing could be suppressed (review M3)
+ export type InboundOutcome = "opt_out" | "opt_in" | "reply" | "duplicate" | "no_number";
+ 
+ // Case, full-width letters, punctuation and extra spaces never matter (CTIA 5.1.3, verify row 44). An apostrophe is dropped ("don't" is
+ // "dont"); any other punctuation separates words ("stop,please"; "Opt-out" reads as the FCC's two words "opt out", review M4).
+ const normalise = (text: string) =>
+   text
+     .normalize("nfkc".toUpperCase()) // NFKC, written so no upper-case literal reads as an engine reason code
+     .toLowerCase()
+     .replace(/['‘’`]/g, "")
+     .replace(/[\p{P}\p{S}]/gu, " ")
+     .replace(/\s+/g, " ")
+     .trim();
+ const KEYWORDS = new Set<string>(OPT_OUT_KEYWORDS);
+-// [A] a text this short is also read with its spaces taken out, so a keyword spelt out ("S.T.O.P") or broken ("un-subscribe") counts
++// [A] a text this short (filler words left out) is also read with its spaces taken out, so a keyword spelt out ("S.T.O.P") or broken
++// ("un-subscribe") counts as an opt-out
+ const COLLAPSE_MAX_LETTERS = 12;
+ const PHRASES = OPT_OUT_PHRASES.map(normalise);
+ const E164 = /^\+[1-9]\d{1,14}$/;
+ const OPT_IN = new Set(["start", "yes", "unstop"]);
+ const HELP = new Set(["help", "info"]);
+ // [A] words that leave a keyword an opt-out ("STOP PLEASE", "end it", "stop now thank you"); any other word makes it a sentence (EN118)
+ const FILLER = new Set(["please", "pls", "plz", "now", "thanks", "thank", "you", "thx", "it", "me", "all"]);
+ 
+ /**
+  * How a text is read (EN118). With Twilio's `OptOutType` (only when the client turned Advanced Opt-Out on, row 19) Twilio already matched
+- * and replied, so it is trusted. Otherwise: one keyword alone, or spelt out in a short text, is opt_out_keyword; keywords with only polite filler, "no more", or a phrase
+- * anywhere is opt_out_phrase; START/YES/UNSTOP alone is opt_in (it acts only when there is a suppression to lift, EN120); HELP/INFO alone
++ * and replied, so it is trusted. Otherwise: one keyword alone is opt_out_keyword; a keyword spelt out or broken in a short text, keywords
++ * with only polite filler, "no more", or a phrase anywhere is opt_out_phrase (Twilio's whole-message one-word matcher misses them, so
++ * Trifecta sends the one confirmation); START/YES/UNSTOP alone is opt_in (it acts only when there is a suppression to lift, EN120); HELP/INFO alone
+  * is help (Twilio answers it); anything else, a keyword inside an ordinary sentence ("Stop by at 3") included, is a reply.
+  */
+ export function classifyInbound(body: string, optOutType?: string | null): InboundClass {
+   const twilio = optOutType?.toLowerCase(); // START, STOP or HELP (row 19)
+   if (twilio === "stop") return "opt_out_keyword";
+   if (twilio === "start") return "opt_in";
+   if (twilio === "help") return "help";
+   const text = normalise(body);
+   if (KEYWORDS.has(text)) return "opt_out_keyword";
+   if (OPT_IN.has(text)) return "opt_in";
+   if (HELP.has(text)) return "help";
+-  if ((text.match(/\p{L}/gu)?.length ?? 0) <= COLLAPSE_MAX_LETTERS) {
+-    const collapsed = text.replaceAll(" ", "");
+-    // "opt out" in pieces is the FCC's two words, which Twilio's one-word matcher does not catch: Trifecta confirms it (row 14)
+-    if (collapsed === "optout") return "opt_out_phrase";
+-    if (KEYWORDS.has(collapsed)) return "opt_out_keyword";
+-  }
+   const core = text.split(" ").filter((word) => word && !FILLER.has(word));
++  const collapsed = core.join("");
++  if ((collapsed.match(/\p{L}/gu)?.length ?? 0) <= COLLAPSE_MAX_LETTERS && KEYWORDS.has(collapsed)) return "opt_out_phrase";
+   if ((core.length > 0 && core.every((word) => KEYWORDS.has(word))) || core.join(" ") === "no more") return "opt_out_phrase";
+   if (PHRASES.some((phrase) => ` ${text} `.includes(` ${phrase} `))) return "opt_out_phrase";
+   return "reply";
+ }
+ 
+ /** The one opt-out confirmation (FCC 64.1200(a)(12), CTIA 5.1.3): who it is from, what happens, how to undo it; nothing else. */
+ export const optOutConfirmation = (business: string) => `${business}: you will not get any more texts from us. Reply START to get them again.`;
+ 
+ export type InboundText = {
+   provider: "twilio" | "telnyx" | "ghl";
+diff --git a/tests/integration/connectors-twilio-inbound.test.ts b/tests/integration/connectors-twilio-inbound.test.ts
+index 5cb6760..98272dd 100644
+--- a/tests/integration/connectors-twilio-inbound.test.ts
++++ b/tests/integration/connectors-twilio-inbound.test.ts
+@@ -383,10 +383,19 @@ test("an opt-out from a number that does not read is honoured when it is E.164,
+   // a short code: nothing can be suppressed, and the log says so by code only
+   await expectTwiml(inbound(c, "STOP", { from: "12345" }));
+   expect(JSON.stringify(logged)).toContain("OPT_OUT_NO_NUMBER");
+   // neither makes a contact without a number
+   expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toEqual([]);
+   expect((await messages(c.clientId)).map((m) => [m.contact_id, m.direction])).toEqual([
+     [null, "in"],
+     [null, "in"],
+   ]);
+ });
++
++test("a keyword spelt out letter by letter gets exactly one Trifecta confirmation (Twilio's matcher misses it)", async () => {
++  const c = await textingClient("Inbound spelt out");
++  await contact(c.clientId);
++  await expectTwiml(inbound(c, "S.T.O.P"));
++  expect(fx.suppressions(c.clientId, PHONE)).toEqual([{ source: "opt_out_phrase", lifted: false }]);
++  await expectTwiml(inbound(c, "S.T.O.P"));
++  expect(c.account.messages.map((m) => m.body)).toEqual([confirmation(c.name)]);
++});
+diff --git a/tests/unit/connectors/opt-out.test.ts b/tests/unit/connectors/opt-out.test.ts
+index 0efea4f..b4610ee 100644
+--- a/tests/unit/connectors/opt-out.test.ts
++++ b/tests/unit/connectors/opt-out.test.ts
+@@ -1,20 +1,36 @@
+ // How an inbound text is read (engine Task 28; task-28-verify.md rows 2, 3, 11-14, 35, 43-45; Rulings EN118, EN120): Twilio's eight
+ // keywords alone are opt_out_keyword (Twilio already replied), a keyword with only polite filler or a phrase is opt_out_phrase (Trifecta
+ // confirms once), START/YES/UNSTOP are opt_in, HELP/INFO are help, and everything else, keywords inside ordinary sentences included, is a
+ // reply. Case, punctuation and extra spaces never matter (CTIA 5.1.3).
+ import { describe, expect, test } from "vitest";
+ import { classifyInbound, OPT_OUT_KEYWORDS, OPT_OUT_PHRASES } from "@/lib/connectors/sms-inbound";
+ 
+ test("the keywords are Twilio's eight, and the phrases the build's own list", () => {
+   expect(OPT_OUT_KEYWORDS).toEqual(["stop", "stopall", "unsubscribe", "cancel", "end", "quit", "revoke", "optout"]);
+-  expect(OPT_OUT_PHRASES).toEqual(["stop texting", "stop messaging", "remove me", "unsubscribe me", "do not text", "don't text", "take me off", "opt out", "no more texts"]);
++  expect(OPT_OUT_PHRASES).toEqual([
++    "stop texting",
++    "stop messaging",
++    "stop texts",
++    "stop messages",
++    "stop sending",
++    "stop the texts",
++    "stop all texts",
++    "stop sending me texts",
++    "remove me",
++    "unsubscribe me",
++    "do not text",
++    "don't text",
++    "take me off",
++    "opt out",
++    "no more texts",
++  ]);
+ });
+ 
+ describe("classifyInbound", () => {
+   test.each<[string, string]>([
+     // each keyword alone, any case, with punctuation or spaces around it
+     ...OPT_OUT_KEYWORDS.map((k) => [k.toUpperCase(), "opt_out_keyword"] as [string, string]),
+     ["stop", "opt_out_keyword"],
+     ["sToP", "opt_out_keyword"],
+     ["  Stop.  ", "opt_out_keyword"],
+     ["STOP!!!", "opt_out_keyword"],
+@@ -29,28 +45,38 @@ describe("classifyInbound", () => {
+     ["Stop it now!", "opt_out_phrase"],
+     ["stop stop", "opt_out_phrase"],
+     ["no more", "opt_out_phrase"],
+     // punctuation between words is a space (review M4)
+     ["stop,please", "opt_out_phrase"],
+     ["STOP.Thanks", "opt_out_phrase"],
+     // OPTOUT alone is Twilio's keyword (EN118); "Opt-out" and "opt out" are the FCC's two words, which Twilio does not catch
+     ["OPTOUT", "opt_out_keyword"],
+     ["Opt-out", "opt_out_phrase"],
+     ["optout please", "opt_out_phrase"],
+-    // a keyword spelt out letter by letter, or broken by punctuation (fix round 2: collapsed letters, at most 12)
+-    ["S.T.O.P", "opt_out_keyword"],
+-    ["s t o p", "opt_out_keyword"],
+-    ["un-subscribe", "opt_out_keyword"],
+-    ["Q-U-I-T!", "opt_out_keyword"],
++    // a keyword spelt out letter by letter, or broken by punctuation: Twilio's one-word matcher misses it, so Trifecta confirms (round 3)
++    ["S.T.O.P", "opt_out_phrase"],
++    ["s t o p", "opt_out_phrase"],
++    ["un-subscribe", "opt_out_phrase"],
++    ["Q-U-I-T!", "opt_out_phrase"],
++    ["stop all", "opt_out_phrase"],
++    ["s t o p please", "opt_out_phrase"],
++    ["Stop all texts", "opt_out_phrase"],
++    ["stop the texts", "opt_out_phrase"],
++    ["stop sending me texts", "opt_out_phrase"],
+     // short ordinary texts are not collapsed into a keyword
+     ["see you", "reply"],
+     ["the end", "reply"],
++    ["cancel at 3", "reply"],
++    ["stop by at 3", "reply"],
++    // the exact words stay Twilio's keywords
++    ["STOP", "opt_out_keyword"],
++    ["OPTOUT", "opt_out_keyword"],
+     // every phrase, alone and inside a sentence (Twilio catches none of them)
+     ...OPT_OUT_PHRASES.map((p) => [p, "opt_out_phrase"] as [string, string]),
+     ["OPT OUT", "opt_out_phrase"],
+     ["Please stop texting me.", "opt_out_phrase"],
+     ["can you stop messaging me", "opt_out_phrase"],
+     ["Remove me from your list", "opt_out_phrase"],
+     ["unsubscribe me please", "opt_out_phrase"],
+     ["Do NOT text this number again", "opt_out_phrase"],
+     ["Don’t text me", "opt_out_phrase"],
+     ["take me off this list!", "opt_out_phrase"],

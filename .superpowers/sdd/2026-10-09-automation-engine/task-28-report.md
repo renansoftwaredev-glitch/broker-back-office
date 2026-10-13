@@ -296,3 +296,52 @@ Commit: 38ea901 fix(twilio): OPTOUT stays Twilio's keyword, and a short keyword 
 | `npm run typecheck` / `npm run lint` | clean / clean (exit 0) |
 
 No SQL change, so no db reset and no test:db run. No page changed, so no e2e.
+
+## Fix round 3 (collapsed hits confirm)
+
+Commit: d35c4da fix(twilio): a keyword spelt out or broken up is confirmed once, since Twilio's matcher misses it; more stop phrases. 3 files, staged by path, not pushed.
+
+### Changes (`src/lib/connectors/sms-inbound.ts`, `classifyInbound`)
+- **Every collapsed hit is now `opt_out_phrase`.** Twilio matches the whole message as one word, so it misses a keyword that is spelt
+  out or broken up ("S.T.O.P", "s t o p", "un-subscribe", "Q-U-I-T!", "stop all"). Trifecta now sends the one confirmation for these.
+  The separate `optout` case is gone; "Opt-out" and "o-p-t o-u-t" are covered by the same rule.
+- **Filler words are removed before collapsing.**
+  - The collapsed text is the words left after the filler words are removed, joined with no spaces. The check is: it has at most 12
+    letters [A] and it equals one of the eight keywords.
+  - So "s t o p please" is a phrase.
+  - "stop all" collapses to "stop" ("all" is a filler word), so it is a phrase, not Twilio's STOPALL.
+- **Exact matches are unchanged:** the whole normalised text equal to a keyword ("STOP", "OPTOUT") is still `opt_out_keyword`, with no
+  Trifecta confirmation.
+- **New phrases [A]:** "stop texts", "stop messages", "stop sending", "stop the texts", "stop all texts", "stop sending me texts".
+
+### Final lists (for the lawyer packet)
+- Opt-out keywords (Twilio's eight, exact whole message, any case or punctuation): stop, stopall, unsubscribe, cancel, end, quit,
+  revoke, optout. These are `opt_out_keyword`; Twilio replies to them, and Trifecta sends no confirmation unless `stop_confirmation` is
+  on and Twilio did not mark the text.
+- Opt-out phrases [A], matched anywhere in the text as whole words, always one Trifecta confirmation:
+  - stop texting, stop messaging, stop texts, stop messages, stop sending, stop the texts, stop all texts, stop sending me texts
+  - remove me, unsubscribe me, do not text, don't text (also "dont text"), take me off, opt out, no more texts
+- Filler words [A]: please, pls, plz, now, thanks, thank, you, thx, it, me, all.
+  - A text is `opt_out_phrase` when, with these words removed, every remaining word is a keyword, or the rest is "no more", or the rest
+    collapses (spaces out, at most 12 letters) to a keyword.
+  - Any other word makes the text a reply ("stop by at 3", "cancel at 3", "I need to cancel my appointment").
+- Opt-in (only acts on an active suppression, EN120): start, yes, unstop. Help (no event, no reply): help, info.
+
+### TDD evidence
+- **Unit rows changed or added:**
+  - These are now `opt_out_phrase`: S.T.O.P, s t o p, un-subscribe, Q-U-I-T!, "stop all", "s t o p please", "Stop all texts",
+    "stop the texts", "stop sending me texts".
+  - Guard rows: "see you", "the end", "cancel at 3" and "stop by at 3" are `reply`; exact STOP and OPTOUT are `opt_out_keyword`.
+  - The phrase-list row has the new list.
+- **Integration:** "a keyword spelt out letter by letter gets exactly one Trifecta confirmation (Twilio's matcher misses it)".
+  "S.T.O.P" is sent twice: the suppression is `opt_out_phrase`, and exactly one confirmation goes out.
+- **RED:** unit 10 failed (the list row plus nine classification rows); the integration case failed.
+- **GREEN:** `opt-out.test.ts` 83/83; `connectors-twilio-inbound.test.ts` 16/16 (NODE_OPTIONS=--max-old-space-size=4096).
+
+### Commands and outputs
+| Command | Output |
+|---|---|
+| `npm test` | 164 files, 4353 passed |
+| `npm run typecheck` / `npm run lint` | exit 0 / exit 0 |
+
+No SQL change, so no db reset and no test:db run. No page changed, so no e2e.

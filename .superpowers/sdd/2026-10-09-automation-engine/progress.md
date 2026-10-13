@@ -731,3 +731,4 @@ Task 28: fix round 2/5 (1 addressed, 1 open — collapsed hits need Trifecta's c
 Ruling: round 3 = collapsed hits → opt_out_phrase; "stop all" → phrase; filler words removed before collapsing; OPT_OUT_PHRASES gains "stop" followed by texts / messages / sending / the texts / all texts [A] — cost: none (the list goes to the lawyer packet with M5).
 Carry → go-live: send "Stop." and "STOP!!!" to a test number and see whether Twilio replies; if it does not, punctuated exact keywords must become opt_out_phrase.
 Task 28: fix round 3 sent (resume implementer).
+Task 28: fix round 3 implementer DONE d35c4da (collapsed hits → opt_out_phrase after dropping filler; new stop phrases; S.T.O.P twice → one suppression, one confirmation; opt-out unit 83/83, inbound int 16/16, unit 4353, typecheck/lint clean). Scoped re-review 3 (resume reviewer, 38ea901..d35c4da).
