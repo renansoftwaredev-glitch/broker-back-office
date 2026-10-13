@@ -997,7 +997,7 @@ test.describe.serial("workflows", () => {
   // with one click and one confirmation. The list never goes in an address.
   let reviewId = 0;
   test("an owner adds a saved list in batches, sees the preview, and cancels the rest", async ({ page }) => {
-    reviewId = await seedPublishedWorkflow(clientId, "Review request", { enabled: true, trigger: "manual" });
+    reviewId = await seedPublishedWorkflow(clientId, "Review ask", { enabled: true, trigger: "manual" });
     const offId = await seedPublishedWorkflow(clientId, "Not by hand");
     const list = await seedBulkList(clientId, "Last year's customers", 5, 2);
     await seedLiveRun(reviewId, list[0]!);
@@ -1095,18 +1095,18 @@ test.describe.serial("workflows", () => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);
     const find = page.getByRole("search", { name: "Find workflows" });
-    await find.getByLabel("Search by name").fill("review req");
+    await find.getByLabel("Search by name").fill("review ask");
     await find.getByRole("button", { name: "Show" }).click();
-    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows\\?q=review\\+req&`));
-    await expect(workflowNames(page)).toHaveText(["Review request"]);
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows\\?q=review\\+ask&`));
+    await expect(workflowNames(page)).toHaveText(["Review ask"]);
 
     // a new folder from the row's menu
-    await page.getByRole("button", { name: "Actions for Review request" }).click();
+    await page.getByRole("button", { name: "Actions for Review ask" }).click();
     await page.getByRole("menuitem", { name: "New folder…" }).click();
-    const dialog = page.getByRole("dialog", { name: "Move Review request to a new folder" });
+    const dialog = page.getByRole("dialog", { name: "Move Review ask to a new folder" });
     await dialog.getByLabel("Folder name").fill("Sales");
     await dialog.getByRole("button", { name: "Move", exact: true }).click();
-    await expect(page.getByText("Moved Review request to Sales.", { exact: true })).toBeVisible();
+    await expect(page.getByText("Moved Review ask to Sales.", { exact: true })).toBeVisible();
 
     // another workflow joins it in two clicks, by keyboard too
     await open(page, `/clients/${clientId}/workflows`);
@@ -1166,12 +1166,12 @@ test.describe.serial("workflows", () => {
     await open(page, `/clients/${clientId}/workflows`);
 
     // a workflow that is on cannot be deleted from its menu
-    await page.getByRole("button", { name: "Actions for Review request" }).click();
+    await page.getByRole("button", { name: "Actions for Review ask" }).click();
     const menu = page.getByRole("menu");
     await expect(menu.getByRole("menuitem")).toHaveText(["No folder", "New folder…"]); // it is in Sales already, and on: no Delete
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Actions for Review request" })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Actions for Review ask" })).toBeFocused();
 
     // a delete that does not get through is said in words, and focus is back on the row's menu button (carry 12)
     const actions = page.getByRole("button", { name: "Actions for Old promo" });
@@ -1347,7 +1347,7 @@ test.describe.serial("workflows", () => {
     await axe(page);
     // every preview open
     for (const summary of await page.locator("main summary").all()) await summary.click();
-    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(3);
+    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(7);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(page);
     codeFree(await page.locator("main").innerText());
@@ -1360,7 +1360,7 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Onboarding stage checklists", "Sales stage checklists"]);
     // anything that is not the gallery's own is dropped, never echoed back
     await open(page, `/clients/${galleryId}/workflows/templates?category=Nowhere&q=${"x".repeat(81)}&contact=31`);
-    await expect(page.getByRole("heading", { level: 3 })).toHaveCount(3);
+    await expect(page.getByRole("heading", { level: 3 })).toHaveCount(7);
     await expect(page.getByLabel("Search by name")).toHaveValue("");
     await expect(page.getByLabel("Category")).toHaveValue("");
     expect(await page.locator("main").innerText()).not.toMatch(/Nowhere|xxxxxxxx/);
