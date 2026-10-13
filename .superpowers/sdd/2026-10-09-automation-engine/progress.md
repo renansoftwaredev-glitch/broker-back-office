@@ -796,3 +796,8 @@ Task 70: complete (commits 803498e..acb94e5, review clean after 2 fix rounds).
 Task 82: implementer dispatched (opus; brief, verify, carries 1–7, EN136).
 Task 82: BASE ef83073.
 Task 58: brief extracted (task-58-brief.md); verify-first dispatched (sonnet: Resend keys, domains, send + idempotency, webhooks + Svix signing, limits; Google/Microsoft mailbox limits → task-58-verify.md).
+Task 58: verify-first DONE (task-58-verify.md: 47 rows, VERIFIED 37, DIFFERS 6, NOT FOUND 4). Carries 1–12 written (task-58-carries.md).
+Ruling EN137: connectResend needs a Full access Resend key (domain + webhook by API); key errors mapped in words; loose key pattern — cost: a full-access key per client held in Vault.
+Ruling EN138: Resend domain statuses shown in plain words incl. partially_verified (send only if the sending capability is verified), failed (72 h) and temporary_failure; no promised time — cost: none.
+Ruling EN139: Resend bounces/complaints — Permanent bounce blocks email to that address; Transient/Undetermined mark undelivered only; complaint revokes marketing consent; failed/suppressed fail the message; forward-only status — cost: none.
+Ruling EN140: Svix/Standard Webhooks signature with a 5-minute tolerance [A], injectable clock for the official vector; the webhook is created by API and its secret stored in Vault — cost: none.
