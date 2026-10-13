@@ -896,3 +896,4 @@ Carry → Task 84b: N2 a lost/unknown send outcome must alert the owner (signing
 Ruling EN153 (security, out of scope of e-sign): the same member-chosen token pattern exists for document links (src/lib/actions/links.ts:211) and offer/stip links (src/lib/actions/offers.ts:155, :291) — a staff member who chooses the token could act as the client (e.g. accept an offer). New Task 84c "server-issued tokens for document, offer and stip links" (a service-role issue step like signing_issue_token; pgTAP that authenticated cannot set a token hash) runs right after 84b — cost: one small task; until then the risk needs a malicious staff member.
 Task 84a: complete (commits 567c9a5..274af0a, review approved after fix round 1).
 Task 84b: implementer dispatched (opus; task-84b-brief.md + task-84b-carries.md).
+Task 84b: BASE fd5d56a.
