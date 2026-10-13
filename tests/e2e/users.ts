@@ -732,7 +732,7 @@ export async function seedSigningRequest(clientId: number, pdf: Uint8Array): Pro
   const signer = must(
     await admin
       .from("signing_signers")
-      .insert({ client_id: clientId, request_id: request.id, name: "Casey Signer", email: "casey.signer@example.com", token_hash: hash, expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString() })
+      .insert({ client_id: clientId, request_id: request.id, contact_id: contact.id, name: "Casey Signer", email: "casey.signer@example.com", token_hash: hash, expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString() })
       .select("id")
       .single(),
     "make the signer",
