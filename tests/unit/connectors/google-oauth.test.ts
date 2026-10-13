@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => ({}) }));
+// the panel also renders the Twilio card's controls for owners and admins (Task 27), which read the router outside an app router here
+vi.mock("next/navigation", async (importOriginal) => ({ ...(await importOriginal<typeof import("next/navigation")>()), useRouter: () => ({ refresh() {} }) }));
 
 import { ConnectionsPanel } from "@/components/connections-panel";
 import { REASON_TEXT } from "@/lib/automation/describe";
