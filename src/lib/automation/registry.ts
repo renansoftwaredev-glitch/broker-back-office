@@ -28,6 +28,8 @@ export type ParamField = {
   input: "text" | "textarea" | "number" | "select" | "checkbox" | "stage" | "tag" | "field" | "endpoint" | "user" | "users_weighted" | "workflow";
   // a "field" input's options are the field types it offers
   options?: string[];
+  // a one-tick "checkbox" (no options): ticked while the step has no value yet, as its schema's default is true
+  checked?: boolean;
   // a "number" input's range (default 0 to 100,000,000,000), and what it counts, named in the range's message ("days": "Use a whole number
   // of days from 1 to 365", the words of the trigger's own schema)
   min?: number;

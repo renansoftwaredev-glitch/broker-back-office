@@ -61,6 +61,9 @@ export const CODE_MESSAGES: Record<string, string> = {
   CR035: "This client's pack cannot change once it is the funding or credit repair pack.",
   // deleting a client: the name typed to confirm is not the client's (client_delete, ruling EN100)
   CR036: "Type the client's name exactly as it is shown.",
+  // turning off a Do not disturb switch the contact set by opting out, unconfirmed (contact_dnd_set, Task 28b review M2); setDnd turns it
+  // into the card's confirm step, so these words show only to another caller
+  CR037: "They opted out themselves. Confirm to turn this off.",
   // a vault item under legal hold blocks its change or delete, and the delete of its contact, client or agency (Task 7, FR22)
   "55000": "This item is under legal hold.",
   // the automation engine's workflow functions (engine Tasks 4 and 13); WF001 is also use-auto-save.ts's CONFLICT_MESSAGE

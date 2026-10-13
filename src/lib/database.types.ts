@@ -1915,10 +1915,15 @@ isOneToOne: false
 { Args: { "p_channels": (string)[],"p_client_id": number,"p_contact_id": number,"p_on": boolean,"p_source": string }; Returns: Json
                            },
 "contact_dnd_set":
-{ Args: { "p_channels": (string)[],"p_contact_id": number,"p_on": boolean }; Returns: undefined
+{ Args: { "p_channels": (string)[],"p_confirmed"?: boolean,"p_contact_id": number,"p_on": boolean }; Returns: undefined
                            },
 "contact_mark_replied":
 { Args: { "p_contact_id": number }; Returns: undefined
+                           },
+"contact_texts_stopped":
+{ Args: { "p_contact_id": number }; Returns: {
+              "source": string,"stopped_at": string
+            }[]
                            },
 "contacts_in_segment":
 { Args: { "p_client_id": number,"p_contact_id"?: number,"p_filter": Json }; Returns: {

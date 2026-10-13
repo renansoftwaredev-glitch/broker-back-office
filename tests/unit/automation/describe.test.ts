@@ -46,6 +46,7 @@ const NOT_REASONS: Record<string, string> = {
   CR036: "client_delete's typed name does not match; a CODE_MESSAGES code",
   CR032: "the client purge's code for a client it keeps (authorizations); kept_reason holds the words",
   PURGED: "the client purge's code for a client it removed; returned to the cron job, never stored",
+  CR037: "a member's refusal from contact_dnd_set (Task 28b, review M2), answered by the card's confirm step; never on a run",
   OPT_OUT_NO_NUMBER: "a log code of the inbound text route (Task 28): an opt-out from a sender with no E.164 number; never stored",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES

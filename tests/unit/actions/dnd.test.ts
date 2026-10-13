@@ -15,7 +15,7 @@ import { setDnd } from "@/lib/actions/dnd";
 import { AUDIT_LABELS } from "@/lib/audit/labels";
 import { actionSpec } from "@/lib/automation/catalog";
 import { describeEvent, DND_REMOVED, reasonText } from "@/lib/automation/describe";
-import { confirmOffWords, dndFrom, dndSwitches, textsStillBlocked } from "@/lib/contacts/dnd";
+import { CONFIRM_ANY, confirmOffWords, dndFrom, dndSwitches, emailUnsubscribed, textsNotes } from "@/lib/contacts/dnd";
 import { fake } from "./fake-supabase";
 
 const when = (iso: string) => `on ${iso.slice(0, 10)}`;
@@ -30,11 +30,16 @@ describe("setDnd", () => {
   afterEach(() => vi.restoreAllMocks());
 
   test("turns channels on or off through contact_dnd_set, nothing else", async () => {
-    expect(await setDnd(5, ["sms", "email"], true)).toEqual({ ok: true, data: true });
-    expect(fake.one("rpc.contact_dnd_set").payload).toEqual({ p_contact_id: 5, p_channels: ["sms", "email"], p_on: true });
-    expect(await setDnd(5, ["sms", "email", "voice"], false)).toEqual({ ok: true, data: true });
-    expect(fake.all("rpc.contact_dnd_set")[1]?.payload).toEqual({ p_contact_id: 5, p_channels: ["sms", "email", "voice"], p_on: false });
+    expect(await setDnd(5, ["sms", "email"], true)).toEqual({ ok: true, data: "done" });
+    expect(fake.one("rpc.contact_dnd_set").payload).toEqual({ p_contact_id: 5, p_channels: ["sms", "email"], p_on: true, p_confirmed: false });
+    expect(await setDnd(5, ["sms", "email", "voice"], false, true)).toEqual({ ok: true, data: "done" });
+    expect(fake.all("rpc.contact_dnd_set")[1]?.payload).toEqual({ p_contact_id: 5, p_channels: ["sms", "email", "voice"], p_on: false, p_confirmed: true });
     expect(fake.calls.map((c) => c.key)).toEqual(["rpc.contact_dnd_set", "rpc.contact_dnd_set"]);
+  });
+
+  test("an opt-out's switch the page did not know about asks to confirm (review M2)", async () => {
+    fake.fail("rpc.contact_dnd_set", { code: "CR037", message: "They opted out themselves. Confirm to turn this off." });
+    expect(await setDnd(5, ["sms"], false)).toEqual({ ok: true, data: "confirm" });
   });
 
   test("refuses unknown channels, no channel and a bad id before any query", async () => {
@@ -42,6 +47,7 @@ describe("setDnd", () => {
     expect(await setDnd(5, [], true)).toMatchObject({ ok: false });
     expect(await setDnd(0, ["sms"], true)).toMatchObject({ ok: false });
     expect(await setDnd(5, ["sms"], "yes" as never)).toMatchObject({ ok: false });
+    expect(await setDnd(5, ["sms"], false, "yes" as never)).toMatchObject({ ok: false });
     expect(fake.calls).toHaveLength(0);
   });
 
@@ -61,9 +67,6 @@ describe("the card's words", () => {
     expect(dndFrom({ channel: "sms", source: "carrier_opt_out", set_at: "2026-10-01T10:00:00Z", set_by: null }, when, nameOf)).toBe(
       "Their phone carrier reported they opted out on 2026-10-01",
     );
-    expect(dndFrom({ channel: "email", source: "unsubscribe_link", set_at: "2026-10-02T10:00:00Z", set_by: null }, when, nameOf)).toBe(
-      "They unsubscribed by email link on 2026-10-02",
-    );
     expect(dndFrom({ channel: "voice", source: "manual", set_at: "2026-10-03T10:00:00Z", set_by: "u-1" }, when, nameOf)).toBe("Turned on by pat@example.test on 2026-10-03");
     expect(dndFrom({ channel: "voice", source: "manual", set_at: "2026-10-03T10:00:00Z", set_by: "gone" }, when, nameOf)).toBe("Turned on by a former team member on 2026-10-03");
     expect(dndFrom({ channel: "voice", source: "manual", set_at: "2026-10-03T10:00:00Z", set_by: null }, when, nameOf)).toBe("Turned on by a former team member on 2026-10-03");
@@ -72,10 +75,13 @@ describe("the card's words", () => {
   });
 
   test("one switch per channel, in order, off when there is no row", () => {
-    const switches = dndSwitches([{ channel: "email", source: "unsubscribe_link", set_at: "2026-10-02T10:00:00Z", set_by: null }], when, nameOf);
-    expect(switches).toEqual([
-      { channel: "sms", label: "Texts", on: false, from: null, optedOut: null },
-      { channel: "email", label: "Email", on: true, from: "They unsubscribed by email link on 2026-10-02", optedOut: "on 2026-10-02" },
+    const rows = [
+      { channel: "sms", source: "carrier_opt_out", set_at: "2026-10-02T10:00:00Z", set_by: null },
+      { channel: "email", source: "ghl", set_at: "2026-10-02T10:00:00Z", set_by: null },
+    ];
+    expect(dndSwitches(rows, when, nameOf)).toEqual([
+      { channel: "sms", label: "Texts", on: true, from: "Their phone carrier reported they opted out on 2026-10-02", optedOut: "on 2026-10-02" },
+      { channel: "email", label: "Email", on: true, from: "From GoHighLevel import", optedOut: null },
       { channel: "voice", label: "Calls", on: false, from: null, optedOut: null },
     ]);
   });
@@ -83,7 +89,6 @@ describe("the card's words", () => {
   test("turning off an opt-out asks first, in plain words; anything else needs no question", () => {
     const rows = [
       { channel: "sms", source: "sms_stop", set_at: "2026-10-01T10:00:00Z", set_by: null },
-      { channel: "email", source: "unsubscribe_link", set_at: "2026-10-02T10:00:00Z", set_by: null },
       { channel: "voice", source: "manual", set_at: "2026-10-03T10:00:00Z", set_by: "u-1" },
     ];
     const switches = dndSwitches(rows, when, nameOf);
@@ -92,24 +97,36 @@ describe("the card's words", () => {
       "They opted out themselves on 2026-10-01. Turning this off can bring fines if they did not ask you to. Turn it off?",
     );
     expect(confirmOffWords(switches)).toBe(
-      "They opted out themselves (texts on 2026-10-01, email on 2026-10-02). Turning this off can bring fines if they did not ask you to. Turn it off?",
+      "They opted out themselves on 2026-10-01. Turning this off can bring fines if they did not ask you to. Turn it off?",
     );
+    // the database asked (a STOP that came after the page loaded, review M2): the general question
+    expect(CONFIRM_ANY).toBe("They opted out themselves. Turning this off can bring fines if they did not ask you to. Turn it off?");
   });
 
-  test("texts still blocked by a STOP say so when the texts switch is off", () => {
-    const stop = [{ channel: "sms", purpose: "transactional", status: "revoked", source: "sms_stop" }];
-    expect(textsStillBlocked(stop)).toBe("Texts are still blocked: they texted STOP. They can text START to allow them again.");
-    expect(textsStillBlocked([{ channel: "sms", purpose: "marketing", status: "revoked", source: "carrier_opt_out" }])).toBe(
-      "Texts are still blocked: their phone carrier reported they opted out. They can text START to allow them again.",
-    );
-    expect(textsStillBlocked([{ channel: "sms", purpose: "marketing", status: "granted", source: "sms_start" }])).toBeNull();
-    expect(textsStillBlocked([{ channel: "email", purpose: "marketing", status: "revoked", source: "unsubscribe_link" }])).toBeNull();
+  test("the STOP in force for their number gives two notes: when it came, and that texts are still blocked (review M1, EN130)", () => {
+    expect(textsNotes([{ source: "sms_stop", stopped_at: "2026-10-01T10:00:00Z" }], when)).toEqual({
+      on: "They texted STOP on 2026-10-01",
+      off: "Texts are still blocked: they texted STOP. They can text START to allow them again.",
+    });
+    expect(textsNotes([{ source: "carrier_opt_out", stopped_at: "2026-10-01T10:00:00Z" }], when)).toEqual({
+      on: "Their phone carrier reported they opted out on 2026-10-01",
+      off: "Texts are still blocked: their phone carrier reported they opted out. They can text START to allow them again.",
+    });
+    expect(textsNotes([], when)).toBeNull(); // after START, or never stopped
+  });
+
+  test("an email unsubscribe is a note beside the email switch, from the consent in force (EN129)", () => {
+    const link = { channel: "email", purpose: "marketing", status: "revoked", source: "unsubscribe_link", captured_at: "2026-10-02T10:00:00Z" };
+    expect(emailUnsubscribed([link], when)).toBe("Unsubscribed from marketing email on 2026-10-02");
+    expect(emailUnsubscribed([{ ...link, status: "granted", source: "form" }], when)).toBeNull();
+    expect(emailUnsubscribed([{ ...link, purpose: "transactional" }], when)).toBeNull();
   });
 });
 
 describe("the card", () => {
-  const render = (rows: Parameters<typeof dndSwitches>[0], blocked: string | null = null) =>
-    renderToStaticMarkup(createElement(ContactDnd, { contactId: 5, switches: dndSwitches(rows, when, nameOf), textsBlocked: blocked }));
+  const STOP = { on: "They texted STOP on 2026-10-01", off: "Texts are still blocked: they texted STOP. They can text START to allow them again." };
+  const render = (rows: Parameters<typeof dndSwitches>[0], stop: typeof STOP | null = null, emailNote: string | null = null) =>
+    renderToStaticMarkup(createElement(ContactDnd, { contactId: 5, switches: dndSwitches(rows, when, nameOf), stop, emailNote }));
 
   test("all off: four native switches with labels in words, a post form and a live region", () => {
     const html = render([]);
@@ -132,8 +149,22 @@ describe("the card", () => {
     expect(all.match(/checked=""/g)).toHaveLength(4);
   });
 
-  test("texts still blocked after the switch is off: the sentence shows", () => {
-    expect(render([], "Texts are still blocked: they texted STOP. They can text START to allow them again.")).toContain("They can text START to allow them again.");
+  test("the STOP's notes: a member's switch on says when it came; texts off say they are still blocked", () => {
+    const manual = render([{ channel: "sms", source: "manual", set_at: "2026-09-01T10:00:00Z", set_by: "u-1" }], STOP);
+    expect(manual).toContain("Turned on by pat@example.test on 2026-09-01");
+    expect(manual).toContain(STOP.on);
+    expect(manual).not.toContain("still blocked");
+    const off = render([], STOP);
+    expect(off).toContain(STOP.off);
+    expect(off).not.toContain(STOP.on);
+    const own = render([{ channel: "sms", source: "sms_stop", set_at: "2026-10-01T10:00:00Z", set_by: null }], STOP);
+    expect(own.split(STOP.on)).toHaveLength(2); // said once, by the switch itself
+  });
+
+  test("an email unsubscribe shows beside the email switch and leaves it off", () => {
+    const html = render([], null, "Unsubscribed from marketing email on 2026-10-02");
+    expect(html).toContain("Unsubscribed from marketing email on 2026-10-02");
+    expect(html).not.toMatch(/checked=""/);
   });
 });
 
@@ -148,6 +179,10 @@ describe("the workflow step and the run log", () => {
     expect(spec.params.safeParse({ channels: [], on: true }).success).toBe(false);
     expect(spec.params.safeParse({ channels: ["fax"], on: true }).success).toBe(false);
     expect(spec.params.safeParse({ channels: ["sms", "sms"], on: true }).success).toBe(false);
+    // review I2: a step left as it was added turns Do not disturb on, never off; its tick starts ticked
+    expect(spec.params.parse({ channels: ["sms"] })).toEqual({ channels: ["sms"], on: true });
+    expect(spec.describe({ channels: ["sms"] })).toBe("Turn Do not disturb on for texts");
+    expect(spec.fields.find((f) => f.key === "on")).toMatchObject({ input: "checkbox", checked: true });
   });
 
   test("DND and the opt-outs a workflow removed have words; the done line names the one removed", () => {
@@ -155,7 +190,6 @@ describe("the workflow step and the run log", () => {
     expect(DND_REMOVED).toEqual({
       sms_stop: "it turned off the Do not disturb they set by texting stop",
       carrier_opt_out: "it turned off the Do not disturb their phone carrier set when they opted out",
-      unsubscribe_link: "it turned off the Do not disturb they set with the email unsubscribe link",
     });
     expect(AUDIT_LABELS["contact.dnd_on"]).toBe("Turned Do not disturb on");
     expect(AUDIT_LABELS["contact.dnd_off"]).toBe("Turned Do not disturb off");

@@ -1,6 +1,7 @@
 // Do not disturb end to end against the local Supabase (engine Task 28b, rulings EN127 and EN128): STOP turning texts on and a queued text
-// blocked with DND, a member turning email on and an email step blocked, a member turning off a STOP's switch (audited, texts still blocked
-// by the opt-out until START), the workflow step, the unsubscribe link and the GHL import's switches. Nothing leaves: fake senders only.
+// blocked with DND, a member turning email on and an email step blocked, a member turning off a STOP's switch only once confirmed (audited,
+// texts still blocked by the opt-out until START, review M2), the STOP note's source (review M1), the workflow step, the unsubscribe link
+// that turns no switch on (EN129) and the GHL import's switches. Nothing leaves: fake senders only.
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
 
 const session = vi.hoisted(() => ({ client: null as unknown }));
@@ -122,7 +123,7 @@ test("staff turn email on from the contact page: an email step is blocked with D
   const staff = await fx.member("staff", [c]);
   const k = await contact(c);
   session.client = staff.client;
-  expect(await setDnd(k, ["email"], true)).toEqual({ ok: true, data: true });
+  expect(await setDnd(k, ["email"], true)).toEqual({ ok: true, data: "done" });
   expect(await dnd(k)).toEqual([{ channel: "email", source: "manual", set_by: staff.id }]);
   expect(await audit(c)).toEqual([{ action: "contact.dnd_on", actor_user_id: staff.id, before: null, after: { channel: "email", source: "manual" } }]);
 
@@ -143,7 +144,7 @@ test("staff turn email on from the contact page: an email step is blocked with D
   expect(await dnd(k2)).toHaveLength(1);
 });
 
-test("a member can turn off a STOP's switch after the confirm; the audit names the source; texts stay blocked by the opt-out until START", async () => {
+test("a member can turn off a STOP's switch only once confirmed; the audit names the source; texts stay blocked by the opt-out until START", async () => {
   const c = await client("DND override");
   const { workflowId } = await publishWorkflow(fx, { id: c }, flow([pause, text]));
   const k = await contact(c);
@@ -151,7 +152,10 @@ test("a member can turn off a STOP's switch after the confirm; the audit names t
   await tick({ providers: { sms: sms.sender } });
   await optOut(c);
   session.client = owner.client;
-  expect(await setDnd(k, ["sms"], false)).toEqual({ ok: true, data: true });
+  // the page did not know about the STOP (review M2): the database asks for the confirm, and nothing is removed
+  expect(await setDnd(k, ["sms"], false)).toEqual({ ok: true, data: "confirm" });
+  expect(await dnd(k)).toEqual([{ channel: "sms", source: "sms_stop", set_by: null }]);
+  expect(await setDnd(k, ["sms"], false, true)).toEqual({ ok: true, data: "done" });
   expect(await dnd(k)).toEqual([]);
   expect(await audit(c)).toEqual([{ action: "contact.dnd_off", actor_user_id: owner.id, before: { channel: "sms", source: "sms_stop" }, after: null }]);
   // the legal record stays: the suppression and the revoked consents
@@ -162,8 +166,13 @@ test("a member can turn off a STOP's switch after the confirm; the audit names t
   expect((await history((await runOf(workflowId)).id)).filter((e) => e.kind === "blocked").map((e) => e.reason)).toEqual(["OPTED_OUT"]);
   expect(sms.sent).toEqual([]);
 
-  // START: the suppression is lifted and the kind of text they had agreed to comes back, so the gate lets a text go again
+  // the card's note comes from the suppression, not the consents (review M1): a new consent a member records does not end it, START does
+  const stopped = async () => ok(await owner.client.rpc("contact_texts_stopped", { p_contact_id: k }), "read the STOP in force").map((r) => r.source);
+  ok(await owner.client.from("consents").insert({ client_id: c, contact_id: k, channel: "sms", purpose: "marketing", status: "granted", source: "phone" }).select("id"), "record a consent");
+  expect(await stopped()).toEqual(["sms_stop"]);
   expect(ok(await admin.rpc("sms_opt_in", { p_client_id: c, p_phone: PHONE }), "record a START")).toBe(true);
+  expect(await stopped()).toEqual([]);
+  // and the kind of text they had agreed to comes back, so the gate lets a text go again
   const gate = ok(await owner.client.rpc("send_gate_preview", { p_client_id: c, p_contact_id: k, p_channel: "sms", p_purpose: "transactional", p_workflow_id: workflowId, p_content_class: null as unknown as string }), "ask the gate");
   expect(gate).toMatchObject({ decision: "send" });
 });
@@ -171,41 +180,55 @@ test("a member can turn off a STOP's switch after the confirm; the audit names t
 test("the workflow step turns switches on and off, an opt-out's too, and the run log names the one it removed", async () => {
   const c = await client("DND step");
   const k = await contact(c);
-  ok(await admin.rpc("contact_dnd_auto", { p_client_id: c, p_contact_id: k, p_channels: ["email"], p_on: true, p_source: "unsubscribe_link" }), "unsubscribe");
-  const { workflowId } = await publishWorkflow(fx, { id: c }, flow([dndStep("n_dndon001", ["sms", "voice"], true), dndStep("n_dndoff01", ["email", "voice"], false)]));
-  const k2 = ok(await admin.from("contacts").insert({ client_id: c, first_name: "Bo", email: "bo.step@example.test" }).select("id").single(), "a contact to start a run").id;
-  ok(await admin.rpc("contact_dnd_auto", { p_client_id: c, p_contact_id: k2, p_channels: ["email"], p_on: true, p_source: "unsubscribe_link" }), "unsubscribe");
+  const { workflowId } = await publishWorkflow(fx, { id: c }, flow([dndStep("n_dndon001", ["email", "voice"], true), dndStep("n_dndoff01", ["sms", "voice"], false)]));
+  const k2 = ok(await admin.from("contacts").insert({ client_id: c, first_name: "Bo", phone: "+12125550179" }).select("id").single(), "a contact to start a run").id;
+  ok(await admin.rpc("sms_opt_out", { p_client_id: c, p_phone: "+12125550179", p_source: "stop" }), "they text STOP");
   await tick();
   const run = await runOf(workflowId);
   expect(run.status).toBe("completed");
-  expect(await dnd(k2)).toEqual([{ channel: "sms", source: "workflow", set_by: null }]);
-  expect((await history(run.id)).filter((e) => e.kind === "step_done").map((e) => e.detail.dnd_removed ?? null)).toEqual([null, "unsubscribe_link"]);
+  expect(await dnd(k2)).toEqual([{ channel: "email", source: "workflow", set_by: null }]);
+  expect((await history(run.id)).filter((e) => e.kind === "step_done").map((e) => e.detail.dnd_removed ?? null)).toEqual([null, "sms_stop"]);
   expect((await audit(c)).map((a) => [a.action, a.actor_user_id, a.before, a.after])).toEqual([
-    ["contact.dnd_on", null, null, { channel: "sms", source: "workflow" }],
+    ["contact.dnd_on", null, null, { channel: "email", source: "workflow" }],
     ["contact.dnd_on", null, null, { channel: "voice", source: "workflow" }],
-    ["contact.dnd_off", null, { channel: "email", source: "unsubscribe_link" }, null],
+    ["contact.dnd_off", null, { channel: "sms", source: "sms_stop" }, null],
     ["contact.dnd_off", null, { channel: "voice", source: "workflow" }, null],
   ]);
-  expect(await dnd(k)).toEqual([{ channel: "email", source: "unsubscribe_link", set_by: null }]); // only the run's own contact
+  expect(await dnd(k)).toEqual([]); // only the run's own contact
 });
 
-test("the unsubscribe link turns email on as theirs, once; a GHL import's switches never take over an opt-out", async () => {
+test("the unsubscribe link turns no switch on: the marketing consent is revoked and a transactional email still goes (EN129)", async () => {
   vi.stubEnv("LINK_TOKEN_SECRET", LINK_SECRET);
   const c = await client("DND link");
+  const { workflowId } = await publishWorkflow(fx, { id: c }, flow([pause, mail]));
   const k = await contact(c);
+  const email = fakeEmail();
+  await tick({ providers: { email: email.sender } });
   const token = linkToken("u", { c, k });
   for (let i = 0; i < 2; i++) {
     const answer = await unsubscribePost(new Request(`http://app.example.test/u/${token}`, { method: "POST" }), { params: Promise.resolve({ token }) });
     expect(answer.status).toBe(200);
   }
-  expect(await dnd(k)).toEqual([{ channel: "email", source: "unsubscribe_link", set_by: null }]);
+  expect(await dnd(k)).toEqual([]);
+  expect(ok(await admin.from("consents").select("channel, purpose, status, source").eq("contact_id", k).eq("channel", "email"), "read consents")).toEqual([
+    { channel: "email", purpose: "marketing", status: "revoked", source: "unsubscribe_link" },
+  ]);
+  await due(workflowId);
+  await tick({ providers: { email: email.sender } });
+  expect(email.sent.map((m) => m.subject)).toEqual(["Your visit"]); // the transactional email
+  expect((await runOf(workflowId)).status).toBe("completed");
+});
 
+test("a GHL import's switches never take over a STOP's row, and a STOP never takes over the import's (EN130)", async () => {
+  const c = await client("DND import");
+  const k = await contact(c);
+  await createSyncStore(scopedDb(admin, c), 0).turnOnDnd(k, ["email", "voice"]);
   await optOut(c);
   await createSyncStore(scopedDb(admin, c), 0).turnOnDnd(k, ["sms", "email", "voice"]);
   expect(await dnd(k)).toEqual([
-    { channel: "email", source: "unsubscribe_link", set_by: null },
+    { channel: "email", source: "ghl", set_by: null },
     { channel: "sms", source: "sms_stop", set_by: null },
     { channel: "voice", source: "ghl", set_by: null },
   ]);
-  expect(await audit(c)).toEqual([]); // the link's, the STOP's and the import's own records say it (consents); no member or workflow acted
+  expect(await audit(c)).toEqual([]); // the STOP's and the import's own records say it (consents); no member or workflow acted
 });

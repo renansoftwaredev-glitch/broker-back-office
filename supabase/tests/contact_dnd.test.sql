@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(55);
+select plan(65);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -63,8 +63,8 @@ select throws_ok($$insert into contact_dnd (client_id, contact_id, channel, sour
   'one row per contact and channel');
 select throws_ok($$insert into contact_dnd (client_id, contact_id, channel, source) select c, kc, 'fax', 'manual' from fx$$, '23514', null,
   'the channel is texts, email or calls');
-select throws_ok($$insert into contact_dnd (client_id, contact_id, channel, source) select c, kc, 'sms', 'phone' from fx$$, '23514', null,
-  'the source is one of the known six');
+select throws_ok($$insert into contact_dnd (client_id, contact_id, channel, source) select c, kc, 'sms', 'unsubscribe_link' from fx$$, '23514', null,
+  'the source is one of the known five: an email unsubscribe is a consent, never a switch (EN129)');
 select throws_ok($$insert into contact_dnd (client_id, contact_id, channel, source) select a, kc, 'sms', 'manual' from fx$$, '23503', null,
   'a row''s contact is of its own client');
 select is((select count(*) from pg_indexes where schemaname = 'public' and tablename = 'contact_dnd' and indexdef like '%(set_by)%'), 1::bigint,
@@ -116,68 +116,88 @@ select is(pg_temp.gate((select ke from fx), 'email', 'marketing'), 'DND/none', '
 select is(pg_temp.gate((select ke from fx), 'email', 'transactional'), 'DND/none', 'transactional email too');
 select is(pg_temp.gate((select ke from fx), 'email', 'internal'), 'GATE_ERROR', 'internal messages never meet the gate (staff notices skip it)');
 
--- ---------------------------------------------------------------- STOP, 21610 and START
+-- ---------------------------------------------------------------- STOP, 21610 and START (EN130: a STOP never takes over a row)
 
 select ok(sms_opt_out((select a from fx), '+13125550111', 'stop'), 'a STOP from the shared number');
-select is(pg_temp.dnd((select ka from fx)) || '|' || pg_temp.dnd((select kb from fx)), 'sms:sms_stop|sms:sms_stop',
-  'turns texts on for every contact of the client with that number, as theirs (a manual row becomes the STOP''s)');
-select is((select count(*) from contact_dnd where contact_id in ((select ka from fx), (select kb from fx)) and set_by is null), 2::bigint,
-  'set by nobody on the team');
+select is(pg_temp.dnd((select ka from fx)) || '|' || pg_temp.dnd((select kb from fx)), 'sms:manual|sms:sms_stop',
+  'turns texts on as theirs where nothing is on; a member''s switch keeps its source (EN130)');
+select is((select set_by from contact_dnd where contact_id = (select kb from fx)), null, 'the STOP''s row is set by nobody on the team');
 select is(pg_temp.dnd((select kc from fx)), 'voice:manual', 'another client''s contact with that number is untouched');
 select ok(sms_opt_out((select a from fx), '+13125550122', '21610'), 'a carrier opt-out (21610)');
 select is(pg_temp.dnd((select ke from fx)), 'email:ghl,sms:carrier_opt_out', 'turns texts on as the carrier''s');
 
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+select is((select row(source, stopped_at > now() - interval '1 minute')::text from contact_texts_stopped((select ka from fx))), '(sms_stop,t)',
+  'staff read that the contact''s number texted STOP, and when (the card''s note)');
+select is((select source from contact_texts_stopped((select ke from fx))), 'carrier_opt_out', 'or that their carrier reported an opt-out');
 select lives_ok($$select contact_dnd_set((select kb from fx), array['sms', 'email', 'voice'], true)$$, 'staff turn all channels on for kB');
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
+select throws_ok($$select * from contact_texts_stopped((select ka from fx))$$, '42501', null, 'not without MFA');
+set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
+select throws_ok($$select * from contact_texts_stopped((select ka from fx))$$, '42501', null, 'nor for an outsider');
 reset role;
 select is(pg_temp.dnd((select kb from fx)), 'email:manual,sms:sms_stop,voice:manual', 'the STOP''s row keeps its source');
 
 insert into contacts (client_id, first_name, phone) select a, 'kN', '+13125550111' from fx;
 insert into contact_dnd (client_id, contact_id, channel, source) select client_id, id, 'sms', 'manual' from contacts where first_name = 'kN';
 select ok(sms_opt_in((select a from fx), '+13125550111'), 'START from the shared number');
-select is(pg_temp.dnd((select ka from fx)) || '|' || pg_temp.dnd((select kb from fx)), '|email:manual,voice:manual',
-  'turns off the texts rows the STOP set');
+select is(pg_temp.dnd((select ka from fx)) || '|' || pg_temp.dnd((select kb from fx)), 'sms:manual|email:manual,voice:manual',
+  'turns off the texts rows the STOP set; the member''s switch from before the STOP is still on, as theirs (EN130)');
 select is(pg_temp.dnd((select id from contacts where first_name = 'kN')), 'sms:manual', 'never a row a person set');
-
--- ---------------------------------------------------------------- EN128: a member turns off an opt-out; the legal record stays
-
-select ok(sms_opt_out((select a from fx), '+13125550111', 'stop'), 'they text STOP again');
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
-select lives_ok($$select contact_dnd_set((select ka from fx), array['sms'], false)$$, 'staff may turn off a STOP''s row (after the page''s confirm step)');
+select is((select count(*) from contact_texts_stopped((select ka from fx))), 0::bigint, 'after START no STOP is in force');
 reset role;
-select is(pg_temp.dnd((select ka from fx)), '', 'the row is gone');
+
+-- ---------------------------------------------------------------- EN128 and M2: an opt-out's row goes off only when confirmed
+
+update private.sms_suppressions set stopped_at = now() - interval '1 day' where client_id = (select a from fx);
+select ok(sms_opt_out((select a from fx), '+13125550111', 'stop'), 'they text STOP again');
+select ok((select stopped_at > now() - interval '1 minute' from private.sms_suppressions
+           where client_id = (select a from fx) and phone_sha256 = private.phone_hash('+13125550111')), 'a STOP after a START is dated now');
+select is(pg_temp.dnd((select kb from fx)), 'email:manual,sms:sms_stop,voice:manual', 'kB''s texts are on again as theirs');
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+select throws_ok($$select contact_dnd_set((select kb from fx), array['sms'], false)$$, 'CR037', null,
+  'turning off a STOP''s row needs the confirm (a STOP that came after the page loaded too)');
+select throws_ok($$select contact_dnd_set((select kb from fx), array['sms', 'email', 'voice'], false)$$, 'CR037', null, 'so does all channels');
+select lives_ok($$select contact_dnd_set((select ka from fx), array['sms'], false)$$, 'a member''s own switch goes off with no question');
+select lives_ok($$select contact_dnd_set((select kb from fx), array['sms'], false, true)$$, 'staff may turn off a STOP''s row once confirmed');
+reset role;
+select is(pg_temp.dnd((select kb from fx)), 'email:manual,voice:manual', 'only that row is gone (the refused calls removed nothing)');
 select is((select row(before, actor_user_id)::text from audit_log where action = 'contact.dnd_off' order by id desc limit 1),
   '("{""source"": ""sms_stop"", ""channel"": ""sms""}",44444444-4444-4444-4444-444444444444)', 'the audit names the source removed and who');
 select is((select count(*) from private.sms_suppressions where client_id = (select a from fx) and lifted_at is null and source = 'stop'), 1::bigint,
   'the suppression stays');
-select is(pg_temp.gate((select ka from fx), 'sms', 'transactional'), 'OPTED_OUT/email', 'so texts stay blocked by the opt-out until START');
+select is(pg_temp.gate((select kb from fx), 'sms', 'transactional'), 'OPTED_OUT/email', 'so texts stay blocked by the opt-out until START');
 
--- ---------------------------------------------------------------- contact_dnd_auto: the unsubscribe link and workflows
+-- ---------------------------------------------------------------- contact_dnd_auto: the import and workflows only
 
 set local role service_role;
-select is(contact_dnd_auto((select a from fx), (select ka from fx), array['email'], true, 'unsubscribe_link'), '[{"source": "unsubscribe_link", "channel": "email"}]'::jsonb,
-  'the unsubscribe link turns email on and says what changed');
-select is(contact_dnd_auto((select a from fx), (select ka from fx), array['email', 'voice'], false, 'workflow'), '[{"source": "unsubscribe_link", "channel": "email"}]'::jsonb,
-  'a workflow may turn it off, and names the source it removed');
+select throws_ok($$select contact_dnd_auto((select a from fx), (select ka from fx), array['email'], true, 'unsubscribe_link')$$, '22023', null,
+  'the unsubscribe link never turns a switch on (EN129)');
+select is(contact_dnd_auto((select a from fx), (select ke from fx), array['sms', 'voice'], false, 'workflow'), '[{"source": "carrier_opt_out", "channel": "sms"}]'::jsonb,
+  'a workflow may turn an opt-out''s row off, and names the source it removed');
 select throws_ok($$select contact_dnd_auto((select a from fx), (select ka from fx), array['email'], true, 'sms_stop')$$, '22023', null,
-  'only the link, the import and workflows use it');
+  'only the import and workflows use it');
 reset role;
 select is((select row(before, actor_user_id)::text from audit_log where action = 'contact.dnd_off' order by id desc limit 1),
-  '("{""source"": ""unsubscribe_link"", ""channel"": ""email""}",)', 'a workflow''s change is audited with no person');
+  '("{""source"": ""carrier_opt_out"", ""channel"": ""sms""}",)', 'a workflow''s change is audited with no person');
 
 -- ---------------------------------------------------------------- functions and cascade
 
 select is((select array_agg(row(p.proname, p.prosecdef, pg_get_userbyid(p.proowner), p.proconfig = array['search_path=""'])::text order by p.proname)
-           from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('contact_dnd_set', 'contact_dnd_auto')),
-  array['(contact_dnd_auto,t,postgres,t)', '(contact_dnd_set,t,postgres,t)'],
-  'both are postgres-owned definers with an empty search path');
-select is(array[has_function_privilege('authenticated', 'public.contact_dnd_set(bigint, text[], boolean)', 'execute'),
-                has_function_privilege('anon', 'public.contact_dnd_set(bigint, text[], boolean)', 'execute'),
+           from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('contact_dnd_set', 'contact_dnd_auto', 'contact_texts_stopped')),
+  array['(contact_dnd_auto,t,postgres,t)', '(contact_dnd_set,t,postgres,t)', '(contact_texts_stopped,t,postgres,t)'],
+  'all three are postgres-owned definers with an empty search path (one of each name)');
+select is(array[has_function_privilege('authenticated', 'public.contact_dnd_set(bigint, text[], boolean, boolean)', 'execute'),
+                has_function_privilege('anon', 'public.contact_dnd_set(bigint, text[], boolean, boolean)', 'execute'),
+                has_function_privilege('authenticated', 'public.contact_texts_stopped(bigint)', 'execute'),
+                has_function_privilege('anon', 'public.contact_texts_stopped(bigint)', 'execute'),
                 has_function_privilege('authenticated', 'public.contact_dnd_auto(bigint, bigint, text[], boolean, text)', 'execute'),
                 has_function_privilege('service_role', 'public.contact_dnd_auto(bigint, bigint, text[], boolean, text)', 'execute')],
-  array[true, false, false, true], 'members set it; only the service role sets it for the link, the import and workflows');
+  array[true, false, true, false, false, true], 'members set the switches and read the STOP note; only the service role sets them for the import and workflows');
 delete from contacts where id = (select kb from fx);
 select is(pg_temp.dnd((select kb from fx)), '', 'a deleted contact''s rows go with it');
 

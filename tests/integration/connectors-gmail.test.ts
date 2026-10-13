@@ -242,10 +242,10 @@ test("one-click unsubscribe revokes marketing email consent and the next marketi
   expect([chunked.status, await chunked.text()]).toEqual([200, expect.stringContaining("You are unsubscribed.")]);
   expect(pulled).toBeLessThanOrEqual(2); // the stream's own first pull and the one refill after the bounded read, never the whole body
   expect(await revoked()).toEqual([{ status: "revoked", source: "unsubscribe_link" }]);
-  // and the contact's email Do not disturb, as theirs (Task 28b), once
-  expect(ok(await admin.from("contact_dnd").select("channel, source").eq("contact_id", k), "read the switches")).toEqual([{ channel: "email", source: "unsubscribe_link" }]);
+  // and no Do not disturb switch (EN129: the link covers marketing email only)
+  expect(ok(await admin.from("contact_dnd").select("channel, source").eq("contact_id", k), "read the switches")).toEqual([]);
 
-  // the second marketing email meets the gate: Do not disturb (Task 28b, before the opt-out's consent), nothing sent, the run goes on
+  // the second marketing email meets the gate: opted out, nothing sent, the run goes on
   const run = await runOf(workflowId);
   const past = new Date(Date.now() - 1_000).toISOString();
   ok(await admin.from("enrollments").update({ next_run_at: past, wait: { node: "n_wait0001", until: past } }).eq("id", run.id).select("id"), "end the wait");
@@ -253,7 +253,7 @@ test("one-click unsubscribe revokes marketing email consent and the next marketi
   expect(gmail.sent).toHaveLength(1);
   expect((await runOf(workflowId)).status).toBe("completed");
   const blocked = ok(await admin.from("enrollment_events").select("reason_code").eq("enrollment_id", run.id).eq("kind", "blocked"), "read the history");
-  expect(blocked).toEqual([{ reason_code: "DND" }]);
+  expect(blocked).toEqual([{ reason_code: "OPTED_OUT" }]);
 
   // a member cannot undo it (carry 4), and a token of another kind or a broken one is the same 404
   const regrant = await owner.client.from("consents").insert({ client_id: c, contact_id: k, channel: "email", purpose: "marketing", status: "granted", source: "phone" });

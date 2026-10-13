@@ -234,13 +234,19 @@ const coreActions: ActionSpec[] = [
         .min(1, "Tick at least one channel")
         .max(3, "Tick each channel once")
         .refine((channels) => new Set(channels).size === channels.length, "Tick each channel once"),
-      on: z.boolean("Choose on or off").default(false),
+      on: z.boolean("Choose on or off").default(true), // review I2: a step left as it was added turns it on, never off
     }),
     delivery: "internal",
     defaultOnFail: "stop",
     fields: [
       { key: "channels", label: "Channels", input: "checkbox", options: [...DND_CHANNELS] },
-      { key: "on", label: "Turn Do not disturb on (untick to turn it off)", input: "checkbox", help: "Turning it off also clears what they set themselves by opting out." },
+      {
+        key: "on",
+        label: "Turn Do not disturb on (untick to turn it off)",
+        input: "checkbox",
+        checked: true,
+        help: "Turning it off also clears what they set themselves by opting out.",
+      },
     ],
     describe: ({ channels, on }) =>
       `Turn Do not disturb ${on ? "on" : "off"} for ${

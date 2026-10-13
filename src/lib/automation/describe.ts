@@ -13,7 +13,6 @@ const DONE_SKIPPED = new Set(["ALREADY_IN_CALENDAR", "DIGEST_EMPTY", "NO_EMAIL_S
 export const DND_REMOVED: Readonly<Record<string, string>> = {
   sms_stop: "it turned off the Do not disturb they set by texting stop",
   carrier_opt_out: "it turned off the Do not disturb their phone carrier set when they opted out",
-  unsubscribe_link: "it turned off the Do not disturb they set with the email unsubscribe link",
 };
 
 // Every reason code the engine can write, in the words a client reads after "Held:", "Blocked:" or "Failed:". No codes and no tool or AI
