@@ -910,9 +910,12 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   // Resend takes the step's idempotency key (Task 58, carry 8): an unclear outcome is tried again under it, never past the key's life
   // (review C1: a send window, closed day, reconnect or quota hold can come between), so an older key is unknown and is never sent
   const delivery: Delivery = channel === "email" && provider === "resend" ? "idempotent_key" : spec.delivery;
-  const keyAt = delivery === "idempotent_key" ? keyFirstAt(ctx) : null;
-  if (keyAt !== null && ctx.now - keyAt > IDEMPOTENCY_SAFE_MS) {
-    await finish(ctx, begun.step_run_id, "unknown", null, "IDEMPOTENCY_KEY_EXPIRED", { node_id: nextNodeId(ctx.def, node.id) });
+  // a key taken by a provider that no longer sends this client's email (the owner switched senders, fix round 2) protects nothing: the
+  // new sender cannot know it, so that try too is unknown
+  const keyAt = channel === "email" ? keyFirstAt(ctx) : null;
+  const lost = keyAt === null ? null : delivery !== "idempotent_key" ? "SENDER_CHANGED" : ctx.now - keyAt > IDEMPOTENCY_SAFE_MS ? "IDEMPOTENCY_KEY_EXPIRED" : null;
+  if (lost) {
+    await finish(ctx, begun.step_run_id, "unknown", null, lost, { node_id: nextNodeId(ctx.def, node.id) });
     return;
   }
   let providerId: string;

@@ -1318,6 +1318,24 @@ describe("email, links and staff notices (Task 21)", () => {
     email.send.mockImplementation(async () => ({ providerId: "p-1" }));
   });
 
+  // Fix round 2: a try that may have reached Resend, then the owner switches the sender to Gmail: Gmail cannot know Resend's key, so the
+  // next try is unknown and never sent
+  test("a sender switch after a try that may have gone through Resend is unknown, never sent through the new sender", async () => {
+    const resend = { ...settings, email_provider: "resend" } as Tables<"messaging_settings">;
+    email.send.mockImplementation(() => Promise.reject(new ProviderError("RESEND_HTTP_500", 500, true, null)));
+    const first = stub();
+    const ctx = context(first.db, [mail("n_mail0001"), after]);
+    await runStep({ ...ctx, client: { ...ctx.client, settings: resend } });
+    expect(first.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_key_first_at: iso(NOW) });
+    // the owner chose Gmail meanwhile (the run's wait keeps the key's time)
+    email.send.mockClear();
+    email.send.mockImplementation(async () => ({ providerId: "p-1" }));
+    const next = stub();
+    await runStep(context(next.db, [mail("n_mail0001"), after], { wait: { key_first_at: iso(NOW - 60_000) } }));
+    expect(email.send).not.toHaveBeenCalled();
+    expect(next.call("engine_finish")).toMatchObject({ p_status: "unknown", p_error_code: "SENDER_CHANGED", p_next: { node_id: "n_after001" } });
+  });
+
   // Review M1: Resend refused the key because an earlier try with it had another body: that try may have gone, so the step is unknown
   test("Resend: a key used before with another body is unknown and the run goes on, with no on_fail", async () => {
     const resend = { ...settings, email_provider: "resend" } as Tables<"messaging_settings">;

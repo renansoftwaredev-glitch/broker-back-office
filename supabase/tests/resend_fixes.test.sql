@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(12);
+select plan(17);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -61,6 +61,27 @@ select ok(pg_temp.hold('SEND_WINDOW', null), 'a later hold with none');
 select pg_temp.relock();
 select ok(pg_temp.hold('TRANSIENT', '2026-10-14 10:00Z'), 'a later hold with a later time');
 select is((select wait ->> 'key_first_at' from enrollments)::timestamptz, '2026-10-13 10:00Z'::timestamptz, 'the earliest time is kept across holds');
+
+-- fix round 2: a person's Retry starts a new step key (a new visit), so the old key's time goes with it; the step's end clears it too
+insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');
+insert into agency_members (agency_id, user_id, role) select id, '11111111-1111-1111-1111-111111111111', 'owner' from agencies;
+update enrollments set status = 'failed', error_code = 'RESEND_HTTP_500';
+create function pg_temp.as_owner() returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111111', 'aal', 'aal2')::text, true);
+  perform set_config('role', 'authenticated', true);
+end $$;
+do $$ begin perform pg_temp.as_owner(); end $$;
+select is(public.enrollment_retry(array(select id from enrollments)), 1, 'the owner retries the run');
+reset role;
+select is((select (wait ? 'key_first_at') or visit_no <> 2 from enrollments), false, 'after a Retry (a new visit) the wait keeps no key time');
+update enrollments set status = 'active', error_code = null;
+select pg_temp.relock();
+select ok(pg_temp.hold('TRANSIENT', '2026-10-15 10:00Z'), 'a new key time on the new visit');
+select pg_temp.relock();
+select is((select (public.engine_apply(e.client_id, e.id, e.locked_until, e.node_id, e.visit_no, '{"kind": "none"}', '{"node_id": "n_next01"}') ->> 'applied')
+           from enrollments e), 'true', 'the step ends');
+select is((select wait ? 'key_first_at' from enrollments), false, 'the step''s end clears the key time');
 
 select * from finish();
 rollback;
