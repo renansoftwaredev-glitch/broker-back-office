@@ -1,0 +1,702 @@
+f65312a fix(templates): a request for a new time ends the reminders, and a moved visit starts a fresh run with the new time (EN147)
+ac2a88a fix(engine): a visit's text quiet hours would hold past its start goes by email now (EN146); reminder replies queued first and read against the visit ahead when received; status-only needs words
+ packs/shared/workflows.json               | 10 +++++--
+ src/components/step-card.tsx              |  4 +--
+ src/lib/automation/describe.ts            |  2 ++
+ src/lib/automation/load.ts                |  3 +-
+ src/lib/automation/needs.ts               | 26 ++++++++++++-----
+ src/lib/automation/step.ts                | 13 +++++++++
+ src/lib/automation/test-run.ts            | 10 +++++++
+ src/lib/connectors/sms-inbound.ts         | 22 ++++++++-------
+ tests/integration/templates-sms.test.ts   | 46 ++++++++++++++++++++++++++++++
+ tests/unit/automation/needs.test.ts       | 22 +++++++++++++++
+ tests/unit/automation/step.test.ts        | 35 +++++++++++++++++++++++
+ tests/unit/automation/test-run.test.ts    | 21 ++++++++++++++
+ tests/unit/connectors/sms-inbound.test.ts | 47 +++++++++++++++++++++++++++++++
+ tests/unit/packs/content.test.ts          |  7 +++--
+ 14 files changed, 243 insertions(+), 25 deletions(-)
+diff --git a/packs/shared/workflows.json b/packs/shared/workflows.json
+index 7fdcd46..ce55d34 100644
+--- a/packs/shared/workflows.json
++++ b/packs/shared/workflows.json
+@@ -62,23 +62,29 @@
+           "params": { "title": "Call {{contact.first_name}} about their request", "due_in_hours": 1 },
+           "on_fail": { "mode": "task" }
+         }
+       ]
+     }
+   },
+   "appointment_reminders": {
+     "name": "Appointment reminders",
+     "definition": {
+       "schema": 1,
+-      "triggers": [{ "id": "t_booked01", "kind": "appointment.booked", "params": {} }],
++      "triggers": [
++        { "id": "t_booked01", "kind": "appointment.booked", "params": {} },
++        { "id": "t_moved001", "kind": "appointment.changed", "params": {} }
++      ],
+       "settings": { "subject": "appointment", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false },
+-      "goals": [{ "on": "appointment.cancelled", "then": { "exit": true } }],
++      "goals": [
++        { "on": "appointment.cancelled", "then": { "exit": true } },
++        { "on": "appointment.reschedule_requested", "then": { "exit": true } }
++      ],
+       "nodes": [
+         {
+           "id": "n_confirm1",
+           "type": "action",
+           "kind": "send_sms",
+           "purpose": "transactional",
+           "content_class": "appointment",
+           "params": {
+             "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}.",
+             "email_fallback": {
+diff --git a/src/components/step-card.tsx b/src/components/step-card.tsx
+index fc1916c..2a6ae4b 100644
+--- a/src/components/step-card.tsx
++++ b/src/components/step-card.tsx
+@@ -525,23 +525,23 @@ export function ownerPeople(team: { id: string; email: string }[], picked: Share
+ }
+ 
+ const isShare = (value: unknown): value is Share =>
+   typeof value === "object" && value !== null && typeof (value as Share).user_id === "string" && typeof (value as Share).weight === "number";
+ 
+ const withoutKeys = (params: Params, keys: string[]) => Object.fromEntries(Object.entries(params).filter(([key]) => !keys.includes(key)));
+ 
+ export function ParamFields({ id, fields, params, textFields = [], where, onChange }: { id: string; fields: ParamField[]; params: Params; textFields?: string[]; where: "step" | "trigger"; onChange: (params: Params) => void }) {
+   return fields.map((field) => (
+     <div key={field.key} className="flex min-w-0 flex-col gap-2">
+-      <ParamInput id={`${id}-${field.key}`} field={field} params={params} where={where} onChange={onChange} />
++      <ParamInput id={`${id}-${field.key.replace(".", "-")}`} field={field} params={params} where={where} onChange={onChange} />
+       {textFields.includes(field.key) && (
+-        <InsertValue id={`${id}-${field.key}-insert`} onInsert={(token) => onChange(withValue(params, field.key, `${textValue(params, field.key) ?? ""}${token}`))} />
++        <InsertValue id={`${id}-${field.key.replace(".", "-")}-insert`} onInsert={(token) => onChange(withValue(params, field.key, `${textValue(params, field.key) ?? ""}${token}`))} />
+       )}
+     </div>
+   ));
+ }
+ 
+ export const paramsOf = (params: unknown): Params => (typeof params === "object" && params !== null && !Array.isArray(params) ? (params as Params) : {});
+ 
+ // ---------------------------------------------------------------- "Only for contacts who…"
+ 
+ type FilterCondition = SegmentFilter["all"][number];
+diff --git a/src/lib/automation/describe.ts b/src/lib/automation/describe.ts
+index 0e3bfad..51055a1 100644
+--- a/src/lib/automation/describe.ts
++++ b/src/lib/automation/describe.ts
+@@ -101,20 +101,21 @@ export const REASON_TEXT: Record<string, string> = {
+   WORKFLOW_OFF: "the workflow is off",
+   // waiting and ending (Tasks 4, 7, 9)
+   REPLIED: "they replied",
+   GOAL: "it reached its goal",
+   REMOVED: "a person removed it",
+   REMOVED_BY_WORKFLOW: "another workflow removed it",
+   REMOVED_BY_STEP: "a step removed it from this workflow",
+   WORKFLOW_DELETED: "the workflow was deleted", // Task 78 (EN78)
+   CLIENT_DELETED: "the client was deleted", // a run paused and an event set aside by Delete client (EN102); a person resumes the run
+   WAIT_PASSED: "the date had already passed",
++  VISIT_STARTS_FIRST: "the visit starts before texts may go", // a visit's text that quiet hours would hold past its start (Task 30, EN146)
+   WAIT_MAX: "the wait would be longer than its limit",
+   WAIT_TIMEOUT: "the time to wait ran out",
+   CONDITION_WAIT: "waiting until its conditions are met",
+   SEND_WINDOW: "outside this workflow's sending hours", // Task 81
+   INVALID_DEFINITION: "this version of the workflow cannot be read",
+   NOT_BUILT: "this kind of step is not available yet",
+   INTERRUPTED: "the step was cut off before its outcome was known",
+   STALE: "another try had already taken the run",
+   TRANSIENT: "a short outage",
+   RATE_LIMIT: "the provider asked to slow down",
+@@ -560,20 +561,21 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
+       return `Paused: ${reason}`;
+     case "failed":
+       return `Failed: ${reason}`;
+     case "completed":
+       return "Completed";
+     case "exited":
+       return e.reason_code ? `Ended: ${reason}` : "Ended at an End step";
+     case "retried":
+       return "Retried by a person";
+     case "skipped":
++      if (e.reason_code === "VISIT_STARTS_FIRST") return `Skipped: ${reason}`; // this step itself, not the next one
+       return e.reason_code ? `Skipped the next step: ${reason}` : "Step skipped by a person";
+     case "removed": {
+       if (e.reason_code !== "REMOVED_BY_WORKFLOW") return "Removed by a person";
+       const by = typeof detail.by_workflow === "number" ? ctx.workflowName?.(detail.by_workflow) : undefined;
+       return by ? `Removed by the workflow «${by}»` : "Removed by another workflow";
+     }
+     case "moved":
+       return "Moved to the newest version";
+     case "approved":
+       return "Approved";
+diff --git a/src/lib/automation/load.ts b/src/lib/automation/load.ts
+index 48396b5..b6bf759 100644
+--- a/src/lib/automation/load.ts
++++ b/src/lib/automation/load.ts
+@@ -42,21 +42,21 @@ export type WorkflowRow = {
+ 
+ const PURGE_DAYS = 90; // private.purge_deleted_workflows
+ const dayIn = (ms: number, timeZone: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone }).format(new Date(ms));
+ const deletedWords = (iso: string, timeZone: string) =>
+   `Deleted ${dayIn(Date.parse(iso), timeZone)} · removed for good ${dayIn(Date.parse(iso) + PURGE_DAYS * 86_400_000, timeZone)}`;
+ 
+ // What the client has for its workflows: the status the needs read, the business values for placeholders, its webhooks, and whether
+ // its agency is a demo (sends are recorded, never made).
+ export async function clientFacts(supabase: Supabase, clientId: number) {
+   const [client, location, settings, connections, endpoints] = await Promise.all([
+-    supabase.from("clients").select("name, timezone, booking_url, review_url, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(),
++    supabase.from("clients").select("name, timezone, booking_url, review_url, pack_key, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(),
+     supabase.from("locations").select("phone, address").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
+     supabase.from("messaging_settings").select("email_provider, sms_provider, a2p_status, a2p_provider").eq("client_id", clientId).maybeSingle(),
+     supabase.from("connections").select("provider, status, scopes, account_ref").eq("client_id", clientId),
+     supabase.from("webhook_endpoints").select("id, name, direction, field_list").eq("client_id", clientId).order("name"),
+   ]);
+   const business = row(client, "load the client") ?? notFound();
+   const settingsRow = row(settings, "load the sending settings");
+   const sending: Sending = settingsRow ? { email_provider: settingsRow.email_provider, sms_provider: settingsRow.sms_provider } : null;
+   const connectionRows = rows(connections, "load the connections");
+   const live = new Set(connectionRows.filter((c) => c.status === "connected").map((c) => c.provider));
+@@ -67,20 +67,21 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
+     sms: live.has(connectionProviders(["sms_provider"], sending)[0]!),
+     sending,
+     // gate 5: the approval counts only for the provider that texts (a Twilio approval never opens GoHighLevel texts, Task 70)
+     a2p: settingsRow && settingsRow.a2p_provider === (settingsRow.sms_provider ?? "twilio") ? settingsRow.a2p_status : "not_started",
+     payments: false,
+     // Google Calendar (Task 22): the Google connection works and allows adding events
+     calendar: connectionRows.some((c) => c.provider === "google" && c.status === "connected" && (c.scopes ?? []).includes(GOOGLE_SCOPES.calendar)),
+     esign: false,
+     // a connector is set up when its connection works; webhooks when the client has a webhook of its own
+     connected: new Set([...live, ...(hooks.length ? ["webhooks"] : [])]),
++    statusOnly: isStatusOnly(business.pack_key), // gate 2a's clients (Task 30 fix round 1, M1)
+   };
+   const context: PlaceholderContext = {
+     client: { name: business.name, timezone: business.timezone, booking_url: business.booking_url, review_url: business.review_url },
+     location: row(location, "load the location") ?? null,
+     contact: null,
+     appointment: null,
+     invoice: null,
+     owner: null,
+     drafts: {},
+     event: {},
+diff --git a/src/lib/automation/needs.ts b/src/lib/automation/needs.ts
+index 8e15774..5f81856 100644
+--- a/src/lib/automation/needs.ts
++++ b/src/lib/automation/needs.ts
+@@ -15,20 +15,23 @@ export type Sending = { email_provider: string | null; sms_provider: string | nu
+ export type NeedsStatus = {
+   email: boolean;
+   sms: boolean;
+   sending: Sending;
+   a2p: string;
+   payments: boolean;
+   calendar: boolean;
+   esign: boolean;
+   connected: Set<string>;
+   gaps: string[];
++  // a funding or credit-repair client (isStatusOnly): texts through GoHighLevel only, and only status, document, stip and appointment texts
++  // (gate 2a); every other text goes by email
++  statusOnly?: boolean;
+ };
+ 
+ const actions = (def: Def) => walkNodes(def).flatMap(({ node }) => (node.type === "action" ? [node] : []));
+ const hasFallback = (node: { kind: string; params: unknown }) => node.kind === "send_sms" && textValue(node.params, "email_fallback.subject") !== undefined;
+ 
+ // The providers its steps need and the connectors (other than core) its steps and triggers come from, each once.
+ export function neededConnectors(def: Def): Needs[] {
+   const needs = new Set<Needs>();
+   const add = (connector: ConnectorKey | undefined) => {
+     if (connector && connector !== "core") needs.add(connector);
+@@ -90,27 +93,36 @@ export const emailReady = (sending: Sending, connected: ReadonlySet<string>, gma
+ 
+ // The sentences the list shows under Needs; none means Ready. Email and texts name the provider the sending settings point at (EN55).
+ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
+   const needs = new Set(neededConnectors(def));
+   const out: string[] = [];
+   if (needs.has("email_provider") && !status.email) {
+     const sender = senderName("email_provider", status.sending);
+     out.push(emailSenderWait(status.sending, status.connected) ?? (sender ? `Connect ${sender} to send email` : "Choose an email sender in the sending settings"));
+   }
+   if (needs.has("sms_provider")) {
+-    // every text has an email fallback (Task 30): until texts can go, the gate refuses them (A2P, gate 5) and the email goes instead
+-    const texts = actions(def).filter((node) => node.kind === "send_sms");
+-    const emailed = texts.length > 0 && texts.every(hasFallback);
+-    // GoHighLevel texting is a switch on the client's GHL connection (Task 70), not a connection of its own
+-    const connect = status.sending?.sms_provider === "ghl" ? "Turn on GoHighLevel texting" : `Connect ${senderName("sms_provider", status.sending)} to send texts`;
+-    if (!status.sms) out.push(emailed ? `${connect} (email goes until then)` : connect);
+-    if (status.a2p !== "approved") out.push(emailed ? "Texts go by email until A2P is approved" : "Texts wait for A2P approval");
++    const all = actions(def).filter((node) => node.kind === "send_sms");
++    // a status-only client's texts that gate 2a always refuses (Task 30 fix round 1, M1): they never go as texts, whatever is connected
++    const refused = status.statusOnly ? all.filter((node) => node.purpose !== "transactional" || !node.content_class) : [];
++    const texts = all.filter((node) => !refused.includes(node));
++    // every text has an email fallback (Task 30): until A2P is approved the gate refuses them (gate 5) and the email goes instead; after
++    // it, a text with no connection fails at the sender, so no email is promised (M2)
++    const emailed = texts.length > 0 && texts.every(hasFallback) && status.a2p !== "approved";
++    if (texts.length) {
++      // GoHighLevel texting is a switch on the client's GHL connection (Task 70), not a connection of its own; a status-only client texts
++      // through it only
++      const connect = status.statusOnly || status.sending?.sms_provider === "ghl" ? "Turn on GoHighLevel texting" : `Connect ${senderName("sms_provider", status.sending)} to send texts`;
++      if (!status.sms) out.push(emailed ? `${connect} (email goes until then)` : connect);
++      if (status.a2p !== "approved") out.push(emailed ? "Texts go by email until A2P is approved" : "Texts wait for A2P approval");
++    }
++    if (refused.length && refused.every(hasFallback)) out.push(refused.length === 1 ? "This text goes by email" : "These texts go by email");
++    else if (refused.length) out.push("Only status, document, stip and appointment texts go to this client's customers");
+   }
+   if (needs.has("payment_provider") && !status.payments) out.push("Connect a payment provider");
+   if (needs.has("calendar_provider") && !status.calendar) out.push("Connect a calendar");
+   if (needs.has("esign_provider") && !status.esign) out.push("Connect an e-signature tool");
+   for (const key of CONNECTOR_KEYS) if (key !== "core" && needs.has(key) && !status.connected.has(key)) out.push(CONNECTOR_WORDS[key]);
+   for (const gap of status.gaps) out.push(GAP_WORDS[gap] ?? `Fill in the ${PLACEHOLDERS[gap]?.label.toLowerCase() ?? gap} for this client`);
+   return out;
+ }
+ 
+ export const PROVIDER_WORDS: Record<string, string> = { google: "Google", microsoft: "Microsoft", resend: "Resend", twilio: "Twilio", telnyx: "Telnyx", ghl: "GoHighLevel" };
+diff --git a/src/lib/automation/step.ts b/src/lib/automation/step.ts
+index 2bd2d0b..161c2d8 100644
+--- a/src/lib/automation/step.ts
++++ b/src/lib/automation/step.ts
+@@ -943,20 +943,33 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
+     }
+     return providerFailed(ctx, node, { ...spec, delivery }, begun.step_run_id, connection, error, channel);
+   }
+   await finish(ctx, begun.step_run_id, "done", providerId, null, { node_id: nextNodeId(ctx.def, node.id) });
+ }
+ 
+ // The gate said no (nothing was written): a hold waits for its time; a block takes the step's email fallback, goes on for someone who
+ // opted out, or follows on_fail (a task by default). A second GATE_ERROR in a row blocks (fail closed, spec 5).
+ async function gateDecision(ctx: StepContext, node: ActionNode, spec: ActionSpec, channel: "sms" | "email", decision: GateDecision, fallback: Texts | null) {
+   const reason = decision.reason ?? "GATE_ERROR";
++  // EN146: a text about a visit is never held to the visit's start or later (quiet hours end at 9:00 at the earliest, so an early visit's
++  // texts would arrive after it began): its email goes now, through its own gate (email has no quiet hours), else the step is skipped
++  if (decision.decision === "hold" && reason !== "GATE_ERROR" && channel === "sms" && decision.until && (node.content_class === "appointment" || ctx.run.subject_type === "appointment")) {
++    const visit = await loadAppointment(ctx.db, ctx.run, ctx.now);
++    if (visit && Date.parse(decision.until) >= Date.parse(visit.starts_at)) {
++      if (fallback) {
++        line(ctx, "blocked", "VISIT_STARTS_FIRST", { channel, then: "email" });
++        return sendMessage(ctx, node, spec, "email", fallback, null);
++      }
++      line(ctx, "skipped", "VISIT_STARTS_FIRST", {});
++      return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
++    }
++  }
+   if (decision.decision === "hold" && !(reason === "GATE_ERROR" && ctx.run.error_code === "GATE_ERROR")) {
+     const waiting = await hold(ctx, decision.until ?? iso(ctx.now + GATE_ERROR_HOLD_MS), reason);
+     if (waiting && reason === "ZONE_NEEDED") await zoneTask(ctx);
+     return;
+   }
+   // the line says what follows, so the run log reads "Blocked: no SMS consent → task created" (Task 14)
+   const toEmail = decision.fallback === "email" && channel === "sms" && fallback !== null;
+   const goesOn = reason === "OPTED_OUT" || reason === "DND" || decision.fallback === "none"; // DND: Task 28b, as an opt-out
+   line(ctx, "blocked", reason, { channel, then: toEmail ? "email" : goesOn ? "none" : (node.on_fail ?? { mode: spec.defaultOnFail }).mode });
+   if (toEmail) return sendMessage(ctx, node, spec, "email", fallback, null);
+diff --git a/src/lib/automation/test-run.ts b/src/lib/automation/test-run.ts
+index 5ac496c..b8611df 100644
+--- a/src/lib/automation/test-run.ts
++++ b/src/lib/automation/test-run.ts
+@@ -226,20 +226,30 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
+         if (channel === "sms" && decision.first_sms) {
+           const first = contentCheck(body, { ...gateInput, firstSms: true });
+           if (first.ok) body = first.text;
+         }
+         if (channel === "sms" && body.length > SMS_MAX) return fail(node, spec, "TEXT_TOO_LONG", {}, { channel, rendered: { body } });
+         steps.push({ nodeId: node.id, kind: "step_done", detail: { channel }, rendered: { ...rendered, body }, text: `Would send this ${word}${now > start ? ` ${at(now)}` : ""}.` });
+         return next;
+       }
+       const reason = decision.reason ?? "GATE_ERROR";
+       const until = decision.until ? Date.parse(decision.until) : Number.NaN;
++      // EN146 (step.ts gateDecision): a visit's text is never held to the visit's start or later
++      const visitAt = lookups.context.appointment ? Date.parse(lookups.context.appointment.starts_at) : Number.NaN;
++      if (decision.decision === "hold" && reason !== "GATE_ERROR" && channel === "sms" && (node.content_class === "appointment" || def.settings.subject === "appointment") && until >= visitAt) {
++        if (fallback !== null) {
++          steps.push({ nodeId: node.id, kind: "blocked", reason: "VISIT_STARTS_FIRST", detail: { channel, then: "email" }, rendered, text: `Would not send: ${reasonText("VISIT_STARTS_FIRST")}. It would send the email instead.` });
++          return message(node, spec, "email", fallback, null);
++        }
++        steps.push({ nodeId: node.id, kind: "skipped", reason: "VISIT_STARTS_FIRST", text: `Skipped: ${reasonText("VISIT_STARTS_FIRST")}.` });
++        return next;
++      }
+       if (decision.decision === "hold") {
+         const detail = Number.isNaN(until) ? undefined : { until: iso(until) };
+         // these holds wait on a person or on the gate itself: the run stays here
+         if (reason === "ZONE_NEEDED" || reason === "GATE_ERROR" || Number.isNaN(until)) {
+           const words = reason === "ZONE_NEEDED" ? "The run would wait here until someone sets their time zone (a task asks for it)." : "The run would try again later.";
+           steps.push({ nodeId: node.id, kind: "held", reason, detail, rendered, text: `Held: ${reasonText(reason)}. ${words}` });
+           return false;
+         }
+         steps.push({ nodeId: node.id, kind: "held", reason, detail, text: `Held: ${reasonText(reason)}. It would go out ${at(until)}.` });
+         now = Math.max(now, until);
+diff --git a/src/lib/connectors/sms-inbound.ts b/src/lib/connectors/sms-inbound.ts
+index eb38fdd..c09be42 100644
+--- a/src/lib/connectors/sms-inbound.ts
++++ b/src/lib/connectors/sms-inbound.ts
+@@ -159,51 +159,53 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
+       }
+     }
+     return "opt_out";
+   }
+   if (kind === "opt_in" && phone) {
+     const lifted = await db.rpc("sms_opt_in", { p_phone: phone });
+     if (lifted.error) throw new DbError("record the opt-in", lifted.error.code);
+     if (lifted.data === true) return "opt_in";
+   }
+   if (kind === "help" || contactId === null) return "reply";
+-  // C or R to a reminder (Task 30), only after the opt-out, opt-in and help reading above, so a STOP is never one
+-  const keyword = reminderKeyword(input.body);
+-  if (keyword && Date.now() - Date.parse(input.receivedAt) <= REMINDER_READ_WITHIN_MS) await answerReminder(db, input, contactId, keyword);
+   const added = await db.rpc("engine_event_add", {
+     p_kind: "message.replied",
+     p_source: input.provider,
+     p_external_id: input.providerId,
+     p_subject_type: "contact",
+     p_subject_id: contactId,
+     p_contact_id: contactId,
+     p_payload: { match: { channel: "sms" } },
+   });
+   if (added.error) throw new DbError("queue the reply", added.error.code);
++  // C or R to a reminder (Task 30), only after the opt-out, opt-in and help reading above, so a STOP is never one; after the reply is
++  // queued, so a failure answering it never loses the reply too (fix round 1, M3)
++  const keyword = reminderKeyword(input.body);
++  if (keyword && Date.now() - Date.parse(input.receivedAt) <= REMINDER_READ_WITHIN_MS) await answerReminder(db, input, contactId, keyword);
+   return "reply";
+ }
+ 
+-// C confirms the contact's next booked or confirmed appointment that has not started (the status trigger emits appointment.confirmed once,
+-// and an appointment already confirmed changes nothing); R records the wish to move it and makes a task for the team. With no such
+-// appointment the text is only a reply.
++// The text answers the contact's first booked or confirmed appointment that was ahead when it was received (fix round 1, M4: a late read
++// never answers a later visit); if that one has started since, or there is none, the text is only a reply. C confirms it (the status
++// trigger emits appointment.confirmed once, and one already confirmed changes nothing); R records the wish to move it and makes a task for
++// the team.
+ async function answerReminder(db: ScopedDb, input: InboundText, contactId: number, keyword: ReminderKeyword) {
+   const next = await db
+-    .select("appointments", "id, opportunity_id, status")
++    .select("appointments", "id, opportunity_id, status, starts_at")
+     .eq("contact_id", contactId)
+     .in("status", ["booked", "confirmed"])
+-    .gt("starts_at", new Date().toISOString())
++    .gt("starts_at", new Date(Date.parse(input.receivedAt)).toISOString())
+     .order("starts_at")
+     .limit(1)
+     .maybeSingle();
+   if (next.error) throw new DbError("find the appointment", next.error.code);
+-  const visit = next.data as { id: number; opportunity_id: number | null; status: string } | null;
+-  if (!visit) return;
++  const visit = next.data as { id: number; opportunity_id: number | null; status: string; starts_at: string } | null;
++  if (!visit || Date.parse(visit.starts_at) <= Date.now()) return;
+   if (keyword === "confirm") {
+     if (visit.status === "confirmed") return;
+     const confirmed = await db.update("appointments", { status: "confirmed" }).eq("id", visit.id).eq("status", "booked");
+     if (confirmed.error) throw new DbError("confirm the appointment", confirmed.error.code);
+     return;
+   }
+   const asked = await db.rpc("engine_event_add", {
+     p_kind: "appointment.reschedule_requested",
+     p_source: input.provider,
+     p_external_id: `${input.providerId}:r`,
+diff --git a/tests/integration/templates-sms.test.ts b/tests/integration/templates-sms.test.ts
+index 6741083..728060b 100644
+--- a/tests/integration/templates-sms.test.ts
++++ b/tests/integration/templates-sms.test.ts
+@@ -218,40 +218,86 @@ test("C confirms the appointment and R makes a reschedule task", async () => {
+   expect(await tasksOf(c.id)).toEqual([]);
+ 
+   // R through another provider (GoHighLevel's poll hands texts over the same way): a request to move it and a task, the status kept
+   expect(await inbound(c, "R", "ghl")).toBe("reply");
+   expect(await statusOf(visit)).toBe("confirmed");
+   expect(await tasksOf(c.id)).toEqual(["Reschedule Ana"]);
+   const asked = fx.automationEventRows({ id: c.id }).filter((e) => e.kind === "appointment.reschedule_requested");
+   expect(asked).toEqual([{ kind: "appointment.reschedule_requested", source: "ghl", external_id: expect.stringMatching(/:r$/), payload: { match: {} } }]);
+   // every C and R is a reply too, so a wait for a reply hears it
+   expect(kinds(c.id).filter((k) => k === "message.replied")).toHaveLength(3);
++
++  // fix round 1 (EN147): the request to move it ends the reminders, so no "see you soon" for the old time goes
++  await tick({ now: () => start - DAY + 2 * MINUTE, providers: { sms: sms.sender } });
++  run = await runOf(workflowId);
++  expect([run.status, run.error_code]).toEqual(["exited", "GOAL"]);
++  await tick({ now: () => start - 2 * HOUR, providers: { sms: sms.sender } });
++  expect(sms.sent).toHaveLength(2);
++
++  // staff move the visit: one new run, whose confirmation states the new time
++  const later = start + DAY;
++  ok(await admin.from("appointments").update({ starts_at: iso(later), ends_at: iso(later + HOUR) }).eq("id", visit).select("id"), "move the visit");
++  await tick({ now: () => start - DAY + 3 * MINUTE, providers: { sms: sms.sender } });
++  const runs = ok(await admin.from("enrollments").select("status").eq("workflow_id", workflowId).order("id"), "read the runs");
++  expect(runs.map((r) => r.status)).toEqual(["exited", "active"]);
++  expect(sms.sent).toHaveLength(3);
++  expect(sms.sent[2]!.body).toContain("is booked for");
++});
++
++// Fix round 1 (EN146): booked late at night for early the next morning, the texts would wait for 9:00 (quiet hours), after the visit has
++// started: the confirmation and the 2-hour reminder go by email at once instead, and no text goes late
++test("a visit that starts before texts may go gets its confirmation and reminder by email at once, and no late text", async () => {
++  const c = await client("Reminders early");
++  const { workflowId } = await publishWorkflow(fx, c, template("appointment_reminders"));
++  const ana = await contact(c.id, nightZone());
++  const sms = fakeSms();
++  const email = fakeEmail();
++  const start = minute(Date.now()) + 2 * HOUR; // at most 08:59 where Ana lives; quiet hours end at 9:00 at the earliest
++  await appointment(c.id, ana, start);
++  for (let i = 0; i < 3; i++) await tick({ providers: { sms: sms.sender, email: email.sender } });
++  expect(sms.sent).toEqual([]);
++  expect(email.sent.map((m) => m.subject)).toEqual([expect.stringMatching(/^Your appointment with /), expect.stringMatching(/^Reminder: your appointment with /)]);
++  const run = await runOf(workflowId);
++  expect(run.status).toBe("completed");
++  expect((await blocked(run.id)).filter(([reason]) => reason === "VISIT_STARTS_FIRST")).toEqual([
++    ["VISIT_STARTS_FIRST", "email"],
++    ["VISIT_STARTS_FIRST", "email"],
++  ]);
++  // the moment passes: nothing is left waiting to text
++  await tick({ providers: { sms: sms.sender, email: email.sender } });
++  expect(sms.sent).toEqual([]);
+ });
+ 
+ test("C or R with no appointment ahead, or read a day late, is a plain reply; STOP is never read as one", async () => {
+   const c = await client("Reminders plain");
+   const ana = await contact(c.id);
+   const past = await appointment(c.id, ana, Date.now() - DAY);
+   const cancelled = await appointment(c.id, ana, Date.now() + DAY);
+   ok(await admin.from("appointments").update({ status: "cancelled" }).eq("id", cancelled).select("id"), "cancel one");
+   expect(await inbound(c, "C")).toBe("reply");
+   expect(await inbound(c, "R")).toBe("reply");
+   expect([await statusOf(past), await statusOf(cancelled)]).toEqual(["booked", "cancelled"]);
+   expect(await tasksOf(c.id)).toEqual([]);
+ 
+   // a visit ahead, but the C was received more than a day ago [A] (a poll catching up): a plain reply
+   const ahead = await appointment(c.id, ana, Date.now() + 2 * DAY);
+   expect(await inbound(c, "C", "ghl", iso(Date.now() - DAY - MINUTE))).toBe("reply");
+   expect(await statusOf(ahead)).toBe("booked");
+   expect(kinds(c.id).filter((k) => k.startsWith("appointment.confirmed") || k.startsWith("appointment.reschedule"))).toEqual([]);
+   expect(kinds(c.id).filter((k) => k === "message.replied")).toHaveLength(3);
+ 
++  // fix round 1 (M4): a C read late answers the visit that was ahead when it was sent; that visit has started now, so it is a plain reply
++  // and the next visit is left alone
++  const started = await appointment(c.id, ana, Date.now() - HOUR);
++  expect(await inbound(c, "C", "ghl", iso(Date.now() - 2 * HOUR))).toBe("reply");
++  expect([await statusOf(started), await statusOf(ahead)]).toEqual(["booked", "booked"]);
++
+   // the opt-out is read first: a STOP stays an opt-out with a visit ahead
+   expect(await inbound(c, "STOP")).toBe("opt_out");
+   expect(await statusOf(ahead)).toBe("booked");
+ });
+ 
+ test("a text on Do not disturb goes by email only while email is not on Do not disturb too", async () => {
+   const c = await client("DND fallback");
+   const ana = await contact(c.id);
+   ok(await admin.from("contact_dnd").insert({ client_id: c.id, contact_id: ana, channel: "sms", source: "manual" }).select("id"), "texts on Do not disturb");
+   const first = await publishWorkflow(fx, c, template("speed_to_lead"));
+diff --git a/tests/unit/automation/needs.test.ts b/tests/unit/automation/needs.test.ts
+index d871a04..51f1033 100644
+--- a/tests/unit/automation/needs.test.ts
++++ b/tests/unit/automation/needs.test.ts
+@@ -132,10 +132,32 @@ test("a text with an email fallback also needs email, reads the fallback's value
+     params: { body: "On our way", email_fallback: { subject: "On our way", body: "Call {{business.phone}}" } },
+     purpose: "transactional",
+   };
+   expect(neededConnectors(def([both]))).toEqual(["sms_provider", "email_provider"]);
+   expect(connectionProviders(neededConnectors(def([both])), gmail)).toEqual(["google", "twilio"]);
+   expect(placeholderGaps(def([both]), ctx)).toEqual(["business.phone"]);
+   expect(workflowNeeds(def([both]), { ...ready, sms: false, a2p: "not_started" })).toEqual(["Connect Twilio to send texts (email goes until then)", "Texts go by email until A2P is approved"]);
+   // one text without a fallback keeps the plain words
+   expect(workflowNeeds(def([both, sms]), { ...ready, sms: false, a2p: "not_started" })).toEqual(["Connect Twilio to send texts", "Texts wait for A2P approval"]);
+ });
++
++// Task 30 fix round 1 (M2): once A2P is approved a text without a connection does not go by email (it fails at the sender), so the
++// "until then" is left out
++test("with A2P approved, a lost texting connection says only what to connect", () => {
++  const both: WorkflowNode = { id: "n_text0002", type: "action", kind: "send_sms", params: { body: "Hi", email_fallback: { subject: "Hi", body: "Hi" } }, purpose: "transactional" };
++  expect(workflowNeeds(def([both]), { ...ready, sms: false, a2p: "approved" })).toEqual(["Connect Twilio to send texts"]);
++});
++
++// Task 30 fix round 1 (M1): a status-only client (funding, credit repair) texts through GoHighLevel only, and only status, document, stip
++// and appointment texts (gate 2a); any other text always goes by email
++test("a status-only client is told to turn on GoHighLevel texting, and a text gate 2a refuses goes by email", () => {
++  const lead: WorkflowNode = { id: "n_text0003", type: "action", kind: "send_sms", params: { body: "Hi", email_fallback: { subject: "Hi", body: "Hi" } }, purpose: "transactional" };
++  const visit: WorkflowNode = { ...lead, id: "n_text0004", content_class: "appointment" } as WorkflowNode;
++  const ask: WorkflowNode = { ...lead, id: "n_text0005", purpose: "marketing" } as WorkflowNode;
++  const funding = { ...ready, sms: false, a2p: "not_started", statusOnly: true };
++  expect(workflowNeeds(def([lead]), funding)).toEqual(["This text goes by email"]);
++  expect(workflowNeeds(def([lead, ask]), funding)).toEqual(["These texts go by email"]);
++  expect(workflowNeeds(def([visit, ask]), funding)).toEqual(["Turn on GoHighLevel texting (email goes until then)", "Texts go by email until A2P is approved", "This text goes by email"]);
++  expect(workflowNeeds(def([visit]), { ...funding, sms: true, a2p: "approved" })).toEqual([]);
++  // one it refuses with no email fallback: the plain rule
++  expect(workflowNeeds(def([sms]), funding)).toEqual(["Only status, document, stip and appointment texts go to this client's customers"]);
++});
+diff --git a/tests/unit/automation/step.test.ts b/tests/unit/automation/step.test.ts
+index e4e928f..d00dfff 100644
+--- a/tests/unit/automation/step.test.ts
++++ b/tests/unit/automation/step.test.ts
+@@ -695,20 +695,55 @@ describe("history details the run log reads", () => {
+     expect(db.call("engine_hold")!.p_detail).toEqual({ until: iso(NOW + 1_000), code: "40P01" });
+   });
+ 
+   test("a text blocked for consent says a task follows", async () => {
+     const db = stub({ engine_begin: () => ({ data: { go: false, decision: "block", reason: "NO_CONSENT", fallback: "email", first_sms: false } }) });
+     const text: WorkflowNode = { id: "n_text0001", type: "action", kind: "send_sms", params: { body: "Set." }, purpose: "transactional" };
+     await runStep(context(db.db, [text, after]));
+     expect(db.lines).toEqual([expect.objectContaining({ kind: "blocked", reason_code: "NO_CONSENT", detail: { channel: "sms", then: "task" } })]);
+   });
+ 
++  // Task 30 fix round 1 (EN146): a text about a visit is never held to a time at or after the visit's start
++  describe("an appointment text held past the visit's start", () => {
++    const start = NOW + 3_600_000; // the visit at 16:00 UTC; the gate holds the text to 17:00 (its quiet hours end)
++    const visit = {
++      appointments: (filters: Record<string, unknown>) => ({
++        data: filters.id === 9 ? { id: 9, contact_id: 4, title: "Visit", starts_at: iso(start), ends_at: iso(start + 3_600_000), status: "booked", source: "manual", external_id: null } : null,
++      }),
++    };
++    const quiet = (until: number) => ({ data: { go: false, decision: "hold", reason: "QUIET_HOURS", until: iso(until), first_sms: false } });
++    const reminder = (params: Record<string, unknown>): WorkflowNode => ({ id: "n_text0001", type: "action", kind: "send_sms", params, purpose: "transactional", content_class: "appointment" });
++    const forVisit = { subject_type: "appointment", subject_id: 9 } as const;
++
++    test("with an email fallback the email goes now, through its own gate, and the text never waits", async () => {
++      email.send.mockClear();
++      const db = stub({ engine_begin: (_args, n) => (n === 1 ? quiet(start + 3_600_000) : {}) }, null, null, visit);
++      await runStep(context(db.db, [reminder({ body: "See you soon.", email_fallback: { subject: "See you", body: "See you soon." } }), after], forVisit));
++      expect(db.names()).not.toContain("engine_hold");
++      expect(db.rpcs.filter((r) => r.name === "engine_begin").map((r) => (r.args.p_send as { channel: string }).channel)).toEqual(["sms", "email"]);
++      expect(email.send).toHaveBeenCalledTimes(1);
++      expect(db.lines[0]).toEqual(expect.objectContaining({ kind: "blocked", reason_code: "VISIT_STARTS_FIRST", detail: { channel: "sms", then: "email" } }));
++    });
++
++    test("with no fallback the step is skipped with a plain line, and a hold that ends before the visit still holds", async () => {
++      const db = stub({ engine_begin: () => quiet(start) }, null, null, visit);
++      await runStep(context(db.db, [reminder({ body: "See you soon." }), after], forVisit));
++      expect(db.names()).not.toContain("engine_hold");
++      expect(db.lines).toEqual([expect.objectContaining({ kind: "skipped", reason_code: "VISIT_STARTS_FIRST" })]);
++      expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
++
++      const early = stub({ engine_begin: () => quiet(start - 60_000) }, null, null, visit);
++      await runStep(context(early.db, [reminder({ body: "See you soon." }), after], forVisit));
++      expect(early.call("engine_hold")).toMatchObject({ p_reason: "QUIET_HOURS" });
++    });
++  });
++
+   test("a text blocked with an email fallback says the email follows", async () => {
+     const blocked = { data: { go: false, decision: "block", reason: "NO_CONSENT", fallback: "email", first_sms: false } };
+     const held = { data: { go: false, decision: "hold", reason: "CLOSED_DAY", until: "2026-10-13 05:00:00+00", first_sms: false } };
+     const db = stub({ engine_begin: (_args, n) => (n === 1 ? blocked : held) });
+     const text: WorkflowNode = { id: "n_text0001", type: "action", kind: "send_sms", params: { body: "Set.", email_fallback: { subject: "Set", body: "Set." } }, purpose: "transactional" };
+     await runStep(context(db.db, [text, after]));
+     expect(db.lines).toEqual([expect.objectContaining({ kind: "blocked", reason_code: "NO_CONSENT", detail: { channel: "sms", then: "email" } })]);
+   });
+ });
+ 
+diff --git a/tests/unit/automation/test-run.test.ts b/tests/unit/automation/test-run.test.ts
+index af4e7bd..233325e 100644
+--- a/tests/unit/automation/test-run.test.ts
++++ b/tests/unit/automation/test-run.test.ts
+@@ -474,10 +474,31 @@ test("a funding client's from-name with a claim is refused like the same words i
+   const claim = "Guaranteed Approval Team";
+   const inSubject = await simulateRun(def([email("n_mail0001", claim, "Hello")]), lookups({ statusOnly: true }));
+   const stepName = await simulateRun(def([email("n_mail0001", "Your file", "Hello", { params: { subject: "Your file", body: "Hello", from_name: claim } })]), lookups({ statusOnly: true }));
+   const workflowName = await simulateRun(def([email("n_mail0001", "Your file", "Hello")], { sender: { from_name: claim } }), lookups({ statusOnly: true }));
+   for (const steps of [inSubject, stepName, workflowName]) expect(steps[0]).toMatchObject({ kind: "step_failed", reason: "CLIENT_COPY_CLAIM", detail: { then: "task" } });
+   // the content gate too (any client): a revenue promise in the from-name
+   const promise = await simulateRun(def([email("n_mail0001", "Your file", "Hello")], { sender: { from_name: "Double your revenue" } }), lookups());
+   const subjectPromise = await simulateRun(def([email("n_mail0001", "Double your revenue", "Hello")]), lookups());
+   expect(promise[0]).toMatchObject({ kind: "step_failed", reason: subjectPromise[0]!.reason });
+ });
++
++// Task 30 fix round 1 (EN146): as the executor, a text about a visit the gate would hold to the visit's start or later is not held: its
++// email goes now, or with no email the step is skipped
++test("a visit's text held past the visit's start would send its email now, or be skipped without one", async () => {
++  const visit = { ...context, appointment: { starts_at: "2026-10-11T16:00:00Z" } };
++  const quiet: GateDecision = { decision: "hold", reason: "QUIET_HOURS", until: "2026-10-11T17:00:00Z" };
++  const gate = vi.fn(async (channel: "sms" | "email") => (channel === "sms" ? quiet : send));
++  const withEmail = text("n_text0001", "See you soon", { content_class: "appointment", params: { body: "See you soon", email_fallback: { subject: "See you", body: "See you soon" } } });
++  const steps = await simulateRun(def([withEmail]), lookups({ gate, context: visit }));
++  expect(steps[0]).toMatchObject({ kind: "blocked", reason: "VISIT_STARTS_FIRST", detail: { channel: "sms", then: "email" } });
++  expect(steps[1]).toMatchObject({ kind: "step_done", detail: { channel: "email" } });
++  expect(steps.some((s) => s.kind === "held")).toBe(false);
++
++  const alone = await simulateRun(def([text("n_text0001", "See you soon", { content_class: "appointment" })]), lookups({ gate, context: visit }));
++  expect(alone[0]).toMatchObject({ kind: "skipped", reason: "VISIT_STARTS_FIRST", text: "Skipped: the visit starts before texts may go." });
++
++  // a hold that ends before the visit still holds
++  const early = vi.fn(async () => ({ decision: "hold", reason: "QUIET_HOURS", until: "2026-10-11T15:30:00Z" }) as GateDecision);
++  const held = await simulateRun(def([text("n_text0001", "See you soon", { content_class: "appointment" })]), lookups({ gate: early, context: visit }));
++  expect(held[0]).toMatchObject({ kind: "held", reason: "QUIET_HOURS" });
++});
+diff --git a/tests/unit/connectors/sms-inbound.test.ts b/tests/unit/connectors/sms-inbound.test.ts
+new file mode 100644
+index 0000000..c31e989
+--- /dev/null
++++ b/tests/unit/connectors/sms-inbound.test.ts
+@@ -0,0 +1,47 @@
++// handleInboundSms's order for a reminder's C or R (engine Task 30, fix round 1 M3): the reply is queued before the reminder is answered,
++// so a failure while answering it never loses the reply event too.
++import { expect, test, vi } from "vitest";
++import { handleInboundSms } from "@/lib/connectors/sms-inbound";
++import type { ScopedDb } from "@/lib/sync/scoped-db";
++
++vi.mock("server-only", () => ({}));
++
++function fakeDb(appointments: { data: unknown; error: { code: string } | null }) {
++  const calls: string[] = [];
++  const chain = (result: { data: unknown; error: unknown }) => {
++    const c: Record<string, unknown> = {};
++    for (const name of ["eq", "in", "gt", "order", "limit"]) c[name] = () => c;
++    c.maybeSingle = async () => result;
++    return c;
++  };
++  const db = {
++    select: (table: string) => {
++      calls.push(`select ${table}`);
++      return chain(table === "contacts" ? { data: { id: 4, first_name: "Ana" }, error: null } : appointments);
++    },
++    insert: async (table: string) => {
++      calls.push(`insert ${table}`);
++      return { error: null };
++    },
++    update: () => {
++      calls.push("update");
++      const c = { eq: () => c, then: (resolve: (r: { error: null }) => unknown) => Promise.resolve(resolve({ error: null })) };
++      return c;
++    },
++    rpc: async (name: string, args: Record<string, unknown>) => {
++      calls.push(`rpc ${name} ${String(args.p_kind ?? "")}`.trim());
++      return { data: 1, error: null };
++    },
++  };
++  return { db: db as unknown as ScopedDb, calls };
++}
++
++const text = { provider: "twilio" as const, from: "+12125550188", body: "C", providerId: "SM1", receivedAt: new Date().toISOString() };
++const client = { id: 3, name: "Northside", deleted: false };
++
++test("a C whose appointment cannot be read still queued the reply first", async () => {
++  const { db, calls } = fakeDb({ data: null, error: { code: "XX000" } });
++  await expect(handleInboundSms(db, text, client)).rejects.toMatchObject({ code: "XX000" });
++  expect(calls).toContain("rpc engine_event_add message.replied");
++  expect(calls.indexOf("rpc engine_event_add message.replied")).toBeLessThan(calls.indexOf("select appointments"));
++});
+diff --git a/tests/unit/packs/content.test.ts b/tests/unit/packs/content.test.ts
+index 1960ed9..25342e9 100644
+--- a/tests/unit/packs/content.test.ts
++++ b/tests/unit/packs/content.test.ts
+@@ -798,23 +798,24 @@ test("every send step of the appointment templates has the appointment class, an
+ const strict = (key: string) => {
+   const parsed = parseDefinition(pack("hvac").workflows![key]!.definition, "strict");
+   if (!parsed.ok) throw new Error(`${key} does not parse`);
+   return parsed.def;
+ };
+ const shape = (key: string) => walkNodes(strict(key)).map(({ node, depth }) => `${depth}:${node.type === "action" ? node.kind : node.type}`);
+ 
+ test("appointment reminders: a confirmation, a reminder a day before, a call task without a reply, a reminder 2 hours before", () => {
+   expect(pack("hvac").workflows!.appointment_reminders!.name).toBe("Appointment reminders");
+   const def = strict("appointment_reminders");
+-  expect(def.triggers.map((t) => [t.kind, t.params])).toEqual([["appointment.booked", {}]]);
+-  expect(def.settings.subject).toBe("appointment");
+-  expect(def.goals).toEqual([{ on: "appointment.cancelled", then: { exit: true } }]);
++  // Task 30 fix round 1 (EN147): a request for a new time ends the reminders, and a visit moved later starts a fresh run with the new time
++  expect(def.triggers.map((t) => [t.kind, t.params])).toEqual([["appointment.booked", {}], ["appointment.changed", {}]]);
++  expect(def.settings).toMatchObject({ subject: "appointment", reentry: "after_end" });
++  expect(def.goals).toEqual([{ on: "appointment.cancelled", then: { exit: true } }, { on: "appointment.reschedule_requested", then: { exit: true } }]);
+   // Task 30: each one a text first, with the same words by email when a text cannot go
+   expect(shape("appointment_reminders")).toEqual(["0:send_sms", "0:wait", "0:send_sms", "0:wait", "1:create_task", "0:wait", "0:send_sms"]);
+   const [confirm, day, remind, reply, hours, soon] = def.nodes;
+   expect(confirm).toMatchObject({ purpose: "transactional", params: { body: expect.stringContaining("{{appointment.when}}"), email_fallback: { body: expect.stringContaining("{{appointment.when}}") } } });
+   expect(remind).toMatchObject({
+     params: {
+       body: "Hi {{contact.first_name}}, a reminder of your appointment with {{business.name}} on {{appointment.when}}. Reply C to confirm or R to reschedule.",
+       email_fallback: { subject: "Reminder: your appointment with {{business.name}}", body: expect.stringContaining("Reply to this email to confirm") },
+     },
+   });

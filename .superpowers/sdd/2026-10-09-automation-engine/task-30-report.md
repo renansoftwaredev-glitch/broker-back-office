@@ -168,3 +168,66 @@ All templates stay switched off on install. Node ids are unchanged.
 | `npm run demo:reset` | exit 0 |
 
 The dev-server line "The destination stream errored while writing data" appeared in the run, as since Task 13. No test failed on it. Nothing of mine is left running.
+
+## Fix round 1 (EN146, EN147, M1–M5)
+
+Status: DONE. Commits:
+- ac2a88a fix(engine): a visit's text quiet hours would hold past its start goes by email now (EN146); reminder replies queued first and read against the visit ahead when received; status-only needs words
+- f65312a fix(templates): a request for a new time ends the reminders, and a moved visit starts a fresh run with the new time (EN147)
+
+Staged by path, not pushed. No migration, no pack bump: v4 and ai-agency v5 were not released yet, so they stay.
+
+### Per finding
+- **EN146 (I1)**:
+  - Where: `step.ts` `gateDecision`.
+  - When it applies: a gate hold (not GATE_ERROR) of a text with `content_class: "appointment"`, or a text in a run whose subject is an appointment, where the hold's `until` is at or after the start of the run's appointment (`loadAppointment`).
+  - With an email fallback: a `blocked` line `VISIT_STARTS_FIRST` `{channel: sms, then: email}`, then the email at once through its own gate.
+  - Without a fallback: a `skipped` line `VISIT_STARTS_FIRST`, and the run goes to the next step.
+  - Run log words: "Skipped: the visit starts before texts may go" and "Blocked: the visit starts before texts may go → email instead". `REASON_TEXT.VISIT_STARTS_FIRST` was added, and a `skipped` line with that reason names this step, not the next one.
+  - `test-run.ts` mirrors it (it compares against the test context's appointment).
+- **EN147 (I2)**: `appointment_reminders` gains:
+  - the goal `appointment.reschedule_requested` → exit;
+  - the trigger `t_moved001` `appointment.changed`.
+  - reentry stays `after_end`, so a move while a run is live does not start a second run.
+- **M1**:
+  - `NeedsStatus.statusOnly` comes from `clientFacts`, via `isStatusOnly(pack_key)`.
+  - For a status-only client, texts that gate 2a always refuses (not transactional, or no content class) give:
+    - "This text goes by email" for one, "These texts go by email" for several;
+    - with no fallback: "Only status, document, stip and appointment texts go to this client's customers".
+  - The texts it allows say "Turn on GoHighLevel texting" (never Twilio), plus the A2P line.
+- **M2**: "(email goes until then)" and "Texts go by email until A2P is approved" appear only while A2P is not approved.
+- **M3**: `message.replied` is queued before `answerReminder`.
+- **M4**: `answerReminder` picks the first booked or confirmed visit with `starts_at > receivedAt`. If that visit has started by the time the text is handled, the text is a plain reply.
+- **M5**: builder field ids use `field.key.replace(".", "-")`. This one has no test of its own: rendering the field needs the builder context, and the e2e builder specs pass.
+- **M6**: nothing to change here. Note it in the merge summary.
+
+### RED (tests first)
+- **Unit: 6 failed.**
+  - step.test: 2 (EN146: fallback email now; skip with no fallback, and an earlier hold still holds). Both failed because `engine_hold` was called.
+  - test-run.test: 1 (EN146 mirror).
+  - needs.test: 2 (M2; M1).
+  - new `tests/unit/connectors/sms-inbound.test.ts`: 1 (M3: the reply was not queued when the appointment read failed).
+- **content.test: 1 failed** (EN147: the trigger and goal were missing).
+- **Integration `templates-sms.test.ts`: 3 failed / 3 passed.**
+  - EN147: after R, the run was still `['active', null]` and not exited by the goal.
+  - EN146 (new test "a visit that starts before texts may go gets its confirmation and reminder by email at once, and no late text"): it expected the two VISIT_STARTS_FIRST lines and found none.
+  - M4: a late C confirmed the next visit (`['booked','confirmed']`).
+
+### GREEN and checks
+| Step | Result |
+|---|---|
+| unit connectors + automation + packs | 1650 passed |
+| templates-sms + templates-e2 | 15 passed |
+| `npx supabase db reset && npm run seed:packs && npm run demo:seed` | 0 / "Seeded 13 new pack(s)" / 0 |
+| `npm run test:db` | 74 files, 4054 tests, PASS |
+| `npm test` (4 GB cap) | 170 files, 4496 passed |
+| `npm run test:int` (4 GB cap) | 36 files, 347 passed |
+| `npm run typecheck` / `npm run lint` | exit 0 / exit 0 |
+| `npm run gen:types` | no diff |
+| `npx playwright test tests/e2e/workflows.spec.ts tests/e2e/settings.spec.ts` | 50 passed (3.1 m) |
+| `npm run demo:reset` | exit 0 |
+
+### Notes
+- The EN146 check covers only gate holds. A workflow's own sending hours (Task 81's send window, checked before the gate) can still hold a visit's text past its start. The templates have no send window.
+- A CLOSED_DAY hold past the visit sends the email now, but the email meets the same closed day in its own gate and is held too. This is only possible on a closed day before the visit.
+- After EN147, a visit moved while its run is live gets no fresh confirmation: the live run's record waits follow the new time, as in Task 23.
