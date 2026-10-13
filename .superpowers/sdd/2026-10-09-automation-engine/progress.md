@@ -831,3 +831,5 @@ Task 58: re-review 2 (opus; task-58-re-review-2.md): Retry key and sender switch
 Task 58: fix round 2/5 (2 addressed, 0 open; commits 6525b42..950c47a).
 Task 58: complete (commits af4d1c7..950c47a, review approved after 2 fix rounds).
 Task 30: implementer dispatched (opus; brief, carries 1–8, EN141; closes phase E4 with the full gate).
+Task 30: BASE fc293a4.
+Task 83: brief extracted (task-83-brief.md); verify-first dispatched (sonnet: Dial, Record, Say, Call status, number VoiceUrl, recordings, voice signatures → task-83-verify.md). Lawyer question 1 (texting after a missed call) is parked (Renan: lawyer at the end), so Task 83 ships without the text-back text: alert + call-back task only (the brief's 'without an answer' path).
