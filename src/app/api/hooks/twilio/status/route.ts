@@ -52,7 +52,7 @@ export async function POST(request: Request) {
     if (message.error) throw new DbError("read the message", message.error.code);
     const row = message.data as { id: number; status: string; contact_id: number | null; provider_id: string | null } | null;
     if (!row?.provider_id || row.provider_id !== params.MessageSid) return ok();
-    await applyTwilioStatus(db, row, params.MessageStatus ?? "", params.ErrorCode ?? null);
+    await applyTwilioStatus(db, row, params.MessageStatus ?? "", params.ErrorCode ?? null, params.To ?? null);
     // 30002: Twilio suspended the account after it queued the text (EN111): the connection waits for the owner like any "not active"
     if (params.ErrorCode === "30002") {
       const marked = await db.update("connections", { status: "invalid", last_error_code: "TWILIO_ACCOUNT_INACTIVE" }).eq("provider", "twilio").neq("status", "invalid");

@@ -352,8 +352,41 @@ test("a client in Deleted records an opt-out and nothing else", async () => {
   await expectTwiml(inbound(c, "STOP"));
   expect(fx.suppressions(c.clientId, "+13125550188")).toEqual([{ source: "opt_out_phrase", lifted: false }]);
   expect(fx.suppressions(c.clientId, PHONE)).toEqual([{ source: "stop", lifted: false }]);
+  // the opt-out is on the contact's record too (EN109; review M6)
+  expect((await consents(contactId)).map((x) => [x.purpose, x.status, x.source])).toEqual([
+    ["marketing", "revoked", "sms_stop"],
+    ["transactional", "revoked", "sms_stop"],
+  ]);
   expect(await messages(c.clientId)).toEqual([]);
   expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toEqual([{ id: contactId }]);
   expect(fx.automationEvents({ id: c.clientId }, "message.replied")).toBe(0);
   expect(c.account.messages).toEqual([]); // no confirmation: nothing goes out for a Deleted client
+});
+
+test("an opt-out from an unknown number makes a lead whose record shows the opt-out (review M2)", async () => {
+  const c = await textingClient("Inbound new STOP");
+  await expectTwiml(inbound(c, "STOP", { from: "+13125550199" }));
+  const made = ok(await admin.from("contacts").select("id").eq("client_id", c.clientId).eq("phone", "+13125550199"), "read contacts");
+  expect(made).toHaveLength(1);
+  expect((await consents(made[0]!.id)).map((x) => [x.purpose, x.status, x.source])).toEqual([
+    ["marketing", "revoked", "sms_stop"],
+    ["transactional", "revoked", "sms_stop"],
+  ]);
+  expect(fx.suppressions(c.clientId, "+13125550199")).toEqual([{ source: "stop", lifted: false }]);
+});
+
+test("an opt-out from a number that does not read is honoured when it is E.164, and never claimed when it is not (review M3)", async () => {
+  const c = await textingClient("Inbound odd number");
+  // E.164 but not a number libphonenumber accepts: the raw number is suppressed
+  await expectTwiml(inbound(c, "STOP", { from: "+99912345678" }));
+  expect(fx.suppressions(c.clientId, "+99912345678")).toEqual([{ source: "stop", lifted: false }]);
+  // a short code: nothing can be suppressed, and the log says so by code only
+  await expectTwiml(inbound(c, "STOP", { from: "12345" }));
+  expect(JSON.stringify(logged)).toContain("OPT_OUT_NO_NUMBER");
+  // neither makes a contact without a number
+  expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toEqual([]);
+  expect((await messages(c.clientId)).map((m) => [m.contact_id, m.direction])).toEqual([
+    [null, "in"],
+    [null, "in"],
+  ]);
 });

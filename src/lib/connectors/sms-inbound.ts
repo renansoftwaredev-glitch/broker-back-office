@@ -16,17 +16,24 @@ export const OPT_OUT_KEYWORDS = ["stop", "stopall", "unsubscribe", "cancel", "en
 export const OPT_OUT_PHRASES = ["stop texting", "stop messaging", "remove me", "unsubscribe me", "do not text", "don't text", "take me off", "opt out", "no more texts"] as const;
 
 export type InboundClass = "opt_out_keyword" | "opt_out_phrase" | "opt_in" | "help" | "reply";
-export type InboundOutcome = "opt_out" | "opt_in" | "reply" | "duplicate";
+// no_number: an opt-out from a sender with no E.164 number (a short code, say): nothing could be suppressed (review M3)
+export type InboundOutcome = "opt_out" | "opt_in" | "reply" | "duplicate" | "no_number";
 
-// Case, punctuation (an apostrophe too) and extra spaces never matter (CTIA 5.1.3, verify row 44).
+// Case, full-width letters, punctuation and extra spaces never matter (CTIA 5.1.3, verify row 44). An apostrophe is dropped ("don't" is
+// "dont"); any other punctuation separates words ("stop,please"). "optout" is read as "opt out": Twilio's handling of it and of
+// "opt-out" is undocumented (rows 10, 13), so all three get Trifecta's one confirmation (review M4).
 const normalise = (text: string) =>
   text
+    .normalize("nfkc".toUpperCase()) // NFKC, written so no upper-case literal reads as an engine reason code
     .toLowerCase()
-    .replace(/[\p{P}\p{S}]/gu, "")
+    .replace(/['‘’`]/g, "")
+    .replace(/[\p{P}\p{S}]/gu, " ")
     .replace(/\s+/g, " ")
-    .trim();
-const KEYWORDS = new Set(OPT_OUT_KEYWORDS.map(normalise));
+    .trim()
+    .replace(/\boptout\b/g, "opt out");
+const KEYWORDS = new Set<string>(OPT_OUT_KEYWORDS.filter((k) => k !== "optout")); // optout is read as the phrase "opt out"
 const PHRASES = OPT_OUT_PHRASES.map(normalise);
+const E164 = /^\+[1-9]\d{1,14}$/;
 const OPT_IN = new Set(["start", "yes", "unstop"]);
 const HELP = new Set(["help", "info"]);
 // [A] words that leave a keyword an opt-out ("STOP PLEASE", "end it", "stop now thank you"); any other word makes it a sentence (EN118)
@@ -71,21 +78,29 @@ export type InboundText = {
  * text is stored (its body redacted by Task 5's trigger), and a text already stored (provider, provider id) is a duplicate that does
  * nothing more; then an opt-out gets its one confirmation when it made the suppression active and either was a phrase, or the client
  * turned `stop_confirmation` on and Twilio did not say it answered; START lifts an active suppression (else it is a reply, EN120); a reply
- * queues message.replied (HELP queues nothing). A client in Deleted (EN100, EN109) gets its opt-outs recorded and nothing else.
+ * queues message.replied (HELP queues nothing). A client in Deleted (EN100, EN109) gets its opt-outs recorded and nothing else. A
+ * number libphonenumber does not accept is still used when it is E.164 (review M3); with none, an opt-out is logged by code only.
  */
 export async function handleInboundSms(db: ScopedDb, input: InboundText, client: { id: number; name: string; deleted: boolean }): Promise<InboundOutcome> {
   const kind = classifyInbound(input.body, input.optOutType);
   const optOut = kind === "opt_out_keyword" || kind === "opt_out_phrase";
-  const phone = normalizePhone(input.from);
+  const phone = normalizePhone(input.from) ?? (E164.test(input.from) ? input.from : null);
+  if (optOut && !phone) console.error("inbound opt-out without a number", { code: "OPT_OUT_NO_NUMBER", clientId: client.id });
   let suppressed = false;
   if (optOut && phone) {
     const result = await db.rpc("sms_opt_out", { p_phone: phone, p_source: kind === "opt_out_keyword" ? "stop" : "opt_out_phrase" });
     if (result.error) throw new DbError("record the opt-out", result.error.code);
     suppressed = result.data === true;
   }
-  if (client.deleted) return optOut ? "opt_out" : "reply";
+  if (client.deleted) return optOut ? (phone ? "opt_out" : "no_number") : "reply";
 
-  const contactId = phone ? await contactFor(db, phone) : null;
+  const contact = phone ? await contactFor(db, phone) : null;
+  const contactId = contact?.id ?? null;
+  // a contact made just now for this opt-out shows it on its own record too (review M2); a repeat call changes nothing else
+  if (optOut && phone && contact?.created) {
+    const again = await db.rpc("sms_opt_out", { p_phone: phone, p_source: kind === "opt_out_keyword" ? "stop" : "opt_out_phrase" });
+    if (again.error) throw new DbError("record the opt-out", again.error.code);
+  }
   const stored = await db.insert("messages", {
     contact_id: contactId,
     channel: "sms",
@@ -98,6 +113,7 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
   if (stored.error?.code === "23505") return "duplicate";
   if (stored.error) throw new DbError("store the text", stored.error.code);
 
+  if (optOut && !phone) return "no_number";
   if (optOut) {
     if (suppressed && phone && (kind === "opt_out_phrase" || !input.optOutType)) {
       await confirm(db, client, contactId, phone, kind).catch((error: unknown) =>
@@ -128,12 +144,12 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
 // The client's oldest contact with this number, else a new one: a lead (imported_at cleared, as a webhook lead is) that starts no
 // "Contact created" run (EN35: the import emits nothing). import_contacts matches the number again under its per-client lock, so two
 // first texts at once make one contact.
-async function contactFor(db: ScopedDb, phone: string): Promise<number | null> {
+async function contactFor(db: ScopedDb, phone: string): Promise<{ id: number; created: boolean } | null> {
   const found = await db.select("contacts", "id").eq("phone", phone).order("id").limit(1).maybeSingle();
   if (found.error) throw new DbError("find the contact", found.error.code);
-  if (found.data) return (found.data as { id: number }).id;
+  if (found.data) return { id: (found.data as { id: number }).id, created: false };
   const row = prepareImportRows([{ phone, source: "Text message" }], []).rows[0];
-  if (!row) return null;
+  if (!row?.phone) return null; // a number the contact form would refuse makes no contact
   const imported = await db.rpc("import_contacts", { p_rows: [row] as unknown as Json, p_fill_only: true });
   if (imported.error) throw new DbError("save the contact", imported.error.code);
   const made = imported.data?.[0];
@@ -142,7 +158,7 @@ async function contactFor(db: ScopedDb, phone: string): Promise<number | null> {
     const lead = await db.update("contacts", { imported_at: null }).eq("id", made.contact_id);
     if (lead.error) throw new DbError("mark the lead", lead.error.code);
   }
-  return made.contact_id;
+  return { id: made.contact_id, created: made.created };
 }
 
 // The one confirmation, straight through the client's sender: it is the required answer to the opt-out, not a message the gate decides

@@ -393,6 +393,26 @@ test("a callback with Twilio's opt-out code 21610 records the revoked text conse
   expect(fx.suppressions(clientId, "+12125550166")).toEqual([{ source: "21610", lifted: false }]); // Task 28: the number, for every contact
 });
 
+test("a 21610 callback suppresses the number the text went to, and with no number still revokes the contact's texts (Task 28 review M1)", async () => {
+  const { clientId, account, message, contactId } = await sentText("Twilio 21610 number");
+  // the contact's number changed after the send: the number Twilio refused is the one suppressed
+  ok(await admin.from("contacts").update({ phone: "+12125550177" }).eq("id", contactId).select("id"), "change the number");
+  expect((await callback(message.id, fieldsFor(account, message.provider_id!, "failed", { ErrorCode: "21610" }), account.token)).status).toBe(200);
+  expect(fx.suppressions(clientId, "+12125550166")).toEqual([{ source: "21610", lifted: false }]);
+  expect(fx.suppressions(clientId, "+12125550177")).toEqual([]);
+
+  const second = await sentText("Twilio 21610 no number");
+  ok(await admin.from("contacts").update({ phone: null }).eq("id", second.contactId).select("id"), "clear the number");
+  const fields: Record<string, string> = fieldsFor(second.account, second.message.provider_id!, "failed", { ErrorCode: "21610" });
+  delete fields.To;
+  expect((await callback(second.message.id, fields, second.account.token)).status).toBe(200);
+  const revoked = ok(await admin.from("consents").select("purpose, source").eq("contact_id", second.contactId).eq("status", "revoked").order("purpose"), "read consents");
+  expect(revoked).toEqual([
+    { purpose: "marketing", source: "carrier_opt_out" },
+    { purpose: "transactional", source: "carrier_opt_out" },
+  ]);
+});
+
 test("a callback for no known message, with no AccountSid, or for a Deleted client answers 200 and writes nothing", async () => {
   const { clientId, account, message } = await sentText("Twilio ignored");
   const fields = fieldsFor(account, message.provider_id!, "delivered");

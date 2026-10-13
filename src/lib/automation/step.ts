@@ -881,7 +881,7 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
     // the recipient opted out of texts at the carrier (Twilio's 21610, carry 15): the number is suppressed (Task 28), so the gate blocks it
     // (a failure to record it is logged and the step's outcome is still recorded)
     if (channel === "sms" && error instanceof ProviderError && error.code === "TWILIO_21610") {
-      await recordCarrierOptOut(ctx.db, ctx.run.contact_id!).catch((failure: unknown) =>
+      await recordCarrierOptOut(ctx.db, ctx.run.contact_id!, to).catch((failure: unknown) =>
         ctx.log.error("engine: an opt-out was not recorded", { code: failureCode(failure), runId: ctx.run.id, clientId: ctx.run.client_id }),
       );
     }

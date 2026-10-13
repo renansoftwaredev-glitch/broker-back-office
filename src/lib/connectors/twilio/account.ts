@@ -41,9 +41,9 @@ async function recheckStuck(db: ScopedDb, auth: TwilioAuth, now: number, deadlin
     // one text at a time (review M2): a text Twilio does not know in this account (404: sent under an account connected before) or that
     // cannot be read is skipped and logged, so it never blocks the others; only "the account is not active" stops the check
     try {
-      const answer = await twilioCall<{ status?: unknown; error_code?: unknown }>(auth, "api", `/2010-04-01/Accounts/${auth.accountSid}/Messages/${message.provider_id}.json`, { deadline });
+      const answer = await twilioCall<{ status?: unknown; error_code?: unknown; to?: unknown }>(auth, "api", `/2010-04-01/Accounts/${auth.accountSid}/Messages/${message.provider_id}.json`, { deadline });
       const code = typeof answer.error_code === "number" || typeof answer.error_code === "string" ? String(answer.error_code) : null;
-      await applyTwilioStatus(db, message, String(answer.status ?? ""), code);
+      await applyTwilioStatus(db, message, String(answer.status ?? ""), code, typeof answer.to === "string" ? answer.to : null);
     } catch (error) {
       const held = asHold(error);
       if (held instanceof ProviderError && held.code === "TWILIO_ACCOUNT_INACTIVE") throw held;
