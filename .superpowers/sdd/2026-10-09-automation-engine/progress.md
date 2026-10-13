@@ -931,3 +931,4 @@ Task 85a: review (opus; task-85a-review.md) Spec ✅ / Needs fixes — I1 in-per
 Ruling: fix round 1 = I1, I2, M1–M7, M10 — cost: one round. M8 no change; M11 noted for the merge.
 Carry → the reminders tick (later polish): retry held signed-copy and cancelled emails (M9).
 Task 85a: fix round 1 sent (resume implementer).
+Task 85a: fix round 1 implementer DONE a260a3e (I1 private.signing_member_email used at in-person start and send; I2 own signed_at; M1 signing_in_person_issue(p_actor) + signing_in_person_cancel; M2–M7, M10). test:db 4356/81, unit 4567/177, int 397/40, typecheck/lint/build clean, gen:types none, signing e2e 15/15, demo:reset; RED first. Scoped re-review (resume reviewer, eece7d4..a260a3e).
