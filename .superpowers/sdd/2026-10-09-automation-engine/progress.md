@@ -697,3 +697,9 @@ Carry → Task 26: members can call connection_disconnect directly for any provi
 Carry → Task 28 / release: the inbound route must land before any release (attached numbers send replies and STOP there).
 Task 27: fix round 1 sent (resume implementer: I1, M1, M2, M3, M6, M8).
 Task 27: fix round 1 implementer DONE 9ba7f86 (I1 reuse the account's 'Trifecta <id>' service on reconnect and re-adopt its numbers; M1 all Twilio calls before any write; M2 per-message re-check, 404 skipped; M3 revoke first, 500 and message stays sent if recording fails; M6 'Tick at least one number.', focus moves, aria-describedby; M8 comment). RED int 4; GREEN connectors-twilio 29/29, unit 4269, int 262, typecheck/lint clean, gen:types none, twilio + connections e2e 13/13, demo:reset. Scoped re-review (resume reviewer, 7533f59..9ba7f86).
+Task 27: re-review 1 (opus; task-27-re-review-1.md): I1, M1, M2, M3, M6, M8 ADDRESSED; no new Critical/Important.
+Task 27: fix round 1/5 (6 addressed, 0 open; commits 7533f59..9ba7f86).
+Task 27: minor (deferred): the "Disconnected…" sentence stays after a later Connect on the same page until reload; a database outage mid-connect can leave the new token beside old ids (heals on the next Connect); ensureService reads one page of 1000 services.
+Carry → go-live notes: never share one client Twilio account between staging and production — both name the service "Trifecta <client id>" and could adopt each other's service.
+Task 27: complete (commits 932751a..9ba7f86, review clean after fix round 1).
+Task 28: implementer dispatched (opus; brief, verify, carries 1–10, EN118–EN121).
