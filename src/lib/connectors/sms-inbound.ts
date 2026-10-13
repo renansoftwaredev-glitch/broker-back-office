@@ -90,7 +90,13 @@ export type InboundText = {
   providerId: string;
   /** Twilio's OptOutType (START, STOP or HELP) when Twilio matched the text itself; providers without one leave it out. */
   optOutType?: string | null;
+  /** When the text reached the provider (ISO 8601): a route passes now, a poll the provider's own time (GoHighLevel's dateAdded). */
+  receivedAt: string;
 };
+
+// [A] An opt-out confirmation goes out only while the opt-out is this fresh (Task 70 review I1): a poll that catches up on texts hours or
+// days old records them, and a "you will not get any more texts" that late would read as one more unwanted text.
+export const CONFIRM_WITHIN_MS = 4 * 60_000;
 
 /**
  * One inbound text for the client of `db`. In order: an opt-out is recorded first (it must never be lost, whatever fails after); the
@@ -136,9 +142,13 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
   if (optOut && !phone) return "no_number";
   if (optOut) {
     if (suppressed && phone && (kind === "opt_out_phrase" || !input.optOutType)) {
-      await confirm(db, client, contactId, phone, kind).catch((error: unknown) =>
-        console.error("opt-out confirmation not sent", { code: codeOf(error), clientId: client.id }),
-      );
+      const age = Date.now() - Date.parse(input.receivedAt);
+      if (!(age <= CONFIRM_WITHIN_MS)) console.error("opt-out confirmation not sent", { code: "CONFIRM_TOO_LATE", clientId: client.id });
+      else {
+        await confirm(db, client, contactId, phone, kind).catch((error: unknown) =>
+          console.error("opt-out confirmation not sent", { code: codeOf(error), clientId: client.id }),
+        );
+      }
     }
     return "opt_out";
   }

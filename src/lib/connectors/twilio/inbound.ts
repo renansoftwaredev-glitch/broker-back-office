@@ -30,5 +30,5 @@ export async function receiveTwilioText(
   }
   if (!twilioSignatureMatches(token, inboundUrl(), params, signature)) return "refused";
   if (!params.From || !MESSAGE_SID.test(params.MessageSid ?? "")) return "ignored";
-  return handleInboundSms(db, { provider: "twilio", from: params.From, body: params.Body ?? "", providerId: params.MessageSid!, optOutType: params.OptOutType ?? null }, client);
+  return handleInboundSms(db, { provider: "twilio", from: params.From, body: params.Body ?? "", providerId: params.MessageSid!, optOutType: params.OptOutType ?? null, receivedAt: new Date().toISOString() }, client);
 }

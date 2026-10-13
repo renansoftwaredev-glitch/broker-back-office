@@ -50,6 +50,8 @@ export function ghlTextingMissing({ ghl, texting, a2p }: GhlTextingFacts): strin
   if (ghl !== "connected") return CONNECT_GHL_FIRST;
   if (!texting) return `${PERMISSIONS}, then turn texting on.`;
   if (texting.status !== "connected") return GHL_INVALID_WORDS[texting.code ?? ""] ?? "Turn GoHighLevel texting on again.";
+  // a connected switch keeps the last reply poll's code (engine_poll_done): sends do not depend on it (review M4)
+  if (texting.code) return "GoHighLevel did not return this client's replies; texts still go out.";
   if (!a2p) return "Confirm below that this client's own GoHighLevel account shows an approved texting campaign.";
   return null;
 }

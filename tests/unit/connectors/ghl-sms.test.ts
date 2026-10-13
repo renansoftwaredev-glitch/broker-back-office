@@ -4,7 +4,7 @@
 import { expect, test, vi } from "vitest";
 import { classify } from "@/lib/automation/errors";
 import { reasonText } from "@/lib/automation/describe";
-import { toProviderError } from "@/lib/connectors/ghl-sms/sms";
+import { throttleFor, toProviderError } from "@/lib/connectors/ghl-sms/sms";
 import { GHL_INVALID_WORDS, ghlTextingCard, ghlTextingMissing } from "@/lib/connectors/ghl-sms/spec";
 import { createGhlClient } from "@/lib/ghl/client";
 import { dndOn, GhlAuthError, GhlRateLimitError, GhlRequestError } from "@/lib/ghl/types";
@@ -21,6 +21,8 @@ test.each([
   [new GhlRequestError(200, "unexpected response: no messageId"), "GHL_ANSWER_INVALID", "unknown"],
   [new GhlRequestError(400, "Message from an Unregistered Number (30034)"), "GHL_A2P_UNREGISTERED", "auth"],
   [new GhlRequestError(400, "", "30034"), "GHL_A2P_UNREGISTERED", "auth"],
+  // review M1: only a 4xx refusal is the hold; a 502 that happens to carry 30034 is still an unclear outcome
+  [new GhlRequestError(502, "Message from an Unregistered Number (30034)"), "GHL_HTTP_502", "unknown"],
 ])("a GHL error %o maps to %s and its engine class %s", (error, code, kind) => {
   const mapped = toProviderError(error);
   expect(mapped.code).toBe(code);
@@ -91,6 +93,11 @@ test("exportMessages reads the location's texts oldest first from a start date, 
   expect(Object.fromEntries(calls[1]!.url.searchParams)).toMatchObject({ limit: "10", cursor: "n2" });
 });
 
+test("two senders on one GoHighLevel location share one throttle window; another location has its own (review M2)", () => {
+  expect(throttleFor("loc-shared")).toBe(throttleFor("loc-shared"));
+  expect(throttleFor("loc-other")).not.toBe(throttleFor("loc-shared"));
+});
+
 test("the GoHighLevel texting card says what it does, who bills it, and one sentence on what is still missing", () => {
   expect(ghlTextingCard).toMatchObject({
     key: "ghl",
@@ -106,5 +113,9 @@ test("the GoHighLevel texting card says what it does, who bills it, and one sent
   );
   expect(ghlTextingMissing({ ghl: "connected", texting: { status: "invalid", code: "GHL_HTTP_401" }, a2p: true })).toBe(GHL_INVALID_WORDS.GHL_HTTP_401);
   expect(ghlTextingMissing({ ghl: "connected", texting: { status: "connected", code: null }, a2p: true })).toBeNull();
+  // review M4: the reply poll failed while sending still works
+  expect(ghlTextingMissing({ ghl: "connected", texting: { status: "connected", code: "GHL_ANSWER_INVALID" }, a2p: true })).toBe(
+    "GoHighLevel did not return this client's replies; texts still go out.",
+  );
   expect(Object.values(GHL_INVALID_WORDS).join(" ")).not.toMatch(/[A-Z]{3,}_/); // words, never codes
 });

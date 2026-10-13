@@ -13,6 +13,8 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 import { confirmGhlA2p, disableGhlTexting, enableGhlTexting, saveSendingRules } from "@/lib/actions/connections";
 import { ACTIONS } from "@/lib/automation/catalog";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
+import { ghlSmsInboundPoll } from "@/lib/connectors/ghl-sms/inbound";
+import { scopedDb } from "@/lib/sync/scoped-db";
 import { GHL_MOCK_URL, type MockGhl, startMockGhl } from "../e2e/mock-ghl";
 import { Fixture, localAdmin, type Member, ok, type TestClient } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
@@ -86,8 +88,11 @@ const settingsOf = async (clientId: number) => (await admin.from("messaging_sett
 const pollNow = async (clientId: number) =>
   ok(await admin.from("connections").update({ next_poll_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", clientId).eq("provider", "ghl").select("id"), "make the poll due");
 const sendCalls = () => ghl.calls.filter((c) => c.method === "POST" && c.path === "/conversations/messages");
-const inbound = (body: string, id = `in-${randomUUID().slice(0, 8)}`) =>
-  ghl.texts.push({ id, contactId: "unknown", body, direction: "inbound", dateAdded: new Date().toISOString(), from: PHONE, to: "+13125550100" });
+const inbound = (body: string, id = `in-${randomUUID().slice(0, 8)}`, at = new Date()) =>
+  ghl.texts.push({ id, contactId: "unknown", body, direction: "inbound", dateAdded: at.toISOString(), from: PHONE, to: "+13125550100" });
+const cursorFrom = async (clientId: number, at: Date) =>
+  ok(await admin.from("connections").update({ poll_cursor: at.toISOString() }).eq("client_id", clientId).eq("provider", "ghl").select("id"), "move the cursor");
+const pollError = async (clientId: number) => (await textingOf(clientId))?.last_error_code;
 
 beforeAll(async () => {
   ghl = await startMockGhl();
@@ -346,4 +351,67 @@ test("a funding client's Text through offers GoHighLevel only", async () => {
   });
   expect(await as(owner, () => saveSendingRules({ ...rules, sms_provider: "ghl" }))).toEqual({ ok: true, data: { client_id: c.id } });
   expect((await settingsOf(c.id))?.sms_provider).toBe("ghl");
+});
+
+// ---------------------------------------------------------------- fix round 1 (review I1, M3, M5)
+
+test("an opt-out the poll reads more than 5 minutes after it came records the suppression and sends nothing (review I1)", async () => {
+  const c = await textingClient("GHL late opt-out");
+  await cursorFrom(c.id, new Date(Date.now() - 30 * 60_000)); // the poll catches up on half an hour
+  inbound("please stop texting me", "late-1", new Date(Date.now() - 6 * 60_000));
+  await pollNow(c.id);
+  await tick();
+  expect(fx.suppressions(c.id, PHONE)).toEqual([{ source: "opt_out_phrase", lifted: false }]);
+  expect(ghl.sent).toEqual([]); // no confirmation hours or days late
+  expect(JSON.stringify(logged)).toContain("CONFIRM_TOO_LATE");
+});
+
+test("a fresh opt-out read by the poll still gets exactly one confirmation (review I1)", async () => {
+  const c = await textingClient("GHL fresh opt-out");
+  inbound("please stop texting me", "fresh-1");
+  await pollNow(c.id);
+  await tick();
+  expect(fx.suppressions(c.id, PHONE)).toEqual([{ source: "opt_out_phrase", lifted: false }]);
+  expect(ghl.sent).toHaveLength(1);
+  expect(ghl.sent[0]!.message).toContain("you will not get any more texts from us");
+});
+
+test("a page with no readable time fails the poll and keeps its cursor (review M3)", async () => {
+  const c = await textingClient("GHL no time");
+  const before = (await textingOf(c.id))!.poll_cursor;
+  ghl.fail.push({ match: /^GET \/conversations\/messages\/export$/, status: 200, body: { messages: [{ id: "bad-1", direction: "outbound", body: "hi" }], nextCursor: null, total: 1 } });
+  await pollNow(c.id);
+  await tick();
+  expect(await pollError(c.id)).toBe("GHL_ANSWER_INVALID");
+  expect((await textingOf(c.id))!.poll_cursor).toBe(before);
+});
+
+test("a poll that stopped at its bound and reads the same time again fails instead of looping (review M3)", async () => {
+  const c = await textingClient("GHL stuck");
+  const at = new Date().toISOString();
+  for (let i = 0; i < 1_005; i++) ghl.texts.push({ id: `s-${i}`, contactId: "x", body: `note ${i}`, direction: "outbound", dateAdded: at, from: "+13125550100", to: PHONE });
+  await pollNow(c.id);
+  await tick();
+  expect(JSON.parse((await textingOf(c.id))!.poll_cursor!)).toEqual({ at, more: true });
+  await pollNow(c.id);
+  await tick();
+  expect(await pollError(c.id)).toBe("GHL_ANSWER_INVALID");
+  expect(JSON.parse((await textingOf(c.id))!.poll_cursor!)).toEqual({ at, more: true }); // kept
+}, 120_000);
+
+test("a poll with no time left reads nothing and returns its cursor unchanged (review M3)", async () => {
+  const c = await textingClient("GHL no time left");
+  await cursorFrom(c.id, new Date(Date.now() - 60_000));
+  const connection = ok(await admin.from("connections").select("*").eq("client_id", c.id).eq("provider", "ghl").single(), "read the connection");
+  inbound("hello");
+  ghl.calls.length = 0; // Turn on's own read check
+  const result = await ghlSmsInboundPoll.run({ db: scopedDb(admin, c.id), connection, now: Date.now(), providers: {}, deadline: Date.now(), clientName: async () => "Biz" });
+  expect(result).toEqual({ cursor: connection.poll_cursor });
+  expect(ghl.calls.filter((call) => call.path.startsWith("/conversations/messages/export"))).toEqual([]);
+});
+
+test("confirming the campaign checks the member before the database is asked (review M5)", async () => {
+  expect(await as(owner, () => confirmGhlA2p({ client_id: 2_000_000_000, approved: true }))).toEqual({ ok: false, error: "Only owners and admins can do this." });
+  const c = await ghlClient("GHL confirm staff");
+  expect(await as(staff, () => confirmGhlA2p({ client_id: c.id, approved: true }))).toEqual({ ok: false, error: "Only owners and admins can do this." });
 });

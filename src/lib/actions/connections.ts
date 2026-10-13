@@ -1043,7 +1043,8 @@ export async function disableGhlTexting(input: { client_id: number }): Promise<A
  */
 export async function confirmGhlA2p(input: { client_id: number; approved: boolean }): Promise<ActionResult<{ approved: boolean }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(ghlA2pSchema, input);
+    const { data, supabase, userId } = await begin(ghlA2pSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
     const { error } = await supabase.rpc("ghl_a2p_confirm", { p_client_id: data.client_id, p_approved: data.approved });
     if (error?.code === "22023") throw fail("Turn on GoHighLevel texting first.");
     if (error) throw dbFailure(error, "save the texting registration");

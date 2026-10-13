@@ -8,7 +8,7 @@ import "server-only";
 import { ProviderError } from "@/lib/automation/errors";
 import type { SmsSender } from "@/lib/connectors/sms";
 import { createGhlClient, type GhlClient } from "@/lib/ghl/client";
-import { createThrottle } from "@/lib/ghl/throttle";
+import { createThrottle, type Throttle } from "@/lib/ghl/throttle";
 import { GhlAuthError, GhlRateLimitError, GhlRequestError, smsDndOn } from "@/lib/ghl/types";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { countRequests } from "@/lib/sync/worker";
@@ -28,7 +28,7 @@ export function toProviderError(error: unknown): ProviderError {
   if (error instanceof GhlRateLimitError) return new ProviderError("GHL_HTTP_429", 429, false, error.retryAfterMs);
   if (error instanceof GhlRequestError) {
     if (error.status === 0) return error.repeatable ? new ProviderError("GHL_UNREACHABLE", null, false, null) : new ProviderError("GHL_TIMEOUT", null, true, null);
-    if (UNREGISTERED.test(`${error.ghlCode ?? ""} ${error.message}`)) return new ProviderError("GHL_A2P_UNREGISTERED", 401, true, null);
+    if (error.status >= 400 && error.status < 500 && UNREGISTERED.test(`${error.ghlCode ?? ""} ${error.message}`)) return new ProviderError("GHL_A2P_UNREGISTERED", 401, true, null);
     if (error.status >= 200 && error.status < 300) return new ProviderError("GHL_ANSWER_INVALID", error.status, true, null);
     return new ProviderError(`GHL_HTTP_${error.status}`, error.status, true, null);
   }
@@ -39,6 +39,16 @@ export function toProviderError(error: unknown): ProviderError {
 const notReached = (code: string | undefined) => new ProviderError(code && /^[0-9A-Z]{5}$/.test(code) ? `DB_${code}` : "UNEXPECTED", null, false, null);
 
 export type GhlTexting = { ghl: GhlClient; locationId: string; count: () => number };
+
+// One throttle per GoHighLevel location for the whole process (review M2): sends and the reply poll of one location share its window.
+// ponytail: per process; several server instances each keep their own window, so a location's burst can reach N times the limit. Share the
+// window through the database (as ghl_connections.requests_today counts the day) if instances multiply.
+const THROTTLES = new Map<string, Throttle>();
+export function throttleFor(locationId: string): Throttle {
+  let throttle = THROTTLES.get(locationId);
+  if (!throttle) THROTTLES.set(locationId, (throttle = createThrottle()));
+  return throttle;
+}
 
 /**
  * The client's GoHighLevel client for texting: the texting switch (connections 'ghl') must be connected, and the core GHL connection too;
@@ -58,7 +68,7 @@ export async function ghlTexting(db: ScopedDb, opts: { texting?: boolean; deadli
   const token = await db.rpc("ghl_token_read", {});
   if (token.error) throw notReached(token.error.code);
   if (!token.data) throw off;
-  const counted = countRequests(createThrottle());
+  const counted = countRequests(throttleFor(connection.ghl_location_id));
   try {
     const ghl = createGhlClient({ token: token.data, locationId: connection.ghl_location_id, throttle: counted.throttle, deadline: opts.deadline });
     return { ghl, locationId: connection.ghl_location_id, count: counted.count };

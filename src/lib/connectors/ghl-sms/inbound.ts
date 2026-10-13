@@ -5,6 +5,7 @@
 // resumes runs. A text seen twice is a duplicate (GoHighLevel's message id is the provider id), so the poll re-reads a short overlap. The
 // cost: a reply or a STOP arrives up to about 5 minutes late; the do-not-disturb read before every send (sms.ts) closes the gap for sends.
 import "server-only";
+import { ProviderError } from "@/lib/automation/errors";
 import type { PollSpec } from "@/lib/automation/polls";
 import { handleInboundSms } from "@/lib/connectors/sms-inbound";
 import type { GhlMessagePage } from "@/lib/ghl/types";
@@ -49,6 +50,9 @@ export const ghlSmsInboundPoll: PollSpec = {
     const { ghl, count } = await ghlTexting(db, { deadline });
     let latest = since.at;
     let more = false;
+    let pages = 0;
+    // an answer the poll cannot go on from (review M3): kept out of the cursor, stored as the poll's code
+    const unreadable = () => new ProviderError("GHL_ANSWER_INVALID", 200, true, null);
     try {
       let cursor: string | null = null;
       for (let page = 0; ; page++) {
@@ -59,19 +63,25 @@ export const ghlSmsInboundPoll: PollSpec = {
         const { messages, nextCursor }: GhlMessagePage = await ghl.exportMessages({ startDate, cursor, limit: PAGE_SIZE }).catch((error: unknown) => {
           throw toProviderError(error);
         });
+        pages++;
+        let timed = false;
         for (const message of messages) {
           if (message.direction === "inbound" && message.id && message.from) {
-            await handleInboundSms(db, { provider: "ghl", from: message.from, body: message.body ?? "", providerId: message.id }, client);
+            await handleInboundSms(db, { provider: "ghl", from: message.from, body: message.body ?? "", providerId: message.id, receivedAt: message.dateAdded ?? "" }, client);
           }
           const at = Date.parse(message.dateAdded ?? "");
+          if (Number.isFinite(at)) timed = true;
           if (Number.isFinite(at) && at > latest) latest = at; // oldest first, so this is how far the poll got
         }
+        if (messages.length > 0 && !timed) throw unreadable();
         if (!nextCursor) break;
         cursor = nextCursor;
       }
     } finally {
       await countGhlRequests(db, count());
     }
+    if (pages === 0) return { cursor: connection.poll_cursor }; // no time to read anything: the cursor stays as it was
+    if (more && latest === since.at) throw unreadable(); // a full bound of texts at one instant: going on would read them again forever
     const at = new Date(latest).toISOString();
     return { cursor: more ? JSON.stringify({ at, more }) : at };
   },

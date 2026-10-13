@@ -48,6 +48,7 @@ const NOT_REASONS: Record<string, string> = {
   PURGED: "the client purge's code for a client it removed; returned to the cron job, never stored",
   CR037: "a member's refusal from contact_dnd_set (Task 28b, review M2), answered by the card's confirm step; never on a run",
   OPT_OUT_NO_NUMBER: "a log code of the inbound text route (Task 28): an opt-out from a sender with no E.164 number; never stored",
+  CONFIRM_TOO_LATE: "a log code of inbound texts (Task 70 review I1): an opt-out read too late for its confirmation; never stored",
   // Task 29: Twilio's own A2P values, stored in a2p_registrations as Twilio gives them; never a run's reason
   SUSPENDED: "Twilio's brand or campaign status (Task 29)",
   APPROVED: "Twilio's brand status (Task 29)",
