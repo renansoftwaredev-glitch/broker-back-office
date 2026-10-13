@@ -1,5 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
+import type { SigningRow } from "@/components/signing-events";
+import { contactName } from "@/lib/contacts/phone";
 import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { ROLES, type Role } from "@/lib/team/users";
@@ -112,6 +114,79 @@ export async function timelineMessages(
   if (ids.length === 0) return new Map();
   const found = rows(await supabase.from("messages").select("id, channel, subject, body, status").in("id", ids), "load the timeline's messages");
   return new Map(found.map(({ id, ...message }) => [id, message]));
+}
+
+// The signing requests the timeline's signing lines point at ({"signing_id": n, "event": ...}; engine Task 84b): their titles, by id, read
+// with the member's own session. One the member cannot read is not in the map (the line then says only what happened).
+export async function timelineSignings(
+  supabase: Awaited<ReturnType<typeof createServerSupabase>>,
+  clientId: number,
+  activities: { type: string; body: unknown }[],
+): Promise<Map<number, string>> {
+  const ids = activities.flatMap(({ type, body }) => {
+    const id = type === "system" && typeof body === "object" && body !== null ? (body as { signing_id?: unknown }).signing_id : undefined;
+    return typeof id === "number" ? [id] : [];
+  });
+  if (ids.length === 0) return new Map();
+  const found = rows(await supabase.from("signing_requests").select("id, title").eq("client_id", clientId).in("id", ids), "load the timeline's documents");
+  return new Map(found.map(({ id, title }) => [id, title]));
+}
+
+// Signing requests for a list (engine Task 84b), newest first, read with the member's own session: the client's (the Documents tab, by
+// status), a contact's or a deal's. Each carries its signer's sent and email events, so its status reads in words (signingState).
+export async function signingRows(
+  supabase: Awaited<ReturnType<typeof createServerSupabase>>,
+  clientId: number,
+  match: { contact_id?: number; opportunity_id?: number },
+  statuses: string[] | null = null,
+  limit = 100,
+): Promise<SigningRow[]> {
+  let query = supabase
+    .from("signing_requests")
+    .select("id, title, status, sent_at, signed_at, contact_id, contacts(first_name, last_name, email, phone), signing_signers(id)")
+    .match({ client_id: clientId, ...match })
+    .order("sent_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(limit);
+  if (statuses) query = query.in("status", statuses);
+  const requests = rows(await query, "load the documents");
+  const signers = new Map(requests.flatMap((r) => r.signing_signers.map((s) => [s.id, r.id] as const)));
+  const events =
+    signers.size === 0
+      ? []
+      : rows(
+          await supabase
+            .from("signing_events")
+            .select("signer_id, kind, detail")
+            .eq("client_id", clientId)
+            .in("signer_id", [...signers.keys()])
+            .in("kind", ["sent", "email_sent", "email_blocked", "email_unknown"])
+            .order("id"),
+          "load the documents' emails",
+        );
+  return requests.map((r) => ({
+    id: r.id,
+    title: r.title,
+    status: r.status,
+    sent_at: r.sent_at,
+    signed_at: r.signed_at,
+    contact_id: r.contact_id,
+    contact: r.contacts ? contactName(r.contacts) : "",
+    events: events.filter((e) => signers.get(e.signer_id) === r.id).map(({ kind, detail }) => ({ kind, detail })),
+  }));
+}
+
+// The saved contracts the send form offers (engine Task 84b): every stored contract of the client for a member with the vault power, else
+// only the member's own upload of the last 24 hours (signing_create's rule, review C2; the database checks it again). Newest first.
+export async function signingContracts(
+  supabase: Awaited<ReturnType<typeof createServerSupabase>>,
+  clientId: number,
+  vault: boolean,
+  userId: string,
+): Promise<{ id: number; file_name: string }[]> {
+  let query = supabase.from("vault_documents").select("id, file_name").match({ client_id: clientId, class: "contract", status: "stored", source: "staff" });
+  if (!vault) query = query.eq("uploaded_by", userId).gt("created_at", new Date(Date.now() - 86_400_000).toISOString());
+  return rows(await query.order("id", { ascending: false }).limit(50), "load the saved contracts");
 }
 
 // The calls the timeline's call lines point at ({"call_id": n}; engine Task 83), read with the member's own session. A call with a

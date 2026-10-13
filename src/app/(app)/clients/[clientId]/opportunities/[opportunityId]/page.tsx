@@ -16,6 +16,8 @@ import { VaultPanel } from "@/components/funding/vault-panel";
 import { MoveStageForm } from "@/components/move-stage-form";
 import { EditOpportunity } from "@/components/opportunity-form";
 import { ProposalSection } from "@/components/proposal-section";
+import { SendForSignatureForm } from "@/components/send-for-signature-form";
+import { SigningTable } from "@/components/signing-events";
 import { StatusBadge } from "@/components/status-badge";
 import { checklistOf } from "@/lib/checklists";
 import { type AuthKind, givenGrants, isFundingPack } from "@/lib/funding/authorizations";
@@ -29,7 +31,7 @@ import { READINESS_WORDS, readinessLanes } from "@/lib/funding/readiness";
 import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments } from "@/lib/funding/submissions";
 import { BUSINESS_CREDIT, type Bureau, TIER2_STAGE, tier2Lock, type TradelineType, verifiedCount } from "@/lib/funding/tradelines";
 import { loadDealLenders } from "@/lib/data/lenders";
-import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId, one, parseId, row, rows, timelineMessages } from "@/lib/data/load";
+import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId, one, parseId, row, rows, signingContracts, signingRows, timelineMessages, timelineSignings } from "@/lib/data/load";
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
@@ -40,6 +42,7 @@ import { loadOffer } from "@/lib/proposals/load";
 import { DEFAULT_OFFER, type PlanKey } from "@/lib/proposals/offer";
 import { acceptPlanKeys } from "@/lib/proposals/status";
 import { moduleOn } from "@/lib/plans/entitlements";
+import { EXCLUDED_KINDS } from "@/lib/signing/disclosure";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
 import { type VaultClass, vaultActor } from "@/lib/vault/files";
@@ -92,7 +95,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const mine = { client_id: clientId };
 
   // Independent queries, one round trip's worth; row-level security limits all of them to this agency's clients.
-  const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult, vaultDocs, appointments] = await Promise.all([
+  const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult, vaultDocs, appointments, signings] = await Promise.all([
     getClient(clientId),
     getUserId(),
     getMemberRoles(),
@@ -112,10 +115,17 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     supabase.from("vault_documents").select("id, class, file_name, status, received_on, uploaded_by, retain_until").match({ ...mine, opportunity_id: id }).order("id"),
     // this deal's own appointments only, so two jobs for one customer stay apart (GHL row B21)
     supabase.from("appointments").select("id, title, starts_at, ends_at, status").match({ ...mine, opportunity_id: id }).order("starts_at").order("id"),
+    signingRows(supabase, clientId, { opportunity_id: id }, null, 20), // documents sent from this deal for signature (Task 84b)
   ]);
   const deal = row(dealResult, "load the opportunity") ?? notFound();
   const historyRows = rows(history, "load the history");
-  const sentMessages = await timelineMessages(supabase, historyRows); // the engine's texts and emails of the deal's runs (EF20)
+  // the engine's texts and emails of the deal's runs (EF20), the documents its signing lines name (Task 84b), and the saved contracts the
+  // send form offers (by the vault power)
+  const [sentMessages, signingTitles, contracts] = await Promise.all([
+    timelineMessages(supabase, historyRows),
+    timelineSignings(supabase, clientId, historyRows),
+    getClientPowers(clientId).then((p) => signingContracts(supabase, clientId, p.vault, userId)),
+  ]);
   // The vault belongs to the funding and credit-repair packs; see the contact page.
   const vault = isFundingPack(client.pack_key);
   // Tradelines live on the funding pack's business credit deals (Task 14)
@@ -299,6 +309,29 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             )}
           </Section>
 
+          <Section id="signing" title="Documents for signature">
+            {signings.length === 0 ? (
+              <p className="meta">No document has been sent from this deal for signature.</p>
+            ) : (
+              <SigningTable clientId={clientId} rows={signings} timeZone={client.timezone} caption="Documents sent from this deal for signature" />
+            )}
+            {contact && deal.contact_id ? (
+              <Collapsible flat title="Send for signature">
+                <SendForSignatureForm
+                  clientId={clientId}
+                  contactId={deal.contact_id}
+                  contact={{ name: contactName(contact), email: contact.email }}
+                  deals={[{ id, name: deal.name }]}
+                  dealId={id}
+                  contracts={contracts}
+                  excluded={EXCLUDED_KINDS}
+                />
+              </Collapsible>
+            ) : (
+              <p className="meta">Add a contact to this deal to send a document for signature.</p>
+            )}
+          </Section>
+
           {proposals && <ProposalSection clientId={clientId} opportunityId={id} timeZone={client.timezone} proposal={proposal && { ...proposal, versions: proposal.proposal_versions }} acceptPlans={acceptPlans} />}
 
           <EditOpportunity clientId={clientId} id={id} fields={fieldDefs} values={values} />
@@ -424,7 +457,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           </Section>
 
           <Section id="history" title="History">
-            <Timeline activities={historyRows} timeZone={client.timezone} stageNames={stageNames} messages={sentMessages} />
+            <Timeline activities={historyRows} timeZone={client.timezone} stageNames={stageNames} messages={sentMessages} signings={signingTitles} clientId={clientId} />
           </Section>
         </div>
       </div>

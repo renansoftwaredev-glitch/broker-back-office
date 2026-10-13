@@ -996,10 +996,10 @@ test("no pack's never list asks the AI to take card numbers", () => {
 // and web_lead tag are version 2 of every pack; version 1 is as it was before (git history at a7a3360, and any database that holds it).
 // Task 23's templates are version 3 of every pack (version 2 as it was at 5b60c12). Task 29's agency A2P step and the "Suspended" A2P
 // status make ai-agency version 4 (version 3 as it was at f98e486). Task 30's text-first templates are version 4 of every pack and 5 of
-// ai-agency (the earlier ones as they were at fc293a4).
+// ai-agency (the earlier ones as they were at fc293a4). Task 84b's contract step makes ai-agency version 6 (version 5 as it was at fd5d56a).
 test("every pack carries Task 30's templates as version 4 or later, and every pack has the web_lead tag Speed to lead adds", () => {
   for (const p of packs) {
-    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 5 : 4);
+    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 6 : 4);
     expect(p.tags, p.key).toContain("web_lead");
   }
 });

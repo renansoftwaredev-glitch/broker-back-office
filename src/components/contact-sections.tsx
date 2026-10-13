@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { AppLink } from "@/components/app-link";
 import { DoneButton } from "@/components/contact-forms";
 import type { TimelineCall, TimelineMessage } from "@/lib/data/load";
 import { EmptyFields } from "@/components/empty-fields";
@@ -104,6 +105,22 @@ const NO_NAMES: ReadonlyMap<number, string> = new Map();
 const NO_MESSAGES: ReadonlyMap<number, TimelineMessage> = new Map();
 const NO_CALLS: ReadonlyMap<number, TimelineCall> = new Map();
 
+// A signing line (engine Task 84b; the system activity {"signing_id": n, "event": ...} Task 84a writes): what happened, with the
+// document's title when the member reads it, and the address of its page.
+const SIGNING_WORDS: Record<string, string> = {
+  sent: "Document sent for signature",
+  viewed: "Signing page opened",
+  signed: "Document signed",
+  paper_requested: "Asked for paper instead",
+  expired: "Signing link expired",
+};
+function signingLine(body: Record<string, unknown>, titles: ReadonlyMap<number, string>, clientId: number | undefined): { text: string; href: string | null } | null {
+  if (typeof body.signing_id !== "number" || typeof body.event !== "string") return null;
+  const words = SIGNING_WORDS[body.event] ?? "Document updated";
+  const title = titles.get(body.signing_id);
+  return { text: title ? `${words}: ${title}` : words, href: clientId ? `/clients/${clientId}/documents/${body.signing_id}` : null };
+}
+
 // A call line (engine Task 83; {"call_id": n}): "Call, 3 min, answered", "Missed call, voicemail 0:42" or "Missed call", with the voicemail's
 // address when there is one; a call the 13-month trim removed (or the member cannot read) says so.
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -151,6 +168,8 @@ export function Timeline({
   dealNames = NO_NAMES,
   messages = NO_MESSAGES,
   calls = NO_CALLS,
+  signings = NO_NAMES,
+  clientId,
 }: {
   activities: Activity[];
   timeZone: string;
@@ -158,6 +177,8 @@ export function Timeline({
   dealNames?: ReadonlyMap<number, string>;
   messages?: ReadonlyMap<number, TimelineMessage>;
   calls?: ReadonlyMap<number, TimelineCall>;
+  signings?: ReadonlyMap<number, string>; // the documents' titles by request id (timelineSignings)
+  clientId?: number; // for the address of a signing line's document
 }) {
   if (activities.length === 0) return <p className="meta">Nothing yet. Notes and changes will appear here.</p>;
   return (
@@ -166,17 +187,24 @@ export function Timeline({
         const body = isRecord(activity.body) ? activity.body : {};
         const sent = activity.type === "sms" || activity.type === "email" ? messageText(body, messages) : null;
         const call = activity.type === "call" ? callLine(body, calls) : null;
+        const signing = activity.type === "system" ? signingLine(body, signings, clientId) : null;
         const text =
+          signing?.text ??
           call?.text ??
           sent ??
           ("text" in body && typeof body.text === "string" ? body.text : activity.type === "stage_change" ? stageChangeText(body, stageNames, dealNames.get(activity.opportunity_id ?? 0)) : "");
         return (
           <li key={activity.id} className="min-w-0 rounded-md border p-3">
             <p className="meta">
-              {ACTIVITY_LABEL[activity.type] ?? activity.type},{" "}
+              {signing ? "Document" : (ACTIVITY_LABEL[activity.type] ?? activity.type)},{" "}
               <time dateTime={activity.created_at}>{formatDateTime(activity.created_at, timeZone)}</time>
             </p>
             {text && <p className="mt-1 whitespace-pre-wrap break-words">{text}</p>}
+            {signing?.href && (
+              <AppLink href={signing.href} className="mt-1 inline-block text-sm">
+                Open the document
+              </AppLink>
+            )}
             {call?.voicemail && (
               <div className="mt-2 flex flex-col gap-1">
                 <audio controls preload="none" src={call.voicemail} aria-label={call.label} className="w-full max-w-sm" />

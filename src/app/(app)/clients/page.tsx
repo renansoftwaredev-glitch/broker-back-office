@@ -4,6 +4,7 @@ import { ClientList } from "@/components/client-list";
 import { buttonVariants } from "@/components/ui/button";
 import type { DeletedClient } from "@/lib/clients/trash";
 import { canManageBilling, getClients, getDeletedClients, getMemberRoles, param, rows } from "@/lib/data/load";
+import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Clients" };
 
@@ -18,6 +19,13 @@ export default async function ClientsPage({ searchParams }: PageProps<"/clients"
   const deletedView = owned.size > 0 && param(asked.status) === "deleted";
   // The generated type calls every column non-null; pack and kept_reason are null where they do not apply (DeletedClient).
   const deleted = deletedView ? (rows(await getDeletedClients(), "load the deleted clients") as DeletedClient[]) : [];
+  // the signed documents of each client, for the delete question (engine Task 84b): owners only, who are the ones asked.
+  // ponytail: one row per signed document, counted here; a count per client in SQL once an agency holds thousands
+  const signed = new Map<number, number>();
+  if (owned.size > 0 && !deletedView) {
+    const supabase = await createServerSupabase();
+    for (const r of rows(await supabase.from("signing_requests").select("client_id").eq("status", "signed"), "load the signed documents")) signed.set(r.client_id, (signed.get(r.client_id) ?? 0) + 1);
+  }
   const views: [string, string, boolean][] = [
     ["/clients", "All", !deletedView],
     ["/clients?status=deleted", "Deleted", deletedView],
@@ -51,6 +59,7 @@ export default async function ClientsPage({ searchParams }: PageProps<"/clients"
           pack: client.pack_key ? `${client.pack_key} v${client.pack_version}` : "None",
           status: client.status,
           deletable: owned.has(client.agency_id),
+          signed: signed.get(client.id) ?? 0,
         }))}
         deleted={deleted}
       />

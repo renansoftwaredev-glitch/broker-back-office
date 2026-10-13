@@ -11,11 +11,13 @@ import { AuthorizationsGiven } from "@/components/funding/link-panel";
 import { ReadinessCard } from "@/components/funding/readiness-card";
 import { VaultPanel } from "@/components/funding/vault-panel";
 import { OpportunityForm, type StageGroup } from "@/components/opportunity-form";
+import { SendForSignatureForm } from "@/components/send-for-signature-form";
+import { SigningTable } from "@/components/signing-events";
 import { StatusBadge } from "@/components/status-badge";
 import { loadContactRuns } from "@/lib/automation/load";
 import { consentsInForce } from "@/lib/consents";
 import { dndSwitches, emailUnsubscribed, textsNotes } from "@/lib/contacts/dnd";
-import { getClient, getClientPowers, getUserId, parseId, row, rows, timelineCalls, timelineMessages } from "@/lib/data/load";
+import { getClient, getClientPowers, getUserId, parseId, row, rows, signingContracts, signingRows, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
 import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { loadReadiness } from "@/lib/data/readiness";
@@ -24,6 +26,7 @@ import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { EXCLUDED_KINDS } from "@/lib/signing/disclosure";
 import { CONTACT_ZONES, NO_CONTACT_ZONE } from "@/lib/time";
 import { type ValueKind, type VaultClass, vaultActor } from "@/lib/vault/files";
 
@@ -57,7 +60,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   );
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers] = await Promise.all([
     getClient(clientId),
     getUserId(),
     contactRead,
@@ -76,6 +79,8 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     supabase.from("appointments").select("id, title, starts_at, ends_at, status").match({ ...mine, contact_id: contactId }).order("starts_at").order("id"),
     supabase.from("contact_dnd").select("channel, source, set_at, set_by").match({ ...mine, contact_id: contactId }),
     supabase.rpc("contact_texts_stopped", { p_contact_id: contactId }), // the STOP in force for their number, for the card's notes
+    signingRows(supabase, clientId, { contact_id: contactId }, null, 20), // documents sent to them for signature (Task 84b)
+    getClientPowers(clientId), // the vault power: which saved contracts the send form offers
   ]);
   const contact = row(contactResult, "load the contact") ?? notFound();
   const vault = isFundingPack(client.pack_key);
@@ -93,9 +98,11 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const dnd = dndSwitches(dndRows, onDay, (id) => dndTeam.get(id) || undefined);
   const stopNotes = textsNotes(rows(stoppedRead, "load the STOP in force"), onDay);
   const timeline = rows(activities, "load the timeline");
-  const [sentMessages, callRows] = await Promise.all([
+  const [sentMessages, callRows, signingTitles, contracts] = await Promise.all([
     timelineMessages(supabase, timeline), // the engine's texts and emails on it (EF20)
     timelineCalls(supabase, clientId, timeline), // its calls (Task 83)
+    timelineSignings(supabase, clientId, timeline), // its documents sent for signature (Task 84b)
+    signingContracts(supabase, clientId, clientPowers.vault, userId),
   ]);
   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
   const opportunityRows = rows(opportunities, "load the opportunities");
@@ -242,7 +249,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             <Collapsible flat title="Add note">
               <NoteForm clientId={clientId} contactId={contactId} />
             </Collapsible>
-            <Timeline activities={timeline} timeZone={client.timezone} stageNames={stageNames} dealNames={new Map(opportunityRows.map((o) => [o.id, o.name]))} messages={sentMessages} calls={callRows} />
+            <Timeline activities={timeline} timeZone={client.timezone} stageNames={stageNames} dealNames={new Map(opportunityRows.map((o) => [o.id, o.name]))} messages={sentMessages} calls={callRows} signings={signingTitles} clientId={clientId} />
             {timeline.length === TIMELINE_LIMIT && <p className="meta">Showing the latest {TIMELINE_LIMIT} entries.</p>}
           </Section>
         </div>
@@ -300,6 +307,25 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                 <OpportunityForm clientId={clientId} fields={toFieldDefs(rows(opportunityDefs, "load the opportunity fields"))} create={{ contactId, groups: stageGroups }} />
               </Collapsible>
             )}
+          </Section>
+
+          <Section id="signing" title="Documents for signature">
+            {signings.length === 0 ? (
+              <p className="meta">No document has been sent to this contact for signature.</p>
+            ) : (
+              <SigningTable clientId={clientId} rows={signings} timeZone={client.timezone} caption="Documents sent to this contact for signature" />
+            )}
+            <Collapsible flat title="Send for signature">
+              <SendForSignatureForm
+                clientId={clientId}
+                contactId={contactId}
+                contact={{ name, email: contact.email }}
+                deals={opportunityRows.map((o) => ({ id: o.id, name: o.name }))}
+                dealId={null}
+                contracts={contracts}
+                excluded={EXCLUDED_KINDS}
+              />
+            </Collapsible>
           </Section>
 
           <Section id="automations" title="Automations">

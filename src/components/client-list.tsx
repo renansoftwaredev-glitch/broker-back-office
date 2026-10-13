@@ -15,7 +15,8 @@ import { CLIENT_PURGE_DAYS, type DeletedClient, deletedWords, deleteWarning } fr
 // name and moves it to Deleted for 30 days. The Deleted view lists those with Restore. One sentence above the table says what happened
 // (a refusal in red) and takes focus once the row it was about has gone, so focus is never lost to the page.
 
-export type ClientRow = { id: number; name: string; timezone: string; pack: string; status: string; deletable: boolean };
+// `signed`: how many of its documents are signed (engine Task 84b), for the delete question's line about them
+export type ClientRow = { id: number; name: string; timezone: string; pack: string; status: string; deletable: boolean; signed: number };
 
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
 const unreachable = () => ({ ok: false as const, error: UNREACHABLE });
@@ -185,7 +186,7 @@ function DeleteDialog({
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}
-      aria-describedby={textId}
+      aria-describedby={row && row.signed > 0 ? `${textId} ${textId}-signed` : textId}
       onClose={() => {
         setError(null);
         setNameError(null);
@@ -197,6 +198,11 @@ function DeleteDialog({
       <form key={row?.id ?? 0} method="post" noValidate onSubmit={onSubmit}>
         <h2 id={titleId} className="section-title [overflow-wrap:anywhere]">Delete {row?.name ?? ""}?</h2>
         <p id={textId} className="mt-2 [overflow-wrap:anywhere]">{row ? deleteWarning(row.name) : ""}</p>
+        {row && row.signed > 0 && (
+          <p id={`${textId}-signed`} className="mt-2">
+            {row.signed === 1 ? "1 signed document" : `${row.signed} signed documents`} will be deleted after {CLIENT_PURGE_DAYS} days. Download them first, or put one on legal hold.
+          </p>
+        )}
         <div className="mt-3">
           <TextField ref={inputRef} id="delete-client-name" label="Client name" autoComplete="off" spellCheck={false} maxLength={200} error={nameError} />
         </div>
