@@ -765,3 +765,4 @@ Task 29: re-review 1 (opus; task-29-re-review-1.md): I1, M2–M7 ADDRESSED; no n
 Task 29: fix round 1/5 (7 addressed, 0 open; commits 9541157..8673d91).
 Task 29: minor (deferred): the brand-type check runs only on Submit — an owner's own direct RLS write of form.brand_type/brand_type can steer the guide and skip the sole-prop identity check (derive from fees_brand_type later); no pgTAP for twilio_disconnected's Deleted/cascade branch.
 Task 29: complete (commits 917ae8b..8673d91, review clean after fix round 1).
+Task 70: brief extracted (task-70-brief.md); verify-first dispatched (sonnet: GHL send-message API, scopes, DND fields, rate limits, A2P read, inbound replies/STOP webhook vs poll, GHL opt-out footer → task-70-verify.md).
