@@ -199,6 +199,11 @@ export async function signingContracts(
   return found.filter((d) => !used.some((u) => u.original_document_id === d.id));
 }
 
+// The client's signing templates not archived (Task 85b), by name: the send form's "Template" and the workflow step's choice.
+export async function signingTemplates(supabase: Awaited<ReturnType<typeof createServerSupabase>>, clientId: number): Promise<{ id: number; name: string }[]> {
+  return rows(await supabase.from("signing_templates").select("id, name").eq("client_id", clientId).is("archived_at", null).order("name").order("id"), "load the signing templates");
+}
+
 // The calls the timeline's call lines point at ({"call_id": n}; engine Task 83), read with the member's own session. A call with a
 // voicemail gets the address that plays it (the voicemail route, never Twilio's).
 export type TimelineCall = { answered: boolean | null; duration_seconds: number | null; voicemail_seconds: number | null; voicemail: string | null };

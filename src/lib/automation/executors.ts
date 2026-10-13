@@ -10,13 +10,16 @@ import type { Json } from "@/lib/database.types";
 import { formatCount } from "@/lib/format";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import { formatMoney } from "@/lib/money";
+import { newLinkToken } from "@/lib/proposals/token";
+import { missingPrefill, prefillValues } from "@/lib/signing/fields";
+import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
 import { localDate } from "@/lib/time";
 import { appointmentOpen, loadAppointment } from "./conditions";
 import type { WorkflowNode } from "./definition";
 import { DbError, ProviderError } from "./errors";
 import { connectionProviders } from "./needs";
 import { redact } from "./redact";
-import type { StepContext } from "./step";
+import { placeholderContext, type StepContext } from "./step";
 
 export type ActionNode = Extract<WorkflowNode, { type: "action" }>;
 
@@ -223,6 +226,63 @@ const createEvent: Executor = async (ctx, _node, _key, step) => {
   return { status: "done", providerRef: providerId };
 };
 
+// ---------------------------------------------------------------- "Send a document for signature" (Task 85b)
+
+type SigningSend = { template_id: number; expires_in_days: number; remind_every_days: number };
+const DAY_MS = 86_400_000;
+// the database's refusals of the send, as the run log's codes (REASON_TEXT has words for each); all permanent: nothing was sent
+const SIGNING_REFUSALS: Record<string, string> = { SG001: "SG001", SG002: "SG002", SG005: "SG005", SG010: "SG010", SG011: "SG011", SG012: "SIGNER_NOT_MEMBER" };
+
+// The template to the run's contact (its role "contact"), on the run's deal when it is a deal's run: its fields' values filled from the
+// record (the placeholders' resolvers, I19), through signing_send_from_template with the service role (scopedDb, review C2), the first
+// signer's link made here (only the server sees a token). Once the request exists the step is `sent`: at most once, it never sends a
+// second request. The step's reminders are written to the request, then the request email goes to the first signer; a held or blocked
+// email is retried by the tick (Task 84b), and its reason is the done step's note.
+const signingSend: Executor = async (ctx, node, _key, step) => {
+  const params = node.params as SigningSend;
+  if (ctx.run.contact_id === null) throw new ProviderError("NO_CONTACT", 400, false, null);
+  const deal = ctx.run.subject_type === "opportunity" ? ctx.run.subject_id : null;
+  const { data: fieldData, error: fieldsError } = await ctx.db.select("signing_fields", "prefill, required").eq("template_id", params.template_id);
+  if (fieldsError) throw new DbError("read the template's fields", fieldsError.code);
+  const fields = (fieldData ?? []) as { prefill: string | null; required: boolean }[];
+  const placeholders = await placeholderContext(ctx, fields.flatMap((f) => (f.prefill ? [f.prefill] : [])));
+  const prefill = prefillValues(fields, placeholders);
+  if (missingPrefill(fields, prefill).length > 0) throw new ProviderError("MISSING_VALUE", 400, false, null);
+  const sender = ctx.providers.email ?? (await businessEmail(ctx.db)).sender;
+  if (!sender) throw new ProviderError("NO_EMAIL_SENDER", 400, false, null);
+
+  const { token, hash } = newLinkToken();
+  // a minute over the chosen days, as a member's send
+  const expiresAt = new Date(ctx.now + params.expires_in_days * DAY_MS + 60_000).toISOString();
+  const { data: requestId, error } = await ctx.db.rpc("signing_send_from_template", {
+    p_template_id: params.template_id,
+    p_contact_id: ctx.run.contact_id,
+    p_opportunity_id: deal as number, // null for a contact's run (the generated type cannot say a bigint argument may be null)
+    p_token_hash: hash,
+    p_expires_at: expiresAt,
+    p_prefill: prefill,
+    p_workflow_id: ctx.run.workflow_id,
+  });
+  if (error?.code && Object.hasOwn(SIGNING_REFUSALS, error.code)) throw new ProviderError(SIGNING_REFUSALS[error.code]!, 400, false, null);
+  if (error?.code === "22023" && /template/.test(error.message)) throw new ProviderError("TEMPLATE_GONE", 400, false, null);
+  if (error || requestId === null) throw new DbError("send the document", error?.code);
+  step.sent = true; // the request exists: never again (carry 2)
+
+  const { error: remindError } = await ctx.db.update("signing_requests", { remind_every_days: params.remind_every_days }).eq("id", requestId);
+  if (remindError) throw new DbError("set the reminders", remindError.code);
+  const { data: first, error: firstError } = await ctx.db.select("signing_signers", "id, name").eq("request_id", requestId).eq("position", 1).maybeSingle();
+  if (firstError || !first) throw new DbError("read the first signer", firstError?.code);
+  const signer = first as { id: number; name: string | null };
+  const { data: title, error: titleError } = await ctx.db.select("signing_requests", "title").eq("id", requestId).maybeSingle();
+  if (titleError || !title) throw new DbError("read the request", titleError?.code);
+  const mail = await sendSigningRequest(
+    ctx.db,
+    { clientId: ctx.run.client_id, signerId: signer.id, token, title: (title as { title: string }).title, business: ctx.client.name, name: signer.name, expiresAt, timeZone: ctx.client.timezone },
+    sender,
+  );
+  return { status: "done", providerRef: `signing:${requestId}`, ...(!mail.sent && mail.code && { code: mail.code }) };
+};
+
 // ---------------------------------------------------------------- the registry
 
 // One line per connector task.
@@ -231,6 +291,7 @@ export const EXECUTORS: Record<string, Executor> = {
   internal_notice: internalNotice, // Task 21
   "calendar.create_event": createEvent, // Task 22
   "digest.send": digestSend, // Task 23
+  "signing.send": signingSend, // Task 85b
 };
 
 // The email an outside step gives engine_begin, by action kind (a staff notice's, the daily summary's).

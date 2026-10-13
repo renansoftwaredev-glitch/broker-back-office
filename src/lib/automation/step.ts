@@ -616,14 +616,24 @@ function contactLink(ctx: StepContext, kind: "u" | "r"): string {
 const LINK_CODES = new Set(["APP_URL_MISSING", "LINK_SECRET_MISSING"]);
 const linkFailure = (error: unknown): string | null => (error instanceof Error && LINK_CODES.has(error.message) ? error.message : null);
 
-// `keys`: the placeholders the texts use; a link is made only when asked for (and the review link only when the client has one).
-async function placeholderContext(ctx: StepContext, keys: string[] = []): Promise<PlaceholderContext> {
+// `keys`: the placeholders the texts use; a link is made only when asked for (and the review link only when the client has one). Task 85b:
+// the "Send a document for signature" step fills its fields' values from the same context.
+export async function placeholderContext(ctx: StepContext, keys: string[] = []): Promise<PlaceholderContext> {
   const { run, client } = ctx;
   let contact: PlaceholderContext["contact"] = null;
   if (run.contact_id !== null) {
-    const { data, error } = await ctx.db.select("contacts", "first_name").eq("id", run.contact_id).maybeSingle();
+    const { data, error } = await ctx.db.select("contacts", "first_name, last_name, email").eq("id", run.contact_id).maybeSingle();
     if (error) throw new DbError("read the contact", error.code);
-    contact = { first_name: (data as { first_name: string | null } | null)?.first_name?.trim() || null };
+    const row = data as { first_name: string | null; last_name: string | null; email: string | null } | null;
+    contact = { first_name: row?.first_name?.trim() || null, last_name: row?.last_name?.trim() || null, email: row?.email?.trim() || null };
+  }
+  // the run's deal (Task 85b), read only when a value names it ({{opportunity.name}}, {{opportunity.value}})
+  let opportunity: PlaceholderContext["opportunity"] = null;
+  if (run.subject_type === "opportunity" && keys.some((key) => key.startsWith("opportunity."))) {
+    const { data, error } = await ctx.db.select("opportunities", "name, value_cents").eq("id", run.subject_id).maybeSingle();
+    if (error) throw new DbError("read the deal", error.code);
+    const deal = data as { name: string | null; value_cents: number | null } | null;
+    opportunity = deal ? { name: deal.name?.trim() || null, value_cents: deal.value_cents } : null;
   }
   // the event's values copied into the run at its start, and what earlier steps wrote
   const vars: Record<string, string> = {};
@@ -632,6 +642,7 @@ async function placeholderContext(ctx: StepContext, keys: string[] = []): Promis
     client: { name: client.name, timezone: client.timezone, booking_url: client.bookingUrl, review_url: client.reviewUrl },
     location: client.location,
     contact,
+    opportunity,
     // the run's appointment (Task 22), read only when a text names one of its values ({{appointment.when}})
     appointment: keys.some((key) => key.startsWith("appointment.")) ? await loadAppointment(ctx.db, run, ctx.now) : null,
     invoice: null, // Task 24

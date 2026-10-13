@@ -813,3 +813,26 @@ describe("Notify the team", () => {
     expect(firstError({ to: "everyone" })).toBe("Choose who to tell");
   });
 });
+
+// "Send a document for signature" (Task 85b): a saved template, how long its link works and how often to remind; it emails, so it needs an
+// email sender, and it runs at most once (a request is never sent twice).
+describe("Send a document for signature", () => {
+  const send = actionSpec("signing.send")!;
+  const firstError = (params: unknown) => {
+    const parsed = send.params.safeParse(params);
+    return parsed.success ? null : parsed.error.issues[0]!.message;
+  };
+
+  test("Send a document for signature needs an email provider and a template", () => {
+    expect(send).toMatchObject({ connector: "core", label: "Send a document for signature", needs: "email_provider", delivery: "at_most_once", group: "Messages" });
+    expect(send.params.parse({ template_id: 7 })).toEqual({ template_id: 7, expires_in_days: 30, remind_every_days: 3 });
+    expect(firstError({})).toBe("Choose a template");
+    expect(firstError({ template_id: 0 })).toBe("Choose a template");
+    expect(firstError({ template_id: 7, expires_in_days: 61 })).toBe("Use 1 to 60 days");
+    expect(firstError({ template_id: 7, remind_every_days: 15 })).toBe("Use 0 to 14 days");
+    expect(firstError({ template_id: 7, expires_in_days: 1.5 })).toBe("Use 1 to 60 days");
+    expect(send.describe({ template_id: 7 }, { template: (id) => (id === 7 ? "Service agreement" : undefined) })).toBe('Send "Service agreement" for signature, link open 30 days, reminders every 3 days');
+    expect(send.describe({ template_id: 8, expires_in_days: 5, remind_every_days: 0 })).toBe("Send a saved template for signature, link open 5 days, no reminders");
+    expect(send.fields.map((f) => [f.key, f.input])).toEqual([["template_id", "template"], ["expires_in_days", "number"], ["remind_every_days", "number"]]);
+  });
+});

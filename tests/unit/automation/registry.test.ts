@@ -25,6 +25,8 @@ const CORE_ACTIONS = {
   "digest.send": "Send the daily summary",
   // Task 28b
   "contact.set_dnd": "Turn Do not disturb on or off",
+  // Task 85b
+  "signing.send": "Send a document for signature",
 };
 const CORE_TRIGGERS = {
   "contact.created": "Contact created",
@@ -94,7 +96,8 @@ test("every send action has needs and at_most_once delivery", () => {
 });
 
 test("a send that is blocked becomes a task, as does an owner nobody can be (Task 68) and a workflow that cannot take them (Task 76); the other core steps stop the run", () => {
-  for (const spec of ACTIONS) expect(spec.defaultOnFail).toBe(spec.sends || spec.kind === "assign_owner" || spec.kind === "workflow.start" ? "task" : "stop");
+  // Task 85b: a document that could not be sent for signature leaves a person a task, as a blocked message does
+  for (const spec of ACTIONS) expect(spec.defaultOnFail).toBe(spec.sends || spec.kind === "assign_owner" || spec.kind === "workflow.start" || spec.kind === "signing.send" ? "task" : "stop");
 });
 
 test("records change only our own data (internal delivery) and every spec names a known connector and group", () => {
@@ -102,7 +105,8 @@ test("records change only our own data (internal delivery) and every spec names 
     expect(CONNECTOR_KEYS).toContain(spec.connector);
     expect(["Messages", "Records", "Payments", "Calendar", "AI", "Hand-off"]).toContain(spec.group);
     // the staff email of "Notify the team" and of the daily summary (Task 23) is never sent twice either
-    if (!spec.sends && spec.connector === "core") expect(spec.delivery).toBe(spec.kind === "internal_notice" || spec.kind === "digest.send" ? "at_most_once" : "internal");
+    // ... nor is a document sent for signature twice (Task 85b)
+    if (!spec.sends && spec.connector === "core") expect(spec.delivery).toBe(["internal_notice", "digest.send", "signing.send"].includes(spec.kind) ? "at_most_once" : "internal");
   }
   // an outbound webhook goes again with its same webhook-id, so the receiver can drop a repeat
   expect(actionSpec("webhook.send")).toMatchObject({ connector: "webhooks", group: "Hand-off", delivery: "same_id_resend", defaultOnFail: "stop" });
@@ -200,6 +204,8 @@ const ACTION_SAMPLES: [string, unknown][] = [
   // Task 28b
   ["contact.set_dnd", { channels: ["sms", "email", "voice"], on: true }],
   ["contact.set_dnd", { channels: ["email"], on: false }],
+  // Task 85b
+  ["signing.send", { template_id: 7, expires_in_days: 30, remind_every_days: 3 }],
 ];
 
 describe("core action params", () => {

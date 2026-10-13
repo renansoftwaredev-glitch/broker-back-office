@@ -9,7 +9,7 @@ import { AUDIT_LABELS, auditLabel, SETTINGS_ACTION } from "@/lib/audit/labels";
 const CODES = [
   "member.invited", "member.role_changed", "member.assignments_changed", "member.removed", "ghl.connection_saved",
   "client.created", "client.updated", "client.deleted", "client.delete", "client.restore",
-  ...["field_definitions", "pipelines", "pipeline_stages", "locations", "client_billing", "client_closed_days", "messaging_settings"].flatMap((table) =>
+  ...["field_definitions", "pipelines", "pipeline_stages", "locations", "client_billing", "client_closed_days", "messaging_settings", "signing_templates", "signing_fields"].flatMap((table) =>
     ["insert", "update", "delete"].map((op) => `settings.${table}.${op}`),
   ),
   "settings.agency_offer.insert", "settings.agency_offer.update",
@@ -47,6 +47,9 @@ test("every action code the database writes has a label in words, and no label i
   expect(auditLabel("signing.voided")).toBe("Voided a signing request");
   expect(auditLabel("signing.declined")).toBe("Signer declined");
   expect(auditLabel("signing.in_person_started")).toBe("Started in-person signing");
+  expect(auditLabel("settings.signing_templates.insert")).toBe("Added a signing template"); // Task 85b
+  expect(auditLabel("settings.signing_templates.update")).toBe("Changed a signing template"); // its archive too
+  expect(auditLabel("settings.signing_fields.delete")).toBe("Deleted a field of a signing template");
   expect(auditLabel("grant.removed")).toBe("Removed access");
   expect(auditLabel("vault.legal_hold")).toBe("Changed a legal hold");
   expect(auditLabel("authorization_text.published")).toBe("Published an authorization text");
@@ -99,7 +102,7 @@ test("plan actions read in words", () => {
 
 test("a code without a label shows as itself, and the Settings area is settings, client, ghl and connection", () => {
   expect(auditLabel("grant.created")).toBe("grant.created");
-  expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(31);
+  expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(37); // Task 85b: signing templates and their fields, 3 each
   expect(SETTINGS_ACTION.test("connection.connected")).toBe(true); // engine Task 20: connecting Google (provider only)
   expect(auditLabel("connection.connected")).toBe("Connected an outside account");
   expect(SETTINGS_ACTION.test("member.removed")).toBe(false);

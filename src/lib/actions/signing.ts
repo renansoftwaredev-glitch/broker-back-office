@@ -4,7 +4,9 @@ import { z } from "zod";
 import { clientCopyProblem, isStatusOnly } from "@/lib/automation/content";
 import { businessEmail, sendSigningRequest, sendSigningTurn, tellStopped } from "@/lib/signing/mail";
 import { issueInPersonLink, issueSigningLink } from "@/lib/signing/link";
-import { checkPdf, stampSigned, textToPdf } from "@/lib/signing/pdf";
+import { PLACEHOLDERS, type PlaceholderContext } from "@/lib/automation/placeholders";
+import { type Field, fieldsSchema, missingPrefill, prefillValues, signersWithoutSignature } from "@/lib/signing/fields";
+import { checkPdf, type StampField, stampSigned, textToPdf } from "@/lib/signing/pdf";
 import { type Roles, rolesSchema } from "@/lib/signing/signers";
 import { bytea, putSealed, readSealed, sha256Hex } from "@/lib/signing/store";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -12,7 +14,7 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 import { seal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
 import { newWrappedKey } from "@/lib/vault/server";
-import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId, type Supabase } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId, requireClientAdmin, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 // Sending a document for signature (Task 84a; the send form is Task 84b). The member's own session checks access (row-level security, then
@@ -44,6 +46,8 @@ const sendSchema = z
     remind_every_days: z.int().min(0, "Use 0 to 14 days").max(14, "Use 0 to 14 days"),
     not_excluded: z.boolean(),
     signers: rolesSchema.optional(),
+    // Task 85b: a one-off send with fields on the pages (each signer then needs a signature field, SG010)
+    fields: fieldsSchema.optional(),
   })
   .refine((v) => v.source !== "upload" || v.document_id !== undefined, { path: ["document_id"], message: message("SG002") })
   .refine((v) => v.source !== "text" || (v.body ?? "").trim().length > 0, { path: ["body"], message: "Type the document's text" });
@@ -91,6 +95,8 @@ export async function sendForSignature(input: {
   not_excluded: boolean;
   // Task 85a: who signs, in order (left out: the contact alone); a team member signs from their own email link
   signers?: Roles;
+  // Task 85b: fields on the pages, a one-off send's own
+  fields?: z.input<typeof fieldsSchema>;
 }): Promise<ActionResult<{ request_id: number; emailed: boolean }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(sendSchema, input);
@@ -132,22 +138,10 @@ export async function sendForSignature(input: {
     }
     const checked = await checkPdf(bytes);
     if ("error" in checked) throw fail(checked.markup ? MARKUP : message("SG007"));
-    // review M5: prove now that the signed copy can be made from this file, not when the signer presses Sign
-    try {
-      await stampSigned({
-        original: bytes,
-        title: data.title,
-        business: client.name,
-        timeZone: client.timezone,
-        originalSha256: "0".repeat(64),
-        requestRef: "0",
-        signers: [
-          { position: 1, role: "Signer", name: "Signer", email: "signer@example.com", method: "typed", signedAt: new Date(), opened: null, consent: { version: 1, sha256: "0".repeat(64) }, events: [] },
-        ],
-      });
-    } catch {
-      throw fail(UNPREPARED);
-    }
+    const fields = data.fields ?? [];
+    checkFields(fields, checked.pages, data.signers?.length ?? 1);
+    await dryRun(bytes, data.title, client, fields);
+    const prefill = fields.some((f) => f.prefill) ? await prefillFor(supabase, client, data.contact_id, data.opportunity_id, fields) : {};
 
     // a minute over the chosen days, so a 1-day link is never read as shorter than a day by the database's own clock
     const expiresAt = new Date(Date.now() + data.expires_in_days * DAY + 60_000).toISOString();
@@ -164,12 +158,9 @@ export async function sendForSignature(input: {
       p_remind_every_days: data.remind_every_days,
       p_not_excluded: data.not_excluded,
       ...(data.signers && { p_signers: data.signers }),
+      ...(fields.length > 0 && { p_fields: fields, p_prefill: prefill }),
     });
-    if (error?.code === "22023" && /deal/.test(error.message)) throw fail("Choose one of this contact's deals.");
-    // fix round 1: a team member entered by name and email (I1), a person twice (M3)
-    if (error?.code === "SG011") throw fail("Choose them as a team member: a team member signs from their own email link.");
-    if (error?.code === "22023" && /once/.test(error.message)) throw fail("Each person signs once. Remove the second one.");
-    if (error || requestId === null) throw dbFailure(error ?? {}, "send the document");
+    if (error || requestId === null) throw sendRefused(error ?? {});
     const emailed = await emailLink(db, requestId, expiresAt, client, false);
     return { ok: true, data: { request_id: requestId, emailed } };
   });
@@ -251,5 +242,207 @@ export async function startInPerson(input: { client_id: number; signer_id: numbe
       throw fail("The signing page could not be made, so in-person signing was stopped. Try again.");
     }
     return { ok: true, data: { path, expires_at: until } };
+  });
+}
+
+// ---------------------------------------------------------------- fields and templates (Task 85b)
+
+const TEMPLATE_GONE = "This template was archived or no longer exists. Choose another one.";
+
+// The database's refusals of a send, in words (the codes CODE_MESSAGES has words for go through dbFailure).
+function sendRefused(error: { code?: string; message?: string }) {
+  const said = error.message ?? "";
+  if (error.code === "22023" && /deal/.test(said)) return fail("Choose one of this contact's deals.");
+  // Task 85a fix round 1: a team member entered by name and email (I1), a person twice (M3)
+  if (error.code === "SG011") return fail("Choose them as a team member: a team member signs from their own email link.");
+  if (error.code === "22023" && /once/.test(said)) return fail("Each person signs once. Remove the second one.");
+  if (error.code === "22023" && /template/.test(said)) return fail(TEMPLATE_GONE);
+  if (error.code === "22023" && /email address/.test(said)) return fail("Type each signer's email address with plain letters, numbers and symbols only.");
+  return dbFailure(error, "send the document");
+}
+
+// Every field on a page of the document and for one of its signers; a signature field for each signer (SG010).
+function checkFields(fields: Field[], pages: number, signers: number) {
+  if (fields.some((f) => f.page > pages)) throw fail(`Put each field on a page of the document (it has ${pages} ${pages === 1 ? "page" : "pages"}).`);
+  if (fields.some((f) => f.signer_position > signers)) throw fail("Choose one of the signers for each field.");
+  if (signersWithoutSignature(fields, signers).length > 0) throw fail(message("SG010"));
+}
+
+// Review M5 (Task 84a): prove now that the signed copy can be made from this file, with its fields, not when the signer presses Sign.
+async function dryRun(bytes: Uint8Array, title: string, client: { name: string; timezone: string }, fields: Field[]) {
+  const sample: StampField[] = fields.map((f) => ({ ...f, signerPosition: f.signer_position, value: f.kind === "checkbox" ? "yes" : "Sample", filledAt: new Date() }));
+  try {
+    await stampSigned({
+      original: bytes,
+      title,
+      business: client.name,
+      timeZone: client.timezone,
+      originalSha256: "0".repeat(64),
+      requestRef: "0",
+      signers: [
+        { position: 1, role: "Signer", name: "Signer", email: "signer@example.com", method: "typed", signedAt: new Date(), opened: null, consent: { version: 1, sha256: "0".repeat(64) }, events: [] },
+      ],
+      fields: sample,
+    });
+  } catch {
+    throw fail(UNPREPARED);
+  }
+}
+
+// The values the fields fill in from the record (PREFILL_KEYS, I19), read with the member's session and resolved by the placeholders' own
+// resolvers; a required one with no value is refused, naming it. The database masks them again.
+async function prefillFor(
+  supabase: Supabase,
+  client: { id: number; name: string; timezone: string },
+  contactId: number,
+  opportunityId: number | null,
+  fields: readonly { prefill?: string | null; required: boolean }[],
+) {
+  const [contact, deal, location] = await Promise.all([
+    supabase.from("contacts").select("first_name, last_name, email").eq("id", contactId).eq("client_id", client.id).maybeSingle(),
+    opportunityId === null ? null : supabase.from("opportunities").select("name, value_cents").eq("id", opportunityId).eq("client_id", client.id).maybeSingle(),
+    supabase.from("locations").select("phone, address").eq("client_id", client.id).order("id").limit(1).maybeSingle(),
+  ]);
+  for (const read of [contact, deal, location]) if (read?.error) throw dbFailure(read.error, "read the values to fill in");
+  const ctx: PlaceholderContext = {
+    client: { name: client.name, timezone: client.timezone, booking_url: null, review_url: null },
+    location: location.data ?? null,
+    contact: contact.data,
+    opportunity: deal?.data ?? null,
+    appointment: null,
+    invoice: null,
+    owner: null,
+    drafts: {},
+    event: {},
+    vars: {},
+  };
+  const values = prefillValues(fields, ctx);
+  const missing = missingPrefill(fields, values);
+  if (missing.length > 0) {
+    throw fail(`Add the ${missing.map((key) => PLACEHOLDERS[key]?.label.toLowerCase() ?? key).join(", ")} to the record first, or make that field optional.`);
+  }
+  return values;
+}
+
+const templateSchema = z.object({
+  client_id: recordId(),
+  template_id: recordId().nullable(),
+  name: z.string().trim().min(1, "Give the template a name").max(120, "Use 120 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL),
+  title: z.string().trim().min(1, "Give the document a title").max(200, "Use 200 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL),
+  document_id: recordId(message("SG002")),
+  roles: rolesSchema,
+  expires_in_days: z.int("Use 1 to 60 days").min(1, "Use 1 to 60 days").max(60, "Use 1 to 60 days"),
+  remind_every_days: z.int("Use 0 to 14 days").min(0, "Use 0 to 14 days").max(14, "Use 0 to 14 days"),
+  fields: fieldsSchema.min(1, "Place a signature field for each signer"),
+  not_excluded: z.boolean(),
+});
+
+/**
+ * Saves a template (owners and admins): a stored contract PDF of the client, who signs it in order, and the fields each fills, placed on its
+ * pages. The PDF is read once here (signing_document_key, logged), checked and hashed, and a signed copy with every field is proven possible;
+ * then signing_template_save writes the template and its fields in one transaction (audited, M18). A funding client's template names pass
+ * clientCopyProblem (EF7).
+ */
+export async function saveSigningTemplate(input: z.input<typeof templateSchema>): Promise<ActionResult<{ template_id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(templateSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const client = await memberClient(supabase, data.client_id);
+    if (!data.not_excluded) throw fail(message("SG006"));
+    if (isStatusOnly(client.pack_key) && (clientCopyProblem(data.title) || clientCopyProblem(data.name))) throw fail(COPY_RULES);
+    const admin = createAdminSupabase();
+    let bytes: Uint8Array;
+    try {
+      bytes = await readSealed(scopedDb(admin, data.client_id), admin, data.document_id, userId);
+    } catch (caught) {
+      if ((caught as { code?: unknown }).code === "SG002") throw fail(message("SG002"));
+      throw caught;
+    }
+    const checked = await checkPdf(bytes);
+    if ("error" in checked) throw fail(checked.markup ? MARKUP : message("SG007"));
+    checkFields(data.fields, checked.pages, data.roles.length);
+    await dryRun(bytes, data.title, client, data.fields);
+    const { data: id, error } = await supabase.rpc("signing_template_save", {
+      p_client_id: data.client_id,
+      p_template_id: data.template_id as number, // null makes a new one (the generated type cannot say a bigint argument may be null)
+      p_name: data.name,
+      p_title: data.title,
+      p_document_id: data.document_id,
+      p_original_sha256: bytea(sha256Hex(bytes)),
+      p_page_count: checked.pages,
+      p_roles: data.roles,
+      p_expires_in_days: data.expires_in_days,
+      p_remind_every_days: data.remind_every_days,
+      p_fields: data.fields,
+      p_not_excluded: data.not_excluded,
+    });
+    if (error?.code === "42501") throw fail(data.template_id ? TEMPLATE_GONE : "Only owners and admins can save templates.");
+    if (error || id === null) throw dbFailure(error ?? {}, "save the template");
+    return { ok: true, data: { template_id: id } };
+  });
+}
+
+const archiveSchema = z.object({ client_id: recordId(), template_id: recordId() });
+
+/** Archives a template (owners and admins): it is no longer offered or sent, and a workflow step that names it fails with words. */
+export async function archiveSigningTemplate(input: { client_id: number; template_id: number }): Promise<ActionResult<{ archived: boolean }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(archiveSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const { data: rows, error } = await supabase
+      .from("signing_templates")
+      .update({ archived_at: new Date().toISOString() })
+      .eq("id", data.template_id)
+      .eq("client_id", data.client_id)
+      .is("archived_at", null)
+      .select("id");
+    if (error) throw dbFailure(error, "archive the template");
+    return { ok: true, data: { archived: (rows ?? []).length > 0 } };
+  });
+}
+
+const fromTemplateSchema = z.object({
+  client_id: recordId(),
+  template_id: recordId("Choose a template"),
+  contact_id: recordId("Choose a contact"),
+  opportunity_id: recordId().nullable(),
+});
+
+/**
+ * Sends a template to a contact (any member who reaches the client): its document, signers and fields, the values filled in from the record
+ * (resolved here, masked by the database), its link days and reminders. The template's saver confirmed the exclusions (SG006). Then the
+ * server issues the first signer's link and emails it, as a one-off send does.
+ */
+export async function sendFromTemplate(input: { client_id: number; template_id: number; contact_id: number; opportunity_id: number | null }): Promise<ActionResult<{ request_id: number; emailed: boolean }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(fromTemplateSchema, input);
+    const client = await memberClient(supabase, data.client_id);
+    const db = scopedDb(createAdminSupabase(), data.client_id);
+    if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
+    const { data: template, error: templateError } = await supabase
+      .from("signing_templates")
+      .select("expires_in_days, signing_fields(prefill, required)")
+      .eq("id", data.template_id)
+      .eq("client_id", data.client_id)
+      .is("archived_at", null)
+      .maybeSingle();
+    if (templateError) throw dbFailure(templateError, "read the template");
+    if (!template) throw fail(TEMPLATE_GONE);
+    const prefill = await prefillFor(supabase, client, data.contact_id, data.opportunity_id, template.signing_fields);
+    // a minute over the chosen days, as a one-off send
+    const expiresAt = new Date(Date.now() + template.expires_in_days * DAY + 60_000).toISOString();
+    const { data: requestId, error } = await supabase.rpc("signing_create_from_template", {
+      p_client_id: data.client_id,
+      p_template_id: data.template_id,
+      p_contact_id: data.contact_id,
+      p_opportunity_id: data.opportunity_id as number,
+      p_expires_at: expiresAt,
+      p_prefill: prefill,
+      p_remind_every_days: null as unknown as number, // the template's
+      p_not_excluded: true, // confirmed when the template was saved
+    });
+    if (error || requestId === null) throw sendRefused(error ?? {});
+    const emailed = await emailLink(db, requestId, expiresAt, client, false);
+    return { ok: true, data: { request_id: requestId, emailed } };
   });
 }

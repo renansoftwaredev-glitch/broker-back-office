@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { DocumentFrame, SignaturePad, ViewNotice } from "@/components/signature-pad";
+import { type SignerField, SignerFields, SignerPages } from "@/components/signing-fields-form";
+import { fieldsForSigner } from "@/lib/signing/fields";
 import { buttonVariants } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
 import { CONSENT_LINE, disclosureText } from "@/lib/signing/disclosure";
@@ -72,8 +74,22 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
     );
   }
 
-  const { replyTo } = await businessEmail(scopedDb(createAdminSupabase(), link.clientId));
+  const db = scopedDb(createAdminSupabase(), link.clientId);
+  const { replyTo } = await businessEmail(db);
   const lines = disclosureText({ name: link.business, replyTo });
+  // Task 85b: this signer's own fields, in reading order
+  const { data: fieldRows, error: fieldsError } = await db.select("signing_fields", "id, kind, page, x, y, w, h, required, label, prefill, value, signer_position").eq("request_id", link.requestId);
+  if (fieldsError) throw new Error("Could not read the fields");
+  const fields = fieldsForSigner(
+    ((fieldRows ?? []) as (Omit<SignerField, "x" | "y" | "w" | "h"> & { x: number | string; y: number | string; w: number | string; h: number | string; signer_position: number })[]).map((f) => ({
+      ...f,
+      x: Number(f.x),
+      y: Number(f.y),
+      w: Number(f.w),
+      h: Number(f.h),
+    })),
+    link.position,
+  );
   const frameTitle = `${link.title} (PDF, ${link.pageCount} ${link.pageCount === 1 ? "page" : "pages"})`;
   return (
     <main className="mx-auto flex w-full max-w-[90ch] flex-col gap-6 px-4 py-10 [overflow-wrap:anywhere] sm:px-6">
@@ -118,8 +134,18 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
         </ol>
       </section>
 
+      {fields.length > 0 && (
+        <section aria-labelledby="signing-pages" className="hidden flex-col gap-3 md:flex">
+          <h2 id="signing-pages" className="section-title">
+            Where your fields are
+          </h2>
+          <SignerPages src={`${document}?in=page`} fields={fields} />
+        </section>
+      )}
+
       <form method="post" action={`${base}/sign`} className="card flex flex-col gap-4 p-4">
         <input type="hidden" name="method" value="typed" />
+        {fields.length > 0 && <SignerFields fields={fields} />}
         <label className="flex items-start gap-3 text-sm font-medium">
           <input type="checkbox" name="consent" required className="mt-0.5 size-6 shrink-0" />
           <span>{CONSENT_LINE}</span>

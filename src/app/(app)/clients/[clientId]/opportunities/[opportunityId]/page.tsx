@@ -31,7 +31,7 @@ import { READINESS_WORDS, readinessLanes } from "@/lib/funding/readiness";
 import { CARD_PRODUCTS, chosenLender, matchRows, nextLenders, packageAnswers, packageDocuments, requiredDocuments } from "@/lib/funding/submissions";
 import { BUSINESS_CREDIT, type Bureau, TIER2_STAGE, tier2Lock, type TradelineType, verifiedCount } from "@/lib/funding/tradelines";
 import { loadDealLenders } from "@/lib/data/lenders";
-import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId, one, parseId, row, rows, signingContracts, signingRows, timelineMessages, timelineSignings } from "@/lib/data/load";
+import { canManageBilling, getClient, getClientPowers, getMemberRoles, getUserId, one, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineMessages, timelineSignings } from "@/lib/data/load";
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
@@ -121,11 +121,12 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const historyRows = rows(history, "load the history");
   // the engine's texts and emails of the deal's runs (EF20), the documents its signing lines name (Task 84b), and the saved contracts the
   // send form offers (by the vault power), and the team who may countersign (Task 85a)
-  const [sentMessages, signingTitles, contracts, signTeam] = await Promise.all([
+  const [sentMessages, signingTitles, contracts, signTeam, templates] = await Promise.all([
     timelineMessages(supabase, historyRows),
     timelineSignings(supabase, clientId, historyRows),
     getClientPowers(clientId).then((p) => signingContracts(supabase, clientId, p.vault, userId)),
     getClientTeam(clientId),
+    signingTemplates(supabase, clientId), // the saved templates (Task 85b)
   ]);
   // The vault belongs to the funding and credit-repair packs; see the contact page.
   const vault = isFundingPack(client.pack_key);
@@ -327,6 +328,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                   contracts={contracts}
                   excluded={EXCLUDED_KINDS}
                   team={signTeam.map((m) => ({ userId: m.userId, email: m.email }))}
+                  templates={templates}
                 />
               </Collapsible>
             ) : (

@@ -359,6 +359,18 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
         </SelectField>
       );
     }
+    case "template": {
+      // Task 85b: the client's signing templates by name; one archived since reads as gone (the step then fails with words)
+      const chosen = typeof value === "number" ? value : null;
+      const gone = chosen !== null && !options.templates.some((t) => t.id === chosen);
+      return (
+        <SelectField id={id} label={field.label} hint={field.help} value={gone ? "gone" : chosen === null ? "" : String(chosen)} onChange={(event) => event.target.value !== "gone" && set(event.target.value ? Number(event.target.value) : undefined)}>
+          <option value="">{options.templates.length === 0 ? "No templates yet: make one on the Documents page" : "Choose a template"}</option>
+          {gone && <option value="gone">A template that was archived</option>}
+          {options.templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </SelectField>
+      );
+    }
     case "user": {
       // internal_notice's "to" also offers the owners and admins together, and the run's assigned person (Task 82)
       const everyone = field.key === "to";
@@ -1059,7 +1071,7 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node) 
       const spec = actionSpec(node.kind);
       if (!spec) return <p className="text-sm">This step is not available any more. Delete it, or restore an earlier version.</p>;
       const params = paramsOf(node.params);
-      const describe = spec.describe(node.params, describeNames(builder.options.fields, builder.options.workflows));
+      const describe = spec.describe(node.params, describeNames(builder.options.fields, builder.options.workflows, undefined, builder.options.templates));
       const failMode = node.on_fail?.mode ?? spec.defaultOnFail;
       const set = (patch: Partial<typeof node>) => update((n) => (n.type === "action" ? { ...n, ...patch } : n));
       return (

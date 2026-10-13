@@ -20,7 +20,8 @@ export async function GET(request: Request, { params }: RouteContext<"/s/[token]
   const admin = createAdminSupabase();
   return signingRoute(admin, token, "open the document", async (link, db) => {
     const { ip, userAgent } = caller(request);
-    const dest = request.headers.get("sec-fetch-dest");
+    // Task 85b: the signer page's own drawing of the pages (?in=page, a script's fetch) is the document shown on the signing page, as its frame
+    const dest = new URL(request.url).searchParams.get("in") === "page" ? "iframe" : request.headers.get("sec-fetch-dest");
     const note = async (kind: "opened" | "downloaded" | "tamper_detected") => {
       const { error } = await db.rpc("signing_event_note", {
         p_signer_id: link.signerId,

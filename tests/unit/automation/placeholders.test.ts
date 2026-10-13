@@ -5,7 +5,8 @@ import { PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKe
 const ctx = (): PlaceholderContext => ({
   client: { name: "Northside", timezone: "America/Chicago", booking_url: "https://northside.example/book", review_url: "https://northside.example/review" },
   location: { phone: "(312) 555-0147", address: "12 Main St, Chicago, IL" },
-  contact: { first_name: "Ana" },
+  contact: { first_name: "Ana", last_name: "Ruiz", email: "ana@example.com" },
+  opportunity: { name: "Kitchen remodel", value_cents: 1250000 },
   appointment: { starts_at: "2026-10-13T14:00:00Z" },
   invoice: { hosted_url: "https://invoice.example/i/123" },
   owner: { name: "Maria Lopez" },
@@ -29,6 +30,10 @@ describe("PLACEHOLDERS", () => {
         "business.review_link",
         "business.timezone",
         "contact.first_name",
+        "contact.last_name", // Task 85b (I19)
+        "contact.email",
+        "opportunity.name",
+        "opportunity.value",
         "invoice.pay_link",
         "review.link", // Task 21
         "unsubscribe.link", // Task 21
@@ -54,6 +59,10 @@ describe("PLACEHOLDERS", () => {
       "business.booking_link": "https://northside.example/book",
       "business.review_link": "https://northside.example/review",
       "contact.first_name": "Ana",
+      "contact.last_name": "Ruiz",
+      "contact.email": "ana@example.com",
+      "opportunity.name": "Kitchen remodel",
+      "opportunity.value": "$12,500.00",
       "appointment.when": "Tue, Oct 13 at 9:00 AM",
       "invoice.pay_link": "https://invoice.example/i/123",
       "review.link": "https://app.example/r/eyJjIjoxLCJrIjoyfQ.tag",

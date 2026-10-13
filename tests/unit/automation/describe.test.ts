@@ -29,6 +29,7 @@ const NOT_REASONS: Record<string, string> = {
   YYYYMMDDHH24: "a date pattern: the hour in the key of the alerts' hourly summary line (Task 82)",
   INSERT: "a trigger operation",
   DELETE: "a trigger operation",
+  UPDATE: "a trigger operation (Task 85b's field guard)",
   ECONNREFUSED: "Node's own error name; mapped to <provider>_NETWORK before anything is stored",
   ENOTFOUND: "as above",
   EAI_AGAIN: "as above",

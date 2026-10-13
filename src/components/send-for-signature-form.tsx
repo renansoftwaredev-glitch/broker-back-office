@@ -5,20 +5,17 @@ import { type FormEvent, useId, useRef, useState } from "react";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { MAX_SIGNERS } from "@/lib/signing/signers";
 import { Button } from "@/components/ui/button";
-import { sendForSignature } from "@/lib/actions/signing";
-import { beginVaultUpload, finishVaultUpload } from "@/lib/actions/vault";
-import { loadBrowserSupabase, OFFLINE_MESSAGE } from "@/lib/supabase/lazy-browser";
-import { fromBase64, seal } from "@/lib/vault/crypto";
-import { documentContext, sniffType } from "@/lib/vault/files";
+import { sendForSignature, sendFromTemplate } from "@/lib/actions/signing";
+import { uploadContract } from "@/lib/signing/upload";
 
 // Send for signature (engine Task 84b), on a contact and on a deal: the contact is the page's (and the deal, on a deal), so one form and one
 // click send it. The document is a saved contract, a PDF uploaded here (sealed in this browser and stored in the vault as a contract, as
 // the vault's own upload), or text typed here (the server makes the PDF). The exclusions tick starts unticked and lists, in words, what
 // may not be signed this way (`excluded`, src/lib/signing/disclosure.ts). Errors come back as the server words them; the outcome is said
 // in a live region. Task 85a: "Add a signer" (up to 10): each with a role and who signs (this contact, a team member, or a name and an
-// email); they sign in the list's order, changed with "Move up" and "Move down".
+// email); they sign in the list's order, changed with "Move up" and "Move down". Task 85b: "Template" sends a saved template (its document,
+// signers, fields, link days and reminders) to this contact with one click.
 
-const MAX_BYTES = 10 * 1024 * 1024; // the signing PDF limit (MAX_PDF_BYTES in src/lib/signing/pdf.ts)
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
 type Source = "saved" | "upload" | "text";
 // who: "contact", "user:<id>" (a team member) or "other" (a name and an email)
@@ -30,7 +27,7 @@ const firstSigner = (contactEmail: string | null, team: { userId: string }[]): S
     : { key: 0, role: "Signer", who: team[0] ? `user:${team[0].userId}` : "other", name: "", email: "" };
 
 export function SendForSignatureForm({
-  clientId, contactId, contact, deals, dealId, contracts, excluded, team = [],
+  clientId, contactId, contact, deals, dealId, contracts, excluded, team = [], templates = [],
 }: {
   clientId: number;
   contactId: number;
@@ -40,6 +37,7 @@ export function SendForSignatureForm({
   contracts: { id: number; file_name: string }[];
   excluded: string[];
   team?: { userId: string; email: string }[];
+  templates?: { id: number; name: string }[];
 }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
@@ -51,6 +49,7 @@ export function SendForSignatureForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [signers, setSigners] = useState<Signer[]>(() => [firstSigner(contact.email, team)]);
   const nextKey = useRef(1);
+  const [templateId, setTemplateId] = useState("");
 
 
   function stop(message: string | null, fields: Record<string, string> = {}) {
@@ -64,22 +63,9 @@ export function SendForSignatureForm({
 
   // a PDF chosen here, into the vault as a contract of this contact (and deal); its id
   async function uploaded(file: File, opportunityId: number | null): Promise<number | null> {
-    if (file.size === 0) return (stop(null, { file: "This file is empty" }), null);
-    if (file.size > MAX_BYTES) return (stop(null, { file: "Use a PDF of 10 MB or less" }), null);
-    if (sniffType(new Uint8Array(await file.slice(0, 16).arrayBuffer())) !== "application/pdf") return (stop(null, { file: "Choose a PDF file" }), null);
-    setStatus("Encrypting the file…");
-    const begun = await beginVaultUpload({ client_id: clientId, contact_id: contactId, opportunity_id: opportunityId, class: "contract", mime: "application/pdf", size: file.size });
-    if (!begun.ok) return (stop(begun.error), null);
-    const { id, path, uploadToken, key } = begun.data;
-    const sealed = await seal(fromBase64(key), new Uint8Array(await file.arrayBuffer()), documentContext(id, "contract"));
-    setStatus("Uploading…");
-    const createBrowserSupabase = await loadBrowserSupabase();
-    if (!createBrowserSupabase) return (stop(OFFLINE_MESSAGE), null);
-    const sent = await createBrowserSupabase().storage.from("vault").uploadToSignedUrl(path, uploadToken, sealed, { contentType: "application/octet-stream", cacheControl: "0" });
-    if (sent.error) return (stop("Could not upload the file. Try again."), null);
-    const finished = await finishVaultUpload({ id });
-    if (!finished.ok) return (stop(finished.error), null);
-    return id;
+    const result = await uploadContract(file, { clientId, contactId, opportunityId }, setStatus);
+    if ("id" in result) return result.id;
+    return (stop(result.file ? null : result.error, result.file ? { file: result.error } : {}), null);
   }
 
   const change = (key: number, values: Partial<Signer>) => setSigners((list) => list.map((s) => (s.key === key ? { ...s, ...values } : s)));
@@ -107,6 +93,7 @@ export function SendForSignatureForm({
   async function send(form: HTMLFormElement) {
     const data = new FormData(form);
     const deal = Number(data.get("opportunity_id") || 0) || null;
+    if (templateId) return sendTemplate(form, deal);
     const days = Number(data.get("expires_in_days"));
     const every = Number(data.get("remind_every_days"));
     const fields: Record<string, string> = {};
@@ -168,6 +155,19 @@ export function SendForSignatureForm({
     router.refresh();
   }
 
+  // Task 85b: a saved template to this contact (and deal)
+  async function sendTemplate(form: HTMLFormElement, deal: number | null) {
+    setStatus("Sending…");
+    const result = await sendFromTemplate({ client_id: clientId, template_id: Number(templateId), contact_id: contactId, opportunity_id: deal });
+    if (!result.ok) return stop(result.error, result.fieldErrors ?? {});
+    form.reset();
+    setTemplateId("");
+    setError(null);
+    setBusy(false);
+    setStatus(result.data.emailed ? "Sent for signature." : "Saved, but the email has not gone yet. Open the document to see why; it is tried again within the hour.");
+    router.refresh();
+  }
+
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
@@ -193,6 +193,21 @@ export function SendForSignatureForm({
       <p className="text-sm [overflow-wrap:anywhere]">
         {contact.email ? `To ${contact.name} (${contact.email})` : `About ${contact.name}, who has no email address: others sign it.`}
       </p>
+      {templates.length > 0 && (
+        <SelectField
+          label="Template"
+          id="template_id"
+          value={templateId}
+          onChange={(event) => setTemplateId(event.target.value)}
+          hint="A template sets the document, who signs, the fields, the link days and the reminders."
+          error={fieldErrors.template_id}
+        >
+          <option value="">None: set up the document here</option>
+          {templates.map((t) => (
+            <option key={t.id} value={t.id}>{t.name}</option>
+          ))}
+        </SelectField>
+      )}
       {deals.length > 0 && (
         <SelectField label="Deal" id="opportunity_id" defaultValue={dealId ?? ""} error={fieldErrors.opportunity_id}>
           <option value="">No deal</option>
@@ -201,105 +216,109 @@ export function SendForSignatureForm({
           ))}
         </SelectField>
       )}
-      <TextField label="Title" id="title" maxLength={200} autoComplete="off" error={fieldErrors.title} />
-      <fieldset className="flex flex-col gap-2">
-        <legend className="mb-1 text-sm font-medium">Document</legend>
-        {choice("saved", "Choose a saved contract")}
-        {choice("upload", "Upload a PDF")}
-        {choice("text", "Write the text")}
-      </fieldset>
-      {source === "saved" &&
-        (contracts.length > 0 ? (
-          <SelectField label="Saved contract" id="document_id" defaultValue="" error={fieldErrors.document_id}>
-            <option value="" disabled>Choose a contract</option>
-            {contracts.map((c) => (
-              <option key={c.id} value={c.id}>{c.file_name}</option>
-            ))}
-          </SelectField>
-        ) : (
-          <p className="meta">No contract is saved for this client yet. Upload a PDF or write the text.</p>
-        ))}
-      {source === "upload" && (
-        <TextField label="PDF file" id="file" type="file" accept=".pdf,application/pdf" hint="Up to 10 MB and 100 pages. The file is encrypted before it leaves this browser." error={fieldErrors.file} />
-      )}
-      {source === "text" && <TextAreaField label="Text" id="body" maxLength={50_000} rows={8} error={fieldErrors.body} hint="We turn it into a PDF with the title on top." />}
-      <fieldset className="flex min-w-0 flex-col gap-3">
-        <legend className="mb-1 text-sm font-medium">Signers, in the order they sign</legend>
-        <ol className="flex flex-col gap-3">
-          {signers.map((s, i) => (
-            <li key={s.key} className="flex min-w-0 flex-col gap-3 rounded-md border p-3">
-              <p className="text-sm font-medium">{`Signer ${i + 1}`}</p>
-              <TextField
-                label={`Role, signer ${i + 1}`}
-                id={`signer-role-${s.key}`}
-                maxLength={60}
-                autoComplete="off"
-                value={s.role}
-                onChange={(event) => change(s.key, { role: event.target.value })}
-                error={fieldErrors[`signer-role-${s.key}`]}
-              />
-              <SelectField label={`Who signs, signer ${i + 1}`} id={`signer-who-${s.key}`} value={s.who} onChange={(event) => change(s.key, { who: event.target.value })} error={fieldErrors[`signer-who-${s.key}`]}>
-                <option value="contact" disabled={!contact.email}>{contact.email ? `This contact (${contact.name})` : `This contact (${contact.name}) has no email address`}</option>
-                {team.map((m) => (
-                  <option key={m.userId} value={`user:${m.userId}`}>{`Team member: ${m.email}`}</option>
+      {!templateId && (
+        <>
+          <TextField label="Title" id="title" maxLength={200} autoComplete="off" error={fieldErrors.title} />
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-1 text-sm font-medium">Document</legend>
+            {choice("saved", "Choose a saved contract")}
+            {choice("upload", "Upload a PDF")}
+            {choice("text", "Write the text")}
+          </fieldset>
+          {source === "saved" &&
+            (contracts.length > 0 ? (
+              <SelectField label="Saved contract" id="document_id" defaultValue="" error={fieldErrors.document_id}>
+                <option value="" disabled>Choose a contract</option>
+                {contracts.map((c) => (
+                  <option key={c.id} value={c.id}>{c.file_name}</option>
                 ))}
-                <option value="other">Someone else (name and email)</option>
               </SelectField>
-              {s.who === "other" && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <TextField label={`Name, signer ${i + 1}`} id={`signer-name-${s.key}`} maxLength={200} autoComplete="off" value={s.name} onChange={(event) => change(s.key, { name: event.target.value })} error={fieldErrors[`signer-name-${s.key}`]} />
-                  <TextField label={`Email, signer ${i + 1}`} id={`signer-email-${s.key}`} type="email" maxLength={320} autoComplete="off" value={s.email} onChange={(event) => change(s.key, { email: event.target.value })} error={fieldErrors[`signer-email-${s.key}`]} />
-                </div>
-              )}
-              {s.who.startsWith("user:") && <p className="meta">A team member signs from their own email link, after the signers before them.</p>}
-              {signers.length > 1 && (
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" variant="outline" size="sm" id={`signer-up-${s.key}`} disabled={i === 0} onClick={() => move(i, -1)}>
-                    Move up<span className="sr-only">{` signer ${i + 1}`}</span>
-                  </Button>
-                  <Button type="button" variant="outline" size="sm" id={`signer-down-${s.key}`} disabled={i === signers.length - 1} onClick={() => move(i, 1)}>
-                    Move down<span className="sr-only">{` signer ${i + 1}`}</span>
-                  </Button>
-                  <Button type="button" variant="outline" size="sm" onClick={() => setSigners((list) => list.filter((x) => x.key !== s.key))}>
-                    Remove<span className="sr-only">{` signer ${i + 1}`}</span>
-                  </Button>
-                </div>
-              )}
-            </li>
-          ))}
-        </ol>
-        <div>
-          <Button type="button" variant="secondary" disabled={signers.length >= MAX_SIGNERS} onClick={add}>
-            Add a signer
-          </Button>
-        </div>
-        {signers.length >= MAX_SIGNERS && <p className="meta">{`A document can have at most ${MAX_SIGNERS} signers.`}</p>}
-      </fieldset>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <TextField label="Link works for (days)" hint="Each next signer's link works this long from their turn." id="expires_in_days" type="number" inputMode="numeric" min={1} max={60} defaultValue={30} error={fieldErrors.expires_in_days} />
-        <TextField
-          label="Remind every (days)"
-          id="remind_every_days"
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={14}
-          defaultValue={3}
-          hint="0 turns reminders off. At most 3 reminders are sent."
-          error={fieldErrors.remind_every_days}
-        />
-      </div>
-      <div className="flex flex-col gap-2">
-        <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" name="not_excluded" className="mt-1" aria-describedby={listId} />
-          <span>This document is none of the kinds listed below, which cannot be signed this way.</span>
-        </label>
-        <ul id={listId} className="meta ml-6 list-disc">
-          {excluded.map((kind) => (
-            <li key={kind}>{kind}</li>
-          ))}
-        </ul>
-      </div>
+            ) : (
+              <p className="meta">No contract is saved for this client yet. Upload a PDF or write the text.</p>
+            ))}
+          {source === "upload" && (
+            <TextField label="PDF file" id="file" type="file" accept=".pdf,application/pdf" hint="Up to 10 MB and 100 pages. The file is encrypted before it leaves this browser." error={fieldErrors.file} />
+          )}
+          {source === "text" && <TextAreaField label="Text" id="body" maxLength={50_000} rows={8} error={fieldErrors.body} hint="We turn it into a PDF with the title on top." />}
+          <fieldset className="flex min-w-0 flex-col gap-3">
+            <legend className="mb-1 text-sm font-medium">Signers, in the order they sign</legend>
+            <ol className="flex flex-col gap-3">
+              {signers.map((s, i) => (
+                <li key={s.key} className="flex min-w-0 flex-col gap-3 rounded-md border p-3">
+                  <p className="text-sm font-medium">{`Signer ${i + 1}`}</p>
+                  <TextField
+                    label={`Role, signer ${i + 1}`}
+                    id={`signer-role-${s.key}`}
+                    maxLength={60}
+                    autoComplete="off"
+                    value={s.role}
+                    onChange={(event) => change(s.key, { role: event.target.value })}
+                    error={fieldErrors[`signer-role-${s.key}`]}
+                  />
+                  <SelectField label={`Who signs, signer ${i + 1}`} id={`signer-who-${s.key}`} value={s.who} onChange={(event) => change(s.key, { who: event.target.value })} error={fieldErrors[`signer-who-${s.key}`]}>
+                    <option value="contact" disabled={!contact.email}>{contact.email ? `This contact (${contact.name})` : `This contact (${contact.name}) has no email address`}</option>
+                    {team.map((m) => (
+                      <option key={m.userId} value={`user:${m.userId}`}>{`Team member: ${m.email}`}</option>
+                    ))}
+                    <option value="other">Someone else (name and email)</option>
+                  </SelectField>
+                  {s.who === "other" && (
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <TextField label={`Name, signer ${i + 1}`} id={`signer-name-${s.key}`} maxLength={200} autoComplete="off" value={s.name} onChange={(event) => change(s.key, { name: event.target.value })} error={fieldErrors[`signer-name-${s.key}`]} />
+                      <TextField label={`Email, signer ${i + 1}`} id={`signer-email-${s.key}`} type="email" maxLength={320} autoComplete="off" value={s.email} onChange={(event) => change(s.key, { email: event.target.value })} error={fieldErrors[`signer-email-${s.key}`]} />
+                    </div>
+                  )}
+                  {s.who.startsWith("user:") && <p className="meta">A team member signs from their own email link, after the signers before them.</p>}
+                  {signers.length > 1 && (
+                    <div className="flex flex-wrap gap-2">
+                      <Button type="button" variant="outline" size="sm" id={`signer-up-${s.key}`} disabled={i === 0} onClick={() => move(i, -1)}>
+                        Move up<span className="sr-only">{` signer ${i + 1}`}</span>
+                      </Button>
+                      <Button type="button" variant="outline" size="sm" id={`signer-down-${s.key}`} disabled={i === signers.length - 1} onClick={() => move(i, 1)}>
+                        Move down<span className="sr-only">{` signer ${i + 1}`}</span>
+                      </Button>
+                      <Button type="button" variant="outline" size="sm" onClick={() => setSigners((list) => list.filter((x) => x.key !== s.key))}>
+                        Remove<span className="sr-only">{` signer ${i + 1}`}</span>
+                      </Button>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ol>
+            <div>
+              <Button type="button" variant="secondary" disabled={signers.length >= MAX_SIGNERS} onClick={add}>
+                Add a signer
+              </Button>
+            </div>
+            {signers.length >= MAX_SIGNERS && <p className="meta">{`A document can have at most ${MAX_SIGNERS} signers.`}</p>}
+          </fieldset>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <TextField label="Link works for (days)" hint="Each next signer's link works this long from their turn." id="expires_in_days" type="number" inputMode="numeric" min={1} max={60} defaultValue={30} error={fieldErrors.expires_in_days} />
+            <TextField
+              label="Remind every (days)"
+              id="remind_every_days"
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={14}
+              defaultValue={3}
+              hint="0 turns reminders off. At most 3 reminders are sent."
+              error={fieldErrors.remind_every_days}
+            />
+          </div>
+          <div className="flex flex-col gap-2">
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" name="not_excluded" className="mt-1" aria-describedby={listId} />
+              <span>This document is none of the kinds listed below, which cannot be signed this way.</span>
+            </label>
+            <ul id={listId} className="meta ml-6 list-disc">
+              {excluded.map((kind) => (
+                <li key={kind}>{kind}</li>
+              ))}
+            </ul>
+          </div>
+        </>
+      )}
       <FormError id="send-for-signature-error" message={error} />
       <p role="status" className="meta min-h-5">
         {status}

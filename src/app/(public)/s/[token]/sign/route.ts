@@ -2,6 +2,7 @@ import { createAdminSupabase } from "@/lib/supabase/admin";
 import { DISCLOSURE_VERSION, disclosureSha256, disclosureText } from "@/lib/signing/disclosure";
 import { caller, endPage, type SigningLink, signerAnswer, signerCode, signingRoute } from "@/lib/signing/link";
 import { businessEmail, sendSigningDone, sendSigningTurn } from "@/lib/signing/mail";
+import { dateSignedText, type FieldKind, initialsOf, SIGNED_KINDS } from "@/lib/signing/fields";
 import { type CertificateEvent, checkPng, type StampSigner, stampSigned } from "@/lib/signing/pdf";
 import { bytea, readSealed, removeSigned, sha256Hex, storeSignature, storeSigned } from "@/lib/signing/store";
 import { newLinkToken } from "@/lib/proposals/token";
@@ -36,6 +37,24 @@ type SignerRow = {
   signed_at: string | null;
   signature_document_id: number | null;
   expires_at: string | null;
+};
+
+// Task 85b: the request's fields (numeric columns come back as numbers or strings)
+const FIELD_COLUMNS = "id, signer_position, kind, page, x, y, w, h, required, label, prefill, value, filled_at";
+type FieldRow = {
+  id: number;
+  signer_position: number;
+  kind: FieldKind;
+  page: number;
+  x: number | string;
+  y: number | string;
+  w: number | string;
+  h: number | string;
+  required: boolean;
+  label: string | null;
+  prefill: string | null;
+  value: string | null;
+  filled_at: string | null;
 };
 
 // Whether the signer saw the document before signing (I14, review I3): opened it themselves (or fetched it some way not named), else saw it in
@@ -85,6 +104,18 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
         ...who,
       });
       if (error) return signerAnswer(request, token, { error: signerCode(error) ?? "RETRY" }, 409);
+    }
+
+    // Task 85b: the signer's own text and checkbox fields come with the same post (field-<id>; an unticked box is absent), filled first;
+    // a required one left empty refuses the signing (SG008)
+    const { data: fieldData, error: fieldsError } = await db.select("signing_fields", FIELD_COLUMNS).eq("request_id", link.requestId).order("id");
+    if (fieldsError) throw failure("read the fields", fieldsError.code);
+    const fields = (fieldData ?? []) as unknown as FieldRow[];
+    const typed = fields.filter((f) => f.signer_position === link.position && (f.kind === "text" || f.kind === "checkbox") && !f.prefill);
+    if (typed.length > 0) {
+      const values = Object.fromEntries(typed.map((f) => [String(f.id), f.kind === "checkbox" ? form.get(`field-${f.id}`) !== null : String(form.get(`field-${f.id}`) ?? "").slice(0, 500)]));
+      const { error } = await db.rpc("signing_field_fill", { p_signer_id: link.signerId, p_values: values });
+      if (error) return signerAnswer(request, token, { error: signerCode(error) ?? "RETRY" }, error.code === "SG008" ? 400 : 409);
     }
 
     const original = await readSealed(db, admin, link.originalDocumentId, null);
@@ -143,7 +174,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     // cannot be made, this signer's drawing goes again (fix round 1, M6)
     let stored: { id: number; sha256: string };
     try {
-      stored = await storeSigned(db, admin, link.signerId, await stampLast(db, admin, link, signers, original, { name, method, png, signedAt, ip, userAgent }));
+      stored = await storeSigned(db, admin, link.signerId, await stampLast(db, admin, link, signers, original, { name, method, png, signedAt, ip, userAgent }, fields));
     } catch (caught) {
       await removeSigned(db, admin, drawing);
       throw caught;
@@ -188,7 +219,7 @@ type Current = { name: string; method: "typed" | "drawn"; png?: Uint8Array; sign
 
 // The signed copy the last signer's route stores: every signer in order, each with their drawing (read again from the vault) or typed name,
 // their consent, whether they saw the document, their own events and, when hosted, the host's email. `current` is the signer signing now.
-async function stampLast(db: ScopedDb, admin: ReturnType<typeof createAdminSupabase>, link: SigningLink, signers: SignerRow[], original: Uint8Array, current: Current) {
+async function stampLast(db: ScopedDb, admin: ReturnType<typeof createAdminSupabase>, link: SigningLink, signers: SignerRow[], original: Uint8Array, current: Current, fields: FieldRow[]) {
   const { name, method, png, signedAt, ip, userAgent } = current;
   const { data: eventData, error: eventsError } = await db
     .select("signing_events", "signer_id, kind, at, ip, user_agent, email, detail")
@@ -230,6 +261,23 @@ async function stampLast(db: ScopedDb, admin: ReturnType<typeof createAdminSupab
     originalSha256: link.originalSha256,
     requestRef: String(link.requestId),
     signers: stampSigners,
+    // Task 85b: every field in its box; this signer's own signing fields take what signing_complete stores for them in a moment
+    fields: fields.map((f) => {
+      const own = f.signer_position === link.position && (SIGNED_KINDS as readonly string[]).includes(f.kind);
+      const value = !own ? f.value : f.kind === "initials" ? initialsOf(name) : f.kind === "date_signed" ? dateSignedText(signedAt, link.timeZone) : name;
+      return {
+        page: f.page,
+        x: Number(f.x),
+        y: Number(f.y),
+        w: Number(f.w),
+        h: Number(f.h),
+        kind: f.kind,
+        value,
+        signerPosition: f.signer_position,
+        filledAt: own ? signedAt : f.filled_at ? new Date(f.filled_at) : null,
+        label: f.label,
+      };
+    }),
   });
 }
 

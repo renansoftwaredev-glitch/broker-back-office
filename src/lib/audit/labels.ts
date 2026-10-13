@@ -15,6 +15,9 @@ const SETTINGS = {
   // the automation engine's settings tables (Tasks 3 and 5; edited on the Connections and Closed days pages, Task 15)
   client_closed_days: "a closed day",
   messaging_settings: "the sending rules",
+  // Documents & Contracts templates (engine Task 85b): a template's create, change and archive, and its fields (M18)
+  signing_templates: "a signing template",
+  signing_fields: "a field of a signing template",
 } as const;
 const VERBS = { insert: "Added", update: "Changed", delete: "Deleted" } as const;
 

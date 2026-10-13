@@ -188,6 +188,7 @@ export const SIGNER_ERRORS: Record<string, string> = {
   SG003: "Tick the box to agree to sign electronically first.",
   SG004: "This document changed after it was sent. Ask the sender for a new link.",
   SG005: "This document can no longer be signed.",
+  SG008: "Fill every required field first.", // Task 85b
   SG009: "It is not your turn to sign yet. You will get an email when it is.",
   NAME: "Type your full name, 200 characters or fewer.",
   REASON: "Use 500 characters or fewer for the reason, with no special characters.",

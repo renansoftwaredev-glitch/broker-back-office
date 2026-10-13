@@ -403,16 +403,18 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
     );
 
     // the names a step's sentence uses, as its card shows them: field labels and types, workflow names (Task 76)
-    const [fieldRows, workflowRows] = await Promise.all([
+    const [fieldRows, workflowRows, templateRows] = await Promise.all([
       supabase.from("field_definitions").select("object, key, label, type").eq("client_id", clientId),
       supabase.from("workflows").select("id, key, name").eq("client_id", clientId),
+      supabase.from("signing_templates").select("id, name").eq("client_id", clientId), // Task 85b
     ]);
     if (fieldRows.error) throw dbFailure(fieldRows.error, "load the custom fields");
     if (workflowRows.error) throw dbFailure(workflowRows.error, "load the workflows");
+    if (templateRows.error) throw dbFailure(templateRows.error, "load the signing templates");
 
     const steps = await simulateRun(strict.def, {
       facts: conditionFacts,
-      names: describeNames(fieldRows.data ?? [], workflowRows.data ?? []),
+      names: describeNames(fieldRows.data ?? [], workflowRows.data ?? [], undefined, templateRows.data ?? []),
       subject: { workflowId: data.id, type: subject.subject_type, id: subject.subject_id, ...(standIn ? { standIn } : {}) }, // the record a live run is for: a split draws on it
       async gate(channel, purpose, sendAnyway, contentClass, at) {
         const { data: decision, error: gateError } = await supabase.rpc("send_gate_preview", {

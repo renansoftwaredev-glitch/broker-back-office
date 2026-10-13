@@ -1,10 +1,14 @@
 // The placeholder registry: the {{values}} a step's text can hold, and the one function that fills them in.
 // No server imports: the builder (a client component) reads this file too.
+import { formatMoney } from "@/lib/money";
 
 export type PlaceholderContext = {
   client: { name: string; timezone: string; booking_url: string | null; review_url: string | null };
   location: { phone: string | null; address: string | null } | null; // the client's first location
-  contact: { first_name: string | null } | null;
+  // last_name and email are read when a text names them (Task 85b's signing fields fill them too)
+  contact: { first_name: string | null; last_name?: string | null; email?: string | null } | null;
+  // the run's deal (Task 85b), read when a text names one of its values
+  opportunity?: { name: string | null; value_cents: number | null } | null;
   appointment: { starts_at: string } | null;
   invoice: { hosted_url: string | null } | null;
   owner: { name: string | null } | null;
@@ -41,6 +45,11 @@ export const PLACEHOLDERS: Record<string, Placeholder> = {
   "business.booking_link": { label: "Booking link", resolve: (ctx) => ctx.client.booking_url },
   "business.review_link": { label: "Review link", resolve: (ctx) => ctx.client.review_url },
   "contact.first_name": { label: "Contact first name", resolve: (ctx) => ctx.contact?.first_name ?? null },
+  // Task 85b (I19): the values a signing field can be filled with, usable in any text too
+  "contact.last_name": { label: "Contact last name", resolve: (ctx) => ctx.contact?.last_name ?? null },
+  "contact.email": { label: "Contact email", resolve: (ctx) => ctx.contact?.email ?? null },
+  "opportunity.name": { label: "Deal name", resolve: (ctx) => ctx.opportunity?.name ?? null },
+  "opportunity.value": { label: "Deal value", resolve: (ctx) => (ctx.opportunity?.value_cents == null ? null : formatMoney(ctx.opportunity.value_cents)) },
   "appointment.when": { label: "Appointment date and time", resolve: (ctx) => (ctx.appointment ? when(ctx.appointment.starts_at, ctx.client.timezone) : null) },
   "invoice.pay_link": { label: "Invoice payment link", resolve: (ctx) => ctx.vars.pay_link ?? ctx.invoice?.hosted_url ?? null },
   // Task 21: the review link that counts the click (a "Leave a review" goal), then goes on to the client's review page; it needs that page

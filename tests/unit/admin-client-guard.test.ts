@@ -45,6 +45,9 @@ const ALLOWED = [
   "src/lib/actions/offers.ts",
   // Task 84c fix round 1 (Ruling EN154): the same for a proposal link, after the owner's send or "New link" (proposal_issue_token)
   "src/lib/actions/proposals.ts",
+  // Task 85b (I25): a template's PDF for the field editor. The member's own session checks the owner or admin role and vault_open the
+  // fresh MFA and the reason, and logs the open; only then is the sealed file fetched from Storage with the service role
+  "src/app/(app)/clients/*/documents/templates/*/pdf/route.ts", // [clientId] and [templateId] read as glob classes, so *
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 

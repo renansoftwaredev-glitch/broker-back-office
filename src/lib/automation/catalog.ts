@@ -172,6 +172,33 @@ const coreActions: ActionSpec[] = [
     ],
     describe: ({ to, channels }) => `Tell ${who(to)} with ${listed(channels.map((way) => NOTICE_WAYS[way]))}`,
   }),
+  // Task 85b: a saved template sent to the run's contact (the role "contact"), on the run's deal when it is one, through
+  // signing_send_from_template (the service role, review C2), then the request email. At most once: a request is never sent twice.
+  defineAction({
+    kind: "signing.send",
+    connector: "core",
+    group: "Messages",
+    label: "Send a document for signature",
+    params: z.strictObject({
+      template_id: z.number("Choose a template").int("Choose a template").positive("Choose a template"),
+      expires_in_days: z.number("Use 1 to 60 days").int("Use 1 to 60 days").min(1, "Use 1 to 60 days").max(60, "Use 1 to 60 days").default(30), // [A]
+      remind_every_days: z.number("Use 0 to 14 days").int("Use 0 to 14 days").min(0, "Use 0 to 14 days").max(14, "Use 0 to 14 days").default(3), // [A]
+    }),
+    delivery: "at_most_once",
+    needs: "email_provider",
+    defaultOnFail: "task",
+    fields: [
+      { key: "template_id", label: "Template", input: "template", help: "Make templates on the Documents page. The contact of the run signs as the template's contact." },
+      { key: "expires_in_days", label: "Link works for (days)", input: "number", min: 1, max: 60, unit: "days" },
+      { key: "remind_every_days", label: "Remind every (days)", input: "number", min: 0, max: 14, unit: "days", help: "0 sends no reminders. At most 3 reminders." },
+    ],
+    describe: ({ template_id, expires_in_days, remind_every_days }, names) => {
+      const name = names?.template?.(template_id);
+      return `Send ${name ? `"${clip(name)}"` : "a saved template"} for signature, link open ${expires_in_days} ${expires_in_days === 1 ? "day" : "days"}, ${
+        remind_every_days === 0 ? "no reminders" : `reminders every ${remind_every_days} ${remind_every_days === 1 ? "day" : "days"}`
+      }`;
+    },
+  }),
   // Task 23: the morning summary to the team (purpose internal, as a staff notice: no consent gate, quiet hours or sending hours). Its
   // numbers come from client_daily_digest only, in one fixed sentence (executors.ts digestSentence).
   defineAction({

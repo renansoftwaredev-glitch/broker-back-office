@@ -1,4 +1,4 @@
-import { PDFDict, PDFDocument, PDFName, PDFStream, PDFString } from "@pdfme/pdf-lib";
+import { decodePDFRawStream, degrees, PDFArray, PDFDict, PDFDocument, PDFName, type PDFRawStream, PDFStream, PDFString } from "@pdfme/pdf-lib";
 import { expect, test } from "vitest";
 import { type CertificateEvent, certificateLines, checkPdf, stampSigned, textToPdf, winAnsi } from "@/lib/signing/pdf";
 
@@ -207,4 +207,73 @@ test("the certificate lists signers in order and marks in-person signing", async
   expect(lines.indexOf("198.51.100.1")).toBeLessThan(second);
   expect(lines.indexOf("Link sent when their turn came")).toBeGreaterThan(second);
   expect(lines.match(/Signed in person/g)).toHaveLength(1);
+});
+
+// ---------------------------------------------------------------- Task 85b: fields drawn into the pages
+
+type Field = NonNullable<Input["fields"]>[number];
+const fieldOf = (over: Partial<Field> = {}): Field => ({
+  page: 1, x: 0.1, y: 0.1, w: 0.4, h: 0.05, kind: "text", value: "Acme LLC", signerPosition: 1, filledAt: new Date("2026-10-13T15:20:00Z"), label: "Company", ...over,
+});
+
+// Every text position (Tm) and image placement (cm before Do) drawn on a page, read from its decoded content streams.
+function marks(doc: PDFDocument, index: number): { kind: "text" | "image"; m: number[] }[] {
+  const contents = doc.getPage(index).node.Contents();
+  const streams = contents instanceof PDFArray ? Array.from({ length: contents.size() }, (_, i) => contents.lookup(i)) : [contents];
+  const text = streams.map((s) => new TextDecoder("latin1").decode(decodePDFRawStream(s as PDFRawStream).decode())).join("\n");
+  const found: { kind: "text" | "image"; m: number[] }[] = [];
+  for (const match of text.matchAll(/((?:-?[\d.]+\s+){6})Tm/g)) found.push({ kind: "text", m: match[1]!.trim().split(/\s+/).map(Number) });
+  // an image is placed by the first cm after its q (a move to its corner), then turned and scaled
+  for (const match of text.matchAll(/q\s+((?:-?[\d.]+\s+){6})cm[^Q]*?\sDo/g)) found.push({ kind: "image", m: match[1]!.trim().split(/\s+/).map(Number) });
+  return found;
+}
+const inside = (point: [number, number], rect: { x0: number; y0: number; x1: number; y1: number }) =>
+  point[0] >= rect.x0 - 0.01 && point[0] <= rect.x1 + 0.01 && point[1] >= rect.y0 - 0.01 && point[1] <= rect.y1 + 0.01;
+
+test("each field is drawn inside its box on its page", async () => {
+  const fields = [
+    fieldOf({ page: 1, x: 0.1, y: 0.1, w: 0.4, h: 0.05 }),
+    fieldOf({ page: 2, x: 0.5, y: 0.8, w: 0.3, h: 0.06, kind: "signature", value: "Ann Lee" }),
+    fieldOf({ page: 3, x: 0.05, y: 0.5, w: 0.2, h: 0.05, kind: "date_signed", value: "October 13, 2026" }),
+    fieldOf({ page: 3, x: 0.6, y: 0.5, w: 0.05, h: 0.03, kind: "checkbox", value: "yes" }),
+    fieldOf({ page: 3, x: 0.7, y: 0.5, w: 0.05, h: 0.03, kind: "checkbox", value: null, filledAt: null }),
+  ];
+  const signed = await PDFDocument.load(await stampSigned(await input({ fields })));
+  // with fields, the pages carry the signatures: no separate signature page, then the certificate
+  expect(signed.getPageCount()).toBe(4);
+  const rect = (f: Field) => ({ x0: f.x * 612, x1: (f.x + f.w) * 612, y0: (1 - f.y - f.h) * 792, y1: (1 - f.y) * 792 });
+  for (const f of fields.filter((f) => f.value)) {
+    const drawn = marks(signed, f.page - 1).filter((m) => m.kind === "text" && inside([m.m[4]!, m.m[5]!], rect(f)));
+    expect(drawn.length, `${f.kind} on page ${f.page}`).toBeGreaterThan(0);
+  }
+  // nothing drawn for the empty checkbox's box
+  const empty = fields[4]!;
+  expect(marks(signed, 2).filter((m) => inside([m.m[4]!, m.m[5]!], rect(empty)))).toHaveLength(0);
+  // a drawn signature is the signer's image, inside the box
+  const drawnSig = await PDFDocument.load(await stampSigned(await input({ fields: [fieldOf({ page: 2, x: 0.5, y: 0.8, w: 0.3, h: 0.06, kind: "signature", value: "Ann Lee" })] }, { method: "drawn", png: PNG_1x1 })));
+  const image = marks(drawnSig, 1).find((m) => m.kind === "image")!;
+  expect(inside([image.m[4]!, image.m[5]!], rect(fieldOf({ x: 0.5, y: 0.8, w: 0.3, h: 0.06 })))).toBe(true);
+});
+
+test("a field on a 90°-rotated, cropped page is drawn inside its box", async () => {
+  const original = await pdf(1, (doc) => {
+    const page = doc.getPage(0);
+    page.setCropBox(50, 100, 400, 500);
+    page.setRotation(degrees(90));
+  });
+  // as displayed (rotated, cropped): 500 wide, 400 tall; the box is a quarter in, half down
+  const field = fieldOf({ page: 1, x: 0.25, y: 0.5, w: 0.5, h: 0.1, kind: "text", value: "Acme LLC" });
+  const signed = await PDFDocument.load(await stampSigned(await input({ original, fields: [field] })));
+  // in the page's own space: x from 50 + 0.5 * 400 to 50 + 0.6 * 400, y from 100 + 0.25 * 500 to 100 + 0.75 * 500
+  const text = marks(signed, 0).filter((m) => m.kind === "text" && inside([m.m[4]!, m.m[5]!], { x0: 250, x1: 290, y0: 225, y1: 350 }));
+  expect(text.length).toBeGreaterThan(0);
+  // turned with the page, so it reads upright on screen
+  expect(text[0]!.m.slice(0, 4).map((n) => Math.round(n * 100) / 100 + 0)).toEqual([0, 1, -1, 0]);
+});
+
+test("the certificate lists each signer's fields filled and when", async () => {
+  const fields = [fieldOf({ label: "Company" }), fieldOf({ kind: "initials", label: null, page: 2, value: "AL", filledAt: new Date("2026-10-13T15:30:00Z") })];
+  const lines = certificateLines({ ...(await input({ fields })), pages: 3 }).join("\n");
+  expect(lines).toContain("Field filled: Company, page 1, 2026-10-13 15:20:00 UTC");
+  expect(lines).toContain("Field filled: Initials, page 2, 2026-10-13 15:30:00 UTC");
 });

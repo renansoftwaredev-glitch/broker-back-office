@@ -8,6 +8,7 @@ import { contactName } from "@/lib/contacts/phone";
 import { getClient, getClientPowers, getUserId, one, parseId, row, rows, signingEmailStates, signingReminderCount } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime } from "@/lib/format";
+import { fieldName, fieldsForSigner } from "@/lib/signing/fields";
 import { remindersWords, SIGNER_WORDS, signingState } from "@/lib/signing/state";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -22,7 +23,8 @@ const OPEN = ["sent", "viewed", "consented"];
 // history with time, IP and device, and the SHA-256 of the file sent and of the signed copy (M11). Send again while it can still be signed;
 // Void for the sender, owners and admins; Sign in person on the signer whose turn it is (never a team member signer, who signs from their
 // own link). The signed copy opens for owners, admins and staff with the vault grant (Ruling EN149), with a fresh code; other staff are
-// told to ask an owner. Row-level security decides what the member reads.
+// told to ask an owner. Task 85b: the template it came from, and each signer's fields, filled or not. Row-level security decides what the
+// member reads.
 export default async function SigningRequestPage({ params }: PageProps<"/clients/[clientId]/documents/[requestId]">) {
   const route = await params;
   const clientId = parseId(route.clientId);
@@ -35,7 +37,7 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
     supabase
       .from("signing_requests")
       .select(
-        "id, title, status, page_count, original_sha256, signed_sha256, sent_at, signed_at, remind_every_days, voided_reason, sent_by, contact_id, opportunity_id, contacts(first_name, last_name, email, phone), opportunities(name), signing_signers(id, position, role, name, email, status, expires_at, signed_name, method, signed_at, user_id, declined_reason)",
+        "id, title, status, page_count, original_sha256, signed_sha256, sent_at, signed_at, remind_every_days, voided_reason, sent_by, contact_id, opportunity_id, contacts(first_name, last_name, email, phone), opportunities(name), signing_signers(id, position, role, name, email, status, expires_at, signed_name, method, signed_at, user_id, declined_reason), signing_templates(name), signing_fields(id, signer_position, kind, page, x, y, label, value, filled_at)",
       )
       .match({ client_id: clientId, id })
       .maybeSingle(),
@@ -66,6 +68,7 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
   const state = signingState(request.status, states.get(request.id) ?? null, { signed, total: signers.length });
   const contact = one(request.contacts);
   const deal = one(request.opportunities);
+  const template = one(request.signing_templates);
   const open = ["sent", "viewed", "partly_signed", "expired"].includes(request.status);
   const signedSha = hex(request.signed_sha256);
   const emails = new Map(team.map((m) => [m.userId, m.email]));
@@ -94,6 +97,7 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
                     : []),
                 ["Reminders", remindersWords(request.remind_every_days, reminded)],
                 ["Pages", String(request.page_count)],
+                ...(template ? [["From the template", template.name] as [string, string]] : []),
                 ...(request.voided_reason ? [["Why it was voided", request.voided_reason] as [string, string]] : []),
               ]}
             />
@@ -117,6 +121,16 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
                   </p>
                   {s.signed_at && <p className="meta mt-1">{`Signed ${when(s.signed_at)} by ${s.signed_name ?? ""}, ${METHOD[s.method as keyof typeof METHOD] ?? "signature"}`}</p>}
                   {s.declined_reason && <p className="mt-1 text-sm">{`Why: ${s.declined_reason}`}</p>}
+                  {/* Task 85b: their fields in page order, filled or not */}
+                  {fieldsForSigner(request.signing_fields, s.position).length > 0 && (
+                    <ul className="mt-2 flex flex-col gap-1 text-sm">
+                      {fieldsForSigner(request.signing_fields, s.position).map((f) => (
+                        <li key={f.id}>
+                          {`${fieldName(f)}: ${f.value === null ? "not filled yet" : f.kind === "checkbox" ? "ticked" : f.value}${f.filled_at ? `, ${when(f.filled_at)}` : ""}`}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                   {s.id === current?.id && OPEN.includes(s.status) && !s.user_id && (
                     <InPersonButton clientId={clientId} signerId={s.id} name={s.name ?? s.email ?? `signer ${s.position}`} />
                   )}

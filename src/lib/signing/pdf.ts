@@ -1,4 +1,5 @@
-import { PDFArray, PDFDict, PDFDocument, PDFName, type PDFFont, type PDFPage, rgb, StandardFonts } from "@pdfme/pdf-lib";
+import { degrees, PDFArray, PDFDict, PDFDocument, type PDFFont, type PDFImage, PDFName, type PDFPage, rgb, StandardFonts } from "@pdfme/pdf-lib";
+import { fieldName, type FieldKind } from "./fields";
 
 // The signing PDFs (Task 84a), pure so the routes, the send action and the tests share them: checking an uploaded PDF before it is sent,
 // turning typed text into a PDF, and building the signed copy (the original pages, flat, with a footer; a signature page; a certificate).
@@ -158,6 +159,23 @@ export type StampSigner = {
   inPersonHost?: string;
 };
 
+/**
+ * A field drawn into the pages (Task 85b): its box as a fraction of the page as displayed (after /Rotate, inside the CropBox), top-left
+ * origin (I20), what it holds (a signature or initials: the signer's drawing when they drew, else the typed value) and when it was filled.
+ */
+export type StampField = {
+  page: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  kind: FieldKind;
+  value: string | null;
+  signerPosition: number;
+  filledAt: Date | null;
+  label?: string | null;
+};
+
 export type StampInput = {
   original: Uint8Array;
   title: string;
@@ -166,6 +184,8 @@ export type StampInput = {
   originalSha256: string;
   requestRef: string;
   signers: StampSigner[];
+  // with fields, each signer signs in their boxes and the signature page is left out; with none, Task 85a's signature page
+  fields?: StampField[];
 };
 
 const EVENT_WORDS: Record<string, string> = {
@@ -216,6 +236,11 @@ export function certificateLines(input: StampInput & { pages: number }): string[
         `Signed at: ${utc(signer.signedAt)} (${local(signer.signedAt, input.timeZone)})`,
         ...signedFrom(signer.events).map((line) => `Signed ${line.charAt(0).toLowerCase()}${line.slice(1)}`),
         ...(signer.inPersonHost ? [inPerson(signer.inPersonHost)] : []),
+        // what they filled in, and when (the context of the signing: verify-first row 23)
+        ...(input.fields ?? [])
+          .filter((f) => f.signerPosition === signer.position && f.filledAt && f.value)
+          .sort((a, b) => a.filledAt!.getTime() - b.filledAt!.getTime() || a.page - b.page)
+          .map((f) => `Field filled: ${fieldName(f)}, ${utc(f.filledAt!)}`),
         `Events (UTC, then ${input.timeZone}):`,
         ...shown.map((e) => {
           const at = new Date(e.at);
@@ -250,12 +275,38 @@ export async function stampSigned(input: StampInput): Promise<Uint8Array> {
   const footer = winAnsi(`Signed electronically · Ref ${input.requestRef}`);
 
   // ponytail: links on the original pages are dropped with the scripts (markup is refused at send); keep plain URI links if clients ask.
-  for (const page of await doc.copyPages(source, source.getPageIndices())) {
+  const pages = await doc.copyPages(source, source.getPageIndices());
+  for (const page of pages) {
     doc.addPage(page);
     page.drawText(footer, { x: 24, y: 12, size: 8, font: regular, color: rgb(0.2, 0.2, 0.2) });
   }
 
-  // the signature pages: every signer in order, with their drawing or their typed name; a new page when the next one would not fit
+  const fields = input.fields ?? [];
+  if (fields.length > 0) {
+    // Task 85b: every filled field in its box, in the page's own space (rotation and CropBox)
+    const drawings = new Map<number, PDFImage>();
+    for (const signer of input.signers) if (signer.method === "drawn" && signer.png) drawings.set(signer.position, await doc.embedPng(signer.png));
+    for (const field of fields) {
+      const page = pages[field.page - 1];
+      if (page) drawField(page, field, { regular, script, drawing: drawings.get(field.signerPosition) });
+    }
+  } else {
+    await signaturePages(doc, input, { regular, bold, script });
+  }
+
+  // the certificate
+  const certificate = doc.addPage(LETTER);
+  const at = writeLines(doc, { page: certificate, y: LETTER[1] - MARGIN }, ["Signing certificate"], bold, 16);
+  const lines = certificateLines({ ...input, pages: source.getPageCount() }).flatMap((line) => wrap(line, regular, 8, WIDTH));
+  writeLines(doc, { page: at.page, y: at.y - 6 }, lines, regular, 8);
+
+  setMetadata(doc, input.title, input.business);
+  return doc.save();
+}
+
+// The signature pages (Task 85a; with no fields): every signer in order, with their drawing or their typed name; a new page when the next one
+// would not fit.
+async function signaturePages(doc: PDFDocument, input: StampInput, { regular, bold, script }: { regular: PDFFont; bold: PDFFont; script: PDFFont }) {
   let at = writeLines(doc, { page: doc.addPage(LETTER), y: LETTER[1] - MARGIN }, [input.signers.length === 1 ? "Signature" : "Signatures"], bold, 16);
   at = writeLines(doc, { page: at.page, y: at.y - 6 }, wrap(`${input.title}, from ${input.business}`, regular, 11, WIDTH), regular, 11);
   let { page, y } = at;
@@ -296,15 +347,62 @@ export async function stampSigned(input: StampInput): Promise<Uint8Array> {
     y = at.y - 18;
   }
   writeLines(doc, { page, y }, [`Reference ${input.requestRef}`], regular, 11);
+}
 
-  // the certificate
-  const certificate = doc.addPage(LETTER);
-  at = writeLines(doc, { page: certificate, y: LETTER[1] - MARGIN }, ["Signing certificate"], bold, 16);
-  const lines = certificateLines({ ...input, pages: source.getPageCount() }).flatMap((line) => wrap(line, regular, 8, WIDTH));
-  writeLines(doc, { page: at.page, y: at.y - 6 }, lines, regular, 8);
+// ---------------------------------------------------------------- fields on the pages (Task 85b)
 
-  setMetadata(doc, input.title, input.business);
-  return doc.save();
+type PageBox = { x: number; y: number; width: number; height: number; rotation: number };
+
+/**
+ * A point given as fractions of the page as displayed (u across, v down, from the top-left corner, after /Rotate and inside the CropBox),
+ * in the page's own space (I20). The editor and the signer page draw pages as pdf.js displays them, so a box placed there lands here.
+ */
+export function pagePoint(page: PageBox, u: number, v: number): [number, number] {
+  const { x, y, width: w, height: h } = page;
+  switch (((page.rotation % 360) + 360) % 360) {
+    case 90:
+      return [x + v * w, y + u * h];
+    case 180:
+      return [x + (1 - u) * w, y + v * h];
+    case 270:
+      return [x + (1 - v) * w, y + (1 - u) * h];
+    default:
+      return [x + u * w, y + (1 - v) * h];
+  }
+}
+
+// One field in its box: a checkbox's mark, a drawn signature or initials as the signer's image, anything else as text sized to the box. It
+// is turned with the page, so it reads upright as displayed, and starts from the box's displayed bottom-left corner.
+function drawField(page: PDFPage, field: StampField, fonts: { regular: PDFFont; script: PDFFont; drawing?: PDFImage }) {
+  if (!field.value) return;
+  const crop = page.getCropBox();
+  const angle = (((page.getRotation().angle % 360) + 360) % 360);
+  const box: PageBox = { ...crop, rotation: angle };
+  const across = angle % 180 === 0 ? crop.width : crop.height; // the page as displayed, in points
+  const down = angle % 180 === 0 ? crop.height : crop.width;
+  const width = field.w * across;
+  const height = field.h * down;
+  const rotate = degrees(angle);
+  const pad = Math.min(2, width / 10, height / 10);
+  // a point `dx` points right of and `dy` points above the box's displayed bottom-left corner
+  const from = (dx: number, dy: number) => pagePoint(box, field.x + dx / across, field.y + field.h - dy / down);
+
+  if ((field.kind === "signature" || field.kind === "initials") && fonts.drawing) {
+    const image = fonts.drawing;
+    const scale = Math.min((width - 2 * pad) / image.width, (height - 2 * pad) / image.height);
+    const [x, y] = from(pad, pad);
+    page.drawImage(image, { x, y, width: image.width * scale, height: image.height * scale, rotate });
+    return;
+  }
+  const font = field.kind === "signature" || field.kind === "initials" ? fonts.script : fonts.regular;
+  let shown = field.kind === "checkbox" ? "X" : winAnsi(field.value);
+  let size = Math.max(4, Math.min(height * 0.75, 24));
+  while (size > 4 && font.widthOfTextAtSize(shown, size) > width - 2 * pad) size -= 0.5;
+  // ponytail: a value too long for its box at 4 pt is cut at the box's edge (the record keeps it whole)
+  while (shown.length > 1 && font.widthOfTextAtSize(shown, size) > width - 2 * pad) shown = shown.slice(0, -1);
+  const dx = field.kind === "checkbox" ? Math.max(pad, (width - font.widthOfTextAtSize(shown, size)) / 2) : pad;
+  const [x, y] = from(dx, Math.max(pad, (height - size) / 2) + size * 0.2);
+  page.drawText(shown, { x, y, size, font, rotate, color: rgb(0, 0, 0) });
 }
 
 // ---------------------------------------------------------------- a drawn signature

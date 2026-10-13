@@ -1,0 +1,121 @@
+import { z } from "zod";
+import { PLACEHOLDERS, type PlaceholderContext } from "@/lib/automation/placeholders";
+import { MAX_SIGNERS } from "./signers";
+
+// Fields on a document's pages (Task 85b), pure, so the field editor, the signer page, the actions, the engine step and the tests share
+// them; signing_fields checks the same again. A box is a fraction of the page as it is displayed (after its /Rotate, inside its CropBox),
+// from the top-left corner (I20): what a person sees in the editor is where it is drawn.
+
+export const FIELD_KINDS = ["signature", "initials", "name", "date_signed", "text", "checkbox"] as const;
+export type FieldKind = (typeof FIELD_KINDS)[number];
+export const FIELD_WORDS: Record<FieldKind, string> = {
+  signature: "Signature",
+  initials: "Initials",
+  name: "Name",
+  date_signed: "Date signed",
+  text: "Text",
+  checkbox: "Checkbox",
+};
+// filled by the signing itself (the typed or drawn signature, the name, the day); the signer types or ticks the rest (M15)
+export const SIGNED_KINDS: readonly FieldKind[] = ["signature", "initials", "name", "date_signed"];
+export const MAX_FIELDS = 100; // [A]
+const MAX_PAGES = 100; // as MAX_PDF_PAGES (pdf.ts, which this file must not import: the editor runs in the browser)
+
+// The values a text field can be filled with from the record when the request is sent (I19); each is a placeholder of PLACEHOLDERS.
+export const PREFILL_KEYS = [
+  "contact.first_name",
+  "contact.last_name",
+  "contact.email",
+  "opportunity.name",
+  "opportunity.value",
+  "business.name",
+  "business.address",
+  "business.phone",
+] as const;
+export type PrefillKey = (typeof PREFILL_KEYS)[number];
+
+const NO_CONTROL = "Leave out line breaks and special characters";
+const CONTROL = /\p{Cc}/u;
+const INSIDE = "Keep the field inside the page";
+// stored to 5 decimal places (numeric(6,5)); rounding never makes a box spill over the edge
+const fifth = (n: number) => Math.round(n * 100_000) / 100_000;
+const fraction = z.number("Use a number from 0 to 1").min(0, INSIDE).max(1, INSIDE);
+
+export const fieldSchema = z
+  .object({
+    signer_position: z.int("Choose who fills it").min(1, "Choose who fills it").max(MAX_SIGNERS, "Choose who fills it"),
+    kind: z.enum(FIELD_KINDS, "Choose a kind of field"),
+    page: z.int("Choose a page").min(1, "Choose a page").max(MAX_PAGES, "Choose a page"),
+    x: fraction,
+    y: fraction,
+    w: fraction.refine((n) => n > 0, INSIDE),
+    h: fraction.refine((n) => n > 0, INSIDE),
+    required: z.boolean().default(true),
+    label: z.string().trim().max(80, "Use 80 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL).nullish(),
+    prefill: z.enum(PREFILL_KEYS, "Choose a value from the list").nullish(),
+  })
+  .refine((f) => fifth(f.x) + fifth(f.w) <= 1 + 1e-9 && fifth(f.y) + fifth(f.h) <= 1 + 1e-9, INSIDE)
+  .refine((f) => !f.prefill || f.kind === "text", "Only a text field can be filled in from the record")
+  .transform((f) => {
+    const x = fifth(f.x);
+    const y = fifth(f.y);
+    return { ...f, x, y, w: Math.min(fifth(f.w), fifth(1 - x)), h: Math.min(fifth(f.h), fifth(1 - y)), label: f.label || null, prefill: f.prefill ?? null };
+  });
+export type Field = z.output<typeof fieldSchema>;
+export const fieldsSchema = z.array(fieldSchema).max(MAX_FIELDS, `Place at most ${MAX_FIELDS} fields`);
+
+type Placed = { signer_position: number; page: number; x: number | string; y: number | string };
+
+/** A signer's own fields, in reading order: page, then top to bottom, then left to right. */
+export function fieldsForSigner<F extends Placed>(fields: readonly F[], position: number): F[] {
+  return fields.filter((f) => f.signer_position === position).sort((a, b) => a.page - b.page || Number(a.y) - Number(b.y) || Number(a.x) - Number(b.x));
+}
+
+/** A field in words: its label or its kind, and its page ("Initials, page 2"). */
+export const fieldName = (f: { kind: string; page: number; label?: string | null }): string =>
+  `${f.label?.trim() || FIELD_WORDS[f.kind as FieldKind] || "Field"}, page ${f.page}`;
+
+/** The signer's required fields still empty: the text and checkbox fields they fill (not those filled from the record, nor by signing). */
+export function missingRequired(fields: readonly { id: number; kind: string; required: boolean; prefill?: string | null }[], values: Record<number, string | boolean | null | undefined>): number[] {
+  return fields
+    .filter((f) => (f.kind === "text" || f.kind === "checkbox") && f.required && !f.prefill)
+    .filter((f) => {
+      const value = values[f.id];
+      return value === undefined || value === null || value === false || (typeof value === "string" && value.trim() === "");
+    })
+    .map((f) => f.id);
+}
+
+/** The values the fields' prefill keys take for this record, through the placeholders' own resolvers; a key with no value is left out. */
+export function prefillValues(fields: readonly { prefill?: string | null }[], ctx: PlaceholderContext): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of new Set(fields.map((f) => f.prefill).filter((k): k is string => !!k))) {
+    const value = Object.hasOwn(PLACEHOLDERS, key) ? PLACEHOLDERS[key]!.resolve(ctx)?.trim() : undefined;
+    if (value) out[key] = value;
+  }
+  return out;
+}
+
+/** The prefill keys of required fields that have no value for this record (the send is refused, naming them). */
+export const missingPrefill = (fields: readonly { prefill?: string | null; required: boolean }[], values: Record<string, string>): string[] => [
+  ...new Set(fields.filter((f) => f.prefill && f.required && !values[f.prefill]).map((f) => f.prefill!)),
+];
+
+/** The signers (positions 1 to n) with no signature field, when there are fields at all (SG010). */
+export function signersWithoutSignature(fields: readonly { signer_position: number; kind: string }[], signers: number): number[] {
+  if (fields.length === 0) return [];
+  return Array.from({ length: signers }, (_, i) => i + 1).filter((p) => !fields.some((f) => f.signer_position === p && f.kind === "signature"));
+}
+
+/** Initials from a signed name: the first letter of each word, capitals, at most 5 (signing_complete makes the same). */
+export const initialsOf = (name: string): string =>
+  name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => Array.from(word)[0]!.toUpperCase())
+    .join("")
+    .slice(0, 5);
+
+/** The date signed in the client's time zone, "October 13, 2026" (signing_complete makes the same). */
+export const dateSignedText = (at: Date, timeZone: string): string => new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone }).format(at);

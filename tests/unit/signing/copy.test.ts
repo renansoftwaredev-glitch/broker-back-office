@@ -13,6 +13,10 @@ const FILES = [
   "src/components/send-for-signature-form.tsx",
   "src/components/signing-events.tsx",
   "src/components/signing-buttons.tsx",
+  // Task 85b: the field editor, the page drawer and the signer's fields
+  "src/components/signing-field-editor.tsx",
+  "src/components/pdf-pages.tsx",
+  "src/components/signing-fields-form.tsx",
 ];
 const PROMISES = /legally binding|valid in court|compliant|\bESIGN\b|\bUETA\b/i;
 

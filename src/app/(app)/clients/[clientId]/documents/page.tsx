@@ -28,6 +28,8 @@ export default async function DocumentsPage({ params, searchParams }: PageProps<
       <div className="flex flex-col gap-1">
         <h1 className="page-title">Documents</h1>
         <p className="meta">Documents sent for signature. Send one from a contact or a deal.</p>
+        {/* Task 85b */}
+        <AppLink href={`${base}/templates`} className="w-fit text-sm">Templates</AppLink>
       </div>
       <form aria-label="Filter documents" action={base} method="get" className="flex flex-wrap items-end gap-3">
         <SelectField label="Status" id="status" defaultValue={filter}>

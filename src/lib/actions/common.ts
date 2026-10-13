@@ -93,6 +93,9 @@ export const CODE_MESSAGES: Record<string, string> = {
   SG005: "This document can no longer be signed.",
   SG006: "Confirm the document is not one that cannot be signed electronically.",
   SG007: "Use a PDF of 100 pages or fewer, under 10 MB, that is not password-protected.",
+  // fields and templates (Task 85b)
+  SG008: "Fill every required field first.",
+  SG010: "Each signer needs at least one signature field.",
   // several signers (Task 85a)
   SG009: "It is not this signer's turn yet.",
   SG011: "A team member signs from their own email link.",

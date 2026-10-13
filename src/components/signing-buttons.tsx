@@ -5,10 +5,10 @@ import { useRef, useState } from "react";
 import { StepUp } from "@/components/funding/step-up";
 import { FormError } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { sendSigningAgain, startInPerson, voidSigning } from "@/lib/actions/signing";
+import { archiveSigningTemplate, sendSigningAgain, startInPerson, voidSigning } from "@/lib/actions/signing";
 
-// Documents & Contracts for staff (engine Task 84b): Send again, and the signed copy's download; Task 85a: Void and Sign in person. Each
-// says what happened in a live region.
+// Documents & Contracts for staff (engine Task 84b): Send again, and the signed copy's download; Task 85a: Void and Sign in person; Task
+// 85b: Archive a template. Each says what happened in a live region.
 
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
 
@@ -215,5 +215,39 @@ export function InPersonButton({ clientId, signerId, name }: { clientId: number;
       </p>
       <FormError id={`in-person-${signerId}-error`} message={error} />
     </div>
+  );
+}
+
+/** Archive a template (Task 85b; owners and admins): it is no longer offered; documents already sent from it are not changed. */
+export function ArchiveTemplateButton({ clientId, templateId, name }: { clientId: number; templateId: number; name: string }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  async function archive() {
+    setBusy(true);
+    setError(null);
+    setStatus("Archiving…");
+    const result = await archiveSigningTemplate({ client_id: clientId, template_id: templateId }).catch(() => ({ ok: false as const, error: UNREACHABLE }));
+    setBusy(false);
+    if (!result.ok) {
+      setStatus("");
+      return setError(result.error);
+    }
+    setStatus("Archived.");
+    router.refresh();
+  }
+
+  return (
+    <span className="flex flex-col items-start gap-1">
+      <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void archive()}>
+        Archive<span className="sr-only"> {name}</span>
+      </Button>
+      <span role="status" className="meta min-h-5">
+        {status}
+      </span>
+      <FormError id={`archive-template-${templateId}-error`} message={error} />
+    </span>
   );
 }

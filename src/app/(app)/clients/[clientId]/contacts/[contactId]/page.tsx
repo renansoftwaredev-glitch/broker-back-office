@@ -17,7 +17,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { loadContactRuns } from "@/lib/automation/load";
 import { consentsInForce } from "@/lib/consents";
 import { dndSwitches, emailUnsubscribed, textsNotes } from "@/lib/contacts/dnd";
-import { getClient, getClientPowers, getUserId, parseId, row, rows, signingContracts, signingRows, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
+import { getClient, getClientPowers, getUserId, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
 import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { loadReadiness } from "@/lib/data/readiness";
@@ -98,12 +98,13 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const dnd = dndSwitches(dndRows, onDay, (id) => dndTeam.get(id) || undefined);
   const stopNotes = textsNotes(rows(stoppedRead, "load the STOP in force"), onDay);
   const timeline = rows(activities, "load the timeline");
-  const [sentMessages, callRows, signingTitles, contracts, signTeam] = await Promise.all([
+  const [sentMessages, callRows, signingTitles, contracts, signTeam, templates] = await Promise.all([
     timelineMessages(supabase, timeline), // the engine's texts and emails on it (EF20)
     timelineCalls(supabase, clientId, timeline), // its calls (Task 83)
     timelineSignings(supabase, clientId, timeline), // its documents sent for signature (Task 84b)
     signingContracts(supabase, clientId, clientPowers.vault, userId),
     getClientTeam(clientId), // who may countersign (Task 85a)
+    signingTemplates(supabase, clientId), // the saved templates (Task 85b)
   ]);
   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
   const opportunityRows = rows(opportunities, "load the opportunities");
@@ -326,6 +327,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                 contracts={contracts}
                 excluded={EXCLUDED_KINDS}
                 team={signTeam.map((m) => ({ userId: m.userId, email: m.email }))}
+                templates={templates}
               />
             </Collapsible>
           </Section>

@@ -25,7 +25,8 @@ export type ParamField = {
   // users_weighted: the client's team, each with a tick and a share (assign_owner's one person or turns, Task 68)
   // workflow: one of the client's workflows (Task 76); a field keyed "from" also offers this one, every other one and all of them
   // checkbox: ticks among `options` (a list), or one tick for a yes-or-no value when there are no options (Task 23)
-  input: "text" | "textarea" | "number" | "select" | "checkbox" | "stage" | "tag" | "field" | "endpoint" | "user" | "users_weighted" | "workflow";
+  // template: one of the client's saved signing templates (Task 85b)
+  input: "text" | "textarea" | "number" | "select" | "checkbox" | "stage" | "tag" | "field" | "endpoint" | "user" | "users_weighted" | "workflow" | "template";
   // a "field" input's options are the field types it offers
   options?: string[];
   // a one-tick "checkbox" (no options): ticked while the step has no value yet, as its schema's default is true
@@ -96,6 +97,7 @@ export type DescribeNames = {
   field?(object: string, key: string): { label: string; type: string } | undefined;
   workflow?(ref: WorkflowRef): string | undefined;
   pipeline?(key: string): { name: string; stages: { key: string; name: string }[] } | undefined;
+  template?(id: number): string | undefined; // a signing template's name (Task 85b)
 };
 
 /** The names a sentence uses, from the client's custom fields, workflows and, when given, pipelines. */
@@ -103,11 +105,13 @@ export function describeNames(
   fields: { object: string; key: string; label: string; type: string }[],
   workflows: { id: number; key: string | null; name: string }[],
   pipelines?: { key: string; name: string; stages: { key: string; name: string }[] }[],
+  templates?: { id: number; name: string }[],
 ): DescribeNames {
   return {
     field: (object, key) => fields.find((f) => f.object === object && f.key === key),
     workflow: (ref) => workflows.find((w) => ("id" in ref ? w.id === ref.id : w.key === ref.key))?.name,
     ...(pipelines && { pipeline: (key: string) => pipelines.find((p) => p.key === key) }),
+    ...(templates && { template: (id: number) => templates.find((t) => t.id === id)?.name }),
   };
 }
 

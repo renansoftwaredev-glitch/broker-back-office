@@ -46,7 +46,7 @@ export function WorkflowBuilder({ clientId, data }: { clientId: number; data: Da
 function Editor({ clientId, data, initial }: { clientId: number; data: Data; initial: WorkflowDefinition }) {
   const router = useRouter();
   const { workflow, canManage, options, counts, splits, client } = data;
-  const names = useMemo(() => describeNames(options.fields, options.workflows, options.pipelines), [options]);
+  const names = useMemo(() => describeNames(options.fields, options.workflows, options.pipelines, options.templates), [options]);
   const [name, setName] = useState(workflow.name);
   const [def, setDef] = useState(initial);
   const [revision, setRevision] = useState(0); // a restored draft redraws every card (fields keep what is typed)

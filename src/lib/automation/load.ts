@@ -167,6 +167,8 @@ export type BuilderOptions = {
   // the client's other workflows not in the trash (Task 76): "Add to another workflow" can choose one that is on with a "Started from a
   // contact" trigger (`manual`, from its live version), "Remove from a workflow" any of them
   workflows: { id: number; key: string | null; name: string; enabled: boolean; manual: boolean }[];
+  // the client's signing templates not archived (Task 85b): "Send a document for signature" chooses one
+  templates: { id: number; name: string }[];
 };
 
 // The builder: the draft as stored with the updated_at the next save must name, the versions, the step counts of the last 30 days, the
@@ -185,7 +187,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
         .maybeSingle(),
       "load the workflow",
     ) ?? notFound();
-  const [client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team, workflowRows, listRows] = await Promise.all([
+  const [client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team, workflowRows, listRows, templateRows] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     supabase.from("workflow_versions").select("id, version, published_at").eq("client_id", clientId).eq("workflow_id", workflowId).order("version", { ascending: false }),
@@ -197,6 +199,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     getClientTeam(clientId),
     supabase.from("workflows").select("id, key, name, enabled, trigger_kinds").eq("client_id", clientId).is("deleted_at", null).neq("id", workflowId).order("name").order("id"),
     supabase.from("segments").select("id, name").eq("client_id", clientId).order("name").order("id"),
+    supabase.from("signing_templates").select("id, name").eq("client_id", clientId).is("archived_at", null).order("name").order("id"),
   ]);
   const versions = rows(versionRows, "load the versions");
   const stages = rows(stageRows, "load the stages");
@@ -220,6 +223,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     sending: facts.status.sending,
     fromAddress: facts.fromAddress,
     workflows: rows(workflowRows, "load the workflows").map((w) => ({ id: w.id, key: w.key, name: w.name, enabled: w.enabled, manual: w.trigger_kinds.includes("manual") })),
+    templates: rows(templateRows, "load the signing templates"),
   };
   return {
     workflow: { id: workflow.id, name: workflow.name, draft: workflow.draft as unknown, updatedAt: workflow.updated_at, enabled: workflow.enabled, currentVersion: current?.version ?? null },
