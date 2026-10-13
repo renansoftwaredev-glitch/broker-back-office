@@ -79,3 +79,69 @@ Commits:
 - A merge-contacts feature (none yet) must carry DND rows like consents.
 - The builder's "on" tick defaults to off (unticked = turn it off); the step card's sentence shows which.
 - Lawyer packet (EN128): staff/workflow override of opt-out switches; transactional email blocked after an email unsubscribe.
+
+## Fix round 1 (review I1, I2, M1, M2, EN130)
+
+Commit (staged by path, not pushed): 40e1bf4 fix(contacts): the unsubscribe link sets no Do not disturb, workflow steps turn it on by default, an opt-out's switch goes off only when confirmed, a STOP never takes over a member's switch
+
+### Changes
+All SQL is in the new `supabase/migrations/20261013053455_contact_dnd_fixes.sql` (`npx supabase migration new contact_dnd_fixes`). Each function is re-created from its newest body, and the grants are restated.
+
+| Item | Change |
+|---|---|
+| I1 / EN129 | **Database.** Rows with source `unsubscribe_link` are deleted, and the table's source check now allows five sources (manual, sms_stop, carrier_opt_out, ghl, workflow). `contact_dnd_auto` turns a switch on for `ghl` and `workflow` only; it refuses `unsubscribe_link` with 22023. `engine_effect`'s `dnd_removed` list is sms_stop and carrier_opt_out only (copied by script; the diff is that one line).<br>**Unsubscribe route.** `/u/` POST no longer calls the RPC, and its comment now says the link turns no switch on. It records only the revoked email marketing consent.<br>**Card.** `unsubscribe_link` is dropped from `OPT_OUT_SOURCES`, `dndFrom` and `DND_REMOVED`. A new `emailUnsubscribed(inForce)` gives the note "Unsubscribed from marketing email on <date>", shown under the Email switch; it is a note, not a switch state. |
+| I2 | The step's `on` defaults to `true`. `ParamField` gains `checked?: boolean`. The step card's one-tick checkbox shows `checked` while the step has no value yet, and the DND step's "on" field is `checked: true`. |
+| M1 | New `public.contact_texts_stopped(p_contact_id)`, which returns a table `(source, stopped_at)`. It is a postgres-owned definer with an empty search_path. The caller needs access to the contact's client (42501 otherwise) and MFA (aal2). Only authenticated can call it. It returns the unlifted suppression for the contact's number, and never the number itself.<br>`private.sms_suppressions` gains `stopped_at`, back-filled from created_at. `sms_opt_out` sets it again when a lifted suppression becomes active.<br>Card notes come from `textsNotes(...)`. With the texts switch off: "Texts are still blocked: they texted STOP…" (or the carrier version). With a texts switch on that someone else set: "They texted STOP on <date>". `textsStillBlocked` (which read consents) is gone. |
+| M2 | `contact_dnd_set(p_contact_id, p_channels, p_on, p_confirmed boolean default false)`; the three-argument form is dropped. Without `p_confirmed`, removing a sms_stop or carrier_opt_out row is refused with **CR037**, "They opted out themselves. Confirm to turn this off.", and nothing is removed.<br>`setDnd(…, confirmed)` returns `"done"`, or `"confirm"` on CR037. On `"confirm"` the card shows the confirm step (the general sentence `CONFIRM_ANY` when the page had no date) and calls again with `true`. The card's own confirm step also passes `true`.<br>CR037 has words in CODE_MESSAGES and is listed in describe.test's NOT_REASONS (a member's refusal, never a run's). Workflows go through `contact_dnd_auto`, which still removes the row (EN128). |
+| EN130 | `private.dnd_on` now does `on conflict do nothing`, so a STOP, a carrier opt-out, a member, the import or a workflow never takes over an existing row. START still deletes only sms_stop and carrier_opt_out rows. |
+
+### Tests
+- **pgTAP `contact_dnd.test.sql`.** The plan goes from 55 to 65 assertions. They cover:
+  - `unsubscribe_link` refused by the table and by `contact_dnd_auto` (22023);
+  - EN130: a STOP leaves a member's switch as manual, and that switch is still on and manual after START;
+  - `contact_texts_stopped` for staff (source and date), a carrier opt-out, aal1 and an outsider (42501), and no row after START;
+  - a STOP after a START is dated now;
+  - CR037 for one channel and for all channels with nothing removed; a member's own switch goes off with no question; confirmed off is audited with sms_stop;
+  - a workflow's off of a carrier row, audited with no actor;
+  - grants and definers of all three functions.
+- **Unit `dnd.test.ts` (15).** It covers:
+  - the action's `p_confirmed` and the CR037 → "confirm" answer;
+  - no `unsubscribe_link` words, and `CONFIRM_ANY`;
+  - `textsNotes` and `emailUnsubscribed`;
+  - the card's notes (STOP note under a member's switch, the still-blocked note when off, said once for the STOP's own row) and the email note;
+  - an empty `on` parsing to `true`, the describe sentence, and the field `checked: true`.
+- **Integration `contact-dnd.test.ts` (6).** It covers:
+  - the CR037 → confirm → confirmed off path;
+  - the note's source: a member's new consent keeps it, START ends it;
+  - the workflow step with a STOP row from `sms_opt_out`, naming `sms_stop`;
+  - the link makes no row, revokes the marketing consent, and a transactional email still goes;
+  - the GHL import and a STOP do not take over each other's rows.
+- **Gmail one-click test.** It is back to `OPTED_OUT`, with no `contact_dnd` row.
+
+### TDD evidence
+- **pgTAP.** RED: the run stopped at `function contact_texts_stopped(bigint) does not exist` after 37 of 65 assertions. Assertions 3, 20, 33 and 35 failed:
+  - 3: the old check let an `unsubscribe_link` row in;
+  - 20 and 35: knock-on failures, because that inserted row broke two later counts;
+  - 33: the old takeover changed the member's row.
+
+  GREEN after the migration: 65/65. sms_opt_out and send_gate passed again (210 across the three files).
+- **Unit.** RED: 10 of 13 failed (no `textsNotes`, `emailUnsubscribed` or `CONFIRM_ANY`; data `true` instead of `"done"`; `on` defaulting to false). GREEN: 15/15. The full unit run then failed once, on describe's guard (CR037 is in an engine migration), until NOT_REASONS listed it.
+- **Order honesty.** The `/u/` route was changed before the integration expectations were updated. The Gmail and link tests were edited afterwards and passed on their first run. With the new SQL, the old route would have answered 500, because the link's RPC now raises 22023.
+
+### Counts
+Each was run once, after `npx supabase db reset && npm run seed:packs && npm run demo:seed`, all exit 0.
+
+| Check | Result |
+|---|---|
+| `npm run test:db` | 69 files, 3907 tests, PASS |
+| `npm test` | 165 files, 4373 passed |
+| `npm run test:int` (NODE_OPTIONS=--max-old-space-size=4096) | 31 files, 285 passed |
+| `npm run typecheck` / `npm run lint` | clean / clean |
+| `npm run gen:types` | no diff (types committed in 40e1bf4: `p_confirmed`, `contact_texts_stopped`) |
+| e2e: contact-dnd + public-links + workflows | 42 passed |
+| `npm run demo:reset` | exit 0 |
+
+### Notes
+- CR037 is the next free code on this branch. Check for a collision when main merges (EN103).
+- M4 (the GHL import re-sets `ghl` switches on every run) is not in this round: a carry to Task 70.
+- A suppression from GHL's DND or a manual one, if one is ever written, gets the general notes ("Texts to this number are blocked on <date>" / "Texts are still blocked for this number…").

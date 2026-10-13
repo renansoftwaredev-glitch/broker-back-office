@@ -1,0 +1,1724 @@
+40e1bf4 fix(contacts): the unsubscribe link sets no Do not disturb, workflow steps turn it on by default, an opt-out's switch goes off only when confirmed, a STOP never takes over a member's switch
+ .../[clientId]/contacts/[contactId]/page.tsx       |  11 +-
+ src/app/(public)/u/[token]/route.ts                |   7 +-
+ src/components/contact-dnd.tsx                     |  40 +-
+ src/components/step-card.tsx                       |   2 +-
+ src/lib/actions/common.ts                          |   3 +
+ src/lib/actions/dnd.ts                             |  15 +-
+ src/lib/automation/catalog.ts                      |  10 +-
+ src/lib/automation/describe.ts                     |   1 -
+ src/lib/automation/registry.ts                     |   2 +
+ src/lib/contacts/dnd.ts                            |  44 +-
+ src/lib/database.types.ts                          |   7 +-
+ .../20261013053455_contact_dnd_fixes.sql           | 468 +++++++++++++++++++++
+ supabase/tests/contact_dnd.test.sql                |  74 ++--
+ tests/integration/connectors-gmail.test.ts         |   8 +-
+ tests/integration/contact-dnd.test.ts              |  61 ++-
+ tests/unit/actions/dnd.test.ts                     |  88 ++--
+ tests/unit/automation/describe.test.ts             |   1 +
+ 17 files changed, 722 insertions(+), 120 deletions(-)
+diff --git a/src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx b/src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx
+index 7f02dae..bdadbf0 100644
+--- a/src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx
++++ b/src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx
+@@ -7,21 +7,21 @@ import { ConsentForm, NoteForm, TaskForm, TimezoneForm } from "@/components/cont
+ import { appointmentRows, Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
+ import { DeleteContactButton } from "@/components/delete-contact-button";
+ import { EditContact } from "@/components/edit-contact";
+ import { AuthorizationsGiven } from "@/components/funding/link-panel";
+ import { ReadinessCard } from "@/components/funding/readiness-card";
+ import { VaultPanel } from "@/components/funding/vault-panel";
+ import { OpportunityForm, type StageGroup } from "@/components/opportunity-form";
+ import { StatusBadge } from "@/components/status-badge";
+ import { loadContactRuns } from "@/lib/automation/load";
+ import { consentsInForce } from "@/lib/consents";
+-import { dndSwitches, textsStillBlocked } from "@/lib/contacts/dnd";
++import { dndSwitches, emailUnsubscribed, textsNotes } from "@/lib/contacts/dnd";
+ import { getClient, getClientPowers, getUserId, parseId, row, rows, timelineMessages } from "@/lib/data/load";
+ import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
+ import { READINESS_WORDS } from "@/lib/funding/readiness";
+ import { loadReadiness } from "@/lib/data/readiness";
+ import { getClientTeam } from "@/lib/data/team";
+ import { customFormValue, toFieldDefs } from "@/lib/fields/form";
+ import { contactName, formatPhone } from "@/lib/contacts/phone";
+ import { formatDateTime, formatMoney } from "@/lib/format";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ import { CONTACT_ZONES, NO_CONTACT_ZONE } from "@/lib/time";
+@@ -50,52 +50,55 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
+       ? Promise.all([
+           getClientPowers(clientId),
+           getClientTeam(clientId),
+           supabase.from("authorizations").select("id, contact_id, opportunity_id, kind, status, revokes_id, captured_at").match({ ...mine, contact_id: contactId }),
+           loadReadiness(supabase, clientId, contactId, c.timezone),
+         ])
+       : null,
+   );
+ 
+   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
+-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead] = await Promise.all([
++  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead] = await Promise.all([
+     getClient(clientId),
+     getUserId(),
+     contactRead,
+     supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "contact" }).order("position"),
+     supabase.from("activities").select("id, type, body, created_at, opportunity_id").match({ ...mine, contact_id: contactId }).order("created_at", { ascending: false }).limit(TIMELINE_LIMIT),
+     supabase.from("tasks").select("id, title, due_at, done_at").match({ ...mine, contact_id: contactId }).order("due_at", { nullsFirst: false }),
+     supabase.from("opportunities").select("id, name, status, value_cents, stage_id").match({ ...mine, contact_id: contactId }).order("id"),
+     supabase.from("consents").select("id, channel, purpose, status, source, captured_at").match({ ...mine, contact_id: contactId }).order("captured_at", { ascending: false }).order("id", { ascending: false }),
+     supabase.from("pipelines").select("id, name").match(mine).order("position").order("id"),
+     supabase.from("pipeline_stages").select("id, name, kind, pipeline_id").match(mine).order("position").order("id"),
+     supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "opportunity" }).order("position"),
+     supabase.from("vault_documents").select("id, class, file_name, status, received_on, uploaded_by, retain_until").match({ ...mine, contact_id: contactId }).order("id"),
+     supabase.from("vault_values").select("id, kind, last4, received_on, retain_until, disposed_at").match({ ...mine, contact_id: contactId }).order("id"),
+     loadContactRuns(clientId, contactId),
+     vaultRead,
+     supabase.from("appointments").select("id, title, starts_at, ends_at, status").match({ ...mine, contact_id: contactId }).order("starts_at").order("id"),
+     supabase.from("contact_dnd").select("channel, source, set_at, set_by").match({ ...mine, contact_id: contactId }),
++    supabase.rpc("contact_texts_stopped", { p_contact_id: contactId }), // the STOP in force for their number, for the card's notes
+   ]);
+   const contact = row(contactResult, "load the contact") ?? notFound();
+   const vault = isFundingPack(client.pack_key);
+   const [powers, team, authorizations, readinessCard] = vaultPart ?? [null, [], null, null];
+   const emails = new Map(team.map((m) => [m.userId, m.email]));
+   const when = (iso: string) => formatDateTime(iso, client.timezone);
+   const name = contactName(contact);
+ 
+   const consentRows = rows(consents, "load the consents");
+   const inForce = consentsInForce(consentRows);
+   // Do not disturb (Task 28b): a member who turned a switch on is named by their email, from the client's team (read only when one did)
+   const dndRows = rows(dndRead, "load Do not disturb");
+   const dndTeam = dndRows.some((d) => d.set_by) ? new Map((await getClientTeam(clientId)).map((m) => [m.userId, m.email])) : new Map<string, string>();
+-  const dnd = dndSwitches(dndRows, (iso) => `on ${when(iso)}`, (id) => dndTeam.get(id) || undefined);
++  const onDay = (iso: string) => `on ${when(iso)}`;
++  const dnd = dndSwitches(dndRows, onDay, (id) => dndTeam.get(id) || undefined);
++  const stopNotes = textsNotes(rows(stoppedRead, "load the STOP in force"), onDay);
+   const timeline = rows(activities, "load the timeline");
+   const sentMessages = await timelineMessages(supabase, timeline); // the engine's texts and emails on it (EF20)
+   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
+   const opportunityRows = rows(opportunities, "load the opportunities");
+   const stages = rows(stageRows, "load the stages");
+   const stageNames = new Map(stages.map((s) => [s.id, s.name]));
+   // A new deal starts in an open stage of any of the client's pipelines.
+   const stageGroups: StageGroup[] = rows(pipelineRows, "load the pipelines")
+     .map((p) => ({ pipelineId: p.id, pipeline: p.name, stages: stages.filter((s) => s.pipeline_id === p.id && s.kind === "open") }))
+     .filter((group) => group.stages.length > 0);
+@@ -195,21 +198,21 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
+                   ))}
+                 </ul>
+               </Collapsible>
+             )}
+             <Collapsible flat title="Record consent">
+               <ConsentForm contactId={contactId} />
+             </Collapsible>
+           </Section>
+ 
+           <Section id="dnd" title="Do not disturb">
+-            <ContactDnd contactId={contactId} switches={dnd} textsBlocked={textsStillBlocked(inForce)} />
++            <ContactDnd contactId={contactId} switches={dnd} stop={stopNotes} emailNote={emailUnsubscribed(inForce, onDay)} />
+           </Section>
+ 
+           {vault && (
+             <Section id="documents" title="Documents">
+               <VaultPanel
+                 clientId={clientId}
+                 contactId={contactId}
+                 opportunityId={null}
+                 canOpen={!!powers?.vault}
+                 documents={rows(vaultDocs, "load the documents").map((d) => ({
+diff --git a/src/app/(public)/u/[token]/route.ts b/src/app/(public)/u/[token]/route.ts
+index 5bba643..2e77061 100644
+--- a/src/app/(public)/u/[token]/route.ts
++++ b/src/app/(public)/u/[token]/route.ts
+@@ -2,22 +2,22 @@ import { readLinkToken } from "@/lib/automation/links";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ 
+ // /u/<token> (engine Task 21): the unsubscribe link of a marketing email, and its List-Unsubscribe address (RFC 8058). Outside the proxy
+ // (Task 10): no sign-in, no cookies; the signed token (links.ts: the client and the contact, ids only) is the only check. The address
+ // holds nothing but the token, and the page names nothing but the business.
+ //   GET   one sentence and one button, as plain HTML that works without JavaScript. A GET never unsubscribes: mail scanners fetch the
+ //         header's address on their own (RFC 8058 section 1).
+ //   POST  the button, and the mailbox provider's one-click POST (body List-Unsubscribe=One-Click, form-urlencoded or multipart; the token
+ //         alone decides, so either body works): a revoked email marketing consent for that client (source 'unsubscribe_link'), the
+-//         contact's own act (carry 4: a member cannot undo it), and the contact's email Do not disturb (Task 28b). Repeating it adds
+-//         nothing. 200 with the words, never a redirect.
++//         contact's own act (carry 4: a member cannot undo it). Repeating it adds nothing. 200 with the words, never a redirect. It
++//         turns no Do not disturb switch on (EN129: it covers marketing email only).
+ // Any token that does not read (wrong, for another kind of link, its contact gone, LINK_TOKEN_SECRET missing) gets the same 404 words.
+ // A client in Deleted is no exception: its contacts can still unsubscribe (EN109).
+ // Every answer is no-store and noindex; logs carry a code only.
+ 
+ const HEADERS = { "Cache-Control": "no-store", "X-Robots-Tag": "noindex" };
+ const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+ 
+ const page = (status: number, title: string, main: string) =>
+   new Response(
+     `<!doctype html>
+@@ -133,18 +133,15 @@ export async function POST(request: Request, { params }: RouteContext<"/u/[token
+       const { error } = await db.insert("consents", {
+         contact_id: contactId,
+         channel: "email",
+         purpose: "marketing",
+         status: "revoked",
+         source: "unsubscribe_link",
+         evidence: /List-Unsubscribe/.test(sent) ? "One-click unsubscribe from the email's header" : "Unsubscribe page in the email's link",
+       });
+       if (error) return failed(error.code);
+     }
+-    // and the contact's email Do not disturb, as theirs (Task 28b; a repeat changes nothing)
+-    const dnd = await db.rpc("contact_dnd_auto", { p_contact_id: contactId, p_channels: ["email"], p_on: true, p_source: "unsubscribe_link" });
+-    if (dnd.error) return failed(dnd.error.code);
+     return page(200, "Unsubscribed", "<h1>You are unsubscribed.</h1>");
+   } catch (error) {
+     return failed(error instanceof LookupError ? error.code : undefined);
+   }
+ }
+diff --git a/src/components/contact-dnd.tsx b/src/components/contact-dnd.tsx
+index 7ebe25d..c7d3ddc 100644
+--- a/src/components/contact-dnd.tsx
++++ b/src/components/contact-dnd.tsx
+@@ -1,109 +1,127 @@
+ "use client";
+ 
+ import { useRouter } from "next/navigation";
+ import { type FormEvent, useEffect, useRef, useState } from "react";
+ import { FormError } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { useSubmit } from "@/components/use-submit";
+ import { setDnd } from "@/lib/actions/dnd";
+-import { confirmOffWords, type DndChannel, type DndSwitch } from "@/lib/contacts/dnd";
++import { CONFIRM_ANY, confirmOffWords, type DndChannel, type DndSwitch, type TextsNotes } from "@/lib/contacts/dnd";
+ 
+ type Pending = { channels: DndChannel[]; words: string; from: string };
+ 
+ // The contact page's "Do not disturb" card (engine Task 28b): one switch for all channels and one each for texts, email and calls, each
+ // saying where it came from. One click turns a channel on or off; turning off a switch the contact set by opting out asks first, in plain
+-// words (EN128). Native checkboxes with the switch role, labels in words, the outcome in a live region.
+-export function ContactDnd({ contactId, switches, textsBlocked }: { contactId: number; switches: DndSwitch[]; textsBlocked: string | null }) {
++// words (EN128), and so does the database when the page did not know (a STOP after it loaded: review M2). Notes: the STOP in force for
++// their number (when it came, or that texts are still blocked: review M1, EN130) and an email unsubscribe (EN129, never a switch).
++// Native checkboxes with the switch role, labels in words, the outcome in a live region.
++type Props = { contactId: number; switches: DndSwitch[]; stop: TextsNotes | null; emailNote: string | null };
++export function ContactDnd({ contactId, switches, stop, emailNote }: Props) {
+   const router = useRouter();
+   const { formRef, busy, error, submit } = useSubmit();
+   // the switches flipped here, until the page's data catches up (new switches from the server end them)
+   const [shown, setShown] = useState<{ of: DndSwitch[]; on: Partial<Record<DndChannel, boolean>> }>({ of: switches, on: {} });
+   const [status, setStatus] = useState("");
+   const [pending, setPending] = useState<Pending | null>(null);
+   const confirmRef = useRef<HTMLDivElement>(null);
+ 
+   useEffect(() => {
+     if (pending) confirmRef.current?.focus();
+   }, [pending]);
+ 
+   const flipped = shown.of === switches ? shown.on : {};
+   const on = (s: DndSwitch) => flipped[s.channel] ?? s.on;
+   const allOn = switches.every(on);
+ 
+-  async function change(channels: DndChannel[], value: boolean, from: string) {
++  async function change(channels: DndChannel[], value: boolean, from: string, confirmed = false) {
+     if (pending) {
+       setPending(null);
+       document.getElementById(from)?.focus(); // the question's buttons go away: focus goes back to the switch
+     }
+     setShown({ of: switches, on: { ...flipped, ...Object.fromEntries(channels.map((c) => [c, value])) } });
+-    const done = await submit(() => setDnd(contactId, channels, value));
++    const done = await submit(() => setDnd(contactId, channels, value, confirmed));
+     if (done === null) return setShown({ of: switches, on: {} });
++    if (done === "confirm") {
++      setShown({ of: switches, on: {} });
++      return setPending({ channels, words: CONFIRM_ANY, from });
++    }
+     const names = channels.length === switches.length ? "all channels" : switches.filter((s) => channels.includes(s.channel)).map((s) => s.label.toLowerCase()).join(" and ");
+     setStatus(`Do not disturb is ${value ? "on" : "off"} for ${names}.`);
+     router.refresh();
+   }
+ 
+   function flip(channels: DndChannel[], value: boolean, from: string) {
+     if (busy) return; // one change at a time; the switch keeps its focus (a disabled one would drop it)
+     const words = value ? null : confirmOffWords(switches.filter((s) => channels.includes(s.channel)));
+     if (words) return setPending({ channels, words, from });
+     void change(channels, value, from);
+   }
+ 
++  // The lines under a switch: where it came from while it is on, then the texts STOP's note or the email unsubscribe.
++  function notes(s: DndSwitch): string[] {
++    const lines = on(s) && s.from ? [s.from] : [];
++    if (s.channel === "sms" && stop) lines.push(on(s) ? (s.optedOut ? "" : stop.on) : stop.off);
++    if (s.channel === "email" && emailNote) lines.push(emailNote);
++    return lines.filter(Boolean);
++  }
++
+   function cancel() {
+     const from = pending?.from;
+     setPending(null);
+     if (from) document.getElementById(from)?.focus();
+   }
+ 
+   return (
+     <form ref={formRef} method="post" onSubmit={(event: FormEvent) => event.preventDefault()} className="flex flex-col gap-3">
+       <fieldset className="flex flex-col gap-3" aria-busy={busy}>
+         <legend className="sr-only">Do not disturb</legend>
+         <Toggle id="dnd-all" label="All channels" checked={allOn} onChange={(value) => flip(switches.map((s) => s.channel), value, "dnd-all")} />
+         {switches.map((s) => (
+-          <Toggle key={s.channel} id={`dnd-${s.channel}`} label={s.label} checked={on(s)} from={s.from} onChange={(value) => flip([s.channel], value, `dnd-${s.channel}`)} />
++          <Toggle key={s.channel} id={`dnd-${s.channel}`} label={s.label} checked={on(s)} notes={notes(s)} onChange={(value) => flip([s.channel], value, `dnd-${s.channel}`)} />
+         ))}
+       </fieldset>
+       {pending && (
+         <div
+           ref={confirmRef}
+           tabIndex={-1}
+           role="group"
+           aria-labelledby="dnd-confirm-words"
+           onKeyDown={(event) => event.key === "Escape" && cancel()}
+           className="flex flex-col gap-3 rounded-md border border-destructive/50 p-3 focus-visible:outline-2 focus-visible:outline-offset-2"
+         >
+           <p id="dnd-confirm-words" className="text-sm">{pending.words}</p>
+           <div className="flex flex-wrap gap-2">
+-            <Button type="button" variant="destructive" onClick={() => void change(pending.channels, false, pending.from)}>Yes, turn it off</Button>
++            <Button type="button" variant="destructive" onClick={() => void change(pending.channels, false, pending.from, true)}>Yes, turn it off</Button>
+             <Button type="button" variant="outline" onClick={cancel}>Cancel</Button>
+           </div>
+         </div>
+       )}
+-      {textsBlocked && !on(switches.find((s) => s.channel === "sms")!) && <p className="text-sm">{textsBlocked}</p>}
+       <p role="status" className="min-h-5 text-sm">{status}</p>
+       <FormError id="dnd-error" message={error} />
+     </form>
+   );
+ }
+ 
+-function Toggle({ id, label, checked, from, onChange }: { id: string; label: string; checked: boolean; from?: string | null; onChange: (value: boolean) => void }) {
++function Toggle({ id, label, checked, notes = [], onChange }: { id: string; label: string; checked: boolean; notes?: string[]; onChange: (value: boolean) => void }) {
+   return (
+     <div className="flex items-start gap-3">
+       <input
+         id={id}
+         type="checkbox"
+         role="switch"
+         className="mt-0.5 size-5 shrink-0 accent-primary"
+         checked={checked}
+-        aria-describedby={from ? `${id}-from` : undefined}
++        aria-describedby={notes.length > 0 ? `${id}-notes` : undefined}
+         onChange={(event) => onChange(event.target.checked)}
+       />
+       <div className="flex min-w-0 flex-col">
+         <label htmlFor={id} className="text-sm font-medium">{label}</label>
+-        {from && <span id={`${id}-from`} className="meta break-words">{from}</span>}
++        {notes.length > 0 && (
++          <span id={`${id}-notes`} className="flex flex-col">
++            {notes.map((line) => <span key={line} className="meta break-words">{line}</span>)}
++          </span>
++        )}
+       </div>
+     </div>
+   );
+ }
+diff --git a/src/components/step-card.tsx b/src/components/step-card.tsx
+index 719a53f..7fae1f9 100644
+--- a/src/components/step-card.tsx
++++ b/src/components/step-card.tsx
+@@ -397,21 +397,21 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
+                 )}
+               </div>
+             );
+           })}
+           {picked.length >= 2 && <Check id={`${id}-only`} label="Only people with no owner yet" checked={onlyNew} onChange={(on) => save(picked, on)} />}
+         </fieldset>
+       );
+     }
+     case "checkbox": {
+       // no options: one tick for a yes-or-no value (the daily summary's "Skip a day with nothing to report", Task 23)
+-      if (!field.options) return <Check id={id} label={field.label} checked={value === true} onChange={(on) => set(on)} />;
++      if (!field.options) return <Check id={id} label={field.label} checked={value === undefined ? field.checked === true : value === true} onChange={(on) => set(on)} />;
+       const ticked = Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+       // a funding or credit-repair client's amounts never leave (EN10): not offered, and shown only to be unticked
+       const offered = (field.options ?? []).filter((o) => !statusOnly || !(STATUS_ONLY_REFUSED as readonly string[]).includes(o) || ticked.includes(o));
+       // EN57: the chosen webhook's allow-list decides what leaves; a value it does not allow is marked, so a tick that sends nothing is no surprise
+       const endpoint = options.endpoints.find((e) => e.id === params.endpoint_id);
+       const blocked = (option: string) => !!endpoint && !endpoint.field_list.includes(option);
+       return (
+         <fieldset className="flex min-w-0 flex-col gap-1.5">
+           <legend className="text-sm font-medium">{field.label}</legend>
+           {field.help && <p className="text-sm text-muted-foreground">{field.help}</p>}
+diff --git a/src/lib/actions/common.ts b/src/lib/actions/common.ts
+index b17b033..0265171 100644
+--- a/src/lib/actions/common.ts
++++ b/src/lib/actions/common.ts
+@@ -54,20 +54,23 @@ export const CODE_MESSAGES: Record<string, string> = {
+   // a funded deal's funding figures (Task 26, private.lock_funded_figures)
+   CR033: "The funding figures are locked once the deal is marked funded, so the fee and commission stay true. They cannot be edited.",
+   // a deal with a send record, a published offer, a fee or a commission (private.guard_deal_delete, Task 27 carry 9)
+   CR034: "This deal has submissions, offers or money on record and cannot be deleted. Move it to a closed stage instead.",
+   // a client (or agency) with an authorization captured in the last 5 years cannot be deleted (ruling FR26)
+   CR032: "This client has authorizations that must be kept for 5 years.",
+   // a client on the funding or credit repair pack keeps that pack (private.pack_key_freeze, Task 36, FR60)
+   CR035: "This client's pack cannot change once it is the funding or credit repair pack.",
+   // deleting a client: the name typed to confirm is not the client's (client_delete, ruling EN100)
+   CR036: "Type the client's name exactly as it is shown.",
++  // turning off a Do not disturb switch the contact set by opting out, unconfirmed (contact_dnd_set, Task 28b review M2); setDnd turns it
++  // into the card's confirm step, so these words show only to another caller
++  CR037: "They opted out themselves. Confirm to turn this off.",
+   // a vault item under legal hold blocks its change or delete, and the delete of its contact, client or agency (Task 7, FR22)
+   "55000": "This item is under legal hold.",
+   // the automation engine's workflow functions (engine Tasks 4 and 13); WF001 is also use-auto-save.ts's CONFLICT_MESSAGE
+   WF001: "Someone else changed this workflow. Reload to see their version.",
+   WF002: "This workflow cannot be published as it is. Check its triggers and its settings.",
+   WF003: "Publish the workflow before turning it on.",
+   WF004: "This workflow cannot be started by hand.",
+   // adding contacts in bulk (engine Task 77; WF006 is ruling EN76)
+   WF005: "Pick 10,000 contacts or fewer.",
+   WF006: "The last batch would start more than a year from now. Use bigger batches or a shorter gap.",
+diff --git a/src/lib/actions/dnd.ts b/src/lib/actions/dnd.ts
+index 462f78c..7339921 100644
+--- a/src/lib/actions/dnd.ts
++++ b/src/lib/actions/dnd.ts
+@@ -1,22 +1,25 @@
+ "use server";
+ 
+ import { z } from "zod";
+ import { attempt, begin, dbFailure, recordId } from "./common";
+ import type { ActionResult } from "./result";
+ 
+ const dndSchema = z.object({
+   contactId: recordId(),
+   channels: z.array(z.enum(["sms", "email", "voice"], { error: "Choose texts, email or calls" })).min(1, "Choose a channel").max(3, "Choose a channel"),
+   on: z.boolean({ error: "Choose on or off" }),
++  confirmed: z.boolean({ error: "Choose on or off" }),
+ });
+ 
+-// Do not disturb for a contact (engine Task 28b): any member with access turns channels on or off; off removes whatever set it (EN128:
+-// the card asks first when the contact opted out themselves). The database checks access and MFA and audits each change.
+-export async function setDnd(contactId: number, channels: ("sms" | "email" | "voice")[], on: boolean): Promise<ActionResult<true>> {
++// Do not disturb for a contact (engine Task 28b): any member with access turns channels on or off; off removes whatever set it (EN128).
++// A switch the contact set by opting out goes off only `confirmed`: unconfirmed, the database refuses (CR037) and the answer is "confirm",
++// so the card asks first even about a STOP that came after the page loaded (review M2). The database checks access and MFA and audits.
++export async function setDnd(contactId: number, channels: ("sms" | "email" | "voice")[], on: boolean, confirmed = false): Promise<ActionResult<"done" | "confirm">> {
+   return attempt(async () => {
+-    const { data, supabase } = await begin(dndSchema, { contactId, channels, on });
+-    const { error } = await supabase.rpc("contact_dnd_set", { p_contact_id: data.contactId, p_channels: data.channels, p_on: data.on });
++    const { data, supabase } = await begin(dndSchema, { contactId, channels, on, confirmed });
++    const { error } = await supabase.rpc("contact_dnd_set", { p_contact_id: data.contactId, p_channels: data.channels, p_on: data.on, p_confirmed: data.confirmed });
++    if (error?.code === "CR037") return { ok: true, data: "confirm" };
+     if (error) throw dbFailure(error, "change Do not disturb");
+-    return { ok: true, data: true };
++    return { ok: true, data: "done" };
+   });
+ }
+diff --git a/src/lib/automation/catalog.ts b/src/lib/automation/catalog.ts
+index a77e8f6..431873b 100644
+--- a/src/lib/automation/catalog.ts
++++ b/src/lib/automation/catalog.ts
+@@ -227,27 +227,33 @@ const coreActions: ActionSpec[] = [
+     kind: "contact.set_dnd",
+     connector: "core",
+     group: "Records",
+     label: "Turn Do not disturb on or off",
+     params: z.strictObject({
+       channels: z
+         .array(z.enum(DND_CHANNELS, "Choose texts, email or calls"), "Tick the channels")
+         .min(1, "Tick at least one channel")
+         .max(3, "Tick each channel once")
+         .refine((channels) => new Set(channels).size === channels.length, "Tick each channel once"),
+-      on: z.boolean("Choose on or off").default(false),
++      on: z.boolean("Choose on or off").default(true), // review I2: a step left as it was added turns it on, never off
+     }),
+     delivery: "internal",
+     defaultOnFail: "stop",
+     fields: [
+       { key: "channels", label: "Channels", input: "checkbox", options: [...DND_CHANNELS] },
+-      { key: "on", label: "Turn Do not disturb on (untick to turn it off)", input: "checkbox", help: "Turning it off also clears what they set themselves by opting out." },
++      {
++        key: "on",
++        label: "Turn Do not disturb on (untick to turn it off)",
++        input: "checkbox",
++        checked: true,
++        help: "Turning it off also clears what they set themselves by opting out.",
++      },
+     ],
+     describe: ({ channels, on }) =>
+       `Turn Do not disturb ${on ? "on" : "off"} for ${
+         channels.length === DND_CHANNELS.length ? "all channels" : channels.map((c) => DND_CHANNEL_WORDS[c].toLowerCase()).join(" and ")
+       }`,
+   }),
+   defineAction({
+     kind: "set_field",
+     connector: "core",
+     group: "Records",
+diff --git a/src/lib/automation/describe.ts b/src/lib/automation/describe.ts
+index eb7a04e..86bb4ce 100644
+--- a/src/lib/automation/describe.ts
++++ b/src/lib/automation/describe.ts
+@@ -6,21 +6,20 @@ import { actionSpec, triggerSpec } from "./catalog";
+ import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "./definition";
+ import { type ActionSpec, OPTION_WORDS } from "./registry";
+ 
+ // A done step that did nothing, and why (the step's reason code).
+ const DONE_SKIPPED = new Set(["ALREADY_IN_CALENDAR", "DIGEST_EMPTY", "NO_EMAIL_SENDER"]);
+ 
+ // A "Turn Do not disturb off" step that removed a switch the contact set by opting out (Task 28b, EN128): which one, from its history.
+ export const DND_REMOVED: Readonly<Record<string, string>> = {
+   sms_stop: "it turned off the Do not disturb they set by texting stop",
+   carrier_opt_out: "it turned off the Do not disturb their phone carrier set when they opted out",
+-  unsubscribe_link: "it turned off the Do not disturb they set with the email unsubscribe link",
+ };
+ 
+ // Every reason code the engine can write, in the words a client reads after "Held:", "Blocked:" or "Failed:". No codes and no tool or AI
+ // names in them (describe.test.ts reads the engine's source for code literals and checks each has words here). Tasks append theirs.
+ export const REASON_TEXT: Record<string, string> = {
+   // the send gate (Task 5) and a message's own checks (Tasks 7, 8, 9)
+   QUIET_HOURS: "quiet hours",
+   NO_CONSENT: "no consent for this message",
+   OPTED_OUT: "they opted out",
+   DND: "Do not disturb is on for this channel", // Task 28b: the contact's switch for the message's channel
+diff --git a/src/lib/automation/registry.ts b/src/lib/automation/registry.ts
+index 5f8405f..5a9e6cf 100644
+--- a/src/lib/automation/registry.ts
++++ b/src/lib/automation/registry.ts
+@@ -21,20 +21,22 @@ export type OnFailMode = "stop" | "continue" | "task";
+ // The builder draws a step's form from `fields`, so a connector's action needs no UI code.
+ export type ParamField = {
+   key: string;
+   label: string;
+   // users_weighted: the client's team, each with a tick and a share (assign_owner's one person or turns, Task 68)
+   // workflow: one of the client's workflows (Task 76); a field keyed "from" also offers this one, every other one and all of them
+   // checkbox: ticks among `options` (a list), or one tick for a yes-or-no value when there are no options (Task 23)
+   input: "text" | "textarea" | "number" | "select" | "checkbox" | "stage" | "tag" | "field" | "endpoint" | "user" | "users_weighted" | "workflow";
+   // a "field" input's options are the field types it offers
+   options?: string[];
++  // a one-tick "checkbox" (no options): ticked while the step has no value yet, as its schema's default is true
++  checked?: boolean;
+   // a "number" input's range (default 0 to 100,000,000,000), and what it counts, named in the range's message ("days": "Use a whole number
+   // of days from 1 to 365", the words of the trigger's own schema)
+   min?: number;
+   max?: number;
+   unit?: string;
+   help?: string;
+ };
+ 
+ // `options` are stored values with no labels; these are the words the app shows for them (the app says "deal", never "opportunity").
+ // A value with no entry shows as it is stored. A connector adds the words for its own options here.
+diff --git a/src/lib/contacts/dnd.ts b/src/lib/contacts/dnd.ts
+index 3d9422d..665f4a0 100644
+--- a/src/lib/contacts/dnd.ts
++++ b/src/lib/contacts/dnd.ts
+@@ -1,33 +1,34 @@
+-// Do not disturb (engine Task 28b, rulings EN127 and EN128): the words of the contact page's card. No server imports: the card is a
+-// client component. A row in public.contact_dnd is a channel switched on; its source says who set it.
++// Do not disturb (engine Task 28b, rulings EN127 to EN130): the words of the contact page's card. No server imports: the card is a
++// client component. A row in public.contact_dnd is a channel switched on; its source says who set it. An email unsubscribe is never a
++// switch (EN129): it is a consent, shown as a note beside the email switch.
+ 
+ export const DND_CHANNELS = ["sms", "email", "voice"] as const;
+ export type DndChannel = (typeof DND_CHANNELS)[number];
+ export const DND_CHANNEL_WORDS: Record<DndChannel, string> = { sms: "Texts", email: "Email", voice: "Calls" };
+ 
+-// The sources the contact made by opting out: turning one off asks first (EN128).
+-const OPT_OUT_SOURCES = new Set(["sms_stop", "carrier_opt_out", "unsubscribe_link"]);
++// The sources the contact made by opting out: turning one off asks first (EN128); the database refuses it unconfirmed (CR037).
++const OPT_OUT_SOURCES = new Set(["sms_stop", "carrier_opt_out"]);
+ 
+ export type DndRow = { channel: string; source: string; set_at: string; set_by: string | null };
+ /** `optedOut`: when the contact opted out on this channel ("on Oct 1, 2026"), or null. */
+ export type DndSwitch = { channel: DndChannel; label: string; on: boolean; from: string | null; optedOut: string | null };
++/** The STOP in force for the contact's number: `on` beside a texts switch someone else set, `off` when the texts switch is off. */
++export type TextsNotes = { on: string; off: string };
+ 
+ /** Where a switch came from, in words. `when` gives "on <date>"; `nameOf` a member's name (their email) by user id. */
+ export function dndFrom(row: DndRow, when: (iso: string) => string, nameOf: (userId: string) => string | undefined): string {
+   switch (row.source) {
+     case "sms_stop":
+       return `They texted STOP ${when(row.set_at)}`;
+     case "carrier_opt_out":
+       return `Their phone carrier reported they opted out ${when(row.set_at)}`;
+-    case "unsubscribe_link":
+-      return `They unsubscribed by email link ${when(row.set_at)}`;
+     case "workflow":
+       return `Turned on by a workflow ${when(row.set_at)}`;
+     case "ghl":
+       return "From GoHighLevel import";
+     default:
+       return `Turned on by ${(row.set_by && nameOf(row.set_by)) || "a former team member"} ${when(row.set_at)}`;
+   }
+ }
+ 
+ /** The three switches, texts, email and calls, from the contact's rows. */
+@@ -37,25 +38,44 @@ export function dndSwitches(rows: DndRow[], when: (iso: string) => string, nameO
+     return {
+       channel,
+       label: DND_CHANNEL_WORDS[channel],
+       on: !!row,
+       from: row ? dndFrom(row, when, nameOf) : null,
+       optedOut: row && OPT_OUT_SOURCES.has(row.source) ? when(row.set_at) : null,
+     };
+   });
+ }
+ 
++const FINES = "Turning this off can bring fines if they did not ask you to. Turn it off?";
++/** The question when the database refuses an unconfirmed off the page did not see coming (a STOP after it loaded). */
++export const CONFIRM_ANY = `They opted out themselves. ${FINES}`;
++
+ /** The question asked before turning off switches the contact set by opting out, or null when none of them is one. */
+ export function confirmOffWords(switches: DndSwitch[]): string | null {
+   const opted = switches.filter((s) => s.on && s.optedOut);
+   if (opted.length === 0) return null;
+   const which = opted.length === 1 ? ` ${opted[0]!.optedOut}` : ` (${opted.map((s) => `${s.label.toLowerCase()} ${s.optedOut}`).join(", ")})`;
+-  return `They opted out themselves${which}. Turning this off can bring fines if they did not ask you to. Turn it off?`;
++  return `They opted out themselves${which}. ${FINES}`;
+ }
+ 
+-/** With the texts switch off, texts a STOP still blocks (the consent in force is the opt-out's revoke), in one sentence; else null. */
+-export function textsStillBlocked(consentsInForce: readonly { channel: string; status: string; source: string | null; purpose?: string }[]): string | null {
+-  const stop = consentsInForce.find((c) => c.channel === "sms" && c.status === "revoked" && (c.source === "sms_stop" || c.source === "carrier_opt_out"));
++/** The notes for the STOP in force for the contact's number (contact_texts_stopped: no row after START), or null. */
++export function textsNotes(stopped: readonly { source: string; stopped_at: string }[], when: (iso: string) => string): TextsNotes | null {
++  const stop = stopped[0];
+   if (!stop) return null;
+-  const why = stop.source === "sms_stop" ? "they texted STOP" : "their phone carrier reported they opted out";
+-  return `Texts are still blocked: ${why}. They can text START to allow them again.`;
++  if (stop.source === "sms_stop") return { on: `They texted STOP ${when(stop.stopped_at)}`, off: "Texts are still blocked: they texted STOP. They can text START to allow them again." };
++  if (stop.source === "carrier_opt_out") {
++    return {
++      on: `Their phone carrier reported they opted out ${when(stop.stopped_at)}`,
++      off: "Texts are still blocked: their phone carrier reported they opted out. They can text START to allow them again.",
++    };
++  }
++  return { on: `Texts to this number are blocked ${when(stop.stopped_at)}`, off: "Texts are still blocked for this number. They can text START to allow them again." };
++}
++
++/** The email unsubscribe in force (the newest email marketing consent is the link's revoke), as a note; else null (EN129). */
++export function emailUnsubscribed(
++  consentsInForce: readonly { channel: string; purpose: string; status: string; source: string | null; captured_at: string }[],
++  when: (iso: string) => string,
++): string | null {
++  const link = consentsInForce.find((c) => c.channel === "email" && c.purpose === "marketing" && c.status === "revoked" && c.source === "unsubscribe_link");
++  return link ? `Unsubscribed from marketing email ${when(link.captured_at)}` : null;
+ }
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index 48bd26e..550b803 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -1908,25 +1908,30 @@ isOneToOne: false
+ "connection_secret_read":
+ { Args: { "p_client_id": number,"p_name": string }; Returns: string
+                            },
+ "connection_secret_store":
+ { Args: { "p_client_id": number,"p_name": string,"p_secret": string }; Returns: string
+                            },
+ "contact_dnd_auto":
+ { Args: { "p_channels": (string)[],"p_client_id": number,"p_contact_id": number,"p_on": boolean,"p_source": string }; Returns: Json
+                            },
+ "contact_dnd_set":
+-{ Args: { "p_channels": (string)[],"p_contact_id": number,"p_on": boolean }; Returns: undefined
++{ Args: { "p_channels": (string)[],"p_confirmed"?: boolean,"p_contact_id": number,"p_on": boolean }; Returns: undefined
+                            },
+ "contact_mark_replied":
+ { Args: { "p_contact_id": number }; Returns: undefined
+                            },
++"contact_texts_stopped":
++{ Args: { "p_contact_id": number }; Returns: {
++              "source": string,"stopped_at": string
++            }[]
++                           },
+ "contacts_in_segment":
+ { Args: { "p_client_id": number,"p_contact_id"?: number,"p_filter": Json }; Returns: {
+               "client_id": number,
+ "company_id": number | null,
+ "created_at": string,
+ "custom": NonNullable<Json>,
+ "email": string | null,
+ "email_key": string | null,
+ "first_name": string | null,
+ "id": number,
+diff --git a/supabase/migrations/20261013053455_contact_dnd_fixes.sql b/supabase/migrations/20261013053455_contact_dnd_fixes.sql
+new file mode 100644
+index 0000000..e1128bf
+--- /dev/null
++++ b/supabase/migrations/20261013053455_contact_dnd_fixes.sql
+@@ -0,0 +1,468 @@
++-- Automation engine Task 28b, fix round 1 (review I1, M1, M2; rulings EN129, EN130). EN13: re-stamped before the engine merges; nothing
++-- depends on the stamp. 20261013045153_contact_dnd.sql and 20261013050848_contact_dnd_step.sql stay as committed.
++--  * EN129: the email unsubscribe link never turns a switch on (it records the revoked marketing consent only, Task 21). Rows it made are
++--    removed and the source leaves the table's check; contact_dnd_auto (newest body: 20261013045153) takes ghl and workflow only;
++--    engine_effect (newest body: 20261013050848) no longer names it among the opt-outs a workflow removed.
++--  * EN130: a STOP or a carrier opt-out never takes over a row anyone set: private.dnd_on (newest body: 20261013045153) leaves an
++--    existing row as it is. START still removes only the rows a STOP or a carrier opt-out made, so a member's own switch survives.
++--  * M2: contact_dnd_set gains p_confirmed (default false). Without it, removing a row the contact made by opting out (sms_stop,
++--    carrier_opt_out) is refused with CR037, so the page asks first even when the STOP came after it loaded. Same body otherwise
++--    (20261013045153); the three-argument form is dropped (a default would make a call ambiguous). Workflows go through contact_dnd_auto,
++--    which may remove them (EN128).
++--  * M1: public.contact_texts_stopped(contact): the STOP (or carrier opt-out) in force for the contact's number and when it came, for the
++--    card's notes; a member with access, after MFA. private.sms_suppressions gains stopped_at (when it last became active: a STOP after a
++--    START is dated anew); public.sms_opt_out (newest body: 20261013045153) sets it. Grants restated.
++
++-- ---------------------------------------------------------------- EN129: no switch from the unsubscribe link
++
++delete from public.contact_dnd where source = 'unsubscribe_link';
++alter table public.contact_dnd drop constraint contact_dnd_source_check;
++alter table public.contact_dnd add constraint contact_dnd_source_check
++  check (source in ('manual', 'sms_stop', 'carrier_opt_out', 'ghl', 'workflow'));
++
++-- ---------------------------------------------------------------- EN130: on never takes a row over
++
++-- As in 20261013045153_contact_dnd.sql, with a row that is there left as it is, whoever set it.
++create or replace function private.dnd_on(p_client_id bigint, p_contact_ids bigint[], p_channels text[], p_source text, p_by uuid)
++returns table (contact_id bigint, channel text)
++language sql set search_path = ''
++as $$
++  insert into public.contact_dnd as d (client_id, contact_id, channel, source, set_by)
++  select p_client_id, k, c, p_source, p_by
++  from (select distinct unnest(p_contact_ids) as k) ks, (select distinct unnest(p_channels) as c) cs
++  order by k, c
++  on conflict (client_id, contact_id, channel) do nothing
++  returning d.contact_id, d.channel;
++$$;
++revoke execute on function private.dnd_on(bigint, bigint[], text[], text, uuid) from public, anon, authenticated, service_role;
++
++-- ---------------------------------------------------------------- M2: an opt-out's row goes off only when confirmed
++
++drop function public.contact_dnd_set(bigint, text[], boolean);
++
++-- As in 20261013045153_contact_dnd.sql, with p_confirmed: off refuses (CR037) to remove a row the contact made by opting out unless the
++-- member confirmed it.
++create function public.contact_dnd_set(p_contact_id bigint, p_channels text[], p_on boolean, p_confirmed boolean default false) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_client bigint;
++  v_agency bigint;
++  v_user uuid := (select auth.uid());
++  r record;
++begin
++  if p_on is null or not private.dnd_channels_ok(p_channels) then
++    raise exception 'choose texts, email or calls' using errcode = '22023';
++  end if;
++  select k.client_id into v_client from public.contacts k where k.id = p_contact_id;
++  if v_client is null then
++    raise exception 'client not found' using errcode = '42501';
++  end if;
++  perform private.require_client_access(v_client);
++  if (select auth.jwt() ->> 'aal') is distinct from 'aal2' then
++    raise exception 'MFA required' using errcode = '42501';
++  end if;
++  select c.agency_id into strict v_agency from public.clients c where c.id = v_client;
++  if p_on then
++    for r in select * from private.dnd_on(v_client, array[p_contact_id], p_channels, 'manual', v_user) loop
++      perform private.audit(v_agency, v_client, 'contact.dnd_on', 'contact', p_contact_id::text, null,
++        jsonb_build_object('channel', r.channel, 'source', 'manual'), v_user);
++    end loop;
++  else
++    if not coalesce(p_confirmed, false) and exists (
++      select 1 from public.contact_dnd d
++      where d.client_id = v_client and d.contact_id = p_contact_id and d.channel = any (p_channels) and d.source in ('sms_stop', 'carrier_opt_out')) then
++      raise exception 'They opted out themselves. Confirm to turn this off.' using errcode = 'CR037';
++    end if;
++    for r in select * from private.dnd_off(v_client, p_contact_id, p_channels) loop
++      perform private.audit(v_agency, v_client, 'contact.dnd_off', 'contact', p_contact_id::text,
++        jsonb_build_object('channel', r.channel, 'source', r.source), null, v_user);
++    end loop;
++  end if;
++end;
++$$;
++revoke execute on function public.contact_dnd_set(bigint, text[], boolean, boolean) from public, anon, authenticated, service_role;
++grant execute on function public.contact_dnd_set(bigint, text[], boolean, boolean) to authenticated;
++
++-- ---------------------------------------------------------------- EN129: the service role's switch, for the import and workflows
++
++-- As in 20261013045153_contact_dnd.sql, with on from the GoHighLevel import and workflows only.
++create or replace function public.contact_dnd_auto(p_client_id bigint, p_contact_id bigint, p_channels text[], p_on boolean, p_source text) returns jsonb
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_agency bigint;
++  v_changed jsonb := '[]';
++  r record;
++begin
++  if p_on is null or not private.dnd_channels_ok(p_channels)
++     or (p_on and p_source is distinct from 'ghl' and p_source is distinct from 'workflow')
++     or (not p_on and p_source is distinct from 'workflow') then
++    raise exception 'not a known do not disturb change' using errcode = '22023';
++  end if;
++  select c.agency_id into v_agency from public.clients c where c.id = p_client_id;
++  if p_on then
++    for r in select * from private.dnd_on(p_client_id, array[p_contact_id], p_channels, p_source, null) loop
++      v_changed := v_changed || jsonb_build_array(jsonb_build_object('channel', r.channel, 'source', p_source));
++      if p_source = 'workflow' then
++        perform private.audit(v_agency, p_client_id, 'contact.dnd_on', 'contact', p_contact_id::text, null,
++          jsonb_build_object('channel', r.channel, 'source', p_source), null);
++      end if;
++    end loop;
++  else
++    for r in select * from private.dnd_off(p_client_id, p_contact_id, p_channels) loop
++      v_changed := v_changed || jsonb_build_array(jsonb_build_object('channel', r.channel, 'source', r.source));
++      perform private.audit(v_agency, p_client_id, 'contact.dnd_off', 'contact', p_contact_id::text,
++        jsonb_build_object('channel', r.channel, 'source', r.source), null, null);
++    end loop;
++  end if;
++  return v_changed;
++end;
++$$;
++revoke execute on function public.contact_dnd_auto(bigint, bigint, text[], boolean, text) from public, anon, authenticated, service_role;
++grant execute on function public.contact_dnd_auto(bigint, bigint, text[], boolean, text) to service_role;
++
++-- ---------------------------------------------------------------- M1: when a STOP came, for the card
++
++alter table private.sms_suppressions add column stopped_at timestamptz;
++update private.sms_suppressions set stopped_at = created_at;
++alter table private.sms_suppressions alter column stopped_at set default now(), alter column stopped_at set not null;
++
++-- As in 20261013045153_contact_dnd.sql, with stopped_at set again when a lifted suppression becomes active.
++create or replace function public.sms_opt_out(p_client_id bigint, p_phone text, p_source text) returns boolean
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_active boolean;
++begin
++  if p_source is null or p_source not in ('stop', 'opt_out_phrase', '21610', 'ghl_dnd') or p_phone is null or p_phone !~ '^\+[1-9][0-9]{1,14}$' then
++    raise exception 'an opt-out needs an E.164 number and a known source' using errcode = '22023';
++  end if;
++  insert into private.sms_suppressions as s (client_id, phone_sha256, source)
++  values (p_client_id, private.phone_hash(p_phone), p_source)
++  on conflict (client_id, phone_sha256) do update set source = excluded.source, lifted_at = null, stopped_at = now()
++    where s.lifted_at is not null
++  returning true into v_active;
++
++  insert into public.consents (client_id, contact_id, channel, purpose, status, source, evidence)
++  select p_client_id, k.id, 'sms', p.purpose, 'revoked',
++         case p_source when '21610' then 'carrier_opt_out' when 'ghl_dnd' then 'ghl_dnd' else 'sms_stop' end,
++         case p_source when '21610' then 'Twilio error 21610' when 'ghl_dnd' then 'GoHighLevel do not disturb' else 'Inbound opt-out' end
++  from public.contacts k
++  cross join (values ('marketing'), ('transactional')) as p (purpose)
++  where k.client_id = p_client_id and k.phone = p_phone
++    and (select c.status from public.consents c
++         where c.client_id = p_client_id and c.contact_id = k.id and c.channel = 'sms' and c.purpose = p.purpose
++         order by c.captured_at desc, c.id desc limit 1) is distinct from 'revoked';
++
++  perform private.dnd_on(p_client_id, array(select k.id from public.contacts k where k.client_id = p_client_id and k.phone = p_phone),
++    array['sms'], case p_source when '21610' then 'carrier_opt_out' when 'ghl_dnd' then 'ghl' else 'sms_stop' end, null);
++  return coalesce(v_active, false);
++end;
++$$;
++revoke execute on function public.sms_opt_out(bigint, text, text) from public, anon, authenticated;
++grant execute on function public.sms_opt_out(bigint, text, text) to service_role;
++
++-- The opt-out in force for the contact's number, if any: sms_stop (STOP or a plain-language opt-out), carrier_opt_out (21610), ghl (GHL's
++-- DND) or manual, and when it last became active. A member with access to the contact's client, after MFA; the number itself never
++-- leaves. No row: texts are not suppressed.
++create function public.contact_texts_stopped(p_contact_id bigint) returns table (source text, stopped_at timestamptz)
++language plpgsql stable security definer set search_path = ''
++as $$
++#variable_conflict use_column
++declare
++  v_client bigint;
++  v_phone text;
++begin
++  select k.client_id, k.phone into v_client, v_phone from public.contacts k where k.id = p_contact_id;
++  if v_client is null then
++    raise exception 'client not found' using errcode = '42501';
++  end if;
++  perform private.require_client_access(v_client);
++  if (select auth.jwt() ->> 'aal') is distinct from 'aal2' then
++    raise exception 'MFA required' using errcode = '42501';
++  end if;
++  return query
++    select case s.source when '21610' then 'carrier_opt_out' when 'ghl_dnd' then 'ghl' when 'manual' then 'manual' else 'sms_stop' end, s.stopped_at
++    from private.sms_suppressions s
++    where v_phone is not null and s.client_id = v_client and s.phone_sha256 = private.phone_hash(v_phone) and s.lifted_at is null;
++end;
++$$;
++revoke execute on function public.contact_texts_stopped(bigint) from public, anon, authenticated, service_role;
++grant execute on function public.contact_texts_stopped(bigint) to authenticated;
++
++-- ---------------------------------------------------------------- EN129: the workflow step's history
++
++-- As in 20261013050848_contact_dnd_step.sql, with the unsubscribe link no longer among the opt-outs a workflow may name as removed.
++create or replace function private.engine_effect(r public.enrollments, p_effect jsonb) returns jsonb
++language plpgsql set search_path = ''
++as $$
++declare
++  v_kind text := p_effect ->> 'kind';
++  v_deal bigint := case when r.subject_type = 'opportunity' then r.subject_id end;
++  v_user uuid;
++  v_id bigint;
++  v_ids bigint[];
++  v_n int;
++  d public.opportunities;
++  v_pipeline bigint;
++  v_stage bigint;
++  v_stage_kind text;
++  v_users uuid[];
++  v_weights int[];
++  v_idle bigint[];
++  v_dnd jsonb;
++  v_step public.step_runs;
++begin
++  -- the record the effect is on
++  if v_kind in ('tag_add', 'tag_remove', 'run_start', 'runs_exit', 'dnd_set') and r.contact_id is null
++     or v_kind in ('stage_move', 'checklist_add') and v_deal is null
++     or v_kind = 'field_set' and (case when p_effect ->> 'object' = 'opportunity' then v_deal else r.contact_id end) is null
++     or v_kind in ('note_add', 'owner_rotate') and r.contact_id is null and v_deal is null then
++    raise exception 'This step needs a record the run does not have' using errcode = '23514';
++  end if;
++
++  case v_kind
++  when 'none' then
++    return jsonb_build_object('kind', v_kind);
++
++  when 'tag_add' then
++    if coalesce(p_effect ->> 'tag', '') = '' then
++      raise exception 'tag_add needs a tag' using errcode = '22023';
++    end if;
++    -- a contact keeps at most 50 tags (MAX_TAGS, src/lib/contacts/prepare-import.ts)
++    if exists (select 1 from public.contacts c
++               where c.id = r.contact_id and not p_effect ->> 'tag' = any (c.tags) and cardinality(c.tags) >= 50) then
++      raise exception 'A contact keeps at most 50 tags' using errcode = '23514';
++    end if;
++    update public.contacts c set tags = c.tags || (p_effect ->> 'tag')
++    where c.client_id = r.client_id and c.id = r.contact_id and not p_effect ->> 'tag' = any (c.tags);
++    return jsonb_build_object('kind', v_kind, 'contact_id', r.contact_id);
++
++  when 'tag_remove' then
++    update public.contacts c set tags = array_remove(c.tags, p_effect ->> 'tag')
++    where c.client_id = r.client_id and c.id = r.contact_id and p_effect ->> 'tag' = any (c.tags);
++    return jsonb_build_object('kind', v_kind, 'contact_id', r.contact_id);
++
++  when 'field_set' then
++    if coalesce(p_effect ->> 'key', '') = '' or not p_effect ? 'value' or p_effect ->> 'object' not in ('contact', 'opportunity') then
++      raise exception 'field_set needs contact or opportunity, a key and a value' using errcode = '22023';
++    end if;
++    -- a calculation (Task 76) passes the value it was worked out from as `expect`: the result is written only while the field still holds
++    -- it, so a person's edit made since is never overwritten; otherwise 40001, and the executor works it out again from the new value
++    if p_effect ->> 'object' = 'opportunity' then
++      update public.opportunities o set custom = o.custom || jsonb_build_object(p_effect ->> 'key', p_effect -> 'value')
++      where o.client_id = r.client_id and o.id = v_deal
++        and (not p_effect ? 'expect' or o.custom -> (p_effect ->> 'key') = p_effect -> 'expect');
++      if not found and p_effect ? 'expect' and exists (select 1 from public.opportunities o where o.client_id = r.client_id and o.id = v_deal) then
++        raise exception 'The field changed since it was read' using errcode = '40001';
++      end if;
++      return jsonb_build_object('kind', v_kind, 'opportunity_id', v_deal);
++    end if;
++    update public.contacts c set custom = c.custom || jsonb_build_object(p_effect ->> 'key', p_effect -> 'value')
++    where c.client_id = r.client_id and c.id = r.contact_id
++      and (not p_effect ? 'expect' or c.custom -> (p_effect ->> 'key') = p_effect -> 'expect');
++    if not found and p_effect ? 'expect' and exists (select 1 from public.contacts c where c.client_id = r.client_id and c.id = r.contact_id) then
++      raise exception 'The field changed since it was read' using errcode = '40001';
++    end if;
++    return jsonb_build_object('kind', v_kind, 'contact_id', r.contact_id);
++
++  when 'task_create' then
++    v_user := (p_effect ->> 'assignee_user_id')::uuid;
++    if v_user is not null and r.client_id not in (select private.client_ids_of(v_user)) then
++      raise exception 'That person does not work on this client.' using errcode = 'EN001';
++    end if;
++    insert into public.tasks (client_id, contact_id, opportunity_id, title, due_at, assignee_user_id, engine_key)
++    values (r.client_id, r.contact_id, coalesce((p_effect ->> 'opportunity_id')::bigint, v_deal), p_effect ->> 'title',
++            (p_effect ->> 'due_at')::timestamptz, v_user, p_effect ->> 'engine_key')
++    on conflict (client_id, engine_key) do nothing
++    returning id into v_id;
++    return jsonb_build_object('kind', v_kind, 'task_id', v_id);
++
++  when 'note_add' then
++    insert into public.activities (client_id, contact_id, opportunity_id, type, body)
++    values (r.client_id, r.contact_id, v_deal, 'note', jsonb_build_object('text', p_effect ->> 'text'))
++    returning id into v_id;
++    return jsonb_build_object('kind', v_kind, 'activity_id', v_id);
++
++  when 'checklist_add' then
++    -- the rows of checklistTasks, for the deal's stage now (stage_id, when given, is the stage they were read from: a deal moved since
++    -- gets none); each item once per deal (tasks_checklist_once)
++    select * into d from public.opportunities o where o.client_id = r.client_id and o.id = v_deal;
++    if not found then
++      raise exception 'The run''s deal no longer exists' using errcode = '23503';
++    end if;
++    -- the deal's owner, while that person still reaches the client
++    v_user := case when r.client_id in (select private.client_ids_of(d.owner_user_id)) then d.owner_user_id end;
++    insert into public.tasks (client_id, contact_id, opportunity_id, title, due_at, assignee_user_id, checklist_stage_id, checklist_item)
++    select r.client_id, d.contact_id, d.id, x.title, x.due_at, v_user, d.stage_id, x.checklist_item
++    from jsonb_to_recordset(coalesce(p_effect -> 'rows', '[]'::jsonb)) as x (title text, due_at timestamptz, checklist_item int)
++    where p_effect ->> 'stage_id' is null or (p_effect ->> 'stage_id')::bigint = d.stage_id
++    on conflict (opportunity_id, checklist_stage_id, checklist_item) do nothing;
++    get diagnostics v_n = row_count;
++    return jsonb_build_object('kind', v_kind, 'opportunity_id', d.id, 'stage_id', d.stage_id, 'added', v_n);
++
++  when 'stage_move' then
++    -- as move_opportunity (ruling 20): the deal locked; a stage of its own pipeline, by keys; nothing when it is there already; else the
++    -- stage, status = the stage's kind, closed_at, and one stage_change activity. F's funding_won_guard refuses a funding deal to won (CR024).
++    select * into d from public.opportunities o where o.client_id = r.client_id and o.id = v_deal for update;
++    if not found then
++      raise exception 'The run''s deal no longer exists' using errcode = '23503';
++    end if;
++    select s.id, s.kind into v_stage, v_stage_kind
++    from public.pipeline_stages s
++    join public.pipelines p on p.id = s.pipeline_id
++    where p.id = d.pipeline_id and p.key = p_effect ->> 'pipeline_key' and s.key = p_effect ->> 'stage_key';
++    if not found then
++      raise exception 'That stage is not in the deal''s pipeline' using errcode = '23503';
++    end if;
++    if d.stage_id <> v_stage then
++      update public.opportunities o
++      set stage_id = v_stage, status = v_stage_kind, closed_at = case when v_stage_kind = 'open' then null else now() end
++      where o.id = d.id;
++      insert into public.activities (client_id, contact_id, opportunity_id, type, body)
++      values (r.client_id, d.contact_id, d.id, 'stage_change', jsonb_build_object('from_stage_id', d.stage_id, 'to_stage_id', v_stage));
++    end if;
++    return jsonb_build_object('kind', v_kind, 'opportunity_id', d.id, 'stage_id', v_stage);
++
++  when 'deal_create' then
++    -- by keys, or the client's first pipeline (lowest position) and its first open stage
++    select p.id into v_pipeline from public.pipelines p
++    where p.client_id = r.client_id and (p_effect ->> 'pipeline_key' is null or p.key = p_effect ->> 'pipeline_key')
++    order by p.position, p.id
++    limit 1;
++    select s.id, s.kind into v_stage, v_stage_kind from public.pipeline_stages s
++    where s.pipeline_id = v_pipeline
++      and case when p_effect ->> 'stage_key' is null then s.kind = 'open' else s.key = p_effect ->> 'stage_key' end
++    order by s.position, s.id
++    limit 1;
++    if v_stage is null then
++      raise exception 'That pipeline or stage does not exist for this client' using errcode = '23503';
++    end if;
++    insert into public.opportunities (client_id, pipeline_id, stage_id, contact_id, name, value_cents, status, closed_at)
++    values (r.client_id, v_pipeline, v_stage, r.contact_id, p_effect ->> 'name', coalesce((p_effect ->> 'value_cents')::bigint, 0), v_stage_kind,
++            case when v_stage_kind = 'open' then null else now() end)
++    returning id into v_id;
++    return jsonb_build_object('kind', v_kind, 'opportunity_id', v_id);
++
++  when 'owner_assign', 'owner_rotate' then
++    if v_kind = 'owner_assign' then
++      -- only a member who reaches the client: an owner or admin of its agency, or staff assigned to it (EF6)
++      v_user := (p_effect ->> 'user_id')::uuid;
++      if v_user is null or r.client_id not in (select private.client_ids_of(v_user)) then
++        raise exception 'That person does not work on this client.' using errcode = 'EN001';
++      end if;
++    else
++      -- the next person of this step's split, picked in this step's own transaction (Task 68)
++      if jsonb_typeof(p_effect -> 'users') is distinct from 'array' or jsonb_typeof(p_effect -> 'only_unassigned') is distinct from 'boolean' then
++        raise exception 'owner_rotate needs users and only_unassigned' using errcode = '22023';
++      end if;
++      -- the record's owner now, the record locked as the owner write below locks it: a person's edit cannot slip in between, and the
++      -- record is always locked before the split (contact, workflow, run, record, split). A record that is gone uses no turn.
++      if v_deal is not null then
++        select o.owner_user_id into v_user from public.opportunities o where o.client_id = r.client_id and o.id = v_deal for no key update;
++        if not found then
++          raise exception 'The run''s deal no longer exists' using errcode = '23503';
++        end if;
++      else
++        select c.owner_user_id into v_user from public.contacts c where c.client_id = r.client_id and c.id = r.contact_id for no key update;
++        if not found then
++          raise exception 'The run''s contact no longer exists' using errcode = '23503';
++        end if;
++      end if;
++      -- an owner who no longer reaches the client does not count as one
++      if (p_effect -> 'only_unassigned')::boolean and v_user is not null and r.client_id in (select private.client_ids_of(v_user)) then
++        return jsonb_build_object('kind', v_kind, 'skipped', 'has_owner');
++      end if;
++      select array_agg((x ->> 'user_id')::uuid order by i), array_agg((x ->> 'weight')::int order by i) into v_users, v_weights
++      from jsonb_array_elements(p_effect -> 'users') with ordinality as t (x, i);
++      v_user := public.engine_pick_owner(r.client_id, r.workflow_id || ':' || r.node_id, v_users, v_weights);
++      if v_user is null then
++        raise exception 'Nobody in this step works on this client.' using errcode = 'EN002';
++      end if;
++    end if;
++    if v_deal is not null then
++      update public.opportunities o set owner_user_id = v_user where o.client_id = r.client_id and o.id = v_deal;
++      return jsonb_build_object('kind', v_kind, 'opportunity_id', v_deal, 'user_id', v_user);
++    end if;
++    if r.contact_id is null then
++      raise exception 'This step needs a record the run does not have' using errcode = '23514';
++    end if;
++    update public.contacts c set owner_user_id = v_user where c.client_id = r.client_id and c.id = r.contact_id;
++    return jsonb_build_object('kind', v_kind, 'contact_id', r.contact_id, 'user_id', v_user);
++
++  when 'run_start' then
++    -- a manual start of that workflow of the client for the run's contact, once per step key; matching then applies the target's
++    -- re-entry rule and the loop guards (Tasks 6, 76)
++    v_id := (p_effect ->> 'workflow_id')::bigint;
++    if not exists (select 1 from public.workflows w where w.client_id = r.client_id and w.id = v_id) then
++      raise exception 'That workflow does not exist for this client' using errcode = '23503';
++    end if;
++    -- GoHighLevel's rule (Task 76): only a workflow that is on, not deleted, with a "Started from a contact" trigger takes them. The
++    -- executor checks first (and names the workflow in its task); this closes the gap between that read and this step.
++    if not exists (select 1 from public.workflows w
++                   where w.client_id = r.client_id and w.id = v_id and w.enabled and w.deleted_at is null and 'manual' = any (w.trigger_kinds)) then
++      raise exception 'That workflow is off or cannot be started by hand' using errcode = 'EN003';
++    end if;
++    -- created_at is this statement's time, not the transaction's: the matcher starts a workflow only for events made after it was switched
++    -- on (EN39), and a start made now must never look older than the switch-on this check just saw (a manual start starts now)
++    insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload,
++                                           caused_by_enrollment_id, created_at)
++    values (r.client_id, 'manual', 'engine', r.id || ':' || r.node_id || ':' || r.visit_no, 'contact', r.contact_id, r.contact_id,
++            jsonb_build_object('match', jsonb_build_object('workflow_id', v_id)), r.id, clock_timestamp())
++    on conflict (client_id, source, external_id) do nothing;
++    return jsonb_build_object('kind', v_kind, 'workflow_id', v_id);
++
++  when 'runs_exit' then
++    -- the contact's live runs (not test runs, not this one) in the workflows named, or in every other workflow. Exiting reads nothing a
++    -- switch changes, so it takes no workflow lock (none after this run's own). One contact's runs are leased one at a time (engine_claim),
++    -- so two runs never exit each other at once.
++    if jsonb_typeof(p_effect -> 'workflow_ids') is distinct from 'array' and p_effect -> 'all_others' is distinct from 'true'::jsonb then
++      raise exception 'runs_exit needs workflow_ids or all_others' using errcode = '22023';
++    end if;
++    -- The runs are locked first (id order), with whether an executor holds them right now (a live lease).
++    select array_agg(t.id order by t.id), array_agg(t.id order by t.id) filter (where t.idle) into v_ids, v_idle
++    from (select e.id, coalesce(e.locked_until <= now(), true) as idle
++          from public.enrollments e
++          where e.client_id = r.client_id and e.contact_id = r.contact_id and e.id <> r.id and not e.test
++            and e.status in ('active', 'paused', 'failed')
++            and case when p_effect -> 'all_others' = 'true'::jsonb then e.workflow_id <> r.workflow_id
++                     else e.workflow_id in (select x::bigint from jsonb_array_elements_text(p_effect -> 'workflow_ids') as x) end
++          order by e.id
++          for update) t;
++    -- EN45b/EN46 (Task 76): a send begun and never recorded on a run no executor holds may have gone out: it is recorded as unknown, as
++    -- Retry and Skip record it, and never sent again. A run an executor still holds keeps its step: that executor records the outcome
++    -- without the lease (EN37), so a message that went out shows as sent.
++    for v_step in
++      update public.step_runs x set status = 'unknown', error_code = 'INTERRUPTED'
++      from public.enrollments e
++      where e.id = any (v_idle) and x.client_id = e.client_id and x.enrollment_id = e.id and x.node_id = e.node_id and x.visit_no = e.visit_no
++        and x.status = 'started'
++      returning x.*
++    loop
++      update public.messages m set status = 'unknown', error_code = 'INTERRUPTED' where m.client_id = v_step.client_id and m.id = v_step.message_id;
++      perform private.engine_history(v_step.enrollment_id, 'step_unknown', 'INTERRUPTED', null,
++                                     jsonb_strip_nulls(jsonb_build_object('step_run_id', v_step.id, 'message_id', v_step.message_id)));
++    end loop;
++    update public.enrollments e
++    set status = 'exited', error_code = 'REMOVED_BY_WORKFLOW', ended_at = now(), locked_until = null
++    where e.id = any (v_ids);
++    perform private.engine_history(x, 'removed', 'REMOVED_BY_WORKFLOW', null, jsonb_build_object('by_workflow', r.workflow_id))
++    from unnest(v_ids) as x;
++    return jsonb_build_object('kind', v_kind, 'runs', coalesce(cardinality(v_ids), 0));
++
++  when 'dnd_set' then
++    v_dnd := public.contact_dnd_auto(r.client_id, r.contact_id, array(select jsonb_array_elements_text(p_effect -> 'channels')),
++                                     (p_effect ->> 'on')::boolean, 'workflow');
++    return jsonb_strip_nulls(jsonb_build_object('kind', v_kind, 'contact_id', r.contact_id,
++      'dnd_removed', (select x ->> 'source' from jsonb_array_elements(v_dnd) as x
++                      where (p_effect ->> 'on')::boolean is false and x ->> 'source' in ('sms_stop', 'carrier_opt_out')
++                      limit 1)));
++
++  else
++    raise exception 'unknown effect' using errcode = '22023';
++  end case;
++end;
++$$;
++
++revoke execute on function private.engine_effect(public.enrollments, jsonb) from public, anon, authenticated, service_role;
+diff --git a/supabase/tests/contact_dnd.test.sql b/supabase/tests/contact_dnd.test.sql
+index 8308eb0..3b66f07 100644
+--- a/supabase/tests/contact_dnd.test.sql
++++ b/supabase/tests/contact_dnd.test.sql
+@@ -1,13 +1,13 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(55);
++select plan(65);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+ -- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+ -- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+ do $$ begin
+   if statement_timestamp() = transaction_timestamp() then
+     raise exception 'run inside the test file''s transaction';
+   end if;
+   delete from public.agencies;
+@@ -56,22 +56,22 @@ create function pg_temp.gate(p_contact bigint, p_channel text, p_purpose text) r
+   from (select private.send_gate((select a from fx), p_contact, p_channel, p_purpose, null, null, null, false, now()) as g) q;
+ $$;
+ grant execute on function pg_temp.dnd(bigint) to authenticated, service_role;
+ 
+ -- ---------------------------------------------------------------- the table
+ 
+ select throws_ok($$insert into contact_dnd (client_id, contact_id, channel, source) select c, kc, 'voice', 'ghl' from fx$$, '23505', null,
+   'one row per contact and channel');
+ select throws_ok($$insert into contact_dnd (client_id, contact_id, channel, source) select c, kc, 'fax', 'manual' from fx$$, '23514', null,
+   'the channel is texts, email or calls');
+-select throws_ok($$insert into contact_dnd (client_id, contact_id, channel, source) select c, kc, 'sms', 'phone' from fx$$, '23514', null,
+-  'the source is one of the known six');
++select throws_ok($$insert into contact_dnd (client_id, contact_id, channel, source) select c, kc, 'sms', 'unsubscribe_link' from fx$$, '23514', null,
++  'the source is one of the known five: an email unsubscribe is a consent, never a switch (EN129)');
+ select throws_ok($$insert into contact_dnd (client_id, contact_id, channel, source) select a, kc, 'sms', 'manual' from fx$$, '23503', null,
+   'a row''s contact is of its own client');
+ select is((select count(*) from pg_indexes where schemaname = 'public' and tablename = 'contact_dnd' and indexdef like '%(set_by)%'), 1::bigint,
+   'set_by has an index');
+ 
+ -- ---------------------------------------------------------------- members: read only, write through contact_dnd_set
+ 
+ set local role authenticated;
+ set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+ select lives_ok($$select contact_dnd_set((select ka from fx), array['sms', 'email'], true)$$, 'staff with access turn texts and email on');
+@@ -109,77 +109,97 @@ select is((select array_agg(row(action, object_type, object_id = (select ka from
+ -- ---------------------------------------------------------------- the gate
+ 
+ select is(pg_temp.gate((select ka from fx), 'sms', 'transactional'), 'DND/email', 'a text to a contact with texts off is blocked with DND');
+ select is(pg_temp.gate((select ka from fx), 'email', 'transactional'), 'send', 'the texts switch does not block email');
+ select lives_ok($$select contact_dnd_auto((select a from fx), (select ke from fx), array['email'], true, 'ghl')$$, 'the GHL import turns email on');
+ select is(pg_temp.dnd((select ke from fx)), 'email:ghl', 'as the import''s');
+ select is(pg_temp.gate((select ke from fx), 'email', 'marketing'), 'DND/none', 'an email to a contact with email off is blocked, and the run goes on');
+ select is(pg_temp.gate((select ke from fx), 'email', 'transactional'), 'DND/none', 'transactional email too');
+ select is(pg_temp.gate((select ke from fx), 'email', 'internal'), 'GATE_ERROR', 'internal messages never meet the gate (staff notices skip it)');
+ 
+--- ---------------------------------------------------------------- STOP, 21610 and START
++-- ---------------------------------------------------------------- STOP, 21610 and START (EN130: a STOP never takes over a row)
+ 
+ select ok(sms_opt_out((select a from fx), '+13125550111', 'stop'), 'a STOP from the shared number');
+-select is(pg_temp.dnd((select ka from fx)) || '|' || pg_temp.dnd((select kb from fx)), 'sms:sms_stop|sms:sms_stop',
+-  'turns texts on for every contact of the client with that number, as theirs (a manual row becomes the STOP''s)');
+-select is((select count(*) from contact_dnd where contact_id in ((select ka from fx), (select kb from fx)) and set_by is null), 2::bigint,
+-  'set by nobody on the team');
++select is(pg_temp.dnd((select ka from fx)) || '|' || pg_temp.dnd((select kb from fx)), 'sms:manual|sms:sms_stop',
++  'turns texts on as theirs where nothing is on; a member''s switch keeps its source (EN130)');
++select is((select set_by from contact_dnd where contact_id = (select kb from fx)), null, 'the STOP''s row is set by nobody on the team');
+ select is(pg_temp.dnd((select kc from fx)), 'voice:manual', 'another client''s contact with that number is untouched');
+ select ok(sms_opt_out((select a from fx), '+13125550122', '21610'), 'a carrier opt-out (21610)');
+ select is(pg_temp.dnd((select ke from fx)), 'email:ghl,sms:carrier_opt_out', 'turns texts on as the carrier''s');
+ 
+ set local role authenticated;
+ set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
++select is((select row(source, stopped_at > now() - interval '1 minute')::text from contact_texts_stopped((select ka from fx))), '(sms_stop,t)',
++  'staff read that the contact''s number texted STOP, and when (the card''s note)');
++select is((select source from contact_texts_stopped((select ke from fx))), 'carrier_opt_out', 'or that their carrier reported an opt-out');
+ select lives_ok($$select contact_dnd_set((select kb from fx), array['sms', 'email', 'voice'], true)$$, 'staff turn all channels on for kB');
++set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
++select throws_ok($$select * from contact_texts_stopped((select ka from fx))$$, '42501', null, 'not without MFA');
++set local request.jwt.claims = '{"sub":"66666666-6666-6666-6666-666666666666","aal":"aal2"}';
++select throws_ok($$select * from contact_texts_stopped((select ka from fx))$$, '42501', null, 'nor for an outsider');
+ reset role;
+ select is(pg_temp.dnd((select kb from fx)), 'email:manual,sms:sms_stop,voice:manual', 'the STOP''s row keeps its source');
+ 
+ insert into contacts (client_id, first_name, phone) select a, 'kN', '+13125550111' from fx;
+ insert into contact_dnd (client_id, contact_id, channel, source) select client_id, id, 'sms', 'manual' from contacts where first_name = 'kN';
+ select ok(sms_opt_in((select a from fx), '+13125550111'), 'START from the shared number');
+-select is(pg_temp.dnd((select ka from fx)) || '|' || pg_temp.dnd((select kb from fx)), '|email:manual,voice:manual',
+-  'turns off the texts rows the STOP set');
++select is(pg_temp.dnd((select ka from fx)) || '|' || pg_temp.dnd((select kb from fx)), 'sms:manual|email:manual,voice:manual',
++  'turns off the texts rows the STOP set; the member''s switch from before the STOP is still on, as theirs (EN130)');
+ select is(pg_temp.dnd((select id from contacts where first_name = 'kN')), 'sms:manual', 'never a row a person set');
++set local role authenticated;
++set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
++select is((select count(*) from contact_texts_stopped((select ka from fx))), 0::bigint, 'after START no STOP is in force');
++reset role;
+ 
+--- ---------------------------------------------------------------- EN128: a member turns off an opt-out; the legal record stays
++-- ---------------------------------------------------------------- EN128 and M2: an opt-out's row goes off only when confirmed
+ 
++update private.sms_suppressions set stopped_at = now() - interval '1 day' where client_id = (select a from fx);
+ select ok(sms_opt_out((select a from fx), '+13125550111', 'stop'), 'they text STOP again');
++select ok((select stopped_at > now() - interval '1 minute' from private.sms_suppressions
++           where client_id = (select a from fx) and phone_sha256 = private.phone_hash('+13125550111')), 'a STOP after a START is dated now');
++select is(pg_temp.dnd((select kb from fx)), 'email:manual,sms:sms_stop,voice:manual', 'kB''s texts are on again as theirs');
+ set local role authenticated;
+ set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
+-select lives_ok($$select contact_dnd_set((select ka from fx), array['sms'], false)$$, 'staff may turn off a STOP''s row (after the page''s confirm step)');
++select throws_ok($$select contact_dnd_set((select kb from fx), array['sms'], false)$$, 'CR037', null,
++  'turning off a STOP''s row needs the confirm (a STOP that came after the page loaded too)');
++select throws_ok($$select contact_dnd_set((select kb from fx), array['sms', 'email', 'voice'], false)$$, 'CR037', null, 'so does all channels');
++select lives_ok($$select contact_dnd_set((select ka from fx), array['sms'], false)$$, 'a member''s own switch goes off with no question');
++select lives_ok($$select contact_dnd_set((select kb from fx), array['sms'], false, true)$$, 'staff may turn off a STOP''s row once confirmed');
+ reset role;
+-select is(pg_temp.dnd((select ka from fx)), '', 'the row is gone');
++select is(pg_temp.dnd((select kb from fx)), 'email:manual,voice:manual', 'only that row is gone (the refused calls removed nothing)');
+ select is((select row(before, actor_user_id)::text from audit_log where action = 'contact.dnd_off' order by id desc limit 1),
+   '("{""source"": ""sms_stop"", ""channel"": ""sms""}",44444444-4444-4444-4444-444444444444)', 'the audit names the source removed and who');
+ select is((select count(*) from private.sms_suppressions where client_id = (select a from fx) and lifted_at is null and source = 'stop'), 1::bigint,
+   'the suppression stays');
+-select is(pg_temp.gate((select ka from fx), 'sms', 'transactional'), 'OPTED_OUT/email', 'so texts stay blocked by the opt-out until START');
++select is(pg_temp.gate((select kb from fx), 'sms', 'transactional'), 'OPTED_OUT/email', 'so texts stay blocked by the opt-out until START');
+ 
+--- ---------------------------------------------------------------- contact_dnd_auto: the unsubscribe link and workflows
++-- ---------------------------------------------------------------- contact_dnd_auto: the import and workflows only
+ 
+ set local role service_role;
+-select is(contact_dnd_auto((select a from fx), (select ka from fx), array['email'], true, 'unsubscribe_link'), '[{"source": "unsubscribe_link", "channel": "email"}]'::jsonb,
+-  'the unsubscribe link turns email on and says what changed');
+-select is(contact_dnd_auto((select a from fx), (select ka from fx), array['email', 'voice'], false, 'workflow'), '[{"source": "unsubscribe_link", "channel": "email"}]'::jsonb,
+-  'a workflow may turn it off, and names the source it removed');
++select throws_ok($$select contact_dnd_auto((select a from fx), (select ka from fx), array['email'], true, 'unsubscribe_link')$$, '22023', null,
++  'the unsubscribe link never turns a switch on (EN129)');
++select is(contact_dnd_auto((select a from fx), (select ke from fx), array['sms', 'voice'], false, 'workflow'), '[{"source": "carrier_opt_out", "channel": "sms"}]'::jsonb,
++  'a workflow may turn an opt-out''s row off, and names the source it removed');
+ select throws_ok($$select contact_dnd_auto((select a from fx), (select ka from fx), array['email'], true, 'sms_stop')$$, '22023', null,
+-  'only the link, the import and workflows use it');
++  'only the import and workflows use it');
+ reset role;
+ select is((select row(before, actor_user_id)::text from audit_log where action = 'contact.dnd_off' order by id desc limit 1),
+-  '("{""source"": ""unsubscribe_link"", ""channel"": ""email""}",)', 'a workflow''s change is audited with no person');
++  '("{""source"": ""carrier_opt_out"", ""channel"": ""sms""}",)', 'a workflow''s change is audited with no person');
+ 
+ -- ---------------------------------------------------------------- functions and cascade
+ 
+ select is((select array_agg(row(p.proname, p.prosecdef, pg_get_userbyid(p.proowner), p.proconfig = array['search_path=""'])::text order by p.proname)
+-           from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('contact_dnd_set', 'contact_dnd_auto')),
+-  array['(contact_dnd_auto,t,postgres,t)', '(contact_dnd_set,t,postgres,t)'],
+-  'both are postgres-owned definers with an empty search path');
+-select is(array[has_function_privilege('authenticated', 'public.contact_dnd_set(bigint, text[], boolean)', 'execute'),
+-                has_function_privilege('anon', 'public.contact_dnd_set(bigint, text[], boolean)', 'execute'),
++           from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('contact_dnd_set', 'contact_dnd_auto', 'contact_texts_stopped')),
++  array['(contact_dnd_auto,t,postgres,t)', '(contact_dnd_set,t,postgres,t)', '(contact_texts_stopped,t,postgres,t)'],
++  'all three are postgres-owned definers with an empty search path (one of each name)');
++select is(array[has_function_privilege('authenticated', 'public.contact_dnd_set(bigint, text[], boolean, boolean)', 'execute'),
++                has_function_privilege('anon', 'public.contact_dnd_set(bigint, text[], boolean, boolean)', 'execute'),
++                has_function_privilege('authenticated', 'public.contact_texts_stopped(bigint)', 'execute'),
++                has_function_privilege('anon', 'public.contact_texts_stopped(bigint)', 'execute'),
+                 has_function_privilege('authenticated', 'public.contact_dnd_auto(bigint, bigint, text[], boolean, text)', 'execute'),
+                 has_function_privilege('service_role', 'public.contact_dnd_auto(bigint, bigint, text[], boolean, text)', 'execute')],
+-  array[true, false, false, true], 'members set it; only the service role sets it for the link, the import and workflows');
++  array[true, false, true, false, false, true], 'members set the switches and read the STOP note; only the service role sets them for the import and workflows');
+ delete from contacts where id = (select kb from fx);
+ select is(pg_temp.dnd((select kb from fx)), '', 'a deleted contact''s rows go with it');
+ 
+ select * from finish();
+ rollback;
+diff --git a/tests/integration/connectors-gmail.test.ts b/tests/integration/connectors-gmail.test.ts
+index 00f73e5..c652b25 100644
+--- a/tests/integration/connectors-gmail.test.ts
++++ b/tests/integration/connectors-gmail.test.ts
+@@ -235,32 +235,32 @@ test("one-click unsubscribe revokes marketing email consent and the next marketi
+     pull(controller) {
+       pulled += 1;
+       if (pulled > 64) controller.close();
+       else controller.enqueue(new Uint8Array(65_536));
+     },
+   });
+   const chunked = await unsubscribePost(new Request(url, { method: "POST", body: big, duplex: "half" } as RequestInit), routeArgs(tokenOf(url)));
+   expect([chunked.status, await chunked.text()]).toEqual([200, expect.stringContaining("You are unsubscribed.")]);
+   expect(pulled).toBeLessThanOrEqual(2); // the stream's own first pull and the one refill after the bounded read, never the whole body
+   expect(await revoked()).toEqual([{ status: "revoked", source: "unsubscribe_link" }]);
+-  // and the contact's email Do not disturb, as theirs (Task 28b), once
+-  expect(ok(await admin.from("contact_dnd").select("channel, source").eq("contact_id", k), "read the switches")).toEqual([{ channel: "email", source: "unsubscribe_link" }]);
++  // and no Do not disturb switch (EN129: the link covers marketing email only)
++  expect(ok(await admin.from("contact_dnd").select("channel, source").eq("contact_id", k), "read the switches")).toEqual([]);
+ 
+-  // the second marketing email meets the gate: Do not disturb (Task 28b, before the opt-out's consent), nothing sent, the run goes on
++  // the second marketing email meets the gate: opted out, nothing sent, the run goes on
+   const run = await runOf(workflowId);
+   const past = new Date(Date.now() - 1_000).toISOString();
+   ok(await admin.from("enrollments").update({ next_run_at: past, wait: { node: "n_wait0001", until: past } }).eq("id", run.id).select("id"), "end the wait");
+   await tick();
+   expect(gmail.sent).toHaveLength(1);
+   expect((await runOf(workflowId)).status).toBe("completed");
+   const blocked = ok(await admin.from("enrollment_events").select("reason_code").eq("enrollment_id", run.id).eq("kind", "blocked"), "read the history");
+-  expect(blocked).toEqual([{ reason_code: "DND" }]);
++  expect(blocked).toEqual([{ reason_code: "OPTED_OUT" }]);
+ 
+   // a member cannot undo it (carry 4), and a token of another kind or a broken one is the same 404
+   const regrant = await owner.client.from("consents").insert({ client_id: c, contact_id: k, channel: "email", purpose: "marketing", status: "granted", source: "phone" });
+   expect(regrant.error?.code).toBe("EN005");
+   for (const bad of [tokenOf(url).replace(/.$/, (ch) => (ch === "A" ? "B" : "A")), "x.y"]) {
+     const answer = await unsubscribePost(new Request(`${APP}/u/${bad}`, { method: "POST" }), routeArgs(bad));
+     expect([answer.status, await answer.text()]).toEqual([404, "This link is no longer active."]);
+   }
+ });
+ 
+diff --git a/tests/integration/contact-dnd.test.ts b/tests/integration/contact-dnd.test.ts
+index bc06dcc..5621f18 100644
+--- a/tests/integration/contact-dnd.test.ts
++++ b/tests/integration/contact-dnd.test.ts
+@@ -1,13 +1,14 @@
+ // Do not disturb end to end against the local Supabase (engine Task 28b, rulings EN127 and EN128): STOP turning texts on and a queued text
+-// blocked with DND, a member turning email on and an email step blocked, a member turning off a STOP's switch (audited, texts still blocked
+-// by the opt-out until START), the workflow step, the unsubscribe link and the GHL import's switches. Nothing leaves: fake senders only.
++// blocked with DND, a member turning email on and an email step blocked, a member turning off a STOP's switch only once confirmed (audited,
++// texts still blocked by the opt-out until START, review M2), the STOP note's source (review M1), the workflow step, the unsubscribe link
++// that turns no switch on (EN129) and the GHL import's switches. Nothing leaves: fake senders only.
+ import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
+ 
+ const session = vi.hoisted(() => ({ client: null as unknown }));
+ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+ 
+ import { POST as unsubscribePost } from "@/app/(public)/u/[token]/route";
+ import { setDnd } from "@/lib/actions/dnd";
+ import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
+ import { linkToken } from "@/lib/automation/links";
+ import type { Json } from "@/lib/database.types";
+@@ -115,97 +116,119 @@ test("STOP turns texts on, and a queued text is blocked with DND; the run goes o
+   expect((await history(run.id)).filter((e) => e.kind === "blocked")).toEqual([{ kind: "blocked", reason: "DND", detail: expect.objectContaining({ then: "none" }) }]);
+   expect(run.status).toBe("completed");
+   expect(sms.sent).toEqual([]);
+ });
+ 
+ test("staff turn email on from the contact page: an email step is blocked with DND, and the change is audited", async () => {
+   const c = await client("DND email");
+   const staff = await fx.member("staff", [c]);
+   const k = await contact(c);
+   session.client = staff.client;
+-  expect(await setDnd(k, ["email"], true)).toEqual({ ok: true, data: true });
++  expect(await setDnd(k, ["email"], true)).toEqual({ ok: true, data: "done" });
+   expect(await dnd(k)).toEqual([{ channel: "email", source: "manual", set_by: staff.id }]);
+   expect(await audit(c)).toEqual([{ action: "contact.dnd_on", actor_user_id: staff.id, before: null, after: { channel: "email", source: "manual" } }]);
+ 
+   const { workflowId } = await publishWorkflow(fx, { id: c }, flow([mail]));
+   const k2 = ok(await admin.from("contacts").insert({ client_id: c, first_name: "Bo", email: "bo.dnd@example.test" }).select("id").single(), "make a second contact").id;
+   session.client = staff.client;
+   expect((await setDnd(k2, ["email"], true)).ok).toBe(true);
+   const email = fakeEmail();
+   await tick({ providers: { email: email.sender } });
+   const run = await runOf(workflowId);
+   expect((await history(run.id)).filter((e) => e.kind === "blocked").map((e) => e.reason)).toEqual(["DND"]);
+   expect(email.sent).toEqual([]);
+ 
+   // a staff member not assigned to the client cannot reach it
+   const outsider = await fx.member("staff", []);
+   session.client = outsider.client;
+   expect(await setDnd(k2, ["email"], false)).toEqual({ ok: false, error: "You do not have access to this client. Sign in again with MFA and retry." });
+   expect(await dnd(k2)).toHaveLength(1);
+ });
+ 
+-test("a member can turn off a STOP's switch after the confirm; the audit names the source; texts stay blocked by the opt-out until START", async () => {
++test("a member can turn off a STOP's switch only once confirmed; the audit names the source; texts stay blocked by the opt-out until START", async () => {
+   const c = await client("DND override");
+   const { workflowId } = await publishWorkflow(fx, { id: c }, flow([pause, text]));
+   const k = await contact(c);
+   const sms = fakeSms();
+   await tick({ providers: { sms: sms.sender } });
+   await optOut(c);
+   session.client = owner.client;
+-  expect(await setDnd(k, ["sms"], false)).toEqual({ ok: true, data: true });
++  // the page did not know about the STOP (review M2): the database asks for the confirm, and nothing is removed
++  expect(await setDnd(k, ["sms"], false)).toEqual({ ok: true, data: "confirm" });
++  expect(await dnd(k)).toEqual([{ channel: "sms", source: "sms_stop", set_by: null }]);
++  expect(await setDnd(k, ["sms"], false, true)).toEqual({ ok: true, data: "done" });
+   expect(await dnd(k)).toEqual([]);
+   expect(await audit(c)).toEqual([{ action: "contact.dnd_off", actor_user_id: owner.id, before: { channel: "sms", source: "sms_stop" }, after: null }]);
+   // the legal record stays: the suppression and the revoked consents
+   expect(fx.suppressions(c, PHONE)).toEqual([{ source: "stop", lifted: false }]);
+ 
+   await due(workflowId);
+   await tick({ providers: { sms: sms.sender } });
+   expect((await history((await runOf(workflowId)).id)).filter((e) => e.kind === "blocked").map((e) => e.reason)).toEqual(["OPTED_OUT"]);
+   expect(sms.sent).toEqual([]);
+ 
+-  // START: the suppression is lifted and the kind of text they had agreed to comes back, so the gate lets a text go again
++  // the card's note comes from the suppression, not the consents (review M1): a new consent a member records does not end it, START does
++  const stopped = async () => ok(await owner.client.rpc("contact_texts_stopped", { p_contact_id: k }), "read the STOP in force").map((r) => r.source);
++  ok(await owner.client.from("consents").insert({ client_id: c, contact_id: k, channel: "sms", purpose: "marketing", status: "granted", source: "phone" }).select("id"), "record a consent");
++  expect(await stopped()).toEqual(["sms_stop"]);
+   expect(ok(await admin.rpc("sms_opt_in", { p_client_id: c, p_phone: PHONE }), "record a START")).toBe(true);
++  expect(await stopped()).toEqual([]);
++  // and the kind of text they had agreed to comes back, so the gate lets a text go again
+   const gate = ok(await owner.client.rpc("send_gate_preview", { p_client_id: c, p_contact_id: k, p_channel: "sms", p_purpose: "transactional", p_workflow_id: workflowId, p_content_class: null as unknown as string }), "ask the gate");
+   expect(gate).toMatchObject({ decision: "send" });
+ });
+ 
+ test("the workflow step turns switches on and off, an opt-out's too, and the run log names the one it removed", async () => {
+   const c = await client("DND step");
+   const k = await contact(c);
+-  ok(await admin.rpc("contact_dnd_auto", { p_client_id: c, p_contact_id: k, p_channels: ["email"], p_on: true, p_source: "unsubscribe_link" }), "unsubscribe");
+-  const { workflowId } = await publishWorkflow(fx, { id: c }, flow([dndStep("n_dndon001", ["sms", "voice"], true), dndStep("n_dndoff01", ["email", "voice"], false)]));
+-  const k2 = ok(await admin.from("contacts").insert({ client_id: c, first_name: "Bo", email: "bo.step@example.test" }).select("id").single(), "a contact to start a run").id;
+-  ok(await admin.rpc("contact_dnd_auto", { p_client_id: c, p_contact_id: k2, p_channels: ["email"], p_on: true, p_source: "unsubscribe_link" }), "unsubscribe");
++  const { workflowId } = await publishWorkflow(fx, { id: c }, flow([dndStep("n_dndon001", ["email", "voice"], true), dndStep("n_dndoff01", ["sms", "voice"], false)]));
++  const k2 = ok(await admin.from("contacts").insert({ client_id: c, first_name: "Bo", phone: "+12125550179" }).select("id").single(), "a contact to start a run").id;
++  ok(await admin.rpc("sms_opt_out", { p_client_id: c, p_phone: "+12125550179", p_source: "stop" }), "they text STOP");
+   await tick();
+   const run = await runOf(workflowId);
+   expect(run.status).toBe("completed");
+-  expect(await dnd(k2)).toEqual([{ channel: "sms", source: "workflow", set_by: null }]);
+-  expect((await history(run.id)).filter((e) => e.kind === "step_done").map((e) => e.detail.dnd_removed ?? null)).toEqual([null, "unsubscribe_link"]);
++  expect(await dnd(k2)).toEqual([{ channel: "email", source: "workflow", set_by: null }]);
++  expect((await history(run.id)).filter((e) => e.kind === "step_done").map((e) => e.detail.dnd_removed ?? null)).toEqual([null, "sms_stop"]);
+   expect((await audit(c)).map((a) => [a.action, a.actor_user_id, a.before, a.after])).toEqual([
+-    ["contact.dnd_on", null, null, { channel: "sms", source: "workflow" }],
++    ["contact.dnd_on", null, null, { channel: "email", source: "workflow" }],
+     ["contact.dnd_on", null, null, { channel: "voice", source: "workflow" }],
+-    ["contact.dnd_off", null, { channel: "email", source: "unsubscribe_link" }, null],
++    ["contact.dnd_off", null, { channel: "sms", source: "sms_stop" }, null],
+     ["contact.dnd_off", null, { channel: "voice", source: "workflow" }, null],
+   ]);
+-  expect(await dnd(k)).toEqual([{ channel: "email", source: "unsubscribe_link", set_by: null }]); // only the run's own contact
++  expect(await dnd(k)).toEqual([]); // only the run's own contact
+ });
+ 
+-test("the unsubscribe link turns email on as theirs, once; a GHL import's switches never take over an opt-out", async () => {
++test("the unsubscribe link turns no switch on: the marketing consent is revoked and a transactional email still goes (EN129)", async () => {
+   vi.stubEnv("LINK_TOKEN_SECRET", LINK_SECRET);
+   const c = await client("DND link");
++  const { workflowId } = await publishWorkflow(fx, { id: c }, flow([pause, mail]));
+   const k = await contact(c);
++  const email = fakeEmail();
++  await tick({ providers: { email: email.sender } });
+   const token = linkToken("u", { c, k });
+   for (let i = 0; i < 2; i++) {
+     const answer = await unsubscribePost(new Request(`http://app.example.test/u/${token}`, { method: "POST" }), { params: Promise.resolve({ token }) });
+     expect(answer.status).toBe(200);
+   }
+-  expect(await dnd(k)).toEqual([{ channel: "email", source: "unsubscribe_link", set_by: null }]);
++  expect(await dnd(k)).toEqual([]);
++  expect(ok(await admin.from("consents").select("channel, purpose, status, source").eq("contact_id", k).eq("channel", "email"), "read consents")).toEqual([
++    { channel: "email", purpose: "marketing", status: "revoked", source: "unsubscribe_link" },
++  ]);
++  await due(workflowId);
++  await tick({ providers: { email: email.sender } });
++  expect(email.sent.map((m) => m.subject)).toEqual(["Your visit"]); // the transactional email
++  expect((await runOf(workflowId)).status).toBe("completed");
++});
+ 
++test("a GHL import's switches never take over a STOP's row, and a STOP never takes over the import's (EN130)", async () => {
++  const c = await client("DND import");
++  const k = await contact(c);
++  await createSyncStore(scopedDb(admin, c), 0).turnOnDnd(k, ["email", "voice"]);
+   await optOut(c);
+   await createSyncStore(scopedDb(admin, c), 0).turnOnDnd(k, ["sms", "email", "voice"]);
+   expect(await dnd(k)).toEqual([
+-    { channel: "email", source: "unsubscribe_link", set_by: null },
++    { channel: "email", source: "ghl", set_by: null },
+     { channel: "sms", source: "sms_stop", set_by: null },
+     { channel: "voice", source: "ghl", set_by: null },
+   ]);
+-  expect(await audit(c)).toEqual([]); // the link's, the STOP's and the import's own records say it (consents); no member or workflow acted
++  expect(await audit(c)).toEqual([]); // the STOP's and the import's own records say it (consents); no member or workflow acted
+ });
+diff --git a/tests/unit/actions/dnd.test.ts b/tests/unit/actions/dnd.test.ts
+index 601c945..dcedc88 100644
+--- a/tests/unit/actions/dnd.test.ts
++++ b/tests/unit/actions/dnd.test.ts
+@@ -8,115 +8,132 @@ vi.mock("@/lib/supabase/server", async () => {
+   const { fake } = await import("./fake-supabase");
+   return { createServerSupabase: async () => fake.client() };
+ });
+ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh() {} }) }));
+ 
+ import { ContactDnd } from "@/components/contact-dnd";
+ import { setDnd } from "@/lib/actions/dnd";
+ import { AUDIT_LABELS } from "@/lib/audit/labels";
+ import { actionSpec } from "@/lib/automation/catalog";
+ import { describeEvent, DND_REMOVED, reasonText } from "@/lib/automation/describe";
+-import { confirmOffWords, dndFrom, dndSwitches, textsStillBlocked } from "@/lib/contacts/dnd";
++import { CONFIRM_ANY, confirmOffWords, dndFrom, dndSwitches, emailUnsubscribed, textsNotes } from "@/lib/contacts/dnd";
+ import { fake } from "./fake-supabase";
+ 
+ const when = (iso: string) => `on ${iso.slice(0, 10)}`;
+ const team = new Map([["u-1", "pat@example.test"]]);
+ const nameOf = (id: string) => team.get(id);
+ 
+ describe("setDnd", () => {
+   beforeEach(() => {
+     fake.reset();
+     fake.ok("rpc.contact_dnd_set", null);
+   });
+   afterEach(() => vi.restoreAllMocks());
+ 
+   test("turns channels on or off through contact_dnd_set, nothing else", async () => {
+-    expect(await setDnd(5, ["sms", "email"], true)).toEqual({ ok: true, data: true });
+-    expect(fake.one("rpc.contact_dnd_set").payload).toEqual({ p_contact_id: 5, p_channels: ["sms", "email"], p_on: true });
+-    expect(await setDnd(5, ["sms", "email", "voice"], false)).toEqual({ ok: true, data: true });
+-    expect(fake.all("rpc.contact_dnd_set")[1]?.payload).toEqual({ p_contact_id: 5, p_channels: ["sms", "email", "voice"], p_on: false });
++    expect(await setDnd(5, ["sms", "email"], true)).toEqual({ ok: true, data: "done" });
++    expect(fake.one("rpc.contact_dnd_set").payload).toEqual({ p_contact_id: 5, p_channels: ["sms", "email"], p_on: true, p_confirmed: false });
++    expect(await setDnd(5, ["sms", "email", "voice"], false, true)).toEqual({ ok: true, data: "done" });
++    expect(fake.all("rpc.contact_dnd_set")[1]?.payload).toEqual({ p_contact_id: 5, p_channels: ["sms", "email", "voice"], p_on: false, p_confirmed: true });
+     expect(fake.calls.map((c) => c.key)).toEqual(["rpc.contact_dnd_set", "rpc.contact_dnd_set"]);
+   });
+ 
++  test("an opt-out's switch the page did not know about asks to confirm (review M2)", async () => {
++    fake.fail("rpc.contact_dnd_set", { code: "CR037", message: "They opted out themselves. Confirm to turn this off." });
++    expect(await setDnd(5, ["sms"], false)).toEqual({ ok: true, data: "confirm" });
++  });
++
+   test("refuses unknown channels, no channel and a bad id before any query", async () => {
+     expect(await setDnd(5, ["fax" as never], true)).toMatchObject({ ok: false });
+     expect(await setDnd(5, [], true)).toMatchObject({ ok: false });
+     expect(await setDnd(0, ["sms"], true)).toMatchObject({ ok: false });
+     expect(await setDnd(5, ["sms"], "yes" as never)).toMatchObject({ ok: false });
++    expect(await setDnd(5, ["sms"], false, "yes" as never)).toMatchObject({ ok: false });
+     expect(fake.calls).toHaveLength(0);
+   });
+ 
+   test("maps the database's refusals to plain words", async () => {
+     const log = vi.spyOn(console, "error").mockImplementation(() => {});
+     fake.fail("rpc.contact_dnd_set", { code: "42501", message: "client not found" });
+     expect(await setDnd(5, ["sms"], true)).toEqual({ ok: false, error: "You do not have access to this client. Sign in again with MFA and retry." });
+     fake.fail("rpc.contact_dnd_set", { code: "XX000", message: "secret" });
+     expect(await setDnd(5, ["sms"], true)).toEqual({ ok: false, error: "Could not change Do not disturb. Please try again." });
+     expect(log).toHaveBeenCalledOnce();
+   });
+ });
+ 
+ describe("the card's words", () => {
+   test("say where each switch came from", () => {
+     expect(dndFrom({ channel: "sms", source: "sms_stop", set_at: "2026-10-01T10:00:00Z", set_by: null }, when, nameOf)).toBe("They texted STOP on 2026-10-01");
+     expect(dndFrom({ channel: "sms", source: "carrier_opt_out", set_at: "2026-10-01T10:00:00Z", set_by: null }, when, nameOf)).toBe(
+       "Their phone carrier reported they opted out on 2026-10-01",
+     );
+-    expect(dndFrom({ channel: "email", source: "unsubscribe_link", set_at: "2026-10-02T10:00:00Z", set_by: null }, when, nameOf)).toBe(
+-      "They unsubscribed by email link on 2026-10-02",
+-    );
+     expect(dndFrom({ channel: "voice", source: "manual", set_at: "2026-10-03T10:00:00Z", set_by: "u-1" }, when, nameOf)).toBe("Turned on by pat@example.test on 2026-10-03");
+     expect(dndFrom({ channel: "voice", source: "manual", set_at: "2026-10-03T10:00:00Z", set_by: "gone" }, when, nameOf)).toBe("Turned on by a former team member on 2026-10-03");
+     expect(dndFrom({ channel: "voice", source: "manual", set_at: "2026-10-03T10:00:00Z", set_by: null }, when, nameOf)).toBe("Turned on by a former team member on 2026-10-03");
+     expect(dndFrom({ channel: "voice", source: "workflow", set_at: "2026-10-04T10:00:00Z", set_by: null }, when, nameOf)).toBe("Turned on by a workflow on 2026-10-04");
+     expect(dndFrom({ channel: "email", source: "ghl", set_at: "2026-10-05T10:00:00Z", set_by: null }, when, nameOf)).toBe("From GoHighLevel import");
+   });
+ 
+   test("one switch per channel, in order, off when there is no row", () => {
+-    const switches = dndSwitches([{ channel: "email", source: "unsubscribe_link", set_at: "2026-10-02T10:00:00Z", set_by: null }], when, nameOf);
+-    expect(switches).toEqual([
+-      { channel: "sms", label: "Texts", on: false, from: null, optedOut: null },
+-      { channel: "email", label: "Email", on: true, from: "They unsubscribed by email link on 2026-10-02", optedOut: "on 2026-10-02" },
++    const rows = [
++      { channel: "sms", source: "carrier_opt_out", set_at: "2026-10-02T10:00:00Z", set_by: null },
++      { channel: "email", source: "ghl", set_at: "2026-10-02T10:00:00Z", set_by: null },
++    ];
++    expect(dndSwitches(rows, when, nameOf)).toEqual([
++      { channel: "sms", label: "Texts", on: true, from: "Their phone carrier reported they opted out on 2026-10-02", optedOut: "on 2026-10-02" },
++      { channel: "email", label: "Email", on: true, from: "From GoHighLevel import", optedOut: null },
+       { channel: "voice", label: "Calls", on: false, from: null, optedOut: null },
+     ]);
+   });
+ 
+   test("turning off an opt-out asks first, in plain words; anything else needs no question", () => {
+     const rows = [
+       { channel: "sms", source: "sms_stop", set_at: "2026-10-01T10:00:00Z", set_by: null },
+-      { channel: "email", source: "unsubscribe_link", set_at: "2026-10-02T10:00:00Z", set_by: null },
+       { channel: "voice", source: "manual", set_at: "2026-10-03T10:00:00Z", set_by: "u-1" },
+     ];
+     const switches = dndSwitches(rows, when, nameOf);
+     expect(confirmOffWords(switches.filter((s) => s.channel === "voice"))).toBeNull();
+     expect(confirmOffWords(switches.filter((s) => s.channel === "sms"))).toBe(
+       "They opted out themselves on 2026-10-01. Turning this off can bring fines if they did not ask you to. Turn it off?",
+     );
+     expect(confirmOffWords(switches)).toBe(
+-      "They opted out themselves (texts on 2026-10-01, email on 2026-10-02). Turning this off can bring fines if they did not ask you to. Turn it off?",
++      "They opted out themselves on 2026-10-01. Turning this off can bring fines if they did not ask you to. Turn it off?",
+     );
++    // the database asked (a STOP that came after the page loaded, review M2): the general question
++    expect(CONFIRM_ANY).toBe("They opted out themselves. Turning this off can bring fines if they did not ask you to. Turn it off?");
+   });
+ 
+-  test("texts still blocked by a STOP say so when the texts switch is off", () => {
+-    const stop = [{ channel: "sms", purpose: "transactional", status: "revoked", source: "sms_stop" }];
+-    expect(textsStillBlocked(stop)).toBe("Texts are still blocked: they texted STOP. They can text START to allow them again.");
+-    expect(textsStillBlocked([{ channel: "sms", purpose: "marketing", status: "revoked", source: "carrier_opt_out" }])).toBe(
+-      "Texts are still blocked: their phone carrier reported they opted out. They can text START to allow them again.",
+-    );
+-    expect(textsStillBlocked([{ channel: "sms", purpose: "marketing", status: "granted", source: "sms_start" }])).toBeNull();
+-    expect(textsStillBlocked([{ channel: "email", purpose: "marketing", status: "revoked", source: "unsubscribe_link" }])).toBeNull();
++  test("the STOP in force for their number gives two notes: when it came, and that texts are still blocked (review M1, EN130)", () => {
++    expect(textsNotes([{ source: "sms_stop", stopped_at: "2026-10-01T10:00:00Z" }], when)).toEqual({
++      on: "They texted STOP on 2026-10-01",
++      off: "Texts are still blocked: they texted STOP. They can text START to allow them again.",
++    });
++    expect(textsNotes([{ source: "carrier_opt_out", stopped_at: "2026-10-01T10:00:00Z" }], when)).toEqual({
++      on: "Their phone carrier reported they opted out on 2026-10-01",
++      off: "Texts are still blocked: their phone carrier reported they opted out. They can text START to allow them again.",
++    });
++    expect(textsNotes([], when)).toBeNull(); // after START, or never stopped
++  });
++
++  test("an email unsubscribe is a note beside the email switch, from the consent in force (EN129)", () => {
++    const link = { channel: "email", purpose: "marketing", status: "revoked", source: "unsubscribe_link", captured_at: "2026-10-02T10:00:00Z" };
++    expect(emailUnsubscribed([link], when)).toBe("Unsubscribed from marketing email on 2026-10-02");
++    expect(emailUnsubscribed([{ ...link, status: "granted", source: "form" }], when)).toBeNull();
++    expect(emailUnsubscribed([{ ...link, purpose: "transactional" }], when)).toBeNull();
+   });
+ });
+ 
+ describe("the card", () => {
+-  const render = (rows: Parameters<typeof dndSwitches>[0], blocked: string | null = null) =>
+-    renderToStaticMarkup(createElement(ContactDnd, { contactId: 5, switches: dndSwitches(rows, when, nameOf), textsBlocked: blocked }));
++  const STOP = { on: "They texted STOP on 2026-10-01", off: "Texts are still blocked: they texted STOP. They can text START to allow them again." };
++  const render = (rows: Parameters<typeof dndSwitches>[0], stop: typeof STOP | null = null, emailNote: string | null = null) =>
++    renderToStaticMarkup(createElement(ContactDnd, { contactId: 5, switches: dndSwitches(rows, when, nameOf), stop, emailNote }));
+ 
+   test("all off: four native switches with labels in words, a post form and a live region", () => {
+     const html = render([]);
+     expect(html).toMatch(/<form[^>]*method="post"/);
+     for (const label of ["All channels", "Texts", "Email", "Calls"]) expect(html).toMatch(new RegExp(`<label[^>]*>${label}</label>`));
+     expect(html.match(/<input[^>]*type="checkbox"[^>]*role="switch"/g)).toHaveLength(4);
+     expect(html).not.toMatch(/checked=""/);
+     expect(html).toMatch(/role="status"/);
+   });
+ 
+@@ -125,43 +142,60 @@ describe("the card", () => {
+     expect(html.match(/checked=""/g)).toHaveLength(1);
+     expect(html).toContain("They texted STOP on 2026-10-01");
+     const all = render([
+       { channel: "sms", source: "manual", set_at: "2026-10-01T10:00:00Z", set_by: "u-1" },
+       { channel: "email", source: "manual", set_at: "2026-10-01T10:00:00Z", set_by: "u-1" },
+       { channel: "voice", source: "manual", set_at: "2026-10-01T10:00:00Z", set_by: "u-1" },
+     ]);
+     expect(all.match(/checked=""/g)).toHaveLength(4);
+   });
+ 
+-  test("texts still blocked after the switch is off: the sentence shows", () => {
+-    expect(render([], "Texts are still blocked: they texted STOP. They can text START to allow them again.")).toContain("They can text START to allow them again.");
++  test("the STOP's notes: a member's switch on says when it came; texts off say they are still blocked", () => {
++    const manual = render([{ channel: "sms", source: "manual", set_at: "2026-09-01T10:00:00Z", set_by: "u-1" }], STOP);
++    expect(manual).toContain("Turned on by pat@example.test on 2026-09-01");
++    expect(manual).toContain(STOP.on);
++    expect(manual).not.toContain("still blocked");
++    const off = render([], STOP);
++    expect(off).toContain(STOP.off);
++    expect(off).not.toContain(STOP.on);
++    const own = render([{ channel: "sms", source: "sms_stop", set_at: "2026-10-01T10:00:00Z", set_by: null }], STOP);
++    expect(own.split(STOP.on)).toHaveLength(2); // said once, by the switch itself
++  });
++
++  test("an email unsubscribe shows beside the email switch and leaves it off", () => {
++    const html = render([], null, "Unsubscribed from marketing email on 2026-10-02");
++    expect(html).toContain("Unsubscribed from marketing email on 2026-10-02");
++    expect(html).not.toMatch(/checked=""/);
+   });
+ });
+ 
+ describe("the workflow step and the run log", () => {
+   test("the step's sentence and its params", () => {
+     const spec = actionSpec("contact.set_dnd")!;
+     expect(spec.label).toBe("Turn Do not disturb on or off");
+     expect(spec.describe({ channels: ["sms", "email", "voice"], on: true })).toBe("Turn Do not disturb on for all channels");
+     expect(spec.describe({ channels: ["sms"], on: false })).toBe("Turn Do not disturb off for texts");
+     expect(spec.describe({ channels: ["email", "voice"], on: true })).toBe("Turn Do not disturb on for email and calls");
+     expect(spec.params.safeParse({ channels: ["sms"], on: true }).success).toBe(true);
+     expect(spec.params.safeParse({ channels: [], on: true }).success).toBe(false);
+     expect(spec.params.safeParse({ channels: ["fax"], on: true }).success).toBe(false);
+     expect(spec.params.safeParse({ channels: ["sms", "sms"], on: true }).success).toBe(false);
++    // review I2: a step left as it was added turns Do not disturb on, never off; its tick starts ticked
++    expect(spec.params.parse({ channels: ["sms"] })).toEqual({ channels: ["sms"], on: true });
++    expect(spec.describe({ channels: ["sms"] })).toBe("Turn Do not disturb on for texts");
++    expect(spec.fields.find((f) => f.key === "on")).toMatchObject({ input: "checkbox", checked: true });
+   });
+ 
+   test("DND and the opt-outs a workflow removed have words; the done line names the one removed", () => {
+     expect(reasonText("DND")).toBe("Do not disturb is on for this channel");
+     expect(DND_REMOVED).toEqual({
+       sms_stop: "it turned off the Do not disturb they set by texting stop",
+       carrier_opt_out: "it turned off the Do not disturb their phone carrier set when they opted out",
+-      unsubscribe_link: "it turned off the Do not disturb they set with the email unsubscribe link",
+     });
+     expect(AUDIT_LABELS["contact.dnd_on"]).toBe("Turned Do not disturb on");
+     expect(AUDIT_LABELS["contact.dnd_off"]).toBe("Turned Do not disturb off");
+     const line = { kind: "step_done", reason_code: null, detail: { kind: "dnd_set", dnd_removed: "sms_stop" }, node_id: "n_dnd001", created_at: "2026-10-13T15:00:00Z", test: false } as const;
+     expect(describeEvent(line, { stepLabel: () => "Turn Do not disturb off for texts", zone: "America/Chicago" })).toBe(
+       "Done: Turn Do not disturb off for texts (it turned off the Do not disturb they set by texting stop)",
+     );
+   });
+ });
+diff --git a/tests/unit/automation/describe.test.ts b/tests/unit/automation/describe.test.ts
+index 6921ab7..4eb86da 100644
+--- a/tests/unit/automation/describe.test.ts
++++ b/tests/unit/automation/describe.test.ts
+@@ -39,20 +39,21 @@ const NOT_REASONS: Record<string, string> = {
+   SENTENCE_TOO_LONG: "as above",
+   DESCRIBE_UNAVAILABLE: "as above",
+   CR007: "a member's refusal, worded by CODE_MESSAGES (agency_set_alert_client, Task 21; client_delete and client_restore refuse anyone but an owner, EN100); no run meets it",
+   EN005: "a member's refusal, worded by CODE_MESSAGES (a consent after a link unsubscribe, Task 21); the engine writes no member consent",
+   TEMPLATE_REFUSED: "a log code: the template gallery left out a stored template today's checks refuse (Task 80); never shown, never stored",
+   // the client trash (ruling EN100), whose migration re-creates the engine's claim functions: refusals and results of deleting a client,
+   // never a run's reason
+   CR036: "client_delete's typed name does not match; a CODE_MESSAGES code",
+   CR032: "the client purge's code for a client it keeps (authorizations); kept_reason holds the words",
+   PURGED: "the client purge's code for a client it removed; returned to the cron job, never stored",
++  CR037: "a member's refusal from contact_dnd_set (Task 28b, review M2), answered by the card's confirm step; never on a run",
+   OPT_OUT_NO_NUMBER: "a log code of the inbound text route (Task 28): an opt-out from a sender with no E.164 number; never stored",
+ };
+ const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
+ 
+ function engineSources(): { file: string; text: string; sql: boolean }[] {
+   const ts = (dir: string): string[] =>
+     readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? ts(`${dir}/${entry.name}`) : entry.name.endsWith(".ts") ? [`${dir}/${entry.name}`] : []));
+   const migrations = readdirSync("supabase/migrations")
+     // engine Task 3 on (re-stamped after main's 20261011050730, EN13), less any other build's migration merged from main in that range
+     .filter((file) => file >= "20261011050731" && file.endsWith(".sql") && !/funding|plans_|usage_counters|lender_hub_gate|hq_mrr/.test(file))
