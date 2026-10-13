@@ -236,7 +236,7 @@ test("a read that fails before the send is tried again later, never an unknown o
   await contact(c.id);
   // a read is tried 4 times by the client (3 retries): GoHighLevel answers 503 to every one
   for (let i = 0; i < 4; i++) ghl.fail.push({ match: /^GET \/contacts\/[^/]+$/, status: 503 });
-  await tick();
+  await tick({ random: () => 0.999 }); // the ladder's first wait is then about a minute, past this tick
   expect(sendCalls()).toHaveLength(0);
   expect(await runOf(workflowId)).toMatchObject({ status: "active", error_code: "TRANSIENT", node_id: "n_text0001" });
   expect((await messagesOf(c.id)).map((m) => [m.status, m.error_code])).toEqual([["failed", "TRANSIENT"]]); // freed: the next try makes a new one
