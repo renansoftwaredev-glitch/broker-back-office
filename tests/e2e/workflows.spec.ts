@@ -4,7 +4,7 @@ import { splitPath, splitSeed } from "../../src/lib/automation/split";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
   addContact, countBulkAdds, createClientAsAdmin, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, matchEvents, seedAppointments, seedBulkList, seedFailedRuns, seedLiveRun, seedPublishedWorkflow,
-  seedSplitLines, seedStepResults, seedWorkflowRuns, tagContact,
+  seedReplyWait, seedSplitLines, seedStepResults, seedWorkflowRuns, tagContact,
 } from "./users";
 
 // The Workflows list and builder (engine Task 13). This spec's own owner and staff member (each with a TOTP factor of their own) join the
@@ -1401,6 +1401,29 @@ test.describe.serial("workflows", () => {
       await expect(items).toHaveCount(1);
       await expect(items).toContainText(title);
     }
+    await axe(page);
+  });
+
+  // Task 23: email replies land in the owner's inbox, so a person presses "Mark replied" beside the contact's automations; the engine's
+  // next tick ends the follow-up (Speed to lead stops on a reply), so its nudge never goes. Last in this file: it runs a whole engine tick.
+  test("Mark replied from the contact page ends the follow-up", async ({ page, request }) => {
+    test.setTimeout(120_000);
+    const contactId = await seedReplyWait(clientId);
+    await loginWithMfa(page, staff);
+    await open(page, `/clients/${clientId}/contacts/${contactId}`);
+    const automations = page.getByRole("region", { name: "Automations" });
+    await expect(automations.getByRole("listitem").filter({ hasText: "Speed to lead" })).toContainText("Waiting");
+    // one click
+    await automations.getByRole("button", { name: "Mark replied" }).click();
+    await expect(automations.getByRole("status")).toHaveText("Marked as replied. Their follow-ups stop within a minute.");
+    const tick = await request.post("/api/engine", { headers: { Authorization: `Bearer ${process.env.WORKER_SECRET}` } });
+    expect(tick.status()).toBe(200);
+    await page.reload();
+    await hydrated(page);
+    const run = page.getByRole("region", { name: "Automations" }).getByRole("listitem").filter({ hasText: "Speed to lead" });
+    await expect(run).toContainText("Ended: they replied");
+    // nothing is left to mark: no open automation
+    await expect(page.getByRole("region", { name: "Automations" }).getByRole("button", { name: "Mark replied" })).toHaveCount(0);
     await axe(page);
   });
 });

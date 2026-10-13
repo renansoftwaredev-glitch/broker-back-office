@@ -530,6 +530,8 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
     timeline: open
       ? {
           run: runRow(open),
+          // Task 23: "Mark replied" for the contact of a run still going (not a test run)
+          replyContact: open.status === "active" && !open.test ? open.contact_id : null,
           lines: history.map((e): LogLine => ({ id: e.id, when: when(e.created_at), text: describe(e, defOf(open.version_id), open.contact_id), by: e.actor_user_id ? memberName(e.actor_user_id) : null })),
           cut: newest.length > TIMELINE_LINES,
         }
@@ -588,5 +590,7 @@ export async function loadContactRuns(clientId: number, contactId: number) {
       href: trashed.has(r.workflow_id) ? `/clients/${clientId}/workflows?status=deleted` : `/clients/${clientId}/workflows/${r.workflow_id}/runs?run=${r.id}`,
     })),
     startable: workflows.filter((w) => w.enabled && w.deleted_at === null && w.trigger_kinds.includes("manual")).map((w) => ({ id: w.id, name: w.name })),
+    // Task 23: "Mark replied" shows while any of their runs is still going
+    open: runs.some((r) => r.status === "active"),
   };
 }

@@ -143,10 +143,18 @@ test("a contact's run of a deleted workflow is named as deleted and links to the
     { id: 4, name: "Old promo", enabled: false, trigger_kinds: ["manual"], deleted_at: "2026-10-09T15:00:00Z" },
     { id: 5, name: "Kept", enabled: true, trigger_kinds: ["manual"], deleted_at: null },
   ]);
-  const { runs, startable } = await loadContactRuns(7, 12);
+  const { runs, startable, open } = await loadContactRuns(7, 12);
   expect(runs).toEqual([
     expect.objectContaining({ workflow: "Old promo (deleted)", status: "Ended: the workflow was deleted", href: "/clients/7/workflows?status=deleted" }),
     expect.objectContaining({ workflow: "Kept", href: "/clients/7/workflows/5/runs?run=31" }),
   ]);
   expect(startable).toEqual([{ id: 5, name: "Kept" }]);
+  expect(open).toBe(false); // Task 23: nothing going, so no "Mark replied"
+});
+
+// Task 23: "Mark replied" shows on the contact page while one of their runs is still going.
+test("a contact with a run still going can be marked as replied", async () => {
+  fake.ok("enrollments.select", [{ id: 32, workflow_id: 5, version_id: null, status: "active", error_code: null, node_id: null, next_run_at: null }]);
+  fake.ok("workflows.select", [{ id: 5, name: "Speed to lead", enabled: true, trigger_kinds: ["lead.received"], deleted_at: null }]);
+  expect((await loadContactRuns(7, 12)).open).toBe(true);
 });

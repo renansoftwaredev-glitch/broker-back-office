@@ -286,7 +286,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
           </Section>
 
           <Section id="automations" title="Automations">
-            <ContactAutomations contactId={contactId} runs={automations.runs} startable={automations.startable} />
+            <ContactAutomations contactId={contactId} runs={automations.runs} startable={automations.startable} open={automations.open} />
           </Section>
         </div>
       </div>

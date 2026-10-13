@@ -1,4 +1,5 @@
 import { AppLink } from "@/components/app-link";
+import { MarkReplied } from "@/components/contact-automations";
 import { BulkAdds, FindRuns, RunTable } from "@/components/run-log";
 import { StatusBadge } from "@/components/status-badge";
 import { SelectField, TextField } from "@/components/text-field";
@@ -73,6 +74,7 @@ export default async function RunLogPage({ params, searchParams }: PageProps<"/c
           <p className="meta">
             {data.timeline.run.status}. {data.timeline.run.reason}. Started {data.timeline.run.started}.
           </p>
+          {data.timeline.replyContact !== null && <MarkReplied contactId={data.timeline.replyContact} />}
           {data.timeline.cut && <p className="meta">Showing the latest 300 lines.</p>}
           {data.timeline.lines.length === 0 ? (
             <p>Nothing has happened in this run yet.</p>
