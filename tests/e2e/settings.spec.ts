@@ -335,11 +335,11 @@ test.describe.serial("client settings and packs", () => {
 
   test("the AI agency setup in plain words: header, summary, pipeline flows, field groups and how to use each part", async ({ page }) => {
     const pack = loadAllPacks().find((p) => p.key === "ai-agency")!;
-    await open(page, "/packs/ai-agency/5");
+    await open(page, `/packs/ai-agency/${pack.version}`);
     await expect(page.getByRole("heading", { level: 1, name: "AI agency setup" })).toBeVisible();
     await expect(page.getByText(PACK_HELP.page)).toBeVisible();
     await expect(page.getByText("Based on: B2B services and coaching")).toBeVisible();
-    await expect(page.getByText(/^Version 5 · Published [A-Z][a-z]{2} \d{1,2}, \d{4}$/)).toBeVisible();
+    await expect(page.getByText(new RegExp(`^Version ${pack.version} · Published [A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4}$`))).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Versions" })).toHaveCount(0); // one version: no switcher
     await expect(page.getByText("ai-agency", { exact: true })).toHaveCount(0); // no key row
 
@@ -403,7 +403,7 @@ test.describe.serial("client settings and packs", () => {
       await expect(page.getByRole("heading", { level: 2, name: "AI agency", exact: true })).toBeVisible();
       await expect(page.getByRole("link", { name: /^View setup/ }).first()).toBeVisible();
       await expect(page.getByRole("link", { name: /Use this setup/ })).toHaveCount(0);
-      await page.goto("/packs/ai-agency/5");
+      await page.goto(`/packs/ai-agency/${loadAllPacks().find((p) => p.key === "ai-agency")!.version}`);
       await expect(page.getByRole("heading", { level: 1, name: "AI agency setup" })).toBeVisible();
       await expect(page.getByRole("link", { name: /Use this setup/ })).toHaveCount(0);
     } finally {
