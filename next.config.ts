@@ -12,14 +12,13 @@ const PRIVATE_LINK = [
 ];
 
 // The signer's PDF (/s/<token>/document, Task 84a, I1): the same, except that the signer page's own frame may show it, and the browser never
-// reads it as anything but a PDF.
+// sniffs a type. Content-Type and Content-Disposition come from the route: a header here would also overwrite the type of its refusals
+// (the 409 "This file has changed" text and the 404), since a config header wins over the route's own.
 const SIGNING_DOCUMENT = [
   ...PRIVATE_LINK.filter((h) => h.key !== "Content-Security-Policy" && h.key !== "X-Frame-Options"),
   { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
   { key: "X-Frame-Options", value: "SAMEORIGIN" },
   { key: "X-Content-Type-Options", value: "nosniff" },
-  { key: "Content-Type", value: "application/pdf" },
-  { key: "Content-Disposition", value: 'inline; filename="document.pdf"' },
 ];
 
 const nextConfig: NextConfig = {

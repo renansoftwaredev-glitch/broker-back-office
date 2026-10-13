@@ -1,0 +1,123 @@
+import { readFileSync } from "node:fs";
+import { PDFDocument } from "@pdfme/pdf-lib";
+import { expect, test } from "@playwright/test";
+import { axe, hydrated } from "./helpers";
+import { corruptSignedCopy, createClientAsAdmin, deleteClientsNamed, seedSigningRequest, signingMethods } from "./users";
+
+// The signer link, /s/<token> (engine Task 84a), opened in fresh browser contexts with no login. Each test seeds its own request with the
+// service role (the send form is Task 84b).
+const CLIENT = "E2E Signing";
+const TITLE = "E2E Service agreement";
+let clientId = 0;
+
+async function contract(pages = 2): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  for (let i = 0; i < pages; i += 1) doc.addPage().drawText(`Agreement page ${i + 1}`, { x: 72, y: 700, size: 12 });
+  return doc.save();
+}
+
+test.beforeAll(async () => {
+  await deleteClientsNamed(CLIENT);
+  clientId = await createClientAsAdmin(CLIENT);
+});
+test.afterAll(async () => {
+  await deleteClientsNamed(CLIENT);
+});
+
+test("the contact signs with a typed name without JavaScript", async ({ browser }) => {
+  const token = await seedSigningRequest(clientId, await contract());
+  const context = await browser.newContext({ javaScriptEnabled: false });
+  const page = await context.newPage();
+  await page.goto(`/s/${token}`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(TITLE);
+  await expect(page.getByText(`${CLIENT} sent you this document to sign.`)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Draw instead" })).toHaveCount(0); // no button that would do nothing
+  await page.getByLabel("I agree to use electronic records and signatures for this document, and I could open and read it above.").check();
+  await page.getByLabel("Type your name").fill("Casey Signer");
+  await page.getByRole("button", { name: "Sign and agree" }).click();
+  await expect(page).toHaveURL(new RegExp(`/s/${token}\\?done=signed$`));
+  await expect(page.getByRole("status")).toHaveText("Thank you. You signed this document.");
+  await expect(page.getByRole("link", { name: "Download signed copy" })).toBeVisible();
+  await context.close();
+});
+
+test("a drawn signature signs and the signer downloads the copy", async ({ browser }) => {
+  const token = await seedSigningRequest(clientId, await contract());
+  const context = await browser.newContext({ acceptDownloads: true });
+  const page = await context.newPage();
+  await page.goto(`/s/${token}`);
+  await hydrated(page);
+  await page.getByLabel(/I agree to use electronic records/).check();
+  await page.getByLabel("Type your name").fill("Casey Signer");
+  await page.getByRole("button", { name: "Draw instead" }).click();
+  const pad = page.getByLabel("Signature drawing area");
+  const box = (await pad.boundingBox())!;
+  await page.mouse.move(box.x + 20, box.y + box.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i += 1) await page.mouse.move(box.x + 20 + i * 20, box.y + box.height / 2 + (i % 2 ? 15 : -15));
+  await page.mouse.up();
+  await expect(page.getByText("Drawing ready.")).toBeVisible();
+  await page.getByRole("button", { name: "Sign and agree" }).click();
+  await expect(page).toHaveURL(/\?done=signed$/);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Download signed copy" }).click()]);
+  const bytes = readFileSync((await download.path())!);
+  expect(bytes.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+  expect((await PDFDocument.load(bytes)).getPageCount()).toBe(4); // the 2 pages, a signature page and the certificate
+  await expect(page.getByText(/^[0-9a-f]{64}$/)).toBeVisible(); // the signed copy's SHA-256
+  expect((await signingMethods(clientId)).at(-1)).toBe("drawn");
+  await context.close();
+});
+
+test("the signing page works at 375 px, leads with Open the document, and passes axe", async ({ browser }) => {
+  const token = await seedSigningRequest(clientId, await contract());
+  const context = await browser.newContext({ viewport: { width: 375, height: 812 } });
+  const page = await context.newPage();
+  await page.goto(`/s/${token}`);
+  await hydrated(page);
+  const first = page.getByRole("main").getByRole("link").first();
+  await expect(first).toHaveText("Open the document");
+  await expect(first).toBeVisible();
+  await expect(page.locator("iframe")).toBeHidden();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  await axe(page);
+  // keyboard only: tick, type, sign
+  await page.getByLabel(/I agree to use electronic records/).focus();
+  await page.keyboard.press("Space");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Casey Signer");
+  await page.getByRole("button", { name: "Sign and agree" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\?done=signed$/);
+  await axe(page);
+  await context.close();
+});
+
+test("the signer page and the document carry their header sets", async ({ request }) => {
+  const token = await seedSigningRequest(clientId, await contract());
+  const pageHeaders = (await request.get(`/s/${token}`)).headers();
+  expect(pageHeaders["x-robots-tag"]).toBe("noindex, nofollow");
+  expect(pageHeaders["referrer-policy"]).toBe("no-referrer");
+  expect(pageHeaders["cache-control"]).toMatch(/no-store/); // dev cannot send "private" (F5); the unit test covers it
+  expect(pageHeaders["content-security-policy"]).toBe("frame-ancestors 'none'");
+  expect(pageHeaders["x-frame-options"]).toBe("DENY");
+  const document = await request.get(`/s/${token}/document`);
+  expect(document.status()).toBe(200);
+  const documentHeaders = document.headers();
+  expect(documentHeaders["content-security-policy"]).toBe("frame-ancestors 'self'");
+  expect(documentHeaders["x-frame-options"]).toBe("SAMEORIGIN");
+  expect(documentHeaders["x-content-type-options"]).toBe("nosniff");
+  expect(documentHeaders["content-type"]).toBe("application/pdf");
+  expect(documentHeaders["content-disposition"]).toBe('inline; filename="document.pdf"');
+  expect(documentHeaders["x-robots-tag"]).toBe("noindex, nofollow");
+  const sign = await request.post(`/s/${token}/sign`, { form: { name: "x" }, maxRedirects: 0 });
+  expect(sign.headers()["x-frame-options"]).toBe("DENY");
+  expect((await request.get(`/s/${"x".repeat(43)}`)).status()).toBe(404);
+  // a signed copy that changed in storage is refused in words, as text
+  await request.post(`/s/${token}/sign`, { form: { consent: "on", name: "Casey Signer", method: "typed" }, maxRedirects: 0 });
+  await corruptSignedCopy(token);
+  const changed = await request.get(`/s/${token}/document`);
+  expect(changed.status()).toBe(409);
+  expect(changed.headers()["content-type"]).toBe("text/plain; charset=utf-8");
+  expect(await changed.text()).toBe(`This file has changed since it was signed. Contact ${CLIENT}.`);
+});

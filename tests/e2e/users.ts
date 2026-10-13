@@ -1,5 +1,7 @@
 // Test-only helpers: service-role access to the local Supabase and its mail catcher. Never import from app code.
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { PDFDocument } from "@pdfme/pdf-lib";
 import { createClient } from "@supabase/supabase-js";
 import { Secret, TOTP } from "otpauth";
 import type { Database, Json } from "../../src/lib/database.types";
@@ -9,6 +11,8 @@ import type { ModuleKey } from "../../src/lib/proposals/modules";
 import { DEFAULT_OFFER, PLAN_KEYS, type PlanKey } from "../../src/lib/proposals/offer";
 import { newLinkToken, tokenHash } from "../../src/lib/proposals/token";
 import { findUserByEmail, isLocalUrl } from "../../scripts/shared";
+import { fromBase64, generateDataKey, seal, wrapKey } from "../../src/lib/vault/crypto";
+import { documentContext } from "../../src/lib/vault/files";
 import type { Role } from "../../src/lib/team/users";
 import { addDays, localDate, localPeriod, wallClockToIso } from "../../src/lib/time";
 
@@ -673,6 +677,80 @@ export async function seedDocumentLink(clientId: number): Promise<{ token: strin
 export async function expireDocumentLink(token: string): Promise<void> {
   const past = new Date(Date.now() - 60_000).toISOString();
   must(await adminClient().from("document_links").update({ expires_at: past }).eq("token_hash", tokenHash(token)).select("id").single(), "expire the link");
+}
+
+// ---- signing (engine Task 84a)
+
+// A contract sent for signature to a new contact ("Casey Signer"), written as signing_create writes it, with the service role as
+// seedDocumentLink does: the PDF sealed under its vault row with this run's KEK (as the vault and document link specs read theirs), the
+// request, its signer with a 30-day link, the sent event and the timeline line. The private key row and the event (append-only for every
+// API role) are written as the superuser. Returns the token (shown once).
+export async function seedSigningRequest(clientId: number, pdf: Uint8Array): Promise<string> {
+  const admin = adminClient();
+  const contact = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Casey", last_name: "Signer", email: "casey.signer@example.com" }).select("id").single(), "make the signer");
+  const doc = must(
+    await admin
+      .from("vault_documents")
+      .insert({ client_id: clientId, contact_id: contact.id, class: "contract", file_name: "contract-1.pdf", mime: "application/pdf", size_bytes: pdf.length, status: "stored", source: "staff", storage_path: `${clientId}/${randomUUID()}` })
+      .select("id, storage_path")
+      .single(),
+    "store the contract's row",
+  );
+  const dataKey = generateDataKey();
+  const wrapped = await wrapKey(fromBase64(need("VAULT_KEK_V1")), dataKey);
+  superuser(`insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) values (${Number(clientId)}, ${Number(doc.id)}, decode('${Buffer.from(wrapped).toString("hex")}', 'hex'), 'v1') returning id`);
+  const sealed = await seal(dataKey, pdf, documentContext(doc.id, "contract"));
+  const { error } = await admin.storage.from("vault").upload(doc.storage_path, sealed, { contentType: "application/octet-stream" });
+  if (error) throw error;
+  const { token, hash } = newLinkToken();
+  const request = must(
+    await admin
+      .from("signing_requests")
+      .insert({
+        client_id: clientId,
+        contact_id: contact.id,
+        title: "E2E Service agreement",
+        source: "upload",
+        original_document_id: doc.id,
+        original_sha256: `\\x${createHash("sha256").update(pdf).digest("hex")}`,
+        page_count: (await PDFDocument.load(pdf)).getPageCount(),
+      })
+      .select("id")
+      .single(),
+    "make the request",
+  );
+  const signer = must(
+    await admin
+      .from("signing_signers")
+      .insert({ client_id: clientId, request_id: request.id, name: "Casey Signer", email: "casey.signer@example.com", token_hash: hash, expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString() })
+      .select("id")
+      .single(),
+    "make the signer",
+  );
+  superuser(`insert into public.signing_events (client_id, signer_id, kind, email) values (${Number(clientId)}, ${Number(signer.id)}, 'sent', 'casey.signer@example.com') returning id`);
+  must(await admin.from("activities").insert({ client_id: clientId, contact_id: contact.id, type: "system", body: { signing_id: request.id, event: "sent" } }).select("id"), "add the timeline line");
+  return token;
+}
+
+// How the client's signed requests were signed ("typed" or "drawn"), oldest first.
+export async function signingMethods(clientId: number): Promise<string[]> {
+  const rows = must(await adminClient().from("signing_signers").select("method").eq("client_id", clientId).not("method", "is", null).order("id"), "read the signers");
+  return rows.map((r) => r.method!);
+}
+
+// Overwrites the stored signed copy of the link's request with other bytes, as a changed file in Storage would be.
+export async function corruptSignedCopy(token: string): Promise<void> {
+  const admin = adminClient();
+  const signer = must(await admin.from("signing_signers").select("request_id").eq("token_hash", tokenHash(token)).single(), "find the signer");
+  const request = must(await admin.from("signing_requests").select("signed_document_id").eq("id", signer.request_id).single(), "find the request");
+  const doc = must(await admin.from("vault_documents").select("storage_path").eq("id", request.signed_document_id!).single(), "find the signed copy");
+  const { error } = await admin.storage.from("vault").update(doc.storage_path, new Uint8Array([1, 2, 3]), { contentType: "application/octet-stream" });
+  if (error) throw error;
+}
+
+// One statement as the local superuser (the CLI, never a linked database), for rows no API role may write.
+function superuser(sql: string) {
+  execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", sql], { encoding: "utf8", stdio: "pipe" });
 }
 
 // ---- lenders (Funding Task 21)

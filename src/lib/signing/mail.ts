@@ -86,7 +86,7 @@ export function sendSigningDone(db: ScopedDb, m: Common & { signedSha256: string
     "",
     `The signed file's SHA-256 fingerprint is ${m.signedSha256}. Any change to the file would change it.`,
     "",
-    `Would you like it on paper? Reply to this email and ${m.business} will send you a paper copy free of charge. ("Ask for paper instead" was the choice before signing.)`,
+    `To ask for paper instead, reply to this email and ${m.business} will send you a paper copy of the signed document free of charge.`,
     "",
     m.business,
   ].join("\n");
