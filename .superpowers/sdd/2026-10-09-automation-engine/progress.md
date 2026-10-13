@@ -705,3 +705,8 @@ Task 27: complete (commits 932751a..9ba7f86, review clean after fix round 1).
 Task 28: implementer dispatched (opus; brief, verify, carries 1–10, EN118–EN121).
 Task 28: BASE 9da31b3.
 Task 29: brief extracted (task-29-brief.md); verify-first dispatched (sonnet: A2P 10DLC API vs Console per step, statuses, fees with date, rejection codes → task-29-verify.md).
+Task 29: verify-first DONE (task-29-verify.md, read 2026-10-12: VERIFIED 86, DIFFERS 16, NOT FOUND 3; all 54 codes have pages). Carries 1–13 written (task-29-carries.md).
+Ruling EN123: A2P is guided for every client — all four steps are Console only for a separately owned account; no Trust Hub/brand/campaign POST code; status reads only, with an owner-entered status fallback — why: Twilio documents those APIs for ISVs only — cost: more clicks for owners.
+Ruling EN124: A2P statuses — PENDING/IN_REVIEW submitted; campaign approved = VERIFIED; sole-proprietor brand approved only with identityStatus VERIFIED; DELETION_* submitted with a note — cost: none.
+Ruling EN125: A2P_FEES checked 2026-10-12 (Help Center 2026-09-26): sole prop $19.50 once + $2/mo; low volume standard $19.50 + $1.50/mo (Low Volume Mixed); standard $61 + $10/mo; rejections still cost; the fee tick comes before the guided steps — cost: figures must be re-checked before each release.
+Ruling EN126: reviewA2p — new EIN warns 30–90 days; free-mail email a warning; http → 30964+30892, short links → 30963+30892; HELP → 30890; lead gen refused only when third-party (30951) — cost: none.
