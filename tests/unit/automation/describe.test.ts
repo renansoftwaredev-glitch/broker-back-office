@@ -64,6 +64,8 @@ const NOT_REASONS: Record<string, string> = {
   TWILIO_VOICE_ELSEWHERE: "saveNumberCalls' refusal for a number on a Twilio app or trunk (EN143), worded by VOICE_ELSEWHERE_WORDS",
   TWILIO_VOICEMAIL_TOO_LARGE: "the voicemail route's, worded there; never stored",
   P0002: "number_calls_set's refusal of another client's number; saveNumberCalls reads the number first",
+  // Task 84c (EN153) re-creates the funding pack's offer_publish without its token: its disclosure gate, a member's refusal; never on a run
+  CR023: "offer_publish's refusal of an offer with no disclosure and no reason, said by publishOffer; never a run's reason",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 
