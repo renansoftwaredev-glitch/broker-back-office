@@ -646,3 +646,8 @@ Ruling: M1 (funding/credit copy rule: no AI or tool names, no promises, applies 
 Task 81: minor (deferred): M4 wrapper fails open on a missing client row (cannot happen while the run exists); M6 GATE_ERROR streak reset by a SEND_WINDOW re-hold (never sends without the gate's yes).
 Task 81: fix round 1 sent (resume implementer: M1, M2, M3, M5).
 Task 81: fix round 1 implementer DONE 61d1ddd (M1 from-name through clientCopyProblem/contentCheck live and test run; M2 test run re-checks the window after each gate hold; M3 Monday-first days; M5 timeError only with a day ticked). RED 3 unit + 1 int; GREEN unit 4245, int 224, typecheck/lint clean, workflows e2e 38/38, demo:reset. Scoped re-review (resume reviewer, 722579f..61d1ddd).
+Task 81: re-review 1 (opus; task-81-re-review-1.md): M1, M2, M3, M5 ADDRESSED; no new breakage.
+Task 81: fix round 1/5 (4 addressed, 0 open; commits 722579f..61d1ddd).
+Task 81: minor (deferred): the live step-override from-name path is unit-tested only (integration covers the workflow default; same senderDetails call); M5 has no dedicated test.
+Task 81: complete (commits 297283e..61d1ddd, review approved; 4 minors fixed in round 1, M4/M6 deferred).
+Task 23: implementer dispatched (opus; brief, carries 1–8; closes phase E2 with the full gate).
