@@ -738,3 +738,4 @@ Task 28: minor (deferred): "stop sending" over-reads ("Can you stop sending the 
 Carry → lawyer packet: task-28-report.md "Final lists" (keywords, phrases, filler words, the 12-letter collapse rule), M5, EN121, EN128.
 Task 28: complete (commits 69d6e48..d35c4da, review clean after 3 fix rounds).
 Task 28b: implementer dispatched (opus; task-28b-brief.md incl. the EN128 amendment).
+Task 28b: BASE 2e4fd40.
