@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { SidebarContent } from "@/components/app-sidebar";
+import { NotificationBell } from "@/components/notification-bell";
 import { SignOutButton } from "@/components/sign-out-button";
 import { StatusBadge } from "@/components/status-badge";
 import { FormError } from "@/components/text-field";
@@ -23,6 +24,7 @@ export function TopBar({ email, clients, offer, owner }: { email: string; client
       <SearchEntry />
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {demo && <StatusBadge status="Demo data" />}
+        <NotificationBell />
         <UserMenu email={email} />
       </div>
     </header>
