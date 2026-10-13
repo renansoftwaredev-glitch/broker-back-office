@@ -271,3 +271,35 @@ Status: DONE. No SQL change, so no new migration; gen:types gave no diff. Commit
 
 ### Left as it is (for later)
 - On arrival, a contact-subject run still reads the contact's next booked or confirmed appointment from now on. A contact workflow started by "Appointment completed" with a wait after the visit finds no upcoming appointment and exits NO_APPOINTMENT. Such a workflow should use subject appointment (the run's own visit); the Task 23 templates do. Reading the triggering event's appointment on arrival would need the event's subject on the run.
+
+## Fix round 3 (EN110, N2 edge)
+
+Status: DONE. No SQL change. Commit: 09dbb12 fix(workflows): all-appointment triggers make the workflow run for appointments (EN110); a reminder whose own time just came still goes (fix round 3). Staged by path, not pushed.
+
+### Per finding
+- **EN110 (who it runs for):**
+  - Change: `fitSubject` moved from `workflow-builder.tsx` to `src/lib/automation/definition.ts` (exported, so it can be unit-tested) and now takes the previous definition. When the triggers become all appointment triggers (every kind `appointment.*`) and were not all appointment triggers before, a `contact` subject switches to `appointment`. Otherwise the old rule applies: the subject follows the triggers' shared subjects.
+  - The builder has no "picked by hand" signal. The switch therefore happens only on that change of the trigger list, so a person's own pick of Contact afterwards sticks through later trigger edits. The builder calls `fitSubject(next, current)` on every trigger change. The definition's own default stays `contact`.
+  - Tests (definition.test.ts `fitSubject`):
+    - "a new workflow started by Appointment completed runs for appointments": no triggers → `appointment.completed` gives appointment; `contact.created` → booked + no_show also gives appointment.
+    - "mixed triggers leave it as it is": schedule still gives client.
+    - "a person's own pick of Contact survives a later trigger change".
+  - The "saves with subject appointment" check is the unit test above. The builder saves `def` as `fitSubject` returns it, through the unchanged auto-save.
+- **N2 edge:**
+  - Change in `step.ts`: a run claimed early (by the database's clock) whose time has passed by ours goes on when the time is the appointment's own (`until == set`), and follows `passed()` only when the appointment moved earlier (`until < set`).
+  - Test (step.test.ts): "claimed early by the database's clock but after its time by ours, an unchanged appointment goes on, whatever if_passed says" (if_passed exit → the next step, no stop).
+
+### RED (tests first)
+- `npx vitest run tests/unit/automation/definition.test.ts tests/unit/automation/step.test.ts`: 4 failed / 162 passed.
+  - fitSubject ×3: "fitSubject is not a function".
+  - N2 edge ×1: no apply; it stopped with WAIT_PASSED.
+
+### GREEN and gate (after 09dbb12)
+| Step | Result |
+|---|---|
+| the two files | 166 passed |
+| `npm test` | 160 files, 4237 passed |
+| `npm run test:int` (capped) | 26 files, 219 passed |
+| `npm run typecheck` / `npm run lint` | clean / clean (after adding the test's `type WorkflowDefinition` import) |
+| `npx playwright test tests/e2e/workflows.spec.ts` (the whole spec, the two appointments tests included) | 37 passed (2.7 m) |
+| `npm run demo:reset` | 0 |
