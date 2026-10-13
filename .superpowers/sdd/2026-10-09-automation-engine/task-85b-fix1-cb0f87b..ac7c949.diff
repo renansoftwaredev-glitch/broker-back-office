@@ -1,0 +1,2115 @@
+ac7c949 fix(signing): values from the record read by the database, every filled value shown before signing and printed in full, one request per engine step (Task 85b review I1-I4, M1-M8)
+ src/app/(public)/s/[token]/page.tsx                |  51 ++-
+ src/app/(public)/s/[token]/sign/route.ts           |  16 +-
+ src/components/pdf-pages.tsx                       |   4 +-
+ src/components/signing-field-editor.tsx            |  14 +-
+ src/components/signing-fields-form.tsx             | 106 +++--
+ src/lib/actions/signing.ts                         |  38 +-
+ src/lib/automation/describe.ts                     |   5 +
+ src/lib/automation/executors.ts                    |  32 +-
+ src/lib/database.types.ts                          |  14 +-
+ src/lib/signing/fields.ts                          |   3 +
+ src/lib/signing/link.ts                            |   1 +
+ src/lib/signing/pdf.ts                             |  53 ++-
+ .../20261013214752_signing_fields_fixes.sql        | 464 +++++++++++++++++++++
+ supabase/tests/signing.test.sql                    |   6 +-
+ supabase/tests/signing_fields.test.sql             |  18 +-
+ supabase/tests/signing_fields_fixes.test.sql       | 177 ++++++++
+ tests/e2e/signing-fields.spec.ts                   |   2 +
+ tests/unit/signing/pdf.test.ts                     |  56 ++-
+ 18 files changed, 961 insertions(+), 99 deletions(-)
+diff --git a/src/app/(public)/s/[token]/page.tsx b/src/app/(public)/s/[token]/page.tsx
+index 37673bd..4af3384 100644
+--- a/src/app/(public)/s/[token]/page.tsx
++++ b/src/app/(public)/s/[token]/page.tsx
+@@ -1,16 +1,16 @@
+ import type { Metadata } from "next";
+ import { notFound } from "next/navigation";
+ import { cache } from "react";
+ import { DocumentFrame, SignaturePad, ViewNotice } from "@/components/signature-pad";
+-import { type SignerField, SignerFields, SignerPages } from "@/components/signing-fields-form";
+-import { fieldsForSigner } from "@/lib/signing/fields";
++import { type FilledField, FilledFields, InitialsPreview, type SignerField, SignerFields, SignerPages } from "@/components/signing-fields-form";
++import { fieldName, fieldsForSigner, valueWords } from "@/lib/signing/fields";
+ import { buttonVariants } from "@/components/ui/button";
+ import { formatDateTime } from "@/lib/format";
+ import { CONSENT_LINE, disclosureText } from "@/lib/signing/disclosure";
+ import { resolveSigningLink, SIGNER_ERRORS, signingLinkPath } from "@/lib/signing/link";
+ import { businessEmail } from "@/lib/signing/mail";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ 
+ // The signer link (Task 84a): no account, no login. The token is checked first; a dead or malformed one is the same 404. Reading the page
+ // records nothing (a link scanner GETs it): the page's script posts the view, and the one sign post records it when there is no script
+@@ -70,33 +70,42 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
+           <p className="meta">Any change to the file would change this fingerprint.</p>
+         </div>
+         <p className="text-sm">{`Would you like it on paper? Reply to the email from ${link.business}, and they will send you a paper copy free of charge.`}</p>
+       </main>
+     );
+   }
+ 
+   const db = scopedDb(createAdminSupabase(), link.clientId);
+   const { replyTo } = await businessEmail(db);
+   const lines = disclosureText({ name: link.business, replyTo });
+-  // Task 85b: this signer's own fields, in reading order
+-  const { data: fieldRows, error: fieldsError } = await db.select("signing_fields", "id, kind, page, x, y, w, h, required, label, prefill, value, signer_position").eq("request_id", link.requestId);
+-  if (fieldsError) throw new Error("Could not read the fields");
+-  const fields = fieldsForSigner(
+-    ((fieldRows ?? []) as (Omit<SignerField, "x" | "y" | "w" | "h"> & { x: number | string; y: number | string; w: number | string; h: number | string; signer_position: number })[]).map((f) => ({
+-      ...f,
+-      x: Number(f.x),
+-      y: Number(f.y),
+-      w: Number(f.w),
+-      h: Number(f.h),
+-    })),
+-    link.position,
++  // Task 85b: this signer's own fields, in reading order; fix round 1 (I1): every field already filled, by whom, with its value
++  const [{ data: fieldRows, error: fieldsError }, { data: signerRows, error: signersError }] = await Promise.all([
++    db.select("signing_fields", "id, kind, page, x, y, w, h, required, label, prefill, value, signer_position").eq("request_id", link.requestId),
++    db.select("signing_signers", "position, role").eq("request_id", link.requestId),
++  ]);
++  if (fieldsError || signersError) throw new Error("Could not read the fields");
++  const all = ((fieldRows ?? []) as (Omit<SignerField, "x" | "y" | "w" | "h"> & { x: number | string; y: number | string; w: number | string; h: number | string; signer_position: number })[]).map(
++    (f) => ({ ...f, x: Number(f.x), y: Number(f.y), w: Number(f.w), h: Number(f.h) }),
+   );
++  const fields = fieldsForSigner(all, link.position);
++  const roles = new Map(((signerRows ?? []) as { position: number; role: string | null }[]).map((s) => [s.position, s.role ?? "Signer"]));
++  const filled: FilledField[] = [...new Set(all.map((f) => f.signer_position))]
++    .sort((a, b) => a - b)
++    .flatMap((position) => fieldsForSigner(all, position))
++    .filter((f) => f.value !== null && (f.prefill !== null || f.signer_position !== link.position))
++    .sort((a, b) => Number(a.prefill === null) - Number(b.prefill === null))
++    .map((f) => {
++      const value = valueWords(f.kind, f.value!);
++      const by = f.prefill ? "Filled in from the record" : `Filled by signer ${f.signer_position} (${roles.get(f.signer_position) ?? "Signer"})`;
++      return { id: f.id, page: f.page, x: f.x, y: f.y, w: f.w, h: f.h, value, words: `${by}: ${fieldName(f)}: ${value}` };
++    });
++  const hasInitials = fields.some((f) => f.kind === "initials");
+   const frameTitle = `${link.title} (PDF, ${link.pageCount} ${link.pageCount === 1 ? "page" : "pages"})`;
+   return (
+     <main className="mx-auto flex w-full max-w-[90ch] flex-col gap-6 px-4 py-10 [overflow-wrap:anywhere] sm:px-6">
+       <ViewNotice />
+       <div className="flex flex-col gap-1">
+         <p className="meta">
+           {link.inPerson ? `You are signing in person on ${link.business}'s device.` : `${link.business} sent you this document to sign.`}
+         </p>
+         <h1 className="page-title">{link.title}</h1>
+       </div>
+@@ -127,42 +136,52 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
+         <h2 id="signing-disclosure" className="section-title">
+           Before you sign
+         </h2>
+         <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
+           {lines.map((line) => (
+             <li key={line}>{line}</li>
+           ))}
+         </ol>
+       </section>
+ 
+-      {fields.length > 0 && (
++      {filled.length > 0 && (
++        <section aria-labelledby="signing-filled" className="flex flex-col gap-3">
++          <h2 id="signing-filled" className="section-title">
++            Already filled in
++          </h2>
++          <FilledFields filled={filled} />
++        </section>
++      )}
++
++      {fields.length + filled.length > 0 && (
+         <section aria-labelledby="signing-pages" className="hidden flex-col gap-3 md:flex">
+           <h2 id="signing-pages" className="section-title">
+             Where your fields are
+           </h2>
+-          <SignerPages src={`${document}?in=page`} fields={fields} />
++          <SignerPages src={`${document}?in=page`} fields={fields} filled={filled} />
+         </section>
+       )}
+ 
+       <form method="post" action={`${base}/sign`} className="card flex flex-col gap-4 p-4">
+         <input type="hidden" name="method" value="typed" />
+         {fields.length > 0 && <SignerFields fields={fields} />}
+         <label className="flex items-start gap-3 text-sm font-medium">
+           <input type="checkbox" name="consent" required className="mt-0.5 size-6 shrink-0" />
+           <span>{CONSENT_LINE}</span>
+         </label>
+         <div className="flex flex-col gap-1">
+           <label htmlFor="signer-name" className="text-sm font-medium">
+             Type your name
+           </label>
+           <input id="signer-name" name="name" required maxLength={200} autoComplete="name" className="min-h-11 rounded-md border border-border bg-card px-3 text-base" />
+           <p className="meta">Your typed name is your signature.</p>
++          {hasInitials && <InitialsPreview />}
+         </div>
+         <SignaturePad />
+         <button type="submit" className={BUTTON + " self-start"}>
+           Sign and agree
+         </button>
+       </form>
+ 
+       <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
+         <form method="post" action={`${base}/paper`} className="flex flex-1 flex-col gap-2">
+           <p className="text-sm">{`Rather have it on paper? ${link.business} will send it to you. This link then stops working.`}</p>
+diff --git a/src/app/(public)/s/[token]/sign/route.ts b/src/app/(public)/s/[token]/sign/route.ts
+index b75dcdc..cc4d24f 100644
+--- a/src/app/(public)/s/[token]/sign/route.ts
++++ b/src/app/(public)/s/[token]/sign/route.ts
+@@ -123,30 +123,35 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
+ 
+     const { data: signerData, error: signersError } = await db
+       .select("signing_signers", "id, position, role, name, email, signed_name, method, signed_at, signature_document_id, expires_at")
+       .eq("request_id", link.requestId)
+       .order("position");
+     if (signersError) throw failure("read the signers", signersError.code);
+     const signers = (signerData ?? []) as unknown as SignerRow[];
+     const next = signers.find((s) => s.position > link.position);
+     // one time for the signed copy and the record (review M4)
+     const signedAt = new Date();
++    // fix round 1 (M1): the initials and the date the signed copy shows, made once here and stored as they are
++    const initials = initialsOf(name) || name.slice(0, 1);
++    const dateSigned = dateSignedText(signedAt, link.timeZone);
+     const drawing = png ? await storeSignature(db, admin, link.signerId, png) : undefined;
+     const complete = (extra: { p_signed_document_id?: number; p_signed_sha256?: string; p_next_token_hash?: string }) =>
+       db.rpc("signing_complete", {
+         p_signer_id: link.signerId,
+         p_method: method,
+         p_signed_name: name,
+         p_signed_document_id: (extra.p_signed_document_id ?? null) as number,
+         p_signed_sha256: (extra.p_signed_sha256 ?? null) as string,
+         ...who,
+         p_signed_at: signedAt.toISOString(),
++        p_initials: initials,
++        p_date_signed: dateSigned,
+         ...(drawing !== undefined && { p_signature_document_id: drawing }),
+         ...(extra.p_next_token_hash && { p_next_token_hash: extra.p_next_token_hash }),
+       });
+ 
+     if (next) {
+       // not the last signer: the next one's link, made here and seen only in their email (EN148)
+       const { token: nextToken, hash } = newLinkToken();
+       const { error } = await complete({ p_next_token_hash: hash });
+       if (error) {
+         await removeSigned(db, admin, drawing);
+@@ -167,23 +172,25 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
+       } catch (caught) {
+         console.error("signing link: the next signer's email failed", { code: (caught as { code?: unknown })?.code ?? "UNEXPECTED" });
+       }
+       return answered(request, token, link);
+     }
+ 
+     // the last signer: the signed copy carries every signer in order, each with their drawing or typed name and their own events. If it
+     // cannot be made, this signer's drawing goes again (fix round 1, M6)
+     let stored: { id: number; sha256: string };
+     try {
+-      stored = await storeSigned(db, admin, link.signerId, await stampLast(db, admin, link, signers, original, { name, method, png, signedAt, ip, userAgent }));
++      stored = await storeSigned(db, admin, link.signerId, await stampLast(db, admin, link, signers, original, { name, method, png, signedAt, ip, userAgent, initials, dateSigned }));
+     } catch (caught) {
+       await removeSigned(db, admin, drawing);
++      // fix round 1 (M8): a field on a page the document does not have is never left out of the copy; the signing waits for a new link
++      if (caught instanceof Error && caught.message === "FIELD_PAGE") return signerAnswer(request, token, { error: "FIELDS" }, 409);
+       throw caught;
+     }
+     const { error: completeError } = await complete({ p_signed_document_id: stored.id, p_signed_sha256: bytea(stored.sha256) });
+     if (completeError) {
+       await removeSigned(db, admin, stored.id, drawing); // the files of a signing that did not happen (review M2)
+       return signerAnswer(request, token, { error: signerCode(completeError) ?? "RETRY" }, 409);
+     }
+ 
+     // the signing stands whatever happens to these emails; each outcome is recorded on its signer. This signer's own emailed link is the
+     // one in use; anyone else (and a signer in person) gets a fresh link to the copy (EN152), issued only once their email may go.
+@@ -208,27 +215,27 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
+           }),
+         });
+       } catch (caught) {
+         console.error("signing link: a signed-copy email failed", { code: (caught as { code?: unknown })?.code ?? "UNEXPECTED" });
+       }
+     }
+     return answered(request, token, link);
+   });
+ }
+ 
+-type Current = { name: string; method: "typed" | "drawn"; png?: Uint8Array; signedAt: Date; ip: string | null; userAgent: string | null };
++type Current = { name: string; method: "typed" | "drawn"; png?: Uint8Array; signedAt: Date; ip: string | null; userAgent: string | null; initials: string; dateSigned: string };
+ 
+ // The signed copy the last signer's route stores: every signer in order, each with their drawing (read again from the vault) or typed name,
+ // their consent, whether they saw the document, their own events and, when hosted, the host's email; and every field (Task 85b). `current`
+ // is the signer signing now.
+ async function stampLast(db: ScopedDb, admin: ReturnType<typeof createAdminSupabase>, link: SigningLink, signers: SignerRow[], original: Uint8Array, current: Current) {
+-  const { name, method, png, signedAt, ip, userAgent } = current;
++  const { name, method, png, signedAt, ip, userAgent, initials, dateSigned } = current;
+   // the fields as they are now: this signer's own typed values were filled a moment ago (Task 85b)
+   const { data: fieldData, error: fieldsError } = await db.select("signing_fields", FIELD_COLUMNS).eq("request_id", link.requestId).order("id");
+   if (fieldsError) throw failure("read the fields", fieldsError.code);
+   const fields = (fieldData ?? []) as unknown as FieldRow[];
+   const { data: eventData, error: eventsError } = await db
+     .select("signing_events", "signer_id, kind, at, ip, user_agent, email, detail")
+     .in("signer_id", signers.map((s) => s.id))
+     .order("id")
+     .limit(MAX_EVENTS);
+   if (eventsError) throw failure("read the events", eventsError.code);
+@@ -262,32 +269,33 @@ async function stampLast(db: ScopedDb, admin: ReturnType<typeof createAdminSupab
+     original,
+     title: link.title,
+     business: link.business,
+     timeZone: link.timeZone,
+     originalSha256: link.originalSha256,
+     requestRef: String(link.requestId),
+     signers: stampSigners,
+     // Task 85b: every field in its box; this signer's own signing fields take what signing_complete stores for them in a moment
+     fields: fields.map((f) => {
+       const own = f.signer_position === link.position && (SIGNED_KINDS as readonly string[]).includes(f.kind);
+-      const value = !own ? f.value : f.kind === "initials" ? initialsOf(name) : f.kind === "date_signed" ? dateSignedText(signedAt, link.timeZone) : name;
++      const value = !own ? f.value : f.kind === "initials" ? initials : f.kind === "date_signed" ? dateSigned : name;
+       return {
+         page: f.page,
+         x: Number(f.x),
+         y: Number(f.y),
+         w: Number(f.w),
+         h: Number(f.h),
+         kind: f.kind,
+         value,
+         signerPosition: f.signer_position,
+         filledAt: own ? signedAt : f.filled_at ? new Date(f.filled_at) : null,
+         label: f.label,
++        prefill: f.prefill, // fix round 1 (I3)
+       };
+     }),
+   });
+ }
+ 
+ // Signed: back to the page (it now shows how far the document got), or, in person, a page asking for the device back (the link was one use).
+ function answered(request: Request, token: string, link: SigningLink): Response {
+   if (!link.inPerson) return signerAnswer(request, token, { done: "signed" });
+   if (request.headers.get("accept")?.includes("application/json")) return linkReply({ done: "signed" });
+   return endPage("Thank you for signing", `You signed "${link.title}". Please hand the device back.`);
+diff --git a/src/components/pdf-pages.tsx b/src/components/pdf-pages.tsx
+index d66e87e..312a103 100644
+--- a/src/components/pdf-pages.tsx
++++ b/src/components/pdf-pages.tsx
+@@ -109,21 +109,23 @@ function PageCanvas({ doc, page }: { doc: PDFDocumentProxy; page: number }) {
+     const draw = async () => {
+       const box = element.parentElement?.clientWidth ?? 0;
+       if (box === 0 || box === width) return;
+       width = box;
+       task?.cancel();
+       const proxy = await doc.getPage(page);
+       const base = proxy.getViewport({ scale: 1 });
+       const viewport = proxy.getViewport({ scale: (box / base.width) * Math.min(window.devicePixelRatio || 1, 2) });
+       element.width = Math.floor(viewport.width);
+       element.height = Math.floor(viewport.height);
+-      task = proxy.render({ canvas: element, viewport });
++      // fix round 1 (M4): no annotation is painted, so the canvas shows what the signed copy keeps (its pages lose /Annots)
++      const { AnnotationMode } = await import("pdfjs-dist");
++      task = proxy.render({ canvas: element, viewport, annotationMode: AnnotationMode.DISABLE });
+       await task.promise.catch(() => undefined); // cancelled by a newer draw
+     };
+     const watch = new ResizeObserver(() => void draw());
+     if (element.parentElement) watch.observe(element.parentElement);
+     void draw();
+     return () => {
+       watch.disconnect();
+       task?.cancel();
+     };
+   }, [doc, page]);
+diff --git a/src/components/signing-field-editor.tsx b/src/components/signing-field-editor.tsx
+index c51b4f2..5d0ef74 100644
+--- a/src/components/signing-field-editor.tsx
++++ b/src/components/signing-field-editor.tsx
+@@ -386,21 +386,21 @@ export function SigningFieldEditor({
+             inputMode="numeric"
+             min={0}
+             max={14}
+             defaultValue={template?.remind_every_days ?? 3}
+             hint="0 turns reminders off. At most 3 reminders are sent."
+             error={fieldErrors.template_remind}
+           />
+         </div>
+         <div className="flex flex-col gap-2">
+           <label className="flex items-start gap-2 text-sm">
+-            <input type="checkbox" name="template_not_excluded" className="mt-1 size-5 shrink-0" aria-describedby={listId} defaultChecked={!!template} />
++            <input type="checkbox" name="template_not_excluded" className="mt-1 size-5 shrink-0" aria-describedby={listId} /> {/* never ticked for them (fix round 1, M7) */}
+             <span>This document is none of the kinds listed below, which cannot be signed this way.</span>
+           </label>
+           <ul id={listId} className="meta ml-6 list-disc">
+             {excluded.map((kind) => (
+               <li key={kind}>{kind}</li>
+             ))}
+           </ul>
+         </div>
+         <FormError id="template-error" message={error} />
+         <p role="status" className="meta min-h-5">
+@@ -447,20 +447,32 @@ export function SigningFieldEditor({
+               <option key={s.key} value={s.key}>{`Signer ${i + 1} (${s.role.trim() || "no role yet"})`}</option>
+             ))}
+           </SelectField>
+           <TextField label="On page" id="tfield-page" type="number" inputMode="numeric" min={1} max={Math.max(1, pageCount)} value={addPage} onChange={(event) => setAddPage(clamp(Math.trunc(Number(event.target.value) || 1), 1, Math.max(1, pageCount)))} />
+           <Button type="button" id="tfield-add" disabled={!pdfSrc || pageCount === 0 || boxes.length >= MAX_FIELDS} onClick={() => addBox(addKind, addSigner, addPage)}>
+             Add field
+           </Button>
+         </div>
+ 
+         <p className="text-sm font-medium">{`Fields placed: ${boxes.length} of at most ${MAX_FIELDS}`}</p>
++        {/* fix round 1 (M6): every placed field is also a full-size button here, so a small box is never hard to choose (WCAG 2.5.8) */}
++        {boxes.length > 0 && (
++          <ul className="flex flex-wrap gap-2" aria-label="Placed fields">
++            {boxes.map((b) => (
++              <li key={b.key}>
++                <Button type="button" variant={b.key === selected ? "default" : "outline"} size="sm" className="h-auto min-h-6 max-w-full whitespace-normal text-left [overflow-wrap:anywhere]" aria-pressed={b.key === selected} onClick={() => (setSelected(b.key), focusBox(b.key))}>
++                  {`Choose ${boxWords(b)}`}
++                </Button>
++              </li>
++            ))}
++          </ul>
++        )}
+ 
+         {chosen && (
+           <fieldset className="flex min-w-0 flex-col gap-3 rounded-md border p-3">
+             <legend className="text-sm font-medium">{`Selected: ${boxWords(chosen)}`}</legend>
+             <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+               <TextField label="Page of this field" id="tbox-page" type="number" min={1} max={Math.max(1, pageCount)} value={chosen.page} onChange={(event) => changeBox(chosen.key, { page: clamp(Math.trunc(Number(event.target.value) || 1), 1, Math.max(1, pageCount)) })} />
+               {(["x", "y", "w", "h"] as const).map((part) => (
+                 <TextField
+                   key={part}
+                   label={{ x: "From left (%)", y: "From top (%)", w: "Width (%)", h: "Height (%)" }[part]}
+diff --git a/src/components/signing-fields-form.tsx b/src/components/signing-fields-form.tsx
+index df84598..f75cffb 100644
+--- a/src/components/signing-fields-form.tsx
++++ b/src/components/signing-fields-form.tsx
+@@ -1,91 +1,147 @@
+ "use client";
+ 
+-import { useSyncExternalStore } from "react";
++import { useEffect, useState, useSyncExternalStore } from "react";
+ import { PdfPages } from "@/components/pdf-pages";
+-import { FIELD_WORDS, type FieldKind, fieldName } from "@/lib/signing/fields";
++import { FIELD_WORDS, type FieldKind, fieldName, initialsOf } from "@/lib/signing/fields";
+ 
+ // The signer's own fields on the signer page (engine Task 85b): a plain list in reading order, inside the sign form, so signing without
+ // JavaScript still carries them (field-<id>; an unticked box is left out). What the signing fills itself (signature, initials, name, date)
+-// is listed in words; a value filled in from the record is shown as it is. On screens 768 px and wider, the pages are drawn beside the list
+-// with the signer's boxes marked (pdf.js in the browser only); a narrower screen has "Open the document".
++// is listed in words. Fix round 1 (I1): every field that already holds a value (one an earlier signer filled, or one filled in from the
++// record) is shown before signing, read-only, in words and on the pages. On screens 768 px and wider, the pages are drawn beside the list with
++// the signer's boxes marked and the values filled so far (pdf.js in the browser only); a narrower screen has "Open the document".
+ 
+ export type SignerField = { id: number; kind: FieldKind; page: number; x: number; y: number; w: number; h: number; required: boolean; label: string | null; prefill: string | null; value: string | null };
++/** A field that already holds a value, in words: "Filled by signer 1 (Client): Company name, page 1: Acme" (fix round 1, I1). */
++export type FilledField = { id: number; page: number; x: number; y: number; w: number; h: number; words: string; value: string };
+ 
+ const BY_SIGNING: Partial<Record<FieldKind, string>> = {
+   signature: "your signature goes here when you sign",
+   initials: "your initials go here when you sign",
+   name: "your name goes here when you sign",
+   date_signed: "today's date goes here when you sign",
+ };
++const MASKED = "Numbers that look like a card or Social Security number are kept masked.";
+ 
+-/** The fields as form inputs, in the order given (the page sorts them: page, top to bottom, left to right). */
++/** The fields as form inputs, in the order given (the page sorts them: page, top to bottom, left to right). Values from the record are listed apart. */
+ export function SignerFields({ fields }: { fields: SignerField[] }) {
++  const own = fields.filter((f) => !f.prefill);
++  if (own.length === 0) return null;
+   return (
+     <fieldset className="flex min-w-0 flex-col gap-3">
+       <legend className="mb-1 text-sm font-medium">Your fields, in page order</legend>
+       <ol className="flex flex-col gap-3">
+-        {fields.map((f) => {
++        {own.map((f) => {
+           const name = fieldName(f);
+           const id = `field-${f.id}`;
+-          if (f.kind === "text" && !f.prefill) {
++          if (f.kind === "text") {
+             return (
+               <li key={f.id} className="flex flex-col gap-1">
+                 <label htmlFor={id} className="text-sm font-medium">
+                   {f.required ? name : `${name} (optional)`}
+                 </label>
+-                <input id={id} name={id} required={f.required} maxLength={500} defaultValue={f.value ?? ""} autoComplete="off" className="min-h-11 rounded-md border border-border bg-card px-3 text-base" />
++                <input
++                  id={id}
++                  name={id}
++                  required={f.required}
++                  maxLength={500}
++                  defaultValue={f.value ?? ""}
++                  autoComplete="off"
++                  aria-describedby={`${id}-hint`}
++                  className="min-h-11 rounded-md border border-border bg-card px-3 text-base"
++                />
++                <p id={`${id}-hint`} className="meta">
++                  {MASKED}
++                </p>
+               </li>
+             );
+           }
+           if (f.kind === "checkbox") {
+             return (
+               <li key={f.id}>
+                 <label className="flex items-start gap-3 text-sm font-medium">
+                   <input type="checkbox" name={id} required={f.required} defaultChecked={f.value === "yes"} className="mt-0.5 size-6 shrink-0" />
+                   <span>{f.required ? `${name} (tick to agree)` : `${name} (optional)`}</span>
+                 </label>
+               </li>
+             );
+           }
+           return (
+             <li key={f.id} className="text-sm">
+-              {f.prefill ? `${name}: ${f.value ?? ""}` : `${name}: ${BY_SIGNING[f.kind] ?? FIELD_WORDS[f.kind]}`}
++              {`${name}: ${BY_SIGNING[f.kind] ?? FIELD_WORDS[f.kind]}`}
+             </li>
+           );
+         })}
+       </ol>
+     </fieldset>
+   );
+ }
+ 
++/** What is already filled in on the document (I1), read-only, in page order. */
++export function FilledFields({ filled }: { filled: FilledField[] }) {
++  return (
++    <ul className="flex flex-col gap-1 text-sm [overflow-wrap:anywhere]">
++      {filled.map((f) => (
++        <li key={f.id}>{f.words}</li>
++      ))}
++    </ul>
++  );
++}
++
++/**
++ * The initials the signing puts in the initials boxes (M2): the first letter of each word of the typed name, shown as it is typed. Without
++ * JavaScript the rule is shown in words.
++ */
++export function InitialsPreview() {
++  const [name, setName] = useState("");
++  useEffect(() => {
++    const input = document.getElementById("signer-name");
++    if (!(input instanceof HTMLInputElement)) return;
++    const read = () => setName(input.value);
++    input.addEventListener("input", read);
++    return () => input.removeEventListener("input", read);
++  }, []);
++  const initials = initialsOf(name);
++  return (
++    <p className="text-sm" aria-live="polite">
++      {initials ? `Your initials: ${initials}` : "Your initials are the first letter of each word of your typed name."}
++    </p>
++  );
++}
++
+ const WIDE = "(min-width: 768px)";
+ const subscribeWide = (onChange: () => void) => {
+   const query = window.matchMedia(WIDE);
+   query.addEventListener("change", onChange);
+   return () => query.removeEventListener("change", onChange);
+ };
+ 
+-/** The pages with the signer's boxes marked and named, on wide screens only (a narrow screen opens the document instead). */
+-export function SignerPages({ src, fields }: { src: string; fields: SignerField[] }) {
++/** The pages with the signer's boxes marked and named, and the values filled so far, on wide screens only (a narrow screen opens the document). */
++export function SignerPages({ src, fields, filled = [] }: { src: string; fields: SignerField[]; filled?: FilledField[] }) {
+   const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE).matches, () => false);
+   if (!wide) return null;
++  const place = (f: { x: number; y: number; w: number; h: number }) => ({ left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` });
+   return (
+     <PdfPages
+       src={src}
+-      overlay={(page) =>
+-        fields
+-          .filter((f) => f.page === page)
+-          .map((f) => (
+-            <div
+-              key={f.id}
+-              aria-hidden="true" // the list beside the pages names each field
+-              className="absolute flex items-start border-2 border-primary bg-primary/10"
+-              style={{ left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` }}
+-            >
+-              <span className="bg-primary px-1 text-xs leading-tight text-primary-foreground">{fieldName(f)}</span>
+-            </div>
+-          ))
+-      }
++      overlay={(page) => (
++        <>
++          {filled
++            .filter((f) => f.page === page)
++            .map((f) => (
++              // the list beside the pages says each value in words
++              <div key={`v${f.id}`} aria-hidden="true" className="absolute flex items-end overflow-hidden text-[10px] leading-tight text-black" style={place(f)}>
++                <span className="truncate bg-yellow-100 px-0.5">{f.value}</span>
++              </div>
++            ))}
++          {fields
++            .filter((f) => f.page === page && !f.prefill)
++            .map((f) => (
++              <div key={f.id} aria-hidden="true" className="absolute flex items-start border-2 border-primary bg-primary/10" style={place(f)}>
++                <span className="bg-primary px-1 text-xs leading-tight text-primary-foreground">{fieldName(f)}</span>
++              </div>
++            ))}
++        </>
++      )}
+     />
+   );
+ }
+diff --git a/src/lib/actions/signing.ts b/src/lib/actions/signing.ts
+index 4936721..b4332b3 100644
+--- a/src/lib/actions/signing.ts
++++ b/src/lib/actions/signing.ts
+@@ -134,38 +134,38 @@ export async function sendForSignature(input: {
+       } catch (caught) {
+         if ((caught as { code?: unknown }).code === "SG002") throw fail(message("SG002"));
+         throw caught;
+       }
+     }
+     const checked = await checkPdf(bytes);
+     if ("error" in checked) throw fail(checked.markup ? MARKUP : message("SG007"));
+     const fields = data.fields ?? [];
+     checkFields(fields, checked.pages, data.signers?.length ?? 1);
+     await dryRun(bytes, data.title, client, fields);
+-    const prefill = fields.some((f) => f.prefill) ? await prefillFor(supabase, client, data.contact_id, data.opportunity_id, fields) : {};
++    if (fields.some((f) => f.prefill)) await checkPrefill(supabase, client, data.contact_id, data.opportunity_id, fields);
+ 
+     // a minute over the chosen days, so a 1-day link is never read as shorter than a day by the database's own clock
+     const expiresAt = new Date(Date.now() + data.expires_in_days * DAY + 60_000).toISOString();
+     const { data: requestId, error } = await supabase.rpc("signing_create", {
+       p_client_id: data.client_id,
+       p_contact_id: data.contact_id,
+       p_opportunity_id: data.opportunity_id as number,
+       p_title: data.title,
+       p_source: data.source,
+       p_document_id: documentId,
+       p_original_sha256: bytea(sha256Hex(bytes)),
+       p_page_count: checked.pages,
+       p_expires_at: expiresAt,
+       p_remind_every_days: data.remind_every_days,
+       p_not_excluded: data.not_excluded,
+       ...(data.signers && { p_signers: data.signers }),
+-      ...(fields.length > 0 && { p_fields: fields, p_prefill: prefill }),
++      ...(fields.length > 0 && { p_fields: fields }),
+     });
+     if (error || requestId === null) throw sendRefused(error ?? {});
+     const emailed = await emailLink(db, requestId, expiresAt, client, false);
+     return { ok: true, data: { request_id: requestId, emailed } };
+   });
+ }
+ 
+ // Issues the link of the signer whose turn it is (the server's own token, C1) and sends their email: the request email to the first signer,
+ // the turn email to a later one (Send again after someone signed, Task 85a). Whether it went (a hold or block is recorded on the request,
+ // and the tick tries again, Task 84b).
+@@ -241,30 +241,33 @@ export async function startInPerson(input: { client_id: number; signer_id: numbe
+     } catch {
+       throw fail("The signing page could not be made, so in-person signing was stopped. Try again.");
+     }
+     return { ok: true, data: { path, expires_at: until } };
+   });
+ }
+ 
+ // ---------------------------------------------------------------- fields and templates (Task 85b)
+ 
+ const TEMPLATE_GONE = "This template was archived or no longer exists. Choose another one.";
++const PREFILL_MISSING = "Add the values this document fills in from the record (the contact, the deal, the business) first, or make those fields optional.";
++const TEMPLATE_CHANGED = "This template's document changed since it was saved. Ask an owner or admin to save the template again.";
+ 
+ // The database's refusals of a send, in words (the codes CODE_MESSAGES has words for go through dbFailure).
+ function sendRefused(error: { code?: string; message?: string }) {
+   const said = error.message ?? "";
+   if (error.code === "22023" && /deal/.test(said)) return fail("Choose one of this contact's deals.");
+   // Task 85a fix round 1: a team member entered by name and email (I1), a person twice (M3)
+   if (error.code === "SG011") return fail("Choose them as a team member: a team member signs from their own email link.");
+   if (error.code === "22023" && /once/.test(said)) return fail("Each person signs once. Remove the second one.");
+   if (error.code === "22023" && /template/.test(said)) return fail(TEMPLATE_GONE);
+   if (error.code === "22023" && /email address/.test(said)) return fail("Type each signer's email address with plain letters, numbers and symbols only.");
++  if (error.code === "22023" && /prefilled/.test(said)) return fail(PREFILL_MISSING);
+   return dbFailure(error, "send the document");
+ }
+ 
+ // Every field on a page of the document and for one of its signers; a signature field for each signer (SG010).
+ function checkFields(fields: Field[], pages: number, signers: number) {
+   if (fields.some((f) => f.page > pages)) throw fail(`Put each field on a page of the document (it has ${pages} ${pages === 1 ? "page" : "pages"}).`);
+   if (fields.some((f) => f.signer_position > signers)) throw fail("Choose one of the signers for each field.");
+   if (signersWithoutSignature(fields, signers).length > 0) throw fail(message("SG010"));
+ }
+ 
+@@ -283,22 +286,23 @@ async function dryRun(bytes: Uint8Array, title: string, client: { name: string;
+         { position: 1, role: "Signer", name: "Signer", email: "signer@example.com", method: "typed", signedAt: new Date(), opened: null, consent: { version: 1, sha256: "0".repeat(64) }, events: [] },
+       ],
+       fields: sample,
+     });
+   } catch {
+     throw fail(UNPREPARED);
+   }
+ }
+ 
+ // The values the fields fill in from the record (PREFILL_KEYS, I19), read with the member's session and resolved by the placeholders' own
+-// resolvers; a required one with no value is refused, naming it. The database masks them again.
+-async function prefillFor(
++// resolvers, only to name a required one with no value before sending. The database reads and masks the values itself (fix round 1, I4):
++// nothing here is passed to it.
++async function checkPrefill(
+   supabase: Supabase,
+   client: { id: number; name: string; timezone: string },
+   contactId: number,
+   opportunityId: number | null,
+   fields: readonly { prefill?: string | null; required: boolean }[],
+ ) {
+   const [contact, deal, location] = await Promise.all([
+     supabase.from("contacts").select("first_name, last_name, email").eq("id", contactId).eq("client_id", client.id).maybeSingle(),
+     opportunityId === null ? null : supabase.from("opportunities").select("name, value_cents").eq("id", opportunityId).eq("client_id", client.id).maybeSingle(),
+     supabase.from("locations").select("phone, address").eq("client_id", client.id).order("id").limit(1).maybeSingle(),
+@@ -314,21 +318,20 @@ async function prefillFor(
+     owner: null,
+     drafts: {},
+     event: {},
+     vars: {},
+   };
+   const values = prefillValues(fields, ctx);
+   const missing = missingPrefill(fields, values);
+   if (missing.length > 0) {
+     throw fail(`Add the ${missing.map((key) => PLACEHOLDERS[key]?.label.toLowerCase() ?? key).join(", ")} to the record first, or make that field optional.`);
+   }
+-  return values;
+ }
+ 
+ const templateSchema = z.object({
+   client_id: recordId(),
+   template_id: recordId().nullable(),
+   name: z.string().trim().min(1, "Give the template a name").max(120, "Use 120 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL),
+   title: z.string().trim().min(1, "Give the document a title").max(200, "Use 200 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL),
+   document_id: recordId(message("SG002")),
+   roles: rolesSchema,
+   expires_in_days: z.int("Use 1 to 60 days").min(1, "Use 1 to 60 days").max(60, "Use 1 to 60 days"),
+@@ -402,47 +405,56 @@ export async function archiveSigningTemplate(input: { client_id: number; templat
+ }
+ 
+ const fromTemplateSchema = z.object({
+   client_id: recordId(),
+   template_id: recordId("Choose a template"),
+   contact_id: recordId("Choose a contact"),
+   opportunity_id: recordId().nullable(),
+ });
+ 
+ /**
+- * Sends a template to a contact (any member who reaches the client): its document, signers and fields, the values filled in from the record
+- * (resolved here, masked by the database), its link days and reminders. The template's saver confirmed the exclusions (SG006). Then the
+- * server issues the first signer's link and emails it, as a one-off send does.
++ * Sends a template to a contact (any member who reaches the client): its document (read again and checked against the template's hash, fix
++ * round 1 M8), signers and fields, the values filled in from the record (read by the database, I4), its link days and reminders. The
++ * template's saver confirmed the exclusions (SG006). Then the server issues the first signer's link and emails it, as a one-off send does.
+  */
+ export async function sendFromTemplate(input: { client_id: number; template_id: number; contact_id: number; opportunity_id: number | null }): Promise<ActionResult<{ request_id: number; emailed: boolean }>> {
+   return attempt(async () => {
+-    const { data, supabase } = await begin(fromTemplateSchema, input);
++    const { data, supabase, userId } = await begin(fromTemplateSchema, input);
+     const client = await memberClient(supabase, data.client_id);
+-    const db = scopedDb(createAdminSupabase(), data.client_id);
++    const admin = createAdminSupabase();
++    const db = scopedDb(admin, data.client_id);
+     if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
+     const { data: template, error: templateError } = await supabase
+       .from("signing_templates")
+-      .select("expires_in_days, signing_fields(prefill, required)")
++      .select("expires_in_days, document_id, original_sha256, signing_fields(prefill, required)")
+       .eq("id", data.template_id)
+       .eq("client_id", data.client_id)
+       .is("archived_at", null)
+       .maybeSingle();
+     if (templateError) throw dbFailure(templateError, "read the template");
+     if (!template) throw fail(TEMPLATE_GONE);
+-    const prefill = await prefillFor(supabase, client, data.contact_id, data.opportunity_id, template.signing_fields);
++    await checkPrefill(supabase, client, data.contact_id, data.opportunity_id, template.signing_fields);
++    // the file as it was when the template was saved (signing_document_key: a live template's document, logged)
++    let bytes: Uint8Array;
++    try {
++      bytes = await readSealed(db, admin, template.document_id, userId);
++    } catch (caught) {
++      if ((caught as { code?: unknown }).code === "SG002") throw fail(message("SG002"));
++      throw caught;
++    }
++    if (sha256Hex(bytes) !== template.original_sha256.replace(/^\\x/, "")) throw fail(TEMPLATE_CHANGED);
+     // a minute over the chosen days, as a one-off send
+     const expiresAt = new Date(Date.now() + template.expires_in_days * DAY + 60_000).toISOString();
+     const { data: requestId, error } = await supabase.rpc("signing_create_from_template", {
+       p_client_id: data.client_id,
+       p_template_id: data.template_id,
+       p_contact_id: data.contact_id,
+       p_opportunity_id: data.opportunity_id as number,
+       p_expires_at: expiresAt,
+-      p_prefill: prefill,
+       p_remind_every_days: null as unknown as number, // the template's
+       p_not_excluded: true, // confirmed when the template was saved
+     });
+     if (error || requestId === null) throw sendRefused(error ?? {});
+     const emailed = await emailLink(db, requestId, expiresAt, client, false);
+     return { ok: true, data: { request_id: requestId, emailed } };
+   });
+ }
+diff --git a/src/lib/automation/describe.ts b/src/lib/automation/describe.ts
+index aa71314..f1530dc 100644
+--- a/src/lib/automation/describe.ts
++++ b/src/lib/automation/describe.ts
+@@ -88,20 +88,25 @@ export const REASON_TEXT: Record<string, string> = {
+   SG006: "the document was not confirmed as one that can be signed electronically",
+   // several signers in order (Task 85a)
+   SG008: "a required field of the document is empty", // Task 85b
+   SG009: "it is not this signer's turn yet",
+   SG011: "a team member signs from their own email link",
+   SG010: "each signer of the template needs a signature field",
+   SG012: "the team member no longer works on this client",
+   // Task 85b: "Send a document for signature"
+   SIGNER_NOT_MEMBER: "a team member who signs the template no longer works on this client",
+   TEMPLATE_GONE: "the template was archived or no longer exists",
++  // fix round 1 (M3)
++  SIGNING_ALREADY_SENT: "this step had already sent the document, so it was not sent again",
++  SIGNER_TWICE: "the same person is a signer of the template twice",
++  DEAL_NOT_CONTACTS: "the run's deal is not its contact's",
++  SIGNER_INVALID: "a signer of the template has no valid name or email address",
+   // a signing email whose outcome was lost (Task 84a review I4): it may have gone, so it is never sent again
+   OUTCOME_UNKNOWN: "it is not known whether the email went, so it is not sent again",
+   // a signing reminder whose fresh link could not be made (Task 84b): nothing went
+   LINK_FAILED: "the link could not be made, so nothing was sent",
+   // an owner step's turns (Task 68): engine_effect's EN002, which the executor records as NO_ASSIGNEE
+   NO_ASSIGNEE: "nobody in the step can take this record",
+   EN002: "nobody in the step can take this record",
+   // other workflows and calculations (Task 76): engine_effect's EN003 is recorded as TARGET_NOT_STARTABLE
+   TARGET_NOT_STARTABLE: "the other workflow is off or cannot be started by hand",
+   EN003: "the other workflow is off or cannot be started by hand",
+diff --git a/src/lib/automation/executors.ts b/src/lib/automation/executors.ts
+index 170a4c7..d75c486 100644
+--- a/src/lib/automation/executors.ts
++++ b/src/lib/automation/executors.ts
+@@ -225,53 +225,65 @@ const createEvent: Executor = async (ctx, _node, _key, step) => {
+   });
+   return { status: "done", providerRef: providerId };
+ };
+ 
+ // ---------------------------------------------------------------- "Send a document for signature" (Task 85b)
+ 
+ type SigningSend = { template_id: number; expires_in_days: number; remind_every_days: number };
+ const DAY_MS = 86_400_000;
+ // the database's refusals of the send, as the run log's codes (REASON_TEXT has words for each); all permanent: nothing was sent
+ const SIGNING_REFUSALS: Record<string, string> = { SG001: "SG001", SG002: "SG002", SG005: "SG005", SG010: "SG010", SG011: "SG011", SG012: "SIGNER_NOT_MEMBER" };
++// fix round 1 (M3): the 22023 refusals of a send, by the database's own message, as codes with words
++const SIGNING_22023: [RegExp, string][] = [
++  [/template/, "TEMPLATE_GONE"],
++  [/prefilled/, "MISSING_VALUE"],
++  [/once/, "SIGNER_TWICE"],
++  [/deal/, "DEAL_NOT_CONTACTS"],
++  [/email address|signer needs a name/, "SIGNER_INVALID"],
++];
+ 
+-// The template to the run's contact (its role "contact"), on the run's deal when it is a deal's run: its fields' values filled from the
+-// record (the placeholders' resolvers, I19), through signing_send_from_template with the service role (scopedDb, review C2), the first
+-// signer's link made here (only the server sees a token). Once the request exists the step is `sent`: at most once, it never sends a
+-// second request. The step's reminders are written to the request, then the request email goes to the first signer; a held or blocked
+-// email is retried by the tick (Task 84b), and its reason is the done step's note.
+-const signingSend: Executor = async (ctx, node, _key, step) => {
++// The template to the run's contact (its role "contact"), on the run's deal when it is a deal's run, through signing_send_from_template with
++// the service role (scopedDb, review C2), the first signer's link made here (only the server sees a token). The database fills the fields'
++// values from the record (fix round 1, I4); a required one with no value is named here first (MISSING_VALUE). Once the request exists the
++// step is `sent`: at most once. The step key is the request's (M3): a step run again after a lost answer finds the request it made and sends
++// nothing more (SIGNING_ALREADY_SENT; the tick retries an email that never went). The step's reminders are written to the request, then the
++// request email goes to the first signer; a held or blocked email is retried by the tick (Task 84b), and its reason is the done step's note.
++const signingSend: Executor = async (ctx, node, key, step) => {
+   const params = node.params as SigningSend;
+   if (ctx.run.contact_id === null) throw new ProviderError("NO_CONTACT", 400, false, null);
++  const { data: made, error: madeError } = await ctx.db.select("signing_requests", "id").eq("engine_key", key).maybeSingle();
++  if (madeError) throw new DbError("read the step's request", madeError.code);
++  if (made) return { status: "done", providerRef: `signing:${(made as { id: number }).id}`, code: "SIGNING_ALREADY_SENT" };
+   const deal = ctx.run.subject_type === "opportunity" ? ctx.run.subject_id : null;
+   const { data: fieldData, error: fieldsError } = await ctx.db.select("signing_fields", "prefill, required").eq("template_id", params.template_id);
+   if (fieldsError) throw new DbError("read the template's fields", fieldsError.code);
+   const fields = (fieldData ?? []) as { prefill: string | null; required: boolean }[];
+   const placeholders = await placeholderContext(ctx, fields.flatMap((f) => (f.prefill ? [f.prefill] : [])));
+-  const prefill = prefillValues(fields, placeholders);
+-  if (missingPrefill(fields, prefill).length > 0) throw new ProviderError("MISSING_VALUE", 400, false, null);
++  if (missingPrefill(fields, prefillValues(fields, placeholders)).length > 0) throw new ProviderError("MISSING_VALUE", 400, false, null);
+   const sender = ctx.providers.email ?? (await businessEmail(ctx.db)).sender;
+   if (!sender) throw new ProviderError("NO_EMAIL_SENDER", 400, false, null);
+ 
+   const { token, hash } = newLinkToken();
+   // a minute over the chosen days, as a member's send
+   const expiresAt = new Date(ctx.now + params.expires_in_days * DAY_MS + 60_000).toISOString();
+   const { data: requestId, error } = await ctx.db.rpc("signing_send_from_template", {
+     p_template_id: params.template_id,
+     p_contact_id: ctx.run.contact_id,
+     p_opportunity_id: deal as number, // null for a contact's run (the generated type cannot say a bigint argument may be null)
+     p_token_hash: hash,
+     p_expires_at: expiresAt,
+-    p_prefill: prefill,
+     p_workflow_id: ctx.run.workflow_id,
++    p_engine_key: key,
+   });
+   if (error?.code && Object.hasOwn(SIGNING_REFUSALS, error.code)) throw new ProviderError(SIGNING_REFUSALS[error.code]!, 400, false, null);
+-  if (error?.code === "22023" && /template/.test(error.message)) throw new ProviderError("TEMPLATE_GONE", 400, false, null);
++  const refused = error?.code === "22023" ? SIGNING_22023.find(([words]) => words.test(error.message))?.[1] : undefined;
++  if (refused) throw new ProviderError(refused, 400, false, null);
+   if (error || requestId === null) throw new DbError("send the document", error?.code);
+   step.sent = true; // the request exists: never again (carry 2)
+ 
+   const { error: remindError } = await ctx.db.update("signing_requests", { remind_every_days: params.remind_every_days }).eq("id", requestId);
+   if (remindError) throw new DbError("set the reminders", remindError.code);
+   const { data: first, error: firstError } = await ctx.db.select("signing_signers", "id, name").eq("request_id", requestId).eq("position", 1).maybeSingle();
+   if (firstError || !first) throw new DbError("read the first signer", firstError?.code);
+   const signer = first as { id: number; name: string | null };
+   const { data: title, error: titleError } = await ctx.db.select("signing_requests", "title").eq("id", requestId).maybeSingle();
+   if (titleError || !title) throw new DbError("read the request", titleError?.code);
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index e71c36f..58ae163 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -1504,28 +1504,28 @@ isOneToOne: false
+     },{
+       foreignKeyName: "signing_fields_client_id_template_id_fkey"
+       columns: ["client_id","template_id"]
+ isOneToOne: false
+       referencedRelation: "signing_templates"
+       referencedColumns: ["client_id","id"]
+     }
+                   ]
+                 },"signing_requests": {
+                   Row: {
+-                    "client_id": number,"contact_id": number | null,"created_at": string,"expires_in_days": number,"id": number,"opportunity_id": number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"remind_every_days": number,"sent_at": string,"sent_by": string | null,"signed_at": string | null,"signed_document_id": number | null,"signed_sha256": string | null,"source": string,"status": string,"template_id": number | null,"title": string,"updated_at": string,"voided_reason": string | null
++                    "client_id": number,"contact_id": number | null,"created_at": string,"engine_key": string | null,"expires_in_days": number,"id": number,"opportunity_id": number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"remind_every_days": number,"sent_at": string,"sent_by": string | null,"signed_at": string | null,"signed_document_id": number | null,"signed_sha256": string | null,"source": string,"status": string,"template_id": number | null,"title": string,"updated_at": string,"voided_reason": string | null
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "client_id": number,"contact_id"?: number | null,"created_at"?: string,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source": string,"status"?: string,"template_id"?: number | null,"title": string,"updated_at"?: string,"voided_reason"?: string | null
++                    "client_id": number,"contact_id"?: number | null,"created_at"?: string,"engine_key"?: string | null,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source": string,"status"?: string,"template_id"?: number | null,"title": string,"updated_at"?: string,"voided_reason"?: string | null
+                   }
+                   Update: {
+-                    "client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id"?: number,"original_sha256"?: string,"page_count"?: number,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source"?: string,"status"?: string,"template_id"?: number | null,"title"?: string,"updated_at"?: string,"voided_reason"?: string | null
++                    "client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"engine_key"?: string | null,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id"?: number,"original_sha256"?: string,"page_count"?: number,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source"?: string,"status"?: string,"template_id"?: number | null,"title"?: string,"updated_at"?: string,"voided_reason"?: string | null
+                   }
+                   Relationships: [
+                     {
+       foreignKeyName: "signing_requests_client_id_contact_id_fkey"
+       columns: ["client_id","contact_id"]
+ isOneToOne: false
+       referencedRelation: "contacts"
+       referencedColumns: ["client_id","id"]
+     },{
+       foreignKeyName: "signing_requests_client_id_fkey"
+@@ -2528,30 +2528,30 @@ isOneToOne: false
+                            },
+ "set_member_role":
+ { Args: { "p_client_ids"?: (number)[],"p_member_id": number,"p_role": string }; Returns: undefined
+                            },
+ "signed_document_counts":
+ { Args: Record<PropertyKey, never>; Returns: {
+               "client_id": number,"signed": number
+             }[]
+                            },
+ "signing_complete":
+-{ Args: { "p_client_id": number,"p_ip": string,"p_method": string,"p_next_token_hash"?: string,"p_signature_document_id"?: number,"p_signed_at": string,"p_signed_document_id": number,"p_signed_name": string,"p_signed_sha256": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
++{ Args: { "p_client_id": number,"p_date_signed"?: string,"p_initials"?: string,"p_ip": string,"p_method": string,"p_next_token_hash"?: string,"p_signature_document_id"?: number,"p_signed_at": string,"p_signed_document_id": number,"p_signed_name": string,"p_signed_sha256": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
+                            },
+ "signing_consent":
+ { Args: { "p_client_id": number,"p_disclosure_sha256": string,"p_disclosure_version": number,"p_ip": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
+                            },
+ "signing_create":
+-{ Args: { "p_client_id": number,"p_contact_id": number,"p_document_id": number,"p_expires_at": string,"p_fields"?: Json,"p_not_excluded": boolean,"p_opportunity_id": number,"p_original_sha256": string,"p_page_count": number,"p_prefill"?: Json,"p_remind_every_days": number,"p_signers"?: Json,"p_source": string,"p_title": string }; Returns: number
++{ Args: { "p_client_id": number,"p_contact_id": number,"p_document_id": number,"p_expires_at": string,"p_fields"?: Json,"p_not_excluded": boolean,"p_opportunity_id": number,"p_original_sha256": string,"p_page_count": number,"p_remind_every_days": number,"p_signers"?: Json,"p_source": string,"p_title": string }; Returns: number
+                            },
+ "signing_create_from_template":
+-{ Args: { "p_client_id": number,"p_contact_id": number,"p_expires_at": string,"p_not_excluded": boolean,"p_opportunity_id": number,"p_prefill": Json,"p_remind_every_days": number,"p_template_id": number }; Returns: number
++{ Args: { "p_client_id": number,"p_contact_id": number,"p_expires_at": string,"p_not_excluded": boolean,"p_opportunity_id": number,"p_remind_every_days": number,"p_template_id": number }; Returns: number
+                            },
+ "signing_decline":
+ { Args: { "p_client_id": number,"p_ip": string,"p_reason": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
+                            },
+ "signing_document_begin":
+ { Args: { "p_client_id": number,"p_kek_version": string,"p_mime"?: string,"p_signer_id": number,"p_size": number,"p_wrapped_key": string }; Returns: {
+               "id": number,"storage_path": string
+             }[]
+                            },
+ "signing_document_key":
+@@ -2596,21 +2596,21 @@ isOneToOne: false
+ "signing_message_finish":
+ { Args: { "p_client_id": number,"p_error_code": string,"p_message_id": number,"p_permanent"?: boolean,"p_provider_id": string }; Returns: undefined
+                            },
+ "signing_paper_requested":
+ { Args: { "p_client_id": number,"p_ip": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
+                            },
+ "signing_renew":
+ { Args: { "p_client_id": number,"p_expires_at": string,"p_request_id": number }; Returns: number
+                            },
+ "signing_send_from_template":
+-{ Args: { "p_client_id": number,"p_contact_id": number,"p_expires_at": string,"p_opportunity_id": number,"p_prefill": Json,"p_template_id": number,"p_token_hash": string,"p_workflow_id": number }; Returns: number
++{ Args: { "p_client_id": number,"p_contact_id": number,"p_engine_key": string,"p_expires_at": string,"p_opportunity_id": number,"p_template_id": number,"p_token_hash": string,"p_workflow_id": number }; Returns: number
+                            },
+ "signing_template_save":
+ { Args: { "p_client_id": number,"p_document_id": number,"p_expires_in_days": number,"p_fields": Json,"p_name": string,"p_not_excluded": boolean,"p_original_sha256": string,"p_page_count": number,"p_remind_every_days": number,"p_roles": Json,"p_template_id": number,"p_title": string }; Returns: number
+                            },
+ "signing_viewed":
+ { Args: { "p_client_id": number,"p_ip": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
+                            },
+ "signing_void":
+ { Args: { "p_client_id": number,"p_reason": string,"p_request_id": number }; Returns: undefined
+                            },
+diff --git a/src/lib/signing/fields.ts b/src/lib/signing/fields.ts
+index 6b11760..5e70fac 100644
+--- a/src/lib/signing/fields.ts
++++ b/src/lib/signing/fields.ts
+@@ -68,20 +68,23 @@ type Placed = { signer_position: number; page: number; x: number | string; y: nu
+ 
+ /** A signer's own fields, in reading order: page, then top to bottom, then left to right. */
+ export function fieldsForSigner<F extends Placed>(fields: readonly F[], position: number): F[] {
+   return fields.filter((f) => f.signer_position === position).sort((a, b) => a.page - b.page || Number(a.y) - Number(b.y) || Number(a.x) - Number(b.x));
+ }
+ 
+ /** A field in words: its label or its kind, and its page ("Initials, page 2"). */
+ export const fieldName = (f: { kind: string; page: number; label?: string | null }): string =>
+   `${f.label?.trim() || FIELD_WORDS[f.kind as FieldKind] || "Field"}, page ${f.page}`;
+ 
++/** A field's value in words: a ticked box says so (fix round 1, I1). */
++export const valueWords = (kind: string, value: string): string => (kind === "checkbox" ? "ticked" : value);
++
+ /** The signer's required fields still empty: the text and checkbox fields they fill (not those filled from the record, nor by signing). */
+ export function missingRequired(fields: readonly { id: number; kind: string; required: boolean; prefill?: string | null }[], values: Record<number, string | boolean | null | undefined>): number[] {
+   return fields
+     .filter((f) => (f.kind === "text" || f.kind === "checkbox") && f.required && !f.prefill)
+     .filter((f) => {
+       const value = values[f.id];
+       return value === undefined || value === null || value === false || (typeof value === "string" && value.trim() === "");
+     })
+     .map((f) => f.id);
+ }
+diff --git a/src/lib/signing/link.ts b/src/lib/signing/link.ts
+index b1679e5..5fa662a 100644
+--- a/src/lib/signing/link.ts
++++ b/src/lib/signing/link.ts
+@@ -182,20 +182,21 @@ export async function signingRoute(admin: SupabaseClient<Database>, token: strin
+     return linkReply({ error: "Try again" }, 500);
+   }
+ }
+ 
+ // What the signer page says for a refused step (the codes' words, as CODE_MESSAGES has them for staff, plus the page's own).
+ export const SIGNER_ERRORS: Record<string, string> = {
+   SG003: "Tick the box to agree to sign electronically first.",
+   SG004: "This document changed after it was sent. Ask the sender for a new link.",
+   SG005: "This document can no longer be signed.",
+   SG008: "Fill every required field first.", // Task 85b
++  FIELDS: "This document's fields do not fit its pages. Ask the sender for a new link.", // Task 85b fix round 1 (M8)
+   SG009: "It is not your turn to sign yet. You will get an email when it is.",
+   NAME: "Type your full name, 200 characters or fewer.",
+   REASON: "Use 500 characters or fewer for the reason, with no special characters.",
+   DRAWING: "Draw your signature again, or type your name instead.",
+   RETRY: "Something went wrong. Please try again.",
+ };
+ 
+ /**
+  * A step's answer: JSON to a page script (it asks for JSON), else a 303 back to the signer page with `?done=` or `?error=` (a form post
+  * without JavaScript, I2). The Location is a path: the browser resolves it on the link's own origin.
+diff --git a/src/lib/signing/pdf.ts b/src/lib/signing/pdf.ts
+index 1fc804c..ce73009 100644
+--- a/src/lib/signing/pdf.ts
++++ b/src/lib/signing/pdf.ts
+@@ -167,20 +167,22 @@ export type StampField = {
+   page: number;
+   x: number;
+   y: number;
+   w: number;
+   h: number;
+   kind: FieldKind;
+   value: string | null;
+   signerPosition: number;
+   filledAt: Date | null;
+   label?: string | null;
++  // filled in from the record when the request was sent (fix round 1, I3): the request's value, never the signer's own entry
++  prefill?: string | null;
+ };
+ 
+ export type StampInput = {
+   original: Uint8Array;
+   title: string;
+   business: string;
+   timeZone: string;
+   originalSha256: string;
+   requestRef: string;
+   signers: StampSigner[];
+@@ -208,46 +210,58 @@ const EVENT_WORDS: Record<string, string> = {
+   downloaded: "Signed copy downloaded",
+   tamper_detected: "File check failed",
+ };
+ 
+ const utc = (at: Date) => `${at.toISOString().slice(0, 19).replace("T", " ")} UTC`;
+ const local = (at: Date, timeZone: string) =>
+   new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "long", timeZone }).format(at);
+ const inPerson = (host: string) => `Signed in person on the business's device, hosted by ${host}`;
+ const inOrder = (signers: StampSigner[]) => [...signers].sort((a, b) => a.position - b.position);
+ 
++// A field's value as the certificate prints it: a ticked box in words, anything else whole.
++const valueWords = (f: StampField) => (f.kind === "checkbox" ? "ticked" : f.value ?? "");
++
+ /** The certificate's lines, before wrapping: what was signed, then each signer in order with how they signed and their first 50 events. */
+ export function certificateLines(input: StampInput & { pages: number }): string[] {
+   return [
+     `Document: ${input.title}`,
+     `Reference: ${input.requestRef}`,
+     `Pages in the original: ${input.pages}`,
+     `Original document SHA-256: ${input.originalSha256}`,
+     `Sent by: ${input.business}`,
++    // fix round 1 (I3): the values the business filled in from its records when it sent the request, in full (I2)
++    ...(input.fields ?? [])
++      .filter((f) => f.prefill && f.value)
++      .sort((a, b) => a.page - b.page || a.y - b.y)
++      .map((f) => `Filled in from the record when sent: ${fieldName(f)}${f.filledAt ? `, ${utc(f.filledAt)}` : ""}: ${valueWords(f)}`),
+     `Signers, in the order they signed: ${input.signers.length}`,
+     ...inOrder(input.signers).flatMap((signer) => {
+       const shown = signer.events.slice(0, CERTIFICATE_EVENTS);
+       const more = signer.events.length - shown.length;
+       return [
+         "",
+         `Signer ${signer.position} (${signer.role}): ${signer.name} <${signer.email}>`,
+         `Agreement to electronic records: version ${signer.consent.version}, text SHA-256 ${signer.consent.sha256}`,
+         `Opened the document before signing: ${signer.opened === "opened" ? "Yes, opened it" : signer.opened === "shown" ? "Yes, shown on the signing page" : "No"}`,
+         `Signature: ${signer.method === "typed" ? "typed name" : "drawn by hand"}, adopted by pressing "Sign and agree"`,
+         `Signed at: ${utc(signer.signedAt)} (${local(signer.signedAt, input.timeZone)})`,
+         ...signedFrom(signer.events).map((line) => `Signed ${line.charAt(0).toLowerCase()}${line.slice(1)}`),
+         ...(signer.inPersonHost ? [inPerson(signer.inPersonHost)] : []),
+-        // what they filled in, and when (the context of the signing: verify-first row 23)
++        // what they filled in, when, and its whole value (the context of the signing: verify-first row 23; fix round 1, I2 and I3)
+         ...(input.fields ?? [])
+-          .filter((f) => f.signerPosition === signer.position && f.filledAt && f.value)
++          .filter((f) => f.signerPosition === signer.position && f.filledAt && f.value && !f.prefill)
+           .sort((a, b) => a.filledAt!.getTime() - b.filledAt!.getTime() || a.page - b.page)
+-          .map((f) => `Field filled: ${fieldName(f)}, ${utc(f.filledAt!)}`),
++          .map((f) => `Field filled: ${fieldName(f)}, ${utc(f.filledAt!)}: ${valueWords(f)}`),
++        // fix round 1 (M2): a drawn signature goes in the signature boxes; the initials boxes get the initials of the typed name
++        ...(signer.method === "drawn" && (input.fields ?? []).some((f) => f.signerPosition === signer.position && f.kind === "initials")
++          ? ["Initials: typed from the signed name"]
++          : []),
+         `Events (UTC, then ${input.timeZone}):`,
+         ...shown.map((e) => {
+           const at = new Date(e.at);
+           return `${utc(at)} | ${local(at, input.timeZone)} | ${EVENT_WORDS[e.kind] ?? e.kind} | IP ${e.ip ?? "not recorded"} | ${(e.userAgent ?? "no browser recorded").slice(0, 120)}`;
+         }),
+         ...(more > 0 ? [`and ${more} more, kept with the request`] : []),
+       ];
+     }),
+   ];
+ }
+@@ -281,21 +295,23 @@ export async function stampSigned(input: StampInput): Promise<Uint8Array> {
+     page.drawText(footer, { x: 24, y: 12, size: 8, font: regular, color: rgb(0.2, 0.2, 0.2) });
+   }
+ 
+   const fields = input.fields ?? [];
+   if (fields.length > 0) {
+     // Task 85b: every filled field in its box, in the page's own space (rotation and CropBox)
+     const drawings = new Map<number, PDFImage>();
+     for (const signer of input.signers) if (signer.method === "drawn" && signer.png) drawings.set(signer.position, await doc.embedPng(signer.png));
+     for (const field of fields) {
+       const page = pages[field.page - 1];
+-      if (page) drawField(page, field, { regular, script, drawing: drawings.get(field.signerPosition) });
++      // fix round 1 (M8): a field never silently left out of the signed copy
++      if (!page) throw new Error("FIELD_PAGE");
++      drawField(page, field, { regular, script, drawing: drawings.get(field.signerPosition) });
+     }
+   } else {
+     await signaturePages(doc, input, { regular, bold, script });
+   }
+ 
+   // the certificate
+   const certificate = doc.addPage(LETTER);
+   const at = writeLines(doc, { page: certificate, y: LETTER[1] - MARGIN }, ["Signing certificate"], bold, 16);
+   const lines = certificateLines({ ...input, pages: source.getPageCount() }).flatMap((line) => wrap(line, regular, 8, WIDTH));
+   writeLines(doc, { page: at.page, y: at.y - 6 }, lines, regular, 8);
+@@ -364,49 +380,66 @@ export function pagePoint(page: PageBox, u: number, v: number): [number, number]
+       return [x + v * w, y + u * h];
+     case 180:
+       return [x + (1 - u) * w, y + v * h];
+     case 270:
+       return [x + (1 - v) * w, y + (1 - u) * h];
+     default:
+       return [x + u * w, y + (1 - v) * h];
+   }
+ }
+ 
+-// One field in its box: a checkbox's mark, a drawn signature or initials as the signer's image, anything else as text sized to the box. It
+-// is turned with the page, so it reads upright as displayed, and starts from the box's displayed bottom-left corner.
++// The page as pdf.js displays it (fix round 1, M5): the CropBox, corners in order, cut to the MediaBox.
++function shownBox(page: PDFPage): { x: number; y: number; width: number; height: number } {
++  const ordered = (r: { x: number; y: number; width: number; height: number }) => ({
++    x0: Math.min(r.x, r.x + r.width), x1: Math.max(r.x, r.x + r.width), y0: Math.min(r.y, r.y + r.height), y1: Math.max(r.y, r.y + r.height),
++  });
++  const crop = ordered(page.getCropBox());
++  const media = ordered(page.getMediaBox());
++  const x0 = Math.max(crop.x0, media.x0);
++  const y0 = Math.max(crop.y0, media.y0);
++  const x1 = Math.min(crop.x1, media.x1);
++  const y1 = Math.min(crop.y1, media.y1);
++  return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : { x: media.x0, y: media.y0, width: media.x1 - media.x0, height: media.y1 - media.y0 };
++}
++
++// One field in its box: a checkbox's mark, a drawn signature as the signer's image, anything else (initials too, fix round 1 M2) as text
++// sized to the box. It is turned with the page, so it reads upright as displayed, and starts from the box's displayed bottom-left corner.
++// A value too long for its box at 4 pt is cut and ends in "…"; the certificate holds it whole (fix round 1, I2).
+ function drawField(page: PDFPage, field: StampField, fonts: { regular: PDFFont; script: PDFFont; drawing?: PDFImage }) {
+   if (!field.value) return;
+-  const crop = page.getCropBox();
++  const crop = shownBox(page);
+   const angle = (((page.getRotation().angle % 360) + 360) % 360);
+   const box: PageBox = { ...crop, rotation: angle };
+   const across = angle % 180 === 0 ? crop.width : crop.height; // the page as displayed, in points
+   const down = angle % 180 === 0 ? crop.height : crop.width;
+   const width = field.w * across;
+   const height = field.h * down;
+   const rotate = degrees(angle);
+   const pad = Math.min(2, width / 10, height / 10);
+   // a point `dx` points right of and `dy` points above the box's displayed bottom-left corner
+   const from = (dx: number, dy: number) => pagePoint(box, field.x + dx / across, field.y + field.h - dy / down);
+ 
+-  if ((field.kind === "signature" || field.kind === "initials") && fonts.drawing) {
++  if (field.kind === "signature" && fonts.drawing) {
+     const image = fonts.drawing;
+     const scale = Math.min((width - 2 * pad) / image.width, (height - 2 * pad) / image.height);
+     const [x, y] = from(pad, pad);
+     page.drawImage(image, { x, y, width: image.width * scale, height: image.height * scale, rotate });
+     return;
+   }
+   const font = field.kind === "signature" || field.kind === "initials" ? fonts.script : fonts.regular;
+   let shown = field.kind === "checkbox" ? "X" : winAnsi(field.value);
+   let size = Math.max(4, Math.min(height * 0.75, 24));
+   while (size > 4 && font.widthOfTextAtSize(shown, size) > width - 2 * pad) size -= 0.5;
+-  // ponytail: a value too long for its box at 4 pt is cut at the box's edge (the record keeps it whole)
+-  while (shown.length > 1 && font.widthOfTextAtSize(shown, size) > width - 2 * pad) shown = shown.slice(0, -1);
++  if (font.widthOfTextAtSize(shown, size) > width - 2 * pad) {
++    while (shown.length > 1 && font.widthOfTextAtSize(`${shown}…`, size) > width - 2 * pad) shown = shown.slice(0, -1);
++    shown = `${shown}…`;
++  }
+   const dx = field.kind === "checkbox" ? Math.max(pad, (width - font.widthOfTextAtSize(shown, size)) / 2) : pad;
+   const [x, y] = from(dx, Math.max(pad, (height - size) / 2) + size * 0.2);
+   page.drawText(shown, { x, y, size, font, rotate, color: rgb(0, 0, 0) });
+ }
+ 
+ // ---------------------------------------------------------------- a drawn signature
+ 
+ const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+ 
+ /** A drawn signature the page may send: a PNG (by its first bytes, then its IHDR) of at most 1200 x 400 pixels. */
+diff --git a/supabase/migrations/20261013214752_signing_fields_fixes.sql b/supabase/migrations/20261013214752_signing_fields_fixes.sql
+new file mode 100644
+index 0000000..c015dcb
+--- /dev/null
++++ b/supabase/migrations/20261013214752_signing_fields_fixes.sql
+@@ -0,0 +1,464 @@
++-- Automation engine Task 85b, fix round 1 (task-85b-review.md I4, M1, M3, M8). 20261013203551_signing_fields.sql stays as committed; every
++-- function changed here is re-created from its newest body (named above each), with its grants restated; a changed signature is dropped and
++-- created again (no overloads).
++--  * I4: the values a field fills in from the record are read here, from the request's contact and deal, the client and its first location
++--    (private.signing_prefill_value; the deal value as formatMoney writes it), never taken from the caller: p_prefill is gone from
++--    signing_create, signing_create_from_template and signing_send_from_template, and from private.signing_start and signing_put_fields.
++--  * M1: signing_complete takes the initials and the date the signed copy shows (p_initials, p_date_signed: made once by the signer route,
++--    checked here); without them it derives both as before.
++--  * M3: signing_requests.engine_key, unique per client: signing_send_from_template takes the step's key and a repeat of the step returns the
++--    request it already made.
++--  * M8: signing_document_key admits a live template's document, so the server checks the file against the template's hash before a member's
++--    send.
++
++-- ---------------------------------------------------------------- one request per engine step (M3)
++
++alter table public.signing_requests add column engine_key text check (char_length(engine_key) between 1 and 200);
++alter table public.signing_requests add constraint signing_requests_client_id_engine_key_key unique (client_id, engine_key);
++
++-- ---------------------------------------------------------------- values from the record (I4)
++
++-- A PREFILL_KEYS value for a request (src/lib/automation/placeholders.ts resolves the same keys for a workflow's texts): the contact's first
++-- name, last name and email, the deal's name and value ("$4,660.00", as formatMoney), the client's name, and its first location's address
++-- and phone. Null when the record has none.
++create function private.signing_prefill_value(p_client_id bigint, p_contact_id bigint, p_opportunity_id bigint, p_key text) returns text
++language sql stable set search_path = ''
++as $$
++  select nullif(btrim(case p_key
++    when 'contact.first_name' then (select k.first_name from public.contacts k where k.id = p_contact_id and k.client_id = p_client_id)
++    when 'contact.last_name' then (select k.last_name from public.contacts k where k.id = p_contact_id and k.client_id = p_client_id)
++    when 'contact.email' then (select k.email from public.contacts k where k.id = p_contact_id and k.client_id = p_client_id)
++    when 'opportunity.name' then (select o.name from public.opportunities o where o.id = p_opportunity_id and o.client_id = p_client_id)
++    when 'opportunity.value' then (select '$' || to_char(o.value_cents / 100.0, 'FM999,999,999,990.00') from public.opportunities o
++                                   where o.id = p_opportunity_id and o.client_id = p_client_id)
++    when 'business.name' then (select c.name from public.clients c where c.id = p_client_id)
++    when 'business.address' then (select l.address from public.locations l where l.client_id = p_client_id order by l.id limit 1)
++    when 'business.phone' then (select l.phone from public.locations l where l.client_id = p_client_id order by l.id limit 1)
++  end), '');
++$$;
++revoke execute on function private.signing_prefill_value(bigint, bigint, bigint, text) from public, anon, authenticated, service_role;
++
++drop function public.signing_create(bigint, bigint, bigint, text, text, bigint, bytea, int, timestamptz, int, boolean, jsonb, jsonb, jsonb);
++drop function public.signing_create_from_template(bigint, bigint, bigint, bigint, timestamptz, jsonb, int, boolean);
++drop function public.signing_send_from_template(bigint, bigint, bigint, bigint, bytea, timestamptz, jsonb, bigint);
++drop function private.signing_start(bigint, bigint, bigint, text, text, bigint, bytea, int, timestamptz, int, jsonb, uuid, bigint, jsonb, jsonb, bytea, jsonb);
++drop function private.signing_put_fields(bigint, bigint, jsonb, jsonb, int);
++drop function public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea);
++
++-- As in 20261013203551_signing_fields.sql (its only body), with the values read from the record (I4).
++create function private.signing_put_fields(p_client_id bigint, p_request_id bigint, p_fields jsonb, p_signers int) returns void
++language plpgsql set search_path = ''
++as $$
++begin
++  if p_fields is null or p_fields = '[]'::jsonb then
++    return;
++  end if;
++  if jsonb_typeof(p_fields) is distinct from 'array' or jsonb_array_length(p_fields) > 100 then
++    raise exception 'at most 100 fields' using errcode = '22023';
++  end if;
++  insert into public.signing_fields (client_id, request_id, signer_position, kind, page, x, y, w, h, required, label, prefill, value, filled_at)
++  select p_client_id, p_request_id, (e ->> 'signer_position')::smallint, e ->> 'kind', (e ->> 'page')::int, (e ->> 'x')::numeric(6, 5), (e ->> 'y')::numeric(6, 5),
++         (e ->> 'w')::numeric(6, 5), (e ->> 'h')::numeric(6, 5), coalesce((e ->> 'required')::boolean, true), nullif(btrim(e ->> 'label'), ''), e ->> 'prefill',
++         v.value, case when v.value is not null then now() end
++  from jsonb_array_elements(p_fields) with ordinality as x (e, n)
++  cross join lateral (select left(nullif(btrim(private.redact_text(private.signing_prefill_value(p_client_id, q.contact_id, q.opportunity_id, e ->> 'prefill'))), ''), 500)
++                      as value
++                      from public.signing_requests q where q.id = p_request_id) v
++  order by x.n;
++  if exists (select 1 from public.signing_fields f where f.request_id = p_request_id and f.prefill is not null and f.required and f.value is null) then
++    raise exception 'a prefilled field has no value' using errcode = '22023';
++  end if;
++  if exists (select 1 from generate_series(1, p_signers) g
++             where not exists (select 1 from public.signing_fields f where f.request_id = p_request_id and f.signer_position = g and f.kind = 'signature')) then
++    raise exception 'Each signer needs at least one signature field.' using errcode = 'SG010';
++  end if;
++end;
++$$;
++revoke execute on function private.signing_put_fields(bigint, bigint, jsonb, int) from public, anon, authenticated, service_role;
++
++-- As in 20261013203551_signing_fields.sql (its only body), with no caller values (I4) and the engine step's key (M3).
++create function private.signing_start(p_client_id bigint, p_contact_id bigint, p_opportunity_id bigint, p_title text, p_source text,
++  p_document_id bigint, p_original_sha256 bytea, p_page_count int, p_expires_at timestamptz, p_remind_every_days int, p_signers jsonb,
++  p_sent_by uuid, p_template_id bigint, p_fields jsonb, p_first_hash bytea, p_audit jsonb, p_engine_key text) returns bigint
++language plpgsql set search_path = ''
++as $$
++declare
++  k public.contacts;
++  r public.signing_requests;
++  v_signers jsonb := coalesce(p_signers, '[{"position": 1, "role": null, "signer": "contact"}]');
++  v_n int;
++  v_entry jsonb;
++  v_who jsonb;
++  v_position int;
++  v_user uuid;
++  v_name text;
++  v_email text;
++  v_signer bigint;
++  v_first bigint;
++  v_agency bigint;
++begin
++  select * into k from public.contacts x where x.id = p_contact_id and x.client_id = p_client_id;
++  if k.id is null then
++    raise exception 'contact not found' using errcode = '23503';
++  end if;
++  -- the signers: 1 to 10, numbered 1 to n with no gap, each with a role in words (when given), at most one the contact
++  if jsonb_typeof(v_signers) is distinct from 'array' or jsonb_array_length(v_signers) not between 1 and 10 then
++    raise exception 'one to ten signers' using errcode = '22023';
++  end if;
++  v_n := jsonb_array_length(v_signers);
++  if (select count(distinct (e ->> 'position')::int) from jsonb_array_elements(v_signers) e
++      where jsonb_typeof(e -> 'position') = 'number' and e ->> 'position' ~ '^[0-9]{1,2}$' and (e ->> 'position')::int between 1 and v_n) <> v_n then
++    raise exception 'number the signers 1 to n with no gap' using errcode = '22023';
++  end if;
++  if p_signers is not null and exists (select 1 from jsonb_array_elements(v_signers) e
++                                       where jsonb_typeof(e -> 'role') is distinct from 'string' or char_length(btrim(e ->> 'role')) not between 1 and 60
++                                          or e ->> 'role' ~ '[[:cntrl:]]') then
++    raise exception 'each signer needs a role' using errcode = '22023';
++  end if;
++  if (select count(*) from jsonb_array_elements(v_signers) e where e -> 'signer' = '"contact"') > 1 then
++    raise exception 'at most one signer is the contact' using errcode = '22023';
++  end if;
++  if p_opportunity_id is not null
++     and not exists (select 1 from public.opportunities o where o.id = p_opportunity_id and o.client_id = p_client_id and o.contact_id = p_contact_id) then
++    raise exception 'the deal is not this contact''s' using errcode = '22023';
++  end if;
++  if p_expires_at is null or p_expires_at < now() + interval '1 day' or p_expires_at > now() + interval '60 days 1 hour' then
++    raise exception 'a link lasts 1 to 60 days' using errcode = '22023';
++  end if;
++  if p_first_hash is not null and octet_length(p_first_hash) <> 32 then
++    raise exception 'not a token hash' using errcode = '22023';
++  end if;
++
++  insert into public.signing_requests (client_id, contact_id, opportunity_id, title, source, original_document_id, original_sha256, page_count,
++                                       remind_every_days, sent_by, expires_in_days, template_id, engine_key)
++  values (p_client_id, p_contact_id, p_opportunity_id, btrim(p_title), p_source, p_document_id, p_original_sha256, p_page_count,
++          p_remind_every_days, p_sent_by, greatest(1, least(60, floor(extract(epoch from p_expires_at - now()) / 86400)::int)), p_template_id,
++          p_engine_key)
++  returning * into r;
++  for v_entry in select e from jsonb_array_elements(v_signers) e order by (e ->> 'position')::int loop
++    v_who := v_entry -> 'signer';
++    v_position := (v_entry ->> 'position')::int;
++    v_user := null;
++    if v_who = '"contact"' then
++      v_name := left(nullif(btrim(concat_ws(' ', nullif(btrim(k.first_name), ''), nullif(btrim(k.last_name), ''))), ''), 200);
++      v_email := nullif(btrim(k.email), '');
++      if v_email is null then
++        raise exception 'This contact has no email address.' using errcode = 'SG001';
++      end if;
++    elsif jsonb_typeof(v_who) = 'object' and v_who ? 'user_id' and (select count(*) from jsonb_object_keys(v_who)) = 1 then
++      if v_who ->> 'user_id' !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
++        raise exception 'not a team member' using errcode = '22023';
++      end if;
++      v_user := (v_who ->> 'user_id')::uuid;
++      if p_client_id not in (select private.client_ids_of(v_user)) then
++        raise exception 'This team member no longer works on this client.' using errcode = 'SG012';
++      end if;
++      select nullif(btrim(u.email), ''), left(nullif(btrim(u.raw_user_meta_data ->> 'full_name'), ''), 200) into v_email, v_name
++      from auth.users u where u.id = v_user;
++      if v_name ~ '[[:cntrl:]]' then
++        v_name := null;
++      end if;
++      if v_email is null then
++        raise exception 'This team member has no email address.' using errcode = 'SG001';
++      end if;
++    elsif jsonb_typeof(v_who) = 'object' and v_who ? 'name' and v_who ? 'email' and (select count(*) from jsonb_object_keys(v_who)) = 2 then
++      v_name := nullif(btrim(v_who ->> 'name'), '');
++      v_email := nullif(btrim(v_who ->> 'email'), '');
++      if v_name is null or char_length(v_name) > 200 or v_name ~ '[[:cntrl:]]' then
++        raise exception 'a signer needs a name' using errcode = '22023';
++      end if;
++      if v_email is null then
++        raise exception 'This signer has no email address.' using errcode = 'SG001';
++      end if;
++      -- Task 85a fix round 1 (I1): a team member is chosen as one, so they sign from their own link and are never signed for in person
++      if private.signing_member_email(p_client_id, v_email) then
++        raise exception 'Choose them as a team member: a team member signs from their own email link.' using errcode = 'SG011';
++      end if;
++      -- ASCII-printable only (Task 85a re-review): no address that only looks like another one
++      if char_length(v_email) > 320 or v_email !~ '^[!-~]+$' or v_email !~ '^[^@[:space:][:cntrl:]]+@[^@[:space:][:cntrl:]]+\.[^@[:space:][:cntrl:]]+$' then
++        raise exception 'not an email address' using errcode = '22023';
++      end if;
++    else
++      raise exception 'not a signer' using errcode = '22023';
++    end if;
++    -- C1: the first link is the server's own hash (the engine's) or a hash nobody holds until the server issues it; the rest wait with none
++    insert into public.signing_signers (client_id, request_id, position, role, contact_id, user_id, name, email, token_hash, expires_at, status)
++    values (p_client_id, r.id, v_position, nullif(btrim(v_entry ->> 'role'), ''), case when v_who = '"contact"' then k.id end, v_user, v_name, v_email,
++            case when v_position = 1 then coalesce(p_first_hash, sha256(extensions.gen_random_bytes(32))) end, case when v_position = 1 then p_expires_at end,
++            case when v_position = 1 then 'sent' else 'waiting' end)
++    returning id into v_signer;
++    if v_position = 1 then
++      v_first := v_signer;
++      perform private.signing_event(p_client_id, v_signer, 'sent', null, null, v_email);
++    end if;
++  end loop;
++  -- Task 85a fix round 1 (M3): each person signs once (the same team member, or the same address, the contact's too)
++  if exists (select 1 from public.signing_signers x where x.request_id = r.id group by lower(x.email) having count(*) > 1)
++     or exists (select 1 from public.signing_signers x where x.request_id = r.id and x.user_id is not null group by x.user_id having count(*) > 1) then
++    raise exception 'each person signs once' using errcode = '22023';
++  end if;
++  perform private.signing_put_fields(p_client_id, r.id, p_fields, v_n); -- fix round 1 (I4): the values from the record, read here
++  perform private.signing_timeline(r, 'sent', p_sent_by);
++  select c.agency_id into v_agency from public.clients c where c.id = p_client_id;
++  perform private.audit(v_agency, p_client_id, 'signing.sent', 'signing_request', r.id::text, null,
++                        jsonb_build_object('signer_id', v_first, 'document_id', p_document_id, 'signers', v_n) || coalesce(p_audit, '{}'), p_sent_by);
++  return r.id;
++end;
++$$;
++revoke execute on function private.signing_start(bigint, bigint, bigint, text, text, bigint, bytea, int, timestamptz, int, jsonb, uuid, bigint, jsonb, bytea, jsonb, text)
++  from public, anon, authenticated, service_role;
++
++-- ---------------------------------------------------------------- sending
++
++-- As in 20261013203551_signing_fields.sql (the newest), without p_prefill (I4).
++create function public.signing_create(p_client_id bigint, p_contact_id bigint, p_opportunity_id bigint, p_title text, p_source text,
++  p_document_id bigint, p_original_sha256 bytea, p_page_count int, p_expires_at timestamptz, p_remind_every_days int,
++  p_not_excluded boolean, p_signers jsonb default null, p_fields jsonb default null) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  perform private.require_client_access(p_client_id);
++  if (select auth.jwt() ->> 'aal') is distinct from 'aal2' then
++    raise exception 'MFA required' using errcode = '42501';
++  end if;
++  if not exists (select 1 from public.contacts x where x.id = p_contact_id and x.client_id = p_client_id) then
++    raise exception 'contact not found' using errcode = '23503';
++  end if;
++  -- C2: the caller's own fresh upload that no request uses yet, or any other contract with the vault power
++  if not exists (select 1 from public.vault_documents d
++                 where d.id = p_document_id and d.client_id = p_client_id and d.class = 'contract' and d.status = 'stored' and d.mime = 'application/pdf'
++                   and ((d.source = 'staff' and d.uploaded_by = (select auth.uid()) and d.created_at > now() - interval '24 hours'
++                         and not exists (select 1 from public.signing_requests q
++                                         where q.client_id = p_client_id and (q.original_document_id = d.id or q.signed_document_id = d.id)))
++                        or p_client_id in (select private.vault_client_ids()))) then
++    raise exception 'not a contract this caller may send' using errcode = 'SG002';
++  end if;
++  if p_not_excluded is not true then
++    raise exception 'the exclusions are not confirmed' using errcode = 'SG006';
++  end if;
++  return private.signing_start(p_client_id, p_contact_id, p_opportunity_id, p_title, p_source, p_document_id, p_original_sha256, p_page_count,
++                               p_expires_at, p_remind_every_days, p_signers, (select auth.uid()), null, p_fields, null, null, null);
++end;
++$$;
++revoke execute on function public.signing_create(bigint, bigint, bigint, text, text, bigint, bytea, int, timestamptz, int, boolean, jsonb, jsonb) from public, anon;
++grant execute on function public.signing_create(bigint, bigint, bigint, text, text, bigint, bytea, int, timestamptz, int, boolean, jsonb, jsonb) to authenticated;
++
++-- As in 20261013203551_signing_fields.sql (its only body), without p_prefill (I4).
++create function public.signing_create_from_template(p_client_id bigint, p_template_id bigint, p_contact_id bigint, p_opportunity_id bigint,
++  p_expires_at timestamptz, p_remind_every_days int, p_not_excluded boolean) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  t jsonb;
++begin
++  perform private.require_client_access(p_client_id);
++  if (select auth.jwt() ->> 'aal') is distinct from 'aal2' then
++    raise exception 'MFA required' using errcode = '42501';
++  end if;
++  if p_not_excluded is not true then
++    raise exception 'the exclusions are not confirmed' using errcode = 'SG006';
++  end if;
++  if p_remind_every_days is not null and p_remind_every_days not between 0 and 14 then
++    raise exception 'reminders every 0 to 14 days' using errcode = '22023';
++  end if;
++  t := private.signing_template(p_client_id, p_template_id);
++  return private.signing_start(p_client_id, p_contact_id, p_opportunity_id, t ->> 'title', 'upload', (t ->> 'document_id')::bigint,
++                               decode(substr(t ->> 'original_sha256', 3), 'hex'), (t ->> 'page_count')::int, p_expires_at,
++                               coalesce(p_remind_every_days, (t ->> 'remind_every_days')::int), t -> 'roles', (select auth.uid()), p_template_id,
++                               t -> 'fields', null, jsonb_build_object('template_id', p_template_id), null);
++end;
++$$;
++revoke execute on function public.signing_create_from_template(bigint, bigint, bigint, bigint, timestamptz, int, boolean) from public, anon;
++grant execute on function public.signing_create_from_template(bigint, bigint, bigint, bigint, timestamptz, int, boolean) to authenticated;
++
++-- As in 20261013203551_signing_fields.sql (its only body), without p_prefill (I4), with the step's key (M3).
++create function public.signing_send_from_template(p_client_id bigint, p_template_id bigint, p_contact_id bigint, p_opportunity_id bigint,
++  p_token_hash bytea, p_expires_at timestamptz, p_workflow_id bigint, p_engine_key text) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  t jsonb;
++  v_id bigint;
++begin
++  if octet_length(p_token_hash) is distinct from 32 then
++    raise exception 'not a token hash' using errcode = '22023';
++  end if;
++  if exists (select 1 from public.clients c where c.id = p_client_id and c.deleted_at is not null) then
++    raise exception 'This document can no longer be signed.' using errcode = 'SG005';
++  end if;
++  if p_engine_key is null or char_length(p_engine_key) not between 1 and 200 then
++    raise exception 'not a step key' using errcode = '22023';
++  end if;
++  -- fix round 1 (M3): one request per step; a repeat of the step (its answer was lost) gets the request it made
++  select q.id into v_id from public.signing_requests q where q.client_id = p_client_id and q.engine_key = p_engine_key;
++  if v_id is not null then
++    return v_id;
++  end if;
++  t := private.signing_template(p_client_id, p_template_id);
++  return private.signing_start(p_client_id, p_contact_id, p_opportunity_id, t ->> 'title', 'upload', (t ->> 'document_id')::bigint,
++                               decode(substr(t ->> 'original_sha256', 3), 'hex'), (t ->> 'page_count')::int, p_expires_at,
++                               (t ->> 'remind_every_days')::int, t -> 'roles', null, p_template_id, t -> 'fields', p_token_hash,
++                               jsonb_build_object('template_id', p_template_id, 'workflow_id', p_workflow_id), p_engine_key);
++end;
++$$;
++revoke execute on function public.signing_send_from_template(bigint, bigint, bigint, bigint, bytea, timestamptz, bigint, text) from public, anon, authenticated;
++grant execute on function public.signing_send_from_template(bigint, bigint, bigint, bigint, bytea, timestamptz, bigint, text) to service_role;
++
++-- ---------------------------------------------------------------- signing
++
++-- As in 20261013203551_signing_fields.sql (the newest), with p_initials and p_date_signed (M1).
++create function public.signing_complete(p_client_id bigint, p_signer_id bigint, p_method text, p_signed_name text, p_signed_document_id bigint,
++                                        p_signed_sha256 bytea, p_ip text, p_user_agent text, p_signed_at timestamptz,
++                                        p_signature_document_id bigint default null, p_next_token_hash bytea default null,
++                                        p_initials text default null, p_date_signed text default null) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  s public.signing_signers := private.signing_open(p_client_id, p_signer_id);
++  r public.signing_requests;
++  n public.signing_signers;
++  v_detail jsonb;
++begin
++  if p_signed_at is null or p_signed_at < now() - interval '10 minutes' or p_signed_at > now() + interval '1 minute' then
++    raise exception 'not a signing time' using errcode = '22023';
++  end if;
++  if s.status <> 'consented' then
++    raise exception 'Tick the box to agree to sign electronically first.' using errcode = 'SG003';
++  end if;
++  if p_method is null or p_method not in ('typed', 'drawn') then
++    raise exception 'not a signing method' using errcode = '22023';
++  end if;
++  -- fix round 1 (M1): the initials and the date the signed copy shows, made once by the signer route; checked here
++  if (p_initials is not null and (char_length(btrim(p_initials)) not between 1 and 20 or p_initials ~ '[[:cntrl:]]'))
++     or (p_date_signed is not null and (char_length(btrim(p_date_signed)) not between 1 and 40 or p_date_signed ~ '[[:cntrl:]]')) then
++    raise exception 'not initials or a date' using errcode = '22023';
++  end if;
++  select * into r from public.signing_requests x where x.id = s.request_id for update;
++  if r.status not in ('sent', 'viewed', 'partly_signed') then
++    raise exception 'This document can no longer be signed.' using errcode = 'SG005';
++  end if;
++  -- Task 85b: the signer's required fields first (M15), then the fields the signing itself fills
++  if exists (select 1 from public.signing_fields f
++             where f.request_id = r.id and f.signer_position = s.position and f.kind in ('text', 'checkbox') and f.prefill is null
++               and f.required and f.value is null) then
++    raise exception 'Fill every required field first.' using errcode = 'SG008';
++  end if;
++  update public.signing_fields f
++  set value = case f.kind
++                when 'initials' then coalesce(btrim(p_initials), (select left(string_agg(upper(left(w.part, 1)), '' order by w.n), 5)
++                                      from regexp_split_to_table(btrim(p_signed_name), '\s+') with ordinality as w (part, n) where w.part <> ''))
++                when 'date_signed' then coalesce(btrim(p_date_signed),
++                                                 (select to_char((p_signed_at at time zone c.timezone)::date, 'FMMonth FMDD, YYYY') from public.clients c where c.id = p_client_id))
++                else left(btrim(p_signed_name), 500) end,
++      filled_at = p_signed_at
++  where f.request_id = r.id and f.signer_position = s.position and f.kind in ('signature', 'initials', 'name', 'date_signed');
++  -- the drawing, kept (C3); fix round 1 (M2): one begun for this request's contact and deal, used by no other signer
++  if p_method = 'drawn' then
++    update public.vault_documents d set status = 'stored', received_on = current_date
++    where d.id = p_signature_document_id and d.client_id = p_client_id and d.status = 'pending' and d.class = 'contract' and d.source = 'signing'
++      and d.mime = 'image/png' and d.contact_id is not distinct from r.contact_id and d.opportunity_id is not distinct from r.opportunity_id
++      and not exists (select 1 from public.signing_signers y where y.signature_document_id = d.id);
++    if not found then
++      raise exception 'not a drawn signature begun for this link' using errcode = '22023';
++    end if;
++  elsif p_signature_document_id is not null then
++    raise exception 'a typed signature has no drawing' using errcode = '22023';
++  end if;
++  v_detail := jsonb_build_object('method', p_method)
++              || case when s.in_person_token_hash is not null and s.in_person_expires_at > now() and s.in_person_host is not null
++                      then jsonb_build_object('in_person', true, 'host', s.in_person_host) else '{}'::jsonb end;
++  select * into n from public.signing_signers x where x.request_id = s.request_id and x.position > s.position order by x.position limit 1 for update;
++
++  if n.id is not null then
++    if p_signed_document_id is not null or p_signed_sha256 is not null then
++      raise exception 'the signed copy comes after the last signer' using errcode = '22023';
++    end if;
++    if octet_length(p_next_token_hash) is distinct from 32 then
++      raise exception 'the next signer needs a link' using errcode = '22023';
++    end if;
++    update public.signing_signers x
++    set status = 'signed', signed_name = btrim(p_signed_name), method = p_method, signed_at = p_signed_at, signature_document_id = p_signature_document_id,
++        expires_at = now() + interval '90 days', in_person_token_hash = null, in_person_expires_at = null
++    where x.id = s.id;
++    insert into public.signing_events (client_id, signer_id, kind, at, ip, user_agent, email, detail)
++    values (p_client_id, s.id, 'signed', p_signed_at, left(p_ip, 100), left(p_user_agent, 400), s.email, v_detail);
++    update public.signing_signers x
++    set token_hash = p_next_token_hash, expires_at = now() + make_interval(days => r.expires_in_days), status = 'sent'
++    where x.id = n.id;
++    perform private.signing_event(p_client_id, n.id, 'link_sent', null, null, n.email);
++    update public.signing_requests x set status = 'partly_signed' where x.id = r.id;
++    perform private.audit(c.agency_id, p_client_id, 'signing.signed', 'signing_request', r.id::text, null, jsonb_build_object('signer_id', s.id), null)
++    from public.clients c where c.id = p_client_id;
++    return;
++  end if;
++
++  if p_next_token_hash is not null then
++    raise exception 'the last signer has no next signer' using errcode = '22023';
++  end if;
++  update public.vault_documents d set status = 'stored', received_on = current_date
++  where d.id = p_signed_document_id and d.client_id = p_client_id and d.status = 'pending' and d.class = 'contract' and d.source = 'signing'
++    and d.mime = 'application/pdf';
++  if not found or octet_length(p_signed_sha256) is distinct from 32 then
++    raise exception 'not a signed copy begun for this link' using errcode = '22023';
++  end if;
++  update public.signing_signers x
++  set status = 'signed', signed_name = btrim(p_signed_name), method = p_method, signed_at = p_signed_at, signature_document_id = p_signature_document_id,
++      in_person_token_hash = null, in_person_expires_at = null
++  where x.id = s.id;
++  update public.signing_signers x set expires_at = now() + interval '90 days' where x.request_id = r.id and x.status = 'signed';
++  update public.signing_requests x
++  set status = 'signed', signed_document_id = p_signed_document_id, signed_sha256 = p_signed_sha256, signed_at = p_signed_at
++  where x.id = r.id
++  returning * into r;
++  insert into public.signing_events (client_id, signer_id, kind, at, ip, user_agent, email, detail)
++  values (p_client_id, s.id, 'signed', p_signed_at, left(p_ip, 100), left(p_user_agent, 400), s.email,
++          v_detail || jsonb_build_object('signed_sha256', encode(p_signed_sha256, 'hex')));
++  perform private.signing_timeline(r, 'signed', null);
++  perform private.signing_emit(r, 'document.signed');
++  perform private.signing_alert(r, left(case when s.position > 1 then 'Everyone signed "' || r.title || '".'
++                                             else coalesce(s.name, s.email, 'The signer') || ' signed "' || r.title || '".' end, 300), 'signed');
++  perform private.audit(c.agency_id, p_client_id, 'signing.signed', 'signing_request', r.id::text, null,
++                        jsonb_build_object('signer_id', s.id, 'document_id', p_signed_document_id), null)
++  from public.clients c where c.id = p_client_id;
++end;
++$$;
++revoke execute on function public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea, text, text) from public, anon, authenticated;
++grant execute on function public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea, text, text) to service_role;
++
++-- ---------------------------------------------------------------- reading
++
++-- As in 20261013200806_signing_multi_fixes.sql (the newest), with a live template's document (M8).
++create or replace function public.signing_document_key(p_client_id bigint, p_document_id bigint, p_actor uuid)
++returns table (storage_path text, wrapped_key text, kek_version text)
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  d public.vault_documents;
++  v_on_request boolean;
++  v_vault boolean;
++begin
++  select * into d from public.vault_documents x where x.id = p_document_id and x.client_id = p_client_id and x.class = 'contract';
++  v_on_request := exists (select 1 from public.signing_requests r
++                          where r.client_id = p_client_id and (r.original_document_id = p_document_id or r.signed_document_id = p_document_id))
++                  or (p_actor is null
++                      and exists (select 1 from public.signing_signers s where s.client_id = p_client_id and s.signature_document_id = p_document_id))
++                  -- Task 85b fix round 1 (M8): a live template's document, read by the server to check it before it is sent
++                  or exists (select 1 from public.signing_templates t where t.client_id = p_client_id and t.document_id = p_document_id and t.archived_at is null);
++  v_vault := p_actor is not null
++             and (exists (select 1 from public.clients c join public.agency_members m on m.agency_id = c.agency_id
++                          where c.id = p_client_id and c.deleted_at is null and m.user_id = p_actor and m.role in ('owner', 'admin'))
++                  or exists (select 1 from public.client_grants g join public.clients c on c.id = g.client_id
++                             where g.client_id = p_client_id and c.deleted_at is null and g.user_id = p_actor and g.kind = 'vault'));
++  if d.id is null or d.status = 'disposed'
++     or (p_actor is not null and p_client_id not in (select private.client_ids_of(p_actor)))
++     or not (v_on_request
++             or (d.status = 'stored' and d.source = 'staff' and d.uploaded_by = p_actor and d.created_at > now() - interval '24 hours')
++             or (d.status = 'stored' and v_vault)) then
++    raise exception 'Choose a PDF saved as a contract for this client.' using errcode = 'SG002';
++  end if;
++  insert into public.vault_access_log (client_id, user_id, item_kind, item_id, action) values (p_client_id, p_actor, 'document', d.id, 'download');
++  return query select d.storage_path, encode(v.wrapped_key, 'base64'), v.kek_version from private.vault_secrets v where v.document_id = d.id;
++end;
++$$;
++revoke execute on function public.signing_document_key(bigint, bigint, uuid) from public, anon, authenticated;
++grant execute on function public.signing_document_key(bigint, bigint, uuid) to service_role;
+diff --git a/supabase/tests/signing.test.sql b/supabase/tests/signing.test.sql
+index 62c5309..9758132 100644
+--- a/supabase/tests/signing.test.sql
++++ b/supabase/tests/signing.test.sql
+@@ -175,36 +175,36 @@ select is(
+ select is(
+   (select array_agg(has_table_privilege('authenticated', t, p) order by t, p)
+    from unnest(array['public.signing_requests', 'public.signing_signers']) t, unnest(array['INSERT', 'UPDATE', 'DELETE']) p),
+   array[false, false, false, false, false, false], 'no member writes a request or a signer');
+ select is((select array_agg(has_table_privilege('service_role', t, 'DELETE') order by t) from unnest(array['public.signing_requests', 'public.signing_signers']) t),
+   array[false, false], 'the service role deletes no request or signer either (review M6)');
+ select is(
+   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
+    from unnest(array['public.signing_viewed(bigint, bigint, text, text)', 'public.signing_consent(bigint, bigint, int, bytea, text, text)',
+                      'public.signing_document_begin(bigint, bigint, int, bytea, text, text)',
+-                     'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea)',
++                     'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea, text, text)',
+                      'public.signing_paper_requested(bigint, bigint, text, text)', 'public.signing_document_key(bigint, bigint, uuid)',
+                      'public.signing_message_begin(bigint, bigint, text, text, text)', 'public.signing_message_finish(bigint, bigint, text, text, boolean)',
+                      'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, text, text, text, text, uuid)',
+                      'public.signing_issue_token(bigint, bigint, bytea, timestamptz)']) f,
+         unnest(array['anon', 'authenticated']) r),
+   array_fill(false, array[22]), 'service functions are refused to anon and authenticated');
+ select is(
+   (select array_agg(has_function_privilege('service_role', f, 'execute') order by f)
+-   from unnest(array['public.signing_viewed(bigint, bigint, text, text)', 'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea)',
++   from unnest(array['public.signing_viewed(bigint, bigint, text, text)', 'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea, text, text)',
+                      'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, text, text, text, text, uuid)',
+                      'public.signing_issue_token(bigint, bigint, bytea, timestamptz)']) f),
+   array[true, true, true, true, true], '... and granted to the service role');
+ select is(
+   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
+-   from unnest(array['public.signing_create(bigint, bigint, bigint, text, text, bigint, bytea, int, timestamptz, int, boolean, jsonb, jsonb, jsonb)', -- Task 85b: one-off fields
++   from unnest(array['public.signing_create(bigint, bigint, bigint, text, text, bigint, bytea, int, timestamptz, int, boolean, jsonb, jsonb)', -- Task 85b: one-off fields (fix round 1: no p_prefill)
+                      'public.signing_renew(bigint, bigint, timestamptz)']) f,
+         unnest(array['anon', 'authenticated']) r),
+   array[false, true, false, true], 'members send and renew; anon does not');
+ 
+ -- ---------------------------------------------------------------- the signer: view, consent, sign (the service role)
+ 
+ set local role service_role;
+ select public.signing_viewed((select a from fx), pg_temp.signer(1), '203.0.113.9', 'Browser');
+ select public.signing_viewed((select a from fx), pg_temp.signer(1), '203.0.113.9', 'Browser');
+ reset role;
+diff --git a/supabase/tests/signing_fields.test.sql b/supabase/tests/signing_fields.test.sql
+index 3759c77..0545edb 100644
+--- a/supabase/tests/signing_fields.test.sql
++++ b/supabase/tests/signing_fields.test.sql
+@@ -89,31 +89,31 @@ grant select on r to authenticated, service_role;
+ -- from the record; the countersigner signs and dates
+ create temp table tf as select jsonb_build_array(
+   pg_temp.f(1, 'signature', 1, 0.8), pg_temp.f(1, 'text', 1, 0.2, '{"label": "Company"}'), pg_temp.f(1, 'checkbox', 2, 0.1, '{"w": 0.03, "h": 0.03}'),
+   pg_temp.f(1, 'text', 1, 0.1, '{"prefill": "contact.first_name"}'), pg_temp.f(1, 'initials', 2, 0.5),
+   pg_temp.f(2, 'signature', 2, 0.8), pg_temp.f(2, 'date_signed', 2, 0.9)) as fields;
+ grant select on tf to authenticated, service_role;
+ 
+ -- ---------------------------------------------------------------- the functions
+ 
+ select is((select count(*) from pg_proc where proname = 'signing_create' and pronamespace = 'public'::regnamespace), 1::bigint, 'only one signing_create exists');
+-select is((select pg_get_function_identity_arguments('public.signing_create'::regproc) like '%p_fields jsonb, p_prefill jsonb'), true,
++select is((select pg_get_function_identity_arguments('public.signing_create'::regproc) like '%p_signers jsonb, p_fields jsonb'), true, -- fix round 1 (I4): no p_prefill
+   '... and it takes one-off fields and their prefilled values');
+ select is(
+   (select array_agg(has_function_privilege(rl, f, 'execute') order by f, rl)
+-   from unnest(array['public.signing_send_from_template(bigint, bigint, bigint, bigint, bytea, timestamp with time zone, jsonb, bigint)',
++   from unnest(array['public.signing_send_from_template(bigint, bigint, bigint, bigint, bytea, timestamp with time zone, bigint, text)',
+                      'public.signing_field_fill(bigint, bigint, jsonb)']) f,
+         unnest(array['anon', 'authenticated', 'service_role']) rl),
+   array[false, false, true, false, false, true], 'signing_send_from_template is refused to anon and authenticated (and so is signing_field_fill)');
+ select is(
+   (select array_agg(has_function_privilege(rl, f, 'execute') order by f, rl)
+-   from unnest(array['public.signing_create_from_template(bigint, bigint, bigint, bigint, timestamp with time zone, jsonb, integer, boolean)',
++   from unnest(array['public.signing_create_from_template(bigint, bigint, bigint, bigint, timestamp with time zone, integer, boolean)',
+                      'public.signing_template_save(bigint, bigint, text, text, bigint, bytea, integer, jsonb, integer, integer, jsonb, boolean)']) f,
+         unnest(array['anon', 'authenticated']) rl),
+   array[false, true, false, true], 'members send from a template and save one through their own functions');
+ 
+ -- ---------------------------------------------------------------- templates: who writes them
+ 
+ select pg_temp.as((select s from fx));
+ select throws_ok($$select pg_temp.save(null, (select two from r), (select fields from tf))$$, '42501', null, 'staff cannot save a template');
+ select pg_temp.as((select m from fx));
+ create temp table t1 as select pg_temp.save(null, (select two from r), (select fields from tf)) as id;
+@@ -158,25 +158,27 @@ select pg_temp.as((select m from fx));
+ select pg_temp.save((select id from t1), (select two from r), (select fields from tf));
+ update signing_templates set remind_every_days = 3 where id = (select id from t1); -- unchanged: no audit row
+ update signing_templates set name = 'Service agreement (2026)' where id = (select id from t1);
+ reset role;
+ select is((select string_agg(distinct action, ',' order by action) from audit_log where object_type in ('signing_templates', 'signing_fields') and actor_user_id = (select m from fx)),
+   'settings.signing_fields.delete,settings.signing_fields.insert,settings.signing_templates.insert,settings.signing_templates.update',
+   '... and saving again replaces the fields, each change audited');
+ 
+ -- ---------------------------------------------------------------- sending from a template
+ 
++update contacts set first_name = 'Ann 123-45-6789' where id = (select ann from fx); -- fix round 1 (I4): the value comes from the record
+ select pg_temp.as((select s from fx));
+ create temp table q1 as select public.signing_create_from_template((select a from fx), (select id from t1), (select ann from fx), (select ds from fx),
+-  now() + interval '30 days 1 minute', '{"contact.first_name": "Ann 123-45-6789"}', null, true) as id;
++  now() + interval '30 days 1 minute', null, true) as id;
+ grant select on q1 to authenticated, service_role;
+ reset role;
++update contacts set first_name = 'Ann' where id = (select ann from fx);
+ select is((select string_agg(signer_position || ':' || kind || ':' || coalesce(value, '-'), ',' order by signer_position, page, y) from signing_fields where request_id = (select id from q1)),
+   '1:text:Ann [number removed],1:text:-,1:signature:-,1:checkbox:-,1:initials:-,2:signature:-,2:date_signed:-',
+   'sending copies the template''s fields; prefill values are stored masked');
+ select is((select template_id = (select id from t1) and sent_by = (select s from fx) and remind_every_days = 3 from signing_requests where id = (select id from q1)), true,
+   '... with the template, the sender and the template''s reminders');
+ select pg_temp.as((select s from fx));
+ select throws_ok($$insert into signing_fields (client_id, request_id, signer_position, kind, page, x, y, w, h) values ((select a from fx), (select id from q1), 1, 'text', 1, 0.5, 0.5, 0.1, 0.1)$$,
+   '42501', null, 'request fields are written only by the functions');
+ select pg_temp.as((select m from fx));
+ update signing_fields set required = false where request_id = (select id from q1);
+@@ -213,41 +215,41 @@ select pg_temp.sign(pg_temp.signer((select id from q1), 2), 'Mia Owner', null, p
+ reset role;
+ select is((select value = to_char((now() at time zone 'America/Chicago')::date, 'FMMonth FMDD, YYYY') and filled_at is not null
+            from signing_fields where request_id = (select id from q1) and kind = 'date_signed'), true, '... and the date signed in the client''s time zone');
+ 
+ -- a member signer who no longer reaches the client (SG012); a signer with no email (SG001); a template with a signer missing a signature (SG010)
+ delete from client_assignments where user_id = (select x from fx);
+ select pg_temp.as((select m from fx));
+ create temp table t2 as select pg_temp.save(null, '[{"position": 1, "role": "Client", "signer": "contact"}, {"position": 2, "role": "Witness", "signer": {"user_id": "77777777-7777-7777-7777-777777777777"}}]',
+   jsonb_build_array(pg_temp.f(1, 'signature', 1, 0.8), pg_temp.f(2, 'signature', 2, 0.8))) as id;
+ grant select on t2 to authenticated, service_role;
+-select throws_ok($$select public.signing_create_from_template((select a from fx), (select id from t2), (select ann from fx), null, now() + interval '30 days 1 minute', null, null, true)$$,
++select throws_ok($$select public.signing_create_from_template((select a from fx), (select id from t2), (select ann from fx), null, now() + interval '30 days 1 minute', null, true)$$,
+   'SG012', null, 'a team member who left the client cannot be a template''s signer');
+ reset role;
+ delete from signing_fields where template_id = (select id from t1) and signer_position = 2 and kind = 'signature';
+ select pg_temp.as((select m from fx));
+ select throws_ok($$select public.signing_create_from_template((select a from fx), (select id from t1), (select ann from fx), null, now() + interval '30 days 1 minute',
+-                   '{"contact.first_name": "Ann"}', null, true)$$,
++                   null, true)$$,
+   'SG010', null, '... and a template without a signature field per signer is not sent');
+ reset role;
+ 
+ -- ---------------------------------------------------------------- the engine's send (C2)
+ 
+ select pg_temp.as((select m from fx));
+ create temp table t3 as select pg_temp.save(null, (select one from r), jsonb_build_array(pg_temp.f(1, 'signature', 1, 0.8))) as id;
+ grant select on t3 to authenticated, service_role;
+ reset role;
+ set local role service_role;
+ create temp table e1 as select public.signing_send_from_template((select a from fx), (select id from t3), (select ann from fx), (select ds from fx), pg_temp.tok('e1'),
+-  now() + interval '30 days 1 minute', null, null) as id;
++  now() + interval '30 days 1 minute', null, 'step-e1') as id;
+ create temp table e2 as select public.signing_send_from_template((select a from fx), (select id from t3), (select ann from fx), (select dn from fx), pg_temp.tok('e2'),
+-  now() + interval '30 days 1 minute', null, null) as id;
++  now() + interval '30 days 1 minute', null, 'step-e2') as id;
+ select pg_temp.sign(pg_temp.signer((select id from e1), 1), 'Ann Lee', null, pg_temp.copy(pg_temp.signer((select id from e1), 1)));
+ select pg_temp.sign(pg_temp.signer((select id from e2), 1), 'Ann Lee', null, pg_temp.copy(pg_temp.signer((select id from e2), 1)));
+ reset role;
+ select is((select bool_and(sent_by is null) and bool_and(token_hash in (pg_temp.tok('e1'), pg_temp.tok('e2')) or s.status = 'signed')
+            from signing_requests q join signing_signers s on s.request_id = q.id where q.id in ((select id from e1), (select id from e2))), true,
+   'the engine send has no sender');
+ select is((select string_agg(n.user_id::text, ',' order by n.link) from notifications n
+            where n.link in ('/clients/' || (select a from fx) || '/documents/' || (select id from e1), '/clients/' || (select a from fx) || '/documents/' || (select id from e2))),
+   (select s from fx) || ',' || (select m from fx), '... and alerts the deal''s assigned person, else the owners');
+ 
+diff --git a/supabase/tests/signing_fields_fixes.test.sql b/supabase/tests/signing_fields_fixes.test.sql
+new file mode 100644
+index 0000000..ad0da62
+--- /dev/null
++++ b/supabase/tests/signing_fields_fixes.test.sql
+@@ -0,0 +1,177 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(15);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
++-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
++-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
++-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Documents & Contracts, Task 85b fix round 1: values from the record, one send per step, the signing's own initials and date, a template's file read again.
++-- Fixtures (superuser; rolled back at the end), client A back-dated one day (EF10).
++-- M = owner (Mia Owner)   S = staff assigned to A   X = staff assigned to A, removed later (SG012)
++-- A: Ann (email) with deal dS (owned by S) and deal dN (no owner). cA a stored contract PDF, idA an identity document, cP a pending contract.
++insert into auth.users (id, email, raw_user_meta_data) values
++  ('11111111-1111-1111-1111-111111111111', 'mia@example.com', '{"full_name": "Mia Owner"}'),
++  ('44444444-4444-4444-4444-444444444444', 'sam@example.com', '{}'),
++  ('77777777-7777-7777-7777-777777777777', 'xen@example.com', '{}');
++insert into agencies (name) values ('agency-1');
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, v.r from agencies a
++  cross join (values ('11111111-1111-1111-1111-111111111111', 'owner'), ('44444444-4444-4444-4444-444444444444', 'staff'),
++                     ('77777777-7777-7777-7777-777777777777', 'staff')) v (u, r);
++insert into clients (agency_id, name, created_at, timezone) select id, 'A', now() - interval '1 day', 'America/Chicago' from agencies;
++insert into client_assignments (agency_id, client_id, user_id)
++  select c.agency_id, c.id, v.u::uuid from clients c
++  cross join (values ('44444444-4444-4444-4444-444444444444'), ('77777777-7777-7777-7777-777777777777')) v (u);
++insert into contacts (client_id, first_name, last_name, email) select id, 'Ann', 'Lee', 'ann@example.com' from clients;
++insert into pipelines (client_id, key, name) select id, 'sales', 'Sales' from clients;
++insert into pipeline_stages (client_id, pipeline_id, key, name) select client_id, id, 'new', 'New' from pipelines;
++insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name, owner_user_id)
++  select p.client_id, p.id, s.id, k.id, v.n, v.o::uuid from pipelines p join pipeline_stages s on s.pipeline_id = p.id cross join contacts k
++  cross join (values ('dS', '44444444-4444-4444-4444-444444444444'), ('dN', null)) v (n, o);
++insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, uploaded_by, storage_path)
++  select c.id, v.k, v.f, 'application/pdf', 100, v.s, 'staff', '11111111-1111-1111-1111-111111111111', c.id || '/' || gen_random_uuid() from clients c
++  cross join (values ('contract', 'contract-1.pdf', 'stored'), ('identity', 'identity-1.pdf', 'stored'), ('contract', 'contract-2.pdf', 'pending')) v (k, f, s);
++insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) select client_id, id, '\x01', 'v1' from vault_documents;
++
++create temp table fx as
++select (select id from clients) as a, (select id from contacts) as ann,
++       (select id from opportunities where name = 'dS') as ds, (select id from opportunities where name = 'dN') as dn,
++       (select id from vault_documents where file_name = 'contract-1.pdf') as ca, (select id from vault_documents where file_name = 'identity-1.pdf') as ida,
++       (select id from vault_documents where file_name = 'contract-2.pdf') as cp,
++       '11111111-1111-1111-1111-111111111111'::uuid as m, '44444444-4444-4444-4444-444444444444'::uuid as s,
++       '77777777-7777-7777-7777-777777777777'::uuid as x;
++grant select on fx to authenticated, service_role;
++
++create function pg_temp.as(p_user uuid, p_aal text default 'aal2') returns void language plpgsql as $$
++begin
++  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
++  perform set_config('role', 'authenticated', true);
++end $$;
++create function pg_temp.tok(p text) returns bytea language sql immutable as $$ select sha256(convert_to(p, 'UTF8')) $$;
++create function pg_temp.signer(p_request bigint, p_position int) returns bigint language sql as $$
++  select id from public.signing_signers where request_id = p_request and position = p_position;
++$$;
++-- a field as the editor sends it (fractions of the displayed page, top-left origin)
++create function pg_temp.f(p_position int, p_kind text, p_page int, p_y numeric, p_extra jsonb default '{}') returns jsonb language sql immutable as $$
++  select jsonb_build_object('signer_position', p_position, 'kind', p_kind, 'page', p_page, 'x', 0.1, 'y', p_y, 'w', 0.3, 'h', 0.05, 'required', true) || p_extra;
++$$;
++-- save(id, roles, fields, doc): the editor's save as the caller (null id: a new template), 2 pages, links of 30 days, reminders every 3 days
++create function pg_temp.save(p_id bigint, p_roles jsonb, p_fields jsonb, p_doc bigint default null) returns bigint language sql as $$
++  select public.signing_template_save((select a from fx), p_id, 'Service agreement', 'Service agreement', coalesce(p_doc, (select ca from fx)),
++                                      sha256('orig'::bytea), 2, p_roles, 30, 3, p_fields, true);
++$$;
++-- consent then sign as the signer link does (service role)
++create function pg_temp.sign(p_signer bigint, p_name text, p_next text default null, p_copy bigint default null) returns void language sql as $$
++  select public.signing_consent((select a from fx), p_signer, 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
++  select public.signing_complete((select a from fx), p_signer, 'typed', p_name, p_copy, case when p_copy is null then null else sha256('signed'::bytea) end,
++                                 '203.0.113.9', 'Browser', date_trunc('second', now()), null, case when p_next is null then null else pg_temp.tok(p_next) end);
++$$;
++create function pg_temp.copy(p_signer bigint) returns bigint language sql as $$
++  select id from public.signing_document_begin((select a from fx), p_signer, 1000, '\x01', 'v1', 'application/pdf');
++$$;
++grant execute on function pg_temp.tok(text), pg_temp.signer(bigint, int), pg_temp.f(int, text, int, numeric, jsonb),
++  pg_temp.save(bigint, jsonb, jsonb, bigint), pg_temp.sign(bigint, text, text, bigint), pg_temp.copy(bigint) to authenticated, service_role;
++
++-- ---------------------------------------------------------------- Task 85b fix round 1 (task-85b-review.md I4, M1, M3, M8)
++-- On the fixtures above, with a first location and a deal value for dS.
++insert into locations (client_id, name, address, phone) select id, 'Main', '1 Main St', '+15125550100' from clients;
++update opportunities set value_cents = 466000 where name = 'dS';
++create temp table r as select '[{"position": 1, "role": "Client", "signer": "contact"}]'::jsonb as one;
++grant select on r to authenticated, service_role;
++-- a signature, then every key filled in from the record, each required
++create temp table tf as select jsonb_build_array(pg_temp.f(1, 'signature', 1, 0.8)) || (
++  select jsonb_agg(pg_temp.f(1, 'text', 1, 0.05 * x.n, jsonb_build_object('prefill', x.k)) order by x.n)
++  from unnest(array['contact.first_name', 'contact.last_name', 'contact.email', 'opportunity.name', 'opportunity.value', 'business.name', 'business.address',
++                    'business.phone']) with ordinality as x (k, n)) as fields;
++grant select on tf to authenticated, service_role;
++select pg_temp.as((select m from fx));
++create temp table t1 as select pg_temp.save(null, (select one from r), (select fields from tf)) as id;
++grant select on t1 to authenticated, service_role;
++reset role;
++create function pg_temp.values_of(p_request bigint) returns text language sql as $$
++  select string_agg(prefill || '=' || coalesce(value, '-'), ',' order by y) from public.signing_fields where request_id = p_request and prefill is not null;
++$$;
++grant execute on function pg_temp.values_of(bigint) to authenticated, service_role;
++
++-- I4: values filled in from the record come from the record
++select is(
++  (select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'signing%' and 'p_prefill' = any(p.proargnames)),
++  0::bigint, 'no signing function takes values to fill in from its caller');
++select pg_temp.as((select s from fx));
++create temp table q1 as select public.signing_create_from_template((select a from fx), (select id from t1), (select ann from fx), (select ds from fx),
++  now() + interval '30 days 1 minute', null, true) as id;
++grant select on q1 to authenticated, service_role;
++reset role;
++select is(pg_temp.values_of((select id from q1)),
++  'contact.first_name=Ann,contact.last_name=Lee,contact.email=ann@example.com,opportunity.name=dS,opportunity.value=$4,660.00,business.name=A,business.address=1 Main St,business.phone=+15125550100',
++  'a member''s own prefill values are not used: each is read from the contact, the deal, the client and its first location');
++select pg_temp.as((select s from fx));
++select throws_ok($q$select public.signing_create_from_template((select a from fx), (select id from t1), (select ann from fx), null, now() + interval '30 days 1 minute', null, true)$q$,
++  '22023', 'a prefilled field has no value', 'a required value with nothing on the record (no deal) refuses the send');
++reset role;
++update contacts set first_name = 'Ann 123-45-6789' where id = (select ann from fx);
++set local role service_role;
++create temp table e1 as select public.signing_send_from_template((select a from fx), (select id from t1), (select ann from fx), (select ds from fx), pg_temp.tok('e1'),
++  now() + interval '30 days 1 minute', null, 'run:1:n_sign0001:1') as id;
++reset role;
++select is((select value from signing_fields where request_id = (select id from e1) and prefill = 'contact.first_name'), 'Ann [number removed]',
++  'the engine''s values come from the record too, masked');
++update contacts set first_name = 'Ann' where id = (select ann from fx);
++
++-- M3: the engine's step sends once
++set local role service_role;
++select is(public.signing_send_from_template((select a from fx), (select id from t1), (select ann from fx), (select ds from fx), pg_temp.tok('e1-again'),
++  now() + interval '30 days 1 minute', null, 'run:1:n_sign0001:1'), (select id from e1), 'a repeat of the same step returns the request it already made');
++reset role;
++select is((select count(*) from signing_requests where engine_key = 'run:1:n_sign0001:1'), 1::bigint, '... and makes no second one');
++select is((select token_hash from signing_signers where request_id = (select id from e1)), pg_temp.tok('e1'), '... nor changes its link');
++select is((select count(*) from pg_constraint where conname = 'signing_requests_client_id_engine_key_key'), 1::bigint, 'one request per client and step key');
++set local role service_role;
++select throws_ok($q$select public.signing_send_from_template((select a from fx), (select id from t1), (select ann from fx), null, pg_temp.tok('e2'),
++  now() + interval '30 days 1 minute', null, 'run:2:n_sign0001:1')$q$, '22023', 'a prefilled field has no value', 'the engine is refused in words too');
++reset role;
++
++-- M1: one source for the initials and the date signed (the signed copy's)
++select pg_temp.as((select m from fx));
++create temp table t2 as select pg_temp.save(null, (select one from r), jsonb_build_array(pg_temp.f(1, 'signature', 1, 0.8), pg_temp.f(1, 'initials', 1, 0.6),
++  pg_temp.f(1, 'date_signed', 1, 0.4))) as id;
++grant select on t2 to authenticated, service_role;
++create temp table q2 as select public.signing_create_from_template((select a from fx), (select id from t2), (select ann from fx), null, now() + interval '30 days 1 minute', null, true) as id;
++grant select on q2 to authenticated, service_role;
++reset role;
++set local role service_role;
++select public.signing_issue_token((select a from fx), pg_temp.signer((select id from q2), 1), pg_temp.tok('q2'), now() + interval '30 days');
++select public.signing_consent((select a from fx), pg_temp.signer((select id from q2), 1), 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
++select throws_ok($q$select public.signing_complete((select a from fx), pg_temp.signer((select id from q2), 1), 'typed', 'Ann Lee', pg_temp.copy(pg_temp.signer((select id from q2), 1)),
++                   sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()), null, null, E'A\nL', 'October 13, 2026')$q$,
++  '22023', null, 'initials with a control character are refused');
++select public.signing_complete((select a from fx), pg_temp.signer((select id from q2), 1), 'typed', 'Ann Lee', pg_temp.copy(pg_temp.signer((select id from q2), 1)),
++                               sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()), null, null, 'ÅL', 'October 13, 2026');
++reset role;
++select is((select string_agg(kind || '=' || value, ',' order by kind) from signing_fields where request_id = (select id from q2) and kind in ('initials', 'date_signed')),
++  'date_signed=October 13, 2026,initials=ÅL', 'signing stores the initials and the date the signed copy shows');
++select is((select pg_get_function_identity_arguments('public.signing_complete'::regproc) like '%p_initials text, p_date_signed text'), true,
++  'signing_complete takes them (one signature)');
++
++-- M8: a live template's document is read again when it is sent
++select is((select count(*) from public.signing_document_key((select a from fx), (select ca from fx), (select s from fx))), 1::bigint,
++  'a staff member''s send reads a live template''s document (to check it against the template''s hash)');
++update signing_templates set archived_at = now() where client_id = (select a from fx);
++delete from signing_fields where client_id = (select a from fx) and request_id is not null;
++delete from signing_events where client_id = (select a from fx);
++delete from signing_signers where client_id = (select a from fx);
++delete from signing_requests where client_id = (select a from fx);
++select throws_ok($q$select * from public.signing_document_key((select a from fx), (select ca from fx), (select s from fx))$q$, 'SG002', null,
++  '... and not once no live template or request uses it');
++select is(has_function_privilege('authenticated', 'public.signing_document_key(bigint, bigint, uuid)', 'execute'), false, '... and only the server reads it');
++
++select * from finish();
++rollback;
+diff --git a/tests/e2e/signing-fields.spec.ts b/tests/e2e/signing-fields.spec.ts
+index 199f2a3..9062244 100644
+--- a/tests/e2e/signing-fields.spec.ts
++++ b/tests/e2e/signing-fields.spec.ts
+@@ -147,20 +147,22 @@ test.describe.serial("fields and templates", () => {
+     await sign.getByLabel("Company name, page 1").fill("Casey Co LLC");
+     await sign.getByLabel("Type your name").fill("Casey Fields");
+     await sign.getByRole("button", { name: "Sign and agree" }).click();
+     await expect(sign.getByRole("status").first()).toHaveText("Signed 1 of 2. You will get the signed copy by email when everyone has signed.");
+     await client.close();
+ 
+     // the owner countersigns from their own emailed link
+     const own = await browser.newContext();
+     const counter = await own.newPage();
+     await counter.goto(`/s/${tokenTo(ownerEmail)}`);
++    // fix round 1 (I1): what the client typed is shown before the countersigner signs
++    await expect(counter.getByText("Filled by signer 1 (Client): Company name, page 1: Casey Co LLC")).toBeVisible();
+     await counter.getByLabel(/I agree to use electronic records/).check();
+     await counter.getByLabel("Type your name").fill("Owner Countersigner");
+     await counter.getByRole("button", { name: "Sign and agree" }).click();
+     await expect(counter.getByRole("status").first()).toHaveText("Thank you. You signed this document.");
+     await own.close();
+ 
+     // the workflow moves the deal to Won (an engine tick or two)
+     for (let i = 0; i < 4 && (await dealStage(dealId)).stage !== "won"; i += 1) expect((await engineTick(page)).status()).toBe(200);
+     expect(await dealStage(dealId)).toEqual({ status: "won", stage: "won" });
+     await page.goto(`/clients/${clientId}/opportunities/${dealId}`);
+diff --git a/tests/unit/signing/pdf.test.ts b/tests/unit/signing/pdf.test.ts
+index 2945e5d..d3f2e23 100644
+--- a/tests/unit/signing/pdf.test.ts
++++ b/tests/unit/signing/pdf.test.ts
+@@ -1,19 +1,19 @@
+ import { decodePDFRawStream, degrees, PDFArray, PDFDict, PDFDocument, PDFName, type PDFRawStream, PDFStream, PDFString } from "@pdfme/pdf-lib";
+ import { expect, test } from "vitest";
+ import { type CertificateEvent, certificateLines, checkPdf, stampSigned, textToPdf, winAnsi } from "@/lib/signing/pdf";
+ 
+ const PNG_1x1 = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64"));
+ 
+ async function pdf(pages: number, build?: (doc: PDFDocument) => void): Promise<Uint8Array> {
+   const doc = await PDFDocument.create();
+-  for (let i = 0; i < pages; i += 1) doc.addPage([612, 792]).drawText(`Page ${i + 1}`, { x: 72, y: 700, size: 12 });
++  for (let i = 0; i < pages; i += 1) doc.addPage([612, 792]).drawText(`Page ${i + 1}`, { x: 540, y: 30, size: 12 }) // clear of every field box below;
+   build?.(doc);
+   return doc.save();
+ }
+ 
+ const event = (n: number): CertificateEvent => ({ kind: n === 0 ? "sent" : "viewed", at: new Date(Date.UTC(2026, 9, 13, 15, n % 60)).toISOString(), ip: "203.0.113.9", userAgent: "x".repeat(300), email: null });
+ 
+ type Input = Parameters<typeof stampSigned>[0];
+ type Signer = Input["signers"][number];
+ 
+ // One signer (Task 85a: the signed copy carries every signer, in order).
+@@ -270,10 +270,64 @@ test("a field on a 90°-rotated, cropped page is drawn inside its box", async ()
+   // turned with the page, so it reads upright on screen
+   expect(text[0]!.m.slice(0, 4).map((n) => Math.round(n * 100) / 100 + 0)).toEqual([0, 1, -1, 0]);
+ });
+ 
+ test("the certificate lists each signer's fields filled and when", async () => {
+   const fields = [fieldOf({ label: "Company" }), fieldOf({ kind: "initials", label: null, page: 2, value: "AL", filledAt: new Date("2026-10-13T15:30:00Z") })];
+   const lines = certificateLines({ ...(await input({ fields })), pages: 3 }).join("\n");
+   expect(lines).toContain("Field filled: Company, page 1, 2026-10-13 15:20:00 UTC");
+   expect(lines).toContain("Field filled: Initials, page 2, 2026-10-13 15:30:00 UTC");
+ });
++
++// ---------------------------------------------------------------- Task 85b fix round 1 (task-85b-review.md I2, I3, M2, M5, M8)
++
++// The strings drawn on a page (pdf-lib writes the standard fonts' text as hex), in Windows-1252 as written.
++function strings(doc: PDFDocument, index: number): string[] {
++  const contents = doc.getPage(index).node.Contents();
++  const streams = contents instanceof PDFArray ? Array.from({ length: contents.size() }, (_, i) => contents.lookup(i)) : [contents];
++  const text = streams.map((s) => new TextDecoder("latin1").decode(decodePDFRawStream(s as PDFRawStream).decode())).join("\n");
++  return [...text.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map((m) => Buffer.from(m[1]!, "hex").toString("latin1"));
++}
++
++test("a value cut to its box is marked, and the certificate prints every value in full", async () => {
++  const long = "Acme Holdings International Limited Liability Company of Springfield";
++  const fields = [fieldOf({ x: 0.1, w: 0.12, value: long, label: "Company" })];
++  const signed = await PDFDocument.load(await stampSigned(await input({ fields })));
++  const drawn = strings(signed, 0).filter((s) => s.startsWith("Acme"));
++  expect(drawn).toHaveLength(1);
++  expect(drawn[0]!.endsWith("\x85")).toBe(true); // Windows-1252's "…"
++  expect(drawn[0]!.length).toBeLessThan(long.length);
++  const lines = certificateLines({ ...(await input({ fields })), pages: 3 }).join(" ");
++  expect(lines).toContain(`Field filled: Company, page 1, 2026-10-13 15:20:00 UTC: ${long}`);
++});
++
++test("a value filled in from the record is the request's, never the signer's own entry", async () => {
++  const fields = [fieldOf({ kind: "text", prefill: "contact.first_name", label: "First name", value: "Ann", filledAt: new Date("2026-10-13T15:00:00Z") }), fieldOf({ label: "Company", page: 2 })];
++  const lines = certificateLines({ ...(await input({ fields })), pages: 3 }).join("\n");
++  expect(lines).toContain("Filled in from the record when sent: First name, page 1, 2026-10-13 15:00:00 UTC: Ann");
++  expect(lines).not.toContain("Field filled: First name");
++  expect(lines.indexOf("Filled in from the record when sent")).toBeLessThan(lines.indexOf("Signer 1 (Client)"));
++  expect(lines).toContain("Field filled: Company, page 2");
++});
++
++test("with a drawn signature, the initials boxes get the typed initials, and the certificate says so", async () => {
++  const fields = [fieldOf({ kind: "signature", page: 1, y: 0.5, value: "Ann Lee" }), fieldOf({ kind: "initials", page: 2, y: 0.5, w: 0.1, value: "AL" })];
++  const signed = await PDFDocument.load(await stampSigned(await input({ fields }, { method: "drawn", png: PNG_1x1 })));
++  expect(marks(signed, 0).filter((m) => m.kind === "image")).toHaveLength(1);
++  expect(marks(signed, 1).filter((m) => m.kind === "image")).toHaveLength(0);
++  expect(strings(signed, 1)).toContain("AL");
++  const lines = certificateLines({ ...(await input({ fields }, { method: "drawn", png: PNG_1x1 })), pages: 3 }).join("\n");
++  expect(lines).toContain("Initials: typed from the signed name");
++});
++
++test("a field on a page whose CropBox is larger than its MediaBox is drawn inside its box as displayed", async () => {
++  // pdf.js shows the CropBox cut to the MediaBox: the page as displayed is the MediaBox here
++  const original = await pdf(1, (doc) => doc.getPage(0).setCropBox(-100, -100, 812, 992));
++  const field = fieldOf({ page: 1, x: 0.3, y: 0.3, w: 0.2, h: 0.05 });
++  const signed = await PDFDocument.load(await stampSigned(await input({ original, fields: [field] })));
++  const text = marks(signed, 0).filter((m) => m.kind === "text" && inside([m.m[4]!, m.m[5]!], { x0: 183.6, x1: 306, y0: 514.8, y1: 554.4 }));
++  expect(text.length).toBeGreaterThan(0);
++});
++
++test("a field on a page the document does not have is refused, never left out", async () => {
++  await expect(stampSigned(await input({ fields: [fieldOf({ page: 4 })] }))).rejects.toThrow("FIELD_PAGE");
++});

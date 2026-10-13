@@ -182,3 +182,85 @@ failure, at-most-once), describe.test.ts (UPDATE is a trigger operation, not a c
 - The engine step's prefill reads the run's deal only on a deal's run; a contact's run has no deal, so a template with a required deal value
   fails MISSING_VALUE there.
 - A template whose contract is later disposed or changed fails at send (SG002), and the template PDF route says the file changed (409).
+
+## Fix round 1 — progress
+
+- Done and committed in ac7c949: I1, I2, I3, I4, M1, M2, M3, M4, M5, M6, M7, M8. Migration 20261013214752_signing_fields_fixes.
+- Green so far, after a db reset and the seeds: test:db 83 files and 4408 tests; unit 4588; integration 401; typecheck and lint clean; signing e2e 18/18.
+- In progress: npm run build, the gen:types check after the commit, demo:reset, and the full fix-round write-up below.
+
+## Fix round 1 (review I1–I4, M1–M8)
+
+Commit ac7c949 fix(signing): values from the record read by the database, every filled value shown before signing and printed in full,
+one request per engine step (Task 85b review I1-I4, M1-M8). New migration 20261013214752_signing_fields_fixes.sql
+(`npx supabase migration new signing_fields_fixes`). Every function is re-created from its newest body (20261013203551, or 20261013200806 for
+signing_document_key), with its grants restated. Every changed signature was dropped and created again.
+
+Fixes:
+- **I1.** The signer page has a new "Already filled in" section. It lists, read-only, every field that holds a value:
+  - "Filled in from the record: <field>, page p: <value>";
+  - "Filled by signer N (<role>): <field>, page p: <value>".
+  On wide screens the values are drawn on the pages too. The signer's own inputs are unchanged. The e2e checks that the countersigner sees
+  the client's company name before signing.
+- **I2.** The certificate prints each field's stored value in full:
+  - "Field filled: <field>, page p, <UTC>: <value>", wrapped;
+  - a ticked box reads "ticked".
+  A value cut to fit its box ends in "…". Each typed text input has the hint "Numbers that look like a card or Social Security number are
+  kept masked."
+- **I3.** StampField carries `prefill`. Values from the record go in a request-level block before the signers: "Filled in from the record
+  when sent: <field>, page p, <time>: <value>". They are never listed as a signer's own entries.
+- **I4.** No signing function takes `p_prefill` any more: signing_create, signing_create_from_template, signing_send_from_template,
+  private.signing_start and signing_put_fields are all re-created without it.
+  - The new `private.signing_prefill_value` reads each value from the request's contact and deal, the client, and its first location. The
+    deal value is written `'$' || to_char(cents/100, 'FM999,999,999,990.00')`, the same as formatMoney.
+  - The action still names a missing required value before sending, as a message only; it passes nothing to the database.
+- **M1.** signing_complete takes `p_initials text default null` and `p_date_signed text default null`. Each must be 1–20 or 1–40 characters
+  with no control characters, else 22023. The signer route makes both once and uses the same strings for the stamp and the call. Without them,
+  signing_complete derives them as before.
+- **M2.**
+  - The signer page shows "Your initials: JD", worked out live from the typed name. Without JavaScript it shows the rule in words.
+  - Initials boxes always get the typed initials. A drawn signature goes only in signature boxes.
+  - The certificate says "Initials: typed from the signed name" for a signer who drew.
+- **M3.**
+  - signing_requests has a new `engine_key` column, with `unique (client_id, engine_key)`.
+  - signing_send_from_template takes `p_engine_key`, the step key. A repeat of the step returns the request it already made.
+  - The executor looks for that request first. If found, the step is done with SIGNING_ALREADY_SENT and nothing more is sent.
+  - Other 22023 refusals now get codes with words: TEMPLATE_GONE, MISSING_VALUE, SIGNER_TWICE, DEAL_NOT_CONTACTS, SIGNER_INVALID.
+- **M4.** The canvas renders with `annotationMode: AnnotationMode.DISABLE`.
+- **M5.** Fields are now placed within the page as pdf.js shows it (`shownBox`): the CropBox with its corners normalised, cut to the
+  MediaBox.
+- **M6.** The editor has a "Placed fields" list of full-size buttons, "Choose <field>". They wrap at 375 px.
+- **M7.** The exclusions tick is never pre-ticked.
+- **M8.**
+  - stampSigned throws `FIELD_PAGE` for a field on a page the document does not have. The signer route answers "This document's fields do
+    not fit its pages. Ask the sender for a new link." (code FIELDS).
+  - sendFromTemplate reads the template's file again and checks it against the template's hash. A changed file is refused: "This template's
+    document changed since it was saved…". This works because signing_document_key now admits a live template's document.
+- **M9.** Not changed (acceptable, per the review).
+
+RED, before the fix:
+- pgTAP signing_fields_fixes.test.sql: planned 15, ran 1, which failed ("no signing function takes values to fill in from its caller").
+- Unit pdf.test.ts: 5 new tests failed: the cut value and full certificate value, the record block, typed initials with a drawing, CropBox
+  larger than MediaBox, and a field on a missing page.
+  - The test helper's "Page n" text sat inside the first field boxes, so the earlier placement tests could pass by chance. It was moved clear
+    of every box, and they still pass.
+- E2E signing-fields.spec.ts test 2 failed: the countersigner did not see "Filled by signer 1 (Client): Company name, page 1: Casey Co LLC".
+
+GREEN, after `npx supabase db reset && npm run seed:packs && npm run demo:seed`:
+- npm run test:db: 83 files, 4408 tests, PASS. signing_fields_fixes has 15. signing_fields still has 37: it now uses the new signatures, and
+  its masked prefill comes from the contact's name.
+- npm test: 179 files, 4588 tests passed.
+- npm run test:int (NODE_OPTIONS=--max-old-space-size=4096): 41 files, 401 tests passed.
+- typecheck and lint are clean.
+- gen:types: no diff after the commit (line endings only). The commit carries the new signatures.
+- build: OK.
+- Signing e2e (signing-fields, signing, signing-signer, signing-signers): 18/18. The first run had 2 failures:
+  - axe at 375 px found horizontal overflow from the new list buttons; fixed by letting them wrap;
+  - one more failure did not happen again on the next two runs.
+  The whole e2e suite was not re-run: no shared helper changed this round.
+- npm run demo:reset: done.
+
+Not covered by a test: the executor's SIGNING_ALREADY_SENT pre-check. Its database side, a repeat returning the same request, is covered in
+pgTAP.
+
+Concern: the e2e failure that did not happen again was not identified (the run's output was not kept).
