@@ -909,3 +909,4 @@ Task 84b: fix round 1/5 (8 addressed, 0 open; commits 9ba64be..b18b20d).
 Carry → Task 85a: B1 the one-day guard also stops held REQUEST emails (apply it to reminders only, or show "not tried again"); B2 the send form's offer list must filter mime application/pdf; treat permanent provider refusals (invalid/suppressed recipient) as block, transient as hold; after a Send again whose request email was held, the tick sends a "Reminder" instead of the request email (test email_sent since the latest sent event).
 Task 84b: complete (commits fd5d56a..b18b20d, review approved after fix round 1). Release note: ai-agency pack v6 → seed:packs on staging.
 Task 84c: brief written (task-84c-brief.md); implementer dispatched (opus).
+Task 84c: BASE b827c69.
