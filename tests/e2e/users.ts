@@ -577,7 +577,19 @@ export async function seedSentProposal(
   const admin = adminClient();
   const sender = await findUserByEmail(admin, senderEmail);
   if (!sender) throw new Error(`No user ${senderEmail} to send the proposal`);
-  const proposal = must(await admin.from("proposals").insert({ client_id: clientId, opportunity_id: dealId, created_by: sender.id, ...(draft ? { draft: draft as unknown as NonNullable<Json> } : {}) }).select("id").single(), "make the proposal");
+  const client = must(await admin.from("clients").select("timezone").eq("id", clientId).single(), "read the client's time zone");
+  const expires = wallClockToIso(`${addDays(validUntil, 1)}T00:00`, client.timezone);
+  if (!expires) throw new Error(`Could not read the end of ${validUntil} in ${client.timezone}`);
+  const { token, hash } = newLinkToken();
+  // the link is written with the row: once a proposal exists, its hash changes only through proposal_issue_token (Ruling EN154)
+  const proposal = must(
+    await admin
+      .from("proposals")
+      .insert({ client_id: clientId, opportunity_id: dealId, created_by: sender.id, link_token_hash: hash, link_expires_at: expires, ...(draft ? { draft: draft as unknown as NonNullable<Json> } : {}) })
+      .select("id")
+      .single(),
+    "make the proposal",
+  );
   must(
     await admin
       .from("proposal_versions")
@@ -586,11 +598,6 @@ export async function seedSentProposal(
       .single(),
     "send version 1",
   );
-  const client = must(await admin.from("clients").select("timezone").eq("id", clientId).single(), "read the client's time zone");
-  const expires = wallClockToIso(`${addDays(validUntil, 1)}T00:00`, client.timezone);
-  if (!expires) throw new Error(`Could not read the end of ${validUntil} in ${client.timezone}`);
-  const { token, hash } = newLinkToken();
-  must(await admin.from("proposals").update({ link_token_hash: hash, link_expires_at: expires }).eq("id", proposal.id).select("id").single(), "set the link");
   return { proposalId: proposal.id, token };
 }
 
@@ -607,13 +614,16 @@ export async function proposalState(proposalId: number): Promise<{ visit_count: 
 // Turns the link off (as "Turn off" does), moves its expiry into the past, or replaces it with a new token (as "New link" does), so the
 // old token is dead.
 export async function setProposalLink(proposalId: number, change: { revoked?: true; expired?: true; replaced?: true }): Promise<void> {
+  const admin = adminClient();
+  if (change.replaced) {
+    // a new token, issued as the server issues it (Ruling EN154: the hash changes only through proposal_issue_token)
+    const { client_id } = must(await admin.from("proposals").select("client_id").eq("id", proposalId).single(), "read the proposal");
+    const { error } = await admin.rpc("proposal_issue_token", { p_client_id: client_id, p_proposal_id: proposalId, p_token_hash: newLinkToken().hash });
+    if (error) throw new Error(`Could not replace the link: ${error.code}`);
+  }
   const past = new Date(Date.now() - 60_000).toISOString();
-  const set = {
-    ...(change.revoked ? { link_revoked_at: past } : {}),
-    ...(change.expired ? { link_expires_at: past } : {}),
-    ...(change.replaced ? { link_token_hash: newLinkToken().hash } : {}),
-  };
-  must(await adminClient().from("proposals").update(set).eq("id", proposalId).select("id").single(), "change the link");
+  const set = { ...(change.revoked ? { link_revoked_at: past } : {}), ...(change.expired ? { link_expires_at: past } : {}) };
+  if (Object.keys(set).length > 0) must(await admin.from("proposals").update(set).eq("id", proposalId).select("id").single(), "change the link");
 }
 
 // ---- the document link (Funding Task 12)

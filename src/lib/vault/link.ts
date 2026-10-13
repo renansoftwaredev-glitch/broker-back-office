@@ -20,13 +20,17 @@ export const documentLinkPath = (token: string): string => `/d/${token}`;
 /**
  * The token of a link a member just made (a document, offer or stip link), made and seen only here (Ruling EN153, as Task 84a's signer
  * link): its SHA-256 becomes the link's (document_link_issue_token, the service role, through the client's scopedDb), so no member ever
- * chooses or knows one. Returns the link's path, shown once to the member who made it; never logged.
+ * chooses or knows one. Returns the link's path, shown once to the member who made it; never logged. When the token cannot be issued,
+ * the link is turned off (EN154: no later offer or stip lands on a link nobody can open) and the result is null; the caller says so.
  */
-export async function issueDocumentLink(db: ScopedDb, linkId: number, expiresAt: string): Promise<string> {
+export async function issueDocumentLink(db: ScopedDb, linkId: number, expiresAt: string): Promise<string | null> {
   const { token, hash } = newLinkToken();
   const { error } = await db.rpc("document_link_issue_token", { p_link_id: linkId, p_token_hash: hash, p_expires_at: expiresAt });
-  if (error) throw failure("issue a document link", error.code);
-  return documentLinkPath(token);
+  if (!error) return documentLinkPath(token);
+  console.error("document link: could not issue a token", { code: error.code ?? "UNEXPECTED" });
+  const { error: offError } = await db.update("document_links", { revoked_at: new Date().toISOString() }).eq("id", linkId).is("revoked_at", null);
+  if (offError) throw failure("turn off a link whose token was not issued", offError.code);
+  return null;
 }
 
 export type DocumentLink = { linkId: number; clientId: number; contactId: number; opportunityId: number | null; business: string; timeZone: string };

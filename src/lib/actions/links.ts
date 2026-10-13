@@ -218,7 +218,9 @@ export async function createDocumentLink(input: {
     });
     if (error?.code === "22023") throw fail("The link could not be made. Check the deal, the contact and each authorization's details, then try again.");
     if (error) throw dbFailure(error, "make the link");
-    return { ok: true, data: { link: await issueDocumentLink(scopedDb(createAdminSupabase(), data.client_id), linkId, expiresAt) } };
+    const link = await issueDocumentLink(scopedDb(createAdminSupabase(), data.client_id), linkId, expiresAt);
+    if (link === null) throw fail("The link could not be made, so it was turned off. Try again."); // EN154
+    return { ok: true, data: { link } };
   });
 }
 

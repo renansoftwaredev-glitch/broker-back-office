@@ -689,14 +689,14 @@ isOneToOne: true
                   ]
                 },"document_links": {
                   Row: {
-                    "client_id": number,"contact_id": number,"created_at": string,"created_by": string | null,"expires_at": string,"id": number,"opportunity_id": number | null,"reminder_task_id": number | null,"revoked_at": string | null,"token_hash": string,"updated_at": string,"uploads": number
+                    "client_id": number,"contact_id": number,"created_at": string,"created_by": string | null,"expires_at": string,"id": number,"issued_at": string | null,"opportunity_id": number | null,"reminder_task_id": number | null,"revoked_at": string | null,"token_hash": string,"updated_at": string,"uploads": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"contact_id": number,"created_at"?: string,"created_by"?: string | null,"expires_at": string,"id"?: never,"opportunity_id"?: number | null,"reminder_task_id"?: number | null,"revoked_at"?: string | null,"token_hash": string,"updated_at"?: string,"uploads"?: number
+                    "client_id": number,"contact_id": number,"created_at"?: string,"created_by"?: string | null,"expires_at": string,"id"?: never,"issued_at"?: string | null,"opportunity_id"?: number | null,"reminder_task_id"?: number | null,"revoked_at"?: string | null,"token_hash": string,"updated_at"?: string,"uploads"?: number
                   }
                   Update: {
-                    "client_id"?: number,"contact_id"?: number,"created_at"?: string,"created_by"?: string | null,"expires_at"?: string,"id"?: never,"opportunity_id"?: number | null,"reminder_task_id"?: number | null,"revoked_at"?: string | null,"token_hash"?: string,"updated_at"?: string,"uploads"?: number
+                    "client_id"?: number,"contact_id"?: number,"created_at"?: string,"created_by"?: string | null,"expires_at"?: string,"id"?: never,"issued_at"?: string | null,"opportunity_id"?: number | null,"reminder_task_id"?: number | null,"revoked_at"?: string | null,"token_hash"?: string,"updated_at"?: string,"uploads"?: number
                   }
                   Relationships: [
                     {
@@ -2418,8 +2418,11 @@ isOneToOne: false
 "program_mark_submitted":
 { Args: { "p_program_id": number }; Returns: number
                            },
+"proposal_issue_token":
+{ Args: { "p_client_id": number,"p_proposal_id": number,"p_token_hash": string }; Returns: undefined
+                           },
 "proposal_send":
-{ Args: { "p_content": Json,"p_new_token_hash": string,"p_proposal_id": number,"p_valid_until": string }; Returns: Json
+{ Args: { "p_content": Json,"p_proposal_id": number,"p_valid_until": string }; Returns: Json
                            },
 "proposal_view":
 { Args: { "p_record": boolean,"p_token": string }; Returns: Json

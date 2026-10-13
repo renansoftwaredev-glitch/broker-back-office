@@ -4,6 +4,11 @@ vi.mock("@/lib/supabase/server", async () => {
   const { fake } = await import("./fake-supabase");
   return { createServerSupabase: async () => fake.client() };
 });
+// EN154: a proposal link's token is issued with the service role; the same fake records it
+vi.mock("@/lib/supabase/admin", async () => {
+  const { fake } = await import("./fake-supabase");
+  return { createAdminSupabase: () => fake.client() };
+});
 // The real check runs on every send; one test makes it report a problem.
 vi.mock("@/lib/proposals/build", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/proposals/build")>();
@@ -51,7 +56,9 @@ test("sends: the server builds the snapshot, and the first send makes the link",
   const link = r.ok ? r.data.link! : "";
   expect(link).toMatch(/^\/p\/[A-Za-z0-9_-]{43}$/);
   const call = fake.one("rpc.proposal_send");
-  expect(call.payload).toMatchObject({ p_proposal_id: 12, p_valid_until: "2026-11-08", p_new_token_hash: tokenHash(link.slice(3)), p_content: { v: 1, number: 12, mode: "proposal" } });
+  expect(call.payload).toMatchObject({ p_proposal_id: 12, p_valid_until: "2026-11-08", p_content: { v: 1, number: 12, mode: "proposal" } });
+  expect(call.payload).not.toHaveProperty("p_new_token_hash"); // EN154: the owner's session never names a token
+  expect(fake.one("rpc.proposal_issue_token").payload).toEqual({ p_client_id: 7, p_proposal_id: 12, p_token_hash: tokenHash(link.slice(3)) });
   // The whole snapshot is the server's build from the stored draft, the newest pack, the agency's offer and the client's today.
   const pack = { key: "hvac", name: "HVAC", version: 1, roi: roiSchema.parse(hvacDefinition.roi) };
   const built = buildProposal({ number: 12, draft, pack, offer: storedOffer, agencyName: "Trifecta", catalog: CATALOG, modules: MODULES, today: "2026-10-09" });
@@ -64,7 +71,8 @@ test("a later send keeps the link and says whether it was on or turned off", asy
   fake.ok("proposals.select", { ...proposal, link_token_hash: "\\xabab" });
   fake.ok("rpc.proposal_send", { version: 2, new_link: false });
   expect(await send()).toEqual({ ok: true, data: { version: 2, link: null, earlier_link: "on" } });
-  expect(payload(fake.one("rpc.proposal_send")).p_new_token_hash).toBeNull();
+  expect(payload(fake.one("rpc.proposal_send"))).not.toHaveProperty("p_new_token_hash");
+  expect(fake.all("rpc.proposal_issue_token")).toEqual([]);
   // A turned-off link stays off after a send (proposal_send leaves link_revoked_at alone).
   fake.calls = [];
   fake.ok("proposals.select", { ...proposal, link_token_hash: "\\xabab", link_revoked_at: "2026-10-09T14:00:00Z" });
@@ -75,7 +83,16 @@ test("a later send keeps the link and says whether it was on or turned off", asy
 test("an overlapping first send returns no link", async () => {
   fake.ok("rpc.proposal_send", { version: 1, new_link: false });
   expect(await send()).toEqual({ ok: true, data: { version: 1, link: null, earlier_link: null } });
-  expect(payload(fake.one("rpc.proposal_send")).p_new_token_hash).toMatch(/^\\x[0-9a-f]{64}$/);
+  expect(fake.all("rpc.proposal_issue_token")).toEqual([]);
+});
+
+test("EN154: when the server cannot issue the first link's token, the link is turned off and the owner is told to use New link", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.fail("rpc.proposal_issue_token", { code: "XX000", message: "boom" });
+  expect(await send()).toEqual({ ok: false, error: "Version 1 is sent, but its link could not be made, so the link is off. Use New link to make one." });
+  const off = fake.one("proposals.update");
+  expect(off.payload).toEqual({ link_revoked_at: "2026-10-09T15:00:00.000Z" });
+  expect(off.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 12], ["is", "link_revoked_at", null]]));
 });
 
 test("refuses before any write when prices are missing", async () => {
@@ -137,8 +154,6 @@ test("a database error is a plain message and never logs the token", async () =>
   fake.fail("rpc.proposal_send", { code: "XX000", message: "boom" });
   const spy = vi.spyOn(console, "error").mockImplementation(() => {});
   expect(await send()).toEqual({ ok: false, error: "Could not send the proposal. Please try again." });
-  const hash = (fake.one("rpc.proposal_send").payload as { p_new_token_hash: string }).p_new_token_hash;
-  expect(JSON.stringify(spy.mock.calls)).not.toContain(hash.slice(2));
   expect(spy).toHaveBeenCalledWith("could not send the proposal", { code: "XX000", message: "boom" });
 });
 
@@ -173,15 +188,17 @@ test("saveProposalDraft takes created_by from the session and validates the draf
 
 // ---------------------------------------------------------------- the link actions
 
-test("newProposalLink replaces the hash and clears revoked; before a send it refuses", async () => {
-  fake.ok("proposals.select", { link_token_hash: "\\xabab", link_expires_at: "2026-11-09T06:00:00Z" });
+test("newProposalLink: the owner's write kills the old token and turns the link on, the server issues the new one; before a send it refuses", async () => {
+  fake.ok("proposals.select", { client_id: 7, link_token_hash: "\\xabab", link_expires_at: "2026-11-09T06:00:00Z" });
   fake.ok("proposals.update", [{ id: 12 }]);
   const r = await newProposalLink({ id: 12 });
   const link = r.ok ? r.data.link : "";
   expect(link).toMatch(/^\/p\/[A-Za-z0-9_-]{43}$/);
   const update = fake.one("proposals.update");
-  expect(update.payload).toEqual({ link_token_hash: tokenHash(link.slice(3)), link_revoked_at: null });
+  // EN154: the database stores a hash nobody holds for this write (the old token stops working); the server then issues the new one
+  expect(update.payload).toEqual({ link_token_hash: null, link_revoked_at: null });
   expect(update.filters).toEqual([["eq", "id", 12], ["not", "link_token_hash", "is", null]]);
+  expect(fake.one("rpc.proposal_issue_token").payload).toEqual({ p_client_id: 7, p_proposal_id: 12, p_token_hash: tokenHash(link.slice(3)) });
 
   fake.calls = [];
   fake.ok("proposals.select", { link_token_hash: null, link_expires_at: null });
@@ -195,6 +212,17 @@ test("newProposalLink replaces the hash and clears revoked; before a send it ref
 
   fake.ok("proposals.select", null);
   expect(await newProposalLink({ id: 12 })).toEqual({ ok: false, error: "Proposal not found." });
+});
+
+test("EN154: when the server cannot issue the new link's token, the link is turned off and the owner is told", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.ok("proposals.select", { client_id: 7, link_token_hash: "\\xabab", link_expires_at: "2026-11-09T06:00:00Z" });
+  fake.ok("proposals.update", [{ id: 12 }]);
+  fake.fail("rpc.proposal_issue_token", { code: "XX000", message: "boom" });
+  expect(await newProposalLink({ id: 12 })).toEqual({ ok: false, error: "The new link could not be made, so the link is off. Try New link again." });
+  const [, off] = fake.all("proposals.update");
+  expect(off!.payload).toEqual({ link_revoked_at: "2026-10-09T15:00:00.000Z" });
+  expect(off!.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 12], ["is", "link_revoked_at", null]]));
 });
 
 test("newProposalLink refuses an expired link", async () => {

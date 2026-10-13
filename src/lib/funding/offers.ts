@@ -179,6 +179,10 @@ export const OFFER_WORDS = {
   basis: "Basis amount for the state rule",
   basisHint: "The amount the lender's disclosure rules use, never the client's request.",
   unsent: "It is on the client's link, but the task to send them the message was not added. Add that task on this deal yourself.",
+  // EN154: the new link's token could not be issued, so that link was turned off
+  offerLinkOff:
+    "The offer is published, but the client's new link could not be made, so it was turned off. Make a document link for this deal: the client sees the offer on it.",
+  stipLinkOff: "The condition is asked, but the client's new link could not be made, so it was turned off. Set the condition back to Requested, then ask again.",
 } as const;
 
 // ---------------------------------------------------------------- clocks (carry 10)

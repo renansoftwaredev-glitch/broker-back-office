@@ -91,6 +91,17 @@ test("the token is returned once, its hash is issued by the server for the new l
   expect(again.ok && again.data.link).not.toBe(result.data.link); // every link has its own token
 });
 
+// EN154: a link whose token the server could not issue is turned off at once (no later offer or stip lands on it), and the member is
+// told in words
+test("when the server cannot issue the token, the link is turned off and the member is told", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  fake.fail("rpc.document_link_issue_token", { code: "XX000", message: "boom" });
+  expect(await link()).toEqual({ ok: false, error: "The link could not be made, so it was turned off. Try again." });
+  const off = fake.one("document_links.update");
+  expect(off.payload).toEqual({ revoked_at: NOW.toISOString() });
+  expect(off.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 41], ["is", "revoked_at", null]]));
+});
+
 test("the items go to the database as asked: documents in order, then each authorization with its typed scope", async () => {
   await link({ opportunity_id: 21, authorizations: [sharing, { kind: "credit_pull", scope: { pull_type: "soft" } }, { kind: "texts", scope: {} }] });
   expect(fake.one("rpc.document_link_create").payload).toMatchObject({

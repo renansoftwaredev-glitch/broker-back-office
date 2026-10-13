@@ -290,6 +290,19 @@ describe("askClientForStip", () => {
     expect(JSON.stringify(fake.calls)).not.toContain(token);
   });
 
+  test("EN154: when the server cannot issue the new link's token, the link is turned off and the member is told how to ask again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    fake.ok("submission_stips.select", stip());
+    funding();
+    fake.ok("rpc.stip_ask_client", 77);
+    fake.fail("rpc.document_link_issue_token", failure("XX000"));
+    expect(await askClientForStip({ stip_id: 5 })).toEqual({ ok: false, error: OFFER_WORDS.stipLinkOff });
+    const off = fake.one("document_links.update");
+    expect(off.payload).toMatchObject({ revoked_at: expect.any(String) });
+    expect(off.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 77], ["is", "revoked_at", null]]));
+    expect(fake.all("tasks.insert")).toEqual([]); // no message about a link the client cannot open
+  });
+
   test("its refusals are said in words; a failed message task after a new link keeps the link and says the task is missing", async () => {
     fake.ok("submission_stips.select", stip());
     funding();
@@ -383,6 +396,18 @@ describe("offers", () => {
     const published = fake.one("rpc.offer_publish").payload as Record<string, unknown>;
     expect(published).not.toHaveProperty("p_token_hash");
     expect(fake.one("rpc.document_link_issue_token").payload).toEqual({ p_client_id: 7, p_link_id: 78, p_token_hash: tokenHash(made.data.link.slice(3)), p_expires_at: published.p_expires_at });
+  });
+
+  test("EN154: when the server cannot issue the new link's token, the link is turned off and the member is told how the client still sees the offer", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    fake.ok("offers.select", offerRow());
+    funding();
+    fake.ok("rpc.offer_publish", 78);
+    fake.fail("rpc.document_link_issue_token", failure("XX000"));
+    expect(await publishOffer({ offer_id: 9, disclosure_document_id: 31, no_disclosure_reason: null })).toEqual({ ok: false, error: OFFER_WORDS.offerLinkOff });
+    expect(fake.one("document_links.update").filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 78], ["is", "revoked_at", null]]));
+    expect(fake.all("tasks.insert")).toEqual([]);
+    expect(OFFER_WORDS.offerLinkOff).toMatch(/^The offer is published, but/);
   });
 
   test("carry 9: a failed message task leaves the offer published and says so in plain words", async () => {

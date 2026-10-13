@@ -43,6 +43,8 @@ const ALLOWED = [
   // only then is its token issued, through scopedDb, with document_link_issue_token (issueDocumentLink)
   "src/lib/actions/links.ts",
   "src/lib/actions/offers.ts",
+  // Task 84c fix round 1 (Ruling EN154): the same for a proposal link, after the owner's send or "New link" (proposal_issue_token)
+  "src/lib/actions/proposals.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 

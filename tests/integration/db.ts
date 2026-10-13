@@ -34,6 +34,11 @@ export function superuserQuery(sql: string): unknown[] {
   return JSON.parse(runLocal(sql)) as unknown[];
 }
 
+// A statement that returns no rows (a DO block), run the same way.
+export function superuserExec(sql: string): void {
+  runLocal(sql);
+}
+
 // Deletes the authorizations of the clients `c` that `where` picks, with the link requests that point at them (in the same statement,
 // so the foreign key is checked once both are gone). Also used by the e2e cleanup (tests/e2e/helpers.ts).
 export const deleteAuthorizationsSql = (where: string) => `with c as (select c.id from public.clients c where ${where}),

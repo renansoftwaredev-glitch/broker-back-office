@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(55);
+select plan(56);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -79,7 +79,8 @@ select throws_ok($$delete from proposals$$, '42501', null, 'no one deletes a pro
 select throws_ok($$delete from agency_offer$$, '42501', null, 'no one deletes plans and prices through the API');
 select throws_ok($$update agency_offer set annual_discount_bp = 5001, updated_by = '11111111-1111-1111-1111-111111111111'$$, '23514', null, 'the annual discount is at most 50%');
 select throws_ok($$update agency_offer set faq = '{}', updated_by = '11111111-1111-1111-1111-111111111111'$$, '23514', null, 'the approved answers are a list');
-select throws_ok($$update proposals set link_token_hash = '\x00'$$, '23514', null, 'a link hash is 32 bytes');
+select lives_ok($$update proposals set link_token_hash = '\x00'$$, 'an owner''s write of a link hash ... (EN154)');
+select is((select octet_length(link_token_hash) from proposals), 32, '... stores a 32-byte hash nobody holds instead');
 -- the plans, guarantee and terms are capped at 100,000 bytes each
 select throws_ok($$update agency_offer set plans = jsonb_build_object('x', repeat('x', 100000)), updated_by = '11111111-1111-1111-1111-111111111111'$$, '23514', null, 'plans stop at 100,000 bytes');
 select throws_ok($$update agency_offer set guarantee = jsonb_build_object('x', repeat('x', 100000)), updated_by = '11111111-1111-1111-1111-111111111111'$$, '23514', null, 'the guarantee stops at 100,000 bytes');

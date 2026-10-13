@@ -52,8 +52,13 @@ async function queued(supabase: Supabase, link: string | null, message: Paramete
 
 const linkExpiry = () => new Date(Date.now() + LINK_EXPIRY_DAYS * DAY_MS).toISOString();
 // The path of the link the database just made (its id; null when it used the deal's open link), with the token the server issues (EN153).
-const newLinkPath = async (clientId: number, linkId: number | null, expiresAt: string) =>
-  linkId === null ? null : issueDocumentLink(scopedDb(createAdminSupabase(), clientId), linkId, expiresAt);
+// When it cannot be issued the link is turned off and `off` is said: what happened and how to recover (EN154).
+async function newLinkPath(clientId: number, linkId: number | null, expiresAt: string, off: string): Promise<string | null> {
+  if (linkId === null) return null;
+  const path = await issueDocumentLink(scopedDb(createAdminSupabase(), clientId), linkId, expiresAt);
+  if (path === null) throw fail(off);
+  return path;
+}
 
 // ---------------------------------------------------------------- the lender's answer
 
@@ -161,7 +166,7 @@ export async function askClientForStip(input: { stip_id: number }): Promise<Acti
     });
     if (error) throw said(error, STIP_REFUSALS, "Could not ask the client. Reload the page and try again.", "ask the client");
     const deal = stip.submissions.opportunities;
-    return queued(supabase, await newLinkPath(stip.client_id, made, expires), {
+    return queued(supabase, await newLinkPath(stip.client_id, made, expires, OFFER_WORDS.stipLinkOff), {
       client_id: stip.client_id,
       contact_id: deal.contact_id,
       opportunity_id: stip.submissions.opportunity_id,
@@ -296,7 +301,7 @@ export async function publishOffer(input: {
     if (error) throw said(error, PUBLISH_REFUSALS, "Could not publish the offer. Reload the page and try again.", "publish the offer");
     const deal = offer.submissions.opportunities;
     const template: TemplateKey = "offer_ready";
-    return queued(supabase, await newLinkPath(offer.client_id, made, expires), {
+    return queued(supabase, await newLinkPath(offer.client_id, made, expires, OFFER_WORDS.offerLinkOff), {
       client_id: offer.client_id,
       contact_id: deal.contact_id,
       opportunity_id: offer.opportunity_id,

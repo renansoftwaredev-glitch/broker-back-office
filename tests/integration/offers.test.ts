@@ -3,12 +3,13 @@
 // and every request on it. An owner signed in with TOTP calls the functions as the app does; the fixtures are written with the service role.
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { afterAll, beforeAll, expect, test } from "vitest";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import type { Database } from "@/lib/database.types";
 import { newLinkToken, tokenHash } from "@/lib/proposals/token";
+import { createAnonSupabase } from "@/lib/supabase/anon";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { issueDocumentLink, linkView, resolveDocumentLink } from "@/lib/vault/link";
-import { Fixture, localAdmin, ok, removeUser, signedInMember } from "./db";
+import { Fixture, localAdmin, ok, removeUser, signedInMember, superuserExec } from "./db";
 
 const admin = localAdmin();
 const stamp = randomUUID().slice(0, 8);
@@ -121,7 +122,7 @@ test("a link shows and chooses no offer once its deal belongs to another contact
     p_expires_at: expires(),
   });
   expect(published.error).toBeNull();
-  const token = (await issueDocumentLink(scopedDb(admin, clientId), published.data!, expires())).slice(3); // the server issues it (EN153)
+  const token = (await issueDocumentLink(scopedDb(admin, clientId), published.data!, expires()))!.slice(3); // the server issues it (EN153)
   const hash = tokenHash(token);
   const link = (await resolveDocumentLink(admin, token))!;
   expect((await linkView(scopedDb(admin, clientId), link)).offers.map((o) => o.id)).toEqual([offer.id]);
@@ -152,7 +153,7 @@ test("without the lender hub the link lists no offer and refuses the choice; the
     p_expires_at: expires(),
   });
   expect(published.error).toBeNull();
-  const token = (await issueDocumentLink(scopedDb(admin, clientId), published.data!, expires())).slice(3); // the server issues it (EN153)
+  const token = (await issueDocumentLink(scopedDb(admin, clientId), published.data!, expires()))!.slice(3); // the server issues it (EN153)
   const hash = tokenHash(token);
   const link = (await resolveDocumentLink(admin, token))!;
   const plan = async (row: { plan_key: "starter" | null; addons: string[]; internal: boolean }) =>
@@ -210,6 +211,60 @@ test("a document, offer or stip link resolves only with the token the server iss
 
     const path = await issueDocumentLink(scopedDb(admin, clientId), linkId, expires());
     expect(path).toMatch(/^\/d\/[A-Za-z0-9_-]{43}$/);
-    expect((await resolveDocumentLink(admin, path.slice(3)))?.linkId).toBe(linkId);
+    expect((await resolveDocumentLink(admin, path!.slice(3)))?.linkId).toBe(linkId);
   }
+});
+
+// EN154: a link the server has not issued is never the deal's open link (no later offer or stip lands on it), and a link whose token the
+// server could not issue is turned off.
+test("an unissued link is never reused, a failed issue turns the link off, and an issued link is the deal's open link", async () => {
+  const { id, submission } = await deal("Eli");
+  const offer = ok(await admin.from("offers").insert({ client_id: clientId, submission_id: submission, opportunity_id: id, amount_cents: 1_700_000 }).select("id").single(), "record the offer");
+  const stips = ok(
+    await admin.from("submission_stips").insert([1, 2].map((n) => ({ client_id: clientId, submission_id: submission, title: `Eli condition ${n}` }))).select("id"),
+    "record the stips",
+  );
+  const published = await owner.rpc("offer_publish", { p_offer_id: offer.id, p_disclosure_document_id: null as unknown as number, p_no_disclosure_reason: "small_provider", p_expires_at: expires() });
+  expect(published.error).toBeNull();
+  const offerLink = published.data!;
+  // its maker's minute is over (within it, calls at the same moment share the link: M3); the guard keeps created_at, so triggers off
+  superuserExec(
+    `do $$ begin set local session_replication_role = replica; update public.document_links set created_at = now() - interval '2 minutes' where id = ${offerLink}; end $$`,
+  );
+
+  const asked = await owner.rpc("stip_ask_client", { p_stip_id: stips[0]!.id, p_expires_at: expires(), p_due_at: expires() });
+  expect(asked.error).toBeNull();
+  expect(asked.data).not.toBeNull();
+  expect(asked.data).not.toBe(offerLink); // the offer's link was never issued
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(await issueDocumentLink(scopedDb(admin, clientId), asked.data!, new Date(Date.now() - 60_000).toISOString())).toBeNull(); // the issue fails
+  const off = ok(await admin.from("document_links").select("revoked_at, issued_at").eq("id", asked.data!).single(), "read the link");
+  expect([off.revoked_at !== null, off.issued_at]).toEqual([true, null]);
+
+  expect(await issueDocumentLink(scopedDb(admin, clientId), offerLink, expires())).toMatch(/^\/d\//);
+  const again = await owner.rpc("stip_ask_client", { p_stip_id: stips[1]!.id, p_expires_at: expires(), p_due_at: expires() });
+  expect([again.error, again.data]).toEqual([null, null]);
+  const request = ok(await admin.from("document_requests").select("link_id").eq("stip_id", stips[1]!.id).single(), "read the request");
+  expect(request.link_id).toBe(offerLink);
+});
+
+// EN154: a proposal link (/p/) opens only with the token the server issued; a hash the owner writes is never one they know.
+test("a proposal link resolves only with the token the server issued, never with one the owner chose", async () => {
+  const { id } = await deal("Quinn");
+  const proposal = ok(await admin.from("proposals").insert({ client_id: clientId, opportunity_id: id }).select("id").single(), "make a proposal");
+  const validUntil = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+  const sent = await owner.rpc("proposal_send", { p_proposal_id: proposal.id, p_content: { mode: "proposal" }, p_valid_until: validUntil });
+  expect(sent.error).toBeNull();
+  expect(sent.data).toMatchObject({ new_link: true });
+  const view = async (token: string) => (await createAnonSupabase().rpc("proposal_view", { p_token: token, p_record: false })).data;
+
+  const mine = newLinkToken();
+  expect((await owner.from("proposals").update({ link_token_hash: mine.hash }).eq("id", proposal.id).select("id")).error).toBeNull();
+  const issued = await owner.rpc("proposal_issue_token" as never, { p_client_id: clientId, p_proposal_id: proposal.id, p_token_hash: mine.hash } as never);
+  expect(issued.error?.code).toBe("42501");
+  expect(await view(mine.token)).toBeNull();
+
+  const server = newLinkToken();
+  expect((await scopedDb(admin, clientId).rpc("proposal_issue_token", { p_proposal_id: proposal.id, p_token_hash: server.hash })).error).toBeNull();
+  expect(await view(server.token)).not.toBeNull();
 });
