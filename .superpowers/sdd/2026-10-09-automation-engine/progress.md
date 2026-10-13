@@ -807,3 +807,9 @@ Task 82: review (opus; task-82-review.md) Spec ✅ / Approved — no Critical/Im
 Ruling: M1 (match on link: merge only alerts with the same link), M2 and M3 (redact_text gains the /u/ and /r/ token patterns — a backstop for every caller, re-created from its newest body) are fixed in one small round before completion — why: wrong link, WCAG, defence in depth for EN95 — cost: none. M4 deferred.
 Task 82: fix round 1 sent (resume implementer: M1, M2, M3).
 Task 82: fix round 1 implementer DONE 2e835ec (M1 migration 20261013094433_team_alerts_fixes: merge only same link; M2 Mark all read stays rendered with aria-disabled, focus kept; M3 no SQL needed — redact_text in 20261012201958 already masks /u/ and /r/, pinned by a test). test:db 4013/72, unit 4450, int 329/34, typecheck/lint clean, gen:types none, alerts e2e 2/2, demo:reset. Scoped re-review (resume reviewer, d6e4848..2e835ec).
+Task 82: re-review 1 (opus; task-82-re-review-1.md): M1, M2 ADDRESSED; M3 needed no change (newest redact_text already masks /u/ and /r/; the earlier finding read an older body); no new breakage.
+Task 82: fix round 1/5 (3 addressed, 0 open; commits d6e4848..2e835ec).
+Ruling: carry 3's "same alert" = same words AND same link (a burst of different leads with the same words keeps one row each; the 50/hour cap limits noise) — cost: none.
+Task 82: minor (deferred): the dimmed "Mark all read" shows on an empty Alerts page; hover styles on aria-disabled; M4 recipients resolved twice.
+Task 82: complete (commits 59766db..2e835ec, review approved, fix round 1).
+Task 58: implementer dispatched (opus; brief, verify, carries 1–12, EN137–EN140).
