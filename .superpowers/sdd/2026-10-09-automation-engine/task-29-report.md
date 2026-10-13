@@ -94,3 +94,58 @@ The brief's single commit subject was split into these parts (pc-context: commit
 - A client that texts through GHL (sms_provider ghl) and registers on Twilio would have a2p_provider switched to 'twilio' by a2p_status_set (the card is hidden for the GHL-only packs, so not reachable today).
 - The engine trims a processed event's payload to its match keys, so `{{event.status_label}}` is read from the run's vars (copied at start), as Task 6 designed.
 - Lawyer packet: the content-class keyword list [A].
+
+## Fix round 1 (review I1, M2–M7)
+
+Commit: 8673d91 fix(a2p): Fix and resubmit never changes the registration type and reopens only the rejected step's fields; a new type needs a new fee tick; GoHighLevel clients refused; owner status traced; Disconnect tells the deal; opt-in placeholder blocks; brand resubmissions counted (staged by path, not pushed). New migration `20261013071004_a2p_fixes.sql` (`npx supabase migration new a2p_fixes`).
+
+### Changes
+| Item | Where | Change |
+|---|---|---|
+| I1 | `a2p-checks.ts` `reopenFields(codes, step)`, `BRAND_FIELDS`, `CAMPAIGN_FIELDS`; `codeInfo` | `has_ein` and `brand_type` are never reopened. With no code, or a code we do not know, only the rejected step's own fields reopen: the brand's for a FAILED brand; the texts, use case, URLs, boxes, lending and restricted for a FAILED campaign. Any code that cannot be resubmitted still reopens nothing. An unknown code no longer carries every field. |
+| I1 | `connections.ts` `failedStep`, `reopenOf`, `saveA2pForm`, `loadA2p` | The allowed set comes from the rejected step while its rejection stands (the step still marked done). It is no longer computed from a code list that a resubmission cleared. Once the fix is under way, the form refuses edits ("Twilio has this registration now…"). |
+| I1 | migration + `submitA2p` | `fees_brand_type` is stored with the fee tick. A form whose type no longer matches it (written around the form through row-level security) is a new registration: everything account-bound and the tick are reset (`resetRegistration`, now shared with another-account Connect). Gate 5 goes back to not started through a2p_status_set. The Submit then answers "The registration type changed after the fees were accepted, so this is a new registration. Tick the line on its fees, then press Submit." |
+| M2 | `twilioAdmin` | Every Twilio action refuses a client whose pack is in the card's `hiddenForPacks` (funding, credit-repair): Connect, Check again, the numbers, find and buy, and every A2P action. The refusal says "This client texts through GoHighLevel, so Twilio is not used here." |
+| M2 | `a2p_status_set` (re-created from 20261013060609, grants restated) | When the client's `sms_provider` is not 'twilio', it changes only a status that is already Twilio's, and the provider stays. Otherwise it does nothing and returns false. |
+| M3 | migration + `setA2pStatusByHand` | `status_set_by` (FK to auth.users set null, indexed, EF28) and `status_set_at` record who said what Twilio shows, and when. |
+| M4 | `private.twilio_disconnected` (re-created from 20261013022932, grants restated); another-account Connect | A live client's Twilio A2P status is reset through `a2p_status_set(…, 'not_started', 'Not started')`, so the client and the onboarding deal are told. A client being deleted (a cascade) or in Deleted is reset directly with no event, because nothing may be emitted for a client on its way out. |
+| M5 | `prefillFrom`, `reviewA2p` | The prefilled opt-in starts with "[Describe where customers give their mobile number and the unticked box they tick, with its page address.]" followed by the suggested box wording. Any text still holding a "[Describe …]" or "[Replace …]" placeholder is a blocking problem (rule `placeholder`): "Replace the part in brackets that starts "[Describe" in the … with what really happens: carriers check it." Sample brackets such as [first name] are not flagged. |
+| M6 | unit tests only | A direct lender's "loan offer" sample is refused under 30942, and a restaurant's "wine" or "beer" sample under 30955. Both are content_class problems, both blocking, with the reword words. The behaviour is unchanged and is now deliberate. |
+| M7 | migration `brand_resubmissions`; `submitA2p`; `loadA2p.resubmitNote`; card | Each brand Fix and resubmit counts one. From 3 the card says "This brand has been resubmitted 3 times. Twilio says a further resubmission may cost a fee (Twilio code 21724)." |
+
+The e2e owner test now also fills the opt-in, after the review names the placeholder.
+
+### TDD evidence
+- **pgTAP `a2p.test.sql`** (plan 39 → 48)
+  - RED: test 36 failed with 42703 (`fees_brand_type` missing) and test 37 failed (no index), then the file aborted.
+  - The first run after `migration up` failed two Disconnect assertions. That was my fixture: the onboarding deal had been switched to another client earlier in the file. Restoring it first fixed it.
+  - GREEN: 48/48. `twilio_own_account.test.sql` still passes.
+- **Integration `connectors-twilio-a2p.test.ts`**
+  - RED: 7 failed and 13 passed. The 7 were:
+    - reconnect (M4: another-account Connect was not told);
+    - campaign-only rejection (I1);
+    - unknown code (I1);
+    - type changed (I1);
+    - packs (M2);
+    - traced (M3);
+    - resubmissions (M7).
+  - GREEN: 20/20.
+- **Unit `a2p-checks.test.ts`**
+  - RED: 2 failed (reopenFields with step; the placeholder). The M6 tests passed at once, as expected, since they pin existing behaviour.
+  - GREEN: 39/39.
+
+### Counts
+Each was run once, after `npx supabase db reset && npm run seed:packs && npm run demo:seed`, exit 0.
+
+| Check | Result |
+|---|---|
+| `npm run test:db` | 70 files, 3955 tests, PASS |
+| `npm test` | 166 files, 4421 passed |
+| `npm run test:int` (NODE_OPTIONS=--max-old-space-size=4096) | 32 files: 304 passed, 1 failed. The failure was `engine.test.ts` "a run moved onto a split whose paths changed…", a split test not touched by this round. Re-run alone twice: 41/41 both times, so it is flaky. `connectors-twilio-a2p` 20/20. |
+| `npm run typecheck` / `npm run lint` | exit 0 / exit 0 |
+| `npm run gen:types` | no diff (the types were regenerated in 8673d91) |
+| e2e `a2p.spec.ts` + `twilio.spec.ts` + `connections.spec.ts` | 15 passed |
+| `npm run demo:reset` | exit 0 |
+
+### Not done
+- Review Minor 1 (`A2P_SITE_BASE_URL` / `TWILIO_BASE_URL` guard in production) was not in this round's list. Still open.
