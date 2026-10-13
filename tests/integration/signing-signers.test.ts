@@ -142,7 +142,13 @@ test("two signers sign in order and both get the signed copy", async () => {
   expect(copies.map((m) => m.to).sort()).toEqual([PARTNER, "robin@example.com"].sort());
   const fresh = tokenOf(copies.find((m) => m.to === "robin@example.com")!.body);
   expect(fresh).not.toBe(first);
-  expect((await resolveSigningLink(admin, fresh))?.mode).toBe("copy");
+  const copy = (await resolveSigningLink(admin, fresh))!;
+  expect(copy.mode).toBe("copy");
+  // fix round 1 (I2): the first signer's page says when they signed, not when the last one did
+  const [one, two] = await signers(requestId);
+  const at = async (id: number) => ok(await admin.from("signing_signers").select("signed_at").eq("id", id).single(), "read the time").signed_at!;
+  expect(Date.parse(copy.signerSignedAt!)).toBe(Date.parse(await at(one!.id)));
+  expect(Date.parse(copy.signerSignedAt!)).toBeLessThan(Date.parse(await at(two!.id)));
   expect(await resolveSigningLink(admin, first)).toBeNull();
   const signed = await getDocument(fresh);
   expect(signed.status).toBe(200);
@@ -235,4 +241,20 @@ test("in-person signing completes without an email link", async () => {
   const member = await send([{ position: 1, role: "Countersigner", signer: { user_id: owner.id } }]);
   const [own] = await signers(member);
   expect(await startInPerson({ client_id: clientId, signer_id: own!.id })).toEqual({ ok: false, error: "A team member signs from their own email link." });
+});
+
+// fix round 1 (M6): when the signed copy cannot be made after the last signer's drawing was stored, that drawing is removed again
+test("a failed signed copy leaves no drawing behind", async () => {
+  mail.sent.length = 0;
+  const requestId = await send(contactAndPartner);
+  expect((await sign(tokenFor("robin@example.com"), { name: "Robin Signer", method: "drawn", signature: PNG })).status).toBe(200);
+  const [one] = await signers(requestId);
+  const drawing = ok(await admin.from("vault_documents").select("storage_path").eq("id", one!.signature_document_id!).single(), "find the first drawing");
+  ok(await admin.storage.from("vault").update(drawing.storage_path, new Uint8Array([1, 2, 3]), { contentType: "application/octet-stream" }), "change the first drawing");
+  const pending = async () =>
+    (await admin.from("vault_documents").select("id", { count: "exact", head: true }).eq("client_id", clientId).eq("status", "pending").eq("source", "signing")).count;
+  const before = await pending();
+  expect((await sign(tokenFor(PARTNER), { name: "Bo Partner", method: "drawn", signature: PNG })).status).toBe(500);
+  expect(await pending()).toBe(before);
+  expect((await signers(requestId))[1]!.status).not.toBe("signed");
 });

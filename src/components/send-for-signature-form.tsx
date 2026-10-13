@@ -23,7 +23,11 @@ const UNREACHABLE = "Could not reach the server. Check your connection and try a
 type Source = "saved" | "upload" | "text";
 // who: "contact", "user:<id>" (a team member) or "other" (a name and an email)
 type Signer = { key: number; role: string; who: string; name: string; email: string };
-const firstSigner = (): Signer => ({ key: 0, role: "Client", who: "contact", name: "", email: "" });
+// The first signer: the contact when they have an email; else a team member or someone else (fix round 1, M10)
+const firstSigner = (contactEmail: string | null, team: { userId: string }[]): Signer =>
+  contactEmail
+    ? { key: 0, role: "Client", who: "contact", name: "", email: "" }
+    : { key: 0, role: "Signer", who: team[0] ? `user:${team[0].userId}` : "other", name: "", email: "" };
 
 export function SendForSignatureForm({
   clientId, contactId, contact, deals, dealId, contracts, excluded, team = [],
@@ -45,10 +49,9 @@ export function SendForSignatureForm({
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [signers, setSigners] = useState<Signer[]>([firstSigner()]);
+  const [signers, setSigners] = useState<Signer[]>(() => [firstSigner(contact.email, team)]);
   const nextKey = useRef(1);
 
-  if (!contact.email) return <p className="meta">Add an email address to this contact to send a document for signature.</p>;
 
   function stop(message: string | null, fields: Record<string, string> = {}) {
     setError(message);
@@ -119,6 +122,12 @@ export function SendForSignatureForm({
       if (s.who === "other" && !s.name.trim()) fields[`signer-name-${s.key}`] = "Type the signer's name";
       if (s.who === "other" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s.email.trim())) fields[`signer-email-${s.key}`] = "Type the signer's email address";
     });
+    const people = new Set<string>();
+    for (const s of signers) {
+      const who = s.who === "other" ? `email:${s.email.trim().toLowerCase()}` : s.who === "contact" ? `email:${(contact.email ?? "").trim().toLowerCase()}` : s.who;
+      if (people.has(who)) fields[`signer-who-${s.key}`] = "Each person signs once. Remove the second one.";
+      people.add(who);
+    }
     if (signers.filter((s) => s.who === "contact").length > 1) fields[`signer-who-${signers.findLast((s) => s.who === "contact")!.key}`] = "Only one signer can be the contact";
     if (Object.keys(fields).length > 0) return stop(null, fields);
 
@@ -146,9 +155,11 @@ export function SendForSignatureForm({
         signer: s.who === "contact" ? ("contact" as const) : s.who.startsWith("user:") ? { user_id: s.who.slice(5) } : { name: s.name.trim(), email: s.email.trim() },
       })),
     });
-    if (!result.ok) return stop(result.fieldErrors ? null : result.error, result.fieldErrors ?? {});
+    // a problem with the signers as a whole (their order, a person twice) is said above the button
+    const signersError = Object.entries(result.ok ? {} : (result.fieldErrors ?? {})).find(([key]) => key.startsWith("signers"))?.[1] ?? null;
+    if (!result.ok) return stop(result.fieldErrors ? signersError : result.error, result.fieldErrors ?? {});
     form.reset();
-    setSigners([firstSigner()]);
+    setSigners([firstSigner(contact.email, team)]);
     setSource(contracts.length > 0 ? "saved" : "upload");
     setError(null);
     setFieldErrors({});
@@ -180,7 +191,7 @@ export function SendForSignatureForm({
   return (
     <form ref={formRef} method="post" noValidate onSubmit={onSubmit} className="flex flex-col gap-4">
       <p className="text-sm [overflow-wrap:anywhere]">
-        To {contact.name} ({contact.email})
+        {contact.email ? `To ${contact.name} (${contact.email})` : `About ${contact.name}, who has no email address: others sign it.`}
       </p>
       {deals.length > 0 && (
         <SelectField label="Deal" id="opportunity_id" defaultValue={dealId ?? ""} error={fieldErrors.opportunity_id}>
@@ -228,7 +239,7 @@ export function SendForSignatureForm({
                 error={fieldErrors[`signer-role-${s.key}`]}
               />
               <SelectField label={`Who signs, signer ${i + 1}`} id={`signer-who-${s.key}`} value={s.who} onChange={(event) => change(s.key, { who: event.target.value })} error={fieldErrors[`signer-who-${s.key}`]}>
-                <option value="contact">{`This contact (${contact.name})`}</option>
+                <option value="contact" disabled={!contact.email}>{contact.email ? `This contact (${contact.name})` : `This contact (${contact.name}) has no email address`}</option>
                 {team.map((m) => (
                   <option key={m.userId} value={`user:${m.userId}`}>{`Team member: ${m.email}`}</option>
                 ))}

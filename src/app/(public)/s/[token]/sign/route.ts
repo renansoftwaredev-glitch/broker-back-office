@@ -6,6 +6,7 @@ import { type CertificateEvent, checkPng, type StampSigner, stampSigned } from "
 import { bytea, readSealed, removeSigned, sha256Hex, storeSignature, storeSigned } from "@/lib/signing/store";
 import { newLinkToken } from "@/lib/proposals/token";
 import { emailsById } from "@/lib/team/users";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { linkNotFound, linkReply, smallBody } from "@/lib/vault/link";
 
 export const maxDuration = 60; // reading, stamping and sealing up to 10 MB (I8)
@@ -138,49 +139,15 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
       return answered(request, token, link);
     }
 
-    // the last signer: the signed copy carries every signer in order, each with their drawing or typed name and their own events
-    const { data: eventData, error: eventsError } = await db
-      .select("signing_events", "signer_id, kind, at, ip, user_agent, email, detail")
-      .in("signer_id", signers.map((s) => s.id))
-      .order("id")
-      .limit(MAX_EVENTS);
-    if (eventsError) throw failure("read the events", eventsError.code);
-    const rows = (eventData ?? []) as unknown as EventRow[];
-    const hosts = [...new Set([...rows.filter((e) => e.kind === "signed" && e.detail?.host).map((e) => e.detail.host!), ...(link.inPerson ? [link.inPerson.host] : [])])];
-    const hostEmails = hosts.length > 0 ? await emailsById(admin, hosts) : new Map<string, string>();
-    const host = (id: string | undefined) => (id ? (hostEmails.get(id) ?? "a team member") : undefined);
-    const stampSigners: StampSigner[] = [];
-    for (const s of signers) {
-      const own = rows.filter((e) => e.signer_id === s.id);
-      const mine = s.id === link.signerId;
-      const events: CertificateEvent[] = own.map((e) => ({ kind: e.kind, at: e.at, ip: e.ip, userAgent: e.user_agent, email: e.email }));
-      // the signing act itself is the last event the certificate lists
-      if (mine) events.push({ kind: "signed", at: signedAt.toISOString(), ip, userAgent, email: link.email });
-      const consented = own.findLast((e) => e.kind === "consented")?.detail ?? {};
-      stampSigners.push({
-        position: s.position,
-        role: s.role ?? "Signer",
-        name: mine ? name : (s.signed_name ?? s.name ?? ""),
-        email: s.email ?? "",
-        method: mine ? method : s.method === "drawn" ? "drawn" : "typed",
-        png: mine ? png : s.method === "drawn" && s.signature_document_id ? await readSealed(db, admin, s.signature_document_id, null) : undefined,
-        signedAt: mine ? signedAt : new Date(s.signed_at!),
-        opened: seen(own),
-        consent: { version: consented.disclosure_version ?? DISCLOSURE_VERSION, sha256: consented.disclosure_sha256 ?? "" },
-        events,
-        inPersonHost: mine ? host(link.inPerson?.host) : host(own.findLast((e) => e.kind === "signed")?.detail?.host),
-      });
+    // the last signer: the signed copy carries every signer in order, each with their drawing or typed name and their own events. If it
+    // cannot be made, this signer's drawing goes again (fix round 1, M6)
+    let stored: { id: number; sha256: string };
+    try {
+      stored = await storeSigned(db, admin, link.signerId, await stampLast(db, admin, link, signers, original, { name, method, png, signedAt, ip, userAgent }));
+    } catch (caught) {
+      await removeSigned(db, admin, drawing);
+      throw caught;
     }
-    const signed = await stampSigned({
-      original,
-      title: link.title,
-      business: link.business,
-      timeZone: link.timeZone,
-      originalSha256: link.originalSha256,
-      requestRef: String(link.requestId),
-      signers: stampSigners,
-    });
-    const stored = await storeSigned(db, admin, link.signerId, signed);
     const { error: completeError } = await complete({ p_signed_document_id: stored.id, p_signed_sha256: bytea(stored.sha256) });
     if (completeError) {
       await removeSigned(db, admin, stored.id, drawing); // the files of a signing that did not happen (review M2)
@@ -214,6 +181,55 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
       }
     }
     return answered(request, token, link);
+  });
+}
+
+type Current = { name: string; method: "typed" | "drawn"; png?: Uint8Array; signedAt: Date; ip: string | null; userAgent: string | null };
+
+// The signed copy the last signer's route stores: every signer in order, each with their drawing (read again from the vault) or typed name,
+// their consent, whether they saw the document, their own events and, when hosted, the host's email. `current` is the signer signing now.
+async function stampLast(db: ScopedDb, admin: ReturnType<typeof createAdminSupabase>, link: SigningLink, signers: SignerRow[], original: Uint8Array, current: Current) {
+  const { name, method, png, signedAt, ip, userAgent } = current;
+  const { data: eventData, error: eventsError } = await db
+    .select("signing_events", "signer_id, kind, at, ip, user_agent, email, detail")
+    .in("signer_id", signers.map((s) => s.id))
+    .order("id")
+    .limit(MAX_EVENTS);
+  if (eventsError) throw failure("read the events", eventsError.code);
+  const rows = (eventData ?? []) as unknown as EventRow[];
+  const hosts = [...new Set([...rows.filter((e) => e.kind === "signed" && e.detail?.host).map((e) => e.detail.host!), ...(link.inPerson ? [link.inPerson.host] : [])])];
+  const hostEmails = hosts.length > 0 ? await emailsById(admin, hosts) : new Map<string, string>();
+  const host = (id: string | undefined) => (id ? (hostEmails.get(id) ?? "a team member") : undefined);
+  const stampSigners: StampSigner[] = [];
+  for (const s of signers) {
+    const own = rows.filter((e) => e.signer_id === s.id);
+    const mine = s.id === link.signerId;
+    const events: CertificateEvent[] = own.map((e) => ({ kind: e.kind, at: e.at, ip: e.ip, userAgent: e.user_agent, email: e.email }));
+    // the signing act itself is the last event the certificate lists
+    if (mine) events.push({ kind: "signed", at: signedAt.toISOString(), ip, userAgent, email: link.email });
+    const consented = own.findLast((e) => e.kind === "consented")?.detail ?? {};
+    stampSigners.push({
+      position: s.position,
+      role: s.role ?? "Signer",
+      name: mine ? name : (s.signed_name ?? s.name ?? ""),
+      email: s.email ?? "",
+      method: mine ? method : s.method === "drawn" ? "drawn" : "typed",
+      png: mine ? png : s.method === "drawn" && s.signature_document_id ? await readSealed(db, admin, s.signature_document_id, null) : undefined,
+      signedAt: mine ? signedAt : new Date(s.signed_at!),
+      opened: seen(own),
+      consent: { version: consented.disclosure_version ?? DISCLOSURE_VERSION, sha256: consented.disclosure_sha256 ?? "" },
+      events,
+      inPersonHost: mine ? host(link.inPerson?.host) : host(own.findLast((e) => e.kind === "signed")?.detail?.host),
+    });
+  }
+  return stampSigned({
+    original,
+    title: link.title,
+    business: link.business,
+    timeZone: link.timeZone,
+    originalSha256: link.originalSha256,
+    requestRef: String(link.requestId),
+    signers: stampSigners,
   });
 }
 

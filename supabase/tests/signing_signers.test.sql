@@ -109,7 +109,7 @@ select is(
   array[false, true, false, true], 'members void and start in-person signing; anon does not');
 select is(
   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
-   from unnest(array['public.signing_decline(bigint, bigint, text, text, text)', 'public.signing_in_person_issue(bigint, bigint, bytea)',
+   from unnest(array['public.signing_decline(bigint, bigint, text, text, text)', 'public.signing_in_person_issue(bigint, bigint, bytea, uuid)',
                      'public.signing_issue_copy_token(bigint, bigint, bytea)']) f,
         unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, true, false, false, true, false, false, true], 'decline and the server''s token steps are the service role''s only');
@@ -252,13 +252,13 @@ select throws_ok($$select public.signing_in_person_start((select a from fx), pg_
 select ok((select q.until between now() + interval '14 minutes' and now() + interval '15 minutes'
            from (select public.signing_in_person_start((select a from fx), pg_temp.signer((select id from r5), 1)) as until) q),
   'an in-person link lasts 15 minutes');
-select throws_ok($$select public.signing_in_person_issue((select a from fx), pg_temp.signer((select id from r5), 1), pg_temp.tok('ip-5'))$$, '42501', null,
+select throws_ok($$select public.signing_in_person_issue((select a from fx), pg_temp.signer((select id from r5), 1), pg_temp.tok('ip-5'), (select s from fx))$$, '42501', null,
   'the host never chooses the in-person token');
 reset role;
 select is((select (in_person_host = (select s from fx)) || '|' || (in_person_token_hash is not null) from signing_signers where id = pg_temp.signer((select id from r5), 1)),
   'true|true', 'the host is recorded, with a hash nobody holds until the server issues one');
 set local role service_role;
-select public.signing_in_person_issue((select a from fx), pg_temp.signer((select id from r5), 1), pg_temp.tok('ip-5'));
+select public.signing_in_person_issue((select a from fx), pg_temp.signer((select id from r5), 1), pg_temp.tok('ip-5'), (select s from fx));
 select pg_temp.sign(pg_temp.signer((select id from r5), 1), 'Ann Lee', 'next-5');
 reset role;
 select is((select string_agg(kind || ':' || coalesce(detail ->> 'in_person', '-') || ':' || coalesce((detail ->> 'host') = (select s::text from fx), false), ',' order by id)
@@ -271,7 +271,7 @@ select throws_ok($$select public.signing_in_person_start((select a from fx), pg_
   'in-person signing is refused for a member signer (SG011)');
 reset role;
 set local role service_role;
-select throws_ok($$select public.signing_in_person_issue((select a from fx), pg_temp.signer((select id from r5), 2), pg_temp.tok('ip-x'))$$, '22023', null,
+select throws_ok($$select public.signing_in_person_issue((select a from fx), pg_temp.signer((select id from r5), 2), pg_temp.tok('ip-x'), (select s from fx))$$, '22023', null,
   'no in-person token without a started session');
 reset role;
 

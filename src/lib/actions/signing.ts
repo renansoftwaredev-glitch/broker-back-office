@@ -105,6 +105,11 @@ export async function sendForSignature(input: {
     if (!contact) throw fail("Choose a contact of this client.");
     const contactSigns = !data.signers || data.signers.some((s) => s.signer === "contact");
     if (contactSigns && !contact.email?.trim()) throw fail(message("SG001"));
+    // fix round 1 (M3): the contact's address signs once
+    const contactEmail = contact.email?.trim().toLowerCase();
+    if (contactSigns && data.signers?.some((s) => typeof s.signer === "object" && "email" in s.signer && s.signer.email.trim().toLowerCase() === contactEmail)) {
+      throw fail("Each person signs once. Remove the second one.");
+    }
 
     let bytes: Uint8Array;
     let documentId: number;
@@ -161,6 +166,9 @@ export async function sendForSignature(input: {
       ...(data.signers && { p_signers: data.signers }),
     });
     if (error?.code === "22023" && /deal/.test(error.message)) throw fail("Choose one of this contact's deals.");
+    // fix round 1: a team member entered by name and email (I1), a person twice (M3)
+    if (error?.code === "SG011") throw fail("Choose them as a team member: a team member signs from their own email link.");
+    if (error?.code === "22023" && /once/.test(error.message)) throw fail("Each person signs once. Remove the second one.");
     if (error || requestId === null) throw dbFailure(error ?? {}, "send the document");
     const emailed = await emailLink(db, requestId, expiresAt, client, false);
     return { ok: true, data: { request_id: requestId, emailed } };
@@ -232,11 +240,16 @@ const inPersonSchema = z.object({ client_id: recordId(), signer_id: recordId() }
  */
 export async function startInPerson(input: { client_id: number; signer_id: number }): Promise<ActionResult<{ path: string; expires_at: string }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(inPersonSchema, input);
+    const { data, supabase, userId } = await begin(inPersonSchema, input);
     await memberClient(supabase, data.client_id);
     const { data: until, error } = await supabase.rpc("signing_in_person_start", { p_client_id: data.client_id, p_signer_id: data.signer_id });
     if (error || !until) throw dbFailure(error ?? {}, "start signing in person");
-    const path = await issueInPersonLink(scopedDb(createAdminSupabase(), data.client_id), data.signer_id);
+    let path: string;
+    try {
+      path = await issueInPersonLink(scopedDb(createAdminSupabase(), data.client_id), data.signer_id, userId);
+    } catch {
+      throw fail("The signing page could not be made, so in-person signing was stopped. Try again.");
+    }
     return { ok: true, data: { path, expires_at: until } };
   });
 }

@@ -2505,8 +2505,11 @@ isOneToOne: false
 "signing_event_note":
 { Args: { "p_actor"?: string,"p_client_id": number,"p_dest": string,"p_ip": string,"p_kind": string,"p_signer_id": number,"p_user_agent": string }; Returns: boolean
                            },
+"signing_in_person_cancel":
+{ Args: { "p_actor": string,"p_client_id": number,"p_signer_id": number }; Returns: undefined
+                           },
 "signing_in_person_issue":
-{ Args: { "p_client_id": number,"p_signer_id": number,"p_token_hash": string }; Returns: undefined
+{ Args: { "p_actor": string,"p_client_id": number,"p_signer_id": number,"p_token_hash": string }; Returns: undefined
                            },
 "signing_in_person_start":
 { Args: { "p_client_id": number,"p_signer_id": number }; Returns: string

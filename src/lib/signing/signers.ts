@@ -35,6 +35,13 @@ export const rolesSchema = z
     const positions = signers.map((s) => s.position).sort((a, b) => a - b);
     if (signers.length <= MAX_SIGNERS && positions.some((p, i) => p !== i + 1)) ctx.addIssue({ code: "custom", message: "Number the signers 1, 2, 3 and so on, with no gap" });
     if (signers.filter((s) => s.signer === "contact").length > 1) ctx.addIssue({ code: "custom", message: "Only one signer can be the contact" });
+    // each person signs once (fix round 1, M3): the same team member or the same address (any case) twice
+    const seen = new Set<string>();
+    for (const s of [...signers].sort((a, b) => a.position - b.position)) {
+      const who = typeof s.signer === "string" ? null : "user_id" in s.signer ? `user:${s.signer.user_id}` : `email:${s.signer.email.trim().toLowerCase()}`;
+      if (who && seen.has(who)) ctx.addIssue({ code: "custom", message: `Each person signs once: remove the second ${s.role}` });
+      if (who) seen.add(who);
+    }
   });
 
 export type Roles = z.infer<typeof rolesSchema>;

@@ -32,3 +32,11 @@ test("each signer has a role in words and is the contact, a team member, or a na
   expect(signerSchema.safeParse({ name: "Bo", email: "bo@example.com", extra: 1 }).success).toBe(false);
   expect(rolesSchema.parse([{ ...outside(1), role: "  Partner  " }])[0]!.role).toBe("Partner");
 });
+
+// Task 85a fix round 1 (M3): one person, one place in the order.
+test("each person signs once: the same team member or the same address twice is refused", () => {
+  expect(words([member(1), { ...member(2), role: "Again" }])).toEqual(["Each person signs once: remove the second Again"]);
+  expect(words([outside(1), { position: 2, role: "Partner again", signer: { name: "Bo", email: "BO1@example.com" } }])).toEqual([
+    "Each person signs once: remove the second Partner again",
+  ]);
+});

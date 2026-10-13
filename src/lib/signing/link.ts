@@ -32,10 +32,16 @@ export async function issueSigningHash(db: ScopedDb, signerId: number, hash: str
  * In-person signing (Task 85a): after the member's signing_in_person_start, the server issues the session's token (one use, 15 minutes [A])
  * and returns the address the host opens on their device. Never logged.
  */
-export async function issueInPersonLink(db: ScopedDb, signerId: number): Promise<string> {
+export async function issueInPersonLink(db: ScopedDb, signerId: number, actor: string): Promise<string> {
   const { token, hash } = newLinkToken();
-  const { error } = await db.rpc("signing_in_person_issue", { p_signer_id: signerId, p_token_hash: hash });
-  if (error) throw failure("issue an in-person link", error.code);
+  // fix round 1 (M1): only to the member who started the session; when that fails, the session ends at once (the signer's own link then
+  // works again) and the error carries the code only
+  const { error } = await db.rpc("signing_in_person_issue", { p_signer_id: signerId, p_token_hash: hash, p_actor: actor });
+  if (error) {
+    const { error: cancelError } = await db.rpc("signing_in_person_cancel", { p_signer_id: signerId, p_actor: actor });
+    if (cancelError) console.error("signing: an in-person session could not be ended", { code: cancelError.code });
+    throw failure("issue an in-person link", error.code);
+  }
   return signingLinkPath(token);
 }
 
@@ -66,6 +72,8 @@ export type SigningLink = {
   signedDocumentId: number | null;
   signedSha256: string | null; // hex
   signedAt: string | null;
+  // when this signer signed (fix round 1, I2: signedAt is when the last one did)
+  signerSignedAt: string | null;
   method: string | null;
   signedName: string | null;
   pageCount: number;
@@ -84,6 +92,7 @@ type Row = {
   position: number;
   method: string | null;
   signed_name: string | null;
+  signed_at: string | null;
   in_person_host: string | null;
   in_person_expires_at: string | null;
   signing_requests: {
@@ -104,7 +113,7 @@ type Row = {
 };
 
 const SELECT =
-  "id, name, email, role, status, position, method, signed_name, in_person_host, in_person_expires_at, signing_requests!inner(id, client_id, contact_id, title, status, original_document_id, original_sha256, signed_document_id, signed_sha256, signed_at, page_count, clients!inner(name, timezone), signing_signers(status))";
+  "id, name, email, role, status, position, method, signed_name, signed_at, in_person_host, in_person_expires_at, signing_requests!inner(id, client_id, contact_id, title, status, original_document_id, original_sha256, signed_document_id, signed_sha256, signed_at, page_count, clients!inner(name, timezone), signing_signers(status))";
 
 // The live signer with this token: unknown, expired, stopped (voided, declined, paper) and a Deleted client's all read the same (null). The
 // token is the signer's emailed link or, while an in-person session lasts, its one-use in-person link (Task 85a); meanwhile the emailed link
@@ -149,6 +158,7 @@ export async function resolveSigningLink(admin: SupabaseClient<Database>, token:
     signedDocumentId: r.signed_document_id,
     signedSha256: hex(r.signed_sha256),
     signedAt: r.signed_at,
+    signerSignedAt: row.signed_at,
     method: row.method,
     signedName: row.signed_name,
     pageCount: r.page_count,

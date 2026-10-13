@@ -57,7 +57,7 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
         <p role="status" className="font-medium">
           {query.done === "signed" ? "Thank you. You signed this document." : "You signed this document."}
         </p>
-        <p>{`Signed ${formatDateTime(link.signedAt!, link.timeZone)} by ${link.signedName ?? ""}.`}</p>
+        <p>{`Signed ${formatDateTime(link.signerSignedAt ?? link.signedAt!, link.timeZone)} by ${link.signedName ?? ""}.`}</p>
         <a href={document} download="signed-document.pdf" className={BUTTON + " self-start"}>
           Download signed copy
         </a>
