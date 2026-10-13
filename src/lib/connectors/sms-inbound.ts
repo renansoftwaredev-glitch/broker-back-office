@@ -10,8 +10,8 @@ import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 import { smsSenderFor } from "./sms";
 
-/** Twilio's eight opt-out keywords (verify row 2). Twilio blocks the number and replies to each by itself, free (rows 1, 5, 6). */
-export const OPT_OUT_KEYWORDS = ["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "REVOKE", "OPTOUT"] as const;
+/** Twilio's eight opt-out keywords (verify row 2), any case. Twilio blocks the number and replies to each by itself, free (rows 1, 5, 6). */
+export const OPT_OUT_KEYWORDS = ["stop", "stopall", "unsubscribe", "cancel", "end", "quit", "revoke", "optout"] as const;
 /** [A] Plain-language opt-outs, anywhere in a text (the build's own list, not the FCC's: row 35). Twilio catches none of them. */
 export const OPT_OUT_PHRASES = ["stop texting", "stop messaging", "remove me", "unsubscribe me", "do not text", "don't text", "take me off", "opt out", "no more texts"] as const;
 
@@ -21,7 +21,6 @@ export type InboundOutcome = "opt_out" | "opt_in" | "reply" | "duplicate";
 // Case, punctuation (an apostrophe too) and extra spaces never matter (CTIA 5.1.3, verify row 44).
 const normalise = (text: string) =>
   text
-    .normalize("NFKC")
     .toLowerCase()
     .replace(/[\p{P}\p{S}]/gu, "")
     .replace(/\s+/g, " ")
@@ -40,9 +39,10 @@ const FILLER = new Set(["please", "pls", "plz", "now", "thanks", "thank", "you",
  * is help (Twilio answers it); anything else, a keyword inside an ordinary sentence ("Stop by at 3") included, is a reply.
  */
 export function classifyInbound(body: string, optOutType?: string | null): InboundClass {
-  if (optOutType === "STOP") return "opt_out_keyword";
-  if (optOutType === "START") return "opt_in";
-  if (optOutType === "HELP") return "help";
+  const twilio = optOutType?.toLowerCase(); // START, STOP or HELP (row 19)
+  if (twilio === "stop") return "opt_out_keyword";
+  if (twilio === "start") return "opt_in";
+  if (twilio === "help") return "help";
   const text = normalise(body);
   if (KEYWORDS.has(text)) return "opt_out_keyword";
   if (OPT_IN.has(text)) return "opt_in";

@@ -6,14 +6,14 @@ import { describe, expect, test } from "vitest";
 import { classifyInbound, OPT_OUT_KEYWORDS, OPT_OUT_PHRASES } from "@/lib/connectors/sms-inbound";
 
 test("the keywords are Twilio's eight, and the phrases the build's own list", () => {
-  expect(OPT_OUT_KEYWORDS).toEqual(["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT", "REVOKE", "OPTOUT"]);
+  expect(OPT_OUT_KEYWORDS).toEqual(["stop", "stopall", "unsubscribe", "cancel", "end", "quit", "revoke", "optout"]);
   expect(OPT_OUT_PHRASES).toEqual(["stop texting", "stop messaging", "remove me", "unsubscribe me", "do not text", "don't text", "take me off", "opt out", "no more texts"]);
 });
 
 describe("classifyInbound", () => {
   test.each<[string, string]>([
     // each keyword alone, any case, with punctuation or spaces around it
-    ...OPT_OUT_KEYWORDS.map((k) => [k, "opt_out_keyword"] as [string, string]),
+    ...OPT_OUT_KEYWORDS.map((k) => [k.toUpperCase(), "opt_out_keyword"] as [string, string]),
     ["stop", "opt_out_keyword"],
     ["sToP", "opt_out_keyword"],
     ["  Stop.  ", "opt_out_keyword"],
