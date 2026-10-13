@@ -827,3 +827,7 @@ Task 58: fix round 1/5 (6 addressed, 0 open; commits f51fa03..6525b42).
 Ruling: one more small round (both are duplicate-send paths): strip key_first_at in enrollments_act when it bumps the visit (a person's Retry is their choice, like Gmail's INTERRUPTED) and fix the comment; in sendMessage, when key_first_at is set and the current sender is not the one that took the key, finish unknown instead of sending; add the "step end clears it" pgTAP assertion — cost: none.
 Task 58: fix round 2 sent (resume implementer).
 Task 58: fix round 2 implementer DONE 950c47a (migration 20261013110850_resend_fixes_2: enrollments_act Retry/Skip drop key_first_at; SENDER_CHANGED → unknown when the sender is no longer Resend). resend_fixes/workflow pgTAP 160/160, test:db 4054/74, unit 4464, int 341, typecheck/lint clean, gen:types none, demo:reset. Scoped re-review 2 (resume reviewer, 6525b42..950c47a).
+Task 58: re-review 2 (opus; task-58-re-review-2.md): Retry key and sender switch ADDRESSED; Approved; no new breakage.
+Task 58: fix round 2/5 (2 addressed, 0 open; commits 6525b42..950c47a).
+Task 58: complete (commits af4d1c7..950c47a, review approved after 2 fix rounds).
+Task 30: implementer dispatched (opus; brief, carries 1–8, EN141; closes phase E4 with the full gate).
