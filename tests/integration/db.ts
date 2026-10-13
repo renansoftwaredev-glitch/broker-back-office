@@ -269,6 +269,22 @@ export class Fixture {
                            where client_id = ${Number(clientId)} and kind = 'a2p.status_changed' order by id`) as { subject: string; label: string }[];
   }
 
+  /** Until the returned function is called, the database refuses every change to this client's numbers (as refuseConsents; Task 83). */
+  refuseNumberChanges(clientId: number): () => void {
+    const n = Number(clientId);
+    if (!Number.isSafeInteger(n) || n < 1) throw new Error("not a client id");
+    runLocal(`create function private.zz_test_refuse_numbers_${n}() returns trigger language plpgsql set search_path = '' as $$
+      begin
+        if new.client_id = ${n} then
+          raise exception 'refused for the test' using errcode = 'P0001';
+        end if;
+        return new;
+      end $$`);
+    runLocal(`create trigger zz_test_refuse_numbers_${n} before update on public.phone_numbers
+      for each row execute function private.zz_test_refuse_numbers_${n}()`);
+    return () => void runLocal(`drop function private.zz_test_refuse_numbers_${n}() cascade`);
+  }
+
   /** How many call.missed events a client has, matched or not (engine Task 83). */
   missedCalls(clientId: number): number {
     const [row] = superuserQuery(`select count(*)::int as n from private.automation_events where client_id = ${Number(clientId)} and kind = 'call.missed'`) as { n: number }[];

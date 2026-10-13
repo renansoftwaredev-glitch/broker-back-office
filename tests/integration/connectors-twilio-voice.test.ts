@@ -152,6 +152,23 @@ test("switching calls on sets the number's voice address in the client's account
   expect(await save(clientId, numberId, { voice_on: true }, staff)).toMatchObject({ ok: false });
 });
 
+test("a switch-on the database cannot save puts the number's earlier call setup back in Twilio (EN143)", async () => {
+  const clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Calls refused ${randomUUID().slice(0, 6)}` }).select("id").single(), "make a client").id;
+  const account = twilio.addAccount();
+  const number = twilio.addNumber(account, "+13125550163", { voice_url: "https://handler.twilio.com/twiml/EHkeep" });
+  await as(owner, () => connectTwilio({ client_id: clientId, account_sid: account.sid, auth_token: account.token }));
+  await as(owner, () => attachTwilioNumbers({ client_id: clientId, provider_refs: [number.sid] }));
+  const numberId = ok(await admin.from("phone_numbers").select("id").eq("client_id", clientId).single(), "read the number").id;
+  const allow = fx.refuseNumberChanges(clientId);
+  try {
+    expect(await save(clientId, numberId, { voice_on: true })).toMatchObject({ ok: false });
+  } finally {
+    allow();
+  }
+  expect(number.voice_url).toBe("https://handler.twilio.com/twiml/EHkeep");
+  expect(ok(await admin.from("phone_numbers").select("voice_on").eq("id", numberId).single(), "read").voice_on).toBe(false);
+});
+
 test("a number on a Twilio app or trunk is refused in words, and nothing changes there", async () => {
   const clientId = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Calls app ${randomUUID().slice(0, 6)}` }).select("id").single(), "make a client").id;
   const account = twilio.addAccount();

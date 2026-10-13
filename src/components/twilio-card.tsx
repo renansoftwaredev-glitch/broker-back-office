@@ -167,7 +167,12 @@ function Numbers({ clientId }: { clientId: number }) {
     if (refs.length === 0) return;
     const done = await submit(() => attachTwilioNumbers({ client_id: clientId, provider_refs: refs }));
     if (!done) return;
-    const said = [done.attached.length ? `Texting through Trifecta now: ${done.attached.join(", ")}.` : "", done.elsewhere.length ? `Used elsewhere, so not added: ${done.elsewhere.join(", ")}.` : ""];
+    const said = [
+      done.attached.length ? `Texting through Trifecta now: ${done.attached.join(", ")}.` : "",
+      done.elsewhere.length ? `Used elsewhere, so not added: ${done.elsewhere.join(", ")}.` : "",
+      // EN143: Twilio changed where the number's calls go when it joined texting
+      done.voice_changed?.length ? `Twilio changed where calls to ${done.voice_changed.join(", ")} go. Check the call settings in your Twilio Console.` : "",
+    ];
     setStatus(said.filter(Boolean).join(" "));
     setVersion((v) => v + 1);
     router.refresh();

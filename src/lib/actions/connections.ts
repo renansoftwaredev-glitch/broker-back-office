@@ -1045,7 +1045,16 @@ export async function saveNumberCalls(input: {
       p_before: before as Json,
       p_actor: userId,
     });
-    if (saved.error) throw dbFailure(saved.error, "save the call settings");
+    if (saved.error) {
+      // Twilio already sends the calls here, but the earlier setup was not kept: put it back now, or it would be lost (EN143)
+      if (data.voice_on && before) {
+        const { auth } = await storedTwilio(db, client);
+        await setNumberVoice(auth, number.provider_ref, false, before).catch((failure: unknown) =>
+          console.error("twilio: calls not put back", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client }),
+        );
+      }
+      throw dbFailure(saved.error, "save the call settings");
+    }
     return { ok: true, data: { voice_on: data.voice_on } };
   });
 }
