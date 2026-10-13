@@ -777,3 +777,5 @@ Task 70: implementer DONE_WITH_CONCERNS 9264cd9, 1a8002d, ed25d86, cc3a076, 9291
 Carry → go-live / first real GHL call: confirm the send body's status value and the export date format against a live response.
 Task 70: task review dispatched (opus, 803498e..92916ea).
 Task 82: brief extracted (task-82-brief.md); verify-first dispatched (sonnet: do staff alerts fit a client's registered A2P campaign → task-82-verify.md).
+Task 82: verify-first DONE (task-82-verify.md: 28 rows, VERIFIED 20, DIFFERS 1, NOT FOUND 7). Carries 1–7 written (task-82-carries.md).
+Ruling EN136: staff texts are not built now (no A2P use case covers a business's own staff; carriers tie samples and recipients to real traffic) — the step card says "Texts to the team are not available yet."; in-app alerts, the assigned person and email ship — cost: no staff texts until an internal-alert campaign path exists (lawyer list).
