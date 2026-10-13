@@ -732,3 +732,9 @@ Ruling: round 3 = collapsed hits → opt_out_phrase; "stop all" → phrase; fill
 Carry → go-live: send "Stop." and "STOP!!!" to a test number and see whether Twilio replies; if it does not, punctuated exact keywords must become opt_out_phrase.
 Task 28: fix round 3 sent (resume implementer).
 Task 28: fix round 3 implementer DONE d35c4da (collapsed hits → opt_out_phrase after dropping filler; new stop phrases; S.T.O.P twice → one suppression, one confirmation; opt-out unit 83/83, inbound int 16/16, unit 4353, typecheck/lint clean). Scoped re-review 3 (resume reviewer, 38ea901..d35c4da).
+Task 28: re-review 3 (opus; task-28-re-review-3.md): ADDRESSED; exactly one confirmation per opt-out class; no new breakage.
+Task 28: fix round 3/5 (1 addressed, 0 open; commits 38ea901..d35c4da).
+Task 28: minor (deferred): "stop sending" over-reads ("Can you stop sending the invoice to my old email?" becomes an opt-out) — safer legal error, cost to clients; revisit with counsel; zero confirmations remain possible when the confirmation itself fails (pre-A2P 30034), for a Deleted client (by design) and for no_number.
+Carry → lawyer packet: task-28-report.md "Final lists" (keywords, phrases, filler words, the 12-letter collapse rule), M5, EN121, EN128.
+Task 28: complete (commits 69d6e48..d35c4da, review clean after 3 fix rounds).
+Task 28b: implementer dispatched (opus; task-28b-brief.md incl. the EN128 amendment).
