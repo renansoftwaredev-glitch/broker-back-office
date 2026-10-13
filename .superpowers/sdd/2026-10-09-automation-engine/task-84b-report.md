@@ -74,3 +74,35 @@ GREEN (final gate after `npx supabase db reset && npm run seed:packs && npm run 
 - The signed-count on All clients reads one row per signed document (ponytail comment; PostgREST's row cap would undercount past 1,000).
 - Alerts still link to the contact page (84a's signing_alert), not the request page.
 - The send form's saved-contract list for staff without the vault power shows their own uploads of the last 24 h even if already sent (the database refuses those with SG002).
+
+## Fix round 1 (review I1, I2, M1–M5, M7)
+
+Commit b18b20d fix(signing): reminders counted when they went, email status read in SQL, blocked emails not retried and holds backed off, signed counts in SQL, no reminder in a link's last day, alerts open the request, the tamper audit names the member (review I1, I2, M1-M5, M7). New migration 20261013172607_signing_staff_fixes.sql (`npx supabase migration new signing_staff_fixes`); each function re-created from its newest body, grants restated.
+
+Fixes:
+- I1: the request page's "N of 3 sent" counts `reminded` events (signingReminderCount, a head count), never `reminders_sent` (claimed slots). Words in src/lib/signing/state.ts `remindersWords`.
+- I2(a): new `public.signing_email_states(p_client_id, p_request_ids[])` (security invoker, so RLS decides; at most 500 ids): per signer, whether an email went since its latest `sent` event, and its latest email event, code and decision. signingRows (Documents tab, contact, deal) and the request page use it; no event list is read through PostgREST any more. Status words moved to the pure src/lib/signing/state.ts.
+- I2(b): signing_message_begin (only body, 20261013144804) keeps the gate's `decision` on email_blocked; signing_message_finish (from 20261013162311) marks a provider refusal `decision: failed`. signing_due_reminders (from 20261013162311): the not-yet-emailed branch never retries after a `block`; a hold or failure (or an older event with no decision) retries hourly for 24 tries [A], then daily [A]; the latest outcome and the try count are taken since the signer's latest `sent` event (Send again starts them again). A blocked email reads "Not sent yet: <reason>. It is not tried again until you send it again."
+- I2(c): the request history reads the latest 200 events [A] (newest first, shown oldest first) with "Showing the latest 200 events." at the cap.
+- M1: new `public.signed_document_counts()` (security invoker, grouped count); clients/page.tsx uses it.
+- M2: signing_due_reminders skips any signer whose link ends within a day.
+- M3: run.ts claims min(REMINDER_BATCH, floor(time left / 1 s [A])) and starts no send past the deadline.
+- M4: private.signing_alert (only body, 20261013144804) links to `/clients/<id>/documents/<request>`.
+- M5: signing_event_note (from 20261013154314) dropped and re-created with `p_actor uuid default null`, the audit row's actor; the staff route passes the member (session claims). signing.test.sql's grant lists name the new signature.
+- M7: signingContracts drops, for members without the vault power, uploads already used by a request.
+- M6 (not asked): left as is.
+
+RED, before the fix:
+- pgTAP signing_staff_fixes.test.sql: planned 15, ran 0 (`signing_email_states` missing). After the migration, 2 of 15 failed through the test's own helper (the sweep's claims leaking between checks); the helper now puts the claims back.
+- Unit polls.test.ts "the signing reminders claimed fit the tick's budget": failed (p_limit 20 with a 3 s budget).
+- Integration signing-staff.test.ts (4 new cases: I1 0 sent with no sender, I2 > 1,000 email_blocked events, I2 a blocked email stops retrying, M7; plus the M5 actor assertion): failed to import (src/lib/signing/state.ts missing), so these were not seen failing one by one. signing.test.ts's M4 link assertion was updated after the migration was applied and passed at once.
+
+GREEN, after `npx supabase db reset && npm run seed:packs && npm run demo:seed`:
+- npm run test:db: 78 files, 4209 tests, PASS (signing_staff_fixes 15).
+- npm test: 175 files, 4547 tests passed.
+- npm run test:int (NODE_OPTIONS=--max-old-space-size=4096): 39 files, 388 tests passed (signing-staff 8, signing 14).
+- typecheck and lint clean; gen:types no diff after the commit (the commit carries the two new functions and the new signing_event_note argument); build OK.
+- E2E signing.spec, signing-signer.spec, design.spec, settings.spec, agency-os.spec: 69/69. Whole suite not re-run.
+- npm run demo:reset done.
+
+Concerns: a provider refusal ("failed") is retried like a hold (backed off); NO_EMAIL_SENDER still writes no event, so such a slot is spent quietly (the page now counts it as not sent); the whole e2e suite was not re-run this round.
