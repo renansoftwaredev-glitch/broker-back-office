@@ -2125,7 +2125,7 @@ isOneToOne: false
 { Args: { "p_limit": number }; Returns: number[]
                            },
 "engine_hold":
-{ Args: { "p_attempt": number,"p_client_id": number,"p_detail": Json,"p_enrollment_id": number,"p_lock": string,"p_quiet"?: boolean,"p_reason": string,"p_release"?: boolean,"p_until": string }; Returns: boolean
+{ Args: { "p_attempt": number,"p_client_id": number,"p_detail": Json,"p_enrollment_id": number,"p_key_first_at"?: string,"p_lock": string,"p_quiet"?: boolean,"p_reason": string,"p_release"?: boolean,"p_until": string }; Returns: boolean
                            },
 "engine_match_events":
 { Args: { "p_limit": number }; Returns: number[]
