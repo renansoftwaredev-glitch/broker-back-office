@@ -149,3 +149,19 @@ test("inside the window an email goes at once", async () => {
   expect((await runOf(workflowId)).status).toBe("completed");
   expect((await history((await runOf(workflowId)).id)).some((e) => e.reason_code === "SEND_WINDOW")).toBe(false);
 });
+
+// Review M1: the from-name shows in the inbox, so a funding client's from-name passes the copy rules the subject and body pass
+test("a funding client's from-name with a claim is refused like the same words in the subject", async () => {
+  const c = await client("Funding sender");
+  ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", c.id).select("id"), "make it a funding client");
+  const { workflowId } = await publishWorkflow(fx, c, flow([{ ...mail, on_fail: { mode: "continue" } }], { send_window: undefined, sender: { from_name: "Guaranteed Approval Team" } }));
+  await contact(c.id, "America/Chicago");
+  const email = fakeEmail();
+  await tick({ now: () => MONDAY, providers: { email: email.sender } });
+  expect(email.sent).toEqual([]);
+  expect(ok(await admin.from("messages").select("id").eq("client_id", c.id), "read the messages")).toEqual([]);
+  expect(ok(await admin.from("tasks").select("title").eq("client_id", c.id), "read the tasks")).toEqual([
+    { title: "Email not sent: the message breaks the funding copy rules. Contact them another way." },
+  ]);
+  expect((await history((await runOf(workflowId)).id)).some((e) => e.kind === "step_failed" && e.reason_code === "CLIENT_COPY_CLAIM")).toBe(true);
+});

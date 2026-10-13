@@ -272,15 +272,16 @@ function clock(at: string): string {
   return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
 }
 
-/** A workflow's sending hours (Task 81): "Mon–Fri 9:00 AM–5:00 PM", "Mon, Wed, Fri 8:00 AM–12:00 PM", "Every day 9:00 AM–5:00 PM". Three or
- *  more days in a row read as a range. */
+/** A workflow's sending hours (Task 81): "Mon–Fri 9:00 AM–5:00 PM", "Mon, Wed, Fri 8:00 AM–12:00 PM", "Every day 9:00 AM–5:00 PM". The
+ *  days read Monday first, as the builder shows them (review M3: "Fri–Sun"); three or more days in a row read as a range. */
 export function windowWords(w: { weekdays: number[]; start: string; end: string }): string {
-  const days = [...new Set(w.weekdays)].sort((a, b) => a - b);
+  const place = (d: number) => (d + 6) % 7; // Monday 0 … Sunday 6
+  const days = [...new Set(w.weekdays)].sort((a, b) => place(a) - place(b));
   const name = (d: number) => WEEKDAYS[d]?.slice(0, 3) ?? "";
   const runs: number[][] = [];
   for (const d of days) {
     const last = runs.at(-1);
-    if (last && last.at(-1) === d - 1) last.push(d);
+    if (last && place(last.at(-1)!) === place(d) - 1) last.push(d);
     else runs.push([d]);
   }
   const said = days.length === 7 ? "Every day" : runs.flatMap((run) => (run.length >= 3 ? [`${name(run[0]!)}–${name(run.at(-1)!)}`] : run.map(name))).join(", ");

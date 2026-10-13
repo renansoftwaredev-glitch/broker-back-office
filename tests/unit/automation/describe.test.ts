@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import {
-  atTime, bulkPreviewSentence, bulkState, deliveryWords, describeEvent, duration, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary,
+  atTime, bulkPreviewSentence, bulkState, deliveryWords, describeEvent, duration, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary, windowWords,
 } from "@/lib/automation/describe";
 
 const ctx: LogContext = { stepLabel: (id) => (id === "n_mail01" ? "Thanks for your request" : "Call them"), zone: "America/Chicago" };
@@ -322,4 +322,15 @@ test("a webhook's last delivery in words, in the client's zone; status 0 is no a
 test("a calendar step for a booking the calendar brought in reads as skipped, in words (Task 22 review I2)", () => {
   expect(describeEvent(event({ kind: "step_done", reason_code: "ALREADY_IN_CALENDAR" }), ctx)).toBe("Skipped: the appointment came from the calendar, so it is there already");
   expect(describeEvent(event({ kind: "step_failed", reason_code: "APPOINTMENT_CLOSED" }), ctx)).toMatch(/^Failed: the appointment was cancelled or is already over/);
+});
+
+// Task 81 review M3: the days read Monday first, as the builder shows them, so a weekend run is one range
+test("sending hours read Monday first, three days in a row as a range", () => {
+  const w = (weekdays: number[]) => windowWords({ weekdays, start: "09:00", end: "17:00" });
+  expect(w([1, 2, 3, 4, 5])).toBe("Mon–Fri 9:00 AM–5:00 PM");
+  expect(w([5, 6, 0])).toBe("Fri–Sun 9:00 AM–5:00 PM");
+  expect(w([0, 6])).toBe("Sat, Sun 9:00 AM–5:00 PM");
+  expect(w([0, 1])).toBe("Mon, Sun 9:00 AM–5:00 PM");
+  expect(w([1, 3, 5])).toBe("Mon, Wed, Fri 9:00 AM–5:00 PM");
+  expect(w([0, 1, 2, 3, 4, 5, 6])).toBe("Every day 9:00 AM–5:00 PM");
 });

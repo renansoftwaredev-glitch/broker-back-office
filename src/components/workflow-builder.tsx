@@ -413,7 +413,8 @@ function SendingFields({ settings, fromAddress, onChange }: { settings: Settings
   const [replyTo, setReplyTo] = useState(settings.sender?.reply_to ?? "");
   const [replyLeft, setReplyLeft] = useState(false); // the address is checked once the field is left, not while it is typed
   const times = TIME_OF_DAY.test(start) && TIME_OF_DAY.test(end);
-  const timeError = !times ? "Choose a start and an end time." : end <= start ? "Choose an end time after the start time." : null;
+  // said only once a day is ticked: no day is no window, whatever the times say (review M5)
+  const timeError = !days.length ? null : !times ? "Choose a start and an end time." : end <= start ? "Choose an end time after the start time." : null;
   const applyWindow = (next: { days?: number[]; start?: string; end?: string }) => {
     const w = { weekdays: next.days ?? days, start: next.start ?? start, end: next.end ?? end };
     if (!w.weekdays.length) return onChange({ send_window: undefined });

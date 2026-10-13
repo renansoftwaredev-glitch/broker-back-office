@@ -13,12 +13,7 @@ export type EmailSender = {
   send(input: { clientId: number; to: string; subject: string; body: string; headers?: Record<string, string>; fromName?: string; replyTo?: string }): Promise<{ providerId: string }>;
 };
 
-/** An email's from-name and reply-to (Task 81): the step's own (from_name, reply_to params) where it has one, else the workflow's sender. */
-export function senderDetails(workflow: { from_name?: string; reply_to?: string } | undefined, step: Record<string, unknown>): { fromName?: string; replyTo?: string } {
-  const fromName = typeof step.from_name === "string" ? step.from_name : workflow?.from_name;
-  const replyTo = typeof step.reply_to === "string" ? step.reply_to : workflow?.reply_to;
-  return { ...(fromName !== undefined && { fromName }), ...(replyTo !== undefined && { replyTo }) };
-}
+export { senderDetails } from "@/lib/automation/definition"; // pure: the test run reads it too
 
 /** The sender the client's settings name, for the client of `db`; null when none is chosen or it is not built yet. */
 export function emailSenderFor(db: ScopedDb, settings: Pick<Tables<"messaging_settings">, "email_provider"> | null): EmailSender | null {

@@ -10,7 +10,7 @@
 // Logs carry codes and ids only, never a message, an address or a provider's words. History lines the executor writes itself hold codes,
 // ids, times and placeholder keys (the step functions mask what they are given).
 import { appUrl } from "@/lib/app-url";
-import { emailSenderFor, senderDetails } from "@/lib/connectors/email";
+import { emailSenderFor } from "@/lib/connectors/email";
 import { SCOPE_FAILURES } from "@/lib/connectors/google/spec";
 import type { Json, Tables, TablesUpdate } from "@/lib/database.types";
 import { stripSensitive } from "@/lib/funding/sensitive";
@@ -19,7 +19,7 @@ import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
 import { actionSpec } from "./catalog";
 import { loadAppointment, loadAppointmentById, loadFacts, matchesWhen, type RunAppointment } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
-import { findNode, nextNodeId, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
+import { findNode, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { failureTitle } from "./describe";
 import { buildEffect, type Effect, loadRecord } from "./effects";
 import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, ProviderError, retryDelayMs } from "./errors";
@@ -790,12 +790,16 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   const email = channel === "email" ? (ctx.providers.email ?? emailSenderFor(ctx.db, ctx.client.settings)) : null;
   const sms = ctx.providers.sms;
   if (!ctx.demo && (!provider || (channel === "email" ? !email : !sms))) return fail(ctx, node, spec, "CONNECTION_MISSING", {}, { channel });
-  if (ctx.statusOnly && Object.values(texts).some((text) => clientCopyProblem(text))) return fail(ctx, node, spec, "CLIENT_COPY_CLAIM", {}, { task: true, channel });
+  // the from-name and reply-to: the step's own, else the workflow's (Task 81). The from-name shows in the inbox, so it passes the copy
+  // rules and the content gate with the subject and body (review M1); the address it sends from never changes (EN96).
+  const sender = channel === "email" ? senderDetails(ctx.def.settings.sender, node.params as Record<string, unknown>) : {};
+  const authored = sender.fromName === undefined ? Object.values(texts) : [...Object.values(texts), sender.fromName];
+  if (ctx.statusOnly && authored.some((text) => clientCopyProblem(text))) return fail(ctx, node, spec, "CLIENT_COPY_CLAIM", {}, { task: true, channel });
   const rendered = await render(ctx, texts);
   if (!rendered.ok) return fail(ctx, node, spec, rendered.code, keyDetail(rendered.key), { channel });
   const out = { ...(rendered.values as Texts) };
   const gate = { channel, purpose, firstSms: false, businessName: ctx.client.name };
-  for (const text of Object.values(out)) {
+  for (const text of sender.fromName === undefined ? Object.values(out) : [...Object.values(out), sender.fromName]) {
     const check = contentCheck(text, gate);
     if (!check.ok) return fail(ctx, node, spec, check.code, {}, { task: true, channel });
   }
@@ -849,11 +853,7 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   let providerId: string;
   try {
     if (ctx.demo) providerId = "demo";
-    else if (channel === "email") {
-      // the from-name and reply-to: the step's own, else the workflow's (Task 81); the address it sends from never changes (EN96)
-      const sender = senderDetails(ctx.def.settings.sender, node.params as Record<string, unknown>);
-      providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body, ...(headers && { headers }), ...sender })).providerId;
-    }
+    else if (channel === "email") providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body, ...(headers && { headers }), ...sender })).providerId;
     else providerId = (await sms!.send({ clientId: ctx.run.client_id, to, body, messageId: begun.message_id! })).providerId;
   } catch (error) {
     return providerFailed(ctx, node, spec, begun.step_run_id, connection, error, channel);

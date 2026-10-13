@@ -9,7 +9,7 @@ import { addDays, localDate, wallClockToIso } from "@/lib/time";
 import { actionSpec } from "./catalog";
 import { type ConditionFacts, matchesWhen } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
-import { findNode, firstNodeId, nextNodeId, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
+import { findNode, firstNodeId, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { duration, failureTitle, reasonText, recurringWords, windowWords } from "./describe";
 import { type PlaceholderContext, renderText } from "./placeholders";
 import type { ActionSpec, DescribeNames } from "./registry";
@@ -196,27 +196,28 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
     if (!node.purpose) return fail(node, spec, "PURPOSE_MISSING", {}, { channel, rendered: shown });
     if (!lookups.context.contact) return fail(node, spec, "NO_CONTACT", {}, { channel });
     if (!canSend[channel]) return fail(node, spec, "CONNECTION_MISSING", {}, { channel, rendered: shown });
-    if (lookups.statusOnly && Object.values(texts).some((text) => clientCopyProblem(text))) return fail(node, spec, "CLIENT_COPY_CLAIM", {}, { task: true, channel, rendered: shown });
+    // the from-name shows in the inbox: it passes the copy rules and the content gate with the subject and body (step.ts, review M1)
+    const fromName = channel === "email" ? senderDetails(def.settings.sender, node.params as Record<string, unknown>).fromName : undefined;
+    const authored = fromName === undefined ? Object.values(texts) : [...Object.values(texts), fromName];
+    if (lookups.statusOnly && authored.some((text) => clientCopyProblem(text))) return fail(node, spec, "CLIENT_COPY_CLAIM", {}, { task: true, channel, rendered: shown });
     if (renderFailure) return fail(node, spec, renderFailure.code, /^[a-z]+\.[A-Za-z0-9_]{1,60}$/.test(renderFailure.key) ? { key: renderFailure.key } : {}, { channel });
     const gateInput = { channel, purpose: node.purpose, firstSms: false, businessName: lookups.context.client.name };
-    for (const text of Object.values(rendered)) {
+    for (const text of fromName === undefined ? Object.values(rendered) : [...Object.values(rendered), fromName]) {
       const check = contentCheck(text, gateInput);
       if (!check.ok) return fail(node, spec, check.code, {}, { task: true, channel, rendered });
     }
     if (channel === "sms" && rendered.body.length > SMS_MAX) return fail(node, spec, "TEXT_TOO_LONG", {}, { channel, rendered });
-    // the workflow's sending hours (Task 81), in its zone setting, before the gate (which then applies quiet hours and the rest)
     const window = def.settings.send_window;
-    if (window) {
-      const business = def.settings.timezone === "business";
-      const opens = windowOpenAt(window, business ? lookups.context.client.timezone : lookups.zone, now);
-      if (opens !== null) {
+    const business = def.settings.timezone === "business";
+    for (let holds = 0; holds <= MAX_HOLDS; holds++) {
+      // the workflow's sending hours (Task 81), in its zone setting, before each ask of the gate (which then applies quiet hours and the
+      // rest): a gate hold that ends outside them waits for them again, as the live run does (review M2)
+      const opens = window ? windowOpenAt(window, business ? lookups.context.client.timezone : lookups.zone, now) : null;
+      if (window && opens !== null) {
         const text = `Would wait for this workflow's sending hours (${windowWords(window)}, ${business ? "business's" : "contact's"} time zone).`;
         steps.push({ nodeId: node.id, kind: "held", reason: "SEND_WINDOW", detail: { until: iso(opens) }, text });
         now = opens;
       }
-    }
-
-    for (let holds = 0; holds <= MAX_HOLDS; holds++) {
       const decision = await lookups.gate(channel, node.purpose, node.send_anyway ?? false, node.content_class ?? null, new Date(now));
       if (decision.decision === "send") {
         let body = rendered.body;

@@ -452,3 +452,32 @@ test("a send outside the workflow's sending hours waits for them; a task before 
   const open = await simulateRun(def([email("n_mail0001", "Hi", "Hello")], { send_window: { ...window, weekdays: [0] } }), lookups());
   expect(open.map((s) => s.kind)).toEqual(["step_done", "completed"]);
 });
+
+// Task 81 review M2: a gate hold that moves the time outside the sending hours waits for them again, as the live run would
+test("quiet hours that end outside the sending hours wait for the next opening", async () => {
+  const window = { weekdays: [1, 2, 3, 4, 5], start: "09:00", end: "17:00" };
+  // Monday 9:00 AM Chicago: held by quiet hours until 6:00 PM (outside the window); then it may send
+  const gate = vi.fn<TestLookups["gate"]>().mockResolvedValueOnce({ decision: "hold", reason: "QUIET_HOURS", until: "2026-10-12T23:00:00.000Z" }).mockResolvedValue(send);
+  const steps = await simulateRun(def([email("n_mail0001", "Hi", "Hello")], { send_window: window }), lookups({ gate }));
+  expect(steps.map((s) => [s.kind, s.reason ?? null, s.detail?.until ?? null])).toEqual([
+    ["held", "SEND_WINDOW", "2026-10-12T14:00:00.000Z"],
+    ["held", "QUIET_HOURS", "2026-10-12T23:00:00.000Z"],
+    ["held", "SEND_WINDOW", "2026-10-13T14:00:00.000Z"],
+    ["step_done", null, null],
+    ["completed", null, null],
+  ]);
+  expect(gate).toHaveBeenLastCalledWith("email", "transactional", false, null, new Date("2026-10-13T14:00:00.000Z"));
+});
+
+// Task 81 review M1: the from-name shows in the inbox, so a status-only client's from-name passes the same copy rules as the subject
+test("a funding client's from-name with a claim is refused like the same words in the subject", async () => {
+  const claim = "Guaranteed Approval Team";
+  const inSubject = await simulateRun(def([email("n_mail0001", claim, "Hello")]), lookups({ statusOnly: true }));
+  const stepName = await simulateRun(def([email("n_mail0001", "Your file", "Hello", { params: { subject: "Your file", body: "Hello", from_name: claim } })]), lookups({ statusOnly: true }));
+  const workflowName = await simulateRun(def([email("n_mail0001", "Your file", "Hello")], { sender: { from_name: claim } }), lookups({ statusOnly: true }));
+  for (const steps of [inSubject, stepName, workflowName]) expect(steps[0]).toMatchObject({ kind: "step_failed", reason: "CLIENT_COPY_CLAIM", detail: { then: "task" } });
+  // the content gate too (any client): a revenue promise in the from-name
+  const promise = await simulateRun(def([email("n_mail0001", "Your file", "Hello")], { sender: { from_name: "Double your revenue" } }), lookups());
+  const subjectPromise = await simulateRun(def([email("n_mail0001", "Double your revenue", "Hello")]), lookups());
+  expect(promise[0]).toMatchObject({ kind: "step_failed", reason: subjectPromise[0]!.reason });
+});

@@ -79,6 +79,13 @@ export type WorkflowDefinition = {
   nodes: WorkflowNode[];
 };
 
+/** An email's from-name and reply-to (Task 81): the step's own (from_name, reply_to params) where it has one, else the workflow's sender. */
+export function senderDetails(workflow: { from_name?: string; reply_to?: string } | undefined, step: Record<string, unknown>): { fromName?: string; replyTo?: string } {
+  const fromName = typeof step.from_name === "string" ? step.from_name : workflow?.from_name;
+  const replyTo = typeof step.reply_to === "string" ? step.reply_to : workflow?.reply_to;
+  return { ...(fromName !== undefined && { fromName }), ...(replyTo !== undefined && { replyTo }) };
+}
+
 export type PublishError = { nodeId: string | null; code: string; message: string };
 
 // ---- Schemas: structure and value ranges. Registered kinds, params and the tree-wide limits are strict mode's (below).
