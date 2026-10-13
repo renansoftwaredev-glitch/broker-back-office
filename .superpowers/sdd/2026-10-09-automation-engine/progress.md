@@ -897,3 +897,5 @@ Ruling EN153 (security, out of scope of e-sign): the same member-chosen token pa
 Task 84a: complete (commits 567c9a5..274af0a, review approved after fix round 1).
 Task 84b: implementer dispatched (opus; task-84b-brief.md + task-84b-carries.md).
 Task 84b: BASE fd5d56a.
+Task 84b: implementer DONE_WITH_CONCERNS 68073cb, 32051b9, 04d7dbb, a85b702, 9ba64be (test:db 4194/77, unit 4545/175, int 384/39, typecheck/lint/build clean, gen:types none; whole e2e 270 passed / 2 failed (caused by this change; fixed in 9ba64be) / 16 not run — settings.spec alone 11/11, design.spec in a combined run; demo:reset). Migration signing_staff added (the carries required it). ai-agency pack → v6 (seed:packs refused to change local v5). Concerns: a reminder slot is used even with no email sender; alerts link to the contact page; the client-list signed count undercounts past 1,000.
+Task 84b: task review dispatched (opus, fd5d56a..9ba64be).
