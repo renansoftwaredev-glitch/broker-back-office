@@ -2,10 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
-import { FormError, TextField } from "@/components/text-field";
+import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveMessageLinks, saveSendingRules, setClientPause } from "@/lib/actions/connections";
+import { STATUS_ONLY_TEXT_WORDS } from "@/lib/connectors/ghl-sms/spec";
 
 // The Connections page's own settings (engine Task 15): the client's sending rules, pausing all of its workflows, and the links its
 // messages carry. Owners and admins get forms; everyone else reads the same settings in words.
@@ -18,7 +19,11 @@ export type SendingRules = {
   sms_per_day: number;
   hold_all: boolean;
   held_workflow_ids: number[];
+  sms_provider: string; // "Text through" (Task 70): twilio or ghl
 };
+
+// "Text through" (Task 70; Task 59 adds Telnyx). Funding and credit-repair clients text through GoHighLevel only (gate 2a).
+const TEXT_THROUGH: Record<string, string> = { twilio: "Twilio", ghl: "GoHighLevel" };
 
 const box = "size-4 shrink-0 accent-primary";
 
@@ -49,12 +54,14 @@ export function SendingRulesForm({
   workflows,
   heldInDeleted,
   admin,
+  statusOnly = false,
 }: {
   clientId: number;
   rules: SendingRules;
   workflows: { id: number; name: string }[];
   heldInDeleted: { id: number; name: string }[];
   admin: boolean;
+  statusOnly?: boolean;
 }) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
@@ -67,6 +74,7 @@ export function SendingRulesForm({
     return (
       <Facts
         items={[
+          ["Text through", TEXT_THROUGH[rules.sms_provider] ?? rules.sms_provider],
           ["Texts go out", hours],
           ["Daily limits per contact", `${rules.marketing_sms_per_day} marketing texts, ${rules.sms_per_day} texts in all`],
           ["All messages", rules.hold_all ? "Paused (counsel hold)" : "Not paused"],
@@ -93,6 +101,7 @@ export function SendingRulesForm({
         sms_per_day: whole("sms_per_day"),
         hold_all: data.get("hold_all") === "on",
         held_workflow_ids: data.getAll("held").map(Number),
+        sms_provider: text("sms_provider"),
       }),
     );
     if (!saved) return;
@@ -107,6 +116,13 @@ export function SendingRulesForm({
         The widest this app allows: texts from 9:00 AM to 8:00 PM, from 12:00 PM on Sundays, in the contact&apos;s time zone, and per contact at most 3
         marketing texts and 5 texts in all a day. You can make each one stricter, never wider.
       </p>
+      <div className="max-w-xs">
+        <SelectField label="Text through" {...field("sms_provider")} defaultValue={statusOnly ? "ghl" : rules.sms_provider} hint={statusOnly ? STATUS_ONLY_TEXT_WORDS : undefined}>
+          {(statusOnly ? ["ghl"] : Object.keys(TEXT_THROUGH)).map((key) => (
+            <option key={key} value={key}>{TEXT_THROUGH[key]}</option>
+          ))}
+        </SelectField>
+      </div>
       <div className="grid gap-3 sm:grid-cols-3">
         <TextField label="Texts start at" type="time" {...field("quiet_start")} defaultValue={rules.quiet_start} />
         <TextField label="Texts stop at" type="time" {...field("quiet_end")} defaultValue={rules.quiet_end} />

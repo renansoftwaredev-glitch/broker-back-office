@@ -19,7 +19,7 @@ const isA2pStatus = (value: string): value is A2pStatus => (A2P_STATUSES as read
 // here with ?connected=google or ?error=<kind> (Task 20): the words for it are shown at the top, and any other value shows nothing.
 
 // The defaults the gate reads when a client has no sending settings yet (messaging_settings' column defaults).
-const DEFAULT_RULES: SendingRules = { quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 3, sms_per_day: 5, hold_all: false, held_workflow_ids: [] };
+const DEFAULT_RULES: SendingRules = { quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 3, sms_per_day: 5, hold_all: false, held_workflow_ids: [], sms_provider: "twilio" };
 
 // The address senders post to, or null while APP_URL is not set (the card says so).
 const addressOf = (publicId: string) => {
@@ -34,7 +34,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
   const clientId = parseId((await params).clientId);
   const returned = googleReturnNotice(await searchParams);
   const supabase = await createServerSupabase();
-  const [client, powers, userId, links, connections, endpoints, settings, workflows, numbers] = await Promise.all([
+  const [client, powers, userId, links, connections, endpoints, settings, workflows, numbers, ghl] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     getUserId(),
@@ -49,13 +49,15 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
       .order("id"),
     supabase
       .from("messaging_settings")
-      .select("quiet_start, quiet_end, sunday_start, marketing_sms_per_day, sms_per_day, holds, paused_reason, a2p_status, a2p_provider")
+      .select("quiet_start, quiet_end, sunday_start, marketing_sms_per_day, sms_per_day, holds, paused_reason, a2p_status, a2p_provider, sms_provider")
       .eq("client_id", clientId)
       .maybeSingle(),
     // live and in Deleted: a held workflow in Deleted keeps its hold (saveSendingRules), and the form says so (final review C-I1)
     supabase.from("workflows").select("id, name, deleted_at").eq("client_id", clientId).order("name").order("id"),
     // the client's Twilio numbers (Task 27)
     supabase.from("phone_numbers").select("e164").eq("client_id", clientId).order("e164"),
+    // the core GHL connection, which GoHighLevel texting rides on (Task 70)
+    supabase.from("ghl_connections").select("status").eq("client_id", clientId).maybeSingle(),
   ]);
   const admin = powers.admin;
   const endpointRows = rows(endpoints, "load the webhooks");
@@ -75,6 +77,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
         sms_per_day: s.sms_per_day,
         hold_all: holds.all === true,
         held_workflow_ids: Array.isArray(holds.workflows) ? holds.workflows.filter((id): id is number => typeof id === "number") : [],
+        sms_provider: s.sms_provider,
       }
     : DEFAULT_RULES;
   const allWorkflows = rows(workflows, "load the workflows");
@@ -126,6 +129,8 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
           packKey: client.pack_key,
           // the A2P status through Twilio (Task 29), in words for every member
           a2p: s?.a2p_provider === "twilio" && isA2pStatus(s.a2p_status) ? s.a2p_status : "not_started",
+          // GoHighLevel texting (Task 70): the core connection and the owner's confirmation of this client's own campaign
+          ghl: { sync: row(ghl, "load the GHL connection")?.status ?? "none", a2p: s?.a2p_provider === "ghl" && s.a2p_status === "approved" },
         }}
         clientId={clientId}
         admin={admin}
@@ -149,7 +154,8 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
 
       <section aria-labelledby="rules-title" className="card flex min-w-0 flex-col gap-3 p-5">
         <h2 id="rules-title" className="section-title">Sending rules</h2>
-        <SendingRulesForm clientId={clientId} rules={rules} workflows={live} heldInDeleted={heldInDeleted} admin={admin} />
+        {/* keyed by the provider: turning GoHighLevel texting on changes it, and the select must show it (Task 70) */}
+        <SendingRulesForm key={rules.sms_provider} clientId={clientId} rules={rules} workflows={live} heldInDeleted={heldInDeleted} admin={admin} statusOnly={isStatusOnly(client.pack_key)} />
       </section>
 
       <section aria-labelledby="pause-title" className="card flex min-w-0 flex-col gap-3 p-5">

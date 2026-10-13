@@ -63,6 +63,12 @@ export async function deleteClientsNamed(name: string) {
   }
 }
 
+// The client's core GHL connection with its token in Vault, as Settings → GHL saves it (ghl_connection_save, service role). Engine Task 70.
+export async function saveGhlConnection(clientId: number, locationId: string, token: string) {
+  const { error } = await adminClient().rpc("ghl_connection_save", { p_client_id: clientId, p_location_id: locationId, p_token: token });
+  if (error) throw error;
+}
+
 // A vault object as stored: its sealed bytes.
 export async function vaultObject(path: string): Promise<Uint8Array> {
   const { data, error } = await adminClient().storage.from("vault").download(path);
