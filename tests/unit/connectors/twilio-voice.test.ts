@@ -1,0 +1,41 @@
+import { expect, test } from "vitest";
+import { defaultGreeting, VOICE, voiceAnswer, voicemailTwiml, VOICEMAIL_NOTICE } from "@/lib/connectors/twilio/voice";
+
+// The TwiML the voice route answers with (engine Task 83; task-83-verify.md rows 1-9, 19-23, 35-38): every forward number rings at once
+// inside one <Dial> for the number's ring time, and what the Dial did goes to `after`; with no forward number the greeting and the voicemail
+// come at once. The greeting is said in a named standard voice (EN145) and always ends with the notice that a message is recorded (lawyer
+// question 9: voicemail only after a greeting that says so). Every value is XML-escaped.
+const URLS = { after: "https://app.test/api/hooks/twilio/voice/after", recorded: "https://app.test/api/hooks/twilio/voice/recorded", recording: "https://app.test/api/hooks/twilio/voice/recording" };
+const number = (forward_to: string[], voicemail_greeting: string | null = null) => ({ forward_to, ring_seconds: 25, voicemail_greeting });
+const say = (text: string) => `<Say voice="${VOICE}" language="en-US">${text.replaceAll("'", "&apos;")}</Say>`;
+const record = `<Record maxLength="120" playBeep="true" action="${URLS.recorded}" recordingStatusCallback="${URLS.recording}"/>`;
+
+test("voiceAnswer rings every forward number at once for ring_seconds", () => {
+  expect(voiceAnswer(number(["+13125550100", "+13125550101"]), "Northside Heating", URLS)).toBe(
+    `<?xml version="1.0" encoding="UTF-8"?><Response><Dial timeout="25" action="${URLS.after}"><Number>+13125550100</Number><Number>+13125550101</Number></Dial></Response>`,
+  );
+});
+
+test("no forward number goes straight to the greeting and the recording", () => {
+  const twiml = `<?xml version="1.0" encoding="UTF-8"?><Response>${say(defaultGreeting("Northside Heating"))}${record}<Hangup/></Response>`;
+  expect(voiceAnswer(number([]), "Northside Heating", URLS)).toBe(twiml);
+  expect(voicemailTwiml(defaultGreeting("Northside Heating"), URLS)).toBe(twiml);
+  expect(defaultGreeting("Northside Heating")).toBe("You've reached Northside Heating. We can't answer right now. Please leave a message after the tone.");
+});
+
+test("a greeting of the owner's own still ends with the notice that a message is recorded", () => {
+  expect(voiceAnswer(number([], "Thanks for calling Northside."), "Northside Heating", URLS)).toBe(
+    `<?xml version="1.0" encoding="UTF-8"?><Response>${say("Thanks for calling Northside.")}${say(VOICEMAIL_NOTICE)}${record}<Hangup/></Response>`,
+  );
+  expect(VOICEMAIL_NOTICE).toBe("Please leave a message after the tone.");
+  // the default already says it, so it is said once
+  expect(voicemailTwiml(defaultGreeting("X"), URLS).match(/after the tone/g)).toHaveLength(1);
+});
+
+test("a greeting with < and & is escaped", () => {
+  const twiml = voiceAnswer(number([], `Smith & Sons <Plumbing> "24/7" it's us`), "A & B", { ...URLS, recorded: "https://app.test/r?a=1&b=2" });
+  expect(twiml).toContain(say("Smith &amp; Sons &lt;Plumbing&gt; &quot;24/7&quot; it&apos;s us"));
+  expect(twiml).toContain('action="https://app.test/r?a=1&amp;b=2"');
+  expect(twiml).not.toMatch(/&(?!amp;|lt;|gt;|quot;|apos;)/);
+  expect(voiceAnswer(number([]), "A & B", URLS)).toContain("You&apos;ve reached A &amp; B.");
+});

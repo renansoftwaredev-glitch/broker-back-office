@@ -223,13 +223,13 @@ async function answerReminder(db: ScopedDb, input: InboundText, contactId: numbe
 }
 
 // The client's oldest contact with this number, else a new one: a lead (imported_at cleared, as a webhook lead is) that starts no
-// "Contact created" run (EN35: the import emits nothing). import_contacts matches the number again under its per-client lock, so two
-// first texts at once make one contact.
-async function contactFor(db: ScopedDb, phone: string): Promise<{ id: number; created: boolean } | null> {
+// "Contact created" run (EN35: the import emits nothing), with `source` ("Text message", or "Phone call" for the voice route, Task 83).
+// import_contacts matches the number again under its per-client lock, so two first texts at once make one contact.
+export async function contactFor(db: ScopedDb, phone: string, source = "Text message"): Promise<{ id: number; created: boolean } | null> {
   const found = await db.select("contacts", "id").eq("phone", phone).order("id").limit(1).maybeSingle();
   if (found.error) throw new DbError("find the contact", found.error.code);
   if (found.data) return { id: (found.data as { id: number }).id, created: false };
-  const row = prepareImportRows([{ phone, source: "Text message" }], []).rows[0];
+  const row = prepareImportRows([{ phone, source }], []).rows[0];
   if (!row?.phone) return null; // a number the contact form would refuse makes no contact
   const imported = await db.rpc("import_contacts", { p_rows: [row] as unknown as Json, p_fill_only: true });
   if (imported.error) throw new DbError("save the contact", imported.error.code);

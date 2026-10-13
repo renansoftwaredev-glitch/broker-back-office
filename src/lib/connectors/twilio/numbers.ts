@@ -6,7 +6,7 @@ import type { TwilioNumber } from "./spec";
 import { type TwilioAuth, twilioCall } from "./client";
 
 type Service = { sid: string; friendly_name?: string };
-type Incoming = { sid: string; phone_number: string; friendly_name?: string; sms_url?: string | null; sms_application_sid?: string | null };
+type Incoming = { sid: string; phone_number: string; friendly_name?: string; sms_url?: string | null; sms_application_sid?: string | null; voice_url?: string | null };
 
 // ponytail: one page each of Twilio's largest page size (1000 numbers, 1000 services) and at most MAX_SERVICES services walked; an
 // account past that shows its extra numbers as "not in use", and attaching one still meets 21712 if it is on another service.

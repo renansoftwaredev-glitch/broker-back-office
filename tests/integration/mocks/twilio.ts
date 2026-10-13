@@ -5,6 +5,9 @@
 //   GET  /2010-04-01/Accounts/{AC}.json                                   the account (status, type)
 //   GET  /2010-04-01/Accounts/{AC}/IncomingPhoneNumbers.json              the account's numbers
 //   GET  /2010-04-01/Accounts/{AC}/IncomingPhoneNumbers/{PN}.json         one number
+//   POST /2010-04-01/Accounts/{AC}/IncomingPhoneNumbers/{PN}.json         its voice settings (VoiceUrl, VoiceMethod, VoiceFallbackUrl,
+//                                                                         VoiceFallbackMethod, StatusCallback, StatusCallbackMethod; Task 83)
+//   GET  /2010-04-01/Accounts/{AC}/Recordings/{RE}.mp3                    a voicemail's audio, only once it is completed (else 404; Task 83)
 //   POST /2010-04-01/Accounts/{AC}/IncomingPhoneNumbers.json              buy one (PhoneNumber)
 //   GET  /2010-04-01/Accounts/{AC}/AvailablePhoneNumbers/US/Local.json    search by AreaCode
 //   POST /2010-04-01/Accounts/{AC}/Messages.json                          send (MessagingServiceSid, To, Body, StatusCallback)
@@ -24,7 +27,22 @@ import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
-export type MockNumber = { sid: string; phone_number: string; friendly_name: string; sms_url: string; sms_application_sid: string };
+export type MockNumber = {
+  sid: string;
+  phone_number: string;
+  friendly_name: string;
+  sms_url: string;
+  sms_application_sid: string;
+  // voice (Task 83; task-83-verify.md rows 50-52): what answers the number's calls; an app or a trunk takes precedence over voice_url
+  voice_url: string;
+  voice_method: string;
+  voice_fallback_url: string;
+  voice_fallback_method: string;
+  status_callback: string;
+  status_callback_method: string;
+  voice_application_sid: string;
+  trunk_sid: string;
+};
 export type MockService = { sid: string; friendly_name: string; inbound_request_url: string | null; use_inbound_webhook_on_number: boolean; numbers: string[] };
 export type MockMessage = { sid: string; to: string; body: string; messaging_service_sid: string; status_callback: string; status: string };
 export type MockAccount = {
@@ -52,7 +70,7 @@ export type TwilioMock = {
   /** A new account with a fresh SID and Auth Token (32 hex characters each, Twilio's shape). */
   addAccount(options?: Partial<Pick<MockAccount, "status" | "type">>): MockAccount;
   /** A number already in the account (bought in Twilio's Console). */
-  addNumber(account: MockAccount, e164: string, options?: Partial<Pick<MockNumber, "sms_url" | "sms_application_sid">>): MockNumber;
+  addNumber(account: MockAccount, e164: string, options?: Partial<Omit<MockNumber, "sid" | "phone_number">>): MockNumber;
   /** What a local number search finds, in order. */
   available: { phone_number: string; friendly_name: string; address_requirements: string }[];
   /** The monthly price of a local number, as Twilio's Pricing API gives it. */
@@ -71,6 +89,10 @@ export type TwilioMock = {
   addCampaign(account: MockAccount, service: string, options?: Partial<Omit<MockCampaign, "sid" | "service">>): MockCampaign;
   /** The business's website pages by address: their status, body and redirect (Task 29's review). An address not here does not answer. */
   sites: Map<string, { status: number; body?: string; location?: string }>;
+  /** Voicemail recordings by RE id: the account that holds each, its status and its audio (Task 83). */
+  recordings: Map<string, { account: string; status: string; body: Buffer }>;
+  /** When set, adding a number to a Messaging Service changes its voice_url to this (to show the app reads it back, EN143). */
+  voiceOnAttach: string | null;
   /** Every request: method, path, the account it was for and its form body. */
   requests: { method: string; path: string; account: string | null; form: Record<string, string> }[];
   close(): Promise<void>;
@@ -101,7 +123,22 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
       return account;
     },
     addNumber(account, e164, options = {}) {
-      const number: MockNumber = { sid: sid("PN"), phone_number: e164, friendly_name: e164, sms_url: "", sms_application_sid: "", ...options };
+      const number: MockNumber = {
+        sid: sid("PN"),
+        phone_number: e164,
+        friendly_name: e164,
+        sms_url: "",
+        sms_application_sid: "",
+        voice_url: "",
+        voice_method: "POST",
+        voice_fallback_url: "",
+        voice_fallback_method: "POST",
+        status_callback: "",
+        status_callback_method: "POST",
+        voice_application_sid: "",
+        trunk_sid: "",
+        ...options,
+      };
       account.numbers.push(number);
       return number;
     },
@@ -127,6 +164,8 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     failSend: [],
     failBuy: [],
     failService: [],
+    recordings: new Map(),
+    voiceOnAttach: null,
     requests: [],
     close: () => new Promise((resolve, reject) => holder.server!.close((error) => (error ? reject(error) : resolve()))),
   };
@@ -187,6 +226,20 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     if (rest && (m = /^\/IncomingPhoneNumbers\/(PN[0-9a-f]{32})\.json$/.exec(rest)) && method === "GET") {
       const n = account.numbers.find((x) => x.sid === m![1]);
       return n ? json(response, 200, numberJson(account, n)) : error(response, 404, 20404, "The requested resource was not found");
+    }
+    if (rest && (m = /^\/IncomingPhoneNumbers\/(PN[0-9a-f]{32})\.json$/.exec(rest)) && method === "POST") {
+      const n = account.numbers.find((x) => x.sid === m![1]);
+      if (!n) return error(response, 404, 20404, "The requested resource was not found");
+      const fields = { VoiceUrl: "voice_url", VoiceMethod: "voice_method", VoiceFallbackUrl: "voice_fallback_url", VoiceFallbackMethod: "voice_fallback_method", StatusCallback: "status_callback", StatusCallbackMethod: "status_callback_method" } as const;
+      for (const [param, key] of Object.entries(fields)) if (form[param] !== undefined) n[key] = form[param]!;
+      return json(response, 200, numberJson(account, n));
+    }
+    if (rest && (m = /^\/Recordings\/(RE[0-9a-f]{32})\.mp3$/.exec(rest)) && method === "GET") {
+      const recording = mock.recordings.get(m[1]!);
+      // media only for a completed recording of this account (task-83-verify.md rows 29, 60)
+      if (!recording || recording.account !== account.sid || recording.status !== "completed") return error(response, 404, 20404, "The requested resource was not found");
+      response.writeHead(200, { "content-type": "audio/mpeg", "content-length": String(recording.body.length) });
+      return void response.end(recording.body);
     }
     if (rest === "/IncomingPhoneNumbers.json" && method === "POST") {
       const fail = mock.failBuy.shift();
@@ -257,6 +310,7 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
       if (service.numbers.includes(n.sid)) return error(response, 409, 21710, "Phone Number is already in the Messaging Service");
       if (account.services.some((s) => s.numbers.includes(n.sid))) return error(response, 409, 21712, "A sender can belong to only one Messaging Service at a time");
       service.numbers.push(n.sid);
+      if (mock.voiceOnAttach !== null) n.voice_url = mock.voiceOnAttach;
       return json(response, 201, asSender(n));
     }
 

@@ -1,0 +1,156 @@
+// Calls on the client's own Twilio numbers (engine Task 83), as task-83-verify.md records Twilio's pages: the TwiML the voice route answers
+// with (<Dial> rows 1-18, <Record> 19-33, <Say> 35-39), a number's voice settings (IncomingPhoneNumber rows 50-54, Ruling EN143) and a
+// voicemail's audio (Recording rows 55-60). No call is recorded (lawyer question 9): only a voicemail the caller chooses to leave after a
+// greeting that says so; the audio stays in the client's account and Trifecta keeps its RE id.
+import "server-only";
+import { ProviderError } from "@/lib/automation/errors";
+import { appUrl } from "@/lib/app-url";
+import { providerFetch } from "@/lib/connectors/http";
+import { type TwilioAuth, twilioCall, twilioError, twilioUrl } from "./client";
+import { readNumber } from "./numbers";
+
+/** The voice route's steps: the call comes in, the Dial ended, the Record ended, the recording is ready, the call ended; and the number's
+ *  fallback when the first one fails (EN145). */
+export const VOICE_STEPS = ["in", "after", "recorded", "recording", "status", "fallback"] as const;
+export type VoiceStep = (typeof VOICE_STEPS)[number];
+/** The address Twilio calls for a step; the signature is made over exactly this. */
+export const voiceStepUrl = (step: VoiceStep) => appUrl(`/api/hooks/twilio/voice/${step}`);
+
+export type VoiceUrls = { after: string; recorded: string; recording: string };
+export const voiceUrls = (): VoiceUrls => ({ after: voiceStepUrl("after"), recorded: voiceStepUrl("recorded"), recording: voiceStepUrl("recording") });
+
+// EN145: a named standard voice, so the client's account default (perhaps a premium one, billed per 100 characters) is not used.
+export const VOICE = "Polly.Joanna";
+export const VOICEMAIL_NOTICE = "Please leave a message after the tone.";
+export const defaultGreeting = (business: string) => `You've reached ${business}. We can't answer right now. ${VOICEMAIL_NOTICE}`;
+export const NOT_TAKING_CALLS = "This number is not taking calls right now.";
+export const FALLBACK_WORDS = "Sorry, we cannot take your call right now. Please try again later.";
+
+const XML = '<?xml version="1.0" encoding="UTF-8"?>';
+const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
+const esc = (text: string) => text.replace(/[&<>"']/g, (c) => ESCAPES[c]!);
+const say = (text: string) => `<Say voice="${VOICE}" language="en-US">${esc(text)}</Say>`;
+
+export const twiml = (inner: string) => `${XML}<Response>${inner}</Response>`;
+export const sayOnly = (text: string) => twiml(say(text));
+export const HANG_UP = twiml("<Hangup/>");
+
+/**
+ * The greeting, then the voicemail: up to 120 seconds [A] after the beep; the Record's action only ends the call (it carries no recording
+ * id, row 25), and the recording's own callback brings the RE id (EN142). An owner's greeting is followed by the notice, so the caller is
+ * always told a message is recorded.
+ */
+export function voicemailTwiml(greeting: string, urls: Omit<VoiceUrls, "after">): string {
+  const notice = greeting.includes(VOICEMAIL_NOTICE) ? "" : say(VOICEMAIL_NOTICE);
+  return twiml(`${say(greeting)}${notice}<Record maxLength="120" playBeep="true" action="${esc(urls.recorded)}" recordingStatusCallback="${esc(urls.recording)}"/><Hangup/>`);
+}
+
+/** A call to the number: every forward number rings at once for the ring time (Twilio adds about 5 seconds, row 5), and what the Dial did
+ *  goes to `after`; with none, the voicemail at once. No callerId: Twilio shows the caller's number by default, with no promise (EN145). */
+export function voiceAnswer(n: { forward_to: string[]; ring_seconds: number; voicemail_greeting: string | null }, business: string, urls: VoiceUrls): string {
+  if (n.forward_to.length === 0) return voicemailTwiml(n.voicemail_greeting ?? defaultGreeting(business), urls);
+  const numbers = n.forward_to.map((e164) => `<Number>${esc(e164)}</Number>`).join("");
+  return twiml(`<Dial timeout="${n.ring_seconds}" action="${esc(urls.after)}">${numbers}</Dial>`);
+}
+
+/** What answered the number's calls before Trifecta (IncomingPhoneNumber's own fields), kept to put back when calls are switched off. */
+export type VoiceBefore = {
+  voice_url: string;
+  voice_method: string;
+  voice_fallback_url: string;
+  voice_fallback_method: string;
+  status_callback: string;
+  status_callback_method: string;
+};
+type VoiceNumber = Partial<VoiceBefore> & { voice_application_sid?: string | null; trunk_sid?: string | null };
+
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+const verb = (value: unknown) => (value === "GET" ? "GET" : "POST");
+
+/**
+ * Points the number's calls at Trifecta (`on`) or puts back what answered them before (EN143). On: the number is read first; one on a
+ * Twilio app or trunk is refused (TWILIO_VOICE_ELSEWHERE, its VoiceUrl would be ignored, row 51), else its settings are returned to keep
+ * (null when they are already Trifecta's) and Trifecta's addresses go in, with the inbound step's own fallback (EN145). Off: `before`
+ * goes back (a blank address only when it was blank).
+ */
+export async function setNumberVoice(auth: TwilioAuth, numberSid: string, on: boolean, before: VoiceBefore | null = null): Promise<VoiceBefore | null> {
+  const path = `/2010-04-01/Accounts/${auth.accountSid}/IncomingPhoneNumbers/${numberSid}.json`;
+  if (!on) {
+    await twilioCall(auth, "api", path, {
+      method: "POST",
+      form: {
+        VoiceUrl: before?.voice_url ?? "",
+        VoiceMethod: verb(before?.voice_method),
+        VoiceFallbackUrl: before?.voice_fallback_url ?? "",
+        VoiceFallbackMethod: verb(before?.voice_fallback_method),
+        StatusCallback: before?.status_callback ?? "",
+        StatusCallbackMethod: verb(before?.status_callback_method),
+      },
+    });
+    return null;
+  }
+  const now = (await readNumber(auth, numberSid)) as VoiceNumber;
+  if (now.voice_application_sid || now.trunk_sid) throw new ProviderError("TWILIO_VOICE_ELSEWHERE", 409, false, null);
+  const ours = voiceStepUrl("in");
+  const kept: VoiceBefore | null =
+    text(now.voice_url) === ours
+      ? null
+      : {
+          voice_url: text(now.voice_url),
+          voice_method: verb(now.voice_method),
+          voice_fallback_url: text(now.voice_fallback_url),
+          voice_fallback_method: verb(now.voice_fallback_method),
+          status_callback: text(now.status_callback),
+          status_callback_method: verb(now.status_callback_method),
+        };
+  await twilioCall(auth, "api", path, {
+    method: "POST",
+    form: {
+      VoiceUrl: ours,
+      VoiceMethod: "POST",
+      VoiceFallbackUrl: voiceStepUrl("fallback"),
+      VoiceFallbackMethod: "POST",
+      StatusCallback: voiceStepUrl("status"),
+      StatusCallbackMethod: "POST",
+    },
+  });
+  return kept;
+}
+
+/** [A] A voicemail of 120 seconds is well under 2 MB as MP3; anything past 10 MB is not passed on. */
+export const VOICEMAIL_MAX_BYTES = 10 * 1024 * 1024;
+const VOICEMAIL_TIMEOUT_MS = 20_000; // [A] the whole download, headers and audio
+
+/**
+ * A voicemail's audio from the client's own account (rows 55-56: the .mp3 address, HTTP Basic auth; with the Auth Token, Carry to go-live),
+ * as a stream of at most VOICEMAIL_MAX_BYTES within VOICEMAIL_TIMEOUT_MS. "processing": Twilio has no media for it yet (404, rows 29, 60).
+ */
+export async function voicemailAudio(auth: TwilioAuth, recordingSid: string): Promise<ReadableStream<Uint8Array> | "processing"> {
+  let response: Response;
+  try {
+    response = await providerFetch(
+      "twilio",
+      twilioUrl("api", `/2010-04-01/Accounts/${auth.accountSid}/Recordings/${recordingSid}.mp3`),
+      { method: "GET", headers: { authorization: `Basic ${Buffer.from(`${auth.accountSid}:${auth.authToken}`).toString("base64")}` } },
+      { mapError: twilioError, timeoutMs: VOICEMAIL_TIMEOUT_MS },
+    );
+  } catch (error) {
+    if (error instanceof ProviderError && error.status === 404) return "processing";
+    throw error;
+  }
+  const length = Number(response.headers.get("content-length") ?? 0);
+  if (!response.body || length > VOICEMAIL_MAX_BYTES) {
+    void response.body?.cancel().catch(() => {});
+    throw new ProviderError("TWILIO_VOICEMAIL_TOO_LARGE", response.status, true, null);
+  }
+  let size = 0;
+  return response.body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        size += chunk.byteLength;
+        if (size > VOICEMAIL_MAX_BYTES) controller.error(new ProviderError("TWILIO_VOICEMAIL_TOO_LARGE", 200, true, null));
+        else controller.enqueue(chunk);
+      },
+    }),
+  );
+}

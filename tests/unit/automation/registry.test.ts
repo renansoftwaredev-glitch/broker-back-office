@@ -45,6 +45,7 @@ const CORE_TRIGGERS = {
   "a2p.status_changed": "A2P status changed",
   // Task 30
   "message.replied": "Reply received",
+  "call.missed": "Missed call",
 };
 // Task 11: webhooks in
 const WEBHOOK_TRIGGERS = {
@@ -106,7 +107,8 @@ test("records change only our own data (internal delivery) and every spec names 
   for (const spec of TRIGGERS) {
     expect(CONNECTOR_KEYS).toContain(spec.connector);
     expect(spec.subjects.length).toBeGreaterThan(0);
-    expect(spec.call).toBeUndefined();
+    // the one call trigger (Task 83) is pinned below (EN32b)
+    if (spec.kind !== "call.missed") expect(spec.call).toBeUndefined();
   }
 });
 
@@ -421,6 +423,7 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["appointment.completed", {}],
   ["a2p.status_changed", {}],
   ["message.replied", {}],
+  ["call.missed", {}],
 ];
 
 describe("params are never changed", () => {
@@ -616,14 +619,11 @@ describe("other workflows and calculations (Task 76)", () => {
     expect(actionSpec("calc")?.describe({ object: "contact", field: "next_service_date", op: "add_months", amount: 6 })).toBe("Add 6 months to next service date");
   });
 
-  // EN32b (carry to Task 83): a run that "Add to another workflow" starts from a call-triggered run inherits the call; the send gate's
-  // text-back refusal (gate 1) reads only the run's own workflow's triggers. No trigger is a call trigger yet, so nothing can inherit one.
-  // TODO(EN32b, Task 83): when the first call trigger lands, the gate must follow enrollments.caused_by_event_id ->
-  // automation_events.caused_by_enrollment_id back to a call-started run and refuse the text too; then replace this pin with that test.
-  test("no trigger is a call trigger until Task 83 makes text-back refuse a run that inherits a call (EN32b)", () => {
-    // the send gate's text-back refusal reads the kind (trigger_kinds like 'call.%'), so a call.* kind without the flag counts too
+  // EN32b (Task 83): call.missed is the one call trigger. The send gate's text-back block (gate 1) reads the workflow's trigger kinds
+  // (call.*) and, for a run that "Add to another workflow" started from a call-started run, enrollments.from_call (calls.test.sql).
+  test("call.missed is the only call trigger, and it counts as one for the text-back block (EN32b)", () => {
     const isCall = (spec: { kind: string; call?: true }) => !!spec.call || spec.kind.startsWith("call.");
-    expect(TRIGGERS.filter(isCall).map((spec) => spec.kind)).toEqual([]);
-    expect([isCall({ kind: "call.missed" }), isCall({ kind: "lead.received", call: true }), isCall({ kind: "contact.created" })]).toEqual([true, true, false]);
+    expect(TRIGGERS.filter(isCall).map((spec) => [spec.kind, spec.call])).toEqual([["call.missed", true]]);
+    expect(triggerSpec("call.missed")).toMatchObject({ label: "Missed call", subjects: ["contact"], vars: ["caller"] });
   });
 });

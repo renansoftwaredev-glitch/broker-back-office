@@ -269,5 +269,30 @@
       "goals": [],
       "nodes": [{ "id": "n_digest01", "type": "action", "kind": "digest.send", "params": { "to": "owners_and_admins", "skip_if_empty": true } }]
     }
+  },
+  "missed_call_text_back": {
+    "name": "Answer a missed call",
+    "definition": {
+      "schema": 1,
+      "triggers": [{ "id": "t_missed01", "kind": "call.missed", "params": {} }],
+      "settings": { "subject": "contact", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false },
+      "goals": [],
+      "nodes": [
+        {
+          "id": "n_alert001",
+          "type": "action",
+          "kind": "internal_notice",
+          "params": { "to": "assigned", "channels": ["in_app"], "message": "Missed call from {{event.caller}}" }
+        },
+        {
+          "id": "n_callbk01",
+          "type": "action",
+          "kind": "create_task",
+          "params": { "title": "Call back {{event.caller}}" },
+          "on_fail": { "mode": "task" }
+        },
+        { "id": "n_quiet001", "type": "wait", "wait": { "kind": "duration", "minutes": 20 }, "max_days": 1 }
+      ]
+    }
   }
 }

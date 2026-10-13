@@ -42,7 +42,8 @@ import { readAccount, twilioAccountPoll } from "@/lib/connectors/twilio/account"
 import { inactiveCode, type TwilioAuth, twilioCredentials } from "@/lib/connectors/twilio/client";
 import { inboundUrl } from "@/lib/connectors/twilio/inbound";
 import { attachNumber, buyNumber, ensureService, findLocal, listNumbers, localPrice, readNumber, serviceNumbers } from "@/lib/connectors/twilio/numbers";
-import { ACCOUNT_SID, AUTH_TOKEN, INACTIVE_WORDS, twilioCard, type TwilioNumber } from "@/lib/connectors/twilio/spec";
+import { ACCOUNT_SID, AUTH_TOKEN, FORWARD_MAX, INACTIVE_WORDS, twilioCard, type TwilioNumber, VOICE_ELSEWHERE_WORDS } from "@/lib/connectors/twilio/spec";
+import { setNumberVoice, type VoiceBefore } from "@/lib/connectors/twilio/voice";
 import { dmarcProblem, dmarcRecords, organizationalDomain } from "@/lib/connectors/dmarc";
 import { resendKey } from "@/lib/connectors/resend/client";
 import { domainIdOf, ensureWebhook, findOrAddDomain, readDomain, verifyDomain } from "@/lib/connectors/resend/domains";
@@ -502,19 +503,25 @@ const attachSchema = z.object({
  * Adds only the ticked numbers (1 to 10) to the client's Messaging Service, after the screen said what that does (EN28 5), and records
  * them as the client's. A number another service holds stays where it is ("elsewhere", 21712); one already on ours counts as added.
  */
-export async function attachTwilioNumbers(input: { client_id: number; provider_refs: string[] }): Promise<ActionResult<{ attached: string[]; elsewhere: string[] }>> {
+export async function attachTwilioNumbers(
+  input: { client_id: number; provider_refs: string[] },
+): Promise<ActionResult<{ attached: string[]; elsewhere: string[]; voice_changed?: string[] }>> {
   return attempt(async () => {
     const { data, db, client } = await twilioAdmin(attachSchema, input);
     const { auth, serviceSid } = await storedTwilio(db, client);
     if (!serviceSid) throw fail(TWILIO_NOT_CONNECTED);
     const attached: string[] = [];
     const elsewhere: string[] = [];
+    const voiceChanged: string[] = [];
     for (const ref of data.provider_refs) {
       let e164: string;
       let outcome: "attached" | "elsewhere";
       try {
-        e164 = (await readNumber(auth, ref)).phone_number;
+        const read = await readNumber(auth, ref);
+        e164 = read.phone_number;
         outcome = await attachNumber(auth, serviceSid, ref);
+        // EN143 (verify row 54): no page says a Messaging Service leaves a number's calls alone, so the voice address is read back
+        if (outcome === "attached" && ((await readNumber(auth, ref)).voice_url ?? "") !== (read.voice_url ?? "")) voiceChanged.push(e164);
       } catch (failure) {
         if (failure instanceof ProviderError && failure.status === 404) throw fail("A ticked number is not in this Twilio account any more. Refresh the list.");
         return twilioFailed(failure, client, "add a number");
@@ -536,7 +543,7 @@ export async function attachTwilioNumbers(input: { client_id: number; provider_r
       }
       attached.push(e164);
     }
-    return { ok: true, data: { attached, elsewhere } };
+    return { ok: true, data: { attached, elsewhere, ...(voiceChanged.length > 0 && { voice_changed: voiceChanged }) } };
   });
 }
 
@@ -960,6 +967,108 @@ export async function setA2pStatusByHand(input: {
   });
 }
 
+// ---------------------------------------------------------------- Calls on the client's numbers (engine Task 83)
+
+const forwardNumber = z.string().regex(/^\+[1-9][0-9]{1,14}$/, "Enter the number with + and the country code, like +13125550100");
+const callsSchema = z.object({
+  client_id: clientId,
+  phone_number_id: recordId("Choose a number"),
+  voice_on: z.boolean("Tick or untick Take calls here"),
+  // blanks dropped, each one E.164, each once
+  forward_to: z
+    .array(z.string("Enter a phone number").trim())
+    .max(FORWARD_MAX + 3)
+    .transform((list) => list.filter(Boolean))
+    .pipe(z.array(forwardNumber).max(FORWARD_MAX, `Forward to ${FORWARD_MAX} numbers or fewer`))
+    .transform((list) => [...new Set(list)]),
+  ring_seconds: z.int("Ring for 10 to 60 seconds.").min(10, "Ring for 10 to 60 seconds.").max(60, "Ring for 10 to 60 seconds."),
+  voicemail_greeting: z
+    .string()
+    .trim()
+    .max(300, "Use 300 characters or fewer")
+    .nullable()
+    .transform((text) => text || null),
+});
+const CALLS_NO_APP_URL = "This app's web address is not set up yet, so calls cannot come here. Ask whoever runs the app.";
+const NUMBER_GONE = "This number is not in this Twilio account any more. Refresh the page.";
+
+// A number's earlier voice settings, as kept by number_calls_set; null when none are kept or they do not read.
+async function keptVoice(db: ScopedDb, numberId: number): Promise<VoiceBefore | null> {
+  const kept = await db.rpc("number_voice_before", { p_phone_number_id: numberId });
+  if (kept.error) throw dbFailure(kept.error, "read the number's earlier call settings");
+  return kept.data && typeof kept.data === "object" && !Array.isArray(kept.data) ? (kept.data as VoiceBefore) : null;
+}
+
+/**
+ * One number's call settings, in one form with one Save (owners and admins): take calls here, up to 3 numbers that ring at once, the ring
+ * time and the voicemail greeting (blank: the usual one). While calls are on, each save points the number at Trifecta in the client's own
+ * account (setNumberVoice: refused for a number on a Twilio app or trunk, EN143); switched off, what answered before goes back. Then the
+ * row and its audit (ids only) through number_calls_set. Nothing is saved when Twilio refuses.
+ */
+export async function saveNumberCalls(input: {
+  client_id: number;
+  phone_number_id: number;
+  voice_on: boolean;
+  forward_to: string[];
+  ring_seconds: number;
+  voicemail_greeting: string | null;
+}): Promise<ActionResult<{ voice_on: boolean }>> {
+  return attempt(async () => {
+    const { data, db, client, userId } = await twilioAdmin(callsSchema, input);
+    const read = await db.select("phone_numbers", "id, provider_ref, voice_on").eq("id", data.phone_number_id).maybeSingle();
+    if (read.error) throw dbFailure(read.error, "read the number");
+    const number = read.data as { id: number; provider_ref: string; voice_on: boolean } | null;
+    if (!number) throw fail("Number not found.");
+    let before: VoiceBefore | null = null;
+    if (data.voice_on || number.voice_on) {
+      const { auth } = await storedTwilio(db, client);
+      try {
+        appUrl("/"); // the addresses Twilio is given
+      } catch {
+        throw fail(CALLS_NO_APP_URL);
+      }
+      try {
+        if (data.voice_on) before = await setNumberVoice(auth, number.provider_ref, true);
+        else await setNumberVoice(auth, number.provider_ref, false, await keptVoice(db, number.id));
+      } catch (failure) {
+        if (failure instanceof ProviderError && failure.code === "TWILIO_VOICE_ELSEWHERE") throw fail(VOICE_ELSEWHERE_WORDS);
+        if (failure instanceof ProviderError && failure.status === 404) throw fail(NUMBER_GONE);
+        return twilioFailed(failure, client, "set the number's calls");
+      }
+    }
+    const saved = await db.rpc("number_calls_set", {
+      p_phone_number_id: number.id,
+      p_voice_on: data.voice_on,
+      p_forward_to: data.forward_to,
+      p_ring_seconds: data.ring_seconds,
+      p_greeting: data.voicemail_greeting as string, // null: the usual greeting (the generated type leaves null out)
+      p_before: before as Json,
+      p_actor: userId,
+    });
+    if (saved.error) throw dbFailure(saved.error, "save the call settings");
+    return { ok: true, data: { voice_on: data.voice_on } };
+  });
+}
+
+// Before Twilio is disconnected, each number taking calls gets back what answered it before (EN143): the numbers' rows go with the
+// connection, and calls would otherwise meet a refusal. Best effort, at most 20 numbers [A]: a failure is logged by code and the
+// disconnect goes on (the owner can set the number in Twilio's Console).
+async function restoreCalls(client: number) {
+  const db = clientDb(client);
+  const read = await db.select("phone_numbers", "id, provider_ref").eq("voice_on", true).order("id").limit(20);
+  if (read.error || !read.data?.length) return;
+  try {
+    const { auth } = await twilioCredentials(db, { connected: false });
+    for (const n of read.data as { id: number; provider_ref: string }[]) {
+      await setNumberVoice(auth, n.provider_ref, false, await keptVoice(db, n.id)).catch((failure: unknown) =>
+        console.error("twilio: calls not put back", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client }),
+      );
+    }
+  } catch (failure) {
+    console.error("twilio: calls not put back", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+  }
+}
+
 // ---------------------------------------------------------------- Disconnect (Task 26's interface, built by Task 27: EN99)
 
 const DISCONNECTABLE: string[] = CONNECTOR_CARDS.filter((card) => card.afterDisconnect).map((card) => card.key);
@@ -975,6 +1084,7 @@ export async function disconnectProvider(input: { client_id: number; provider: s
     const { data, supabase, userId } = await begin(disconnectSchema, input);
     await requireClientAdmin(supabase, userId, data.client_id);
     const card = CONNECTOR_CARDS.find((c) => c.key === data.provider)!;
+    if (data.provider === "twilio") await restoreCalls(data.client_id); // Task 83
     const { data: deleted, error } = await supabase.rpc("connection_disconnect", { p_client_id: data.client_id, p_provider: data.provider });
     if (error) throw dbFailure(error, `disconnect ${card.label}`);
     if (!deleted) throw fail(`${card.label} is not connected.`);

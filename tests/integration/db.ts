@@ -269,6 +269,12 @@ export class Fixture {
                            where client_id = ${Number(clientId)} and kind = 'a2p.status_changed' order by id`) as { subject: string; label: string }[];
   }
 
+  /** How many call.missed events a client has, matched or not (engine Task 83). */
+  missedCalls(clientId: number): number {
+    const [row] = superuserQuery(`select count(*)::int as n from private.automation_events where client_id = ${Number(clientId)} and kind = 'call.missed'`) as { n: number }[];
+    return row!.n;
+  }
+
   /** Moves a deal's stage clock `days` back, as if it had sat in its stage that long (engine Task 79). No API role can: the keep-trigger
    *  holds the clock, so it is off for this one statement (a DO block is one transaction, so no other session sees it off). */
   ageDeal(dealId: number, days: number): void {

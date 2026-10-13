@@ -1,0 +1,141 @@
+import { DbError, ProviderError } from "@/lib/automation/errors";
+import { kickEngine } from "@/lib/automation/kick";
+import { contactFor } from "@/lib/connectors/sms-inbound";
+import { twilioCredentials } from "@/lib/connectors/twilio/client";
+import { twilioSignatureMatches } from "@/lib/connectors/twilio/signature";
+import { defaultGreeting, FALLBACK_WORDS, HANG_UP, NOT_TAKING_CALLS, sayOnly, twiml, VOICE_STEPS, type VoiceStep, voiceAnswer, voicemailTwiml, voiceStepUrl, voiceUrls } from "@/lib/connectors/twilio/voice";
+import type { Json } from "@/lib/database.types";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { failureCode } from "@/lib/sync/worker";
+
+// A call to one of a client's numbers (engine Task 83): POST /api/hooks/twilio/voice/<step>, form-encoded, from the client's own Twilio
+// account (saveNumberCalls points the number here). The called number (To) names the client; one Trifecta does not manage (or, for a new
+// call, one with calls switched off) is refused 403. The form's AccountSid must be that client's account and X-Twilio-Signature the HMAC of
+// this address and every field under that client's own Auth Token, else 403 and nothing written (task-83-verify.md row 61). Then:
+//   in        the caller's contact is found or made (source "Phone call"; a withheld number makes none), the call row, and the answer:
+//             the forward numbers ring, or the voicemail at once
+//   after     the Dial ended: completed is answered (a forward phone's own voicemail too, row 10); else unanswered and the voicemail
+//   recorded  the Record ended: hang up (its request has no recording id, row 25)
+//   recording the recording's callback: its RE id and length (EN142)
+//   status    the end of the call, the only callback Twilio always sends: its length; never answered means missed (EN144)
+//   fallback  the number's fallback when `in` fails (EN145): a plain apology, nothing read or written
+// Callbacks come in any order and some never come (EN144): call_record builds one row by CallSid from whichever arrives. A client in
+// Deleted gets a plain "not taking calls" and nothing is written (EN100). Every answer is TwiML well inside Twilio's 15 seconds (row 62).
+// Outside the proxy's session check (src/proxy.ts): the signature guards it. Logs hold codes and ids only: never a number, a recording
+// address or a token.
+export const maxDuration = 20;
+
+const MAX_BODY = 65_536; // [A] a voice request is a few kilobytes
+const E164 = /^\+[1-9][0-9]{1,14}$/;
+const CALL = /^CA[0-9a-f]{32}$/;
+const RECORDING = /^RE[0-9a-f]{32}$/;
+const ENDED = new Set(["completed", "busy", "no-answer", "failed", "canceled"]);
+const xml = (body: string) => new Response(body, { status: 200, headers: { "Content-Type": "text/xml", "Cache-Control": "no-store" } });
+const refused = () => new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
+const seconds = (value: string | undefined) => (value !== undefined && /^[0-9]{1,6}$/.test(value) ? Number(value) : undefined);
+
+type NumberRow = { id: number; client_id: number; voice_on: boolean; forward_to: string[]; ring_seconds: number; voicemail_greeting: string | null; clients: { name: string; deleted_at: string | null } | null };
+
+export async function POST(request: Request, context: RouteContext<"/api/hooks/twilio/voice/[step]">) {
+  const { step: raw } = await context.params;
+  if (!(VOICE_STEPS as readonly string[]).includes(raw)) return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
+  const step = raw as VoiceStep;
+  if (step === "fallback") return xml(sayOnly(FALLBACK_WORDS));
+  let clientId: number | undefined;
+  try {
+    const body = await readCapped(request);
+    if (body === null) return refused();
+    const params = Object.fromEntries(new URLSearchParams(body));
+    if (!E164.test(params.To ?? "")) return refused();
+
+    const admin = createAdminSupabase();
+    // the one cross-client lookup (ruling 53): the client that owns the called number; everything after it is that client's only
+    const { data: found, error } = await admin
+      .from("phone_numbers")
+      .select("id, client_id, voice_on, forward_to, ring_seconds, voicemail_greeting, clients(name, deleted_at)")
+      .eq("provider", "twilio")
+      .eq("e164", params.To!)
+      .limit(2);
+    if (error) throw new DbError("find the number", error.code);
+    const number = (found as NumberRow[] | null)?.length === 1 ? (found as NumberRow[])[0]! : null;
+    if (!number?.clients || (step === "in" && !number.voice_on)) return refused();
+    if (number.clients.deleted_at !== null) return xml(step === "in" ? sayOnly(NOT_TAKING_CALLS) : twiml("")); // EN100: nothing written
+    clientId = number.client_id;
+    const db = scopedDb(admin, number.client_id);
+
+    const settings = await db.select("messaging_settings", "twilio_account_sid").maybeSingle();
+    if (settings.error) throw new DbError("read the Twilio account", settings.error.code);
+    const account = (settings.data as { twilio_account_sid: string | null } | null)?.twilio_account_sid;
+    if (!account || account !== params.AccountSid) return refused();
+    let token: string;
+    try {
+      token = (await twilioCredentials(db, { connected: false })).auth.authToken; // an invalid connection still takes its calls
+    } catch (failure) {
+      if (failure instanceof ProviderError && failure.code === "TWILIO_NOT_CONNECTED") return refused();
+      throw failure;
+    }
+    if (!twilioSignatureMatches(token, voiceStepUrl(step), params, request.headers.get("x-twilio-signature"))) return refused();
+    if (!CALL.test(params.CallSid ?? "")) return xml(step === "in" || step === "after" ? HANG_UP : twiml(""));
+
+    const call = { provider: "twilio", provider_call_id: params.CallSid!, direction: "in", phone_number_id: number.id };
+    const record = async (fields: Record<string, Json>) => {
+      const saved = await db.rpc("call_record", { p_call: { ...call, ...fields } });
+      if (saved.error) throw new DbError("record the call", saved.error.code);
+    };
+    switch (step) {
+      case "in": {
+        const from = E164.test(params.From ?? "") ? params.From! : null; // a withheld caller (anonymous, restricted …) makes no contact
+        const contact = from ? await contactFor(db, from, "Phone call") : null;
+        await record({ contact_id: contact?.id ?? null, started_at: new Date().toISOString() });
+        return xml(voiceAnswer(number, number.clients.name, voiceUrls()));
+      }
+      case "after": {
+        const answered = params.DialCallStatus === "completed";
+        await record({ answered });
+        if (answered) return xml(HANG_UP);
+        kickEngine(); // a missed call starts its workflows within the minute
+        return xml(voicemailTwiml(number.voicemail_greeting ?? defaultGreeting(number.clients.name), voiceUrls()));
+      }
+      case "recorded":
+        return xml(HANG_UP);
+      case "recording":
+        if (params.RecordingStatus === "completed" && RECORDING.test(params.RecordingSid ?? "")) {
+          await record({ voicemail_ref: params.RecordingSid!, voicemail_seconds: seconds(params.RecordingDuration) ?? null });
+        }
+        return xml(twiml(""));
+      case "status":
+        if (ENDED.has(params.CallStatus ?? "")) {
+          // a call never marked answered by `after` was not picked up (no forward number, or the caller hung up at the greeting)
+          await record({ duration_seconds: seconds(params.CallDuration) ?? null, answered: false });
+          kickEngine();
+        }
+        return xml(twiml(""));
+    }
+  } catch (failure) {
+    console.error("twilio voice failed", { code: failureCode(failure), clientId, step });
+    return new Response(null, { status: 500, headers: { "Cache-Control": "no-store" } });
+  }
+}
+
+export function GET() {
+  return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });
+}
+
+// The raw body, cut off past MAX_BODY bytes (a sender that sends no length cannot make it read more); null when it is longer.
+async function readCapped(request: Request): Promise<string | null> {
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return new TextDecoder().decode(Buffer.concat(chunks));
+    size += value.byteLength;
+    if (size > MAX_BODY) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+}

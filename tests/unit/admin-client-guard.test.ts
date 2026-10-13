@@ -28,6 +28,9 @@ const ALLOWED = [
   // Task 27 (EF13): the Twilio actions write the client's connection, its Auth Token in Vault and the account columns no member may
   // write, through scopedDb after requireClientAdmin
   "src/lib/actions/connections.ts",
+  // Task 83: a voicemail's audio. The call row is read with the member's own session (row-level security, aal2) first; only then is the
+  // client's Auth Token read, through scopedDb, to fetch the recording from the client's own Twilio account
+  "src/app/(app)/clients/*/calls/*/voicemail/route.ts", // [clientId] and [callId] read as glob classes, so *
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -70,6 +73,14 @@ test("Twilio (Task 27): the status route and the connections actions are on the 
   expect(actions.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
   expect(actions).toMatch(/scopedDb\(createAdminSupabase\(\), client\)/);
   for (const file of globSync("src/lib/connectors/twilio/*.ts")) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
+});
+
+test("calls (Task 83): the voicemail route reads the call as the member before it reaches the service role, only through scopedDb", () => {
+  const route = readFileSync("src/app/(app)/clients/[clientId]/calls/[callId]/voicemail/route.ts", "utf8");
+  expect(route.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
+  expect(route).toMatch(/scopedDb\(createAdminSupabase\(\), clientId\)/);
+  expect(route.indexOf('supabase.from("calls")')).toBeGreaterThan(-1);
+  expect(route.indexOf('supabase.from("calls")')).toBeLessThan(route.indexOf("createAdminSupabase()"));
 });
 
 test("Resend (Task 58): the events route is on the allow-list, and the connector code never reaches the service role", () => {
@@ -124,6 +135,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/app/api/hooks/resend/[publicId]/route.ts: from webhook_endpoints", // the Resend endpoint and its client, by public id (Task 58)
   "src/app/api/hooks/twilio/inbound/route.ts: from messaging_settings", // the client that owns the Messaging Service (Task 28)
   "src/app/api/hooks/twilio/status/route.ts: from messages", // the message's client, by our own message id (Task 27)
+  "src/app/api/hooks/twilio/voice/[step]/route.ts: from phone_numbers", // the client that owns the called number (Task 83)
   "src/lib/automation/run.ts: from clients", // the run's client's own row, by its id
   "src/lib/automation/run.ts: rpc engine_claim",
   "src/lib/automation/run.ts: rpc engine_claim_polls",

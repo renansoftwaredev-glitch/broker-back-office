@@ -60,6 +60,10 @@ const NOT_REASONS: Record<string, string> = {
   DELIVERY_NOTIFICATION: "as above",
   MARKETING: "as above",
   EIN: "the A2P form's label for the tax id (Task 29)",
+  // Task 83: calls; refusals worded where they are met, never a run's reason
+  TWILIO_VOICE_ELSEWHERE: "saveNumberCalls' refusal for a number on a Twilio app or trunk (EN143), worded by VOICE_ELSEWHERE_WORDS",
+  TWILIO_VOICEMAIL_TOO_LARGE: "the voicemail route's, worded there; never stored",
+  P0002: "number_calls_set's refusal of another client's number; saveNumberCalls reads the number first",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 

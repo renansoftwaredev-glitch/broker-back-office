@@ -769,7 +769,8 @@ test("every pack's templates pass the strict schema and publish checks", () => {
 });
 
 // Task 23 adds the E2 templates to the shared file.
-const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest"];
+// Task 83 adds the missed-call template.
+const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest", "missed_call_text_back"];
 
 test("every base pack inherits the shared templates; ai-agency adds its two checklist workflows and the A2P status step", () => {
   const shared = JSON.parse(readFileSync(join("packs", "shared", "workflows.json"), "utf8")) as Record<string, unknown>;
@@ -842,6 +843,22 @@ test("no-show rebook: an email with the booking link after an hour, another afte
   expect(email).toMatchObject({ params: { body: expect.stringContaining("{{business.booking_link}}") } });
   expect(days).toMatchObject({ wait: { kind: "duration", minutes: 2880 } });
   expect(task).toMatchObject({ params: { title: "Call to rebook" } });
+});
+
+// Task 83 (lawyer question 1 parked, so no text after a call): a missed call tells the assigned person in the app (else owners and admins)
+// and makes a call-back task, then waits 20 minutes, so a caller who rings again meanwhile starts nothing (one answer per 20 minutes).
+test("answer a missed call: an alert in the app and a call-back task, no text, at most once per caller every 20 minutes", () => {
+  const t = pack("hvac").workflows!.missed_call_text_back!;
+  expect(t.name).toBe("Answer a missed call");
+  const def = strict("missed_call_text_back");
+  expect(def.triggers.map((x) => [x.kind, x.params])).toEqual([["call.missed", {}]]);
+  expect(def.settings).toMatchObject({ subject: "contact", reentry: "after_end" });
+  expect(shape("missed_call_text_back")).toEqual(["0:internal_notice", "0:create_task", "0:wait"]);
+  const [alert, task, wait] = def.nodes;
+  expect(alert).toMatchObject({ params: { to: "assigned", channels: ["in_app"], message: "Missed call from {{event.caller}}" } });
+  expect(task).toMatchObject({ params: { title: "Call back {{event.caller}}" } });
+  expect(wait).toMatchObject({ wait: { kind: "duration", minutes: 20 } });
+  expect(sendSteps(t.definition)).toEqual([]);
 });
 
 test("review request: a day after a deal is won, the review link; a reminder 3 days later; a click or a review ends it", () => {
