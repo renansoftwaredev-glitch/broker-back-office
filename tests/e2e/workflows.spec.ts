@@ -1354,7 +1354,7 @@ test.describe.serial("workflows", () => {
     await axe(page);
     // every preview open
     for (const summary of await page.locator("main summary").all()) await summary.click();
-    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(8);
+    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(9); // Task 83 added "Answer a missed call"
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(page);
     codeFree(await page.locator("main").innerText());
@@ -1367,7 +1367,7 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("heading", { level: 3 })).toHaveText(["A2P status on the onboarding deal", "Onboarding stage checklists", "Sales stage checklists"]);
     // anything that is not the gallery's own is dropped, never echoed back
     await open(page, `/clients/${galleryId}/workflows/templates?category=Nowhere&q=${"x".repeat(81)}&contact=31`);
-    await expect(page.getByRole("heading", { level: 3 })).toHaveCount(8);
+    await expect(page.getByRole("heading", { level: 3 })).toHaveCount(9);
     await expect(page.getByLabel("Search by name")).toHaveValue("");
     await expect(page.getByLabel("Category")).toHaveValue("");
     expect(await page.locator("main").innerText()).not.toMatch(/Nowhere|xxxxxxxx/);
