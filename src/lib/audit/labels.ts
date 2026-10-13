@@ -79,6 +79,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   "connection.disconnected": "Disconnected an outside account",
   // a phone number bought in the app in the client's own Twilio account (Task 27: ids only)
   "messaging.number_bought": "Bought a phone number",
+  // the owner's or admin's word that the client's own GoHighLevel location shows its approved texting campaign (Task 70: the answer only)
+  "messaging.ghl_a2p_confirmed": "Confirmed the GoHighLevel texting registration",
   // a contact's Do not disturb switch, by a member or a workflow (Task 28b: ids, the channel and the source only)
   "contact.dnd_on": "Turned Do not disturb on",
   "contact.dnd_off": "Turned Do not disturb off",

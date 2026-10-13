@@ -2180,6 +2180,9 @@ isOneToOne: false
 "funding_product_options":
 { Args: Record<PropertyKey, never>; Returns: (string)[]
                            },
+"ghl_a2p_confirm":
+{ Args: { "p_approved": boolean,"p_client_id": number }; Returns: undefined
+                           },
 "ghl_connection_save":
 { Args: { "p_actor"?: string,"p_client_id": number,"p_location_id": string,"p_token": string }; Returns: undefined
                            },
