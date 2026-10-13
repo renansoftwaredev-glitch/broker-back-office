@@ -27,3 +27,8 @@ export const GOOGLE_TEST_CLIENT = { id: "e2e-google-client.apps.example.test", s
 // an e2e run never reaches Twilio. Clear of 3100, 4699, 553xx and 543xx.
 export const TWILIO_MOCK_PORT = parsePort(process.env.TWILIO_MOCK_PORT, 4697, "TWILIO_MOCK_PORT");
 export const TWILIO_MOCK_URL = `http://127.0.0.1:${TWILIO_MOCK_PORT}`;
+
+// The port of the Resend mock (tests/integration/mocks/resend.ts, engine Task 58): the app is started with RESEND_BASE_URL pointing at it,
+// so an e2e run never reaches Resend. Clear of 3100, 4697-4699, 553xx and 543xx.
+export const RESEND_MOCK_PORT = parsePort(process.env.RESEND_MOCK_PORT, 4696, "RESEND_MOCK_PORT");
+export const RESEND_MOCK_URL = `http://127.0.0.1:${RESEND_MOCK_PORT}`;
