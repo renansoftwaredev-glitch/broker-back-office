@@ -16,6 +16,11 @@ const tag = () => exact("a tag", "Enter").max(50, "Use 50 characters or fewer");
 const key = (what: string) => exact(what, "Choose");
 const userId = z.guid("Choose a person"); // guid, not uuid: a fixture user like 1111…1111 is a real member id
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 07:00");
+// Task 81: an email's from-name (the display name beside the connected address, which never changes: EN96) and its reply-to address, for
+// the workflow's settings and a send_email step alike. One line each, nothing a header could be split on; the sender (buildMime) checks
+// again.
+export const FROM_NAME = text("a from name", 60).regex(/^[^\x00-\x1f\x7f]*$/, "Use one line of text");
+export const REPLY_TO = z.email("Enter one email address").max(254, "Use 254 characters or fewer");
 
 const STAGE_KINDS = ["open", "won", "lost"] as const;
 const STAGE_KIND_SENTENCE = { open: "A deal enters an open stage", won: "A deal is won", lost: "A deal is lost" } as const;
@@ -90,7 +95,7 @@ const coreActions: ActionSpec[] = [
     connector: "core",
     group: "Messages",
     label: "Send email",
-    params: z.strictObject({ subject: text("a subject", 200), body: text("the message", 10_000) }),
+    params: z.strictObject({ subject: text("a subject", 200), body: text("the message", 10_000), from_name: FROM_NAME.optional(), reply_to: REPLY_TO.optional() }),
     delivery: "at_most_once",
     sends: "email",
     needs: "email_provider",
@@ -105,6 +110,8 @@ const coreActions: ActionSpec[] = [
         input: "textarea",
         help: `${placeholders} Marketing email gets an unsubscribe line at the end. "Sent" means the email service accepted it; an email that bounces comes back to the connected inbox, not to this app.`,
       },
+      { key: "from_name", label: "From name", input: "text", help: "Leave it empty to use the workflow's from name." },
+      { key: "reply_to", label: "Replies go to", input: "text", help: "Leave it empty to use the workflow's address for replies." },
     ],
     describe: ({ subject }) => `Send the email "${clip(subject)}"`,
   }),

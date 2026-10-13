@@ -28,12 +28,13 @@ const ADDRESS = /^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+$/;
 const HEADER_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,60}$/;
 const HEADER_VALUE = /^[\x20-\x7e]{0,900}$/; // printable ASCII on one line (the List-Unsubscribe pair is)
 // Headers this file writes itself, each once (sender guidelines: From, To, Subject and Date once only; row 34).
-const OWN = new Set(["from", "to", "cc", "bcc", "subject", "date", "message-id", "mime-version", "content-type", "content-transfer-encoding"]);
+const OWN = new Set(["from", "reply-to", "to", "cc", "bcc", "subject", "date", "message-id", "mime-version", "content-type", "content-transfer-encoding"]);
+// A from-name (Task 81): 1 to 60 characters on one line, not blank (the workflow's settings and the step's params check the same).
+const FROM_NAME = /^[^\x00-\x1f\x7f]{1,60}$/u;
 
 // RFC 2047: a subject that is not plain ASCII becomes "B" encoded words of whole characters, each at most 75 characters (42 bytes of text
 // is 56 of base64, 68 with its delimiters), folded so that no header line passes 78 (RFC 5322) (row 35).
-function encodeSubject(subject: string): string {
-  if (/^[\x20-\x7e]*$/.test(subject)) return subject;
+function encodeWords(subject: string): string {
   const words: string[] = [];
   let chunk = "";
   for (const character of subject) {
@@ -46,24 +47,35 @@ function encodeSubject(subject: string): string {
   if (chunk) words.push(chunk);
   return words.map((word) => `=?UTF-8?B?${Buffer.from(word, "utf8").toString("base64")}?=`).join("\r\n ");
 }
+const encodeSubject = (subject: string) => (/^[\x20-\x7e]*$/.test(subject) ? subject : encodeWords(subject));
+// The From header (Task 81): the account's address, after the from-name when there is one: plain ASCII as a quoted string (RFC 5322
+// 3.2.4: \ and " escaped), anything else as RFC 2047 words.
+function fromHeader(address: string, name: string | undefined): string {
+  if (name === undefined) return address;
+  const display = /^[\x20-\x7e]*$/.test(name) ? `"${name.replace(/[\\"]/g, "\\$&")}"` : encodeWords(name);
+  return `${display} <${address}>`;
+}
 
 const wrap = (text: string, width: number) => text.match(new RegExp(`.{1,${width}}`, "g"))?.join("\r\n") ?? "";
 
 /**
- * The RFC 2822 message Gmail's `raw` takes, base64url (no padding): From, To, Subject, Date, Message-ID once each, a UTF-8 plain-text body
- * in base64 (CRLF line ends, lines of 76), and the caller's extra headers (List-Unsubscribe and List-Unsubscribe-Post on marketing mail).
- * Throws on anything that could inject a header: a line break, a second address, a header this function writes itself.
+ * The RFC 2822 message Gmail's `raw` takes, base64url (no padding): From (the from-name, if any, before the account's address), Reply-To
+ * when given, To, Subject, Date, Message-ID once each, a UTF-8 plain-text body in base64 (CRLF line ends, lines of 76), and the caller's
+ * extra headers (List-Unsubscribe and List-Unsubscribe-Post on marketing mail). Throws on anything that could inject a header: a line
+ * break, a second address, a header this function writes itself.
  */
-export function buildMime(input: { from: string; to: string; subject: string; body: string; headers?: Record<string, string> }): string {
-  const { from, to, subject, body, headers = {} } = input;
-  if (!ADDRESS.test(from) || !ADDRESS.test(to)) throw new Error("not one email address");
+export function buildMime(input: { from: string; to: string; subject: string; body: string; headers?: Record<string, string>; fromName?: string; replyTo?: string }): string {
+  const { from, to, subject, body, headers = {}, fromName, replyTo } = input;
+  if (!ADDRESS.test(from) || !ADDRESS.test(to) || (replyTo !== undefined && !ADDRESS.test(replyTo))) throw new Error("not one email address");
+  if (fromName !== undefined && (!FROM_NAME.test(fromName) || fromName.trim() === "")) throw new Error("a from name is one short line");
   if (/[\r\n]/.test(subject)) throw new Error("a subject is one line");
   const extra = Object.entries(headers).map(([name, value]) => {
     if (!HEADER_NAME.test(name) || OWN.has(name.toLowerCase()) || !HEADER_VALUE.test(value)) throw new Error("not a header this sender adds");
     return `${name}: ${value}`;
   });
   const lines = [
-    `From: ${from}`,
+    `From: ${fromHeader(from, fromName)}`,
+    ...(replyTo === undefined ? [] : [`Reply-To: ${replyTo}`]),
     `To: ${to}`,
     `Subject: ${encodeSubject(subject)}`,
     `Date: ${new Date().toUTCString().replace(/GMT$/, "+0000")}`,
@@ -125,7 +137,7 @@ function inTurn<T>(clientId: number, work: () => Promise<T>): Promise<T> {
 /** The sender for the client of `db`: its Google connection, connected with the Gmail permission and an account address (EN96). */
 export function gmailSender(db: ScopedDb): EmailSender {
   return {
-    async send({ clientId, to, subject, body, headers }) {
+    async send({ clientId, to, subject, body, headers, fromName, replyTo }) {
       const { data, error } = await db.select("connections", "status, scopes, account_ref").eq("provider", "google").maybeSingle();
       if (error) throw notReached(new DbError("read the Google connection", error.code));
       const connection = data as { status: string; scopes: string[] | null; account_ref: string | null } | null;
@@ -135,7 +147,7 @@ export function gmailSender(db: ScopedDb): EmailSender {
       if (!connection.account_ref) throw new ProviderError("GOOGLE_EMAIL_MISSING", 401, false, null);
       let raw: string;
       try {
-        raw = buildMime({ from: connection.account_ref, to, subject, body, headers });
+        raw = buildMime({ from: connection.account_ref, to, subject, body, headers, fromName, replyTo });
       } catch {
         throw new ProviderError("GMAIL_BAD_MESSAGE", 400, false, null);
       }

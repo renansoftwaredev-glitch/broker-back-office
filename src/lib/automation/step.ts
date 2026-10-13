@@ -10,7 +10,7 @@
 // Logs carry codes and ids only, never a message, an address or a provider's words. History lines the executor writes itself hold codes,
 // ids, times and placeholder keys (the step functions mask what they are given).
 import { appUrl } from "@/lib/app-url";
-import { emailSenderFor } from "@/lib/connectors/email";
+import { emailSenderFor, senderDetails } from "@/lib/connectors/email";
 import { SCOPE_FAILURES } from "@/lib/connectors/google/spec";
 import type { Json, Tables, TablesUpdate } from "@/lib/database.types";
 import { stripSensitive } from "@/lib/funding/sensitive";
@@ -19,7 +19,7 @@ import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
 import { actionSpec } from "./catalog";
 import { loadAppointment, loadAppointmentById, loadFacts, matchesWhen, type RunAppointment } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
-import { findNode, nextNodeId, type WorkflowDefinition, type WorkflowNode } from "./definition";
+import { findNode, nextNodeId, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { failureTitle } from "./describe";
 import { buildEffect, type Effect, loadRecord } from "./effects";
 import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, ProviderError, retryDelayMs } from "./errors";
@@ -463,15 +463,26 @@ async function runRecordWait(ctx: StepContext, node: WaitNode, w: Extract<WaitNo
 // engine_next_fire reads the client's). private.next_fire keeps the local time across daylight-saving changes, moves a time the clocks
 // skip to the moment they change, and fires a time that happens twice once, at its first occurrence.
 async function nextFire(ctx: StepContext, w: Extract<WaitNode["wait"], { kind: "recurring" }>): Promise<number> {
-  let zone: string | null = null;
-  if (ctx.def.settings.timezone !== "business" && ctx.run.contact_id !== null) {
-    const { data, error } = await ctx.db.select("contacts", "timezone").eq("id", ctx.run.contact_id).maybeSingle();
-    if (error) throw new DbError("read the contact's time zone", error.code);
-    zone = (data as { timezone: string | null } | null)?.timezone ?? null;
-  }
   const days = w.weekdays ? { weekdays: w.weekdays } : { month_days: w.month_days };
-  const at = await call<string | null>(ctx, "engine_next_fire", { p_params: { ...days, at: w.at }, p_tz: zone, p_after: iso(ctx.now) });
+  const at = await call<string | null>(ctx, "engine_next_fire", { p_params: { ...days, at: w.at }, p_tz: await workflowZone(ctx), p_after: iso(ctx.now) });
   return typeof at === "string" ? Date.parse(at) : Number.NaN;
+}
+
+// The zone the workflow's days and hours follow (settings.timezone, Task 74; the send window too, Task 81): the contact's, else null, which
+// the database functions read as the client's.
+async function workflowZone(ctx: StepContext): Promise<string | null> {
+  if (ctx.def.settings.timezone === "business" || ctx.run.contact_id === null) return null;
+  const { data, error } = await ctx.db.select("contacts", "timezone").eq("id", ctx.run.contact_id).maybeSingle();
+  if (error) throw new DbError("read the contact's time zone", error.code);
+  return (data as { timezone: string | null } | null)?.timezone ?? null;
+}
+
+// The workflow's sending hours (Task 81): null inside them, else when they next open (private.window_open_at, in the workflow's zone). A
+// run claimed at the opening it was held for is inside it: the claim compared next_run_at with the database's clock (M7), so a server
+// clock a little behind never holds it again.
+async function windowOpensAt(ctx: StepContext, w: SendWindow): Promise<string | null> {
+  const atMs = ctx.run.error_code === "SEND_WINDOW" ? Math.max(ctx.now, ms(ctx.run.next_run_at) ?? ctx.now) : ctx.now;
+  return call<string | null>(ctx, "engine_window_open_at", { p_window: w, p_zone: await workflowZone(ctx), p_at: iso(atMs) });
 }
 
 // A condition wait (Task 74): the run's records are read and checked with the branches' own matcher and facts (Task 73: the client's day,
@@ -805,6 +816,13 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
     headers = { "List-Unsubscribe": `<${link}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" };
   }
 
+  // The workflow's sending hours (Task 81, carry 3): a message outside them waits for them before the gate is asked, and the gate then
+  // applies quiet hours, closed days, caps and consent as before, so the window only narrows sending. Internal steps never come here.
+  if (ctx.def.settings.send_window) {
+    const opens = await windowOpensAt(ctx, ctx.def.settings.send_window);
+    if (opens !== null) return void (await hold(ctx, iso(Date.parse(opens)), "SEND_WINDOW"));
+  }
+
   const send = { channel, purpose, content_class: node.content_class, send_anyway: node.send_anyway ?? false, subject: out.subject, body: out.body };
   const begun = await begin(ctx, node, spec, provider ?? "demo", send, channel);
   if (!begun) return;
@@ -831,7 +849,11 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   let providerId: string;
   try {
     if (ctx.demo) providerId = "demo";
-    else if (channel === "email") providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body, ...(headers && { headers }) })).providerId;
+    else if (channel === "email") {
+      // the from-name and reply-to: the step's own, else the workflow's (Task 81); the address it sends from never changes (EN96)
+      const sender = senderDetails(ctx.def.settings.sender, node.params as Record<string, unknown>);
+      providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body, ...(headers && { headers }), ...sender })).providerId;
+    }
     else providerId = (await sms!.send({ clientId: ctx.run.client_id, to, body, messageId: begun.message_id! })).providerId;
   } catch (error) {
     return providerFailed(ctx, node, spec, begun.step_run_id, connection, error, channel);

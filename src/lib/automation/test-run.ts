@@ -9,8 +9,8 @@ import { addDays, localDate, wallClockToIso } from "@/lib/time";
 import { actionSpec } from "./catalog";
 import { type ConditionFacts, matchesWhen } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
-import { findNode, firstNodeId, nextNodeId, type WorkflowDefinition, type WorkflowNode } from "./definition";
-import { duration, failureTitle, reasonText, recurringWords } from "./describe";
+import { findNode, firstNodeId, nextNodeId, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
+import { duration, failureTitle, reasonText, recurringWords, windowWords } from "./describe";
 import { type PlaceholderContext, renderText } from "./placeholders";
 import type { ActionSpec, DescribeNames } from "./registry";
 import { splitNoun, splitPath, splitSeed } from "./split";
@@ -115,6 +115,28 @@ function nextRecurring(w: { weekdays?: number[]; month_days?: number[]; at: stri
   }
 }
 
+// The workflow's sending hours (Task 81) at `after`, in `zone`: null inside them, else when they next open. The live run asks
+// private.window_open_at (minutes here, seconds there: the same answer for a test). At most 8 days of candidates (carry 5).
+function windowOpenAt(w: SendWindow, zone: string, after: number): number | null {
+  try {
+    const today = localDate(new Date(after), zone);
+    const time = new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(after));
+    for (let i = 0; i <= 7; i++) {
+      const day = addDays(today, i);
+      if (!w.weekdays.includes(new Date(`${day}T00:00:00Z`).getUTCDay())) continue;
+      if (i === 0 && time >= w.start) {
+        if (time < w.end) return null;
+        continue;
+      }
+      const at = Date.parse(wallClockToIso(`${day}T${w.start}`, zone) ?? "");
+      if (at > after) return at;
+    }
+  } catch {
+    // a zone the runtime does not know: the test does not wait
+  }
+  return null;
+}
+
 // send_sms's email fallback (Task 30 adds the param), as step.ts reads it.
 function emailTexts(value: unknown): Texts | null {
   const v = value as { subject?: unknown; body?: unknown } | null | undefined;
@@ -182,6 +204,17 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
       if (!check.ok) return fail(node, spec, check.code, {}, { task: true, channel, rendered });
     }
     if (channel === "sms" && rendered.body.length > SMS_MAX) return fail(node, spec, "TEXT_TOO_LONG", {}, { channel, rendered });
+    // the workflow's sending hours (Task 81), in its zone setting, before the gate (which then applies quiet hours and the rest)
+    const window = def.settings.send_window;
+    if (window) {
+      const business = def.settings.timezone === "business";
+      const opens = windowOpenAt(window, business ? lookups.context.client.timezone : lookups.zone, now);
+      if (opens !== null) {
+        const text = `Would wait for this workflow's sending hours (${windowWords(window)}, ${business ? "business's" : "contact's"} time zone).`;
+        steps.push({ nodeId: node.id, kind: "held", reason: "SEND_WINDOW", detail: { until: iso(opens) }, text });
+        now = opens;
+      }
+    }
 
     for (let holds = 0; holds <= MAX_HOLDS; holds++) {
       const decision = await lookups.gate(channel, node.purpose, node.send_anyway ?? false, node.content_class ?? null, new Date(now));

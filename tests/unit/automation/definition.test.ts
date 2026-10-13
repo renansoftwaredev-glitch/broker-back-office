@@ -59,6 +59,46 @@ describe("parseDefinition", () => {
     expect(zone({ timezone: "America/Chicago" })).toBe("refused");
   });
 
+  // Task 81: the workflow's sending hours and its default sender for email
+  test("a send window needs at least one weekday and an end after its start", () => {
+    const window = (send_window: unknown, mode: "draft" | "strict" = "strict") => parseDefinition(wf([], { settings: { send_window } }), mode);
+    const weekdays = { weekdays: [1, 2, 3, 4, 5], start: "09:00", end: "17:00" };
+    const ok = window(weekdays);
+    expect(ok.ok && ok.def.settings.send_window).toEqual(weekdays);
+    expect(window({ ...weekdays, weekdays: [] }).ok).toBe(false);
+    expect(window({ ...weekdays, weekdays: [] }, "draft").ok).toBe(false);
+    expect(errorsOf(window({ ...weekdays, weekdays: [] }))[0]?.message).toBe("Choose at least one day to send on");
+    expect(window({ ...weekdays, end: "09:00" }).ok).toBe(false);
+    expect(errorsOf(window({ ...weekdays, start: "17:00", end: "09:00" }))[0]?.message).toBe("The end time must be after the start time");
+    expect(window({ ...weekdays, weekdays: [1, 1] }).ok).toBe(false);
+    expect(window({ ...weekdays, weekdays: [7] }).ok).toBe(false);
+    expect(window({ ...weekdays, start: "9:00" }).ok).toBe(false);
+    expect(window({ ...weekdays, extra: true }).ok).toBe(false);
+    // no window: the settings have none
+    const none = parseDefinition(wf([]), "strict");
+    expect(none.ok && "send_window" in none.def.settings).toBe(false);
+  });
+
+  test("the default sender is a from-name of 1 to 60 characters on one line and one reply-to address", () => {
+    const sender = (value: unknown) => parseDefinition(wf([], { settings: { sender: value } }), "strict");
+    const good = sender({ from_name: "Ana at Northside", reply_to: "office@northside.example" });
+    expect(good.ok && good.def.settings.sender).toEqual({ from_name: "Ana at Northside", reply_to: "office@northside.example" });
+    expect(sender({ from_name: "Zoë Café" }).ok).toBe(true);
+    expect(sender({}).ok).toBe(true);
+    expect(sender({ from_name: "" }).ok).toBe(false);
+    expect(sender({ from_name: "   " }).ok).toBe(false);
+    expect(sender({ from_name: "x".repeat(61) }).ok).toBe(false);
+    expect(sender({ from_name: "Ana\r\nBcc: all@example.test" }).ok).toBe(false);
+    expect(sender({ reply_to: "not an address" }).ok).toBe(false);
+    expect(sender({ reply_to: "a@example.test, b@example.test" }).ok).toBe(false);
+    expect(sender({ reply_to: "a@example.test\r\nBcc: b@example.test" }).ok).toBe(false);
+    // a step's own from-name and reply-to follow the same rules
+    const step = (params: unknown) => parseDefinition(wf([a("send_email", params, { purpose: "transactional" })]), "strict").ok;
+    expect(step({ subject: "Hi", body: "x", from_name: "Ana", reply_to: "office@northside.example" })).toBe(true);
+    expect(step({ subject: "Hi", body: "x", from_name: "Ana\nBcc: x@example.test" })).toBe(false);
+    expect(step({ subject: "Hi", body: "x", reply_to: "office" })).toBe(false);
+  });
+
   test("the else list is required, even when empty", () => {
     expect(parseDefinition(wf([{ id: "n_if0001", type: "if_else", branches: [branch([], "VIP")] }]), "draft").ok).toBe(false);
     expect(parseDefinition(wf([ifElse("n_if0001", [branch([], "VIP")])]), "draft").ok).toBe(true);

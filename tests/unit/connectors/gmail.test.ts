@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { classify, PERMANENT_CODES, ProviderError } from "@/lib/automation/errors";
-import { emailSenderFor } from "@/lib/connectors/email";
+import { emailSenderFor, senderDetails } from "@/lib/connectors/email";
 import { buildMime, GMAIL_MAX_RAW, gmailSender } from "@/lib/connectors/google/gmail";
 import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
 import type { Tables } from "@/lib/database.types";
@@ -212,6 +212,44 @@ test("one mailbox sends at most 60 a minute, one at a time (6,000 units / 100 pe
   expect(classify(refused.reason, "at_most_once")).toBe("rate_limit");
   expect(sends()).toHaveLength(60);
   expect(most).toBe(1);
+});
+
+// Task 81 (EN96, carries 1-2): the from-name only names the sender and reply-to only adds Reply-To; the From address stays the account
+test("the workflow's from-name and reply-to go into the message; a step's own values win", async () => {
+  // the workflow's, unless the step has its own (each value on its own)
+  const workflow = { from_name: "Ana at Northside", reply_to: "office@northside.example" };
+  expect(senderDetails(workflow, {})).toEqual({ fromName: "Ana at Northside", replyTo: "office@northside.example" });
+  expect(senderDetails(workflow, { from_name: "Bea" })).toEqual({ fromName: "Bea", replyTo: "office@northside.example" });
+  expect(senderDetails(workflow, { reply_to: "bea@northside.example" })).toEqual({ fromName: "Ana at Northside", replyTo: "bea@northside.example" });
+  expect(senderDetails(undefined, {})).toEqual({});
+
+  google();
+  await gmailSender(clientDb(connected)).send(input(senderDetails(workflow, {})));
+  const parsed = parse((JSON.parse(String(sends()[0]!.init.body)) as { raw: string }).raw);
+  expect(values(parsed.headers, "From")).toEqual([`"Ana at Northside" <${FROM}>`]);
+  expect(values(parsed.headers, "Reply-To")).toEqual(["office@northside.example"]);
+
+  // a non-ASCII name is RFC 2047 words; quotes and backslashes in an ASCII name are escaped; the address is always the account's
+  const accented = parse(buildMime({ from: FROM, fromName: "Zoë at Café Ñandú", to: "a@example.test", subject: "Hi", body: "x" }));
+  const from = values(accented.headers, "From")[0]!;
+  expect(from.endsWith(` <${FROM}>`)).toBe(true);
+  expect(decodeWords(from.slice(0, from.lastIndexOf(" <")))).toBe("Zoë at Café Ñandú");
+  for (const line of accented.head.split("\r\n")) expect(line.length).toBeLessThanOrEqual(78);
+  expect(values(parse(buildMime({ from: FROM, fromName: 'Ana "the boss" \\ co', to: "a@example.test", subject: "Hi", body: "x" })).headers, "From")).toEqual([
+    `"Ana \\"the boss\\" \\\\ co" <${FROM}>`,
+  ]);
+  // no name, no Reply-To: as before
+  const plain = parse(buildMime({ from: FROM, to: "a@example.test", subject: "Hi", body: "x" }));
+  expect(values(plain.headers, "From")).toEqual([FROM]);
+  expect(values(plain.headers, "Reply-To")).toEqual([]);
+
+  // the guards: a line break in the name, a second address in Reply-To, and Reply-To as an extra header are refused
+  const base = { from: FROM, to: "a@example.test", subject: "Hi", body: "x" };
+  expect(() => buildMime({ ...base, fromName: "Ana\r\nBcc: all@example.test" })).toThrow();
+  expect(() => buildMime({ ...base, fromName: "x".repeat(61) })).toThrow();
+  expect(() => buildMime({ ...base, replyTo: "a@example.test, b@example.test" })).toThrow();
+  expect(() => buildMime({ ...base, replyTo: "a@example.test\r\nBcc: b@example.test" })).toThrow();
+  expect(() => buildMime({ ...base, headers: { "Reply-To": "x@example.test" } })).toThrow();
 });
 
 test("emailSenderFor gives the Gmail sender for gmail and nothing for a sender not built yet", () => {

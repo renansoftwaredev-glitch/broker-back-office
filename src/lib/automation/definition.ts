@@ -3,7 +3,7 @@
 import { z } from "zod";
 import type { ContentClass } from "@/lib/funding/templates";
 import { type SegmentFilter, segmentFilterSchema } from "@/lib/segments/schema";
-import { actionSpec, triggerSpec } from "./catalog";
+import { actionSpec, FROM_NAME, REPLY_TO, triggerSpec } from "./catalog";
 import { type BranchWhen, branchWhenSchema } from "./conditions";
 import { SUBJECT_TYPES, type SubjectType } from "./registry";
 import { fnv1a, SPLIT_PATHS } from "./split";
@@ -56,12 +56,25 @@ export type WorkflowNode =
 
 export type WorkflowTrigger = { id: string; kind: string; params: unknown; filter?: SegmentFilter };
 
+export type SendWindow = { weekdays: number[]; start: string; end: string };
+
 export type WorkflowDefinition = {
   schema: 1;
   triggers: WorkflowTrigger[];
   // timezone (Task 74): the zone a wait's days and hours follow: the contact's (the business's when the contact has none), or the
   // business's. Parsing fills in "contact"; a definition built by hand may leave it out, which reads the same.
-  settings: { subject: SubjectType; reentry: "never" | "after_end" | "queue"; stop_on_reply: boolean; pause_on_closed_days: boolean; timezone?: "contact" | "business" };
+  // send_window (Task 81): customer messages go only on these weekdays (0 = Sunday … 6) from start up to end ("HH:MM"), in the zone
+  // `timezone` names; the send gate's quiet hours still apply inside it. sender: email's default from-name and reply-to, which a step's
+  // own from_name and reply_to override (the From address stays the connected account, EN96).
+  settings: {
+    subject: SubjectType;
+    reentry: "never" | "after_end" | "queue";
+    stop_on_reply: boolean;
+    pause_on_closed_days: boolean;
+    timezone?: "contact" | "business";
+    send_window?: SendWindow;
+    sender?: { from_name?: string; reply_to?: string };
+  };
   goals: { on: string; then: { exit: true } | { go_to: string } }[];
   nodes: WorkflowNode[];
 };
@@ -227,6 +240,15 @@ const settingsSchema = z.strictObject({
   stop_on_reply: z.boolean().default(false),
   pause_on_closed_days: z.boolean().default(false),
   timezone: z.enum(["contact", "business"]).default("contact"),
+  send_window: z
+    .strictObject({
+      weekdays: days(0, 6, "A day of the week is 0 (Sunday) to 6 (Saturday)").min(1, "Choose at least one day to send on"),
+      start: z.string().regex(TIME_OF_DAY, "Choose a start time"),
+      end: z.string().regex(TIME_OF_DAY, "Choose an end time"),
+    })
+    .refine((w) => w.end > w.start, { error: "The end time must be after the start time", path: ["end"] })
+    .optional(),
+  sender: z.strictObject({ from_name: FROM_NAME.optional(), reply_to: REPLY_TO.optional() }).optional(),
 });
 
 const definitionSchema: z.ZodType<WorkflowDefinition> = z.strictObject({

@@ -430,3 +430,25 @@ test("a test run has no trigger: a condition on it is not met, and the step says
   const steps = await simulateRun(flow, lookups());
   expect(steps[0]).toMatchObject({ kind: "branch", detail: { branch: "else" }, text: "No path matches: goes to Otherwise. No trigger in a test run." });
 });
+
+// Task 81: the workflow's sending hours hold a message (never an internal step) until they open, in the workflow's zone
+test("a send outside the workflow's sending hours waits for them; a task before it does not", async () => {
+  const window = { weekdays: [1, 2, 3, 4, 5], start: "09:00", end: "17:00" };
+  const gate = vi.fn(async () => send);
+  const steps = await simulateRun(def([task("n_task0001", "Call"), email("n_mail0001", "Hi", "Hello")], { send_window: window }), lookups({ gate }));
+  expect(steps.map((s) => [s.nodeId, s.kind, s.reason ?? null])).toEqual([
+    ["n_task0001", "step_done", null],
+    ["n_mail0001", "held", "SEND_WINDOW"],
+    ["n_mail0001", "step_done", null],
+    ["", "completed", null],
+  ]);
+  expect(steps[1]!.text).toBe("Would wait for this workflow's sending hours (Mon–Fri 9:00 AM–5:00 PM, contact's time zone).");
+  expect(steps[1]!.detail).toEqual({ until: "2026-10-12T14:00:00.000Z" }); // Monday 9:00 AM in Chicago
+  expect(gate).toHaveBeenCalledWith("email", "transactional", false, null, new Date("2026-10-12T14:00:00.000Z"));
+  // the business's zone; inside the window nothing waits
+  const business = await simulateRun(def([email("n_mail0001", "Hi", "Hello")], { send_window: window, timezone: "business" }), lookups({ zone: "America/Los_Angeles" }));
+  expect(business[0]!.text).toBe("Would wait for this workflow's sending hours (Mon–Fri 9:00 AM–5:00 PM, business's time zone).");
+  expect(business[0]!.detail).toEqual({ until: "2026-10-12T14:00:00.000Z" });
+  const open = await simulateRun(def([email("n_mail0001", "Hi", "Hello")], { send_window: { ...window, weekdays: [0] } }), lookups());
+  expect(open.map((s) => s.kind)).toEqual(["step_done", "completed"]);
+});

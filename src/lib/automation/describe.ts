@@ -80,6 +80,7 @@ export const REASON_TEXT: Record<string, string> = {
   WAIT_MAX: "the wait would be longer than its limit",
   WAIT_TIMEOUT: "the time to wait ran out",
   CONDITION_WAIT: "waiting until its conditions are met",
+  SEND_WINDOW: "outside this workflow's sending hours", // Task 81
   INVALID_DEFINITION: "this version of the workflow cannot be read",
   NOT_BUILT: "this kind of step is not available yet",
   INTERRUPTED: "the step was cut off before its outcome was known",
@@ -262,9 +263,28 @@ const either = (items: string[]) => (items.length > 1 ? `${items.slice(0, -1).jo
 export function recurringWords(w: { weekdays?: number[]; month_days?: number[]; at: string }, zone: "contact" | "business" | undefined): string {
   const sorted = (list: number[]) => [...list].sort((a, b) => a - b);
   const days = w.weekdays ? either(sorted(w.weekdays).map((d) => WEEKDAYS[d] ?? "")) : `${either(sorted(w.month_days ?? []).map(ordinal))} of the month`;
-  const [hour = 0, minute = 0] = w.at.split(":").map(Number);
-  const time = `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
-  return `the next ${days} at ${time} (${zone === "business" ? "business's" : "contact's"} time zone)`;
+  return `the next ${days} at ${clock(w.at)} (${zone === "business" ? "business's" : "contact's"} time zone)`;
+}
+
+// "HH:MM" as "9:00 AM"
+function clock(at: string): string {
+  const [hour = 0, minute = 0] = at.split(":").map(Number);
+  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
+}
+
+/** A workflow's sending hours (Task 81): "Mon–Fri 9:00 AM–5:00 PM", "Mon, Wed, Fri 8:00 AM–12:00 PM", "Every day 9:00 AM–5:00 PM". Three or
+ *  more days in a row read as a range. */
+export function windowWords(w: { weekdays: number[]; start: string; end: string }): string {
+  const days = [...new Set(w.weekdays)].sort((a, b) => a - b);
+  const name = (d: number) => WEEKDAYS[d]?.slice(0, 3) ?? "";
+  const runs: number[][] = [];
+  for (const d of days) {
+    const last = runs.at(-1);
+    if (last && last.at(-1) === d - 1) last.push(d);
+    else runs.push([d]);
+  }
+  const said = days.length === 7 ? "Every day" : runs.flatMap((run) => (run.length >= 3 ? [`${name(run[0]!)}–${name(run.at(-1)!)}`] : run.map(name))).join(", ");
+  return `${said} ${clock(w.start)}–${clock(w.end)}`;
 }
 
 /** A person who started something and is no longer on the team, or whose account is gone. */
@@ -366,7 +386,7 @@ export type LogContext = {
 };
 
 // Holds the send gate decides: the message goes out at that time. Other holds try again then.
-const SENDS_AT = new Set(["QUIET_HOURS", "CLOSED_DAY", "CAP_MARKETING", "CAP_SMS", "CAP_CHASE", "ZONE_NEEDED", "GATE_ERROR"]);
+const SENDS_AT = new Set(["SEND_WINDOW", "QUIET_HOURS", "CLOSED_DAY", "CAP_MARKETING", "CAP_SMS", "CAP_CHASE", "ZONE_NEEDED", "GATE_ERROR"]);
 // Lines the matcher writes on a run that was not started again.
 const NOT_STARTED = new Set(["SELF_TRIGGER", "RUNS_PER_DAY", "REENTRY_NEVER", "REENTRY_LIVE"]);
 // What happened after a block or a failure (detail.then).
