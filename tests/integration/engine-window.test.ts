@@ -95,7 +95,10 @@ test("an email outside the send window waits for it, then sends once", async () 
   await due(held.id);
   await tick({ now: () => MONDAY, providers: { email: email.sender } });
   await tick({ now: () => MONDAY + 60_000, providers: { email: email.sender } });
-  expect(email.sent).toEqual([{ clientId: c.id, to: "ana@example.test", subject: "Your visit", body: "See you soon.", fromName: "Ana at Northside", replyTo: "office@northside.example" }]);
+  // every send carries the step's idempotency key (Task 58; Gmail ignores it)
+  expect(email.sent).toEqual([
+    { clientId: c.id, to: "ana@example.test", subject: "Your visit", body: "See you soon.", fromName: "Ana at Northside", replyTo: "office@northside.example", idempotencyKey: expect.stringMatching(/^trifecta-step-\d+-n_\w+-\d+$/) },
+  ]);
   const done = await runOf(workflowId);
   expect(done.status).toBe("completed");
   expect(ok(await admin.from("messages").select("status").eq("client_id", c.id), "read the messages")).toEqual([{ status: "sent" }]);
