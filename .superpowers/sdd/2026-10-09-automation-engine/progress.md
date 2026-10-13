@@ -748,3 +748,8 @@ Ruling: fix round 1 = I1, I2, M1 (base the note on an unlifted suppression via a
 Carry → Task 70: the GHL import sets ghl DND rows only when GHL's DND changes (M4). Carry → Task 83: send_gate must accept voice and calls pass it.
 Task 28b: fix round 1 sent (resume implementer).
 Task 28b: fix round 1 implementer DONE 40e1bf4 (migration 20261013053455_contact_dnd_fixes; I1/EN129 no DND from /u/, card note; I2 workflow default on; M1 note from the unlifted suppression; M2 CR037 unless confirmed; EN130 no takeover). test:db 3907/69, unit 4373/165, int 285/31, typecheck/lint clean, gen:types none, contact-dnd + public-links + workflows e2e 42/42, demo:reset. Carry → main merges: check CR037 does not clash. Scoped re-review (resume reviewer, 3963803..40e1bf4).
+Task 28b: re-review 1 (opus; task-28b-re-review-1.md): I1, I2, M1, M2, EN130 ADDRESSED; no new breakage.
+Task 28b: fix round 1/5 (5 addressed, 0 open; commits 3963803..40e1bf4).
+Task 28b: minor (deferred): contact_dnd_set checks then deletes in two statements (a STOP committed in between could be removed unconfirmed; audit names it); the `confirmed` zod message reads "Choose on or off"; no failing run on record for the /u/ integration expectations (pinned by pgTAP).
+Task 28b: complete (commits 2e4fd40..40e1bf4, review clean after fix round 1).
+Task 29: implementer dispatched (opus; brief, verify, carries 1–13, EN123–EN126).
