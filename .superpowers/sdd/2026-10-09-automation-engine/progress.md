@@ -703,3 +703,5 @@ Task 27: minor (deferred): the "Disconnected…" sentence stays after a later Co
 Carry → go-live notes: never share one client Twilio account between staging and production — both name the service "Trifecta <client id>" and could adopt each other's service.
 Task 27: complete (commits 932751a..9ba7f86, review clean after fix round 1).
 Task 28: implementer dispatched (opus; brief, verify, carries 1–10, EN118–EN121).
+Task 28: BASE 9da31b3.
+Task 29: brief extracted (task-29-brief.md); verify-first dispatched (sonnet: A2P 10DLC API vs Console per step, statuses, fees with date, rejection codes → task-29-verify.md).
