@@ -875,3 +875,9 @@ Ruling: fix round 1 = C1 (look up the client by CallSid for steps without `To`; 
 Carry → the outbound-calls task (inbox #3): voice must meet quiet hours (TCPA 8 am–9 pm) and a voice consent rule (M3).
 Task 83: fix round 1 sent (resume implementer).
 Task 83: fix round 1 implementer DONE cf83a7d (C1 recording/leg callbacks find the call by CallSid/ParentCallSid; I1 each <Number> reports answered to a leg step (Twilio's <Number> page quoted); M4 link + line; M6 restore after a successful disconnect; M1 noted for the next gate re-create; M2 in the report). test:db 4102/75, unit 4511/171, int 366/37, typecheck/lint clean, gen:types none, calls + twilio + connections e2e 17/17, demo:reset. Carry → go-live: one answered forward on a real account (ParentCallSid is the inbound call; the answered event's status). Not built: listing recordings by CallSid when the callback never comes. Scoped re-review (resume reviewer, 7e0162b..cf83a7d).
+Task 83: re-review 1 (opus; task-83-re-review-1.md): C1, I1, M4, M6 ADDRESSED; M1, M2 recorded; Approved; no new breakage.
+Task 83: fix round 1/5 (6 addressed, 0 open; commits 7e0162b..cf83a7d).
+Task 83: minor (deferred): the Deleted-client answer on call-id steps comes before the signature check (reveals Deleted status for a known CallSid; negligible); no REST fallback listing recordings by CallSid.
+Task 83: complete (commits 199a02e..cf83a7d, review approved after fix round 1).
+Carry → go-live checklist (calls): recording media with the Auth Token (verify row 57); one answered forward on a real account (ParentCallSid = inbound CallSid; answered event status in-progress).
+Task 84a: implementer dispatched (opus; task-84a-brief.md + task-84a-carries.md).
