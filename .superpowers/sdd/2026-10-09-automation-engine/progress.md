@@ -813,3 +813,6 @@ Ruling: carry 3's "same alert" = same words AND same link (a burst of different 
 Task 82: minor (deferred): the dimmed "Mark all read" shows on an empty Alerts page; hover styles on aria-disabled; M4 recipients resolved twice.
 Task 82: complete (commits 59766db..2e835ec, review approved, fix round 1).
 Task 58: implementer dispatched (opus; brief, verify, carries 1–12, EN137–EN140).
+Task 58: BASE 0198b90.
+Task 30: brief extracted (task-30-brief.md); carries written (task-30-carries.md 1–8). Not a connector; closes phase E4 (full gate).
+Ruling EN141: Task 30 drops the digest-by-text part (staff texts not built, EN136) and the invoice_chaser SMS path (payments come later, EN99/EN122) — Carry → Task 25/26: give the invoice chaser a text-first path with email fallback when it is written — cost: none now.
