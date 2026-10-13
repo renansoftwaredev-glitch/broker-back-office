@@ -10,8 +10,18 @@ import { linkReply } from "@/lib/vault/link";
 // Task 85a's void can kill it. The page and its routes check the token, then reach the database with the service role through scopedDb
 // (ruling 53); nothing here logs the token, the signer's email or name.
 
-export { newLinkToken as newSigningToken };
 export const signingLinkPath = (token: string): string => `/s/${token}`;
+
+/**
+ * A fresh link for the signer, made and seen only here (review C1): its SHA-256 replaces the signer's (signing_issue_token, the service role),
+ * so any earlier link stops working (EN152: every send, re-send and reminder gets its own). Returns the token for the email; never logged.
+ */
+export async function issueSigningLink(db: ScopedDb, signerId: number, expiresAt: string): Promise<string> {
+  const { token, hash } = newLinkToken();
+  const { error } = await db.rpc("signing_issue_token", { p_signer_id: signerId, p_token_hash: hash, p_expires_at: expiresAt });
+  if (error) throw failure("issue a signing link", error.code);
+  return token;
+}
 
 const OPEN = ["sent", "viewed", "consented"];
 

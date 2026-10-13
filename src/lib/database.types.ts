@@ -2448,13 +2448,13 @@ isOneToOne: false
 { Args: { "p_client_ids"?: (number)[],"p_member_id": number,"p_role": string }; Returns: undefined
                            },
 "signing_complete":
-{ Args: { "p_client_id": number,"p_ip": string,"p_method": string,"p_signed_document_id": number,"p_signed_name": string,"p_signed_sha256": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
+{ Args: { "p_client_id": number,"p_ip": string,"p_method": string,"p_signed_at": string,"p_signed_document_id": number,"p_signed_name": string,"p_signed_sha256": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
                            },
 "signing_consent":
 { Args: { "p_client_id": number,"p_disclosure_sha256": string,"p_disclosure_version": number,"p_ip": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
                            },
 "signing_create":
-{ Args: { "p_client_id": number,"p_contact_id": number,"p_document_id": number,"p_expires_at": string,"p_not_excluded": boolean,"p_opportunity_id": number,"p_original_sha256": string,"p_page_count": number,"p_remind_every_days": number,"p_source": string,"p_title": string,"p_token_hash": string }; Returns: number
+{ Args: { "p_client_id": number,"p_contact_id": number,"p_document_id": number,"p_expires_at": string,"p_not_excluded": boolean,"p_opportunity_id": number,"p_original_sha256": string,"p_page_count": number,"p_remind_every_days": number,"p_source": string,"p_title": string }; Returns: number
                            },
 "signing_document_begin":
 { Args: { "p_client_id": number,"p_kek_version": string,"p_signer_id": number,"p_size": number,"p_wrapped_key": string }; Returns: {
@@ -2472,7 +2472,10 @@ isOneToOne: false
             }[]
                            },
 "signing_event_note":
-{ Args: { "p_client_id": number,"p_ip": string,"p_kind": string,"p_signer_id": number,"p_user_agent": string }; Returns: boolean
+{ Args: { "p_client_id": number,"p_dest": string,"p_ip": string,"p_kind": string,"p_signer_id": number,"p_user_agent": string }; Returns: boolean
+                           },
+"signing_issue_token":
+{ Args: { "p_client_id": number,"p_expires_at": string,"p_signer_id": number,"p_token_hash": string }; Returns: undefined
                            },
 "signing_message_begin":
 { Args: { "p_body": string,"p_client_id": number,"p_kind": string,"p_signer_id": number,"p_subject": string }; Returns: Json
@@ -2484,7 +2487,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_ip": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
                            },
 "signing_renew":
-{ Args: { "p_client_id": number,"p_expires_at": string,"p_request_id": number,"p_token_hash": string }; Returns: number
+{ Args: { "p_client_id": number,"p_expires_at": string,"p_request_id": number }; Returns: number
                            },
 "signing_viewed":
 { Args: { "p_client_id": number,"p_ip": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined

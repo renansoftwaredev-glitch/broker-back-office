@@ -1,4 +1,4 @@
-import { PDFDocument, PDFName, PDFString } from "@pdfme/pdf-lib";
+import { PDFDict, PDFDocument, PDFName, PDFStream, PDFString } from "@pdfme/pdf-lib";
 import { expect, test } from "vitest";
 import { type CertificateEvent, certificateLines, checkPdf, stampSigned, textToPdf, winAnsi } from "@/lib/signing/pdf";
 
@@ -22,7 +22,7 @@ const input = async (over: Partial<Parameters<typeof stampSigned>[0]> = {}): Pro
   signedAt: new Date("2026-10-13T15:30:00Z"),
   timeZone: "America/Chicago",
   originalSha256: "a".repeat(64),
-  opened: true,
+  opened: "opened",
   consent: { version: 1, sha256: "b".repeat(64) },
   events: [event(0), event(1)],
   requestRef: "42",
@@ -40,7 +40,6 @@ test("the certificate prints the original SHA-256, whether the document was open
   const many = Array.from({ length: 60 }, (_, n) => event(n));
   const lines = certificateLines({ ...(await input({ events: many })), pages: 3 }).join("\n");
   expect(lines).toContain(`Original document SHA-256: ${"a".repeat(64)}`);
-  expect(lines).toContain("Opened the document before signing: Yes");
   expect(lines).toContain(`version 1, text SHA-256 ${"b".repeat(64)}`);
   expect(lines).toContain("Pages in the original: 3");
   expect(lines).toContain("Reference: 42");
@@ -48,7 +47,12 @@ test("the certificate prints the original SHA-256, whether the document was open
   expect(lines).toContain("and 10 more, kept with the request");
   expect(lines).not.toContain("x".repeat(121)); // the user agent is cut to 120 characters
   expect(lines).toContain("2026-10-13 15:00:00 UTC");
-  expect(certificateLines({ ...(await input({ opened: false })), pages: 3 }).join("\n")).toContain("Opened the document before signing: No");
+  // the signing act itself (review M4): its IP and browser, from the signed event the route adds
+  const signedEvent = { kind: "signed", at: "2026-10-13T15:30:00.000Z", ip: "198.51.100.4", userAgent: "Signer Browser", email: null };
+  expect(certificateLines({ ...(await input({ events: [...many, signedEvent] })), pages: 3 }).join("\n")).toContain("Signed from IP 198.51.100.4, Signer Browser");
+  expect(lines).toContain("Opened the document before signing: Yes, opened it");
+  expect(certificateLines({ ...(await input({ opened: "shown" })), pages: 3 }).join("\n")).toContain("Opened the document before signing: Yes, shown on the signing page");
+  expect(certificateLines({ ...(await input({ opened: null })), pages: 3 }).join("\n")).toContain("Opened the document before signing: No");
   // 60 events still fit: the certificate runs on to more pages
   expect((await PDFDocument.load(await stampSigned(await input({ events: many })))).getPageCount()).toBeGreaterThanOrEqual(5);
 });
@@ -69,6 +73,21 @@ test("an encrypted, XFA, broken or over-10-MB PDF is refused (SG007)", async () 
   big.set(new TextEncoder().encode("%PDF-1.7\n"));
   expect(await checkPdf(big)).toEqual({ error: "SG007" });
   expect(await checkPdf(await pdf(101))).toEqual({ error: "SG007" });
+});
+
+// An annotation on page 1 of a fresh PDF, as a viewer's markup tools write it.
+const annotated = (subtype: string) =>
+  pdf(1, (doc) => {
+    const annot = doc.context.register(doc.context.obj({ Type: "Annot", Subtype: subtype, Rect: [72, 600, 300, 650], Contents: PDFString.of("PRICE $5,000") }));
+    doc.getPage(0).node.set(PDFName.of("Annots"), doc.context.obj([annot]));
+  });
+
+// Review I1: markup the signed copy cannot keep (it drops annotations) and hidden layers are refused, with a way out in words.
+test("a PDF with notes, stamps, drawings or layers is refused (SG007): print it to PDF first", async () => {
+  for (const subtype of ["FreeText", "Stamp", "Ink", "Highlight", "FileAttachment"]) expect(await checkPdf(await annotated(subtype)), subtype).toEqual({ error: "SG007", markup: true });
+  for (const subtype of ["Link", "Widget", "Popup"]) expect(await checkPdf(await annotated(subtype)), subtype).toEqual({ pages: 1 });
+  const layers = await pdf(1, (doc) => doc.catalog.set(PDFName.of("OCProperties"), doc.context.obj({ OCGs: [], D: {} })));
+  expect(await checkPdf(layers)).toEqual({ error: "SG007", markup: true });
 });
 
 test("text becomes a wrapped, paged PDF", async () => {
@@ -96,6 +115,27 @@ test("a typed name with non-Latin letters signs; the PDF shows ? and the event k
   expect(winAnsi("3:00 PM")).toBe("3:00 PM");
   const signed = await stampSigned(await input({ signer: { name: "李雷 Zoë", email: "li@example.com" }, title: "Contrato 契約" }));
   expect((await PDFDocument.load(signed)).getPageCount()).toBe(5);
+});
+
+// Review I2: nothing the original's pages pointed at is copied, so no script or attached file sits in the file, even unreachable.
+test("the signed file holds no script, attachment or annotation object at all", async () => {
+  const original = await pdf(1, (doc) => {
+    const js = doc.context.register(doc.context.obj({ S: "JavaScript", JS: PDFString.of("app.alert(3)") }));
+    const link = doc.context.register(doc.context.obj({ Type: "Annot", Subtype: "Link", Rect: [72, 500, 200, 520], A: js }));
+    const file = doc.context.register(doc.context.flateStream("secret payload", { Type: "EmbeddedFile" }));
+    const spec = doc.context.register(doc.context.obj({ Type: "Filespec", F: PDFString.of("a.txt"), EF: { F: file } }));
+    const attachment = doc.context.register(doc.context.obj({ Type: "Annot", Subtype: "FileAttachment", Rect: [72, 400, 90, 420], FS: spec }));
+    doc.getPage(0).node.set(PDFName.of("Annots"), doc.context.obj([link, attachment]));
+  });
+  const signed = await PDFDocument.load(await stampSigned(await input({ original })));
+  const found: string[] = [];
+  for (const [, object] of signed.context.enumerateIndirectObjects()) {
+    const dict = object instanceof PDFStream ? object.dict : object instanceof PDFDict ? object : null;
+    if (!dict) continue;
+    const name = (key: string) => dict.get(PDFName.of(key))?.toString();
+    if (name("S") === "/JavaScript" || name("Type") === "/Filespec" || name("Type") === "/EmbeddedFile" || name("Type") === "/Annot") found.push(String(name("Type") ?? name("S")));
+  }
+  expect(found).toEqual([]);
 });
 
 test("a PDF with a fill-in form and a script is signed flat, with no script", async () => {

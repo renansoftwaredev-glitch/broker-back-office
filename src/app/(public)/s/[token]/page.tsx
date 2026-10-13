@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { cache } from "react";
-import { SignaturePad, ViewNotice } from "@/components/signature-pad";
+import { DocumentFrame, SignaturePad, ViewNotice } from "@/components/signature-pad";
 import { buttonVariants } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
 import { CONSENT_LINE, disclosureText } from "@/lib/signing/disclosure";
@@ -56,6 +56,7 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
 
   const { replyTo } = await businessEmail(scopedDb(createAdminSupabase(), link.clientId));
   const lines = disclosureText({ name: link.business, replyTo });
+  const frameTitle = `${link.title} (PDF, ${link.pageCount} ${link.pageCount === 1 ? "page" : "pages"})`;
   return (
     <main className="mx-auto flex w-full max-w-[90ch] flex-col gap-6 px-4 py-10 [overflow-wrap:anywhere] sm:px-6">
       <ViewNotice />
@@ -74,7 +75,10 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
         <a href={document} target="_blank" rel="noopener" className={OUTLINE + " self-start md:hidden"}>
           Open the document
         </a>
-        <iframe title={`${link.title} (PDF, ${link.pageCount} ${link.pageCount === 1 ? "page" : "pages"})`} src={document} className="hidden h-[70vh] w-full rounded-md border border-border md:block" />
+        <DocumentFrame title={frameTitle} src={document} />
+        <noscript>
+          <iframe title={frameTitle} src={document} className="hidden h-[70vh] w-full rounded-md border border-border md:block" />
+        </noscript>
         <p className="hidden text-sm md:block">
           <a href={document} target="_blank" rel="noopener" className="underline underline-offset-4 hover:no-underline">
             Open the document

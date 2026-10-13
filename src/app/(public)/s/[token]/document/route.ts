@@ -10,7 +10,8 @@ const pdf = (bytes: Uint8Array) =>
     headers: { "Content-Type": "application/pdf", "Content-Disposition": 'inline; filename="document.pdf"', "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
   });
 
-// The document behind the signer link: the original while the link is open (the first fetch of each hour is recorded as opened, I14), the
+// The document behind the signer link: the original while the link is open (the first fetch of each hour is recorded as opened, I14, with
+// how it was fetched: Sec-Fetch-Dest iframe is the signing page's own frame, document the signer opening it, review I3), the
 // signed copy once signed (copy mode, 90 days [A]): read again from the vault and checked against the hash stored at signing. A copy that
 // no longer matches is refused with words, recorded and audited (I5); each download is recorded at most once an hour [A].
 export async function GET(request: Request, { params }: RouteContext<"/s/[token]/document">) {
@@ -18,8 +19,15 @@ export async function GET(request: Request, { params }: RouteContext<"/s/[token]
   const admin = createAdminSupabase();
   return signingRoute(admin, token, "open the document", async (link, db) => {
     const { ip, userAgent } = caller(request);
+    const dest = request.headers.get("sec-fetch-dest");
     const note = async (kind: "opened" | "downloaded" | "tamper_detected") => {
-      const { error } = await db.rpc("signing_event_note", { p_signer_id: link.signerId, p_kind: kind, p_ip: ip as string, p_user_agent: userAgent as string });
+      const { error } = await db.rpc("signing_event_note", {
+        p_signer_id: link.signerId,
+        p_kind: kind,
+        p_ip: ip as string,
+        p_user_agent: userAgent as string,
+        p_dest: (dest === "iframe" || dest === "document" ? dest : null) as string,
+      });
       if (error) throw Object.assign(new Error("Could not record a document read"), { code: error.code });
     };
     if (link.mode === "open") {

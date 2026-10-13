@@ -15,6 +15,23 @@ export function ViewNotice() {
 }
 
 const subscribeNothing = () => () => undefined;
+
+const WIDE = "(min-width: 768px)";
+const subscribeWide = (onChange: () => void) => {
+  const query = window.matchMedia(WIDE);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+};
+
+/**
+ * The document in the signing page, on screens 768 px and wider only, and only once that is known: a frame hidden by CSS still loads, and
+ * every load is recorded as the document being seen (review I3). Narrower screens use the "Open the document" link; a page without
+ * JavaScript gets the frame from <noscript>.
+ */
+export function DocumentFrame({ src, title }: { src: string; title: string }) {
+  const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE).matches, () => false);
+  return wide ? <iframe title={title} src={src} className="h-[70vh] w-full rounded-md border border-border" /> : null;
+}
 const WIDTH = 1200; // the drawing's pixels; the server refuses more than 1200 x 400
 const HEIGHT = 400;
 

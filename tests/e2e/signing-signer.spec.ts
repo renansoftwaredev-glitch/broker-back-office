@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { PDFDocument } from "@pdfme/pdf-lib";
 import { expect, test } from "@playwright/test";
 import { axe, hydrated } from "./helpers";
-import { corruptSignedCopy, createClientAsAdmin, deleteClientsNamed, seedSigningRequest, signingMethods } from "./users";
+import { corruptSignedCopy, createClientAsAdmin, deleteClientsNamed, seedSigningRequest, signingEventKinds, signingMethods } from "./users";
 
 // The signer link, /s/<token> (engine Task 84a), opened in fresh browser contexts with no login. Each test seeds its own request with the
 // service role (the send form is Task 84b).
@@ -47,6 +47,9 @@ test("a drawn signature signs and the signer downloads the copy", async ({ brows
   const page = await context.newPage();
   await page.goto(`/s/${token}`);
   await hydrated(page);
+  // a wide screen shows the document in the page, and the record says it was shown there (review I3)
+  await expect(page.locator("iframe")).toHaveCount(1);
+  await expect.poll(() => signingEventKinds(token)).toContain("opened:iframe");
   await page.getByLabel(/I agree to use electronic records/).check();
   await page.getByLabel("Type your name").fill("Casey Signer");
   await page.getByRole("button", { name: "Draw instead" }).click();
@@ -77,8 +80,14 @@ test("the signing page works at 375 px, leads with Open the document, and passes
   const first = page.getByRole("main").getByRole("link").first();
   await expect(first).toHaveText("Open the document");
   await expect(first).toBeVisible();
-  await expect(page.locator("iframe")).toBeHidden();
+  await expect(page.locator("iframe")).toHaveCount(0); // no frame on a phone: nothing loads the document behind the signer's back (review I3)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await expect.poll(() => signingEventKinds(token)).toContain("viewed");
+  expect(await signingEventKinds(token)).not.toContain("opened");
+  // the signer opens it: now it is recorded, as opened
+  const [tab] = await Promise.all([context.waitForEvent("page"), first.click()]);
+  await expect.poll(() => signingEventKinds(token)).toContain("opened:document");
+  await tab.close();
   await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
   await axe(page);
   // keyboard only: tick, type, sign

@@ -748,6 +748,17 @@ export async function corruptSignedCopy(token: string): Promise<void> {
   if (error) throw error;
 }
 
+// The events of the link's signer, oldest first, as "kind" or "kind:dest" when the event says how the document was seen.
+export async function signingEventKinds(token: string): Promise<string[]> {
+  const admin = adminClient();
+  const signer = must(await admin.from("signing_signers").select("id").eq("token_hash", tokenHash(token)).single(), "find the signer");
+  const rows = must(await admin.from("signing_events").select("kind, detail").eq("signer_id", signer.id).order("id"), "read the events");
+  return rows.map((r) => {
+    const dest = (r.detail as { dest?: string } | null)?.dest;
+    return dest ? `${r.kind}:${dest}` : r.kind;
+  });
+}
+
 // One statement as the local superuser (the CLI, never a linked database), for rows no API role may write.
 function superuser(sql: string) {
   execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", sql], { encoding: "utf8", stdio: "pipe" });

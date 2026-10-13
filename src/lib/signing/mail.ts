@@ -1,5 +1,6 @@
 import "server-only";
 import { appUrl } from "@/lib/app-url";
+import { classify } from "@/lib/automation/errors";
 import { connectionProviders } from "@/lib/automation/needs";
 import { type EmailSender, emailSenderFor } from "@/lib/connectors/email";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
@@ -39,7 +40,8 @@ async function send(db: ScopedDb, clientId: number, signerId: number, kind: "sig
   try {
     providerId = (await from.sender.send({ clientId, to: begun.to, subject, body, ...(from.replyTo && { replyTo: from.replyTo }) })).providerId;
   } catch (caught) {
-    code = String((caught as { code?: unknown })?.code ?? "SEND_FAILED").slice(0, 64);
+    // a timeout, a 5xx or a thrown error may still have sent it: unknown, never sent again (review I4); a refusal is a failure
+    code = classify(caught, "at_most_once") === "unknown" ? "OUTCOME_UNKNOWN" : String((caught as { code?: unknown })?.code ?? "SEND_FAILED").slice(0, 64);
   }
   const { error: finishError } = await db.rpc("signing_message_finish", { p_message_id: begun.message_id, p_provider_id: providerId as string, p_error_code: code as string });
   if (finishError) throw failure("record a signing email", finishError.code);
@@ -49,16 +51,19 @@ async function send(db: ScopedDb, clientId: number, signerId: number, kind: "sig
 type Common = { clientId: number; signerId: number; token: string; title: string; business: string; name: string | null };
 const hello = (name: string | null) => `Hello ${name?.trim() || "there"},`;
 const PAPER = 'Prefer paper? Open the link and choose "Ask for paper instead", or reply to this email. There is no fee.';
+// EN152: each re-send and reminder carries a fresh link, and the one before it stops working
+const REPLACES = "This link replaces the one we sent before.";
 const until = (iso: string, timeZone: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone }).format(new Date(iso));
 
-/** The first email: the link, how long it works, and the paper option. */
-export function sendSigningRequest(db: ScopedDb, m: Common & { expiresAt: string; timeZone: string }, sender?: EmailSender) {
+/** The request email: the link, how long it works, and the paper option; `replaces` for Send again (its link replaces the earlier one). */
+export function sendSigningRequest(db: ScopedDb, m: Common & { expiresAt: string; timeZone: string; replaces?: boolean }, sender?: EmailSender) {
   const body = [
     hello(m.name),
     "",
     `${m.business} sent you "${m.title}" to sign.`,
     "",
     `Read and sign it here: ${appUrl(signingLinkPath(m.token))}`,
+    ...(m.replaces ? [REPLACES] : []),
     "",
     `The link works until ${until(m.expiresAt, m.timeZone)}. You can read the whole document before you agree to anything.`,
     "",
@@ -69,9 +74,9 @@ export function sendSigningRequest(db: ScopedDb, m: Common & { expiresAt: string
   return send(db, m.clientId, m.signerId, "signing_request", `Please sign: ${m.title}`, body, sender);
 }
 
-/** A reminder (the tick, Task 84b). */
+/** A reminder (the tick, Task 84b), with the fresh link issued for it (EN152). */
 export function sendSigningReminder(db: ScopedDb, m: Common, sender?: EmailSender) {
-  const body = [hello(m.name), "", `"${m.title}" from ${m.business} is still waiting for your signature.`, "", `Read and sign it here: ${appUrl(signingLinkPath(m.token))}`, "", PAPER, "", m.business].join("\n");
+  const body = [hello(m.name), "", `"${m.title}" from ${m.business} is still waiting for your signature.`, "", `Read and sign it here: ${appUrl(signingLinkPath(m.token))}`, REPLACES, "", PAPER, "", m.business].join("\n");
   return send(db, m.clientId, m.signerId, "signing_reminder", `Reminder: please sign "${m.title}"`, body, sender);
 }
 

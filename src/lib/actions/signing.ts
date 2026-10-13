@@ -3,8 +3,8 @@
 import { z } from "zod";
 import { clientCopyProblem, isStatusOnly } from "@/lib/automation/content";
 import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
-import { checkPdf, textToPdf } from "@/lib/signing/pdf";
-import { newSigningToken } from "@/lib/signing/link";
+import { issueSigningLink } from "@/lib/signing/link";
+import { checkPdf, stampSigned, textToPdf } from "@/lib/signing/pdf";
 import { bytea, putSealed, readSealed, sha256Hex } from "@/lib/signing/store";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -16,14 +16,18 @@ import type { ActionResult } from "./result";
 
 // Sending a document for signature (Task 84a; the send form is Task 84b). The member's own session checks access (row-level security, then
 // signing_create); the service role, through scopedDb, reads the member's own fresh upload (signing_document_key checks it is theirs and
-// logs the read), stores a typed document, and sends the email. The PDF's bytes never leave the server (C1).
+// logs the read), stores a typed document, issues the signer's link (only the server ever sees a token, review C1) and sends the email. The
+// PDF's bytes never leave the server.
 
 const DAY = 86_400_000;
 const NO_SENDER = "Connect an email account first";
 const NO_CONTROL = "Leave out line breaks and special characters";
 const COPY_RULES = "Leave claims, AI and tool names out of the title and the text.";
-const CONTROL = /[\u0000-\u001f\u007f]/;
-const CONTROL_BUT_LINES = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+// every control character (Unicode Cc, review M2), as the database's [[:cntrl:]] may read them; the text keeps its line breaks and tabs
+const CONTROL = /\p{Cc}/u;
+const CONTROL_BUT_LINES = /(?![\t\n\r])\p{Cc}/u;
+const MARKUP = "This PDF has notes, stamps, drawings or layers that the signed copy would leave out. Print it to PDF first, then upload it again.";
+const UNPREPARED = "This PDF could not be prepared for signing. Print it to PDF first, then upload it again.";
 const message = (code: keyof typeof CODE_MESSAGES) => CODE_MESSAGES[code]!;
 
 const sendSchema = z
@@ -117,10 +121,29 @@ export async function sendForSignature(input: {
       }
     }
     const checked = await checkPdf(bytes);
-    if ("error" in checked) throw fail(message("SG007"));
+    if ("error" in checked) throw fail(checked.markup ? MARKUP : message("SG007"));
+    // review M5: prove now that the signed copy can be made from this file, not when the signer presses Sign
+    try {
+      await stampSigned({
+        original: bytes,
+        title: data.title,
+        business: client.name,
+        signer: { name: "Signer", email: "signer@example.com" },
+        method: "typed",
+        signedAt: new Date(),
+        timeZone: client.timezone,
+        originalSha256: "0".repeat(64),
+        opened: null,
+        consent: { version: 1, sha256: "0".repeat(64) },
+        events: [],
+        requestRef: "0",
+      });
+    } catch {
+      throw fail(UNPREPARED);
+    }
 
-    const { token, hash } = newSigningToken();
-    const expiresAt = new Date(Date.now() + data.expires_in_days * DAY).toISOString();
+    // a minute over the chosen days, so a 1-day link is never read as shorter than a day by the database's own clock
+    const expiresAt = new Date(Date.now() + data.expires_in_days * DAY + 60_000).toISOString();
     const { data: requestId, error } = await supabase.rpc("signing_create", {
       p_client_id: data.client_id,
       p_contact_id: data.contact_id,
@@ -130,23 +153,24 @@ export async function sendForSignature(input: {
       p_document_id: documentId,
       p_original_sha256: bytea(sha256Hex(bytes)),
       p_page_count: checked.pages,
-      p_token_hash: hash,
       p_expires_at: expiresAt,
       p_remind_every_days: data.remind_every_days,
       p_not_excluded: data.not_excluded,
     });
     if (error?.code === "22023" && /deal/.test(error.message)) throw fail("Choose one of this contact's deals.");
     if (error || requestId === null) throw dbFailure(error ?? {}, "send the document");
-    const emailed = await emailLink(db, requestId, token, client);
+    const emailed = await emailLink(db, requestId, expiresAt, client, false);
     return { ok: true, data: { request_id: requestId, emailed } };
   });
 }
 
-// The request email for a fresh link. Whether it went (a hold or block is recorded on the request, and the tick tries again, Task 84b).
-async function emailLink(db: ReturnType<typeof scopedDb>, requestId: number, token: string, client: { id: number; name: string; timezone: string }) {
+// Issues the signer's link (the server's own token, C1) and sends the request email with it. Whether it went (a hold or block is recorded on
+// the request, and the tick tries again, Task 84b).
+async function emailLink(db: ReturnType<typeof scopedDb>, requestId: number, expiresAt: string, client: { id: number; name: string; timezone: string }, replaces: boolean) {
   const { data, error } = await db.select("signing_signers", "id, name, expires_at, signing_requests!inner(title)").eq("request_id", requestId).maybeSingle();
   if (error || !data) throw dbFailure(error ?? {}, "read the signer");
   const signer = data as unknown as { id: number; name: string | null; expires_at: string; signing_requests: { title: string } };
+  const token = await issueSigningLink(db, signer.id, expiresAt);
   const mail = await sendSigningRequest(db, {
     clientId: client.id,
     signerId: signer.id,
@@ -154,8 +178,9 @@ async function emailLink(db: ReturnType<typeof scopedDb>, requestId: number, tok
     title: signer.signing_requests.title,
     business: client.name,
     name: signer.name,
-    expiresAt: signer.expires_at,
+    expiresAt,
     timeZone: client.timezone,
+    replaces,
   });
   return mail.sent;
 }
@@ -169,14 +194,9 @@ export async function sendSigningAgain(input: { client_id: number; request_id: n
     const client = await memberClient(supabase, data.client_id);
     const db = scopedDb(createAdminSupabase(), data.client_id);
     if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
-    const { token, hash } = newSigningToken();
-    const { error } = await supabase.rpc("signing_renew", {
-      p_client_id: data.client_id,
-      p_request_id: data.request_id,
-      p_token_hash: hash,
-      p_expires_at: new Date(Date.now() + 30 * DAY).toISOString(),
-    });
+    const expiresAt = new Date(Date.now() + 30 * DAY).toISOString();
+    const { error } = await supabase.rpc("signing_renew", { p_client_id: data.client_id, p_request_id: data.request_id, p_expires_at: expiresAt });
     if (error) throw dbFailure(error, "send the link again");
-    return { ok: true, data: { emailed: await emailLink(db, data.request_id, token, client) } };
+    return { ok: true, data: { emailed: await emailLink(db, data.request_id, expiresAt, client, true) } };
   });
 }

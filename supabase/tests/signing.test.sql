@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(62);
+select plan(74);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -50,6 +50,7 @@ insert into vault_documents (client_id, class, file_name, mime, size_bytes, stat
                ('A', 'contract', 'contract-2.pdf', '44444444-4444-4444-4444-444444444444', '0 days'),
                ('A', 'contract', 'contract-3.pdf', '11111111-1111-1111-1111-111111111111', '0 days'),
                ('A', 'contract', 'contract-4.pdf', '11111111-1111-1111-1111-111111111111', '2 days'),
+               ('A', 'contract', 'contract-5.pdf', '44444444-4444-4444-4444-444444444444', '0 days'),
                ('A', 'bank_statement', 'bank-statement-1.pdf', '11111111-1111-1111-1111-111111111111', '0 days'),
                ('B', 'contract', 'contract-1.pdf', '11111111-1111-1111-1111-111111111111', '0 days')) v (c, cls, f, u, age) on v.c = c.name;
 insert into private.vault_secrets (client_id, document_id, wrapped_key, kek_version) select client_id, id, '\x01', 'v1' from vault_documents;
@@ -63,6 +64,7 @@ select (select id from clients where name = 'A') as a, (select id from clients w
        (select d.id from vault_documents d join clients c on c.id = d.client_id where c.name = 'A' and d.file_name = 'contract-2.pdf') as ca2,
        (select d.id from vault_documents d join clients c on c.id = d.client_id where c.name = 'A' and d.file_name = 'contract-3.pdf') as ca3,
        (select d.id from vault_documents d join clients c on c.id = d.client_id where c.name = 'A' and d.file_name = 'contract-4.pdf') as olda,
+       (select d.id from vault_documents d join clients c on c.id = d.client_id where c.name = 'A' and d.file_name = 'contract-5.pdf') as ca5,
        (select d.id from vault_documents d join clients c on c.id = d.client_id where c.name = 'A' and d.class = 'bank_statement') as ba,
        (select d.id from vault_documents d join clients c on c.id = d.client_id where c.name = 'B') as cb,
        '11111111-1111-1111-1111-111111111111'::uuid as m, '44444444-4444-4444-4444-444444444444'::uuid as s,
@@ -76,11 +78,19 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
   perform set_config('role', 'authenticated', true);
 end $$;
--- send(...): signing_create for client p_client with the token 'tok-<n>', a 30-day link and reminders every 3 days
+-- issue(request, n): the server's step after a send (signing_issue_token, the service role): the signer's link becomes 'tok-<n>'. A definer
+-- here, so a send made as a member can be followed by it in one call.
+create function pg_temp.issue(p_request bigint, p_n int) returns bigint language sql security definer as $$
+  select public.signing_issue_token(s.client_id, s.id, sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days')
+  from public.signing_signers s where s.request_id = p_request;
+  select p_request;
+$$;
+grant execute on function pg_temp.issue(bigint, int) to authenticated;
+-- send(...): signing_create for client p_client with a 30-day link and reminders every 3 days, then its link issued as 'tok-<n>'
 create function pg_temp.send(p_client bigint, p_contact bigint, p_deal bigint, p_doc bigint, p_n int, p_days int default 30, p_not_excluded boolean default true)
 returns bigint language sql as $$
-  select public.signing_create(p_client, p_contact, p_deal, 'Service agreement', 'upload', p_doc, sha256('orig'::bytea), 2,
-                               sha256(convert_to('tok-' || p_n, 'UTF8')), now() + make_interval(days => p_days), 3, p_not_excluded);
+  select pg_temp.issue(public.signing_create(p_client, p_contact, p_deal, 'Service agreement', 'upload', p_doc, sha256('orig'::bytea), 2,
+                                             now() + make_interval(days => p_days), 3, p_not_excluded), p_n);
 $$;
 grant execute on function pg_temp.send(bigint, bigint, bigint, bigint, int, int, boolean) to authenticated;
 -- the signer of the request whose token is 'tok-<n>'
@@ -100,8 +110,17 @@ grant execute on function pg_temp.begin_copy(bigint, bigint) to service_role;
 -- ---------------------------------------------------------------- sending (a member who reaches the client)
 
 select pg_temp.as((select s from fx));
-select ok(pg_temp.send((select a from fx), (select ann from fx), (select da from fx), (select ca from fx), 1) > 0,
-  'a member who reaches the client sends a document');
+select ok(pg_temp.send((select a from fx), (select ann from fx), (select da from fx), (select ca2 from fx), 1) > 0,
+  'a member who reaches the client sends their own fresh upload');
+select throws_ok($$select pg_temp.send((select a from fx), (select ann from fx), null, (select ca3 from fx), 89)$$, 'SG002', null,
+  'S without a vault grant cannot send M''s contract (SG002, review C2)');
+-- review C1: a member never chooses the link's hash: the send stores one nobody holds, and only the service role issues a link
+select ok(to_regprocedure('public.signing_create(bigint, bigint, bigint, text, text, bigint, bytea, int, bytea, timestamptz, int, boolean)') is null
+          and to_regprocedure('public.signing_renew(bigint, bigint, bytea, timestamptz)') is null,
+  'no member function takes a token hash any more');
+select throws_ok($$select public.signing_issue_token((select a from fx), pg_temp.signer(1), sha256('mine'::bytea), now() + interval '30 days')$$, '42501', null,
+  'authenticated cannot set a token hash');
+select throws_ok($$update signing_signers set token_hash = sha256('mine'::bytea)$$, '42501', null, '... nor write it on the signer');
 select pg_temp.as((select s0 from fx));
 select throws_ok($$select pg_temp.send((select a from fx), (select ann from fx), null, (select ca from fx), 90)$$, '42501', null,
   'unassigned staff cannot send (42501)');
@@ -124,7 +143,13 @@ select throws_ok($$select pg_temp.send((select a from fx), (select ann from fx),
 -- more requests: 2 (expires), 3 (emails), 4 (held), 5 (expiry job), 6 (paper), 7 (renewed), and one of B
 select pg_temp.send((select a from fx), (select ann from fx), null, (select ca from fx), n) from generate_series(2, 7) n;
 select pg_temp.send((select b from fx), (select bea from fx), null, (select cb from fx), 20);
+create temp table bare as select public.signing_create((select a from fx), (select ann from fx), null, 'Service agreement', 'upload', (select ca from fx),
+  sha256('orig'::bytea), 2, now() + interval '30 days', 3, true) as id;
 reset role;
+select ok((select s.token_hash not in (select sha256(convert_to('tok-' || n, 'UTF8')) from generate_series(1, 100) n) and octet_length(s.token_hash) = 32
+           from signing_signers s where s.request_id = (select id from bare)),
+  'a link made by a member alone has a hash nobody holds, so it does not resolve');
+delete from signing_requests where id = (select id from bare);
 
 select is((select r.status || '|' || r.sent_by || '|' || s.name || '|' || s.email || '|' || s.status || '|' || r.page_count
            from signing_requests r join signing_signers s on s.request_id = r.id where s.id = pg_temp.signer(1)),
@@ -151,25 +176,29 @@ select is(
   (select array_agg(has_table_privilege('authenticated', t, p) order by t, p)
    from unnest(array['public.signing_requests', 'public.signing_signers']) t, unnest(array['INSERT', 'UPDATE', 'DELETE']) p),
   array[false, false, false, false, false, false], 'no member writes a request or a signer');
+select is((select array_agg(has_table_privilege('service_role', t, 'DELETE') order by t) from unnest(array['public.signing_requests', 'public.signing_signers']) t),
+  array[false, false], 'the service role deletes no request or signer either (review M6)');
 select is(
   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
    from unnest(array['public.signing_viewed(bigint, bigint, text, text)', 'public.signing_consent(bigint, bigint, int, bytea, text, text)',
                      'public.signing_document_begin(bigint, bigint, int, bytea, text)',
-                     'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text)',
+                     'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz)',
                      'public.signing_paper_requested(bigint, bigint, text, text)', 'public.signing_document_key(bigint, bigint, uuid)',
                      'public.signing_message_begin(bigint, bigint, text, text, text)', 'public.signing_message_finish(bigint, bigint, text, text)',
-                     'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, text, text, text)']) f,
+                     'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, text, text, text, text)',
+                     'public.signing_issue_token(bigint, bigint, bytea, timestamptz)']) f,
         unnest(array['anon', 'authenticated']) r),
-  array_fill(false, array[20]), 'service functions are refused to anon and authenticated');
+  array_fill(false, array[22]), 'service functions are refused to anon and authenticated');
 select is(
   (select array_agg(has_function_privilege('service_role', f, 'execute') order by f)
-   from unnest(array['public.signing_viewed(bigint, bigint, text, text)', 'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text)',
-                     'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, text, text, text)']) f),
-  array[true, true, true, true], '... and granted to the service role');
+   from unnest(array['public.signing_viewed(bigint, bigint, text, text)', 'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz)',
+                     'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, text, text, text, text)',
+                     'public.signing_issue_token(bigint, bigint, bytea, timestamptz)']) f),
+  array[true, true, true, true, true], '... and granted to the service role');
 select is(
   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
-   from unnest(array['public.signing_create(bigint, bigint, bigint, text, text, bigint, bytea, int, bytea, timestamptz, int, boolean)',
-                     'public.signing_renew(bigint, bigint, bytea, timestamptz)']) f,
+   from unnest(array['public.signing_create(bigint, bigint, bigint, text, text, bigint, bytea, int, timestamptz, int, boolean)',
+                     'public.signing_renew(bigint, bigint, timestamptz)']) f,
         unnest(array['anon', 'authenticated']) r),
   array[false, true, false, true], 'members send and renew; anon does not');
 
@@ -190,16 +219,16 @@ grant select on copy1 to service_role;
 select is((select class || '|' || source || '|' || status || '|' || coalesce(uploaded_by::text, '-') from vault_documents where id = (select id from copy1)),
   'contract|signing|pending|-', 'the signed copy starts as a pending contract from signing');
 set local role service_role;
-select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(1), 'drawn', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), '203.0.113.9', 'Browser')$$,
+select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(1), 'drawn', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()))$$,
   'SG003', null, 'signing without consent is refused (SG003)');
 select public.signing_consent((select a from fx), pg_temp.signer(1), 1, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
 reset role;
 select is((select s.status || '|' || r.status from signing_signers s join signing_requests r on r.id = s.request_id where s.id = pg_temp.signer(1)),
   'consented|viewed', 'a consented signer shows the request as viewed');
 set local role service_role;
-select lives_ok($$select public.signing_complete((select a from fx), pg_temp.signer(1), 'drawn', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), '203.0.113.9', 'Browser')$$,
+select lives_ok($$select public.signing_complete((select a from fx), pg_temp.signer(1), 'drawn', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()))$$,
   'a consented signer signs');
-select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(1), 'typed', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), '203.0.113.9', 'Browser')$$,
+select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(1), 'typed', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()))$$,
   'SG005', null, 'two signing_complete calls for one signer: the second gets SG005');
 reset role;
 select is((select s.signed_name || '|' || s.method || '|' || (s.signed_at is not null) || '|' || r.status || '|' || (r.signed_document_id = (select id from copy1))
@@ -207,6 +236,8 @@ select is((select s.signed_name || '|' || s.method || '|' || (s.signed_at is not
            from signing_signers s join signing_requests r on r.id = s.request_id join vault_documents d on d.id = r.signed_document_id
            where s.id = pg_temp.signer(1)),
   'Ann Lee|drawn|true|signed|true|stored|true', 'signing keeps the signer''s name, method and time, and stores the signed copy');
+select is((select signed_at from signing_signers where id = pg_temp.signer(1)), date_trunc('second', now()),
+  'the signer keeps the time the signed copy prints (review M4)');
 select ok((select expires_at between now() + interval '89 days 23 hours' and now() + interval '90 days 1 hour' from signing_signers where id = pg_temp.signer(1)),
   'signing moves the link to copy mode for 90 days');
 select is((select count(*)::text || '|' || min(subject_type) || '|' || (min(subject_id) = (select da from fx)) from private.automation_events where kind = 'document.signed'),
@@ -221,7 +252,7 @@ update signing_signers set expires_at = now() - interval '1 minute' where id = p
 create temp table copy2 as select pg_temp.begin_copy((select a from fx), pg_temp.signer(3)) as id;
 grant select on copy2 to service_role;
 set local role service_role;
-select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(2), 'typed', 'Ann Lee', (select id from copy2), sha256('signed'::bytea), null, null)$$,
+select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(2), 'typed', 'Ann Lee', (select id from copy2), sha256('signed'::bytea), null, null, now())$$,
   'SG005', null, 'a signed or expired signer cannot sign (SG005)');
 select throws_ok($$select public.signing_consent((select a from fx), pg_temp.signer(2), 1, sha256('disclosure'::bytea), null, null)$$,
   'SG005', null, '... nor consent');
@@ -233,7 +264,7 @@ select is((select count(*) from public.signing_document_key((select a from fx), 
   'a document of a signing request is read for the link');
 select is((select count(*) from vault_access_log where item_id = (select ca from fx) and user_id is null and action = 'download'), 1::bigint,
   'each key read writes a vault access row');
-select throws_ok($$select * from public.signing_document_key((select a from fx), (select ca2 from fx), (select m from fx))$$, 'SG002', null,
+select throws_ok($$select * from public.signing_document_key((select a from fx), (select ca5 from fx), (select m from fx))$$, 'SG002', null,
   'the key read refuses another member''s upload');
 select throws_ok($$select * from public.signing_document_key((select a from fx), (select ba from fx), (select m from fx))$$, 'SG002', null,
   '... and a document that is not a contract');
@@ -269,8 +300,16 @@ delete from client_closed_days;
 
 update signing_requests set sent_at = now() - interval '4 days' where id in (pg_temp.request(3), pg_temp.request(5), pg_temp.request(6), pg_temp.request(7));
 update signing_signers set expires_at = now() + interval '1 day' where id = pg_temp.signer(5);
+update signing_requests set remind_every_days = 0 where id = pg_temp.request(4);
+-- review I4: a request email whose outcome was lost (a timeout after the provider took it) stays unknown and is never due again
+select public.signing_message_finish((select a from fx),
+  (select (public.signing_message_begin((select a from fx), pg_temp.signer(5), 'signing_request', 'Please sign', 'Hi') ->> 'message_id'))::bigint, null, 'OUTCOME_UNKNOWN');
+select is((select m.status || '|' || (select count(*) from signing_events e where e.signer_id = pg_temp.signer(5) and e.kind like 'email%')
+           from messages m join private.signing_messages g on g.message_id = m.id where g.signer_id = pg_temp.signer(5)),
+  'unknown|0', 'a lost send outcome stays unknown, with no email event');
 create temp table due1 as select signer_id from public.signing_due_reminders(100);
-select ok((select pg_temp.signer(4) in (select signer_id from due1)), 'a held signer is due on the next sweep');
+select ok((select pg_temp.signer(4) in (select signer_id from due1)), 'a held signer is due on the next sweep, even with reminders off (review M1)');
+select ok((select pg_temp.signer(5) not in (select signer_id from due1)), 'a signer with a lost send outcome is not made due again (review I4)');
 select ok((select pg_temp.signer(3) in (select signer_id from due1)) and not exists (select 1 from public.signing_due_reminders(100) where signer_id = pg_temp.signer(3)),
   'a due reminder is claimed once');
 update signing_signers set last_reminded_at = now() - interval '4 days', reminders_sent = 3 where id = pg_temp.signer(3);
@@ -294,19 +333,26 @@ select is((select s.status || '|' || r.status || '|' || (select count(*) from no
 update signing_signers set last_reminded_at = null where id = pg_temp.signer(6);
 select ok(not exists (select 1 from public.signing_due_reminders(100) where signer_id = pg_temp.signer(6)), '... and stops reminders');
 
+select public.signing_consent((select a from fx), pg_temp.signer(7), 1, sha256('disclosure'::bytea), null, null);
 update contacts set email = 'ann.new@example.com' where id = (select ann from fx);
-create temp table old7 as select pg_temp.signer(7) as id;
+create temp table old7 as select pg_temp.signer(7) as id, pg_temp.request(7) as request;
+grant select on old7 to authenticated;
 select pg_temp.as((select m from fx));
-select public.signing_renew((select a from fx), pg_temp.request(7), sha256('tok-70'::bytea), now() + interval '30 days');
+select public.signing_renew((select a from fx), (select request from old7), now() + interval '30 days');
 reset role;
-select is((select email || '|' || (token_hash = sha256('tok-70'::bytea)) || '|' || (select string_agg(e.kind || ':' || e.email, ',' order by e.id) from signing_events e where e.signer_id = s.id)
+select ok((select token_hash <> sha256('tok-7'::bytea) from signing_signers where id = (select id from old7)), 'Send again kills the old link at once');
+select pg_temp.issue((select request from old7), 70);
+select is((select email || '|' || status || '|' || (token_hash = sha256('tok-70'::bytea)) || '|'
+                  || (select string_agg(e.kind || ':' || coalesce(e.email, ''), ',' order by e.id) from signing_events e where e.signer_id = s.id and e.kind = 'sent')
            from signing_signers s where s.id = (select id from old7)),
-  'ann.new@example.com|true|sent:ann@example.com,sent:ann.new@example.com', 'Send again uses the contact''s current email, records it and replaces the token');
+  'ann.new@example.com|sent|true|sent:ann@example.com,sent:ann.new@example.com',
+  'Send again uses the contact''s current email, records it, asks for consent again (review M3) and takes the issued link');
 
 -- ---------------------------------------------------------------- the expiry job
 
 update signing_signers set expires_at = now() - interval '1 minute' where id in (pg_temp.signer(5), pg_temp.signer(1), pg_temp.signer(20));
 update clients set deleted_at = now(), deleted_from_status = status, status = 'archived' where id = (select b from fx);
+select is(private.signing_expire(1), 1, 'the expire job takes at most its batch per run (review M7)');
 select private.signing_expire();
 select is((select string_agg(s.status || '/' || r.status, ',' order by s.id) from signing_signers s join signing_requests r on r.id = s.request_id
            where s.id in (pg_temp.signer(1), pg_temp.signer(5), pg_temp.signer(20))),
@@ -317,9 +363,12 @@ select is((select schedule || ' ' || command from cron.job where jobname = 'sign
 
 -- ---------------------------------------------------------------- the rest
 
-select ok(public.signing_event_note((select a from fx), pg_temp.signer(3), 'opened', null, null)
-          and not public.signing_event_note((select a from fx), pg_temp.signer(3), 'opened', null, null),
-  'opened is recorded once per hour');
+select ok(public.signing_event_note((select a from fx), pg_temp.signer(3), 'opened', null, null, 'iframe')
+          and not public.signing_event_note((select a from fx), pg_temp.signer(3), 'opened', null, null, 'iframe')
+          and public.signing_event_note((select a from fx), pg_temp.signer(3), 'opened', null, null, 'document'),
+  'opened is recorded once per hour for each way it was seen (review I3)');
+select is((select string_agg(detail ->> 'dest', ',' order by id) from signing_events where signer_id = pg_temp.signer(3) and kind = 'opened'), 'iframe,document',
+  '... with the way kept on the event');
 select is(private.redact_text('see https://app.example/s/' || repeat('b', 43) || ' and app.example%2Fs%2F' || repeat('c', 43)), 'see [signing link] and [signing link]',
   'private.redact_text masks a signing link');
 select ok(private.vault_retain_until('contract', current_date) is null and (select retain_until is null from vault_documents where id = (select ca from fx)),

@@ -2,7 +2,7 @@
 // contract through the vault's own actions and sends it; the email goes to a fake sender (the client's email settings point at a connected
 // Gmail account that is never called); the signer link's routes are called as a browser calls them.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { PDFDocument } from "@pdfme/pdf-lib";
+import { PDFDocument, PDFName, PDFNumber } from "@pdfme/pdf-lib";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { fromBase64, seal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
@@ -12,10 +12,14 @@ process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this ru
 
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
-const mail = vi.hoisted(() => ({ sent: [] as { to: string; subject: string; body: string }[] }));
+const mail = vi.hoisted(() => ({ sent: [] as { to: string; subject: string; body: string }[], fail: false }));
 vi.mock("@/lib/connectors/email", () => ({
   emailSenderFor: () => ({
     send: async (m: { to: string; subject: string; body: string }) => {
+      if (mail.fail) {
+        mail.fail = false;
+        throw new Error("socket hang up"); // the provider may or may not have taken it
+      }
       mail.sent.push(m);
       return { providerId: `fake-${mail.sent.length}` };
     },
@@ -285,4 +289,46 @@ test("a link of a Deleted client is not found", async () => {
   expect((await view(token)).status).toBe(404);
   expect((await getDocument(token)).status).toBe(404);
   expect(await events((await admin.from("signing_signers").select("id").eq("token_hash", hash).single()).data!.id)).toEqual([]);
+});
+
+// Review I4: a send whose outcome is lost (the provider may have taken it) is never sent again by the system.
+test("a lost send outcome stays unknown and is not made due again", async () => {
+  mail.fail = true;
+  const sent = await send(contract.id);
+  expect(sent).toEqual({ ok: true, data: { request_id: expect.any(Number), emailed: false } });
+  if (!sent.ok) return;
+  const signer = ok(await admin.from("signing_signers").select("id").eq("request_id", sent.data.request_id).single(), "read the signer");
+  const messages = ok(await admin.from("messages").select("status").eq("client_id", clientId).eq("kind", "signing_request").order("id", { ascending: false }).limit(1), "read the message");
+  expect(messages[0]!.status).toBe("unknown");
+  expect((await events(signer.id)).map((e) => e.kind)).toEqual(["sent"]);
+  ok(await admin.from("signing_requests").update({ sent_at: new Date(Date.now() - 5 * 86_400_000).toISOString() }).eq("id", sent.data.request_id).select("id"), "age it");
+  const due = ok(await admin.rpc("signing_due_reminders", { p_limit: 1000 }), "claim reminders");
+  expect(due.some((d) => d.signer_id === signer.id)).toBe(false);
+});
+
+// Review M5: a file the signing step could not prepare is refused when it is sent, not when the signer presses Sign.
+test("a PDF that cannot be prepared for signing is refused when it is sent", async () => {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage();
+  const field = doc.getForm().createTextField("orphan");
+  field.addToPage(page, { x: 72, y: 600 });
+  // a field whose widget list is not a list: the file opens and passes the checks, but flattening it fails
+  field.acroField.dict.set(PDFName.of("Kids"), PDFNumber.of(3));
+  const broken = await upload(await doc.save({ updateFieldAppearances: false }));
+  const before = ok(await admin.from("signing_requests").select("id", { count: "exact", head: false }).eq("client_id", clientId), "count the requests").length;
+  expect(await send(broken.id)).toEqual({ ok: false, error: "This PDF could not be prepared for signing. Print it to PDF first, then upload it again." });
+  expect(ok(await admin.from("signing_requests").select("id").eq("client_id", clientId), "count the requests").length).toBe(before);
+});
+
+// Review C1: only the server issues a link; a member's own session cannot set a token hash on a signer.
+test("a link made by a member's own hash does not resolve", async () => {
+  const sent = await send(contract.id);
+  if (!sent.ok) throw new Error(sent.error);
+  const signer = ok(await admin.from("signing_signers").select("id").eq("request_id", sent.data.request_id).single(), "read the signer");
+  const { token, hash } = newLinkToken();
+  const issued = await owner.client.rpc("signing_issue_token" as never, { p_client_id: clientId, p_signer_id: signer.id, p_token_hash: hash, p_expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString() } as never);
+  expect(issued.error?.code).toBe("42501");
+  const written = await owner.client.from("signing_signers").update({ token_hash: hash } as never).eq("id", signer.id).select("id");
+  expect(written.data ?? []).toEqual([]);
+  expect(await resolveSigningLink(admin, token)).toBeNull();
 });

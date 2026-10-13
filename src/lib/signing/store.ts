@@ -40,6 +40,15 @@ export async function storeSigned(db: ScopedDb, admin: SupabaseClient<Database>,
   return { id: row.id, sha256: sha256Hex(bytes) };
 }
 
+/** Removes a signed copy whose signing did not complete: its pending row (the key goes with it) and its object. Never a stored one. */
+export async function removeSigned(db: ScopedDb, admin: SupabaseClient<Database>, docId: number): Promise<void> {
+  const { data, error } = await db.delete("vault_documents").eq("id", docId).eq("status", "pending").eq("source", "signing").select("storage_path");
+  if (error) throw failure("remove an unused signed copy", error.code);
+  const paths = ((data ?? []) as { storage_path: string }[]).map((d) => d.storage_path);
+  for (const path of paths) checkPath(Number(path.split("/")[0]), path);
+  if (paths.length > 0) await admin.storage.from("vault").remove(paths);
+}
+
 /** Puts a sealed file at its vault path (the path's client folder is checked first). */
 export async function putSealed(admin: SupabaseClient<Database>, path: string, sealed: Uint8Array) {
   checkPath(Number(path.split("/")[0]), path);

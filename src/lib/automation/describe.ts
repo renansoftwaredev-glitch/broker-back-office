@@ -86,6 +86,8 @@ export const REASON_TEXT: Record<string, string> = {
   SG003: "the signer has not agreed to sign electronically",
   SG005: "the document can no longer be signed",
   SG006: "the document was not confirmed as one that can be signed electronically",
+  // a signing email whose outcome was lost (Task 84a review I4): it may have gone, so it is never sent again
+  OUTCOME_UNKNOWN: "it is not known whether the email went, so it is not sent again",
   // an owner step's turns (Task 68): engine_effect's EN002, which the executor records as NO_ASSIGNEE
   NO_ASSIGNEE: "nobody in the step can take this record",
   EN002: "nobody in the step can take this record",

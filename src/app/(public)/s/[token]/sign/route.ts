@@ -3,17 +3,25 @@ import { DISCLOSURE_VERSION, disclosureSha256, disclosureText } from "@/lib/sign
 import { caller, signerAnswer, signerCode, signingRoute } from "@/lib/signing/link";
 import { businessEmail, sendSigningDone } from "@/lib/signing/mail";
 import { type CertificateEvent, checkPng, stampSigned } from "@/lib/signing/pdf";
-import { bytea, readSealed, sha256Hex, storeSigned } from "@/lib/signing/store";
+import { bytea, readSealed, removeSigned, sha256Hex, storeSigned } from "@/lib/signing/store";
 import { linkNotFound, smallBody } from "@/lib/vault/link";
 
 export const maxDuration = 60; // reading, stamping and sealing up to 10 MB (I8)
 
 const MAX_BODY = 300_000; // [A]: a drawn signature as a PNG data URL
 const DATA_URL = /^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/;
-const CONTROL = /[\u0000-\u001f\u007f]/;
+const CONTROL = /\p{Cc}/u; // every control character, as the database's [[:cntrl:]] may read them (review M2)
 const MAX_EVENTS = 2000; // ponytail: the certificate counts at most this many events; a signer has a few dozen
 
-type EventRow = { kind: string; at: string; ip: string | null; user_agent: string | null; email: string | null; detail: { disclosure_version?: number; disclosure_sha256?: string } };
+type EventRow = { kind: string; at: string; ip: string | null; user_agent: string | null; email: string | null; detail: { disclosure_version?: number; disclosure_sha256?: string; dest?: string } };
+
+// Whether the signer saw the document before signing (I14, review I3): opened it themselves (or fetched it some way not named), else saw it in
+// the signing page's frame, else neither.
+function seen(rows: EventRow[]): "opened" | "shown" | null {
+  const opened = rows.filter((e) => e.kind === "opened");
+  if (opened.some((e) => e.detail?.dest !== "iframe")) return "opened";
+  return opened.length > 0 ? "shown" : null;
+}
 
 // One form post signs (I2): consent=on (unless already given), the typed name, method typed or drawn (with the drawing as a PNG data
 // URL). In order: the link (open), the body, the view and the consent if missing (SG003 without consent), the original read again and
@@ -59,7 +67,12 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     if (error) throw Object.assign(new Error("Could not read the events"), { code: error.code });
     const rows = (data ?? []) as unknown as EventRow[];
     const consented = rows.findLast((e) => e.kind === "consented")?.detail ?? {};
-    const events: CertificateEvent[] = rows.map((e) => ({ kind: e.kind, at: e.at, ip: e.ip, userAgent: e.user_agent, email: e.email }));
+    // one time for the signed copy and the record (review M4); the signing act itself is the last event the certificate lists
+    const signedAt = new Date();
+    const events: CertificateEvent[] = [
+      ...rows.map((e) => ({ kind: e.kind, at: e.at, ip: e.ip, userAgent: e.user_agent, email: e.email })),
+      { kind: "signed", at: signedAt.toISOString(), ip, userAgent, email: link.email },
+    ];
     const signed = await stampSigned({
       original,
       title: link.title,
@@ -67,10 +80,10 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
       signer: { name, email: link.email ?? "" },
       method,
       png,
-      signedAt: new Date(),
+      signedAt,
       timeZone: link.timeZone,
       originalSha256: link.originalSha256,
-      opened: rows.some((e) => e.kind === "opened"),
+      opened: seen(rows),
       consent: { version: consented.disclosure_version ?? DISCLOSURE_VERSION, sha256: consented.disclosure_sha256 ?? "" },
       events,
       requestRef: String(link.requestId),
@@ -83,8 +96,12 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
       p_signed_document_id: stored.id,
       p_signed_sha256: bytea(stored.sha256),
       ...who,
+      p_signed_at: signedAt.toISOString(),
     });
-    if (completeError) return signerAnswer(request, token, { error: signerCode(completeError) ?? "RETRY" }, 409);
+    if (completeError) {
+      await removeSigned(db, admin, stored.id); // the copy of a signing that did not happen (review M2)
+      return signerAnswer(request, token, { error: signerCode(completeError) ?? "RETRY" }, 409);
+    }
 
     // the signing stands whatever happens to this email; its outcome is recorded on the request
     try {

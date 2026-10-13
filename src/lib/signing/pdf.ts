@@ -1,4 +1,4 @@
-import { PDFDict, PDFDocument, PDFName, type PDFFont, type PDFPage, rgb, StandardFonts } from "@pdfme/pdf-lib";
+import { PDFArray, PDFDict, PDFDocument, PDFName, type PDFFont, type PDFPage, rgb, StandardFonts } from "@pdfme/pdf-lib";
 
 // The signing PDFs (Task 84a), pure so the routes, the send action and the tests share them: checking an uploaded PDF before it is sent,
 // turning typed text into a PDF, and building the signed copy (the original pages, flat, with a footer; a signature page; a certificate).
@@ -28,8 +28,29 @@ export function winAnsi(text: string): string {
 
 // ---------------------------------------------------------------- checking an upload
 
-/** A PDF that can be sent for signing: under 10 MB, 1 to 100 pages, readable, not encrypted, not an XFA form (I8). */
-export async function checkPdf(bytes: Uint8Array): Promise<{ pages: number } | { error: "SG007" }> {
+// Annotations the signed copy can do without: links (no action is kept), form fields (flattened into the page) and their pop-up notes.
+// Anything else (a typed note, a stamp, a drawing, a highlight, an attached file) shows in a viewer but would not be in the signed copy,
+// so such a PDF is refused (review I1); so are optional-content layers, which a viewer may hide and the copy may print.
+const KEPT_ANNOTATIONS = new Set(["/Link", "/Widget", "/Popup"]);
+
+function hasMarkup(doc: PDFDocument): boolean {
+  if (doc.catalog.has(PDFName.of("OCProperties"))) return true;
+  return doc.getPages().some((page) => {
+    const annots = page.node.lookupMaybe(PDFName.of("Annots"), PDFArray);
+    if (!annots) return false;
+    for (let i = 0; i < annots.size(); i += 1) {
+      const annot = annots.lookupMaybe(i, PDFDict);
+      if (!annot || !KEPT_ANNOTATIONS.has(String(annot.get(PDFName.of("Subtype"))))) return true;
+    }
+    return false;
+  });
+}
+
+/**
+ * A PDF that can be sent for signing: under 10 MB, 1 to 100 pages, readable, not encrypted, not an XFA form (I8). `markup`: it carries notes,
+ * stamps, drawings or layers the signed copy would not keep (the sender prints it to PDF first).
+ */
+export async function checkPdf(bytes: Uint8Array): Promise<{ pages: number } | { error: "SG007"; markup?: true }> {
   const refused = { error: "SG007" } as const;
   if (bytes.length > MAX_PDF_BYTES || new TextDecoder().decode(bytes.subarray(0, 5)) !== "%PDF-") return refused;
   try {
@@ -38,6 +59,7 @@ export async function checkPdf(bytes: Uint8Array): Promise<{ pages: number } | {
     // read from the catalog: getForm() would quietly drop an XFA form instead of saying it is there
     const xfa = doc.catalog.lookupMaybe(PDFName.of("AcroForm"), PDFDict)?.has(PDFName.of("XFA")) ?? false;
     if (doc.isEncrypted || pages < 1 || pages > MAX_PDF_PAGES || xfa) return refused;
+    if (hasMarkup(doc)) return { error: "SG007", markup: true };
     return { pages };
   } catch {
     return refused; // unreadable, or encrypted (the loader refuses those)
@@ -129,7 +151,8 @@ export type StampInput = {
   signedAt: Date;
   timeZone: string;
   originalSha256: string;
-  opened: boolean;
+  // whether the signer saw the document before signing: opened it, saw it on the signing page, or neither (I14, review I3)
+  opened: "opened" | "shown" | null;
   consent: { version: number; sha256: string };
   events: CertificateEvent[];
   requestRef: string;
@@ -166,9 +189,10 @@ export function certificateLines(input: StampInput & { pages: number }): string[
     `Sent by: ${input.business}`,
     `Signer: ${input.signer.name} <${input.signer.email}>`,
     `Agreement to electronic records: version ${input.consent.version}, text SHA-256 ${input.consent.sha256}`,
-    `Opened the document before signing: ${input.opened ? "Yes" : "No"}`,
+    `Opened the document before signing: ${input.opened === "opened" ? "Yes, opened it" : input.opened === "shown" ? "Yes, shown on the signing page" : "No"}`,
     `Signature: ${input.method === "typed" ? "typed name" : "drawn by hand"}, adopted by pressing "Sign and agree"`,
     `Signed at: ${utc(input.signedAt)} (${local(input.signedAt, input.timeZone)})`,
+    ...signedFrom(input.events).map((line) => `Signed ${line.charAt(0).toLowerCase()}${line.slice(1)}`),
     "",
     `Events (UTC, then ${input.timeZone}):`,
     ...shown.map((e) => {
@@ -179,20 +203,30 @@ export function certificateLines(input: StampInput & { pages: number }): string[
   ];
 }
 
+// Where the signing came from, as its signed event recorded it (the caller adds that event: it is written with the same time).
+function signedFrom(events: CertificateEvent[]): string[] {
+  const signed = events.findLast((e) => e.kind === "signed");
+  return signed ? [`From IP ${signed.ip ?? "not recorded"}, ${(signed.userAgent ?? "no browser recorded").slice(0, 120)}`] : [];
+}
+
 /** The signed copy: a new document with the original's pages (form flattened; scripts, forms, links and attachments left behind, I8). */
 export async function stampSigned(input: StampInput): Promise<Uint8Array> {
   const source = await PDFDocument.load(input.original, LOAD);
   source.getForm().flatten(); // the filled-in values become page content before the pages are copied
+  // Nothing the pages point at past their content is copied (review I2): copyPages takes every object a page reaches, so links, page
+  // actions and attachments are cut from the source first, and no script or file sits in the signed copy, even unreachable.
+  for (const page of source.getPages()) {
+    page.node.delete(PDFName.of("Annots"));
+    page.node.delete(PDFName.of("AA"));
+  }
   const doc = await PDFDocument.create({ updateMetadata: false });
   const regular = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const script = await doc.embedFont(StandardFonts.TimesRomanItalic);
   const footer = winAnsi(`Signed electronically · Ref ${input.requestRef}`);
 
-  // ponytail: links and comments on the original pages are dropped with the scripts; keep link annotations without actions if clients ask.
+  // ponytail: links on the original pages are dropped with the scripts (markup is refused at send); keep plain URI links if clients ask.
   for (const page of await doc.copyPages(source, source.getPageIndices())) {
-    page.node.delete(PDFName.of("Annots"));
-    page.node.delete(PDFName.of("AA"));
     doc.addPage(page);
     page.drawText(footer, { x: 24, y: 12, size: 8, font: regular, color: rgb(0.2, 0.2, 0.2) });
   }
@@ -218,6 +252,7 @@ export async function stampSigned(input: StampInput): Promise<Uint8Array> {
     [
       ...wrap(`${input.signer.name} (${input.signer.email})`, regular, 11, WIDTH),
       `Signed ${local(input.signedAt, input.timeZone)} (${utc(input.signedAt)})`,
+      ...signedFrom(input.events),
       `Reference ${input.requestRef}`,
     ].map(winAnsi),
     regular,
