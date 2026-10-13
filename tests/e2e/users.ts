@@ -797,6 +797,12 @@ export async function dealContact(dealId: number): Promise<number> {
   return must(await adminClient().from("opportunities").select("contact_id").eq("id", dealId).single(), "find the deal's contact").contact_id!;
 }
 
+// A deal's status and stage key (Task 85b: the "Contract signed: deal won" workflow moved it).
+export async function dealStage(dealId: number): Promise<{ status: string; stage: string }> {
+  const row = must(await adminClient().from("opportunities").select("status, pipeline_stages!inner(key)").eq("id", dealId).single(), "read the deal's stage");
+  return { status: row.status, stage: (row.pipeline_stages as unknown as { key: string }).key };
+}
+
 // One statement as the local superuser (the CLI, never a linked database), for rows no API role may write.
 function superuser(sql: string) {
   execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", sql], { encoding: "utf8", stdio: "pipe" });

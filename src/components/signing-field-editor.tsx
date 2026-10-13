@@ -437,42 +437,29 @@ export function SigningFieldEditor({
           ))}
         </div>
         <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-4">
-          <SelectField label="Kind" id="tfield-kind" value={addKind} onChange={(event) => setAddKind(event.target.value as FieldKind)}>
+          <SelectField label="Kind of field to add" id="tfield-kind" value={addKind} onChange={(event) => setAddKind(event.target.value as FieldKind)}>
             {FIELD_KINDS.map((kind) => (
               <option key={kind} value={kind}>{FIELD_WORDS[kind]}</option>
             ))}
           </SelectField>
-          <SelectField label="Filled by" id="tfield-signer" value={addSigner} onChange={(event) => setAddSigner(Number(event.target.value))}>
+          <SelectField label="Who fills it" id="tfield-signer" value={addSigner} onChange={(event) => setAddSigner(Number(event.target.value))}>
             {signers.map((s, i) => (
               <option key={s.key} value={s.key}>{`Signer ${i + 1} (${s.role.trim() || "no role yet"})`}</option>
             ))}
           </SelectField>
-          <TextField label="Page" id="tfield-page" type="number" inputMode="numeric" min={1} max={Math.max(1, pageCount)} value={addPage} onChange={(event) => setAddPage(clamp(Math.trunc(Number(event.target.value) || 1), 1, Math.max(1, pageCount)))} />
+          <TextField label="On page" id="tfield-page" type="number" inputMode="numeric" min={1} max={Math.max(1, pageCount)} value={addPage} onChange={(event) => setAddPage(clamp(Math.trunc(Number(event.target.value) || 1), 1, Math.max(1, pageCount)))} />
           <Button type="button" id="tfield-add" disabled={!pdfSrc || pageCount === 0 || boxes.length >= MAX_FIELDS} onClick={() => addBox(addKind, addSigner, addPage)}>
             Add field
           </Button>
         </div>
 
-        {boxes.length > 0 && (
-          <div className="flex flex-col gap-2">
-            <p className="text-sm font-medium">{`Fields placed: ${boxes.length} of at most ${MAX_FIELDS}`}</p>
-            <ul className="flex flex-wrap gap-2">
-              {boxes.map((b) => (
-                <li key={b.key}>
-                  <Button type="button" variant={b.key === selected ? "default" : "outline"} size="sm" aria-pressed={b.key === selected} onClick={() => (setSelected(b.key), focusBox(b.key))}>
-                    {boxWords(b)}
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
+        <p className="text-sm font-medium">{`Fields placed: ${boxes.length} of at most ${MAX_FIELDS}`}</p>
 
         {chosen && (
           <fieldset className="flex min-w-0 flex-col gap-3 rounded-md border p-3">
             <legend className="text-sm font-medium">{`Selected: ${boxWords(chosen)}`}</legend>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-              <TextField label="Page" id="tbox-page" type="number" min={1} max={Math.max(1, pageCount)} value={chosen.page} onChange={(event) => changeBox(chosen.key, { page: clamp(Math.trunc(Number(event.target.value) || 1), 1, Math.max(1, pageCount)) })} />
+              <TextField label="Page of this field" id="tbox-page" type="number" min={1} max={Math.max(1, pageCount)} value={chosen.page} onChange={(event) => changeBox(chosen.key, { page: clamp(Math.trunc(Number(event.target.value) || 1), 1, Math.max(1, pageCount)) })} />
               {(["x", "y", "w", "h"] as const).map((part) => (
                 <TextField
                   key={part}
@@ -488,12 +475,12 @@ export function SigningFieldEditor({
               ))}
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <SelectField label="Kind of field" id="tbox-kind" value={chosen.kind} onChange={(event) => changeBox(chosen.key, { kind: event.target.value as FieldKind })}>
+              <SelectField label="Kind of this field" id="tbox-kind" value={chosen.kind} onChange={(event) => changeBox(chosen.key, { kind: event.target.value as FieldKind })}>
                 {FIELD_KINDS.map((kind) => (
                   <option key={kind} value={kind}>{FIELD_WORDS[kind]}</option>
                 ))}
               </SelectField>
-              <SelectField label="Filled by" id="tbox-signer" value={chosen.signer} onChange={(event) => changeBox(chosen.key, { signer: Number(event.target.value) })}>
+              <SelectField label="Who fills this field" id="tbox-signer" value={chosen.signer} onChange={(event) => changeBox(chosen.key, { signer: Number(event.target.value) })}>
                 {signers.map((s, i) => (
                   <option key={s.key} value={s.key}>{`Signer ${i + 1} (${s.role.trim() || "no role yet"})`}</option>
                 ))}
