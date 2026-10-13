@@ -754,3 +754,6 @@ Task 28b: minor (deferred): contact_dnd_set checks then deletes in two statement
 Task 28b: complete (commits 2e4fd40..40e1bf4, review clean after fix round 1).
 Task 29: implementer dispatched (opus; brief, verify, carries 1–13, EN123–EN126).
 Task 29: BASE f98e486.
+Task 29: implementer DONE_WITH_CONCERNS 56ee3e2, 2874768, 479a365, 704b1f6, 7a3ba70, dc2914e, a5f58ea, 702759f, 9541157 (after db reset + seed:packs + demo:seed: test:db 3946/70, unit 4418/166, int 300/32, typecheck/lint clean, gen:types none, build OK; whole e2e 255 passed / 3 failed / 11 not run — two from the pack v4 bump (fixed in 9541157), lenders.spec:74 unrelated; re-run settings, workflows, lenders, a2p, twilio, connections 74/74; demo:reset). EN123 applied (all guided); A2P read inside Twilio's daily poll; ai-agency pack v4. Concerns: Console page addresses assumed (re-check before release); fees re-checked each release; second migration a2p_account; A2P_SITE_BASE_URL test-only override skips the address guard when set; content-gate keyword list assumed (lawyer packet); Disconnect resets gate 5 without telling the agency deal.
+For Renan (next engine release): ai-agency pack moves to version 4 — seed:packs on staging.
+Task 29: task review dispatched (opus, 917ae8b..9541157).
