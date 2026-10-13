@@ -881,3 +881,4 @@ Task 83: minor (deferred): the Deleted-client answer on call-id steps comes befo
 Task 83: complete (commits 199a02e..cf83a7d, review approved after fix round 1).
 Carry → go-live checklist (calls): recording media with the Auth Token (verify row 57); one answered forward on a real account (ParentCallSid = inbound CallSid; answered event status in-progress).
 Task 84a: implementer dispatched (opus; task-84a-brief.md + task-84a-carries.md).
+Task 84a: BASE 567c9a5.
