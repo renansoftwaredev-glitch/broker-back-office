@@ -794,3 +794,5 @@ Task 70: fix round 2/5 (2 addressed, 0 open; commits 9ce3b49..acb94e5).
 Task 70: minor (deferred): ≥ 1,000 texts sharing one exact dateAdded instant leave a "more" cursor that throws on every poll (fix then: repeat that read once with a larger page limit); GHL's startDate inclusivity/format still [A] until the first real poll.
 Task 70: complete (commits 803498e..acb94e5, review clean after 2 fix rounds).
 Task 82: implementer dispatched (opus; brief, verify, carries 1–7, EN136).
+Task 82: BASE ef83073.
+Task 58: brief extracted (task-58-brief.md); verify-first dispatched (sonnet: Resend keys, domains, send + idempotency, webhooks + Svix signing, limits; Google/Microsoft mailbox limits → task-58-verify.md).
