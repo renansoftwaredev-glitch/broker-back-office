@@ -49,7 +49,7 @@ const deletedWords = (iso: string, timeZone: string) =>
 // its agency is a demo (sends are recorded, never made).
 export async function clientFacts(supabase: Supabase, clientId: number) {
   const [client, location, settings, connections, endpoints] = await Promise.all([
-    supabase.from("clients").select("name, timezone, booking_url, review_url, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(),
+    supabase.from("clients").select("name, timezone, booking_url, review_url, pack_key, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(),
     supabase.from("locations").select("phone, address").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
     supabase.from("messaging_settings").select("email_provider, sms_provider, a2p_status, a2p_provider").eq("client_id", clientId).maybeSingle(),
     supabase.from("connections").select("provider, status, scopes, account_ref").eq("client_id", clientId),
@@ -74,6 +74,7 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
     esign: false,
     // a connector is set up when its connection works; webhooks when the client has a webhook of its own
     connected: new Set([...live, ...(hooks.length ? ["webhooks"] : [])]),
+    statusOnly: isStatusOnly(business.pack_key), // gate 2a's clients (Task 30 fix round 1, M1)
   };
   const context: PlaceholderContext = {
     client: { name: business.name, timezone: business.timezone, booking_url: business.booking_url, review_url: business.review_url },

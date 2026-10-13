@@ -166,9 +166,6 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
     if (lifted.data === true) return "opt_in";
   }
   if (kind === "help" || contactId === null) return "reply";
-  // C or R to a reminder (Task 30), only after the opt-out, opt-in and help reading above, so a STOP is never one
-  const keyword = reminderKeyword(input.body);
-  if (keyword && Date.now() - Date.parse(input.receivedAt) <= REMINDER_READ_WITHIN_MS) await answerReminder(db, input, contactId, keyword);
   const added = await db.rpc("engine_event_add", {
     p_kind: "message.replied",
     p_source: input.provider,
@@ -179,24 +176,29 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
     p_payload: { match: { channel: "sms" } },
   });
   if (added.error) throw new DbError("queue the reply", added.error.code);
+  // C or R to a reminder (Task 30), only after the opt-out, opt-in and help reading above, so a STOP is never one; after the reply is
+  // queued, so a failure answering it never loses the reply too (fix round 1, M3)
+  const keyword = reminderKeyword(input.body);
+  if (keyword && Date.now() - Date.parse(input.receivedAt) <= REMINDER_READ_WITHIN_MS) await answerReminder(db, input, contactId, keyword);
   return "reply";
 }
 
-// C confirms the contact's next booked or confirmed appointment that has not started (the status trigger emits appointment.confirmed once,
-// and an appointment already confirmed changes nothing); R records the wish to move it and makes a task for the team. With no such
-// appointment the text is only a reply.
+// The text answers the contact's first booked or confirmed appointment that was ahead when it was received (fix round 1, M4: a late read
+// never answers a later visit); if that one has started since, or there is none, the text is only a reply. C confirms it (the status
+// trigger emits appointment.confirmed once, and one already confirmed changes nothing); R records the wish to move it and makes a task for
+// the team.
 async function answerReminder(db: ScopedDb, input: InboundText, contactId: number, keyword: ReminderKeyword) {
   const next = await db
-    .select("appointments", "id, opportunity_id, status")
+    .select("appointments", "id, opportunity_id, status, starts_at")
     .eq("contact_id", contactId)
     .in("status", ["booked", "confirmed"])
-    .gt("starts_at", new Date().toISOString())
+    .gt("starts_at", new Date(Date.parse(input.receivedAt)).toISOString())
     .order("starts_at")
     .limit(1)
     .maybeSingle();
   if (next.error) throw new DbError("find the appointment", next.error.code);
-  const visit = next.data as { id: number; opportunity_id: number | null; status: string } | null;
-  if (!visit) return;
+  const visit = next.data as { id: number; opportunity_id: number | null; status: string; starts_at: string } | null;
+  if (!visit || Date.parse(visit.starts_at) <= Date.now()) return;
   if (keyword === "confirm") {
     if (visit.status === "confirmed") return;
     const confirmed = await db.update("appointments", { status: "confirmed" }).eq("id", visit.id).eq("status", "booked");

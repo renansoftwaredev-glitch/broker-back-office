@@ -139,3 +139,25 @@ test("a text with an email fallback also needs email, reads the fallback's value
   // one text without a fallback keeps the plain words
   expect(workflowNeeds(def([both, sms]), { ...ready, sms: false, a2p: "not_started" })).toEqual(["Connect Twilio to send texts", "Texts wait for A2P approval"]);
 });
+
+// Task 30 fix round 1 (M2): once A2P is approved a text without a connection does not go by email (it fails at the sender), so the
+// "until then" is left out
+test("with A2P approved, a lost texting connection says only what to connect", () => {
+  const both: WorkflowNode = { id: "n_text0002", type: "action", kind: "send_sms", params: { body: "Hi", email_fallback: { subject: "Hi", body: "Hi" } }, purpose: "transactional" };
+  expect(workflowNeeds(def([both]), { ...ready, sms: false, a2p: "approved" })).toEqual(["Connect Twilio to send texts"]);
+});
+
+// Task 30 fix round 1 (M1): a status-only client (funding, credit repair) texts through GoHighLevel only, and only status, document, stip
+// and appointment texts (gate 2a); any other text always goes by email
+test("a status-only client is told to turn on GoHighLevel texting, and a text gate 2a refuses goes by email", () => {
+  const lead: WorkflowNode = { id: "n_text0003", type: "action", kind: "send_sms", params: { body: "Hi", email_fallback: { subject: "Hi", body: "Hi" } }, purpose: "transactional" };
+  const visit: WorkflowNode = { ...lead, id: "n_text0004", content_class: "appointment" } as WorkflowNode;
+  const ask: WorkflowNode = { ...lead, id: "n_text0005", purpose: "marketing" } as WorkflowNode;
+  const funding = { ...ready, sms: false, a2p: "not_started", statusOnly: true };
+  expect(workflowNeeds(def([lead]), funding)).toEqual(["This text goes by email"]);
+  expect(workflowNeeds(def([lead, ask]), funding)).toEqual(["These texts go by email"]);
+  expect(workflowNeeds(def([visit, ask]), funding)).toEqual(["Turn on GoHighLevel texting (email goes until then)", "Texts go by email until A2P is approved", "This text goes by email"]);
+  expect(workflowNeeds(def([visit]), { ...funding, sms: true, a2p: "approved" })).toEqual([]);
+  // one it refuses with no email fallback: the plain rule
+  expect(workflowNeeds(def([sms]), funding)).toEqual(["Only status, document, stip and appointment texts go to this client's customers"]);
+});

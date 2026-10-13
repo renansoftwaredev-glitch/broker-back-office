@@ -481,3 +481,24 @@ test("a funding client's from-name with a claim is refused like the same words i
   const subjectPromise = await simulateRun(def([email("n_mail0001", "Double your revenue", "Hello")]), lookups());
   expect(promise[0]).toMatchObject({ kind: "step_failed", reason: subjectPromise[0]!.reason });
 });
+
+// Task 30 fix round 1 (EN146): as the executor, a text about a visit the gate would hold to the visit's start or later is not held: its
+// email goes now, or with no email the step is skipped
+test("a visit's text held past the visit's start would send its email now, or be skipped without one", async () => {
+  const visit = { ...context, appointment: { starts_at: "2026-10-11T16:00:00Z" } };
+  const quiet: GateDecision = { decision: "hold", reason: "QUIET_HOURS", until: "2026-10-11T17:00:00Z" };
+  const gate = vi.fn(async (channel: "sms" | "email") => (channel === "sms" ? quiet : send));
+  const withEmail = text("n_text0001", "See you soon", { content_class: "appointment", params: { body: "See you soon", email_fallback: { subject: "See you", body: "See you soon" } } });
+  const steps = await simulateRun(def([withEmail]), lookups({ gate, context: visit }));
+  expect(steps[0]).toMatchObject({ kind: "blocked", reason: "VISIT_STARTS_FIRST", detail: { channel: "sms", then: "email" } });
+  expect(steps[1]).toMatchObject({ kind: "step_done", detail: { channel: "email" } });
+  expect(steps.some((s) => s.kind === "held")).toBe(false);
+
+  const alone = await simulateRun(def([text("n_text0001", "See you soon", { content_class: "appointment" })]), lookups({ gate, context: visit }));
+  expect(alone[0]).toMatchObject({ kind: "skipped", reason: "VISIT_STARTS_FIRST", text: "Skipped: the visit starts before texts may go." });
+
+  // a hold that ends before the visit still holds
+  const early = vi.fn(async () => ({ decision: "hold", reason: "QUIET_HOURS", until: "2026-10-11T15:30:00Z" }) as GateDecision);
+  const held = await simulateRun(def([text("n_text0001", "See you soon", { content_class: "appointment" })]), lookups({ gate: early, context: visit }));
+  expect(held[0]).toMatchObject({ kind: "held", reason: "QUIET_HOURS" });
+});

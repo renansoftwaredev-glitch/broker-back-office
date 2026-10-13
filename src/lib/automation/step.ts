@@ -950,6 +950,19 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
 // opted out, or follows on_fail (a task by default). A second GATE_ERROR in a row blocks (fail closed, spec 5).
 async function gateDecision(ctx: StepContext, node: ActionNode, spec: ActionSpec, channel: "sms" | "email", decision: GateDecision, fallback: Texts | null) {
   const reason = decision.reason ?? "GATE_ERROR";
+  // EN146: a text about a visit is never held to the visit's start or later (quiet hours end at 9:00 at the earliest, so an early visit's
+  // texts would arrive after it began): its email goes now, through its own gate (email has no quiet hours), else the step is skipped
+  if (decision.decision === "hold" && reason !== "GATE_ERROR" && channel === "sms" && decision.until && (node.content_class === "appointment" || ctx.run.subject_type === "appointment")) {
+    const visit = await loadAppointment(ctx.db, ctx.run, ctx.now);
+    if (visit && Date.parse(decision.until) >= Date.parse(visit.starts_at)) {
+      if (fallback) {
+        line(ctx, "blocked", "VISIT_STARTS_FIRST", { channel, then: "email" });
+        return sendMessage(ctx, node, spec, "email", fallback, null);
+      }
+      line(ctx, "skipped", "VISIT_STARTS_FIRST", {});
+      return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
+    }
+  }
   if (decision.decision === "hold" && !(reason === "GATE_ERROR" && ctx.run.error_code === "GATE_ERROR")) {
     const waiting = await hold(ctx, decision.until ?? iso(ctx.now + GATE_ERROR_HOLD_MS), reason);
     if (waiting && reason === "ZONE_NEEDED") await zoneTask(ctx);

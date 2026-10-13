@@ -532,9 +532,9 @@ const withoutKeys = (params: Params, keys: string[]) => Object.fromEntries(Objec
 export function ParamFields({ id, fields, params, textFields = [], where, onChange }: { id: string; fields: ParamField[]; params: Params; textFields?: string[]; where: "step" | "trigger"; onChange: (params: Params) => void }) {
   return fields.map((field) => (
     <div key={field.key} className="flex min-w-0 flex-col gap-2">
-      <ParamInput id={`${id}-${field.key}`} field={field} params={params} where={where} onChange={onChange} />
+      <ParamInput id={`${id}-${field.key.replace(".", "-")}`} field={field} params={params} where={where} onChange={onChange} />
       {textFields.includes(field.key) && (
-        <InsertValue id={`${id}-${field.key}-insert`} onInsert={(token) => onChange(withValue(params, field.key, `${textValue(params, field.key) ?? ""}${token}`))} />
+        <InsertValue id={`${id}-${field.key.replace(".", "-")}-insert`} onInsert={(token) => onChange(withValue(params, field.key, `${textValue(params, field.key) ?? ""}${token}`))} />
       )}
     </div>
   ));

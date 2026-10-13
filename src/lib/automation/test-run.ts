@@ -233,6 +233,16 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
       }
       const reason = decision.reason ?? "GATE_ERROR";
       const until = decision.until ? Date.parse(decision.until) : Number.NaN;
+      // EN146 (step.ts gateDecision): a visit's text is never held to the visit's start or later
+      const visitAt = lookups.context.appointment ? Date.parse(lookups.context.appointment.starts_at) : Number.NaN;
+      if (decision.decision === "hold" && reason !== "GATE_ERROR" && channel === "sms" && (node.content_class === "appointment" || def.settings.subject === "appointment") && until >= visitAt) {
+        if (fallback !== null) {
+          steps.push({ nodeId: node.id, kind: "blocked", reason: "VISIT_STARTS_FIRST", detail: { channel, then: "email" }, rendered, text: `Would not send: ${reasonText("VISIT_STARTS_FIRST")}. It would send the email instead.` });
+          return message(node, spec, "email", fallback, null);
+        }
+        steps.push({ nodeId: node.id, kind: "skipped", reason: "VISIT_STARTS_FIRST", text: `Skipped: ${reasonText("VISIT_STARTS_FIRST")}.` });
+        return next;
+      }
       if (decision.decision === "hold") {
         const detail = Number.isNaN(until) ? undefined : { until: iso(until) };
         // these holds wait on a person or on the gate itself: the run stays here

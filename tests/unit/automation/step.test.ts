@@ -702,6 +702,41 @@ describe("history details the run log reads", () => {
     expect(db.lines).toEqual([expect.objectContaining({ kind: "blocked", reason_code: "NO_CONSENT", detail: { channel: "sms", then: "task" } })]);
   });
 
+  // Task 30 fix round 1 (EN146): a text about a visit is never held to a time at or after the visit's start
+  describe("an appointment text held past the visit's start", () => {
+    const start = NOW + 3_600_000; // the visit at 16:00 UTC; the gate holds the text to 17:00 (its quiet hours end)
+    const visit = {
+      appointments: (filters: Record<string, unknown>) => ({
+        data: filters.id === 9 ? { id: 9, contact_id: 4, title: "Visit", starts_at: iso(start), ends_at: iso(start + 3_600_000), status: "booked", source: "manual", external_id: null } : null,
+      }),
+    };
+    const quiet = (until: number) => ({ data: { go: false, decision: "hold", reason: "QUIET_HOURS", until: iso(until), first_sms: false } });
+    const reminder = (params: Record<string, unknown>): WorkflowNode => ({ id: "n_text0001", type: "action", kind: "send_sms", params, purpose: "transactional", content_class: "appointment" });
+    const forVisit = { subject_type: "appointment", subject_id: 9 } as const;
+
+    test("with an email fallback the email goes now, through its own gate, and the text never waits", async () => {
+      email.send.mockClear();
+      const db = stub({ engine_begin: (_args, n) => (n === 1 ? quiet(start + 3_600_000) : {}) }, null, null, visit);
+      await runStep(context(db.db, [reminder({ body: "See you soon.", email_fallback: { subject: "See you", body: "See you soon." } }), after], forVisit));
+      expect(db.names()).not.toContain("engine_hold");
+      expect(db.rpcs.filter((r) => r.name === "engine_begin").map((r) => (r.args.p_send as { channel: string }).channel)).toEqual(["sms", "email"]);
+      expect(email.send).toHaveBeenCalledTimes(1);
+      expect(db.lines[0]).toEqual(expect.objectContaining({ kind: "blocked", reason_code: "VISIT_STARTS_FIRST", detail: { channel: "sms", then: "email" } }));
+    });
+
+    test("with no fallback the step is skipped with a plain line, and a hold that ends before the visit still holds", async () => {
+      const db = stub({ engine_begin: () => quiet(start) }, null, null, visit);
+      await runStep(context(db.db, [reminder({ body: "See you soon." }), after], forVisit));
+      expect(db.names()).not.toContain("engine_hold");
+      expect(db.lines).toEqual([expect.objectContaining({ kind: "skipped", reason_code: "VISIT_STARTS_FIRST" })]);
+      expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+
+      const early = stub({ engine_begin: () => quiet(start - 60_000) }, null, null, visit);
+      await runStep(context(early.db, [reminder({ body: "See you soon." }), after], forVisit));
+      expect(early.call("engine_hold")).toMatchObject({ p_reason: "QUIET_HOURS" });
+    });
+  });
+
   test("a text blocked with an email fallback says the email follows", async () => {
     const blocked = { data: { go: false, decision: "block", reason: "NO_CONSENT", fallback: "email", first_sms: false } };
     const held = { data: { go: false, decision: "hold", reason: "CLOSED_DAY", until: "2026-10-13 05:00:00+00", first_sms: false } };

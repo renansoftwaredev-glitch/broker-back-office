@@ -22,6 +22,9 @@ export type NeedsStatus = {
   esign: boolean;
   connected: Set<string>;
   gaps: string[];
+  // a funding or credit-repair client (isStatusOnly): texts through GoHighLevel only, and only status, document, stip and appointment texts
+  // (gate 2a); every other text goes by email
+  statusOnly?: boolean;
 };
 
 const actions = (def: Def) => walkNodes(def).flatMap(({ node }) => (node.type === "action" ? [node] : []));
@@ -97,13 +100,22 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
     out.push(emailSenderWait(status.sending, status.connected) ?? (sender ? `Connect ${sender} to send email` : "Choose an email sender in the sending settings"));
   }
   if (needs.has("sms_provider")) {
-    // every text has an email fallback (Task 30): until texts can go, the gate refuses them (A2P, gate 5) and the email goes instead
-    const texts = actions(def).filter((node) => node.kind === "send_sms");
-    const emailed = texts.length > 0 && texts.every(hasFallback);
-    // GoHighLevel texting is a switch on the client's GHL connection (Task 70), not a connection of its own
-    const connect = status.sending?.sms_provider === "ghl" ? "Turn on GoHighLevel texting" : `Connect ${senderName("sms_provider", status.sending)} to send texts`;
-    if (!status.sms) out.push(emailed ? `${connect} (email goes until then)` : connect);
-    if (status.a2p !== "approved") out.push(emailed ? "Texts go by email until A2P is approved" : "Texts wait for A2P approval");
+    const all = actions(def).filter((node) => node.kind === "send_sms");
+    // a status-only client's texts that gate 2a always refuses (Task 30 fix round 1, M1): they never go as texts, whatever is connected
+    const refused = status.statusOnly ? all.filter((node) => node.purpose !== "transactional" || !node.content_class) : [];
+    const texts = all.filter((node) => !refused.includes(node));
+    // every text has an email fallback (Task 30): until A2P is approved the gate refuses them (gate 5) and the email goes instead; after
+    // it, a text with no connection fails at the sender, so no email is promised (M2)
+    const emailed = texts.length > 0 && texts.every(hasFallback) && status.a2p !== "approved";
+    if (texts.length) {
+      // GoHighLevel texting is a switch on the client's GHL connection (Task 70), not a connection of its own; a status-only client texts
+      // through it only
+      const connect = status.statusOnly || status.sending?.sms_provider === "ghl" ? "Turn on GoHighLevel texting" : `Connect ${senderName("sms_provider", status.sending)} to send texts`;
+      if (!status.sms) out.push(emailed ? `${connect} (email goes until then)` : connect);
+      if (status.a2p !== "approved") out.push(emailed ? "Texts go by email until A2P is approved" : "Texts wait for A2P approval");
+    }
+    if (refused.length && refused.every(hasFallback)) out.push(refused.length === 1 ? "This text goes by email" : "These texts go by email");
+    else if (refused.length) out.push("Only status, document, stip and appointment texts go to this client's customers");
   }
   if (needs.has("payment_provider") && !status.payments) out.push("Connect a payment provider");
   if (needs.has("calendar_provider") && !status.calendar) out.push("Connect a calendar");
