@@ -20,8 +20,7 @@ export type InboundClass = "opt_out_keyword" | "opt_out_phrase" | "opt_in" | "he
 export type InboundOutcome = "opt_out" | "opt_in" | "reply" | "duplicate" | "no_number";
 
 // Case, full-width letters, punctuation and extra spaces never matter (CTIA 5.1.3, verify row 44). An apostrophe is dropped ("don't" is
-// "dont"); any other punctuation separates words ("stop,please"). "optout" is read as "opt out": Twilio's handling of it and of
-// "opt-out" is undocumented (rows 10, 13), so all three get Trifecta's one confirmation (review M4).
+// "dont"); any other punctuation separates words ("stop,please"; "Opt-out" reads as the FCC's two words "opt out", review M4).
 const normalise = (text: string) =>
   text
     .normalize("nfkc".toUpperCase()) // NFKC, written so no upper-case literal reads as an engine reason code
@@ -29,9 +28,10 @@ const normalise = (text: string) =>
     .replace(/['‘’`]/g, "")
     .replace(/[\p{P}\p{S}]/gu, " ")
     .replace(/\s+/g, " ")
-    .trim()
-    .replace(/\boptout\b/g, "opt out");
-const KEYWORDS = new Set<string>(OPT_OUT_KEYWORDS.filter((k) => k !== "optout")); // optout is read as the phrase "opt out"
+    .trim();
+const KEYWORDS = new Set<string>(OPT_OUT_KEYWORDS);
+// [A] a text this short is also read with its spaces taken out, so a keyword spelt out ("S.T.O.P") or broken ("un-subscribe") counts
+const COLLAPSE_MAX_LETTERS = 12;
 const PHRASES = OPT_OUT_PHRASES.map(normalise);
 const E164 = /^\+[1-9]\d{1,14}$/;
 const OPT_IN = new Set(["start", "yes", "unstop"]);
@@ -41,7 +41,7 @@ const FILLER = new Set(["please", "pls", "plz", "now", "thanks", "thank", "you",
 
 /**
  * How a text is read (EN118). With Twilio's `OptOutType` (only when the client turned Advanced Opt-Out on, row 19) Twilio already matched
- * and replied, so it is trusted. Otherwise: one keyword alone is opt_out_keyword; keywords with only polite filler, "no more", or a phrase
+ * and replied, so it is trusted. Otherwise: one keyword alone, or spelt out in a short text, is opt_out_keyword; keywords with only polite filler, "no more", or a phrase
  * anywhere is opt_out_phrase; START/YES/UNSTOP alone is opt_in (it acts only when there is a suppression to lift, EN120); HELP/INFO alone
  * is help (Twilio answers it); anything else, a keyword inside an ordinary sentence ("Stop by at 3") included, is a reply.
  */
@@ -54,6 +54,12 @@ export function classifyInbound(body: string, optOutType?: string | null): Inbou
   if (KEYWORDS.has(text)) return "opt_out_keyword";
   if (OPT_IN.has(text)) return "opt_in";
   if (HELP.has(text)) return "help";
+  if ((text.match(/\p{L}/gu)?.length ?? 0) <= COLLAPSE_MAX_LETTERS) {
+    const collapsed = text.replaceAll(" ", "");
+    // "opt out" in pieces is the FCC's two words, which Twilio's one-word matcher does not catch: Trifecta confirms it (row 14)
+    if (collapsed === "optout") return "opt_out_phrase";
+    if (KEYWORDS.has(collapsed)) return "opt_out_keyword";
+  }
   const core = text.split(" ").filter((word) => word && !FILLER.has(word));
   if ((core.length > 0 && core.every((word) => KEYWORDS.has(word))) || core.join(" ") === "no more") return "opt_out_phrase";
   if (PHRASES.some((phrase) => ` ${text} `.includes(` ${phrase} `))) return "opt_out_phrase";

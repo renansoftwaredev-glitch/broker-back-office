@@ -13,8 +13,7 @@ test("the keywords are Twilio's eight, and the phrases the build's own list", ()
 describe("classifyInbound", () => {
   test.each<[string, string]>([
     // each keyword alone, any case, with punctuation or spaces around it
-    // each keyword alone but OPTOUT, whose Twilio handling is undocumented (review M4: it is read as "opt out" below)
-    ...OPT_OUT_KEYWORDS.filter((k) => k !== "optout").map((k) => [k.toUpperCase(), "opt_out_keyword"] as [string, string]),
+    ...OPT_OUT_KEYWORDS.map((k) => [k.toUpperCase(), "opt_out_keyword"] as [string, string]),
     ["stop", "opt_out_keyword"],
     ["sToP", "opt_out_keyword"],
     ["  Stop.  ", "opt_out_keyword"],
@@ -33,10 +32,18 @@ describe("classifyInbound", () => {
     // punctuation between words is a space (review M4)
     ["stop,please", "opt_out_phrase"],
     ["STOP.Thanks", "opt_out_phrase"],
-    // "opt-out", "opt out" and "optout" are one thing: one Trifecta confirmation (review M4)
+    // OPTOUT alone is Twilio's keyword (EN118); "Opt-out" and "opt out" are the FCC's two words, which Twilio does not catch
+    ["OPTOUT", "opt_out_keyword"],
     ["Opt-out", "opt_out_phrase"],
-    ["OPTOUT", "opt_out_phrase"],
     ["optout please", "opt_out_phrase"],
+    // a keyword spelt out letter by letter, or broken by punctuation (fix round 2: collapsed letters, at most 12)
+    ["S.T.O.P", "opt_out_keyword"],
+    ["s t o p", "opt_out_keyword"],
+    ["un-subscribe", "opt_out_keyword"],
+    ["Q-U-I-T!", "opt_out_keyword"],
+    // short ordinary texts are not collapsed into a keyword
+    ["see you", "reply"],
+    ["the end", "reply"],
     // every phrase, alone and inside a sentence (Twilio catches none of them)
     ...OPT_OUT_PHRASES.map((p) => [p, "opt_out_phrase"] as [string, string]),
     ["OPT OUT", "opt_out_phrase"],
