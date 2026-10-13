@@ -53,10 +53,16 @@ test.describe.serial("team alerts", () => {
     await expect(alerts.getByRole("link", { name: "New lead: Kim" })).toHaveAttribute("href", `/clients/${clientId}/workflows`);
     await expect(alerts.getByRole("listitem").first()).toContainText(CLIENT);
 
-    await page.getByRole("button", { name: "Mark all read" }).click();
+    // by keyboard; the button stays where the focus is, now dimmed (review M2, WCAG 2.4.3)
+    const markAll = page.getByRole("button", { name: "Mark all read" });
+    await markAll.focus();
+    await page.keyboard.press("Enter");
     await expect(page.getByRole("status").filter({ hasText: "All alerts are marked read." })).toBeVisible();
     await expect(page.getByRole("button", { name: "Alerts", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Mark all read" })).toBeHidden();
+    await expect(markAll).toHaveAttribute("aria-disabled", "true");
+    await expect(markAll).toBeFocused();
+    await page.keyboard.press("Enter"); // nothing left to mark: no second request, no error
+    await expect(page.locator("#alerts-error")).toHaveCount(0);
   });
 
   test("the alerts page works at 375 px and passes axe", async ({ page }) => {

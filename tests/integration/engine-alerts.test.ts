@@ -146,7 +146,8 @@ test("an older Notify the team step still makes a task and an email", async () =
   expect(await alertsOf(c)).toEqual([]);
 });
 
-test("the same alert from the same workflow within 10 minutes shows once, with a count", async () => {
+// review M1: the same words merge only for the same page, so each lead's alert opens that lead (same text and link: team_alerts.test.sql)
+test("three leads in a burst with the same words are three alerts, each opening its own lead", async () => {
   const c = await client("Burst");
   await publishWorkflow(fx, { id: c }, flow([notice({ to: { user_id: owner.id }, channels: ["in_app"], message: "A new lead came in" })]));
   await contact(c);
@@ -154,7 +155,10 @@ test("the same alert from the same workflow within 10 minutes shows once, with a
   await contact(c, { first_name: "Cy", email: "cy@example.test" });
   await tick();
 
-  expect(await alertsOf(c)).toEqual([{ user_id: owner.id, text: "A new lead came in", link: expect.stringMatching(new RegExp(`^/clients/${c}/contacts/\\d+$`)), repeats: 3 }]);
+  const leads = ok(await admin.from("contacts").select("id").eq("client_id", c).order("id"), "read the contacts");
+  const alerts = await alertsOf(c);
+  expect(alerts.map((a) => [a.text, a.repeats])).toEqual([["A new lead came in", 1], ["A new lead came in", 1], ["A new lead came in", 1]]);
+  expect(alerts.map((a) => a.link).sort()).toEqual(leads.map((k) => `/clients/${c}/contacts/${k.id}`).sort());
 });
 
 test("the task and the alert never keep a link token, even one the message asks for", async () => {

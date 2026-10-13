@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(41);
+select plan(45);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -109,13 +109,25 @@ select pg_temp.add((select m from fx), 'SSN 123-45-6789, card 4111 1111 1111 111
 select is((select text ~ '6789|1111|AAAA' from notifications where engine_key = 'red:1'), false,
   'the stored text never holds an SSN, a card number or a link token');
 select is((select link from notifications where engine_key = 'red:1'), '/clients/' || (select a from fx) || '/contacts/1', 'the alert keeps its link in the app');
--- the cap: M has 1 alert this hour; 49 more fill it, and the 51st and 52nd go into one line
-do $$ begin for i in 1..51 loop perform pg_temp.add((select m from fx), 'Lead ' || i, 'cap:' || i); end loop; end $$;
+-- review M3: unsubscribe and review link tokens are masked too (private.redact_text, every caller)
+select pg_temp.add((select m from fx), 'Opt out: https://app.test/u/eyJjIjoxfQ.' || repeat('B', 43) || ' review /r/eyJjIjoxfQ.' || repeat('C', 43), 'red:2');
+select is((select text from notifications where engine_key = 'red:2'), 'Opt out: [unsubscribe link] review [review link]',
+  'the stored text never holds an unsubscribe or a review link token');
+-- review M1: the same text from the same workflow merges only for the same page; another lead's alert stays its own, with its own link
+select public.notification_add((select a from fx), (select m from fx), 'Same words', '/clients/' || (select a from fx) || '/contacts/1', 'link:1');
+select public.notification_add((select a from fx), (select m from fx), 'Same words', '/clients/' || (select a from fx) || '/contacts/2', 'link:2');
+select is((select string_agg(link || '×' || repeats, ' | ' order by id) from notifications where text = 'Same words'),
+  '/clients/' || (select a from fx) || '/contacts/1×1 | /clients/' || (select a from fx) || '/contacts/2×1', 'the same text with another link is another alert');
+select public.notification_add((select a from fx), (select m from fx), 'Same words', '/clients/' || (select a from fx) || '/contacts/2', 'link:3');
+select is((select repeats from notifications where text = 'Same words' and link like '%/contacts/2'), 2, 'the same text and link is one alert with a count');
+select is((select count(*) from notifications where text = 'Same words'), 2::bigint, '... and no third row');
+-- the cap: M has 4 alerts this hour; 46 more fill it, and the 47th and 48th go into one line
+do $$ begin for i in 1..48 loop perform pg_temp.add((select m from fx), 'Lead ' || i, 'cap:' || i); end loop; end $$;
 select is((select count(*) from notifications where user_id = (select m from fx) and engine_key not like 'more:%'), 50::bigint,
   'at most 50 alerts a member an hour for a client');
 select is((select repeats || ' ' || (read_at is null) from notifications where user_id = (select m from fx) and engine_key like 'more:%'), '2 true',
   'the rest are counted in one line');
-select pg_temp.add((select m from fx), 'Lead 52', 'cap:52');
+select pg_temp.add((select m from fx), 'Lead 49', 'cap:49');
 select is((select count(*) from notifications where user_id = (select m from fx)), 51::bigint, '... which stays one line');
 reset role;
 update clients set deleted_at = now(), deleted_from_status = 'active', status = 'archived' where name = 'C';

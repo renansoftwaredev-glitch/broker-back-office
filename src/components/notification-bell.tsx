@@ -149,7 +149,8 @@ export function NotificationBell() {
   );
 }
 
-/** "Mark all read": one click; the bell reads again at once. */
+/** "Mark all read": one click; the bell reads again at once. The button stays where it is, dimmed (aria-disabled, never disabled) while
+ *  it is sent and when nothing is unread, so the focus is never lost (review M2, WCAG 2.4.3). */
 export function MarkAllRead({ unread }: { unread: number }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
@@ -157,6 +158,7 @@ export function MarkAllRead({ unread }: { unread: number }) {
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || unread === 0) return;
     setDone(null);
     if (!(await submit(() => markAllAlertsRead()))) return;
     setDone("All alerts are marked read.");
@@ -166,11 +168,9 @@ export function MarkAllRead({ unread }: { unread: number }) {
 
   return (
     <form method="post" onSubmit={onSubmit} noValidate className="flex flex-wrap items-center gap-3">
-      {unread > 0 && (
-        <Button type="submit" variant="secondary" disabled={busy}>
-          Mark all read
-        </Button>
-      )}
+      <Button type="submit" variant="secondary" aria-disabled={busy || unread === 0} className="aria-disabled:opacity-50">
+        Mark all read
+      </Button>
       <p role="status" className="text-sm">
         {done}
       </p>
