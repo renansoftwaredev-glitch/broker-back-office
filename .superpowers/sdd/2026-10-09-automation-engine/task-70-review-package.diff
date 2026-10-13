@@ -1,0 +1,2802 @@
+92916ea test(ghl): the pre-send failure test pins the retry ladder's wait past the tick
+cc3a076 fix(ghl): a GoHighLevel read or contact upsert that fails before a text is sent is tried again, never an unknown outcome; needs say Turn on GoHighLevel texting
+ed25d86 feat(ghl): the GoHighLevel texting card: Text through GoHighLevel then Turn on, the owner's campaign tick, one sentence on what is missing; Text through on the sending rules, GoHighLevel only for funding and credit
+1a8002d feat(ghl): text through the client's GoHighLevel account behind the send gate; replies and STOP from GHL by polling
+9264cd9 feat(db): ghl_a2p_confirm: owners and admins confirm the client's own GoHighLevel texting campaign by hand, audited
+ .../[clientId]/settings/connections/page.tsx       |  14 +-
+ src/components/connections-panel.tsx               |  23 +-
+ src/components/ghl-texting-card.tsx                | 168 ++++++++++
+ src/components/sending-rules-form.tsx              |  18 +-
+ src/lib/actions/connections.ts                     |  93 +++++-
+ src/lib/audit/labels.ts                            |   2 +
+ src/lib/automation/catalog.ts                      |   7 +-
+ src/lib/automation/describe.ts                     |  10 +
+ src/lib/automation/errors.ts                       |   3 +
+ src/lib/automation/load.ts                         |   5 +-
+ src/lib/automation/needs.ts                        |   4 +-
+ src/lib/automation/polls.ts                        |   9 +-
+ src/lib/automation/run.ts                          |   4 +-
+ src/lib/automation/step.ts                         |   6 +
+ src/lib/connectors/ghl-sms/inbound.ts              |  78 +++++
+ src/lib/connectors/ghl-sms/sms.ts                  | 126 ++++++++
+ src/lib/connectors/ghl-sms/spec.ts                 |  55 ++++
+ src/lib/connectors/sms.ts                          |   7 +-
+ src/lib/database.types.ts                          |   3 +
+ src/lib/ghl/client.ts                              |  30 +-
+ src/lib/ghl/types.ts                               |  24 +-
+ src/lib/sync/import-contacts.ts                    |  17 +-
+ supabase/migrations/20261013073914_ghl_sms.sql     |  35 +++
+ supabase/tests/ghl_sms.test.sql                    |  88 ++++++
+ tests/e2e/connections.spec.ts                      |   2 +-
+ tests/e2e/ghl-texting.spec.ts                      |  86 +++++
+ tests/e2e/mock-ghl.ts                              |  68 +++-
+ tests/e2e/users.ts                                 |   6 +
+ tests/integration/connectors-ghl-sms.test.ts       | 349 +++++++++++++++++++++
+ tests/unit/admin-client-guard.test.ts              |   5 +
+ tests/unit/audit/labels.test.ts                    |   2 +-
+ tests/unit/automation/errors.test.ts               |   2 +-
+ tests/unit/automation/needs.test.ts                |   2 +
+ tests/unit/connectors/ghl-sms.test.ts              | 110 +++++++
+ tests/unit/sync/import-contacts.test.ts            |  16 +
+ 35 files changed, 1441 insertions(+), 36 deletions(-)
+diff --git a/src/app/(app)/clients/[clientId]/settings/connections/page.tsx b/src/app/(app)/clients/[clientId]/settings/connections/page.tsx
+index ce8bfd3..3c9f7aa 100644
+--- a/src/app/(app)/clients/[clientId]/settings/connections/page.tsx
++++ b/src/app/(app)/clients/[clientId]/settings/connections/page.tsx
+@@ -12,76 +12,79 @@ import { createServerSupabase } from "@/lib/supabase/server";
+ 
+ export const metadata = { title: "Connection settings" };
+ 
+ const isA2pStatus = (value: string): value is A2pStatus => (A2P_STATUSES as readonly string[]).includes(value);
+ 
+ // A client's connections (engine Task 15): the connection cards, its webhooks, its sending rules, pausing its workflows, and the links its
+ // messages carry. Every member who reaches the client reads all of it; owners and admins change it (EF21). The Google sign-in comes back
+ // here with ?connected=google or ?error=<kind> (Task 20): the words for it are shown at the top, and any other value shows nothing.
+ 
+ // The defaults the gate reads when a client has no sending settings yet (messaging_settings' column defaults).
+-const DEFAULT_RULES: SendingRules = { quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 3, sms_per_day: 5, hold_all: false, held_workflow_ids: [] };
++const DEFAULT_RULES: SendingRules = { quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 3, sms_per_day: 5, hold_all: false, held_workflow_ids: [], sms_provider: "twilio" };
+ 
+ // The address senders post to, or null while APP_URL is not set (the card says so).
+ const addressOf = (publicId: string) => {
+   try {
+     return appUrl(`/api/hooks/in/${publicId}`);
+   } catch {
+     return null;
+   }
+ };
+ 
+ export default async function ConnectionsPage({ params, searchParams }: PageProps<"/clients/[clientId]/settings/connections">) {
+   const clientId = parseId((await params).clientId);
+   const returned = googleReturnNotice(await searchParams);
+   const supabase = await createServerSupabase();
+-  const [client, powers, userId, links, connections, endpoints, settings, workflows, numbers] = await Promise.all([
++  const [client, powers, userId, links, connections, endpoints, settings, workflows, numbers, ghl] = await Promise.all([
+     getClient(clientId),
+     getClientPowers(clientId),
+     getUserId(),
+     // the agency's alert client (Task 21): its foreign key names the embed, alert_client_id being a second link between the two tables
+     supabase.from("clients").select("booking_url, review_url, agency_id, agencies!clients_agency_id_fkey(alert_client_id)").eq("id", clientId).maybeSingle(),
+     supabase.from("connections").select("provider, status, last_error_code, scopes").eq("client_id", clientId),
+     supabase
+       .from("webhook_endpoints")
+       .select("id, name, direction, public_id, url_domain, enabled, last_delivery_at, last_status, lead_source, mapping, preset, auth_mode, header_name, payload_key_path, id_path, field_list")
+       .eq("client_id", clientId)
+       .order("name")
+       .order("id"),
+     supabase
+       .from("messaging_settings")
+-      .select("quiet_start, quiet_end, sunday_start, marketing_sms_per_day, sms_per_day, holds, paused_reason, a2p_status, a2p_provider")
++      .select("quiet_start, quiet_end, sunday_start, marketing_sms_per_day, sms_per_day, holds, paused_reason, a2p_status, a2p_provider, sms_provider")
+       .eq("client_id", clientId)
+       .maybeSingle(),
+     // live and in Deleted: a held workflow in Deleted keeps its hold (saveSendingRules), and the form says so (final review C-I1)
+     supabase.from("workflows").select("id, name, deleted_at").eq("client_id", clientId).order("name").order("id"),
+     // the client's Twilio numbers (Task 27)
+     supabase.from("phone_numbers").select("e164").eq("client_id", clientId).order("e164"),
++    // the core GHL connection, which GoHighLevel texting rides on (Task 70)
++    supabase.from("ghl_connections").select("status").eq("client_id", clientId).maybeSingle(),
+   ]);
+   const admin = powers.admin;
+   const endpointRows = rows(endpoints, "load the webhooks");
+   // EN59: an outbound URL is a credential; members read its host, owners and admins the whole address through a definer
+   const urls = new Map<number, string>();
+   if (admin && endpointRows.some((e) => e.direction === "out")) {
+     for (const u of rows(await supabase.rpc("webhook_endpoint_urls", { p_client_id: clientId }), "load the webhook addresses")) urls.set(u.id, u.url);
+   }
+   const s = row(settings, "load the sending rules");
+   const holds = (s?.holds ?? {}) as { all?: unknown; workflows?: unknown };
+   const rules: SendingRules = s
+     ? {
+         quiet_start: s.quiet_start.slice(0, 5),
+         quiet_end: s.quiet_end.slice(0, 5),
+         sunday_start: s.sunday_start.slice(0, 5),
+         marketing_sms_per_day: s.marketing_sms_per_day,
+         sms_per_day: s.sms_per_day,
+         hold_all: holds.all === true,
+         held_workflow_ids: Array.isArray(holds.workflows) ? holds.workflows.filter((id): id is number => typeof id === "number") : [],
++        sms_provider: s.sms_provider,
+       }
+     : DEFAULT_RULES;
+   const allWorkflows = rows(workflows, "load the workflows");
+   const live = allWorkflows.filter((w) => w.deleted_at === null).map(({ id, name }) => ({ id, name }));
+   const heldInDeleted = allWorkflows.filter((w) => w.deleted_at !== null && rules.held_workflow_ids.includes(w.id)).map(({ id, name }) => ({ id, name }));
+   const shown: EndpointRow[] = endpointRows.map((e) => {
+     const own = mappingSchema.safeParse(e.mapping);
+     const preset = PRESETS[e.preset ?? "generic"] ?? PRESETS.generic!;
+     // {} is "use the preset's"; anything else that no longer reads is said, not hidden (the route then uses the usual names, no consent)
+     const broken = !own.success && JSON.stringify(e.mapping) !== "{}";
+@@ -119,20 +122,22 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
+         </p>
+       )}
+       <ConnectionsPanel
+         facts={{
+           connections: rows(connections, "load the connections"),
+           endpoints: endpointRows,
+           numbers: rows(numbers, "load the numbers").map((n) => n.e164),
+           packKey: client.pack_key,
+           // the A2P status through Twilio (Task 29), in words for every member
+           a2p: s?.a2p_provider === "twilio" && isA2pStatus(s.a2p_status) ? s.a2p_status : "not_started",
++          // GoHighLevel texting (Task 70): the core connection and the owner's confirmation of this client's own campaign
++          ghl: { sync: row(ghl, "load the GHL connection")?.status ?? "none", a2p: s?.a2p_provider === "ghl" && s.a2p_status === "approved" },
+         }}
+         clientId={clientId}
+         admin={admin}
+         alerts={alerts}
+       />
+ 
+       <section aria-labelledby="webhooks-title" className="card flex min-w-0 flex-col gap-3 p-5">
+         <h2 id="webhooks-title" tabIndex={-1} className="section-title outline-none">Webhooks</h2>
+         <p className="meta max-w-prose">
+           Inbound webhooks take leads from forms and other tools; outbound ones send values workflows choose to a tool such as Zapier. Each is signed
+@@ -142,21 +147,22 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
+           endpoints={shown}
+           admin={admin}
+           clientId={clientId}
+           presets={Object.entries(PRESETS).map(([key, preset]) => ({ key, label: preset.label }))}
+           statusOnly={isStatusOnly(client.pack_key)}
+         />
+       </section>
+ 
+       <section aria-labelledby="rules-title" className="card flex min-w-0 flex-col gap-3 p-5">
+         <h2 id="rules-title" className="section-title">Sending rules</h2>
+-        <SendingRulesForm clientId={clientId} rules={rules} workflows={live} heldInDeleted={heldInDeleted} admin={admin} />
++        {/* keyed by the provider: turning GoHighLevel texting on changes it, and the select must show it (Task 70) */}
++        <SendingRulesForm key={rules.sms_provider} clientId={clientId} rules={rules} workflows={live} heldInDeleted={heldInDeleted} admin={admin} statusOnly={isStatusOnly(client.pack_key)} />
+       </section>
+ 
+       <section aria-labelledby="pause-title" className="card flex min-w-0 flex-col gap-3 p-5">
+         <h2 id="pause-title" className="section-title">Workflows for this client</h2>
+         <PauseWorkflowsForm clientId={clientId} reason={s?.paused_reason ?? null} admin={admin} />
+       </section>
+ 
+       <section aria-labelledby="links-title" className="card flex min-w-0 flex-col gap-3 p-5">
+         <h2 id="links-title" className="section-title">Links in messages</h2>
+         <MessageLinksForm clientId={clientId} bookingUrl={business?.booking_url ?? null} reviewUrl={business?.review_url ?? null} admin={admin} />
+diff --git a/src/components/connections-panel.tsx b/src/components/connections-panel.tsx
+index 2954673..d6b7092 100644
+--- a/src/components/connections-panel.tsx
++++ b/src/components/connections-panel.tsx
+@@ -1,27 +1,37 @@
+ import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
+ import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
++import { GhlTextingControls } from "@/components/ghl-texting-card";
+ import { TwilioControls } from "@/components/twilio-card";
++import { GHL_INVALID_WORDS, ghlTextingMissing } from "@/lib/connectors/ghl-sms/spec";
+ import { allowedLine, INVALID_WORDS as GOOGLE_INVALID_WORDS, notAllowedLine } from "@/lib/connectors/google/spec";
+ import { A2P_STATUS_WORDS, type A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
+ import { TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
+ 
+ // The connection cards of a client's Connections page (engine Task 15), one per CONNECTOR_CARDS entry: its status in words, what it does,
+ // who bills for it, and what must happen first. Every member sees them; owners and admins also get a card's own connect button (Google,
+ // Task 20; Twilio's fields and buttons, Task 27). What can be changed for webhooks lives in the cards below them. A card whose
+ // hiddenForPacks holds the client's pack is not shown (Twilio for funding and credit repair, whose texts go through GoHighLevel only).
+ 
+ type Connection = { provider: string; status: string; last_error_code?: string | null; scopes?: string[] };
+ // numbers: the client's Twilio numbers that text through Trifecta (phone_numbers), shown to every member; a2p: its A2P status through
+-// Twilio (Task 29), in words for every member
+-type Facts = { connections: Connection[]; endpoints: { direction: string; enabled: boolean }[]; numbers?: string[]; packKey?: string | null; a2p?: A2pStatus };
+-const INVALID_WORDS: Readonly<Record<string, string>> = { ...GOOGLE_INVALID_WORDS, ...TWILIO_INVALID_WORDS };
++// Twilio (Task 29), in words for every member; ghl: the core GHL connection's status ("none" without one) and whether this client's own
++// GoHighLevel campaign is confirmed (Task 70)
++type Facts = {
++  connections: Connection[];
++  endpoints: { direction: string; enabled: boolean }[];
++  numbers?: string[];
++  packKey?: string | null;
++  a2p?: A2pStatus;
++  ghl?: { sync: string; a2p: boolean };
++};
++const INVALID_WORDS: Readonly<Record<string, string>> = { ...GOOGLE_INVALID_WORDS, ...TWILIO_INVALID_WORDS, ...GHL_INVALID_WORDS };
+ 
+ // A webhook card counts as connected while the client has a switched-on webhook that way; any other card follows its connection row. A
+ // connection the provider stopped says so plainly (INVALID_WORDS), never with its code.
+ function cardStatus(card: ConnectorCard, facts: Facts): string {
+   if (isWebhookCard(card)) {
+     const direction = card.key === "webhooks_in" ? "in" : "out";
+     return facts.endpoints.some((e) => e.direction === direction && e.enabled) ? "Connected" : "Not connected";
+   }
+   const connection = connectionOf(card, facts);
+   if (connection?.status === "connected") return "Connected";
+@@ -59,29 +69,36 @@ export function ConnectionsPanel({ facts, clientId, admin, alerts }: { facts: Fa
+ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: number; admin: boolean }) {
+   return (
+     <ul aria-label="Connections" className="grid gap-4 sm:grid-cols-2">
+       {CONNECTOR_CARDS.filter((card) => !(facts.packKey && card.hiddenForPacks?.includes(facts.packKey))).map((card) => {
+         const status = cardStatus(card, facts);
+         const first = card.outsideWait ?? (isWebhookCard(card) ? ADD_A_WEBHOOK : null);
+         const connection = connectionOf(card, facts);
+         const connected = card.key === "google" && connection?.status === "connected";
+         const allowed = connected ? allowedLine(connection.scopes ?? []) : null;
+         const notAllowed = connected ? notAllowedLine(connection.scopes ?? []) : null;
++        // GoHighLevel texting: one sentence on what is still missing, for every member (Task 70)
++        const ghlFacts = { ghl: facts.ghl?.sync ?? "none", texting: connection ? { status: connection.status, code: connection.last_error_code ?? null } : null, a2p: facts.ghl?.a2p ?? false };
++        const missing = card.key === "ghl" && connection?.status !== "invalid" ? ghlTextingMissing(ghlFacts) : null; // invalid: the status line says it
+         return (
+           <li key={card.key} className="card flex min-w-0 flex-col gap-2 p-5">
+             <h2 className="section-title">{card.label}</h2>
+             <p className="text-sm font-medium">{status}</p>
+             <p className="text-sm">{card.does}</p>
+             {allowed && <p className="text-sm">{allowed}</p>}
+             {notAllowed && <p className="text-sm">{notAllowed}</p>}
+             {card.billedBy && <p className="meta">{card.billedBy}</p>}
+             {first && <p className="meta">{first}</p>}
+             {card.key === "twilio" && facts.numbers && facts.numbers.length > 0 && <p className="text-sm">Numbers texting through Trifecta: {facts.numbers.join(", ")}</p>}
+             {card.key === "twilio" && connection && <p className="text-sm">Texting registration (A2P): {A2P_STATUS_WORDS[facts.a2p ?? "not_started"]}</p>}
++            {missing && <p className="text-sm">Still needed: {missing}</p>}
+             {card.key === "google" && admin && <GoogleConnect clientId={clientId} again={!!connection} />}
++            {card.key === "ghl" && admin && ghlFacts.ghl === "connected" && (
++              <GhlTextingControls clientId={clientId} connection={connection ? (connection.status === "connected" ? "connected" : "invalid") : null} a2p={ghlFacts.a2p} />
++            )}
+             {card.key === "twilio" && admin && <TwilioControls clientId={clientId} connection={(connection?.status as "connected" | "invalid" | "pending" | undefined) ?? null} />}
+           </li>
+         );
+       })}
+     </ul>
+   );
+ }
+diff --git a/src/components/ghl-texting-card.tsx b/src/components/ghl-texting-card.tsx
+new file mode 100644
+index 0000000..305c1dd
+--- /dev/null
++++ b/src/components/ghl-texting-card.tsx
+@@ -0,0 +1,168 @@
++"use client";
++
++import { useRouter } from "next/navigation";
++import { type FormEvent, useEffect, useId, useRef, useState } from "react";
++import { FormError } from "@/components/text-field";
++import { Button } from "@/components/ui/button";
++import { useSubmit } from "@/components/use-submit";
++import { confirmGhlA2p, disableGhlTexting, enableGhlTexting } from "@/lib/actions/connections";
++import { A2P_CONFIRM_WORDS } from "@/lib/connectors/ghl-sms/spec";
++
++// The GoHighLevel texting card's controls (engine Task 70), for owners and admins: "Text through GoHighLevel", then "Turn on" (two clicks);
++// "Turn off" with a confirm; and the owner's tick that this client's own GoHighLevel location shows its approved campaign (EN134). Staff
++// read the card in words only (connections-panel.tsx). Replies and STOP come by a poll, so there is no address or key to copy (EN131).
++
++const box = "size-4 shrink-0 accent-primary";
++
++export function GhlTextingControls({ clientId, connection, a2p }: { clientId: number; connection: "connected" | "invalid" | null; a2p: boolean }) {
++  const [notice, setNotice] = useState("");
++  return (
++    <div className="flex flex-col gap-4">
++      <p role="status" className="min-h-5 text-sm">{notice}</p>
++      {connection !== "connected" && <TurnOn clientId={clientId} again={connection === "invalid"} onDone={setNotice} />}
++      {connection !== null && <TurnOff clientId={clientId} onDone={setNotice} />}
++      {connection === "connected" && <ConfirmA2p clientId={clientId} approved={a2p} />}
++    </div>
++  );
++}
++
++function TurnOn({ clientId, again, onDone }: { clientId: number; again: boolean; onDone(message: string): void }) {
++  const router = useRouter();
++  const { formRef, busy, error, submit } = useSubmit();
++  const [asking, setAsking] = useState(false);
++  const errorId = useId();
++  const turnOnRef = useRef<HTMLButtonElement>(null);
++  const startRef = useRef<HTMLButtonElement>(null);
++  const asked = useRef(false);
++  useEffect(() => {
++    if (asking) turnOnRef.current?.focus();
++    else if (asked.current) startRef.current?.focus();
++  }, [asking]);
++
++  async function onSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    onDone("");
++    if (!(await submit(() => enableGhlTexting({ client_id: clientId })))) return;
++    onDone("GoHighLevel texting is on. Texts wait until this client's own texting campaign is confirmed below.");
++    router.refresh();
++  }
++
++  return (
++    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2" aria-label="Turn on GoHighLevel texting">
++      {!asking ? (
++        <div>
++          <Button
++            ref={startRef}
++            type="button"
++            disabled={busy}
++            onClick={() => {
++              asked.current = true;
++              setAsking(true);
++            }}
++          >
++            {again ? "Turn on GoHighLevel texting again" : "Text through GoHighLevel"}
++          </Button>
++        </div>
++      ) : (
++        <div className="flex flex-col gap-2">
++          <p className="text-sm">
++            This client&apos;s texts will go out from its own GoHighLevel account, and replies come back here within about 5 minutes. The
++            GoHighLevel key needs the Conversations permissions (send and read).
++          </p>
++          <div className="flex flex-wrap gap-2">
++            <Button ref={turnOnRef} type="submit" disabled={busy} aria-describedby={error ? errorId : undefined}>{busy ? "Turning on…" : "Turn on"}</Button>
++            <Button type="button" variant="outline" disabled={busy} onClick={() => setAsking(false)}>Cancel</Button>
++          </div>
++        </div>
++      )}
++      <FormError id={errorId} message={error} />
++    </form>
++  );
++}
++
++function TurnOff({ clientId, onDone }: { clientId: number; onDone(message: string): void }) {
++  const router = useRouter();
++  const { formRef, busy, error, submit } = useSubmit();
++  const [confirming, setConfirming] = useState(false);
++  const errorId = useId();
++  const yesRef = useRef<HTMLButtonElement>(null);
++  const offRef = useRef<HTMLButtonElement>(null);
++  const asked = useRef(false);
++  useEffect(() => {
++    if (confirming) yesRef.current?.focus();
++    else if (asked.current) offRef.current?.focus();
++  }, [confirming]);
++
++  async function turnOff() {
++    onDone("");
++    const done = await submit(() => disableGhlTexting({ client_id: clientId }));
++    if (!done) return setConfirming(false);
++    onDone(done.message);
++    router.refresh();
++  }
++
++  return (
++    <form ref={formRef} method="post" onSubmit={(event) => event.preventDefault()} noValidate className="flex flex-col gap-2" aria-label="GoHighLevel texting">
++      {!confirming ? (
++        <div>
++          <Button
++            ref={offRef}
++            type="button"
++            variant="outline"
++            disabled={busy}
++            onClick={() => {
++              asked.current = true;
++              setConfirming(true);
++            }}
++          >
++            Turn off
++          </Button>
++        </div>
++      ) : (
++        <div className="flex flex-col gap-2">
++          <p className="text-sm">Turn off GoHighLevel texting? Texts wait until it is on again. The GoHighLevel connection stays.</p>
++          <div className="flex flex-wrap gap-2">
++            <Button ref={yesRef} type="button" variant="destructive" disabled={busy} onClick={turnOff} aria-describedby={error ? errorId : undefined}>
++              Yes, turn off GoHighLevel texting
++            </Button>
++            <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
++          </div>
++        </div>
++      )}
++      <FormError id={errorId} message={error} />
++    </form>
++  );
++}
++
++function ConfirmA2p({ clientId, approved }: { clientId: number; approved: boolean }) {
++  const router = useRouter();
++  const { formRef, busy, error, submit } = useSubmit();
++  const [status, setStatus] = useState("");
++  const errorId = useId();
++
++  async function onSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    const ticked = new FormData(event.currentTarget).get("ghl_a2p") === "on";
++    setStatus("");
++    if (!(await submit(() => confirmGhlA2p({ client_id: clientId, approved: ticked })))) return;
++    setStatus(ticked ? "Saved. Texts can go out through GoHighLevel." : "Saved. Texts wait until the campaign is confirmed.");
++    router.refresh();
++  }
++
++  return (
++    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2" aria-label="GoHighLevel texting registration">
++      <label className="flex items-start gap-2 text-sm">
++        <input type="checkbox" name="ghl_a2p" defaultChecked={approved} className={`${box} mt-0.5`} aria-describedby="ghl_a2p-hint" />
++        <span>
++          This client&apos;s own GoHighLevel account shows an approved texting campaign
++          <span id="ghl_a2p-hint" className="block text-muted-foreground">{A2P_CONFIRM_WORDS} Trifecta&apos;s own approval does not count.</span>
++        </span>
++      </label>
++      <div>
++        <Button type="submit" variant="outline" disabled={busy} aria-describedby={error ? errorId : undefined}>Save</Button>
++      </div>
++      <FormError id={errorId} message={error} />
++      <p role="status" className="min-h-5 text-sm">{status}</p>
++    </form>
++  );
++}
+diff --git a/src/components/sending-rules-form.tsx b/src/components/sending-rules-form.tsx
+index ba1c6ad..731a8e2 100644
+--- a/src/components/sending-rules-form.tsx
++++ b/src/components/sending-rules-form.tsx
+@@ -1,32 +1,37 @@
+ "use client";
+ 
+ import { useRouter } from "next/navigation";
+ import { type FormEvent, useState } from "react";
+-import { FormError, TextField } from "@/components/text-field";
++import { FormError, SelectField, TextField } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { useSubmit } from "@/components/use-submit";
+ import { saveMessageLinks, saveSendingRules, setClientPause } from "@/lib/actions/connections";
++import { STATUS_ONLY_TEXT_WORDS } from "@/lib/connectors/ghl-sms/spec";
+ 
+ // The Connections page's own settings (engine Task 15): the client's sending rules, pausing all of its workflows, and the links its
+ // messages carry. Owners and admins get forms; everyone else reads the same settings in words.
+ 
+ export type SendingRules = {
+   quiet_start: string; // "09:00"
+   quiet_end: string;
+   sunday_start: string;
+   marketing_sms_per_day: number;
+   sms_per_day: number;
+   hold_all: boolean;
+   held_workflow_ids: number[];
++  sms_provider: string; // "Text through" (Task 70): twilio or ghl
+ };
+ 
++// "Text through" (Task 70; Task 59 adds Telnyx). Funding and credit-repair clients text through GoHighLevel only (gate 2a).
++const TEXT_THROUGH: Record<string, string> = { twilio: "Twilio", ghl: "GoHighLevel" };
++
+ const box = "size-4 shrink-0 accent-primary";
+ 
+ // "13:00" as "1:00 PM".
+ export const clock = (hhmm: string) => {
+   const [h = 0, m = 0] = hhmm.split(":").map(Number);
+   return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+ };
+ 
+ function Facts({ items }: { items: [string, string][] }) {
+   return (
+@@ -42,38 +47,41 @@ function Facts({ items }: { items: [string, string][] }) {
+ }
+ 
+ // `workflows`: the client's live workflows, each a box. `heldInDeleted`: held workflows that are in Deleted. They get no box: their hold
+ // stays whatever is saved here (saveSendingRules, final review C-I1) until the workflow is restored, so the form only names them.
+ export function SendingRulesForm({
+   clientId,
+   rules,
+   workflows,
+   heldInDeleted,
+   admin,
++  statusOnly = false,
+ }: {
+   clientId: number;
+   rules: SendingRules;
+   workflows: { id: number; name: string }[];
+   heldInDeleted: { id: number; name: string }[];
+   admin: boolean;
++  statusOnly?: boolean;
+ }) {
+   const router = useRouter();
+   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+   const [status, setStatus] = useState("");
+   const names = new Map([...workflows.map((w) => [w.id, w.name] as const), ...heldInDeleted.map((w) => [w.id, `${w.name} (in Deleted)`] as const)]);
+   const alsoHeld = heldInDeleted.map((w) => `${w.name} (in Deleted)`).join(", ");
+   const hours = `${clock(rules.quiet_start)} to ${clock(rules.quiet_end)}, from ${clock(rules.sunday_start)} on Sundays, in the contact's time zone`;
+ 
+   if (!admin) {
+     return (
+       <Facts
+         items={[
++          ["Text through", TEXT_THROUGH[rules.sms_provider] ?? rules.sms_provider],
+           ["Texts go out", hours],
+           ["Daily limits per contact", `${rules.marketing_sms_per_day} marketing texts, ${rules.sms_per_day} texts in all`],
+           ["All messages", rules.hold_all ? "Paused (counsel hold)" : "Not paused"],
+           ["Held workflows", rules.held_workflow_ids.map((id) => names.get(id) ?? "A deleted workflow").join(", ") || "None"],
+         ]}
+       />
+     );
+   }
+ 
+   async function onSubmit(event: FormEvent<HTMLFormElement>) {
+@@ -86,34 +94,42 @@ export function SendingRulesForm({
+     const saved = await submit(() =>
+       saveSendingRules({
+         client_id: clientId,
+         quiet_start: text("quiet_start"),
+         quiet_end: text("quiet_end"),
+         sunday_start: text("sunday_start"),
+         marketing_sms_per_day: whole("marketing_sms_per_day"),
+         sms_per_day: whole("sms_per_day"),
+         hold_all: data.get("hold_all") === "on",
+         held_workflow_ids: data.getAll("held").map(Number),
++        sms_provider: text("sms_provider"),
+       }),
+     );
+     if (!saved) return;
+     setStatus("Saved the sending rules.");
+     router.refresh();
+   }
+ 
+   const field = (name: string) => ({ id: name, error: fieldErrors[name] ?? null });
+   return (
+     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
+       <p className="text-sm text-muted-foreground">
+         The widest this app allows: texts from 9:00 AM to 8:00 PM, from 12:00 PM on Sundays, in the contact&apos;s time zone, and per contact at most 3
+         marketing texts and 5 texts in all a day. You can make each one stricter, never wider.
+       </p>
++      <div className="max-w-xs">
++        <SelectField label="Text through" {...field("sms_provider")} defaultValue={statusOnly ? "ghl" : rules.sms_provider} hint={statusOnly ? STATUS_ONLY_TEXT_WORDS : undefined}>
++          {(statusOnly ? ["ghl"] : Object.keys(TEXT_THROUGH)).map((key) => (
++            <option key={key} value={key}>{TEXT_THROUGH[key]}</option>
++          ))}
++        </SelectField>
++      </div>
+       <div className="grid gap-3 sm:grid-cols-3">
+         <TextField label="Texts start at" type="time" {...field("quiet_start")} defaultValue={rules.quiet_start} />
+         <TextField label="Texts stop at" type="time" {...field("quiet_end")} defaultValue={rules.quiet_end} />
+         <TextField label="On Sundays, texts start at" type="time" {...field("sunday_start")} defaultValue={rules.sunday_start} />
+         <TextField label="Marketing texts per contact a day" type="number" min={0} max={3} {...field("marketing_sms_per_day")} defaultValue={rules.marketing_sms_per_day} />
+         <TextField label="Texts per contact a day, in all" type="number" min={0} max={5} {...field("sms_per_day")} defaultValue={rules.sms_per_day} />
+       </div>
+       <label className="flex items-start gap-2 text-sm">
+         <input type="checkbox" name="hold_all" defaultChecked={rules.hold_all} aria-describedby="hold_all-hint" className={`${box} mt-0.5`} />
+         <span>
+diff --git a/src/lib/actions/connections.ts b/src/lib/actions/connections.ts
+index 2ccb750..49d580c 100644
+--- a/src/lib/actions/connections.ts
++++ b/src/lib/actions/connections.ts
+@@ -1,18 +1,21 @@
+ "use server";
+ 
+ import { redirect } from "next/navigation";
+ import { z } from "zod";
+ import { appUrl } from "@/lib/app-url";
+ import { CONNECTOR_CARDS } from "@/lib/automation/catalog";
++import { isStatusOnly } from "@/lib/automation/content";
+ import { ProviderError } from "@/lib/automation/errors";
+ import { mappingSchema, PRESETS } from "@/lib/automation/webhooks";
++import { countGhlRequests, type GhlTexting, ghlTexting, toProviderError } from "@/lib/connectors/ghl-sms/sms";
++import { CONNECT_GHL_FIRST } from "@/lib/connectors/ghl-sms/spec";
+ import { googleAuthUrl, googleConfigured, googleRedirectUri, stateParam } from "@/lib/connectors/google/oauth";
+ import { GOOGLE_SCOPE_KEYS, GOOGLE_SCOPES, type GoogleScopeKey } from "@/lib/connectors/google/spec";
+ import { pollA2p, readSite, readStep, REGISTRATION_COLUMNS, type Registration, registrationStatus, statusLabel, type StepDone, stepRefusal, stepsOf } from "@/lib/connectors/twilio/a2p";
+ import {
+   A2P_FIELD_KEYS,
+   A2P_STATUS_WORDS,
+   A2P_STATUSES,
+   A2P_STEP_MODES,
+   A2P_STEPS,
+   type A2pDraft,
+@@ -35,20 +38,21 @@ import {
+   stepGuide,
+   TIMELINE,
+ } from "@/lib/connectors/twilio/a2p-checks";
+ import { readAccount, twilioAccountPoll } from "@/lib/connectors/twilio/account";
+ import { inactiveCode, type TwilioAuth, twilioCredentials } from "@/lib/connectors/twilio/client";
+ import { inboundUrl } from "@/lib/connectors/twilio/inbound";
+ import { attachNumber, buyNumber, ensureService, findLocal, listNumbers, localPrice, readNumber, serviceNumbers } from "@/lib/connectors/twilio/numbers";
+ import { ACCOUNT_SID, AUTH_TOKEN, INACTIVE_WORDS, twilioCard, type TwilioNumber } from "@/lib/connectors/twilio/spec";
+ import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
+ import type { Json, TablesInsert } from "@/lib/database.types";
++import { GhlAuthError } from "@/lib/ghl/types";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
+ import { CONTACT_ZONES } from "@/lib/time";
+ import { attempt, begin, CODE_MESSAGES, changes, dbFailure, fail, idOnly, invalid, isDay, recordId, requireClientAdmin, requiredText, type Supabase, writtenId } from "./common";
+ import type { ActionResult } from "./result";
+ 
+ // The client's Connections and Closed days settings (engine Task 15), and a contact's time zone. Owners and admins change everything here
+ // (requireClientAdmin first, then row-level security and the definers check again); any member who reaches a contact sets its zone. A
+ // webhook's secret leaves the database only in the answer to create or rotate: it is shown once and never stored, logged or sent again.
+ 
+@@ -324,28 +328,31 @@ const twilioConnectSchema = z.object({
+   client_id: clientId,
+   account_sid: z.string("Paste the Account SID").trim().regex(ACCOUNT_SID, "Paste the Account SID from your Twilio Console home page: AC followed by 32 letters and digits"),
+   auth_token: z.string("Paste the Auth Token").trim().regex(AUTH_TOKEN, "Paste the Auth Token from your Twilio Console home page: 32 letters and digits"),
+ });
+ 
+ // The owner's or admin's check, then the client's own database handle through the service role.
+ // Funding and credit-repair clients text through GoHighLevel only (gate 2a): their card is hidden, and every Twilio action refuses them too
+ // (review M2), so a direct call can never connect Twilio or take gate 5's provider.
+ const TWILIO_NOT_FOR_PACK = "This client texts through GoHighLevel, so Twilio is not used here.";
+ 
++// The client's own database handle through the service role (EF13): only ever after requireClientAdmin, only through scopedDb.
++const clientDb = (client: number) => scopedDb(createAdminSupabase(), client);
++
+ async function twilioAdmin<S extends z.ZodType<{ client_id: number }>>(schema: S, input: unknown) {
+   const { data, supabase, userId } = await begin(schema, input);
+   const client = data.client_id;
+   await requireClientAdmin(supabase, userId, client);
+   const { data: row, error } = await supabase.from("clients").select("pack_key").eq("id", client).maybeSingle();
+   if (error) throw dbFailure(error, "check the client");
+   if (row?.pack_key && twilioCard.hiddenForPacks?.includes(row.pack_key)) throw fail(TWILIO_NOT_FOR_PACK);
+-  return { data, supabase, userId, db: scopedDb(createAdminSupabase(), client), client };
++  return { data, supabase, userId, db: clientDb(client), client };
+ }
+ 
+ // A Twilio call's failure in words; the code is logged with the client's id only.
+ function twilioFailed(error: unknown, client: number, what: string): never {
+   const code = error instanceof ProviderError ? error.code : "UNEXPECTED";
+   console.error(`twilio: ${what}`, { code, clientId: client });
+   if (error instanceof ProviderError && inactiveCode(error.code) === "TWILIO_ACCOUNT_INACTIVE") throw fail(INACTIVE_WORDS);
+   throw fail(TWILIO_NO_ANSWER);
+ }
+ 
+@@ -963,20 +970,94 @@ export async function disconnectProvider(input: { client_id: number; provider: s
+     const { data, supabase, userId } = await begin(disconnectSchema, input);
+     await requireClientAdmin(supabase, userId, data.client_id);
+     const card = CONNECTOR_CARDS.find((c) => c.key === data.provider)!;
+     const { data: deleted, error } = await supabase.rpc("connection_disconnect", { p_client_id: data.client_id, p_provider: data.provider });
+     if (error) throw dbFailure(error, `disconnect ${card.label}`);
+     if (!deleted) throw fail(`${card.label} is not connected.`);
+     return { ok: true, data: { message: card.afterDisconnect! } };
+   });
+ }
+ 
++// ---------------------------------------------------------------- GoHighLevel texting (Task 70)
++
++const ghlClientSchema = z.object({ client_id: clientId });
++const ghlA2pSchema = z.object({ client_id: clientId, approved: z.boolean("Tick or untick the box") });
++const GHL_NO_READ =
++  "GoHighLevel did not let this key read messages. Add the Conversations permissions (send and read) to the GoHighLevel key, then press Turn on again.";
++const GHL_NO_ANSWER = "GoHighLevel did not answer. Try again in a minute.";
++
++/**
++ * Turns on texting through the client's own GoHighLevel account (EN131): the core GHL connection must be connected; one export read of the
++ * last minute proves the key may read messages (conversations/message.readonly, needed for replies and STOP). No endpoint lists a key's
++ * scopes, so the send permission is proven by the first text (task-70-verify.md row 12). Then the texting switch (connections 'ghl', the
++ * location as its account, no secret: the core token is never copied), audited as connection.connected with this member (Task 20's
++ * trigger), its poll from now (a switch turned on again keeps where its poll got to), the client's texts set to go through GoHighLevel,
++ * and steps held for GoHighLevel go on. Texts still wait for the client's own campaign: confirmGhlA2p (gate 5).
++ */
++export async function enableGhlTexting(input: { client_id: number }): Promise<ActionResult<{ client_id: number }>> {
++  return attempt(async () => {
++    const { data, supabase, userId } = await begin(ghlClientSchema, input);
++    const client = data.client_id;
++    await requireClientAdmin(supabase, userId, client);
++    const db = clientDb(client);
++    let texting: GhlTexting;
++    try {
++      texting = await ghlTexting(db, { texting: false });
++    } catch (failure) {
++      if (failure instanceof ProviderError && failure.code === "GHL_TEXTING_OFF") throw fail(CONNECT_GHL_FIRST);
++      console.error("ghl: texting not turned on", { code: toProviderError(failure).code, clientId: client });
++      throw fail(GHL_NO_ANSWER);
++    }
++    try {
++      await texting.ghl.exportMessages({ startDate: new Date(Date.now() - 60_000).toISOString(), limit: 10 });
++    } catch (failure) {
++      console.error("ghl: texting check failed", { code: toProviderError(failure).code, clientId: client });
++      throw fail(failure instanceof GhlAuthError ? GHL_NO_READ : GHL_NO_ANSWER);
++    } finally {
++      await countGhlRequests(db, texting.count());
++    }
++    const now = new Date().toISOString();
++    const on = await db.upsert(
++      "connections",
++      { provider: "ghl", status: "connected", account_ref: texting.locationId, vault_secret_name: null, last_error_code: null, connected_by: userId, next_poll_at: now },
++      { onConflict: "client_id,provider" },
++    );
++    if (on.error) throw dbFailure(on.error, "turn on GoHighLevel texting");
++    const cursor = await db.update("connections", { poll_cursor: now }).eq("provider", "ghl").is("poll_cursor", null);
++    if (cursor.error) throw dbFailure(cursor.error, "turn on GoHighLevel texting");
++    await writeSettings(supabase, client, { sms_provider: "ghl" });
++    const woken = await db.rpc("engine_connection_restored", { p_provider: "ghl" });
++    if (woken.error) console.error("ghl: held runs not woken", { code: `DB_${woken.error.code}`, clientId: client }); // they go on when their hold ends
++    return { ok: true, data: { client_id: client } };
++  });
++}
++
++/** Turns GoHighLevel texting off (connection_disconnect: owners and admins after MFA, audited). The core GHL connection and its token stay. */
++export async function disableGhlTexting(input: { client_id: number }): Promise<ActionResult<{ message: string }>> {
++  return disconnectProvider({ ...input, provider: "ghl" });
++}
++
++/**
++ * The owner's or admin's word that the client's own GoHighLevel location shows its own approved campaign and that the sending number
++ * shows A2P Verified (EN134: no API reads it; Trifecta's own approval never counts, EN28 13). ghl_a2p_confirm checks the member and MFA,
++ * and audits it. Unticked takes it back.
++ */
++export async function confirmGhlA2p(input: { client_id: number; approved: boolean }): Promise<ActionResult<{ approved: boolean }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(ghlA2pSchema, input);
++    const { error } = await supabase.rpc("ghl_a2p_confirm", { p_client_id: data.client_id, p_approved: data.approved });
++    if (error?.code === "22023") throw fail("Turn on GoHighLevel texting first.");
++    if (error) throw dbFailure(error, "save the texting registration");
++    return { ok: true, data: { approved: data.approved } };
++  });
++}
++
+ // ---------------------------------------------------------------- agency alerts (Task 21)
+ 
+ const ALERTS_OWNER_ONLY = "Only the agency owner can choose where agency alerts come from.";
+ const alertSchema = z.object({ client_id: clientId });
+ 
+ /**
+  * The agency's daily "Workflow failing" emails go out through this client's own email sender (agency_set_alert_client: the agency's
+  * owner only, after MFA, audited). The member's own session: the database checks it all.
+  */
+ export async function chooseAlertClient(input: { client_id: number }): Promise<ActionResult<{ client_id: number }>> {
+@@ -1000,20 +1081,22 @@ const time = z
+ const rulesSchema = z
+   .object({
+     client_id: clientId,
+     quiet_start: time,
+     quiet_end: time,
+     sunday_start: time,
+     marketing_sms_per_day: z.int("Enter a whole number").min(0, "Use 0 or more").max(3, HIGHER),
+     sms_per_day: z.int("Enter a whole number").min(0, "Use 0 or more").max(5, HIGHER),
+     hold_all: z.boolean(),
+     held_workflow_ids: z.array(recordId("Choose a workflow")).max(500).transform((ids) => [...new Set(ids)]),
++    // "Text through" (Task 70); left out keeps the provider. Telnyx joins with Task 59.
++    sms_provider: z.enum(["twilio", "ghl"], "Choose how texts go out").optional(),
+   })
+   .superRefine((r, ctx) => {
+     // Owners may narrow the window, never widen it (Decision 3): the law's 9 AM to 8 PM, from noon on Sundays, is the widest.
+     const issue = (field: string, message: string) => ctx.addIssue({ code: "custom", path: [field], message });
+     if (r.quiet_start < "09:00") issue("quiet_start", WIDER);
+     if (r.quiet_end > "20:00") issue("quiet_end", WIDER);
+     if (r.sunday_start < "12:00") issue("sunday_start", WIDER);
+     if (r.quiet_end <= "20:00" && r.quiet_start >= "09:00" && r.quiet_end <= r.quiet_start) issue("quiet_end", "End the window after it starts");
+     if (r.sunday_start >= "12:00" && r.quiet_end <= "20:00" && r.sunday_start >= r.quiet_end) issue("sunday_start", "Start Sundays before the window ends");
+   });
+@@ -1049,41 +1132,49 @@ async function storedHolds(supabase: Supabase, client: number): Promise<number[]
+  */
+ export async function saveSendingRules(input: {
+   client_id: number;
+   quiet_start: string;
+   quiet_end: string;
+   sunday_start: string;
+   marketing_sms_per_day: number;
+   sms_per_day: number;
+   hold_all: boolean;
+   held_workflow_ids: number[];
++  sms_provider?: string;
+ }): Promise<ActionResult<{ client_id: number }>> {
+   return attempt(async () => {
+     const { data, supabase, userId } = await begin(rulesSchema, input);
+     await requireClientAdmin(supabase, userId, data.client_id);
++    if (data.sms_provider === "twilio") {
++      // funding and credit-repair clients text through GoHighLevel only (gate 2a, F rule 14)
++      const { data: row, error } = await supabase.from("clients").select("pack_key").eq("id", data.client_id).maybeSingle();
++      if (error) throw dbFailure(error, "check the client");
++      if (isStatusOnly(row?.pack_key ?? null)) throw invalid({ sms_provider: "This client texts through GoHighLevel only." });
++    }
+     const stored = await storedHolds(supabase, data.client_id);
+     const ids = [...new Set([...data.held_workflow_ids, ...stored])];
+     let kept: number[] = [];
+     if (ids.length > 0) {
+       const { data: found, error } = await supabase.from("workflows").select("id, deleted_at").eq("client_id", data.client_id).in("id", ids);
+       if (error) throw dbFailure(error, "check the workflows");
+       const rows = new Map((found ?? []).map((w) => [w.id, w]));
+       if (data.held_workflow_ids.some((id) => !rows.has(id))) throw invalid({ held_workflow_ids: "Choose workflows of this client" });
+       kept = stored.filter((id) => !data.held_workflow_ids.includes(id) && rows.get(id)?.deleted_at != null);
+     }
+     await writeSettings(supabase, data.client_id, {
+       quiet_start: data.quiet_start,
+       quiet_end: data.quiet_end,
+       sunday_start: data.sunday_start,
+       marketing_sms_per_day: data.marketing_sms_per_day,
+       sms_per_day: data.sms_per_day,
+       holds: { all: data.hold_all, workflows: [...data.held_workflow_ids, ...kept] },
++      ...(data.sms_provider ? { sms_provider: data.sms_provider } : {}),
+     });
+     return { ok: true, data: { client_id: data.client_id } };
+   });
+ }
+ 
+ const pauseSchema = z
+   .object({ client_id: clientId, paused: z.boolean(), reason: z.string().optional() })
+   .superRefine((input, ctx) => {
+     if (!input.paused) return;
+     const reason = (input.reason ?? "").trim();
+diff --git a/src/lib/audit/labels.ts b/src/lib/audit/labels.ts
+index ef22bcd..a58181e 100644
+--- a/src/lib/audit/labels.ts
++++ b/src/lib/audit/labels.ts
+@@ -72,20 +72,22 @@ export const AUDIT_LABELS: Record<string, string> = {
+   "webhook.created": "Added a webhook",
+   "webhook.updated": "Changed a webhook",
+   "webhook.rotated": "Made a new webhook secret",
+   "webhook.deleted": "Deleted a webhook",
+   // connecting an outside account for a client (engine Task 20's trigger on connections: the provider only)
+   "connection.connected": "Connected an outside account",
+   // Disconnect on a connection card (connection_disconnect, built by Task 27 to Task 26's interface: the provider only)
+   "connection.disconnected": "Disconnected an outside account",
+   // a phone number bought in the app in the client's own Twilio account (Task 27: ids only)
+   "messaging.number_bought": "Bought a phone number",
++  // the owner's or admin's word that the client's own GoHighLevel location shows its approved texting campaign (Task 70: the answer only)
++  "messaging.ghl_a2p_confirmed": "Confirmed the GoHighLevel texting registration",
+   // a contact's Do not disturb switch, by a member or a workflow (Task 28b: ids, the channel and the source only)
+   "contact.dnd_on": "Turned Do not disturb on",
+   "contact.dnd_off": "Turned Do not disturb off",
+   "plan.assigned": "Changed the plan",
+   "plan.addon_added": "Added an add-on",
+   "plan.addon_removed": "Removed an add-on",
+   "plan.ai_tier_set": "Changed the AI add-on",
+   "plan.internal_set": "Changed the own-account setting",
+   ...Object.fromEntries(
+     Object.entries(SETTINGS).flatMap(([table, noun]) => Object.entries(VERBS).map(([op, verb]) => [`settings.${table}.${op}`, `${verb} ${noun}`])),
+diff --git a/src/lib/automation/catalog.ts b/src/lib/automation/catalog.ts
+index 37ce881..4589193 100644
+--- a/src/lib/automation/catalog.ts
++++ b/src/lib/automation/catalog.ts
+@@ -1,17 +1,18 @@
+ // The one registry of what a workflow can do and what can start it: the core specs, plus one spread line per connector.
+ // Records and stages are named by key, never by id, so a definition is portable across clients and packs.
+ import { z } from "zod";
+ import { DND_CHANNEL_WORDS, DND_CHANNELS } from "@/lib/contacts/dnd";
+ import { CALC_OPS, CALC_TYPES, calcSentence } from "./calc";
+ import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type DescribeNames, type TriggerSpec } from "./registry";
+ import { googleActions, googleCard, googleTriggers } from "@/lib/connectors/google/spec";
++import { ghlTextingCard } from "@/lib/connectors/ghl-sms/spec";
+ import { twilioCard } from "@/lib/connectors/twilio/spec";
+ import { webhookActions, webhookTriggers } from "@/lib/connectors/webhooks/spec";
+ 
+ // A schema never changes a value (no trim). Free text is stored exactly as typed, so only a blank is refused; a body ending in a newline is normal (EN21).
+ const filled = (what: string, verb: "Enter" | "Choose") => z.string(`${verb} ${what}`).refine((value) => value.trim() !== "", `${verb} ${what}`);
+ const text = (what: string, max: number) => filled(what, "Enter").max(max, `Use ${max} characters or fewer`);
+ // A key or tag is matched or looked up exactly (a trigger's params in SQL, params <@ match), so one with spaces around it would never
+ // match: it is refused, not trimmed (EN20, EN21).
+ const exact = (what: string, verb: "Enter" | "Choose") => filled(what, verb).refine((value) => value === value.trim(), `Remove the spaces around ${what.replace(/^an? /, "the ")}`);
+ const tag = () => exact("a tag", "Enter").max(50, "Use 50 characters or fewer");
+@@ -547,26 +548,28 @@ export const listActions = (connected?: Set<ConnectorKey>): (ActionSpec & { conn
+   ACTIONS.map((spec) => ({ ...spec, connected: !connected || spec.connector === "core" || connected.has(spec.connector) }));
+ 
+ export const listTriggers = (): TriggerSpec[] => [...TRIGGERS];
+ 
+ // The client's Connections page: one card per connection, in this order. `does` says in one sentence what it is for; `outsideWait` what
+ // must happen outside this app first (a provider's approval, a code to enter), or null when nothing does; `billedBy` who bills the client
+ // for it (PR1), from the provider's own pricing page, or nothing for a card that is not a provider. Each connector task adds its card here,
+ // never in the page (Task 15).
+ // `hiddenForPacks`: the packs whose clients never see the card (Task 26's interface; Twilio for funding and credit repair, whose texts go
+ // through GoHighLevel only, gate 2a); `afterDisconnect`: the sentence shown after "Disconnect" (EN28 16), and a card with one has the
+-// button. Twilio is a card, not a step connector: "Send text" is a core step whose sender the sending settings name (Task 27).
++// button. Twilio and GoHighLevel texting are cards, not step connectors: "Send text" is a core step whose sender the sending settings name
++// (Tasks 27 and 70).
+ export type ConnectorCard = {
+-  key: ConnectorKey | "webhooks_in" | "webhooks_out" | "twilio";
++  key: ConnectorKey | "webhooks_in" | "webhooks_out" | "twilio" | "ghl";
+   label: string;
+   does: string;
+   outsideWait: string | null;
+   billedBy?: string;
+   hiddenForPacks?: string[];
+   afterDisconnect?: string;
+ };
+ export const CONNECTOR_CARDS: readonly ConnectorCard[] = [
+   { key: "webhooks_in", label: "Webhooks in", does: "Receive leads from forms and other tools.", outsideWait: null },
+   { key: "webhooks_out", label: "Webhooks out", does: "Send records to Zapier, Make, n8n or any tool.", outsideWait: null },
+   googleCard,
+   twilioCard,
++  ghlTextingCard,
+ ];
+diff --git a/src/lib/automation/describe.ts b/src/lib/automation/describe.ts
+index 86bb4ce..a7b4a68 100644
+--- a/src/lib/automation/describe.ts
++++ b/src/lib/automation/describe.ts
+@@ -53,20 +53,30 @@ export const REASON_TEXT: Record<string, string> = {
+   TWILIO_21211: "the phone number is not a valid number",
+   TWILIO_21614: "the phone number cannot get texts (it may be a landline)",
+   TWILIO_21608: "the texting account can text only verified numbers until its business profile is approved",
+   TWILIO_ACCOUNT_INACTIVE: "the texting account was stopped: fix it there, then press Check again on the Connections page",
+   TWILIO_HTTP_401: "the texting account did not accept the saved token",
+   TWILIO_20003: "the texting account did not accept the saved token",
+   TWILIO_20005: "the texting account is not active",
+   TWILIO_30002: "the texting account was suspended",
+   TWILIO_NOT_CONNECTED: "texting is not connected for this client",
+   TWILIO_ANSWER_INVALID: "the texting service's answer could not be read",
++  // texting through the client's own GoHighLevel account (Task 70)
++  GHL_DND: "they are on do-not-disturb in GoHighLevel",
++  GHL_TEXTING_OFF: "GoHighLevel texting is off for this client",
++  GHL_A2P_UNREGISTERED: "GoHighLevel refused the text: check that this account's approved texting campaign is there and the sending number shows A2P Verified",
++  GHL_HTTP_401: "GoHighLevel did not accept the saved key for texting",
++  GHL_HTTP_403: "GoHighLevel did not accept the saved key for texting",
++  GHL_HTTP_429: "GoHighLevel asked to slow down",
++  GHL_UNREACHABLE: "GoHighLevel could not be reached, so it tries again",
++  GHL_TIMEOUT: "no answer in time, so the text may have gone and is not sent again",
++  GHL_ANSWER_INVALID: "GoHighLevel's answer could not be read",
+   // records (Tasks 7, 9) and the database refusing a change (EF6)
+   FIELD_UNKNOWN: "that field does not exist for this client",
+   FIELD_INVALID: "the value does not fit the field",
+   TIER2_LOCKED: "the Tier 2 checklist opens after enough verified tradelines",
+   TIMEZONE_INVALID: "the client's time zone is not valid",
+   CR020: "the text held a sensitive number",
+   CR021: "these funding figures are locked",
+   CR024: "funding deals are closed with Mark funded",
+   CR033: "these funding figures are locked",
+   EN001: "that person does not work on this client",
+diff --git a/src/lib/automation/errors.ts b/src/lib/automation/errors.ts
+index ffca287..8166d0b 100644
+--- a/src/lib/automation/errors.ts
++++ b/src/lib/automation/errors.ts
+@@ -40,20 +40,23 @@ export const PERMANENT_CODES = new Set([
+   // Gmail (Task 21): an admin turned Gmail apps off, a refused address, a message we would not build or that is over our cap, and any
+   // other 403 (a permission problem the owner must fix; verify row 31). The connection itself is not invalid, so none of these is "auth".
+   "GMAIL_DOMAIN_POLICY",
+   "GMAIL_BAD_RECIPIENT",
+   "GMAIL_BAD_MESSAGE",
+   "GMAIL_HTTP_403",
+   "MESSAGE_TOO_LARGE",
+   // Calendar (Task 22): the abuse limit is never retried (verify row 20), and any other 403 is a permission the owner must fix
+   "CALENDAR_QUOTA_EXCEEDED",
+   "CALENDAR_HTTP_403",
++  // GoHighLevel texting (Task 70, EN133): GoHighLevel says do not disturb for this contact's texts. The step frees itself so the gate,
++  // asked again, blocks it as DND (step.ts); anywhere else it never succeeds on a retry.
++  "GHL_DND",
+ ]);
+ 
+ // [A] spec 4.5 and 5. Full jitter below each rung; the whole ladder stays inside RETRY_TOTAL_MS.
+ export const RETRY_LADDER_MS = [60_000, 300_000, 1_800_000, 7_200_000, 28_800_000, 86_400_000];
+ export const RETRY_TOTAL_MS = 72 * 3_600_000;
+ export const AUTH_WAIT_MS = 72 * 3_600_000;
+ export const GATE_ERROR_HOLD_MS = 15 * 60_000;
+ 
+ // An outcome we cannot tell (a 5xx, a timeout, a thrown error) is `unknown` for a send (at_most_once): sending again could double it.
+ // Every other delivery is safe to repeat, so it is `transient`: an outbound webhook (same_id_resend) goes again with its same webhook-id,
+diff --git a/src/lib/automation/load.ts b/src/lib/automation/load.ts
+index 98027b5..2f83e3b 100644
+--- a/src/lib/automation/load.ts
++++ b/src/lib/automation/load.ts
+@@ -44,36 +44,37 @@ const PURGE_DAYS = 90; // private.purge_deleted_workflows
+ const dayIn = (ms: number, timeZone: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone }).format(new Date(ms));
+ const deletedWords = (iso: string, timeZone: string) =>
+   `Deleted ${dayIn(Date.parse(iso), timeZone)} · removed for good ${dayIn(Date.parse(iso) + PURGE_DAYS * 86_400_000, timeZone)}`;
+ 
+ // What the client has for its workflows: the status the needs read, the business values for placeholders, its webhooks, and whether
+ // its agency is a demo (sends are recorded, never made).
+ export async function clientFacts(supabase: Supabase, clientId: number) {
+   const [client, location, settings, connections, endpoints] = await Promise.all([
+     supabase.from("clients").select("name, timezone, booking_url, review_url, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(),
+     supabase.from("locations").select("phone, address").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
+-    supabase.from("messaging_settings").select("email_provider, sms_provider, a2p_status").eq("client_id", clientId).maybeSingle(),
++    supabase.from("messaging_settings").select("email_provider, sms_provider, a2p_status, a2p_provider").eq("client_id", clientId).maybeSingle(),
+     supabase.from("connections").select("provider, status, scopes, account_ref").eq("client_id", clientId),
+     supabase.from("webhook_endpoints").select("id, name, direction, field_list").eq("client_id", clientId).order("name"),
+   ]);
+   const business = row(client, "load the client") ?? notFound();
+   const settingsRow = row(settings, "load the sending settings");
+   const sending: Sending = settingsRow ? { email_provider: settingsRow.email_provider, sms_provider: settingsRow.sms_provider } : null;
+   const connectionRows = rows(connections, "load the connections");
+   const live = new Set(connectionRows.filter((c) => c.status === "connected").map((c) => c.provider));
+   const hooks: Endpoint[] = rows(endpoints, "load the webhooks");
+   const status: Omit<NeedsStatus, "gaps"> = {
+     // a sender is chosen, the engine has it, and its connection works (what a send step checks, Task 9; Task 20's M1 ruling)
+     email: emailReady(sending, live, connectionRows.some((c) => c.provider === "google" && (c.scopes ?? []).includes(GOOGLE_SCOPES.gmail))),
+     sms: live.has(connectionProviders(["sms_provider"], sending)[0]!),
+     sending,
+-    a2p: settingsRow?.a2p_status ?? "not_started",
++    // gate 5: the approval counts only for the provider that texts (a Twilio approval never opens GoHighLevel texts, Task 70)
++    a2p: settingsRow && settingsRow.a2p_provider === (settingsRow.sms_provider ?? "twilio") ? settingsRow.a2p_status : "not_started",
+     payments: false,
+     // Google Calendar (Task 22): the Google connection works and allows adding events
+     calendar: connectionRows.some((c) => c.provider === "google" && c.status === "connected" && (c.scopes ?? []).includes(GOOGLE_SCOPES.calendar)),
+     esign: false,
+     // a connector is set up when its connection works; webhooks when the client has a webhook of its own
+     connected: new Set([...live, ...(hooks.length ? ["webhooks"] : [])]),
+   };
+   const context: PlaceholderContext = {
+     client: { name: business.name, timezone: business.timezone, booking_url: business.booking_url, review_url: business.review_url },
+     location: row(location, "load the location") ?? null,
+diff --git a/src/lib/automation/needs.ts b/src/lib/automation/needs.ts
+index 74779dc..97aa2e9 100644
+--- a/src/lib/automation/needs.ts
++++ b/src/lib/automation/needs.ts
+@@ -91,35 +91,35 @@ export const emailReady = (sending: Sending, connected: ReadonlySet<string>, gma
+ 
+ // The sentences the list shows under Needs; none means Ready. Email and texts name the provider the sending settings point at (EN55).
+ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
+   const needs = new Set(neededConnectors(def));
+   const out: string[] = [];
+   if (needs.has("email_provider") && !status.email) {
+     const sender = senderName("email_provider", status.sending);
+     out.push(emailSenderWait(status.sending, status.connected) ?? (sender ? `Connect ${sender} to send email` : "Choose an email sender in the sending settings"));
+   }
+   if (needs.has("sms_provider")) {
+-    if (!status.sms) out.push(`Connect ${senderName("sms_provider", status.sending)} to send texts`);
++    // GoHighLevel texting is a switch on the client's GHL connection (Task 70), not a connection of its own
++    if (!status.sms) out.push(status.sending?.sms_provider === "ghl" ? "Turn on GoHighLevel texting" : `Connect ${senderName("sms_provider", status.sending)} to send texts`);
+     if (status.a2p !== "approved") out.push("Texts wait for A2P approval");
+   }
+   if (needs.has("payment_provider") && !status.payments) out.push("Connect a payment provider");
+   if (needs.has("calendar_provider") && !status.calendar) out.push("Connect a calendar");
+   if (needs.has("esign_provider") && !status.esign) out.push("Connect an e-signature tool");
+   for (const key of CONNECTOR_KEYS) if (key !== "core" && needs.has(key) && !status.connected.has(key)) out.push(CONNECTOR_WORDS[key]);
+   for (const gap of status.gaps) out.push(GAP_WORDS[gap] ?? `Fill in the ${PLACEHOLDERS[gap]?.label.toLowerCase() ?? gap} for this client`);
+   return out;
+ }
+ 
+ export const PROVIDER_WORDS: Record<string, string> = { google: "Google", microsoft: "Microsoft", resend: "Resend", twilio: "Twilio", telnyx: "Telnyx", ghl: "GoHighLevel" };
+ 
+ // The provider the sending settings point at for email or texts, in words ("Microsoft"); null for email when no sender is chosen yet.
+-// ponytail: GoHighLevel texting reads "Connect GoHighLevel"; Task 70 gives it its own step ("Turn on GoHighLevel texting").
+ export function senderName(need: "email_provider" | "sms_provider", sending: Sending): string | null {
+   if (need === "email_provider" && !sending?.email_provider) return null;
+   const provider = connectionProviders([need], sending)[0]!;
+   return PROVIDER_WORDS[provider] ?? provider;
+ }
+ 
+ // The connection (connections.provider) behind each email sender messaging_settings.email_provider names; Google when none is set yet.
+ const EMAIL_CONNECTIONS: Record<string, string> = { gmail: "google", microsoft: "microsoft", resend: "resend" };
+ // Not connections: core needs nothing, and a webhook is an endpoint of its own (Task 11).
+ const NOT_CONNECTIONS = new Set<string>(["core", "webhooks"]);
+diff --git a/src/lib/automation/polls.ts b/src/lib/automation/polls.ts
+index 7a93797..68eceef 100644
+--- a/src/lib/automation/polls.ts
++++ b/src/lib/automation/polls.ts
+@@ -1,34 +1,35 @@
+ // The engine's poll seam (engine Task 20): a connector that has to ask its provider for changes (a calendar's new bookings, new reviews)
+ // registers a PollSpec here; runEngine (run.ts) claims each connection whose poll is due with a 120 s lease (engine_claim_polls), runs the
+ // provider's spec for it, and saves the cursor it returns under that lease (engine_poll_done). Task 22 adds Google Calendar's, Task 27 Twilio's
+-// daily account check, Task 31 the Business Profile's. Not "server-only": run.ts imports it, and the route and the integration tests import run.ts.
++// daily account check, Task 70 GoHighLevel's inbound texts, Task 31 the Business Profile's. Not "server-only": run.ts imports it, and the route and the integration tests import run.ts.
++import { ghlSmsInboundPoll } from "@/lib/connectors/ghl-sms/inbound";
+ import { googleCalendarPoll } from "@/lib/connectors/google/calendar";
+ import { twilioAccountPoll } from "@/lib/connectors/twilio/account";
+ import type { Tables } from "@/lib/database.types";
+ import type { ScopedDb } from "@/lib/sync/scoped-db";
+ import type { Providers } from "./run";
+ 
+ // `deadline`: the wall-clock time (epoch ms) the poll must stop asking by; it keeps the cursor it got to, and the next poll goes on from
+-// there (carry 3).
+-export type PollContext = { db: ScopedDb; connection: Tables<"connections">; now: number; providers: Providers; deadline: number };
++// there (carry 3). `clientName`: the connection's client's name, read when first asked (once per tick).
++export type PollContext = { db: ScopedDb; connection: Tables<"connections">; now: number; providers: Providers; deadline: number; clientName: () => Promise<string> };
+ export type PollSpec = {
+   provider: string;
+   everyMs: number;
+   // up to this much more, at random, so that polls spread out instead of all coming due together (Task 22, carry 15)
+   jitterMs?: number;
+   // The provider is asked for what changed since `connection.poll_cursor`; the cursor to keep comes back (null: none). Whatever the
+   // poll writes goes through `db` (the connection's client only). A failure throws, ideally a ProviderError with a code.
+   run(ctx: PollContext): Promise<{ cursor: string | null }>;
+ };
+ 
+-export const POLLS: PollSpec[] = [googleCalendarPoll, twilioAccountPoll];
++export const POLLS: PollSpec[] = [googleCalendarPoll, twilioAccountPoll, ghlSmsInboundPoll];
+ 
+ // The last one registered for the provider: a test registers its own in front of the real one.
+ export const pollSpec = (provider: string): PollSpec | undefined => POLLS.findLast((spec) => spec.provider === provider);
+ 
+ /** When a just-connected provider is first polled: now when it has a poll, else never (null), so the claim skips it. */
+ export const firstPollAt = (provider: string, now: number): string | null => (pollSpec(provider) ? new Date(now).toISOString() : null);
+ 
+ // Polls are not started in the last part of a tick (each runs to its end, outside the budget's own check), nor at all by the kick.
+ export const POLL_MIN_BUDGET_MS = 10_000;
+ export const POLL_BATCH = 10;
+diff --git a/src/lib/automation/run.ts b/src/lib/automation/run.ts
+index 79b4274..fe7b069 100644
+--- a/src/lib/automation/run.ts
++++ b/src/lib/automation/run.ts
+@@ -127,21 +127,23 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
+   // and polling stops until the owner connects again, unless it took away one permission only (carry 8b: that permission goes, the
+   // connection stays). The poll stops asking at the tick's deadline (carry 3). Logged by code and ids only; one poll never fails the tick.
+   async function poll(connection: Tables<"connections">) {
+     const db = scopedDb(admin, connection.client_id);
+     const ids = { connectionId: connection.id, clientId: connection.client_id };
+     const spec = pollSpec(connection.provider); // none: a poll that was removed; the connection is not polled again
+     const lock = connection.poll_locked_until!;
+     let cursor = connection.poll_cursor;
+     let code: string | null = null;
+     try {
+-      if (spec) cursor = (await spec.run({ db, connection, now: now(), providers, deadline })).cursor;
++      // the client's name, read only by a poll that needs it (an inbound text's opt-out confirmation names the business, Task 70)
++      const clientName = async () => (await once(clients, connection.client_id, () => readClient(admin, db, connection.client_id))).name;
++      if (spec) cursor = (await spec.run({ db, connection, now: now(), providers, deadline, clientName })).cursor;
+     } catch (error) {
+       const failed = failureCode(error);
+       code = /^[A-Z0-9_]{1,64}$/.test(failed) ? failed : "UNEXPECTED";
+       log.error("engine: a poll failed", { code, ...ids });
+       if (classify(error, "idempotent_key") === "auth") {
+         const marked = await connectionFailed(db, connection.provider, code, { id: connection.id, lock });
+         if (marked.error) log.error("engine: a poll could not mark its connection", { code: `DB_${marked.error.code}`, ...ids });
+       }
+     }
+     // through the connection's client (scopedDb adds p_client_id); the generated types call every argument a string, and the cursor, the
+diff --git a/src/lib/automation/step.ts b/src/lib/automation/step.ts
+index dbdb2e6..2a2e0ac 100644
+--- a/src/lib/automation/step.ts
++++ b/src/lib/automation/step.ts
+@@ -878,20 +878,26 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
+     else if (channel === "email") providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body, ...(headers && { headers }), ...sender })).providerId;
+     else providerId = (await sms!.send({ clientId: ctx.run.client_id, to, body, messageId: begun.message_id! })).providerId;
+   } catch (error) {
+     // the recipient opted out of texts at the carrier (Twilio's 21610, carry 15): the number is suppressed (Task 28), so the gate blocks it
+     // (a failure to record it is logged and the step's outcome is still recorded)
+     if (channel === "sms" && error instanceof ProviderError && error.code === "TWILIO_21610") {
+       await recordCarrierOptOut(ctx.db, ctx.run.contact_id!, to).catch((failure: unknown) =>
+         ctx.log.error("engine: an opt-out was not recorded", { code: failureCode(failure), runId: ctx.run.id, clientId: ctx.run.client_id }),
+       );
+     }
++    // GoHighLevel says do not disturb (Task 70, EN133): the sender turned on the contact's texts switch, so the step is freed (its text
++    // failed, nothing was sent) and the gate, asked again at once, blocks it as DND: the email fallback, else the run goes on. A second
++    // GHL_DND in a row (the switch did not hold) fails the step instead, so it never loops.
++    if (channel === "sms" && error instanceof ProviderError && error.code === "GHL_DND" && ctx.run.error_code !== "GHL_DND") {
++      return void (await hold(ctx, iso(ctx.now), "GHL_DND", { release: true }));
++    }
+     return providerFailed(ctx, node, spec, begun.step_run_id, connection, error, channel);
+   }
+   await finish(ctx, begun.step_run_id, "done", providerId, null, { node_id: nextNodeId(ctx.def, node.id) });
+ }
+ 
+ // The gate said no (nothing was written): a hold waits for its time; a block takes the step's email fallback, goes on for someone who
+ // opted out, or follows on_fail (a task by default). A second GATE_ERROR in a row blocks (fail closed, spec 5).
+ async function gateDecision(ctx: StepContext, node: ActionNode, spec: ActionSpec, channel: "sms" | "email", decision: GateDecision, fallback: Texts | null) {
+   const reason = decision.reason ?? "GATE_ERROR";
+   if (decision.decision === "hold" && !(reason === "GATE_ERROR" && ctx.run.error_code === "GATE_ERROR")) {
+diff --git a/src/lib/connectors/ghl-sms/inbound.ts b/src/lib/connectors/ghl-sms/inbound.ts
+new file mode 100644
+index 0000000..673061a
+--- /dev/null
++++ b/src/lib/connectors/ghl-sms/inbound.ts
+@@ -0,0 +1,78 @@
++// Replies and STOP texts that come in through the client's own GoHighLevel account (engine Task 70, EN131). A private integration cannot
++// receive GoHighLevel's webhooks and a workflow's webhook carries no message id (task-70-verify.md rows 29-36), so the engine's poll seam
++// reads the location's texts every 5 minutes [A] (GET /conversations/messages/export, scope conversations/message.readonly, row 37) from
++// the time in connections.poll_cursor, and each inbound one goes to handleInboundSms (Task 28): an opt-out is recorded, a reply ends or
++// resumes runs. A text seen twice is a duplicate (GoHighLevel's message id is the provider id), so the poll re-reads a short overlap. The
++// cost: a reply or a STOP arrives up to about 5 minutes late; the do-not-disturb read before every send (sms.ts) closes the gap for sends.
++import "server-only";
++import type { PollSpec } from "@/lib/automation/polls";
++import { handleInboundSms } from "@/lib/connectors/sms-inbound";
++import type { GhlMessagePage } from "@/lib/ghl/types";
++import { countGhlRequests, ghlTexting, toProviderError } from "./sms";
++
++export const GHL_POLL_EVERY_MS = 5 * 60_000; // [A] EN131
++// [A] each poll reads again from 2 minutes before the cursor, so a text GoHighLevel lists a little late is still seen; repeats are duplicates
++const OVERLAP_MS = 2 * 60_000;
++const PAGE_SIZE = 100;
++// [A] at most 10 pages (1,000 texts) a poll, and none started in its last 2 s: the next poll goes on from the newest text read
++const MAX_PAGES = 10;
++const STOP_BEFORE_DEADLINE_MS = 2_000;
++
++// The cursor: the time of the newest text read, as ISO 8601, or {"at": that time, "more": true} when the poll stopped at its bound with
++// pages left. The next poll reads from 2 minutes before a plain time (the overlap), and from the time itself after a stop at the bound, so
++// a burst of more texts than one poll reads is never read again from its start.
++type Cursor = { at: number; more: boolean };
++function cursorOf(raw: string | null, now: number): Cursor {
++  if (raw === null) return { at: now, more: false }; // a new switch starts with what comes after it
++  let value: unknown = raw;
++  if (raw.startsWith("{")) {
++    try {
++      value = JSON.parse(raw);
++    } catch {
++      value = null;
++    }
++  }
++  const at = Date.parse(typeof value === "string" ? value : String((value as { at?: unknown } | null)?.at ?? ""));
++  return Number.isFinite(at) ? { at, more: typeof value === "object" && (value as { more?: unknown }).more === true } : { at: now, more: false };
++}
++
++// Polls skip Deleted clients (EN100, EN104), so the client here is never in Deleted; a Deleted client's texts are read after a Restore,
++// from where its cursor stopped.
++export const ghlSmsInboundPoll: PollSpec = {
++  provider: "ghl",
++  everyMs: GHL_POLL_EVERY_MS,
++  jitterMs: 60_000,
++  async run({ db, connection, now, deadline, clientName }) {
++    const since = cursorOf(connection.poll_cursor, now);
++    const startDate = new Date(since.more ? since.at : since.at - OVERLAP_MS).toISOString();
++    const client = { id: connection.client_id, name: await clientName(), deleted: false };
++    const { ghl, count } = await ghlTexting(db, { deadline });
++    let latest = since.at;
++    let more = false;
++    try {
++      let cursor: string | null = null;
++      for (let page = 0; ; page++) {
++        if (page >= MAX_PAGES || Date.now() >= deadline - STOP_BEFORE_DEADLINE_MS) {
++          more = true;
++          break;
++        }
++        const { messages, nextCursor }: GhlMessagePage = await ghl.exportMessages({ startDate, cursor, limit: PAGE_SIZE }).catch((error: unknown) => {
++          throw toProviderError(error);
++        });
++        for (const message of messages) {
++          if (message.direction === "inbound" && message.id && message.from) {
++            await handleInboundSms(db, { provider: "ghl", from: message.from, body: message.body ?? "", providerId: message.id }, client);
++          }
++          const at = Date.parse(message.dateAdded ?? "");
++          if (Number.isFinite(at) && at > latest) latest = at; // oldest first, so this is how far the poll got
++        }
++        if (!nextCursor) break;
++        cursor = nextCursor;
++      }
++    } finally {
++      await countGhlRequests(db, count());
++    }
++    const at = new Date(latest).toISOString();
++    return { cursor: more ? JSON.stringify({ at, more }) : at };
++  },
++};
+diff --git a/src/lib/connectors/ghl-sms/sms.ts b/src/lib/connectors/ghl-sms/sms.ts
+new file mode 100644
+index 0000000..d47ef27
+--- /dev/null
++++ b/src/lib/connectors/ghl-sms/sms.ts
+@@ -0,0 +1,126 @@
++// "Send text" through the client's own GoHighLevel account (engine Task 70; task-70-verify.md, EN131-EN135). The token is the core GHL
++// connection's own, read from Vault through ghl_token_read for this call only, never copied, logged or put into an error. Before each
++// send the GHL contact is read: GoHighLevel's do-not-disturb (the whole contact, or texts active or permanent) turns on the contact's
++// texts switch as GoHighLevel's and fails the step GHL_DND, without recording an opt-out (EN133: GHL also sets it after carrier delivery
++// errors, which are not the person's choice). At most once: GoHighLevel documents no idempotency key (row 13), so a lost answer stays
++// unknown and is never sent again (step.ts).
++import "server-only";
++import { ProviderError } from "@/lib/automation/errors";
++import type { SmsSender } from "@/lib/connectors/sms";
++import { createGhlClient, type GhlClient } from "@/lib/ghl/client";
++import { createThrottle } from "@/lib/ghl/throttle";
++import { GhlAuthError, GhlRateLimitError, GhlRequestError, smsDndOn } from "@/lib/ghl/types";
++import type { ScopedDb } from "@/lib/sync/scoped-db";
++import { countRequests } from "@/lib/sync/worker";
++
++// A2P error 30034 ("Message from an Unregistered Number", verify row 28): the campaign or the number's link is missing in GoHighLevel. A
++// hold like Twilio's 21608 (EN112, EN134): the connection is marked and the step waits for the owner to fix it and turn texting on again.
++const UNREGISTERED = /\b30034\b/;
++
++/**
++ * A GoHighLevel failure as the engine reads it (only the code is kept: GHL's own words never travel on). 401/403: the key (auth). 429: a
++ * rate limit with GHL's wait. Status 0: sent and then lost (unknown on a send) unless the client says it was never sent (transient). 5xx:
++ * reached, unknown on a send. A 2xx without what the call needs: reached, unknown. Any other 4xx: permanent, except 30034 (a hold).
++ */
++export function toProviderError(error: unknown): ProviderError {
++  if (error instanceof ProviderError) return error;
++  if (error instanceof GhlAuthError) return new ProviderError(`GHL_HTTP_${error.status}`, error.status, true, null);
++  if (error instanceof GhlRateLimitError) return new ProviderError("GHL_HTTP_429", 429, false, error.retryAfterMs);
++  if (error instanceof GhlRequestError) {
++    if (error.status === 0) return error.repeatable ? new ProviderError("GHL_UNREACHABLE", null, false, null) : new ProviderError("GHL_TIMEOUT", null, true, null);
++    if (UNREGISTERED.test(`${error.ghlCode ?? ""} ${error.message}`)) return new ProviderError("GHL_A2P_UNREGISTERED", 401, true, null);
++    if (error.status >= 200 && error.status < 300) return new ProviderError("GHL_ANSWER_INVALID", error.status, true, null);
++    return new ProviderError(`GHL_HTTP_${error.status}`, error.status, true, null);
++  }
++  return new ProviderError("UNEXPECTED", null, true, null);
++}
++
++// A database error before anything left: a code on the ladder, never reached (twilio/client.ts's notReached).
++const notReached = (code: string | undefined) => new ProviderError(code && /^[0-9A-Z]{5}$/.test(code) ? `DB_${code}` : "UNEXPECTED", null, false, null);
++
++export type GhlTexting = { ghl: GhlClient; locationId: string; count: () => number };
++
++/**
++ * The client's GoHighLevel client for texting: the texting switch (connections 'ghl') must be connected, and the core GHL connection too;
++ * else GHL_TEXTING_OFF (auth class, nothing sent: the step waits for the owner). `texting: false` skips the switch (enableGhlTexting's
++ * check, before the switch exists). The token is read for this call only. `deadline`: a poll's.
++ */
++export async function ghlTexting(db: ScopedDb, opts: { texting?: boolean; deadline?: number } = {}): Promise<GhlTexting> {
++  const [texting, core] = await Promise.all([
++    db.select("connections", "status").eq("provider", "ghl").maybeSingle(),
++    db.select("ghl_connections", "ghl_location_id, status").maybeSingle(),
++  ]);
++  for (const result of [texting, core]) if (result.error) throw notReached(result.error.code);
++  const off = new ProviderError("GHL_TEXTING_OFF", 401, false, null);
++  if ((opts.texting ?? true) && (texting.data as { status: string } | null)?.status !== "connected") throw off;
++  const connection = core.data as { ghl_location_id: string; status: string } | null;
++  if (connection?.status !== "connected") throw off;
++  const token = await db.rpc("ghl_token_read", {});
++  if (token.error) throw notReached(token.error.code);
++  if (!token.data) throw off;
++  const counted = countRequests(createThrottle());
++  try {
++    const ghl = createGhlClient({ token: token.data, locationId: connection.ghl_location_id, throttle: counted.throttle, deadline: opts.deadline });
++    return { ghl, locationId: connection.ghl_location_id, count: counted.count };
++  } catch {
++    throw off; // a token that cannot be sent (createGhlClient refuses it without quoting it)
++  }
++}
++
++/** The requests a call made count against the client's daily GHL budget with the sync's (ghl_requests_add); a count lost is only logged. */
++export async function countGhlRequests(db: ScopedDb, count: number): Promise<void> {
++  if (count === 0) return;
++  const { error } = await db.rpc("ghl_requests_add", { p_count: count });
++  if (error) console.error("ghl: requests not counted", { code: `DB_${error.code ?? "unknown"}` });
++}
++
++// The GoHighLevel contact for one of ours: its sync_map row, else an upsert by the number the gate checked and the first name (GHL matches
++// an existing contact by phone; nothing else is sent, so no do-not-disturb field is ever written: verify row 16), mapped once.
++async function ghlContactId(db: ScopedDb, ghl: GhlClient, contactId: number, to: string): Promise<string> {
++  const mapped = await db.select("sync_map", "ghl_id").eq("record_type", "contact").eq("local_id", contactId).maybeSingle();
++  if (mapped.error) throw notReached(mapped.error.code);
++  const known = (mapped.data as { ghl_id: string } | null)?.ghl_id;
++  if (known) return known;
++  const contact = await db.select("contacts", "first_name").eq("id", contactId).maybeSingle();
++  if (contact.error) throw notReached(contact.error.code);
++  const firstName = (contact.data as { first_name: string | null } | null)?.first_name ?? undefined;
++  const { id } = await ghl.upsertContact({ phone: to, ...(firstName ? { firstName } : {}) });
++  const map = await db.upsert("sync_map", { record_type: "contact", local_id: contactId, ghl_id: id }, { onConflict: "client_id,record_type,local_id", ignoreDuplicates: true });
++  if (map.error && map.error.code !== "23505") throw notReached(map.error.code); // 23505: that GHL id is another contact's
++  return id;
++}
++
++/** The sender for the client of `db`: its own GoHighLevel location, through the core connection's token. */
++export function ghlSmsSender(db: ScopedDb): SmsSender {
++  return {
++    async send({ to, body, messageId }) {
++      const message = await db.select("messages", "contact_id").eq("id", messageId).maybeSingle();
++      if (message.error) throw notReached(message.error.code);
++      const contactId = (message.data as { contact_id: number | null } | null)?.contact_id ?? null;
++      if (contactId === null) throw new ProviderError("NO_CONTACT", null, false, null);
++      const { ghl, count } = await ghlTexting(db);
++      try {
++        let ghlId: string;
++        try {
++          ghlId = await ghlContactId(db, ghl, contactId, to);
++          if (smsDndOn(await ghl.getContact(ghlId))) {
++            const switched = await db.rpc("contact_dnd_auto", { p_contact_id: contactId, p_channels: ["sms"], p_on: true, p_source: "ghl" });
++            if (switched.error) throw notReached(switched.error.code);
++            throw new ProviderError("GHL_DND", 400, false, null);
++          }
++        } catch (error) {
++          // the text was not sent yet: a lost read or upsert is safe to try again (never an unknown outcome)
++          const failed = toProviderError(error);
++          throw failed.reached ? new ProviderError(failed.code, failed.status, false, failed.retryAfterMs) : failed;
++        }
++        try {
++          return { providerId: (await ghl.sendSms({ contactId: ghlId, message: body, toNumber: to })).messageId };
++        } catch (error) {
++          throw toProviderError(error);
++        }
++      } finally {
++        await countGhlRequests(db, count());
++      }
++    },
++  };
++}
+diff --git a/src/lib/connectors/ghl-sms/spec.ts b/src/lib/connectors/ghl-sms/spec.ts
+new file mode 100644
+index 0000000..d675d2d
+--- /dev/null
++++ b/src/lib/connectors/ghl-sms/spec.ts
+@@ -0,0 +1,55 @@
++// GoHighLevel texting (engine Task 70): a client texts through its own connected GoHighLevel account, billed by GoHighLevel, once that
++// client's own location shows its own approved campaign (EN28 13; Trifecta's approval never covers a client). Funding and credit-repair
++// clients text only this way (gate 2a). No server imports: the Connections card reads this file.
++import type { ConnectorCard } from "@/lib/automation/catalog";
++
++// The card (CONNECTOR_CARDS). Its key is the connection row's provider ('ghl'): a texting switch on top of the core GHL connection, whose
++// token it reads and never copies, so turning it off deletes no secret.
++export const ghlTextingCard: ConnectorCard = {
++  key: "ghl",
++  label: "GoHighLevel texting",
++  does: "Send texts through this client's GoHighLevel account, once its own texting registration is approved there.",
++  outsideWait: "Needs the GoHighLevel connection with the Conversations permission, and this account's own approved texting campaign",
++  billedBy: "Texts are billed by GoHighLevel to your GoHighLevel account.",
++  afterDisconnect: "GoHighLevel texting is off. The GoHighLevel connection in Settings → GHL stays as it is.",
++};
++
++// The scopes the key needs (task-70-verify.md rows 9-11): sending needs conversations/message.write, reading replies and STOP needs
++// conversations/message.readonly. GoHighLevel shows no screen name for them, so the words name the Conversations permissions.
++const PERMISSIONS = "Add the Conversations permissions (send and read) to the GoHighLevel key";
++
++// A texting connection GoHighLevel stopped, in words for the card (never the code).
++export const GHL_INVALID_WORDS: Readonly<Record<string, string>> = {
++  GHL_HTTP_401: `GoHighLevel did not accept the key for texting. ${PERMISSIONS}, then press Turn on again.`,
++  GHL_HTTP_403: `GoHighLevel did not accept the key for texting. ${PERMISSIONS}, then press Turn on again.`,
++  GHL_TEXTING_OFF: "The GoHighLevel connection stopped. Connect it again in Settings → GHL, then press Turn on again.",
++  GHL_A2P_UNREGISTERED:
++    "GoHighLevel refused a text from a number that is not registered. Check in GoHighLevel (Settings → Phone System → Trust Center) that the campaign is approved and the sending number shows A2P Verified, then press Turn on again.",
++};
++
++export const CONNECT_GHL_FIRST = "Connect GoHighLevel first, in Settings → GHL.";
++
++/** The owner's tick (EN134): what they confirm, in one sentence. */
++export const A2P_CONFIRM_WORDS =
++  "Confirm this location shows its own approved texting campaign in GoHighLevel (Settings → Phone System → Trust Center) and that the sending number shows A2P Verified.";
++
++/** Status-only clients (funding, credit repair): the only provider, and what for (F rule 14). */
++export const STATUS_ONLY_TEXT_WORDS = "Funding and credit texts go through GoHighLevel only, and only for status, document, stip and appointment messages.";
++
++export type GhlTextingFacts = {
++  /** The core GHL connection (ghl_connections.status), "none" when the client has none. */
++  ghl: string;
++  /** The texting connection (connections provider 'ghl'), null when texting is off. */
++  texting: { status: string; code: string | null } | null;
++  /** Whether this client's own GoHighLevel campaign is confirmed (a2p approved through 'ghl'). */
++  a2p: boolean;
++};
++
++/** What is still missing before texts can go through GoHighLevel, in one sentence; null when nothing is. */
++export function ghlTextingMissing({ ghl, texting, a2p }: GhlTextingFacts): string | null {
++  if (ghl !== "connected") return CONNECT_GHL_FIRST;
++  if (!texting) return `${PERMISSIONS}, then turn texting on.`;
++  if (texting.status !== "connected") return GHL_INVALID_WORDS[texting.code ?? ""] ?? "Turn GoHighLevel texting on again.";
++  if (!a2p) return "Confirm below that this client's own GoHighLevel account shows an approved texting campaign.";
++  return null;
++}
+diff --git a/src/lib/connectors/sms.ts b/src/lib/connectors/sms.ts
+index 4d66dcf..bfc90fd 100644
+--- a/src/lib/connectors/sms.ts
++++ b/src/lib/connectors/sms.ts
+@@ -1,16 +1,19 @@
+ // The text senders (engine Task 27; spec 4.4). A step texts through the sender its client's sending settings name, on the client's own
+-// account (FR66): Twilio here, GoHighLevel (Task 70) and Telnyx (Task 59) later, each one line in smsSenderFor. The gate, not the sender,
++// account (FR66): Twilio, GoHighLevel (Task 70), and Telnyx (Task 59) later, each one line in smsSenderFor. The gate, not the sender,
+ // decides which provider a status-only client may use (gate 2a).
+ import "server-only";
+ import type { Tables } from "@/lib/database.types";
+ import type { ScopedDb } from "@/lib/sync/scoped-db";
++import { ghlSmsSender } from "./ghl-sms/sms";
+ import { twilioSender } from "./twilio/sms";
+ 
+ // "Sent" means the provider accepted the text; its delivery comes later (Twilio's status callback, Task 27).
+ export type SmsSender = { send(input: { clientId: number; to: string; body: string; messageId: number }): Promise<{ providerId: string }> };
+ 
+ /** The sender the client's settings name, for the client of `db`; null when it is not built yet. */
+ export function smsSenderFor(db: ScopedDb, settings: Pick<Tables<"messaging_settings">, "sms_provider"> | null): SmsSender | null {
+-  if ((settings?.sms_provider ?? "twilio") === "twilio") return twilioSender(db);
++  const provider = settings?.sms_provider ?? "twilio";
++  if (provider === "twilio") return twilioSender(db);
++  if (provider === "ghl") return ghlSmsSender(db);
+   return null;
+ }
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index e5a4349..22cc185 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -2173,20 +2173,23 @@ isOneToOne: false
+             }[]
+                            },
+ "funding_money_stats":
+ { Args: { "p_client_id": number,"p_from": string,"p_to": string }; Returns: {
+               "clawbacks": number,"commissions_expected_cents": number,"commissions_late": number,"commissions_received_cents": number,"fees_collected_cents": number,"fees_invoiced_cents": number,"fees_outstanding_cents": number
+             }[]
+                            },
+ "funding_product_options":
+ { Args: Record<PropertyKey, never>; Returns: (string)[]
+                            },
++"ghl_a2p_confirm":
++{ Args: { "p_approved": boolean,"p_client_id": number }; Returns: undefined
++                           },
+ "ghl_connection_save":
+ { Args: { "p_actor"?: string,"p_client_id": number,"p_location_id": string,"p_token": string }; Returns: undefined
+                            },
+ "ghl_requests_add":
+ { Args: { "p_client_id": number,"p_count": number }; Returns: number
+                            },
+ "ghl_token_read":
+ { Args: { "p_client_id": number }; Returns: string
+                            },
+ "grant_set":
+diff --git a/src/lib/ghl/client.ts b/src/lib/ghl/client.ts
+index 03d1f8e..7f20d0e 100644
+--- a/src/lib/ghl/client.ts
++++ b/src/lib/ghl/client.ts
+@@ -5,40 +5,41 @@
+ // passed nothing is retried. A call that is cut short is a GhlRequestError (status 0) with `repeatable` true when it was never sent or when
+ // repeating it gives the same result (the calls that opt in to retries). Once the deadline has passed the export and import drivers read a
+ // repeatable status 0 as "time is up" (cutOffByDeadline) and stop the batch before the record, a few times (MAX_CUT_OFFS) before they count
+ // the record failed. A create that was sent and then lost is not repeatable: it is that record's failure at once.
+ //   * 429  -> GhlRateLimitError (Retry-After); not retried here, the worker pauses the job.
+ //   * 401, 403 -> GhlAuthError; not retried.
+ //   * other 4xx -> GhlRequestError; not retried.
+ //   * 5xx, network errors and timeouts -> retried 3 times (500, 1000, 2000 ms), then GhlRequestError (status 0 when
+ //     GHL could not be reached), but ONLY for calls that give the same result when repeated: reads, the contact upsert
+ //     (GHL matches the existing contact), adding tags, and the PUTs (updateContact, updateOpportunity, updateTask, updateNote).
+-//     The creates (custom field, pipeline, opportunity, task, note) are tried once: after a 5xx or a timeout GHL may
++//     The creates (custom field, pipeline, opportunity, task, note, a text) are tried once: after a 5xx or a timeout GHL may
+ //     have made the record anyway, a retry would make a second one, and sync_map is written only once an answer arrives.
+ //     The caller gets the error and reports that record as failed.
+ // The client never logs, and a thrown error carries only the status and GHL's own error text (with the token cut out):
+ // never the request, its headers, or a response body that holds contact data.
+ //
+ // Endpoints and fields were checked against https://marketplace.gohighlevel.com/docs/ghl/... (October 2026).
+ 
+ import { createThrottle, defaultSleep, type Throttle } from "./throttle";
+ import {
+   GHL_API_VERSION,
+   GHL_DEFAULT_BASE_URL,
+   GhlAuthError,
+   GhlRateLimitError,
+   GhlRequestError,
+   type GhlContact,
+   type GhlContactPage,
+   type GhlCustomField,
+   type GhlDataType,
+   type GhlLocation,
++  type GhlMessagePage,
+   type GhlModel,
+   type GhlNote,
+   type GhlOpportunity,
+   type GhlOpportunityPage,
+   type GhlPipeline,
+   type GhlTask,
+   type OpportunityInput,
+   type UpdateContactInput,
+   type UpsertContactInput,
+ } from "./types";
+@@ -377,20 +378,47 @@ export function createGhlClient(opts: {
+ 
+     // PUT /contacts/:contactId/notes/:id { body } -> { note }. docs: ghl/contacts/update-note (also title, userId, color, pinned; all optional).
+     // Reads the note whether GHL wraps it or not, like createNote.
+     async updateNote(contactId: string, noteId: string, body: string): Promise<GhlNote> {
+       const r = await request<GhlNote & { note?: GhlNote }>("PUT", `/contacts/${enc(contactId)}/notes/${enc(noteId)}`, { body: { body }, retry: true });
+       const note = r.note ?? r;
+       need(note.id, "note id");
+       return note;
+     },
+ 
++    // POST /conversations/messages { type: "SMS", contactId, message, status, toNumber } -> { conversationId, messageId }
++    // docs: ghl/conversations/send-a-new-message (v3; task-70-verify.md rows 1-13, EN132). Scope conversations/message.write. The v3 schema
++    // marks `status` required (enum delivered, failed, pending, read; row 4): a text still to go is "pending" [A]. `toNumber` is the number
++    // the send gate checked, so a GHL contact whose own phone differs is never texted at another number. Tried once, like the other creates:
++    // GHL documents no idempotency key (row 13), so a lost answer may have sent it, and it is never sent again.
++    async sendSms(input: { contactId: string; message: string; toNumber?: string }): Promise<{ messageId: string }> {
++      const body = { type: "SMS", contactId: input.contactId, message: input.message, status: "pending", ...(input.toNumber ? { toNumber: input.toNumber } : {}) };
++      const r = await request<{ messageId?: string }>("POST", "/conversations/messages", { body });
++      return { messageId: need(r.messageId, "messageId") };
++    },
++
++    // GET /conversations/messages/export?locationId=&channel=SMS&sortBy=createdAt&sortOrder=asc&limit=&startDate=&cursor=
++    //   -> { messages: [{ id, contactId, body, direction, status, dateAdded, from, to, ... }], nextCursor, total }
++    // docs: ghl/conversations/export-messages-by-location (row 37). Scope conversations/message.readonly. limit 10 to 1000; the next page
++    // needs nextCursor within 2 minutes. The date format is not documented (row 38): ISO 8601 is sent [A]. No direction filter: the
++    // caller keeps the inbound ones.
++    async exportMessages({ startDate, cursor, limit }: { startDate: string; cursor?: string | null; limit: number }): Promise<GhlMessagePage> {
++      const size = Math.min(Math.max(10, Math.floor(limit)), 1000);
++      const r = await request<{ messages?: GhlMessagePage["messages"]; nextCursor?: string | null }>("GET", "/conversations/messages/export", {
++        query: { locationId, channel: "SMS", sortBy: "createdAt", sortOrder: "asc", limit: size, startDate, cursor: cursor ?? undefined },
++      });
++      const messages = r.messages ?? [];
++      const next = typeof r.nextCursor === "string" && r.nextCursor !== "" && messages.length > 0 ? r.nextCursor : null;
++      if (next !== null && next === cursor) throw new GhlRequestError(200, "pagination did not advance");
++      return { messages, nextCursor: next };
++    },
++
+     // GET /contacts/:contactId/notes -> { notes: [{ id, body, userId, dateAdded, contactId }] } (no paging)
+     // docs: ghl/contacts/get-all-notes
+     async listNotes(contactId: string): Promise<GhlNote[]> {
+       const r = await request<{ notes?: GhlNote[] }>("GET", `/contacts/${enc(contactId)}/notes`);
+       return r.notes ?? [];
+     },
+   };
+ }
+ 
+ export type GhlClient = ReturnType<typeof createGhlClient>;
+diff --git a/src/lib/ghl/types.ts b/src/lib/ghl/types.ts
+index f1550e9..ef27c3f 100644
+--- a/src/lib/ghl/types.ts
++++ b/src/lib/ghl/types.ts
+@@ -104,27 +104,34 @@ export type GhlContact = {
+   name?: string | null;
+   email?: string | null;
+   phone?: string | null;
+   companyName?: string | null;
+   source?: string | null;
+   tags?: string[];
+   /** On the way out a value is under `value` (on the way in it is `fieldValue`). */
+   customFields?: { id: string; value?: unknown }[];
+   /** "Do not disturb" for every channel. */
+   dnd?: boolean;
+-  /** Per channel; a status of "active" means do not disturb. */
++  /** Per channel; a status of "active" or "permanent" means do not disturb (task-70-verify.md row 15). */
+   dndSettings?: Partial<Record<GhlDndChannel, { status?: string; message?: string; code?: string }>>;
+   dateAdded?: string;
+   /** The cursor GHL sorts this contact by; searchContacts turns the last one into the next page's cursor. */
+   searchAfter?: unknown[];
+ };
+ 
++/** Whether GHL says do not disturb for this channel: on the whole contact (`dnd`), or the channel's status "active" or "permanent". */
++export const dndOn = (contact: Pick<GhlContact, "dnd" | "dndSettings">, channel: GhlDndChannel): boolean =>
++  contact.dnd === true || ["active", "permanent"].includes(contact.dndSettings?.[channel]?.status ?? "");
++
++/** GHL's do-not-disturb for texts (the pre-send read of engine Task 70). */
++export const smsDndOn = (contact: Pick<GhlContact, "dnd" | "dndSettings">): boolean => dndOn(contact, "SMS");
++
+ export type GhlStage = { id: string; name: string; position?: number };
+ export type GhlPipeline = { id: string; name: string; stages: GhlStage[] };
+ 
+ export type OpportunityStatus = "open" | "won" | "lost" | "abandoned";
+ 
+ export type OpportunityInput = {
+   pipelineId: string;
+   pipelineStageId?: string;
+   contactId: string;
+   name: string;
+@@ -146,10 +153,25 @@ export type GhlOpportunity = {
+   updatedAt?: string;
+ };
+ 
+ export type GhlTask = { id: string; title: string; body?: string | null; dueDate?: string | null; completed?: boolean; contactId?: string };
+ export type GhlNote = { id: string; body: string; contactId?: string; userId?: string; dateAdded?: string };
+ 
+ // One page of search results. `nextStartAfterId` is null on the last page; otherwise it is an opaque cursor to pass back
+ // as `startAfterId` (it is not a GHL id: GHL pages contacts by an array and opportunities by a time plus an id).
+ export type GhlContactPage = { contacts: GhlContact[]; total: number; nextStartAfterId: string | null };
+ export type GhlOpportunityPage = { opportunities: GhlOpportunity[]; total: number; nextStartAfterId: string | null };
++
++/** One message of the location's export (GET /conversations/messages/export). Only the fields the inbound poll reads are named. */
++export type GhlExportMessage = {
++  id: string;
++  contactId?: string;
++  body?: string | null;
++  /** "inbound" (the contact wrote) or "outbound". */
++  direction?: string;
++  status?: string;
++  dateAdded?: string;
++  from?: string | null;
++  to?: string | null;
++};
++/** One page of the export. `nextCursor` is null on the last page; GHL keeps it valid for 2 minutes from the last request. */
++export type GhlMessagePage = { messages: GhlExportMessage[]; nextCursor: string | null };
+diff --git a/src/lib/sync/import-contacts.ts b/src/lib/sync/import-contacts.ts
+index bd2488a..51610e5 100644
+--- a/src/lib/sync/import-contacts.ts
++++ b/src/lib/sync/import-contacts.ts
+@@ -1,13 +1,13 @@
+ import { MAX_TAGS, prepareImportRows, tagsNotAdded, type PreparedRow } from "@/lib/contacts/prepare-import";
+ import { validateCustom } from "@/lib/fields/validate";
+-import type { GhlContact, GhlDndChannel } from "@/lib/ghl/types";
++import { dndOn, type GhlContact, type GhlDndChannel } from "@/lib/ghl/types";
+ import { isRecord } from "@/lib/record";
+ import { PAGE_SIZE, type Outcome } from "./export-common";
+ import { readAll, type ImportCtx, type Phase } from "./import-common";
+ import type { ContactChanges, PageRow, SyncStore } from "./store";
+ 
+ // The import's contacts phase. A contact GHL sends is cleaned like a CSV row (prepareImportRows: email, phone, limits, required fields),
+ // with one difference: a custom value that is not valid is dropped and logged, and the contact still imports. Values over a length
+ // limit are cut or dropped with a note, never the whole contact (ruling 49).
+ 
+ type Def = PageRow<"field_definitions">;
+@@ -49,23 +49,24 @@ function customOf(c: GhlContact, fields: Fields, notes: string[]): Record<string
+   const checked = validateCustom(fields.defs.map((d) => ({ ...d, required: false })), input);
+   if (!checked.ok) {
+     for (const [key, reason] of Object.entries(checked.errors)) {
+       notes.push(`Field ${key}: ${reason}`);
+       delete input[key];
+     }
+   }
+   return input;
+ }
+ 
+-// GHL's do-not-disturb: the whole contact (`dnd`), or per channel. WhatsApp, Google and Facebook messages have no channel here.
++// GHL's do-not-disturb: the whole contact (`dnd`), or per channel, active or permanent (dndOn; engine Task 70). WhatsApp, Google and
++// Facebook messages have no channel here.
+ const DND_CHANNELS = [["SMS", "sms"], ["Email", "email"], ["Call", "voice"]] as const satisfies readonly (readonly [GhlDndChannel, "sms" | "email" | "voice"])[];
+-const revokedChannels = (c: GhlContact) => DND_CHANNELS.filter(([ghl]) => c.dnd === true || c.dndSettings?.[ghl]?.status === "active").map(([, channel]) => channel);
++const revokedChannels = (c: GhlContact) => DND_CHANNELS.filter(([ghl]) => dndOn(c, ghl)).map(([, channel]) => channel);
+ 
+ const isBlank = (value: unknown) => value == null || (typeof value === "string" && value.trim() === "") || (Array.isArray(value) && value.length === 0);
+ 
+ // What a contact we already have lacks and GHL has (ruling 42: an import never overwrites a value that is there). Null when there is nothing to add.
+ // Tags are added only up to MAX_TAGS (the contact's own are never removed); the ones that do not fit are reported in `notes`.
+ function gaps(existing: PageRow<"contacts">, row: PreparedRow, notes: string[]): ContactChanges | null {
+   const changes: ContactChanges = {};
+   for (const key of ["first_name", "last_name", "email", "phone", "source"] as const) {
+     if (row[key] !== null && isBlank(existing[key])) changes[key] = row[key];
+   }
+@@ -129,25 +130,27 @@ async function importContact(c: GhlContact, fields: Fields, store: SyncStore, no
+       await store.setMap("contact", contactId, c.id);
+     } else {
+       // Another GHL contact with the same email or phone is already this contact (ruling 43). This one is its alias, so its deals,
+       // tasks and notes land here too; a local contact has one alias.
+       const alias = await store.getGhlId("contact_alias", contactId);
+       if (alias === null) await store.setMap("contact_alias", contactId, c.id);
+       else if (alias !== c.id) notes.push("Another GHL contact also matches this contact; its deals, tasks and notes are not imported");
+     }
+   }
+ 
+-  const dnd = revokedChannels(c);
+-  for (const channel of dnd) {
+-    await store.recordConsent({ contact_id: contactId, channel, purpose: "marketing", status: "revoked", source: "ghl_import" });
++  // The switches, as the import's (Task 28b), only for a channel whose revoked consent this import recorded, that is when GHL's
++  // do-not-disturb changed since the last import (Task 28b M4): a member who turned the switch off is not overruled by every sync.
++  const changed: ("sms" | "email" | "voice")[] = [];
++  for (const channel of revokedChannels(c)) {
++    if (await store.recordConsent({ contact_id: contactId, channel, purpose: "marketing", status: "revoked", source: "ghl_import" })) changed.push(channel);
+   }
+-  if (dnd.length > 0) await store.turnOnDnd(contactId, dnd); // and the switches, as the import's (Task 28b)
++  if (changed.length > 0) await store.turnOnDnd(contactId, changed);
+   return outcome;
+ }
+ 
+ export function contactsPhase({ ghl, store }: ImportCtx): Phase<GhlContact> {
+   let fields: Fields | undefined;
+ 
+   return {
+     type: "contact",
+ 
+     async read(page) {
+diff --git a/supabase/migrations/20261013073914_ghl_sms.sql b/supabase/migrations/20261013073914_ghl_sms.sql
+new file mode 100644
+index 0000000..53e2012
+--- /dev/null
++++ b/supabase/migrations/20261013073914_ghl_sms.sql
+@@ -0,0 +1,35 @@
++-- Automation engine Task 70: texting through the client's own connected GoHighLevel account.
++--  * ghl_a2p_confirm: no GoHighLevel API reads a location's texting registration (task-70-verify.md row 26, EN134), so an owner or admin
++--    confirms by hand that the client's own GoHighLevel location shows its own approved campaign and that the sending number shows
++--    "A2P Verified" (row 28). Trifecta's own approval never counts (EN28 13). Owners and admins after MFA (staff CR007); only for a client
++--    whose sending settings text through GoHighLevel (22023 otherwise), so a Twilio client's gate 5 is never taken by a stray confirm.
++--    Sets a2p_status approved or not_started with a2p_provider 'ghl', and audits messaging.ghl_a2p_confirmed with the member as actor.
++--  * Nothing else: the GoHighLevel texting connection is a connections row (provider 'ghl', no Vault secret of its own: the core sync token
++--    is read through ghl_token_read), turned off through connection_disconnect (Task 27), audited by the connections triggers (Task 20).
++
++create function public.ghl_a2p_confirm(p_client_id bigint, p_approved boolean) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_status text := case when p_approved then 'approved' else 'not_started' end;
++begin
++  perform private.require_client_admin(p_client_id);
++  if (select auth.jwt() ->> 'aal') is distinct from 'aal2' then
++    raise exception 'MFA required' using errcode = '42501';
++  end if;
++  if p_approved is null then
++    raise exception 'say whether the campaign is approved' using errcode = '22023';
++  end if;
++  update public.messaging_settings s set a2p_status = v_status, a2p_provider = 'ghl'
++  where s.client_id = p_client_id and s.sms_provider = 'ghl';
++  if not found then
++    raise exception 'GoHighLevel texting is not chosen for this client' using errcode = '22023';
++  end if;
++  perform private.audit(c.agency_id, c.id, 'messaging.ghl_a2p_confirmed', 'client', c.id::text, null,
++                        jsonb_build_object('approved', p_approved), (select auth.uid()))
++  from public.clients c
++  where c.id = p_client_id;
++end;
++$$;
++revoke execute on function public.ghl_a2p_confirm(bigint, boolean) from public, anon, authenticated, service_role;
++grant execute on function public.ghl_a2p_confirm(bigint, boolean) to authenticated;
+diff --git a/supabase/tests/ghl_sms.test.sql b/supabase/tests/ghl_sms.test.sql
+new file mode 100644
+index 0000000..45f1eb9
+--- /dev/null
++++ b/supabase/tests/ghl_sms.test.sql
+@@ -0,0 +1,88 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(13);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
++-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
++-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
++-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- GoHighLevel texting (engine Task 70): the owner's or admin's confirmation that the client's own GoHighLevel location shows its own
++-- approved campaign (EN134). Fixtures (superuser; rolled back at the end):
++-- M = owner of agency 1   D = admin of agency 1   S = staff of agency 1, assigned to A   M2 = owner of agency 2
++-- Client A texts through GoHighLevel; client T (agency 1) texts through Twilio with an approved Twilio registration. Back-dated (EF10).
++insert into auth.users (id) values
++  ('11111111-1111-1111-1111-111111111111'),
++  ('22222222-2222-2222-2222-222222222222'),
++  ('44444444-4444-4444-4444-444444444444'),
++  ('55555555-5555-5555-5555-555555555555');
++insert into agencies (name) values ('agency-1'), ('agency-2');
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, v.r
++  from agencies a
++  join (values
++    ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'),
++    ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
++    ('agency-1', '55555555-5555-5555-5555-555555555555', 'admin'),
++    ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
++insert into clients (agency_id, name, created_at)
++  select a.id, v.c, now() - interval '1 day'
++  from agencies a join (values ('agency-1', 'A'), ('agency-1', 'T')) v (n, c) on v.n = a.name;
++insert into client_assignments (agency_id, client_id, user_id)
++  select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
++
++create temp table fx as select (select id from clients where name = 'A') as a, (select id from clients where name = 'T') as t;
++grant select on fx to authenticated;
++
++insert into messaging_settings (client_id, sms_provider, a2p_status, a2p_provider)
++select a, 'ghl', 'approved', 'twilio' from fx
++union all select t, 'twilio', 'approved', 'twilio' from fx;
++
++-- ---------------------------------------------------------------- who may confirm
++
++set local role authenticated;
++set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
++select throws_ok($$select ghl_a2p_confirm((select a from fx), true)$$, 'CR007', null, 'staff cannot confirm A2P');
++set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
++select throws_ok($$select ghl_a2p_confirm((select a from fx), true)$$, '42501', null, 'another agency cannot confirm A2P');
++set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal1"}';
++select throws_ok($$select ghl_a2p_confirm((select a from fx), true)$$, '42501', null, 'an admin without MFA cannot confirm A2P');
++reset role;
++select is((select a2p_status || ':' || a2p_provider from messaging_settings where client_id = (select a from fx)), 'approved:twilio',
++  'a refused confirm changes nothing (the Twilio approval stays Twilio''s, so gate 5 still blocks GoHighLevel texts)');
++
++set local role authenticated;
++set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
++select lives_ok($$select ghl_a2p_confirm((select a from fx), true)$$, 'an admin confirms GHL A2P');
++reset role;
++select is((select a2p_status || ':' || a2p_provider from messaging_settings where client_id = (select a from fx)), 'approved:ghl', 'the approval belongs to GHL only');
++select is((select action from audit_log order by id desc limit 1), 'messaging.ghl_a2p_confirmed', 'it is audited');
++select is((select row(actor_user_id, client_id = (select a from fx), after)::text from audit_log order by id desc limit 1),
++  row('55555555-5555-5555-5555-555555555555'::uuid, true, '{"approved": true}'::jsonb)::text, 'with the member as actor and the answer only');
++
++set local role authenticated;
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++select lives_ok($$select ghl_a2p_confirm((select a from fx), false)$$, 'the owner takes the confirmation back');
++reset role;
++select is((select a2p_status || ':' || a2p_provider from messaging_settings where client_id = (select a from fx)), 'not_started:ghl', 'unticked is not started');
++
++set local role authenticated;
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++select throws_ok($$select ghl_a2p_confirm((select t from fx), true)$$, '22023', null, 'a client texting through Twilio cannot get a GoHighLevel confirmation');
++reset role;
++select is((select a2p_status || ':' || a2p_provider from messaging_settings where client_id = (select t from fx)), 'approved:twilio', 'its Twilio approval stays');
++
++select is((select row(p.prosecdef, pg_get_userbyid(p.proowner), p.proconfig = array['search_path=""'],
++                      has_function_privilege('authenticated', p.oid, 'execute'), has_function_privilege('anon', p.oid, 'execute'),
++                      has_function_privilege('service_role', p.oid, 'execute'))::text
++           from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname = 'ghl_a2p_confirm'),
++  row(true, 'postgres', true, true, false, false)::text, 'a postgres-owned definer with an empty search_path, for members only');
++
++select * from finish();
++rollback;
+diff --git a/tests/e2e/connections.spec.ts b/tests/e2e/connections.spec.ts
+index a34a522..2985e29 100644
+--- a/tests/e2e/connections.spec.ts
++++ b/tests/e2e/connections.spec.ts
+@@ -235,21 +235,21 @@ test.describe.serial("connections", () => {
+       await google.close();
+     }
+   });
+ 
+   test("staff see the cards and no buttons that change them", async ({ page }) => {
+     await loginWithMfa(page, staff);
+     await open(page, connections());
+     const tabs = page.getByRole("navigation", { name: "Settings pages" });
+     await expect(tabs.getByRole("link", { name: "Connections", exact: true })).toBeVisible();
+     await expect(tabs.getByRole("link", { name: "Closed days", exact: true })).toBeVisible();
+-    await expect(page.getByRole("list", { name: "Connections" }).getByRole("listitem")).toHaveCount(4);
++    await expect(page.getByRole("list", { name: "Connections" }).getByRole("listitem")).toHaveCount(5); // GoHighLevel texting joins (engine Task 70)
+     // the Google card in words (connected by the owner above), with no Connect button for staff
+     const google = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Google", exact: true }) });
+     await expect(google).toContainText("Connected");
+     await expect(google).toContainText("Allowed: send email from Gmail, add events to Google Calendar.");
+     await expect(page.getByRole("list", { name: "Connections" }).getByRole("button")).toHaveCount(0);
+     await expect(page.getByRole("region", { name: "Website form", exact: true })).toContainText("On");
+     // an outbound address is a credential (EN59): staff see its host, never the address
+     await expect(page.getByRole("region", { name: "Zapier", exact: true })).toContainText("Sends toexample.com");
+     expect(await page.content()).not.toMatch(/hooks\.example\.com|catch\/123|team=x/); // not the host (EN60), the path or the query
+     await expect(page.getByRole("region", { name: "Sending rules" })).toContainText("9:00 AM to 8:00 PM, from 12:00 PM on Sundays, in the contact's time zone");
+diff --git a/tests/e2e/ghl-texting.spec.ts b/tests/e2e/ghl-texting.spec.ts
+new file mode 100644
+index 0000000..037621e
+--- /dev/null
++++ b/tests/e2e/ghl-texting.spec.ts
+@@ -0,0 +1,86 @@
++import AxeBuilder from "@axe-core/playwright";
++import { expect, type Page, test } from "@playwright/test";
++import { type Credentials, hydrated, loginWithMfa } from "./helpers";
++import { type MockGhl, startMockGhl } from "./mock-ghl";
++import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, saveGhlConnection } from "./users";
++
++// GoHighLevel texting (engine Task 70): an owner turns on texting through the client's own GoHighLevel account in two clicks ("Text through
++// GoHighLevel", then "Turn on"), confirms the client's own approved campaign, and the card says in one sentence what is still missing. A
++// funding or credit-repair client's owner is never offered Twilio. GoHighLevel is the mock of mock-ghl.ts (playwright.config.ts gives the
++// app GHL_BASE_URL); replies come by a poll, so there is no address or key to copy (EN131).
++const ownerEmail = "e2e-ghl-texting-owner@example.com";
++const CLIENT = "E2E GHL texting";
++const CREDIT = "E2E GHL texting credit";
++const TOKEN = "pit-e2e-ghl-texting";
++let owner: Credentials;
++let clientId = 0;
++let creditId = 0;
++let mock: MockGhl;
++
++const card = (page: Page) =>
++  page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "GoHighLevel texting", exact: true }) });
++
++test.describe.serial("ghl texting", () => {
++  test.beforeAll(async () => {
++    await deleteClientsNamed(CLIENT); // left by an interrupted run
++    await deleteClientsNamed(CREDIT);
++    mock = await startMockGhl();
++    const made = await createMember(ownerEmail, { role: "owner" });
++    owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
++    clientId = await createPackClient(owner, CLIENT, "hvac");
++    await saveGhlConnection(clientId, "loc-e2e-ghl-texting", TOKEN);
++    creditId = await createPackClient(owner, CREDIT, "credit-repair");
++  });
++  test.afterAll(async () => {
++    await deleteClientsNamed(CLIENT);
++    await deleteClientsNamed(CREDIT);
++    await deleteUserByEmail(ownerEmail);
++    await mock.close();
++  });
++
++  test("an owner turns on GHL texting in 2 clicks, confirms the client's own campaign, and the card says what is still missing", async ({ page }) => {
++    await loginWithMfa(page, owner);
++    await page.goto(`/clients/${clientId}/settings/connections`);
++    await hydrated(page);
++    const ghl = card(page);
++    await expect(ghl).toContainText("Not connected");
++    await expect(ghl).toContainText("Texts are billed by GoHighLevel to your GoHighLevel account.");
++    await expect(ghl).toContainText("Still needed: Add the Conversations permissions (send and read) to the GoHighLevel key, then turn texting on.");
++
++    // click 1, click 2
++    await ghl.getByRole("button", { name: "Text through GoHighLevel" }).click();
++    await expect(ghl.getByRole("button", { name: "Turn on", exact: true })).toBeFocused();
++    await ghl.getByRole("button", { name: "Turn on", exact: true }).click();
++    await expect(ghl.getByRole("status").filter({ hasText: "GoHighLevel texting is on." })).toBeVisible();
++    await expect(ghl.getByText("Connected", { exact: true })).toBeVisible();
++    await expect(ghl).toContainText("Still needed: Confirm below that this client's own GoHighLevel account shows an approved texting campaign.");
++    expect(mock.calls.map((c) => `${c.method} ${c.path.split("?")[0]}`)).toEqual(["GET /conversations/messages/export"]); // the read check only
++    expect(mock.hits.every((h) => h.authorization === `Bearer ${TOKEN}`)).toBe(true);
++    await expect(page.getByLabel("Text through")).toHaveValue("ghl"); // the client's texts now go through GoHighLevel
++
++    // the owner's own word on the client's campaign (EN134)
++    await ghl.getByRole("checkbox", { name: "This client's own GoHighLevel account shows an approved texting campaign" }).check();
++    await ghl.getByRole("button", { name: "Save", exact: true }).click();
++    await expect(ghl.getByRole("status").filter({ hasText: "Saved. Texts can go out through GoHighLevel." })).toBeVisible();
++    await expect(ghl).not.toContainText("Still needed");
++
++    expect(await page.content()).not.toContain(TOKEN);
++    const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
++    expect(violations.map((v) => v.id)).toEqual([]);
++    await page.setViewportSize({ width: 375, height: 812 });
++    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the page does not scroll sideways").toBe(true);
++  });
++
++  test("a credit-repair client's Text through offers GoHighLevel only", async ({ page }) => {
++    await loginWithMfa(page, owner);
++    await page.goto(`/clients/${creditId}/settings/connections`);
++    await hydrated(page);
++    const select = page.getByLabel("Text through");
++    await expect(select.locator("option")).toHaveText(["GoHighLevel"]);
++    await expect(page.getByText("Funding and credit texts go through GoHighLevel only, and only for status, document, stip and appointment messages.")).toBeVisible();
++    await expect(page.getByRole("heading", { name: "Twilio texting", exact: true })).toHaveCount(0);
++    // with no GHL connection yet, the card says where to connect it
++    await expect(card(page)).toContainText("Still needed: Connect GoHighLevel first, in Settings → GHL.");
++    await expect(card(page).getByRole("button")).toHaveCount(0);
++  });
++});
+diff --git a/tests/e2e/mock-ghl.ts b/tests/e2e/mock-ghl.ts
+index 59b3312..1a0f659 100644
+--- a/tests/e2e/mock-ghl.ts
++++ b/tests/e2e/mock-ghl.ts
+@@ -2,72 +2,102 @@
+ // GHL_BASE_URL = GHL_MOCK_URL (playwright.config.ts), and a spec starts this server on that address (one spec at a time: workers is 1).
+ //
+ // It answers what a contacts-only export and a connection check call, with the paths, bodies and answers of the GHL v3 API as
+ // src/lib/ghl/client.ts uses them, and 404 for any other path, so a wrong path in the client fails the test that goes through it:
+ //   GET  /locations/:id                         the location (a connection check)
+ //   GET  /locations/:id/customFields?model=     the custom fields made so far
+ //   POST /locations/:id/customFields            makes a custom field
+ //   POST /contacts/upsert                       matches a contact by email, then phone, else makes one
+ //   PUT  /contacts/:id                          updates a contact (404 when it does not exist)
+ //   POST /contacts/:id/tags                     adds tags to a contact (404 when it does not exist)
++//   GET  /contacts/:id                          a contact with its do-not-disturb fields (404 when it does not exist; engine Task 70)
++//   POST /conversations/messages                sends a text: the v3 body exactly (type SMS, contactId, status, message; EN132)
++//   GET  /conversations/messages/export         the location's texts (`texts`), oldest first from startDate, in pages with a cursor
++// `fail` (engine Task 70) answers the next requests whose "METHOD /path" matches with a status, or drops the connection ("drop").
+ // Every request needs `Authorization: Bearer <token>` and `Version: v3` (written out here, not imported: a change of the client's
+ // header must be made on purpose). The mock keeps what it was sent in memory: `hits` (path and token), `calls` (everything) and `contacts`.
+ import { createServer, type IncomingMessage, type Server } from "node:http";
+ import { GHL_MOCK_PORT } from "./app-url"; // GHL_MOCK_PORT from the environment, default 4599
+ 
+ export const GHL_MOCK_URL = `http://127.0.0.1:${GHL_MOCK_PORT}`;
+ 
+ export type MockCall = { method: string; path: string; body: unknown };
+-export type MockContact = { id: string; email?: string; phone?: string; tags: string[] };
++export type MockContact = {
++  id: string;
++  email?: string;
++  phone?: string;
++  firstName?: string;
++  tags: string[];
++  dnd?: boolean;
++  dndSettings?: Record<string, { status: string }>;
++};
++/** A text of the location as the export lists it (task-70-verify.md row 37). */
++export type MockText = { id: string; contactId: string; body: string; direction: "inbound" | "outbound"; dateAdded: string; from: string; to: string; status?: string };
++export type MockFailure = { match: RegExp; status: number | "drop"; body?: unknown };
+ export type MockGhl = {
+   server: Server;
+   hits: { path: string; authorization: string | undefined }[];
+   /** Every request that passed the header check, in order, with its JSON body (undefined when it had none). */
+   calls: MockCall[];
+   /** The contacts GHL holds, by id. */
+   contacts: Map<string, MockContact>;
++  /** The texts sent through POST /conversations/messages, in order, with GHL's message id. */
++  sent: { messageId: string; contactId: string; message: string; toNumber?: string }[];
++  /** The location's texts the export lists; a sent text is added as outbound. */
++  texts: MockText[];
++  /** Answers for the next matching requests, used once each, in order. */
++  fail: MockFailure[];
+   close: () => Promise<void>;
+ };
+ 
+ type CustomField = { id: string; name: string; dataType: string; model: string; picklistOptions?: string[] };
+ 
+ const text = (value: unknown) => (typeof value === "string" && value.trim() !== "" ? value.trim() : undefined);
+ 
+ async function readJson(request: IncomingMessage): Promise<unknown> {
+   const chunks: Buffer[] = [];
+   for await (const chunk of request) chunks.push(chunk as Buffer);
+   const raw = Buffer.concat(chunks).toString("utf8");
+   return raw === "" ? undefined : JSON.parse(raw);
+ }
+ 
+ export async function startMockGhl(locationName = "E2E Mock Location"): Promise<MockGhl> {
+   const hits: MockGhl["hits"] = [];
+   const calls: MockCall[] = [];
+   const contacts = new Map<string, MockContact>();
+   const customFields: CustomField[] = [];
++  const sent: MockGhl["sent"] = [];
++  const texts: MockText[] = [];
++  const fail: MockFailure[] = [];
+   let nextId = 1;
+ 
+   const server = createServer(async (request, response) => {
+     const send = (status: number, body: unknown) => {
+       response.statusCode = status;
+       response.setHeader("Content-Type", "application/json");
+       response.end(JSON.stringify(body));
+     };
+     try {
+       const { pathname, searchParams } = new URL(request.url ?? "/", GHL_MOCK_URL);
+       const method = request.method ?? "GET";
+       hits.push({ path: pathname, authorization: request.headers.authorization });
+       if (!/^Bearer \S+$/.test(request.headers.authorization ?? "")) return send(401, { message: "Unauthorized" });
+       if (request.headers.version !== "v3") return send(400, { message: "Version header missing or not v3" });
+       const body = (await readJson(request)) as Record<string, unknown> | undefined;
+       calls.push({ method, path: pathname + (searchParams.size > 0 ? `?${searchParams}` : ""), body });
+       const route = (verb: string, pattern: RegExp) => (method === verb ? pattern.exec(pathname) : null);
++      const failure = fail.findIndex((f) => f.match.test(`${method} ${pathname}`));
++      if (failure >= 0) {
++        const [f] = fail.splice(failure, 1);
++        if (f!.status === "drop") return void request.socket.destroy(); // the answer is lost
++        return send(f!.status, f!.body ?? { message: "mock failure" });
++      }
+ 
+       let match;
+       if ((match = route("GET", /^\/locations\/([^/]+)$/))) {
+         return send(200, { location: { id: decodeURIComponent(match[1]!), name: locationName } });
+       }
+       if ((match = route("GET", /^\/locations\/([^/]+)\/customFields$/))) {
+         return send(200, { customFields: customFields.filter((field) => field.model === searchParams.get("model")) });
+       }
+       if ((match = route("POST", /^\/locations\/([^/]+)\/customFields$/))) {
+         const name = text(body?.name);
+@@ -81,38 +111,72 @@ export async function startMockGhl(locationName = "E2E Mock Location"): Promise<
+       }
+       if (route("POST", /^\/contacts\/upsert$/)) {
+         const email = text(body?.email)?.toLowerCase();
+         const phone = text(body?.phone);
+         if (!text(body?.locationId)) return send(422, { message: "locationId is required" });
+         if (!email && !phone) return send(422, { message: "email or phone is required" });
+         const found = [...contacts.values()].find((c) => (email && c.email === email) || (!email && phone && c.phone === phone));
+         const contact = found ?? { id: `contact-${nextId++}`, tags: [] };
+         contact.email = email ?? contact.email;
+         contact.phone = phone ?? contact.phone;
++        contact.firstName = text(body?.firstName) ?? contact.firstName;
+         contacts.set(contact.id, contact);
+         return send(found ? 200 : 201, { new: !found, contact: { id: contact.id, email: contact.email, phone: contact.phone }, traceId: "mock" });
+       }
+       if ((match = route("PUT", /^\/contacts\/([^/]+)$/))) {
+         const contact = contacts.get(decodeURIComponent(match[1]!));
+         if (!contact) return send(404, { message: "Contact not found" });
+         contact.email = text(body?.email)?.toLowerCase() ?? contact.email;
+         contact.phone = text(body?.phone) ?? contact.phone;
+         return send(200, { succeeded: true, contact: { id: contact.id, email: contact.email, phone: contact.phone } });
+       }
+       if ((match = route("POST", /^\/contacts\/([^/]+)\/tags$/))) {
+         const contact = contacts.get(decodeURIComponent(match[1]!));
+         if (!contact) return send(404, { message: "Contact not found" });
+         if (!Array.isArray(body?.tags) || body.tags.some((tag) => typeof tag !== "string")) return send(422, { message: "tags must be a list of strings" });
+         contact.tags = [...new Set([...contact.tags, ...(body.tags as string[])])];
+         return send(201, { tags: contact.tags });
+       }
++      if ((match = route("GET", /^\/contacts\/([^/]+)$/))) {
++        const contact = contacts.get(decodeURIComponent(match[1]!));
++        if (!contact) return send(404, { message: "Contact not found" });
++        return send(200, { contact });
++      }
++      if (route("POST", /^\/conversations\/messages$/)) {
++        // the v3 schema (task-70-verify.md rows 3-5, EN132): type, contactId and status are required; message is the text
++        const keys = Object.keys(body ?? {}).sort().join(",");
++        if (!["contactId,message,status,type", "contactId,message,status,toNumber,type"].includes(keys)) return send(400, { message: `unexpected fields: ${keys}` });
++        if (body?.type !== "SMS" || !["delivered", "failed", "pending", "read"].includes(String(body?.status))) return send(400, { message: "type and status" });
++        const contact = contacts.get(String(body?.contactId));
++        if (!contact) return send(400, { message: "Contact not found" });
++        if (typeof body?.message !== "string" || body.message === "") return send(400, { message: "message is required" });
++        const messageId = `msg-${nextId++}`;
++        const toNumber = text(body?.toNumber);
++        sent.push({ messageId, contactId: contact.id, message: body.message, ...(toNumber ? { toNumber } : {}) });
++        texts.push({ id: messageId, contactId: contact.id, body: body.message, direction: "outbound", dateAdded: new Date().toISOString(), from: "+13125550100", to: toNumber ?? contact.phone ?? "" });
++        return send(200, { conversationId: `conv-${contact.id}`, messageId });
++      }
++      if (route("GET", /^\/conversations\/messages\/export$/)) {
++        if (!searchParams.get("locationId")) return send(422, { message: "locationId is required" });
++        if (searchParams.get("channel") !== "SMS") return send(422, { message: "channel" });
++        const limit = Number(searchParams.get("limit") ?? 100);
++        if (!Number.isInteger(limit) || limit < 10 || limit > 1000) return send(422, { message: "limit must be 10 to 1000" });
++        // the date format is not documented (row 38): this mock takes ISO 8601 or Unix milliseconds [A]
++        const raw = searchParams.get("startDate");
++        const start = raw === null ? 0 : /^\d+$/.test(raw) ? Number(raw) : Date.parse(raw);
++        if (!Number.isFinite(start)) return send(422, { message: "startDate" });
++        const listed = texts.filter((t) => Date.parse(t.dateAdded) >= start).sort((a, b) => Date.parse(a.dateAdded) - Date.parse(b.dateAdded));
++        const from = Number(searchParams.get("cursor") ?? 0);
++        const page = listed.slice(from, from + limit);
++        return send(200, { messages: page, nextCursor: from + limit < listed.length ? String(from + limit) : null, total: listed.length });
++      }
+       send(404, { message: "not found" });
+     } catch {
+       send(400, { message: "bad request" });
+     }
+   });
+   await new Promise<void>((resolve, reject) => {
+     server.once("error", reject);
+     server.listen(GHL_MOCK_PORT, "127.0.0.1", resolve);
+   });
+-  return { server, hits, calls, contacts, close: () => new Promise((resolve) => server.close(() => resolve())) };
++  return { server, hits, calls, contacts, sent, texts, fail, close: () => new Promise((resolve) => server.close(() => resolve())) };
+ }
+diff --git a/tests/e2e/users.ts b/tests/e2e/users.ts
+index dd41978..ef03ad9 100644
+--- a/tests/e2e/users.ts
++++ b/tests/e2e/users.ts
+@@ -56,20 +56,26 @@ export async function deleteClientsNamed(name: string) {
+   const admin = adminClient();
+   const files = must(await admin.from("vault_documents").select("storage_path, clients!inner(name)").eq("clients.name", name), "find the vault files");
+   const { error } = await admin.from("clients").delete().eq("name", name);
+   if (error) throw error;
+   if (files.length > 0) {
+     const { error: storageError } = await admin.storage.from("vault").remove(files.map((f) => f.storage_path));
+     if (storageError) throw storageError;
+   }
+ }
+ 
++// The client's core GHL connection with its token in Vault, as Settings → GHL saves it (ghl_connection_save, service role). Engine Task 70.
++export async function saveGhlConnection(clientId: number, locationId: string, token: string) {
++  const { error } = await adminClient().rpc("ghl_connection_save", { p_client_id: clientId, p_location_id: locationId, p_token: token });
++  if (error) throw error;
++}
++
+ // A vault object as stored: its sealed bytes.
+ export async function vaultObject(path: string): Promise<Uint8Array> {
+   const { data, error } = await adminClient().storage.from("vault").download(path);
+   if (error) throw error;
+   return new Uint8Array(await data.arrayBuffer());
+ }
+ 
+ // Deletes the opportunities with exactly this name, as another team member could while a board is open.
+ export async function deleteOpportunitiesNamed(name: string) {
+   const { error } = await adminClient().from("opportunities").delete().eq("name", name);
+diff --git a/tests/integration/connectors-ghl-sms.test.ts b/tests/integration/connectors-ghl-sms.test.ts
+new file mode 100644
+index 0000000..2de417b
+--- /dev/null
++++ b/tests/integration/connectors-ghl-sms.test.ts
+@@ -0,0 +1,349 @@
++// Texting through the client's own GoHighLevel account, end to end against the local Supabase and the GHL mock (engine Task 70): turning it
++// on (the read check, the switch, the client's texts through GoHighLevel), the owner's A2P confirmation (gate 5), "Send text" from the engine
++// with no sender handed in (the client's own, as production), the contact's GoHighLevel id, GoHighLevel's do-not-disturb (EN133), a lost
++// answer, a refused key, and replies and STOP read by the poll (EN131). Nothing reaches GoHighLevel: GHL_BASE_URL points at the mock for
++// the whole file. The actions run as the signed-in member (createServerSupabase is that member's client here).
++import { randomUUID } from "node:crypto";
++import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
++import { z } from "zod";
++
++const session = vi.hoisted(() => ({ client: null as unknown }));
++vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
++
++import { confirmGhlA2p, disableGhlTexting, enableGhlTexting, saveSendingRules } from "@/lib/actions/connections";
++import { ACTIONS } from "@/lib/automation/catalog";
++import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
++import { GHL_MOCK_URL, type MockGhl, startMockGhl } from "../e2e/mock-ghl";
++import { Fixture, localAdmin, type Member, ok, type TestClient } from "./db";
++import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
++
++const admin = localAdmin();
++const PHONE = "+12125550166";
++const TEXT = "Your visit is confirmed.";
++let fx: Fixture;
++let owner: Member;
++let staff: Member;
++let ghl: MockGhl;
++let logged: unknown[][] = [];
++const tokens: string[] = [];
++
++const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
++const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
++const openZone = () => {
++  const zone = ZONES.find((z) => hourIn(z) >= 12 && hourIn(z) <= 18);
++  if (!zone) throw new Error("no zone is between 12:00 and 18:59 now");
++  return zone;
++};
++
++const as = <T>(member: Member, run: () => Promise<T>): Promise<T> => {
++  session.client = member.client;
++  return run();
++};
++
++// A client with its core GHL connection (token in Vault, Fixture.client), not texting through GoHighLevel yet.
++async function ghlClient(label: string, pack: string | null = null): Promise<TestClient> {
++  const client = await fx.client(`${label.replaceAll(" ", "-")}-${randomUUID().slice(0, 6)}`);
++  tokens.push(client.token);
++  if (pack) ok(await admin.from("clients").update({ pack_key: pack }).eq("id", client.id).select("id"), "set the pack");
++  return client;
++}
++// ...texting through it, its own campaign confirmed by the owner.
++async function textingClient(label: string): Promise<TestClient> {
++  const client = await ghlClient(label);
++  expect(await as(owner, () => enableGhlTexting({ client_id: client.id }))).toEqual({ ok: true, data: { client_id: client.id } });
++  expect(await as(owner, () => confirmGhlA2p({ client_id: client.id, approved: true }))).toEqual({ ok: true, data: { approved: true } });
++  return client;
++}
++
++const flow = (nodes: WorkflowNode[], settings: Partial<WorkflowDefinition["settings"]> = {}): WorkflowDefinition => ({
++  schema: 1,
++  triggers: [{ id: "t_created1", kind: "contact.created", params: {} }],
++  settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false, ...settings },
++  goals: [],
++  nodes,
++});
++const text: WorkflowNode = { id: "n_text0001", type: "action", kind: "send_sms", params: { body: TEXT }, purpose: "transactional" };
++const pause: WorkflowNode = { id: "n_wait0001", type: "wait", wait: { kind: "duration", minutes: 60 }, max_days: 90 };
++
++async function contact(clientId: number, values: { email?: string } = {}): Promise<number> {
++  const id = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", phone: PHONE, timezone: openZone(), ...values }).select("id").single(), "make a contact").id;
++  ok(
++    await admin
++      .from("consents")
++      .insert({ client_id: clientId, contact_id: id, channel: "sms", purpose: "transactional", status: "granted", source: "form", captured_at: new Date(Date.now() - 60_000).toISOString() })
++      .select("id"),
++    "record consent",
++  );
++  return id;
++}
++const runOf = async (workflowId: number) =>
++  ok(await admin.from("enrollments").select("id, status, error_code, node_id, wait").eq("workflow_id", workflowId).order("id").limit(1).single(), "read the run");
++const messagesOf = async (clientId: number) =>
++  ok(await admin.from("messages").select("channel, direction, status, provider, provider_id, error_code").eq("client_id", clientId).order("id"), "read the messages");
++const textingOf = async (clientId: number) =>
++  (await admin.from("connections").select("status, account_ref, last_error_code, vault_secret_name, poll_cursor").eq("client_id", clientId).eq("provider", "ghl").maybeSingle()).data;
++const settingsOf = async (clientId: number) => (await admin.from("messaging_settings").select("sms_provider, a2p_status, a2p_provider").eq("client_id", clientId).maybeSingle()).data;
++const pollNow = async (clientId: number) =>
++  ok(await admin.from("connections").update({ next_poll_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", clientId).eq("provider", "ghl").select("id"), "make the poll due");
++const sendCalls = () => ghl.calls.filter((c) => c.method === "POST" && c.path === "/conversations/messages");
++const inbound = (body: string, id = `in-${randomUUID().slice(0, 8)}`) =>
++  ghl.texts.push({ id, contactId: "unknown", body, direction: "inbound", dateAdded: new Date().toISOString(), from: PHONE, to: "+13125550100" });
++
++beforeAll(async () => {
++  ghl = await startMockGhl();
++  vi.stubEnv("GHL_BASE_URL", GHL_MOCK_URL);
++  fx = await Fixture.create(admin);
++  owner = await fx.owner();
++  staff = await fx.member("staff");
++  for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) {
++    const { error } = await admin.rpc("engine_match_events", { p_limit: 50 });
++    if (error) throw new Error(`could not drain the event queue: ${error.code}`);
++  }
++});
++beforeEach(() => {
++  logged = [];
++  ghl.fail.length = 0;
++  ghl.calls.length = 0;
++  ghl.hits.length = 0;
++  ghl.texts.length = 0;
++  ghl.sent.length = 0;
++  ghl.contacts.clear();
++  vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
++});
++afterEach(async () => {
++  vi.restoreAllMocks();
++  // no log line carries the token, the phone or the text (codes and ids only)
++  const lines = JSON.stringify(logged);
++  for (const token of tokens) expect(lines).not.toContain(token);
++  expect(lines).not.toContain(PHONE);
++  expect(lines).not.toContain(TEXT);
++  await fx.resetClients();
++});
++afterAll(async () => {
++  await fx.cleanup();
++  await ghl.close();
++  vi.unstubAllEnvs();
++});
++
++test("a client set to GHL sends the text through GHL and nothing through Twilio", async () => {
++  const c = await textingClient("GHL send");
++  const { workflowId } = await publishWorkflow(fx, c, flow([text]));
++  await contact(c.id);
++  await tick();
++  expect(ghl.sent).toEqual([{ messageId: expect.any(String), contactId: expect.any(String), message: expect.stringContaining(TEXT), toNumber: PHONE }]);
++  expect(await messagesOf(c.id)).toEqual([{ channel: "sms", direction: "out", status: "sent", provider: "ghl", provider_id: ghl.sent[0]!.messageId, error_code: null }]);
++  expect((await runOf(workflowId)).status).toBe("completed");
++  // every call carried the client's own token and the location; the body is the v3 shape (EN132)
++  expect(ghl.hits.every((h) => h.authorization === `Bearer ${c.token}`)).toBe(true);
++  expect(sendCalls()[0]!.body).toEqual({ type: "SMS", contactId: ghl.sent[0]!.contactId, message: expect.any(String), status: "pending", toNumber: PHONE });
++  // the switch: the location as its account, no secret of its own; the requests count against the client's daily GHL budget
++  expect(await textingOf(c.id)).toMatchObject({ status: "connected", account_ref: c.locationId, vault_secret_name: null });
++  expect((await fx.connectionRow(c)).requests_today).toBeGreaterThan(0);
++  const audit = ok(await admin.from("audit_log").select("action, actor_user_id, after").eq("client_id", c.id).eq("action", "connection.connected"), "read the audit");
++  expect(audit).toEqual([{ action: "connection.connected", actor_user_id: owner.id, after: { provider: "ghl" } }]);
++});
++
++test("turning on GHL texting opens no text until this client's own GHL campaign is confirmed", async () => {
++  const c = await ghlClient("GHL A2P");
++  // Trifecta's own (or an earlier Twilio) approval never covers it
++  ok(await admin.from("messaging_settings").insert({ client_id: c.id, a2p_status: "approved", a2p_provider: "twilio" }).select("client_id"), "a Twilio approval");
++  expect(await as(staff, () => enableGhlTexting({ client_id: c.id }))).toEqual({ ok: false, error: "Only owners and admins can do this." });
++  expect(await as(owner, () => enableGhlTexting({ client_id: c.id }))).toEqual({ ok: true, data: { client_id: c.id } });
++  expect(await settingsOf(c.id)).toEqual({ sms_provider: "ghl", a2p_status: "approved", a2p_provider: "twilio" });
++  const { workflowId } = await publishWorkflow(fx, c, flow([text]));
++  await contact(c.id);
++  await tick();
++  expect(ghl.sent).toEqual([]);
++  expect(await messagesOf(c.id)).toEqual([]);
++  const history = ok(await admin.from("enrollment_events").select("reason_code").eq("enrollment_id", (await runOf(workflowId)).id), "read the history");
++  expect(history.map((h) => h.reason_code)).toContain("A2P_NOT_APPROVED");
++
++  expect(await as(staff, () => confirmGhlA2p({ client_id: c.id, approved: true }))).toMatchObject({ ok: false });
++  expect(await as(owner, () => confirmGhlA2p({ client_id: c.id, approved: true }))).toEqual({ ok: true, data: { approved: true } });
++  expect(await settingsOf(c.id)).toEqual({ sms_provider: "ghl", a2p_status: "approved", a2p_provider: "ghl" });
++  ok(await admin.from("contacts").insert({ client_id: c.id, first_name: "Bo", phone: "+12125550177", timezone: openZone() }).select("id"), "a second contact");
++  ok(await admin.from("consents").insert({ client_id: c.id, contact_id: (await admin.from("contacts").select("id").eq("client_id", c.id).eq("first_name", "Bo").single()).data!.id, channel: "sms", purpose: "transactional", status: "granted", source: "form", captured_at: new Date(Date.now() - 60_000).toISOString() }).select("id"), "consent");
++  await tick();
++  expect(ghl.sent.map((s) => s.toNumber)).toEqual(["+12125550177"]);
++});
++
++test("a contact with no GHL id is upserted once, mapped, then texted", async () => {
++  const c = await textingClient("GHL map");
++  const tagged = { ...flow([text]), triggers: [{ id: "t_tag00001", kind: "contact.tag_added", params: { tag: "again" } }] };
++  await publishWorkflow(fx, c, flow([text]));
++  await publishWorkflow(fx, c, tagged);
++  const contactId = await contact(c.id);
++  await tick();
++  const upserts = ghl.calls.filter((call) => call.path === "/contacts/upsert");
++  expect(upserts).toHaveLength(1);
++  expect(upserts[0]!.body).toEqual({ phone: PHONE, firstName: "Ana", locationId: c.locationId }); // never a do-not-disturb field
++  const map = ok(await admin.from("sync_map").select("record_type, local_id, ghl_id").eq("client_id", c.id), "read the map");
++  expect(map).toEqual([{ record_type: "contact", local_id: contactId, ghl_id: ghl.sent[0]!.contactId }]);
++  ok(await admin.from("contacts").update({ tags: ["again"] }).eq("id", contactId).select("id"), "start the second workflow");
++  await tick();
++  expect(ghl.sent).toHaveLength(2);
++  expect(ghl.calls.filter((call) => call.path === "/contacts/upsert")).toHaveLength(1); // the map is used
++  expect(new Set(ghl.sent.map((s) => s.contactId)).size).toBe(1);
++});
++
++test("a contact on SMS DND in GHL is not texted, gets GoHighLevel's switch, and the step falls back to email", async () => {
++  // Task 30 adds email_fallback to send_sms; until then the test widens the step's params for itself (engine.test.ts does the same)
++  const sms = ACTIONS.find((a) => a.kind === "send_sms")!;
++  const original = sms.params;
++  sms.params = z.strictObject({ body: z.string(), email_fallback: z.strictObject({ subject: z.string(), body: z.string() }).optional() });
++  try {
++    const c = await textingClient("GHL DND");
++    ok(await admin.from("messaging_settings").update({ email_provider: "gmail" }).eq("client_id", c.id).select("client_id"), "set the email provider");
++    ghl.contacts.set("gc-dnd", { id: "gc-dnd", phone: PHONE, tags: [], dndSettings: { SMS: { status: "permanent" } } });
++    const fallback = { ...text, params: { body: TEXT, email_fallback: { subject: "Your visit", body: "Hi {{contact.first_name}}, your visit is confirmed." } } };
++    const { workflowId } = await publishWorkflow(fx, c, flow([fallback]));
++    const contactId = await contact(c.id, { email: "ana@example.test" });
++    const mail = fakeEmail();
++    await tick({ providers: { email: mail.sender } });
++    await tick({ providers: { email: mail.sender } });
++    expect(ghl.sent).toEqual([]);
++    expect(mail.sent).toEqual([{ to: "ana@example.test", subject: "Your visit", body: "Hi Ana, your visit is confirmed." }]);
++    expect((await runOf(workflowId)).status).toBe("completed");
++    expect((await messagesOf(c.id)).map((m) => [m.channel, m.status, m.error_code])).toEqual([
++      ["sms", "failed", "GHL_DND"],
++      ["email", "sent", null],
++    ]);
++    // the switch is GoHighLevel's; no opt-out is recorded (EN133: GHL also sets do-not-disturb after delivery errors)
++    expect(ok(await admin.from("contact_dnd").select("channel, source").eq("contact_id", contactId), "read the switches")).toEqual([{ channel: "sms", source: "ghl" }]);
++    expect(fx.suppressions(c.id, PHONE)).toEqual([]);
++    expect(ok(await admin.from("consents").select("status").eq("contact_id", contactId).eq("status", "revoked"), "read the consents")).toEqual([]);
++  } finally {
++    sms.params = original;
++  }
++});
++
++test("a lost send outcome is unknown and never re-sent", async () => {
++  const c = await textingClient("GHL lost");
++  const { workflowId } = await publishWorkflow(fx, c, flow([text, pause]));
++  await contact(c.id);
++  ghl.fail.push({ match: /^POST \/conversations\/messages$/, status: "drop" });
++  await tick();
++  await tick();
++  expect(sendCalls()).toHaveLength(1);
++  const step = ok(await admin.from("step_runs").select("status, error_code").eq("enrollment_id", (await runOf(workflowId)).id).order("id").limit(1).single(), "read the step");
++  expect(step).toEqual({ status: "unknown", error_code: "GHL_TIMEOUT" });
++  expect((await runOf(workflowId)).node_id).toBe("n_wait0001"); // the run goes on
++});
++
++test("a read that fails before the send is tried again later, never an unknown outcome", async () => {
++  const c = await textingClient("GHL read lost");
++  const { workflowId } = await publishWorkflow(fx, c, flow([text]));
++  await contact(c.id);
++  // a read is tried 4 times by the client (3 retries): GoHighLevel answers 503 to every one
++  for (let i = 0; i < 4; i++) ghl.fail.push({ match: /^GET \/contacts\/[^/]+$/, status: 503 });
++  await tick({ random: () => 0.999 }); // the ladder's first wait is then about a minute, past this tick
++  expect(sendCalls()).toHaveLength(0);
++  expect(await runOf(workflowId)).toMatchObject({ status: "active", error_code: "TRANSIENT", node_id: "n_text0001" });
++  expect((await messagesOf(c.id)).map((m) => [m.status, m.error_code])).toEqual([["failed", "TRANSIENT"]]); // freed: the next try makes a new one
++  expect(ok(await admin.from("step_runs").select("id").eq("enrollment_id", (await runOf(workflowId)).id), "read the steps")).toEqual([]);
++});
++
++test("a 401 marks GHL texting invalid and holds the step; turning it on again resumes it", async () => {
++  const c = await textingClient("GHL 401");
++  const { workflowId } = await publishWorkflow(fx, c, flow([text]));
++  await contact(c.id);
++  ghl.fail.push({ match: /^POST \/conversations\/messages$/, status: 401, body: { message: "The token is not authorized for this scope" } });
++  await tick();
++  expect(await textingOf(c.id)).toMatchObject({ status: "invalid", last_error_code: "GHL_HTTP_401" });
++  expect(await runOf(workflowId)).toMatchObject({ status: "active", error_code: "CONNECTION_INVALID", wait: { provider: "ghl" } });
++  expect(ghl.sent).toEqual([]);
++  // the core sync connection is not touched
++  expect((await fx.connectionRow(c)).status).toBe("connected");
++  expect(await as(owner, () => enableGhlTexting({ client_id: c.id }))).toEqual({ ok: true, data: { client_id: c.id } });
++  await tick();
++  expect(ghl.sent).toHaveLength(1);
++  expect((await runOf(workflowId)).status).toBe("completed");
++});
++
++test("an inbound STOP read by the GHL poll suppresses the number and blocks the queued text", async () => {
++  const c = await textingClient("GHL STOP");
++  await publishWorkflow(fx, c, flow([text]));
++  const contactId = await contact(c.id);
++  inbound("STOP");
++  await pollNow(c.id);
++  await tick(); // the run starts, the poll reads the STOP, then the run's text meets the gate
++  expect(fx.suppressions(c.id, PHONE)).toEqual([{ source: "stop", lifted: false }]);
++  expect(ghl.sent).toEqual([]);
++  expect(ok(await admin.from("contact_dnd").select("source").eq("contact_id", contactId), "read the switch")).toEqual([{ source: "sms_stop" }]);
++  const stored = await messagesOf(c.id);
++  expect(stored).toEqual([{ channel: "sms", direction: "in", status: "received", provider: "ghl", provider_id: ghl.texts[0]!.id, error_code: null }]);
++  // the poll keeps where it got to; read again, the same text is a duplicate
++  const cursor = (await textingOf(c.id))!.poll_cursor!;
++  expect(Date.parse(cursor)).toBe(Date.parse(ghl.texts[0]!.dateAdded));
++  await pollNow(c.id);
++  await tick();
++  expect((await messagesOf(c.id)).filter((m) => m.direction === "in")).toHaveLength(1);
++});
++
++test("a reply read by the GHL poll ends a run set to stop on reply", async () => {
++  const c = await textingClient("GHL reply");
++  const { workflowId } = await publishWorkflow(fx, c, flow([pause], { stop_on_reply: true }));
++  await contact(c.id);
++  await tick();
++  expect((await runOf(workflowId)).status).toBe("active");
++  ghl.texts.push({ id: "out-1", contactId: "x", body: "an outbound text", direction: "outbound", dateAdded: new Date().toISOString(), from: "+13125550100", to: PHONE });
++  inbound("Yes please, see you Tuesday");
++  await pollNow(c.id);
++  await tick();
++  expect(await runOf(workflowId)).toMatchObject({ status: "exited", error_code: "REPLIED" });
++  expect((await messagesOf(c.id)).map((m) => m.direction)).toEqual(["in"]); // outbound texts in the export are not replies
++});
++
++test("the poll reads every page up to its bound and goes on from where it stopped", async () => {
++  const c = await textingClient("GHL pages");
++  const start = Date.now();
++  for (let i = 0; i < 1_005; i++) {
++    ghl.texts.push({ id: `p-${i}`, contactId: "x", body: `note ${i}`, direction: "inbound", dateAdded: new Date(start + i).toISOString(), from: PHONE, to: "+13125550100" });
++  }
++  await pollNow(c.id);
++  await tick();
++  const stored = async () => (await admin.from("messages").select("id", { count: "exact", head: true }).eq("client_id", c.id)).count;
++  expect(await stored()).toBe(1_000); // 10 pages of 100
++  await pollNow(c.id);
++  await tick();
++  expect(await stored()).toBe(1_005);
++}, 120_000);
++
++test("a key that may not read messages is refused and nothing is written", async () => {
++  const c = await ghlClient("GHL refused");
++  ghl.fail.push({ match: /^GET \/conversations\/messages\/export$/, status: 401, body: { message: "scope" } });
++  expect(await as(owner, () => enableGhlTexting({ client_id: c.id }))).toEqual({
++    ok: false,
++    error: "GoHighLevel did not let this key read messages. Add the Conversations permissions (send and read) to the GoHighLevel key, then press Turn on again.",
++  });
++  expect(await textingOf(c.id)).toBeNull();
++  expect(await settingsOf(c.id)).toBeNull();
++  // and a client with no GHL connection is told where to connect it
++  const bare = await fx.client(`GHL-none-${randomUUID().slice(0, 6)}`, { connect: false });
++  expect(await as(owner, () => enableGhlTexting({ client_id: bare.id }))).toEqual({ ok: false, error: "Connect GoHighLevel first, in Settings → GHL." });
++});
++
++test("turning GHL texting off leaves the GHL sync token in Vault", async () => {
++  const c = await textingClient("GHL off");
++  expect(await as(owner, () => disableGhlTexting({ client_id: c.id }))).toEqual({
++    ok: true,
++    data: { message: "GoHighLevel texting is off. The GoHighLevel connection in Settings → GHL stays as it is." },
++  });
++  expect(await textingOf(c.id)).toBeNull();
++  expect((await admin.rpc("ghl_token_read", { p_client_id: c.id })).data).toBe(c.token);
++  expect((await fx.connectionRow(c)).status).toBe("connected");
++  const audit = ok(await admin.from("audit_log").select("action, after").eq("client_id", c.id).eq("action", "connection.disconnected"), "read the audit");
++  expect(audit).toEqual([{ action: "connection.disconnected", after: { provider: "ghl" } }]);
++});
++
++test("a funding client's Text through offers GoHighLevel only", async () => {
++  const c = await ghlClient("GHL funding", "funding");
++  const rules = { client_id: c.id, quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 3, sms_per_day: 5, hold_all: false, held_workflow_ids: [] };
++  expect(await as(owner, () => saveSendingRules({ ...rules, sms_provider: "twilio" }))).toEqual({
++    ok: false,
++    error: expect.any(String),
++    fieldErrors: { sms_provider: "This client texts through GoHighLevel only." },
++  });
++  expect(await as(owner, () => saveSendingRules({ ...rules, sms_provider: "ghl" }))).toEqual({ ok: true, data: { client_id: c.id } });
++  expect((await settingsOf(c.id))?.sms_provider).toBe("ghl");
++});
+diff --git a/tests/unit/admin-client-guard.test.ts b/tests/unit/admin-client-guard.test.ts
+index dfc3a88..ab89101 100644
+--- a/tests/unit/admin-client-guard.test.ts
++++ b/tests/unit/admin-client-guard.test.ts
+@@ -65,20 +65,25 @@ test("Twilio (Task 27): the status route and the connections actions are on the
+   expect(existsSync(route)).toBe(true);
+   expect(ALLOWED.some((g) => matchesGlob(route, g))).toBe(true);
+   expect(ALLOWED).toContain("src/lib/actions/connections.ts");
+   // the actions reach the service role only after requireClientAdmin, and only through scopedDb
+   const actions = readFileSync("src/lib/actions/connections.ts", "utf8");
+   expect(actions.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
+   expect(actions).toMatch(/scopedDb\(createAdminSupabase\(\), client\)/);
+   for (const file of globSync("src/lib/connectors/twilio/*.ts")) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
+ });
+ 
++test("GoHighLevel texting (Task 70) has no route of its own and its connector code never reaches the service role", () => {
++  expect(existsSync("src/app/api/hooks/ghl")).toBe(false); // EN131: replies and STOP come by the poll
++  for (const file of globSync("src/lib/connectors/ghl-sms/*.ts")) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
++});
++
+ test("the admin module stays server-only", () => {
+   expect(readFileSync(ADMIN_MODULE, "utf8")).toMatch(/^import "server-only";$/m);
+ });
+ 
+ test("the check and the globs catch what they must", () => {
+   for (const line of [
+     `import { createAdminSupabase } from "@/lib/supabase/admin";`,
+     `await import('@/lib/supabase/admin')`,
+     `from "../supabase/admin"`,
+     `export { x } from "./admin";`,
+diff --git a/tests/unit/audit/labels.test.ts b/tests/unit/audit/labels.test.ts
+index f3a5414..963a628 100644
+--- a/tests/unit/audit/labels.test.ts
++++ b/tests/unit/audit/labels.test.ts
+@@ -19,21 +19,21 @@ const CODES = [
+   "tradeline.removed", "tradeline_report.removed",
+   "security_incident.created", "security_incident.updated", "security_incident.deleted",
+   "lender.status_changed",
+   "money.deal_fees.update", "money.commissions.update", "money.commission_events.insert",
+   "money.lender_commission_rules.insert", "money.lender_commission_rules.update", "money.lender_commission_rules.delete",
+   "money.client_fee_defaults.insert", "money.client_fee_defaults.update", "money.client_fee_defaults.delete", "money.deal_fees.insert",
+   "workflow.published", "workflow.enabled", "workflow.disabled", "workflow.runs_moved", "workflow.deleted", "workflow.restored",
+   "workflow.bulk_started", "workflow.bulk_cancelled",
+   "runs.retried", "runs.skipped", "runs.removed", "runs.started",
+   "webhook.created", "webhook.updated", "webhook.rotated", "webhook.deleted",
+-  "connection.connected", "connection.disconnected", "messaging.number_bought", "contact.dnd_on", "contact.dnd_off",
++  "connection.connected", "connection.disconnected", "messaging.number_bought", "messaging.ghl_a2p_confirmed", "contact.dnd_on", "contact.dnd_off",
+   "plan.assigned", "plan.addon_added", "plan.addon_removed", "plan.ai_tier_set", "plan.internal_set",
+ ];
+ 
+ test("every action code the database writes has a label in words, and no label is left over", () => {
+   for (const code of CODES) expect(auditLabel(code), code).toMatch(/^[A-Z][a-z]+ [a-zA-Z' -]+$/);
+   expect(Object.keys(AUDIT_LABELS).sort()).toEqual([...CODES].sort());
+   expect(auditLabel("settings.pipelines.update")).toBe("Changed a pipeline");
+   expect(auditLabel("member.assignments_changed")).toBe("Changed client access");
+   expect(auditLabel("settings.client_billing.update")).toBe("Changed billing");
+   expect(auditLabel("settings.agency_offer.update")).toBe("Changed plans and prices");
+diff --git a/tests/unit/automation/errors.test.ts b/tests/unit/automation/errors.test.ts
+index 36d6f6d..4d70de3 100644
+--- a/tests/unit/automation/errors.test.ts
++++ b/tests/unit/automation/errors.test.ts
+@@ -59,21 +59,21 @@ describe("ProviderError", () => {
+   test("the message is the code, and the error holds only its four facts and a name", () => {
+     const error = new ProviderError("ACME_HTTP_500", 500, true, 7_000);
+     expect(error).toBeInstanceOf(Error);
+     expect(error.message).toBe("ACME_HTTP_500");
+     expect(Object.keys(error).sort()).toEqual(["code", "name", "reached", "retryAfterMs", "status"]);
+   });
+ });
+ 
+ describe("constants", () => {
+   test("values of the spec", () => {
+-    expect(PERMANENT_CODES).toEqual(new Set(["TWILIO_21610", "TWILIO_21211", "TWILIO_21614", "WEBHOOK_HTTP_401", "WEBHOOK_HTTP_403", "GMAIL_DOMAIN_POLICY", "GMAIL_BAD_RECIPIENT", "GMAIL_BAD_MESSAGE", "GMAIL_HTTP_403", "MESSAGE_TOO_LARGE", "CALENDAR_QUOTA_EXCEEDED", "CALENDAR_HTTP_403"]));
++    expect(PERMANENT_CODES).toEqual(new Set(["TWILIO_21610", "TWILIO_21211", "TWILIO_21614", "WEBHOOK_HTTP_401", "WEBHOOK_HTTP_403", "GMAIL_DOMAIN_POLICY", "GMAIL_BAD_RECIPIENT", "GMAIL_BAD_MESSAGE", "GMAIL_HTTP_403", "MESSAGE_TOO_LARGE", "CALENDAR_QUOTA_EXCEEDED", "CALENDAR_HTTP_403", "GHL_DND"]));
+     expect(RETRY_LADDER_MS).toEqual([60_000, 300_000, 1_800_000, 7_200_000, 28_800_000, 86_400_000]);
+     expect(RETRY_TOTAL_MS).toBe(72 * HOUR);
+     expect(AUTH_WAIT_MS).toBe(72 * HOUR);
+     expect(GATE_ERROR_HOLD_MS).toBe(15 * 60_000);
+   });
+ });
+ 
+ describe("retryDelayMs", () => {
+   // A random() just under 1: floor(random * rung) is rung - 1 (0.999999 would give rung - 1.8 and less on the long rungs).
+   const nearOne = () => 1 - 1e-12;
+diff --git a/tests/unit/automation/needs.test.ts b/tests/unit/automation/needs.test.ts
+index d0db3ff..5089701 100644
+--- a/tests/unit/automation/needs.test.ts
++++ b/tests/unit/automation/needs.test.ts
+@@ -46,20 +46,22 @@ test("with Google connected, Gmail sends (Task 21); a sender not built yet still
+   // not connected: connecting comes first, as before (EN55)
+   expect(workflowNeeds(mail, { ...ready, email: false, sending: gmail, connected: new Set() })).toEqual(["Connect Google to send email"]);
+   expect(emailSenderWait(gmail, new Set())).toBeNull();
+ });
+ 
+ test("needs name the provider the sending settings point at (EN55)", () => {
+   const both = def([email("Hi"), sms]);
+   const down = { ...ready, email: false, sms: false };
+   expect(workflowNeeds(both, { ...down, sending: { email_provider: "microsoft", sms_provider: "telnyx" } })).toEqual(["Connect Microsoft to send email", "Connect Telnyx to send texts"]);
+   expect(workflowNeeds(both, { ...down, sending: { email_provider: "resend", sms_provider: "twilio" } })).toEqual(["Connect Resend to send email", "Connect Twilio to send texts"]);
++  // GoHighLevel texting is a switch on the client's GHL connection (Task 70)
++  expect(workflowNeeds(both, { ...down, sending: { email_provider: "gmail", sms_provider: "ghl" } })).toEqual(["Connect Google to send email", "Turn on GoHighLevel texting"]);
+   // no sender chosen yet (no settings at all, or no email sender): there is nothing to connect until one is chosen; texts default to Twilio
+   expect(workflowNeeds(both, { ...down, sending: null })).toEqual(["Choose an email sender in the sending settings", "Connect Twilio to send texts"]);
+   expect(workflowNeeds(both, { ...down, sending: { email_provider: null, sms_provider: "twilio" } })[0]).toBe("Choose an email sender in the sending settings");
+   expect(senderName("sms_provider", { email_provider: null, sms_provider: "ghl" })).toBe("GoHighLevel");
+   expect(senderName("email_provider", { email_provider: "gmail", sms_provider: null })).toBe("Google");
+   expect(senderName("email_provider", null)).toBeNull();
+ });
+ 
+ test("an SMS step before A2P approval says texts wait", () => {
+   expect(workflowNeeds(def([sms]), { ...ready, a2p: "submitted" })).toEqual(["Texts wait for A2P approval"]);
+diff --git a/tests/unit/connectors/ghl-sms.test.ts b/tests/unit/connectors/ghl-sms.test.ts
+new file mode 100644
+index 0000000..e94d816
+--- /dev/null
++++ b/tests/unit/connectors/ghl-sms.test.ts
+@@ -0,0 +1,110 @@
++// Texting through the client's own GoHighLevel account (engine Task 70): how a GoHighLevel failure reads to the engine, the send and export
++// calls as the official v3 pages give them (task-70-verify.md rows 1-13, 37; EN132), GoHighLevel's do-not-disturb as the pre-send read sees
++// it (rows 14-15, EN133), and the card's words.
++import { expect, test, vi } from "vitest";
++import { classify } from "@/lib/automation/errors";
++import { reasonText } from "@/lib/automation/describe";
++import { toProviderError } from "@/lib/connectors/ghl-sms/sms";
++import { GHL_INVALID_WORDS, ghlTextingCard, ghlTextingMissing } from "@/lib/connectors/ghl-sms/spec";
++import { createGhlClient } from "@/lib/ghl/client";
++import { dndOn, GhlAuthError, GhlRateLimitError, GhlRequestError } from "@/lib/ghl/types";
++
++test.each([
++  [new GhlAuthError(401), "GHL_HTTP_401", "auth"],
++  [new GhlAuthError(403), "GHL_HTTP_403", "auth"],
++  [new GhlRateLimitError(5_000), "GHL_HTTP_429", "rate_limit"],
++  [new GhlRequestError(0, "", undefined, false), "GHL_TIMEOUT", "unknown"],
++  [new GhlRequestError(0, "", undefined, true), "GHL_UNREACHABLE", "transient"],
++  [new GhlRequestError(422, "bad"), "GHL_HTTP_422", "permanent"],
++  [new GhlRequestError(400, "bad"), "GHL_HTTP_400", "permanent"],
++  [new GhlRequestError(502, "bad"), "GHL_HTTP_502", "unknown"],
++  [new GhlRequestError(200, "unexpected response: no messageId"), "GHL_ANSWER_INVALID", "unknown"],
++  [new GhlRequestError(400, "Message from an Unregistered Number (30034)"), "GHL_A2P_UNREGISTERED", "auth"],
++  [new GhlRequestError(400, "", "30034"), "GHL_A2P_UNREGISTERED", "auth"],
++])("a GHL error %o maps to %s and its engine class %s", (error, code, kind) => {
++  const mapped = toProviderError(error);
++  expect(mapped.code).toBe(code);
++  expect(classify(mapped, "at_most_once")).toBe(kind);
++  expect(mapped.message).toBe(code); // only the code is kept: GHL's own words never travel on
++});
++
++test("a rate limit keeps GHL's wait", () => {
++  expect(toProviderError(new GhlRateLimitError(5_000)).retryAfterMs).toBe(5_000);
++});
++
++test("the GoHighLevel codes have words, and GHL_DND blocks for good", async () => {
++  const { PERMANENT_CODES } = await import("@/lib/automation/errors");
++  expect(PERMANENT_CODES.has("GHL_DND")).toBe(true);
++  expect(reasonText("GHL_DND")).toBe("they are on do-not-disturb in GoHighLevel");
++  expect(reasonText("GHL_TEXTING_OFF")).toBe("GoHighLevel texting is off for this client");
++  expect(reasonText("GHL_A2P_UNREGISTERED")).toMatch(/approved texting campaign.*A2P Verified/);
++});
++
++test("do-not-disturb on the whole contact, or on texts as active or permanent, blocks texts; inactive does not", () => {
++  expect(dndOn({ dnd: true }, "SMS")).toBe(true);
++  expect(dndOn({ dndSettings: { SMS: { status: "active" } } }, "SMS")).toBe(true);
++  expect(dndOn({ dndSettings: { SMS: { status: "permanent" } } }, "SMS")).toBe(true); // verify row 15
++  expect(dndOn({ dndSettings: { SMS: { status: "inactive" }, Email: { status: "active" } } }, "SMS")).toBe(false);
++  expect(dndOn({}, "SMS")).toBe(false);
++});
++
++type Call = { url: URL; method: string; body: unknown };
++function ghlWith(answers: Response[]) {
++  const calls: Call[] = [];
++  const fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
++    calls.push({ url: new URL(String(input)), method: init?.method ?? "GET", body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
++    return answers.shift() ?? new Response("{}", { status: 200 });
++  });
++  const client = createGhlClient({ token: "pit-token", locationId: "loc1", baseUrl: "https://ghl.test", fetchFn: fetchFn as unknown as typeof fetch, sleep: async () => {} });
++  return { client, calls };
++}
++const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
++
++test("sendSms posts the v3 body the official page requires and returns GHL's message id", async () => {
++  const { client, calls } = ghlWith([json({ conversationId: "conv1", messageId: "msg1" })]);
++  expect(await client.sendSms({ contactId: "gc1", message: "Your visit is set.", toNumber: "+12125550166" })).toEqual({ messageId: "msg1" });
++  expect(calls).toEqual([
++    {
++      url: new URL("https://ghl.test/conversations/messages"),
++      method: "POST",
++      body: { type: "SMS", contactId: "gc1", message: "Your visit is set.", status: "pending", toNumber: "+12125550166" },
++    },
++  ]);
++});
++
++test("sendSms is tried once: a 5xx or a lost answer is never sent again", async () => {
++  const failing = ghlWith([json({ message: "boom" }, 500), json({ messageId: "late" })]);
++  await expect(failing.client.sendSms({ contactId: "gc1", message: "x" })).rejects.toMatchObject({ status: 500 });
++  expect(failing.calls).toHaveLength(1);
++  const empty = ghlWith([json({ conversationId: "conv1" })]);
++  await expect(empty.client.sendSms({ contactId: "gc1", message: "x" })).rejects.toMatchObject({ status: 200 });
++});
++
++test("exportMessages reads the location's texts oldest first from a start date, one bounded page with GHL's next cursor", async () => {
++  const { client, calls } = ghlWith([json({ messages: [{ id: "m1", direction: "inbound", body: "hi", from: "+12125550166", dateAdded: "2026-10-13T10:00:00.000Z" }], nextCursor: "n2", total: 2 })]);
++  const page = await client.exportMessages({ startDate: "2026-10-13T09:58:00.000Z", limit: 5_000 });
++  expect(page).toEqual({ messages: [expect.objectContaining({ id: "m1" })], nextCursor: "n2" });
++  const query = Object.fromEntries(calls[0]!.url.searchParams);
++  expect(calls[0]!.url.pathname).toBe("/conversations/messages/export");
++  expect(query).toEqual({ locationId: "loc1", channel: "SMS", sortBy: "createdAt", sortOrder: "asc", limit: "1000", startDate: "2026-10-13T09:58:00.000Z" });
++  await client.exportMessages({ startDate: "2026-10-13T09:58:00.000Z", limit: 1, cursor: "n2" });
++  expect(Object.fromEntries(calls[1]!.url.searchParams)).toMatchObject({ limit: "10", cursor: "n2" });
++});
++
++test("the GoHighLevel texting card says what it does, who bills it, and one sentence on what is still missing", () => {
++  expect(ghlTextingCard).toMatchObject({
++    key: "ghl",
++    label: "GoHighLevel texting",
++    does: "Send texts through this client's GoHighLevel account, once its own texting registration is approved there.",
++    billedBy: "Texts are billed by GoHighLevel to your GoHighLevel account.",
++  });
++  expect(ghlTextingCard.outsideWait).toBe("Needs the GoHighLevel connection with the Conversations permission, and this account's own approved texting campaign");
++  expect(ghlTextingMissing({ ghl: "none", texting: null, a2p: false })).toBe("Connect GoHighLevel first, in Settings → GHL.");
++  expect(ghlTextingMissing({ ghl: "connected", texting: null, a2p: false })).toBe("Add the Conversations permissions (send and read) to the GoHighLevel key, then turn texting on.");
++  expect(ghlTextingMissing({ ghl: "connected", texting: { status: "connected", code: null }, a2p: false })).toBe(
++    "Confirm below that this client's own GoHighLevel account shows an approved texting campaign.",
++  );
++  expect(ghlTextingMissing({ ghl: "connected", texting: { status: "invalid", code: "GHL_HTTP_401" }, a2p: true })).toBe(GHL_INVALID_WORDS.GHL_HTTP_401);
++  expect(ghlTextingMissing({ ghl: "connected", texting: { status: "connected", code: null }, a2p: true })).toBeNull();
++  expect(Object.values(GHL_INVALID_WORDS).join(" ")).not.toMatch(/[A-Z]{3,}_/); // words, never codes
++});
+diff --git a/tests/unit/sync/import-contacts.test.ts b/tests/unit/sync/import-contacts.test.ts
+index cbedfcf..12b28b5 100644
+--- a/tests/unit/sync/import-contacts.test.ts
++++ b/tests/unit/sync/import-contacts.test.ts
+@@ -174,20 +174,36 @@ test("dndSettings revoke the channels that are active, one at a time; WhatsApp,
+   expect(of("b@x.com")).toEqual(["sms"]);
+   expect(store.consents.filter((c) => c.contact_id === store.contacts.find((x) => x.phone === "+13125550142")!.id).map((c) => c.channel)).toEqual(["voice"]);
+   expect(of("a@x.com")).toEqual(["sms", "email", "voice"]);
+   // Task 28b: the same channels turn the contact's Do not disturb switches on, as the import's
+   const dnd = (id: number) => store.dnd.filter((d) => d.contactId === id).map((d) => d.channel);
+   expect(dnd(localContact("b@x.com").id)).toEqual(["sms"]);
+   expect(dnd(store.contacts.find((x) => x.phone === "+13125550142")!.id)).toEqual(["voice"]);
+   expect(dnd(localContact("a@x.com").id)).toEqual(["sms", "email", "voice"]);
+ });
+ 
++test("GoHighLevel's permanent do-not-disturb counts like active (engine Task 70, verify row 15)", async () => {
++  ghl.contacts[1]!.dndSettings = { SMS: { status: "permanent" } };
++  await runToEnd("contacts_only");
++  expect(store.dnd.filter((d) => d.contactId === localContact("b@x.com").id).map((d) => d.channel)).toEqual(["sms"]);
++});
++
++test("a member's Do not disturb off is not undone by the next import while GoHighLevel's stays the same (Task 28b M4, Task 70 carry 3)", async () => {
++  ghl.contacts[1]!.dndSettings = { SMS: { status: "active" } };
++  await runToEnd("contacts_only");
++  const id = localContact("b@x.com").id;
++  expect(store.dnd.filter((d) => d.contactId === id)).toHaveLength(1);
++  store.dnd = store.dnd.filter((d) => d.contactId !== id); // a member turns it off
++  await runToEnd("contacts_only");
++  expect(store.dnd.filter((d) => d.contactId === id)).toEqual([]); // GoHighLevel's value did not change: the member's off stays
++});
++
+ test("a revoked consent that is already the newest for its channel is not added again; a granted one is revoked", async () => {
+   store.contacts.push(contact({ id: 10, email: "a@x.com" }));
+   const row = (channel: "sms" | "email" | "voice", status: "granted" | "revoked", id: number) =>
+     ({ id, client_id: 1, contact_id: 10, channel, purpose: "marketing", status, source: "form", captured_at: "2026-01-01T00:00:00+00:00", evidence: null, created_at: "", updated_at: "" }) as const;
+   store.consents.push(row("sms", "revoked", 1), row("email", "granted", 2));
+   await runToEnd("contacts_only");
+ 
+   expect(consentsInForce(store.consents.filter((c) => c.contact_id === 10)).map((c) => [c.channel, c.status])).toEqual([["sms", "revoked"], ["email", "revoked"], ["voice", "revoked"]]);
+   expect(store.consents.filter((c) => c.contact_id === 10)).toHaveLength(4); // sms was not repeated; email and voice were added
+   await runToEnd("contacts_only");
