@@ -16,3 +16,4 @@
 - [Cloud build](cloud-build.md) — since 2026-10-11 the engine builds in a Claude Code cloud session; restarts, Docker Hub 429 → mirror.gcr.io, local-only .env.local
 - [Vercel deploys only Renan's commits](vercel-author.md) — Hobby plan: every release to main ends with Renan's own (empty) commit; release gates run `npm run build`
 - [Decisions 2026-10-12](build-order-2026-10-12.md) — texting + calls before payments (EN99); audit choices approved; Delete client (EN100); e-sign question open; Dave video
+- [Brand: Trifecta only](brand-trifecta-only.md) — Renan 2026-10-13: never "Trifecta Credit Solutions" in any material; use the TRIFECTA mark/name only
