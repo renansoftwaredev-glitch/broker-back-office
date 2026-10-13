@@ -1,0 +1,433 @@
+61d1ddd fix(workflows): the from-name passes the copy rules; the test run re-checks sending hours after a gate hold; Monday-first days; time errors only with a day ticked
+ src/components/workflow-builder.tsx     |  3 ++-
+ src/lib/automation/definition.ts        |  7 +++++++
+ src/lib/automation/describe.ts          |  9 +++++----
+ src/lib/automation/step.ts              | 18 +++++++++---------
+ src/lib/automation/test-run.ts          | 23 ++++++++++++-----------
+ src/lib/connectors/email.ts             |  7 +------
+ tests/integration/engine-window.test.ts | 16 ++++++++++++++++
+ tests/unit/automation/describe.test.ts  | 13 ++++++++++++-
+ tests/unit/automation/test-run.test.ts  | 29 +++++++++++++++++++++++++++++
+ 9 files changed, 93 insertions(+), 32 deletions(-)
+diff --git a/src/components/workflow-builder.tsx b/src/components/workflow-builder.tsx
+index 3c1b3e5..9d958b9 100644
+--- a/src/components/workflow-builder.tsx
++++ b/src/components/workflow-builder.tsx
+@@ -406,21 +406,22 @@ const withFilter = (trigger: WorkflowTrigger, filter: WorkflowTrigger["filter"])
+ const WEEK = [1, 2, 3, 4, 5, 6, 0];
+ type Settings = WorkflowDefinition["settings"];
+ function SendingFields({ settings, fromAddress, onChange }: { settings: Settings; fromAddress: string | null; onChange: (patch: Partial<Settings>) => void }) {
+   const [days, setDays] = useState(settings.send_window?.weekdays ?? []);
+   const [start, setStart] = useState(settings.send_window?.start ?? "09:00");
+   const [end, setEnd] = useState(settings.send_window?.end ?? "17:00");
+   const [fromName, setFromName] = useState(settings.sender?.from_name ?? "");
+   const [replyTo, setReplyTo] = useState(settings.sender?.reply_to ?? "");
+   const [replyLeft, setReplyLeft] = useState(false); // the address is checked once the field is left, not while it is typed
+   const times = TIME_OF_DAY.test(start) && TIME_OF_DAY.test(end);
+-  const timeError = !times ? "Choose a start and an end time." : end <= start ? "Choose an end time after the start time." : null;
++  // said only once a day is ticked: no day is no window, whatever the times say (review M5)
++  const timeError = !days.length ? null : !times ? "Choose a start and an end time." : end <= start ? "Choose an end time after the start time." : null;
+   const applyWindow = (next: { days?: number[]; start?: string; end?: string }) => {
+     const w = { weekdays: next.days ?? days, start: next.start ?? start, end: next.end ?? end };
+     if (!w.weekdays.length) return onChange({ send_window: undefined });
+     if (TIME_OF_DAY.test(w.start) && TIME_OF_DAY.test(w.end) && w.end > w.start) onChange({ send_window: { ...w, weekdays: [...w.weekdays].sort((a, b) => a - b) } });
+   };
+   const nameCheck = FROM_NAME.safeParse(fromName);
+   const nameError = fromName === "" || nameCheck.success ? null : (nameCheck.error.issues[0]?.message ?? null);
+   const replyError = replyTo === "" || REPLY_TO.safeParse(replyTo).success ? null : "Enter one email address.";
+   const sender = (next: { name?: string; reply?: string }) => {
+     const name = next.name ?? fromName;
+diff --git a/src/lib/automation/definition.ts b/src/lib/automation/definition.ts
+index 9d41a3a..4ac657d 100644
+--- a/src/lib/automation/definition.ts
++++ b/src/lib/automation/definition.ts
+@@ -72,20 +72,27 @@ export type WorkflowDefinition = {
+     stop_on_reply: boolean;
+     pause_on_closed_days: boolean;
+     timezone?: "contact" | "business";
+     send_window?: SendWindow;
+     sender?: { from_name?: string; reply_to?: string };
+   };
+   goals: { on: string; then: { exit: true } | { go_to: string } }[];
+   nodes: WorkflowNode[];
+ };
+ 
++/** An email's from-name and reply-to (Task 81): the step's own (from_name, reply_to params) where it has one, else the workflow's sender. */
++export function senderDetails(workflow: { from_name?: string; reply_to?: string } | undefined, step: Record<string, unknown>): { fromName?: string; replyTo?: string } {
++  const fromName = typeof step.from_name === "string" ? step.from_name : workflow?.from_name;
++  const replyTo = typeof step.reply_to === "string" ? step.reply_to : workflow?.reply_to;
++  return { ...(fromName !== undefined && { fromName }), ...(replyTo !== undefined && { replyTo }) };
++}
++
+ export type PublishError = { nodeId: string | null; code: string; message: string };
+ 
+ // ---- Schemas: structure and value ranges. Registered kinds, params and the tree-wide limits are strict mode's (below).
+ 
+ const nodeId = z.string().regex(/^n_[a-z0-9]{6,16}$/, "A step id is n_ and 6 to 16 lowercase letters or digits");
+ const triggerId = z.string().regex(/^t_[a-z0-9]{6,16}$/, "A trigger id is t_ and 6 to 16 lowercase letters or digits");
+ 
+ // `Record<ContentClass, true>` fails to compile when F adds or drops a class, so this list cannot drift from `ContentClass`.
+ const CONTENT_CLASSES: Record<ContentClass, true> = { status: true, document: true, stip: true, appointment: true };
+ const contentClass = z.custom<ContentClass>((value) => typeof value === "string" && Object.hasOwn(CONTENT_CLASSES, value), "Choose a message type");
+diff --git a/src/lib/automation/describe.ts b/src/lib/automation/describe.ts
+index a815efc..175feb2 100644
+--- a/src/lib/automation/describe.ts
++++ b/src/lib/automation/describe.ts
+@@ -265,29 +265,30 @@ export function recurringWords(w: { weekdays?: number[]; month_days?: number[];
+   const days = w.weekdays ? either(sorted(w.weekdays).map((d) => WEEKDAYS[d] ?? "")) : `${either(sorted(w.month_days ?? []).map(ordinal))} of the month`;
+   return `the next ${days} at ${clock(w.at)} (${zone === "business" ? "business's" : "contact's"} time zone)`;
+ }
+ 
+ // "HH:MM" as "9:00 AM"
+ function clock(at: string): string {
+   const [hour = 0, minute = 0] = at.split(":").map(Number);
+   return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
+ }
+ 
+-/** A workflow's sending hours (Task 81): "Mon–Fri 9:00 AM–5:00 PM", "Mon, Wed, Fri 8:00 AM–12:00 PM", "Every day 9:00 AM–5:00 PM". Three or
+- *  more days in a row read as a range. */
++/** A workflow's sending hours (Task 81): "Mon–Fri 9:00 AM–5:00 PM", "Mon, Wed, Fri 8:00 AM–12:00 PM", "Every day 9:00 AM–5:00 PM". The
++ *  days read Monday first, as the builder shows them (review M3: "Fri–Sun"); three or more days in a row read as a range. */
+ export function windowWords(w: { weekdays: number[]; start: string; end: string }): string {
+-  const days = [...new Set(w.weekdays)].sort((a, b) => a - b);
++  const place = (d: number) => (d + 6) % 7; // Monday 0 … Sunday 6
++  const days = [...new Set(w.weekdays)].sort((a, b) => place(a) - place(b));
+   const name = (d: number) => WEEKDAYS[d]?.slice(0, 3) ?? "";
+   const runs: number[][] = [];
+   for (const d of days) {
+     const last = runs.at(-1);
+-    if (last && last.at(-1) === d - 1) last.push(d);
++    if (last && place(last.at(-1)!) === place(d) - 1) last.push(d);
+     else runs.push([d]);
+   }
+   const said = days.length === 7 ? "Every day" : runs.flatMap((run) => (run.length >= 3 ? [`${name(run[0]!)}–${name(run.at(-1)!)}`] : run.map(name))).join(", ");
+   return `${said} ${clock(w.start)}–${clock(w.end)}`;
+ }
+ 
+ /** A person who started something and is no longer on the team, or whose account is gone. */
+ export const FORMER_MEMBER = "a former team member";
+ 
+ /** Why a run started: a test, a bulk add ("Added in bulk by <name> (<list>)", Task 77; `jobLabel` gives a job's list by its id), a person
+diff --git a/src/lib/automation/step.ts b/src/lib/automation/step.ts
+index 62604ae..f0ef908 100644
+--- a/src/lib/automation/step.ts
++++ b/src/lib/automation/step.ts
+@@ -3,30 +3,30 @@
+ //   1. (run.ts) the version is parsed strictly and checked; one that does not read fails closed.
+ //   2. The run's own marks: a reply that stops it, a person's Skip, a goal that fired.
+ //   3. The workflow's closed-day pause.
+ //   4. The node: waits, branches, splits, go_to, exit, approval (not built yet), actions. An internal action is one engine_apply. An outside one
+ //      is engine_begin, the provider call outside any transaction, then engine_finish; a lost outcome follows the step's delivery class
+ //      (a message is never sent twice). A message also passes the copy rules, its placeholders, the send gate and the content gate.
+ //   5. A failure follows the step's on_fail.
+ // Logs carry codes and ids only, never a message, an address or a provider's words. History lines the executor writes itself hold codes,
+ // ids, times and placeholder keys (the step functions mask what they are given).
+ import { appUrl } from "@/lib/app-url";
+-import { emailSenderFor, senderDetails } from "@/lib/connectors/email";
++import { emailSenderFor } from "@/lib/connectors/email";
+ import { SCOPE_FAILURES } from "@/lib/connectors/google/spec";
+ import type { Json, Tables, TablesUpdate } from "@/lib/database.types";
+ import { stripSensitive } from "@/lib/funding/sensitive";
+ import type { ScopedDb } from "@/lib/sync/scoped-db";
+ import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
+ import { actionSpec } from "./catalog";
+ import { loadAppointment, loadAppointmentById, loadFacts, matchesWhen, type RunAppointment } from "./conditions";
+ import { clientCopyProblem, contentCheck } from "./content";
+-import { findNode, nextNodeId, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
++import { findNode, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
+ import { failureTitle } from "./describe";
+ import { buildEffect, type Effect, loadRecord } from "./effects";
+ import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, ProviderError, retryDelayMs } from "./errors";
+ import { type ActionNode, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor } from "./executors";
+ import { linkToken } from "./links";
+ import { connectionProviders } from "./needs";
+ import { type PlaceholderContext, placeholderKeys, renderText } from "./placeholders";
+ import type { ActionSpec, Delivery, SubjectType } from "./registry";
+ import type { SafePost } from "./net";
+ import type { Providers } from "./run";
+@@ -783,26 +783,30 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
+   if (existing) return resumeStep(ctx, node, spec, existing);
+ 
+   const provider = (channel === "email" ? ctx.client.settings?.email_provider : ctx.client.settings?.sms_provider) ?? null;
+   // the connection behind that sender (Gmail is the client's Google connection): an auth failure marks it invalid and holds the step
+   // for it, so connecting it again wakes the step (engine_connection_restored(client, 'google'), Task 20)
+   const connection = connectionProviders([channel === "email" ? "email_provider" : "sms_provider"], ctx.client.settings)[0]!;
+   // the sender handed in (tests), else the one the client's sending settings name (connectors/email.ts: Gmail, Task 21)
+   const email = channel === "email" ? (ctx.providers.email ?? emailSenderFor(ctx.db, ctx.client.settings)) : null;
+   const sms = ctx.providers.sms;
+   if (!ctx.demo && (!provider || (channel === "email" ? !email : !sms))) return fail(ctx, node, spec, "CONNECTION_MISSING", {}, { channel });
+-  if (ctx.statusOnly && Object.values(texts).some((text) => clientCopyProblem(text))) return fail(ctx, node, spec, "CLIENT_COPY_CLAIM", {}, { task: true, channel });
++  // the from-name and reply-to: the step's own, else the workflow's (Task 81). The from-name shows in the inbox, so it passes the copy
++  // rules and the content gate with the subject and body (review M1); the address it sends from never changes (EN96).
++  const sender = channel === "email" ? senderDetails(ctx.def.settings.sender, node.params as Record<string, unknown>) : {};
++  const authored = sender.fromName === undefined ? Object.values(texts) : [...Object.values(texts), sender.fromName];
++  if (ctx.statusOnly && authored.some((text) => clientCopyProblem(text))) return fail(ctx, node, spec, "CLIENT_COPY_CLAIM", {}, { task: true, channel });
+   const rendered = await render(ctx, texts);
+   if (!rendered.ok) return fail(ctx, node, spec, rendered.code, keyDetail(rendered.key), { channel });
+   const out = { ...(rendered.values as Texts) };
+   const gate = { channel, purpose, firstSms: false, businessName: ctx.client.name };
+-  for (const text of Object.values(out)) {
++  for (const text of sender.fromName === undefined ? Object.values(out) : [...Object.values(out), sender.fromName]) {
+     const check = contentCheck(text, gate);
+     if (!check.ok) return fail(ctx, node, spec, check.code, {}, { task: true, channel });
+   }
+   if (channel === "sms" && out.body.length > SMS_MAX) return fail(ctx, node, spec, "TEXT_TOO_LONG", {}, { channel });
+   // Marketing email (Task 21, CH section 6): the footer line and the one-click unsubscribe pair (RFC 8058) on every one, our own rule; the
+   // stored copy reads [unsubscribe link] (EN95). Transactional email carries neither.
+   let headers: Record<string, string> | undefined;
+   if (channel === "email" && purpose === "marketing") {
+     let link: string;
+     try {
+@@ -842,25 +846,21 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
+     }
+     if (body !== out.body) {
+       const { error } = await ctx.db.update("messages", { body }).eq("id", begun.message_id!);
+       if (error) throw new DbError("record the text as sent", error.code);
+     }
+   }
+   const to = String(begun.to); // the address the gate checked (carry 11), never the contact read again
+   let providerId: string;
+   try {
+     if (ctx.demo) providerId = "demo";
+-    else if (channel === "email") {
+-      // the from-name and reply-to: the step's own, else the workflow's (Task 81); the address it sends from never changes (EN96)
+-      const sender = senderDetails(ctx.def.settings.sender, node.params as Record<string, unknown>);
+-      providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body, ...(headers && { headers }), ...sender })).providerId;
+-    }
++    else if (channel === "email") providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body, ...(headers && { headers }), ...sender })).providerId;
+     else providerId = (await sms!.send({ clientId: ctx.run.client_id, to, body, messageId: begun.message_id! })).providerId;
+   } catch (error) {
+     return providerFailed(ctx, node, spec, begun.step_run_id, connection, error, channel);
+   }
+   await finish(ctx, begun.step_run_id, "done", providerId, null, { node_id: nextNodeId(ctx.def, node.id) });
+ }
+ 
+ // The gate said no (nothing was written): a hold waits for its time; a block takes the step's email fallback, goes on for someone who
+ // opted out, or follows on_fail (a task by default). A second GATE_ERROR in a row blocks (fail closed, spec 5).
+ async function gateDecision(ctx: StepContext, node: ActionNode, spec: ActionSpec, channel: "sms" | "email", decision: GateDecision, fallback: Texts | null) {
+diff --git a/src/lib/automation/test-run.ts b/src/lib/automation/test-run.ts
+index a80a68c..f5b8708 100644
+--- a/src/lib/automation/test-run.ts
++++ b/src/lib/automation/test-run.ts
+@@ -2,21 +2,21 @@
+ // every step is said in plain words. Branches are decided, messages are rendered and put to the send gate (asked for the time the run
+ // would reach them), waits are fast-forwarded and an event wait goes down its timeout path. Nothing is applied and nothing is sent: the
+ // lookups are its only calls. No server imports; the action (runWorkflowTest) passes lookups that only read. A recurring wait is said in
+ // words and moves the test's clock to its next day and time; a condition wait is checked once, with the test's facts at the test's clock.
+ // ponytail: a record step's own checks (a field that exists, a deal to move) are not simulated; the run would find those when it runs.
+ import type { ContentClass } from "@/lib/funding/templates";
+ import { addDays, localDate, wallClockToIso } from "@/lib/time";
+ import { actionSpec } from "./catalog";
+ import { type ConditionFacts, matchesWhen } from "./conditions";
+ import { clientCopyProblem, contentCheck } from "./content";
+-import { findNode, firstNodeId, nextNodeId, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
++import { findNode, firstNodeId, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
+ import { duration, failureTitle, reasonText, recurringWords, windowWords } from "./describe";
+ import { type PlaceholderContext, renderText } from "./placeholders";
+ import type { ActionSpec, DescribeNames } from "./registry";
+ import { splitNoun, splitPath, splitSeed } from "./split";
+ 
+ /** What private.send_gate answers (send_gate_preview). */
+ export type GateDecision = { decision: "send" | "hold" | "block"; reason?: string; until?: string; fallback?: "email" | "task" | "none"; first_sms?: boolean };
+ 
+ // The kinds of the run history (enrollment_events.kind), so the steps are logged as they are (workflow_test_log).
+ export type TestStepKind = "step_done" | "step_failed" | "held" | "blocked" | "branch" | "waiting" | "resumed" | "skipped" | "paused" | "failed" | "completed" | "exited";
+@@ -189,41 +189,42 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
+     for (const [field, value] of Object.entries(texts) as [keyof Texts, string][]) {
+       const result = renderText(value, lookups.context);
+       if (result.ok) rendered[field] = result.text;
+       else renderFailure ??= { code: result.code, key: result.key };
+     }
+     const shown = renderFailure ? undefined : rendered;
+     // the executor's order (step.ts sendMessage)
+     if (!node.purpose) return fail(node, spec, "PURPOSE_MISSING", {}, { channel, rendered: shown });
+     if (!lookups.context.contact) return fail(node, spec, "NO_CONTACT", {}, { channel });
+     if (!canSend[channel]) return fail(node, spec, "CONNECTION_MISSING", {}, { channel, rendered: shown });
+-    if (lookups.statusOnly && Object.values(texts).some((text) => clientCopyProblem(text))) return fail(node, spec, "CLIENT_COPY_CLAIM", {}, { task: true, channel, rendered: shown });
++    // the from-name shows in the inbox: it passes the copy rules and the content gate with the subject and body (step.ts, review M1)
++    const fromName = channel === "email" ? senderDetails(def.settings.sender, node.params as Record<string, unknown>).fromName : undefined;
++    const authored = fromName === undefined ? Object.values(texts) : [...Object.values(texts), fromName];
++    if (lookups.statusOnly && authored.some((text) => clientCopyProblem(text))) return fail(node, spec, "CLIENT_COPY_CLAIM", {}, { task: true, channel, rendered: shown });
+     if (renderFailure) return fail(node, spec, renderFailure.code, /^[a-z]+\.[A-Za-z0-9_]{1,60}$/.test(renderFailure.key) ? { key: renderFailure.key } : {}, { channel });
+     const gateInput = { channel, purpose: node.purpose, firstSms: false, businessName: lookups.context.client.name };
+-    for (const text of Object.values(rendered)) {
++    for (const text of fromName === undefined ? Object.values(rendered) : [...Object.values(rendered), fromName]) {
+       const check = contentCheck(text, gateInput);
+       if (!check.ok) return fail(node, spec, check.code, {}, { task: true, channel, rendered });
+     }
+     if (channel === "sms" && rendered.body.length > SMS_MAX) return fail(node, spec, "TEXT_TOO_LONG", {}, { channel, rendered });
+-    // the workflow's sending hours (Task 81), in its zone setting, before the gate (which then applies quiet hours and the rest)
+     const window = def.settings.send_window;
+-    if (window) {
+-      const business = def.settings.timezone === "business";
+-      const opens = windowOpenAt(window, business ? lookups.context.client.timezone : lookups.zone, now);
+-      if (opens !== null) {
++    const business = def.settings.timezone === "business";
++    for (let holds = 0; holds <= MAX_HOLDS; holds++) {
++      // the workflow's sending hours (Task 81), in its zone setting, before each ask of the gate (which then applies quiet hours and the
++      // rest): a gate hold that ends outside them waits for them again, as the live run does (review M2)
++      const opens = window ? windowOpenAt(window, business ? lookups.context.client.timezone : lookups.zone, now) : null;
++      if (window && opens !== null) {
+         const text = `Would wait for this workflow's sending hours (${windowWords(window)}, ${business ? "business's" : "contact's"} time zone).`;
+         steps.push({ nodeId: node.id, kind: "held", reason: "SEND_WINDOW", detail: { until: iso(opens) }, text });
+         now = opens;
+       }
+-    }
+-
+-    for (let holds = 0; holds <= MAX_HOLDS; holds++) {
+       const decision = await lookups.gate(channel, node.purpose, node.send_anyway ?? false, node.content_class ?? null, new Date(now));
+       if (decision.decision === "send") {
+         let body = rendered.body;
+         if (channel === "sms" && decision.first_sms) {
+           const first = contentCheck(body, { ...gateInput, firstSms: true });
+           if (first.ok) body = first.text;
+         }
+         if (channel === "sms" && body.length > SMS_MAX) return fail(node, spec, "TEXT_TOO_LONG", {}, { channel, rendered: { body } });
+         steps.push({ nodeId: node.id, kind: "step_done", detail: { channel }, rendered: { ...rendered, body }, text: `Would send this ${word}${now > start ? ` ${at(now)}` : ""}.` });
+         return next;
+diff --git a/src/lib/connectors/email.ts b/src/lib/connectors/email.ts
+index d07bb20..b5563ac 100644
+--- a/src/lib/connectors/email.ts
++++ b/src/lib/connectors/email.ts
+@@ -6,22 +6,17 @@ import type { Tables } from "@/lib/database.types";
+ import type { ScopedDb } from "@/lib/sync/scoped-db";
+ import { gmailSender } from "./google/gmail";
+ 
+ // "Sent" means the sender accepted the message, not that it arrived (verify row 33): with gmail.send alone, a bounce comes back to the
+ // connected inbox as an email this app cannot read.
+ // fromName and replyTo (Task 81): the display name beside the sender's own address, and a Reply-To; neither changes the address it sends from.
+ export type EmailSender = {
+   send(input: { clientId: number; to: string; subject: string; body: string; headers?: Record<string, string>; fromName?: string; replyTo?: string }): Promise<{ providerId: string }>;
+ };
+ 
+-/** An email's from-name and reply-to (Task 81): the step's own (from_name, reply_to params) where it has one, else the workflow's sender. */
+-export function senderDetails(workflow: { from_name?: string; reply_to?: string } | undefined, step: Record<string, unknown>): { fromName?: string; replyTo?: string } {
+-  const fromName = typeof step.from_name === "string" ? step.from_name : workflow?.from_name;
+-  const replyTo = typeof step.reply_to === "string" ? step.reply_to : workflow?.reply_to;
+-  return { ...(fromName !== undefined && { fromName }), ...(replyTo !== undefined && { replyTo }) };
+-}
++export { senderDetails } from "@/lib/automation/definition"; // pure: the test run reads it too
+ 
+ /** The sender the client's settings name, for the client of `db`; null when none is chosen or it is not built yet. */
+ export function emailSenderFor(db: ScopedDb, settings: Pick<Tables<"messaging_settings">, "email_provider"> | null): EmailSender | null {
+   if (settings?.email_provider === "gmail") return gmailSender(db);
+   return null;
+ }
+diff --git a/tests/integration/engine-window.test.ts b/tests/integration/engine-window.test.ts
+index 8a7272d..7334385 100644
+--- a/tests/integration/engine-window.test.ts
++++ b/tests/integration/engine-window.test.ts
+@@ -142,10 +142,26 @@ test("the window uses the contact's zone and falls back to the client's", async
+ test("inside the window an email goes at once", async () => {
+   const c = await client("Open");
+   const { workflowId } = await publishWorkflow(fx, c, flow([mail]));
+   await contact(c.id, "America/Chicago");
+   const email = fakeEmail();
+   await tick({ now: () => MONDAY, providers: { email: email.sender } });
+   expect(toContact(email.sent)).toHaveLength(1);
+   expect((await runOf(workflowId)).status).toBe("completed");
+   expect((await history((await runOf(workflowId)).id)).some((e) => e.reason_code === "SEND_WINDOW")).toBe(false);
+ });
++
++// Review M1: the from-name shows in the inbox, so a funding client's from-name passes the copy rules the subject and body pass
++test("a funding client's from-name with a claim is refused like the same words in the subject", async () => {
++  const c = await client("Funding sender");
++  ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", c.id).select("id"), "make it a funding client");
++  const { workflowId } = await publishWorkflow(fx, c, flow([{ ...mail, on_fail: { mode: "continue" } }], { send_window: undefined, sender: { from_name: "Guaranteed Approval Team" } }));
++  await contact(c.id, "America/Chicago");
++  const email = fakeEmail();
++  await tick({ now: () => MONDAY, providers: { email: email.sender } });
++  expect(email.sent).toEqual([]);
++  expect(ok(await admin.from("messages").select("id").eq("client_id", c.id), "read the messages")).toEqual([]);
++  expect(ok(await admin.from("tasks").select("title").eq("client_id", c.id), "read the tasks")).toEqual([
++    { title: "Email not sent: the message breaks the funding copy rules. Contact them another way." },
++  ]);
++  expect((await history((await runOf(workflowId)).id)).some((e) => e.kind === "step_failed" && e.reason_code === "CLIENT_COPY_CLAIM")).toBe(true);
++});
+diff --git a/tests/unit/automation/describe.test.ts b/tests/unit/automation/describe.test.ts
+index af4a105..7ded2ae 100644
+--- a/tests/unit/automation/describe.test.ts
++++ b/tests/unit/automation/describe.test.ts
+@@ -1,15 +1,15 @@
+ import { readdirSync, readFileSync } from "node:fs";
+ import { describe, expect, test } from "vitest";
+ import type { WorkflowDefinition } from "@/lib/automation/definition";
+ import {
+-  atTime, bulkPreviewSentence, bulkState, deliveryWords, describeEvent, duration, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary,
++  atTime, bulkPreviewSentence, bulkState, deliveryWords, describeEvent, duration, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary, windowWords,
+ } from "@/lib/automation/describe";
+ 
+ const ctx: LogContext = { stepLabel: (id) => (id === "n_mail01" ? "Thanks for your request" : "Call them"), zone: "America/Chicago" };
+ const event = (e: Partial<LogEvent>): LogEvent => ({ kind: "step_done", reason_code: null, detail: {}, node_id: "n_mail01", created_at: "2026-10-11T15:00:00Z", test: false, ...e });
+ 
+ test("every reason code has a sentence with no codes in it", () => {
+   for (const [code, text] of Object.entries(REASON_TEXT)) {
+     expect(text, code).not.toMatch(/[A-Z_]{3,}/);
+     expect(text, code).not.toMatch(/\b(?:AI|Claude|Anthropic|Twilio|Zapier)\b/); // plain client words, no tool or AI names
+   }
+@@ -316,10 +316,21 @@ test("a webhook's last delivery in words, in the client's zone; status 0 is no a
+   expect(deliveryWords(at, 503, "America/Chicago")).toBe("Failed Oct 9, 9:02 AM (answer 503)");
+   expect(deliveryWords(at, 401, "America/Chicago")).toBe("Failed Oct 9, 9:02 AM (answer 401)");
+   expect(deliveryWords(at, 0, "America/Chicago")).toBe("Failed Oct 9, 9:02 AM (no answer)");
+   expect(deliveryWords(null, null, "America/Chicago")).toBe("No delivery yet");
+ });
+ 
+ test("a calendar step for a booking the calendar brought in reads as skipped, in words (Task 22 review I2)", () => {
+   expect(describeEvent(event({ kind: "step_done", reason_code: "ALREADY_IN_CALENDAR" }), ctx)).toBe("Skipped: the appointment came from the calendar, so it is there already");
+   expect(describeEvent(event({ kind: "step_failed", reason_code: "APPOINTMENT_CLOSED" }), ctx)).toMatch(/^Failed: the appointment was cancelled or is already over/);
+ });
++
++// Task 81 review M3: the days read Monday first, as the builder shows them, so a weekend run is one range
++test("sending hours read Monday first, three days in a row as a range", () => {
++  const w = (weekdays: number[]) => windowWords({ weekdays, start: "09:00", end: "17:00" });
++  expect(w([1, 2, 3, 4, 5])).toBe("Mon–Fri 9:00 AM–5:00 PM");
++  expect(w([5, 6, 0])).toBe("Fri–Sun 9:00 AM–5:00 PM");
++  expect(w([0, 6])).toBe("Sat, Sun 9:00 AM–5:00 PM");
++  expect(w([0, 1])).toBe("Mon, Sun 9:00 AM–5:00 PM");
++  expect(w([1, 3, 5])).toBe("Mon, Wed, Fri 9:00 AM–5:00 PM");
++  expect(w([0, 1, 2, 3, 4, 5, 6])).toBe("Every day 9:00 AM–5:00 PM");
++});
+diff --git a/tests/unit/automation/test-run.test.ts b/tests/unit/automation/test-run.test.ts
+index 8764a5e..af4e7bd 100644
+--- a/tests/unit/automation/test-run.test.ts
++++ b/tests/unit/automation/test-run.test.ts
+@@ -445,10 +445,39 @@ test("a send outside the workflow's sending hours waits for them; a task before
+   expect(steps[1]!.text).toBe("Would wait for this workflow's sending hours (Mon–Fri 9:00 AM–5:00 PM, contact's time zone).");
+   expect(steps[1]!.detail).toEqual({ until: "2026-10-12T14:00:00.000Z" }); // Monday 9:00 AM in Chicago
+   expect(gate).toHaveBeenCalledWith("email", "transactional", false, null, new Date("2026-10-12T14:00:00.000Z"));
+   // the business's zone; inside the window nothing waits
+   const business = await simulateRun(def([email("n_mail0001", "Hi", "Hello")], { send_window: window, timezone: "business" }), lookups({ zone: "America/Los_Angeles" }));
+   expect(business[0]!.text).toBe("Would wait for this workflow's sending hours (Mon–Fri 9:00 AM–5:00 PM, business's time zone).");
+   expect(business[0]!.detail).toEqual({ until: "2026-10-12T14:00:00.000Z" });
+   const open = await simulateRun(def([email("n_mail0001", "Hi", "Hello")], { send_window: { ...window, weekdays: [0] } }), lookups());
+   expect(open.map((s) => s.kind)).toEqual(["step_done", "completed"]);
+ });
++
++// Task 81 review M2: a gate hold that moves the time outside the sending hours waits for them again, as the live run would
++test("quiet hours that end outside the sending hours wait for the next opening", async () => {
++  const window = { weekdays: [1, 2, 3, 4, 5], start: "09:00", end: "17:00" };
++  // Monday 9:00 AM Chicago: held by quiet hours until 6:00 PM (outside the window); then it may send
++  const gate = vi.fn<TestLookups["gate"]>().mockResolvedValueOnce({ decision: "hold", reason: "QUIET_HOURS", until: "2026-10-12T23:00:00.000Z" }).mockResolvedValue(send);
++  const steps = await simulateRun(def([email("n_mail0001", "Hi", "Hello")], { send_window: window }), lookups({ gate }));
++  expect(steps.map((s) => [s.kind, s.reason ?? null, s.detail?.until ?? null])).toEqual([
++    ["held", "SEND_WINDOW", "2026-10-12T14:00:00.000Z"],
++    ["held", "QUIET_HOURS", "2026-10-12T23:00:00.000Z"],
++    ["held", "SEND_WINDOW", "2026-10-13T14:00:00.000Z"],
++    ["step_done", null, null],
++    ["completed", null, null],
++  ]);
++  expect(gate).toHaveBeenLastCalledWith("email", "transactional", false, null, new Date("2026-10-13T14:00:00.000Z"));
++});
++
++// Task 81 review M1: the from-name shows in the inbox, so a status-only client's from-name passes the same copy rules as the subject
++test("a funding client's from-name with a claim is refused like the same words in the subject", async () => {
++  const claim = "Guaranteed Approval Team";
++  const inSubject = await simulateRun(def([email("n_mail0001", claim, "Hello")]), lookups({ statusOnly: true }));
++  const stepName = await simulateRun(def([email("n_mail0001", "Your file", "Hello", { params: { subject: "Your file", body: "Hello", from_name: claim } })]), lookups({ statusOnly: true }));
++  const workflowName = await simulateRun(def([email("n_mail0001", "Your file", "Hello")], { sender: { from_name: claim } }), lookups({ statusOnly: true }));
++  for (const steps of [inSubject, stepName, workflowName]) expect(steps[0]).toMatchObject({ kind: "step_failed", reason: "CLIENT_COPY_CLAIM", detail: { then: "task" } });
++  // the content gate too (any client): a revenue promise in the from-name
++  const promise = await simulateRun(def([email("n_mail0001", "Your file", "Hello")], { sender: { from_name: "Double your revenue" } }), lookups());
++  const subjectPromise = await simulateRun(def([email("n_mail0001", "Double your revenue", "Hello")]), lookups());
++  expect(promise[0]).toMatchObject({ kind: "step_failed", reason: subjectPromise[0]!.reason });
++});

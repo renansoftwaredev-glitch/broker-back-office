@@ -120,3 +120,39 @@ layout changed, so only workflows.spec.ts ran.
   would change users.ts and the whole e2e). The integration test covers email only; a text outside the window takes the same code path.
 - The run log's "sends …" time shows in the run log's zone (contact's, else the client's) even for a business-zone workflow; the instant
   is right.
+
+## Fix round 1 (review M1, M2, M3, M5)
+
+Status: DONE. Commit 61d1ddd fix(workflows): the from-name passes the copy rules; the test run re-checks sending hours after a gate hold;
+Monday-first days; time errors only with a day ticked (staged by path, not pushed).
+
+- **M1**: `senderDetails` moved to `src/lib/automation/definition.ts`. It is pure, so the test run can use it; `connectors/email.ts`
+  re-exports it. In `step.ts sendMessage` the email's from-name (the step's own, else the workflow's) now goes through
+  `clientCopyProblem` (status-only clients) with the authored subject and body, and through `contentCheck` with the rendered texts. The same
+  value is passed to the sender. `test-run.ts message()` does the same. Tests:
+  - integration "a funding client's from-name with a claim is refused like the same words in the subject": workflow from-name "Guaranteed
+    Approval Team", on_fail continue. Nothing is sent, no message, the task "Email not sent: the message breaks the funding copy rules…",
+    and a step_failed CLIENT_COPY_CLAIM line.
+  - unit (test-run): the claim in the subject, in the step's from_name and in the workflow's from_name are all refused alike. A revenue
+    promise in the from-name fails like the same words in the subject.
+- **M2**: `test-run.ts` checks the window at the top of each pass of the `holds` loop, so a gate hold that ends outside the window waits for
+  it again. Unit test "quiet hours that end outside the sending hours wait for the next opening": SEND_WINDOW Mon 14:00Z, then QUIET_HOURS
+  23:00Z, then SEND_WINDOW Tue 14:00Z, then send, with the gate last asked at Tue 14:00Z.
+- **M3**: `windowWords` sorts Monday first and finds runs by Monday-first place, so Fri–Sun reads "Fri–Sun", Sat+Sun reads "Sat, Sun" and
+  Sun+Mon reads "Mon, Sun" (no wrap). Unit test in describe.test.ts covers these, Mon–Fri, Mon/Wed/Fri and every day.
+- **M5**: `workflow-builder.tsx` shows `timeError` only when at least one day is ticked (no new test; workflows.spec re-run).
+
+RED, before the fixes:
+- unit describe + test-run: 3 failed / 47 passed. M3 gave 'Sun, Fri, Sat …', M2 was missing the second SEND_WINDOW hold, M1 was not refused.
+- integration engine-window: 1 failed / 4 passed (the email was sent).
+
+GREEN:
+- unit automation + connectors: 1045/1045
+- engine-window: 5/5
+- `npm test`: 160 files, 4245 passed
+- `npm run test:int`: 27 files, 224 passed
+- typecheck and lint: exit 0 / exit 0
+- `npx playwright test tests/e2e/workflows.spec.ts`: 38 passed
+- `npm run demo:reset`: exit 0
+
+No migration, so test:db, gen:types and build were not re-run.
