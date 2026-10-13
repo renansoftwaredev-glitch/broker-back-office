@@ -81,7 +81,11 @@ export const ghlSmsInboundPoll: PollSpec = {
       await countGhlRequests(db, count());
     }
     if (pages === 0) return { cursor: connection.poll_cursor }; // no time to read anything: the cursor stays as it was
-    if (more && latest === since.at) throw unreadable(); // a full bound of texts at one instant: going on would read them again forever
+    if (more && latest === since.at) {
+      // a plain cursor's 2-minute overlap filled the bound with texts already read: drop the overlap once, read from the time itself next
+      if (!since.more) return { cursor: JSON.stringify({ at: new Date(since.at).toISOString(), more: true }) };
+      throw unreadable(); // a full bound of texts at one instant even without the overlap: going on would read them again forever
+    }
     const at = new Date(latest).toISOString();
     return { cursor: more ? JSON.stringify({ at, more }) : at };
   },

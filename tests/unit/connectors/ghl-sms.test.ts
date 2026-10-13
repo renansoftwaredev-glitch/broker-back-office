@@ -117,5 +117,9 @@ test("the GoHighLevel texting card says what it does, who bills it, and one sent
   expect(ghlTextingMissing({ ghl: "connected", texting: { status: "connected", code: "GHL_ANSWER_INVALID" }, a2p: true })).toBe(
     "GoHighLevel did not return this client's replies; texts still go out.",
   );
+  // fix round 2: the replies sentence never hides the campaign step; both show, the campaign first
+  expect(ghlTextingMissing({ ghl: "connected", texting: { status: "connected", code: "GHL_ANSWER_INVALID" }, a2p: false })).toBe(
+    "Confirm below that this client's own GoHighLevel account shows an approved texting campaign. GoHighLevel did not return this client's replies; texts still go out.",
+  );
   expect(Object.values(GHL_INVALID_WORDS).join(" ")).not.toMatch(/[A-Z]{3,}_/); // words, never codes
 });

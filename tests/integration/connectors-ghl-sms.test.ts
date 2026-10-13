@@ -312,7 +312,18 @@ test("the poll reads every page up to its bound and goes on from where it stoppe
   await pollNow(c.id);
   await tick();
   expect(await stored()).toBe(1_005);
-}, 120_000);
+  // fix round 2: the next poll's 2-minute overlap re-reads the burst's first 1,000 and cannot move; it drops the overlap once (a "more"
+  // cursor at the same time), never fails, and the poll after it reads the text newer than the burst
+  const last = new Date(start + 1_004).toISOString();
+  inbound("a reply after the burst", "after-burst", new Date(start + 5_000));
+  await pollNow(c.id);
+  await tick();
+  expect(await textingOf(c.id)).toMatchObject({ last_error_code: null, poll_cursor: JSON.stringify({ at: last, more: true }) });
+  await pollNow(c.id);
+  await tick();
+  expect(await stored()).toBe(1_006);
+  expect((await textingOf(c.id))?.last_error_code).toBeNull();
+}, 180_000);
 
 test("a key that may not read messages is refused and nothing is written", async () => {
   const c = await ghlClient("GHL refused");
