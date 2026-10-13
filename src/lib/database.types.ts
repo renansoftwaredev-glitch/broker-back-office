@@ -2211,6 +2211,12 @@ isOneToOne: false
 "set_member_role":
 { Args: { "p_client_ids"?: (number)[],"p_member_id": number,"p_role": string }; Returns: undefined
                            },
+"sms_opt_in":
+{ Args: { "p_client_id": number,"p_phone": string }; Returns: boolean
+                           },
+"sms_opt_out":
+{ Args: { "p_client_id": number,"p_phone": string,"p_source": string }; Returns: boolean
+                           },
 "stip_ask_client":
 { Args: { "p_due_at": string,"p_expires_at": string,"p_stip_id": number,"p_token_hash": string }; Returns: boolean
                            },
