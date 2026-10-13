@@ -14,6 +14,8 @@ export type HqRow = FlagInput & {
   leads_week: number;
   open_value_cents: number;
   won_month_cents: number;
+  // the net collected in the client's local month (Task 24); null where the viewer may not read a funding or credit-repair client's money
+  collected_month_cents: number | null;
   overdue_tasks: number;
   monthly_fee_cents: number | null;
 };
@@ -62,7 +64,7 @@ export type HqClient = HqRow & { flags: FlagKey[] };
 export type HqListClient = HqClient & { pack: string | null; billable: boolean };
 
 // mrrCents and renewals are null when the viewer may not see money (staff).
-export type HqTiles = { mrrCents: number | null; renewals: number | null; attention: number; wonCents: number; newLeads: number };
+export type HqTiles = { mrrCents: number | null; renewals: number | null; attention: number; wonCents: number; collectedCents: number; newLeads: number };
 
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 const bills = (client: HqRow) => client.billing_status === "active" || client.billing_status === "past_due";
@@ -93,6 +95,8 @@ export function summarizeHq(rows: HqRow[], money: boolean): { clients: HqClient[
       renewals: money ? clients.filter((client) => client.flags.includes("renewal_due")).length : null,
       attention: clients.filter((client) => client.flags.length > 0).length,
       wonCents: sum(clients.map((client) => client.won_month_cents)),
+      // the clients whose payments the viewer reads (EN10): a null is left out, never read as 0 collected
+      collectedCents: sum(clients.map((client) => client.collected_month_cents ?? 0)),
       newLeads: sum(clients.map((client) => client.leads_week)),
     },
   };

@@ -11,10 +11,24 @@ import { formatCount, formatMoney } from "@/lib/format";
 /** "1 deal", "2 deals". */
 const count = (n: number, word: string) => `${formatCount(n)} ${word}${n === 1 ? "" : "s"}`;
 
-type Cell = { label: string; value: string; parts: string[]; alert?: string; note?: string; href: string; action: string };
+type Cell = { label: string; value: string; parts: string[]; alert?: string; note?: string; href?: string; action?: string };
 
 // One card split by hairlines into four cells. Each whole cell is the link, named by what it shows (label, value and context) and where it goes.
-export function KeyNumbers({ clientId, summary, tasks, since }: { clientId: number; summary: DashboardSummary; tasks: { today: number; overdue: number }; since: string }) {
+// "Collected this month" (Task 24) is the net of the client's payments this month, net of refunds; `collected` is null for a member who may not
+// see a funding or credit-repair client's money (EN10), shown as "—". It has no list of its own yet, so it is the one cell that is not a link.
+export function KeyNumbers({
+  clientId,
+  summary,
+  tasks,
+  since,
+  collected,
+}: {
+  clientId: number;
+  summary: DashboardSummary;
+  tasks: { today: number; overdue: number };
+  since: string;
+  collected: number | null;
+}) {
   const base = `/clients/${clientId}`;
   const { open, won, leads } = summary;
   const cells: Cell[] = [
@@ -43,20 +57,20 @@ export function KeyNumbers({ clientId, summary, tasks, since }: { clientId: numb
       href: `${base}/contacts`,
       action: "Open contacts",
     },
+    collected === null
+      ? { label: "Collected this month", value: "—", parts: ["Shown to members with the money permission"] }
+      : { label: "Collected this month", value: formatMoney(collected), parts: ["Payments recorded, less refunds"] },
   ];
   return (
     <section aria-label="Key numbers" className="card overflow-hidden">
-      <ul className="grid gap-px bg-border sm:grid-cols-2 lg:grid-cols-4">
-        {cells.map(({ label, value, parts, alert, note, href, action }) => (
-          <li key={label} className="bg-card">
-            <Link
-              href={href}
-              aria-label={`${label} ${value}, ${[...parts, alert, note].filter(Boolean).join(" · ")}. ${action}`}
-              className="flex h-full flex-col gap-1 p-5 hover:bg-accent focus-visible:outline-offset-[-4px]"
-            >
+      {/* Two columns from 640 px (the odd last cell takes the whole row, so no empty slot shows the hairline colour), five from 1280 px. */}
+      <ul className="grid gap-px bg-border sm:grid-cols-2 xl:grid-cols-5">
+        {cells.map(({ label, value, parts, alert, note, href, action }) => {
+          const body = (
+            <>
               <span className="meta flex items-start justify-between gap-2">
                 {label}
-                <ArrowUpRight aria-hidden="true" className="size-4 shrink-0" />
+                {href && <ArrowUpRight aria-hidden="true" className="size-4 shrink-0" />}
               </span>
               <span className="text-3xl leading-none font-semibold tracking-[-0.02em]">{value}</span>
               <span className="meta mt-1">
@@ -72,9 +86,24 @@ export function KeyNumbers({ clientId, summary, tasks, since }: { clientId: numb
                 )}
                 {note && <span className="block">{note}</span>}
               </span>
-            </Link>
-          </li>
-        ))}
+            </>
+          );
+          return (
+            <li key={label} className="bg-card sm:max-xl:odd:last:col-span-2">
+              {href ? (
+                <Link
+                  href={href}
+                  aria-label={`${label} ${value}, ${[...parts, alert, note].filter(Boolean).join(" · ")}. ${action}`}
+                  className="flex h-full flex-col gap-1 p-5 hover:bg-accent focus-visible:outline-offset-[-4px]"
+                >
+                  {body}
+                </Link>
+              ) : (
+                <div className="flex h-full flex-col gap-1 p-5">{body}</div>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );

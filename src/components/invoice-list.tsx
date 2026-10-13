@@ -1,0 +1,222 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { type FormEvent, useState } from "react";
+import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
+import { FormError, SelectField, TextField } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { useSubmit } from "@/components/use-submit";
+import { createInvoice, recordPayment, voidManualPayment } from "@/lib/actions/payments";
+import { INVOICE_WORDS } from "@/lib/automation/conditions";
+import { dollarsText, formatMoney, toCents } from "@/lib/money";
+import { isPaymentProvider, PROVIDER_NAMES, providerActions } from "@/lib/payments/capabilities";
+
+// The contact page's and the deal page's "Invoices" (engine Task 24): each invoice's number, what it is for, its status in words, total,
+// due date and what was paid, newest first. "Record a payment" opens the amount still due, cash by default: "Save", and the page refreshes,
+// so the invoice shows Paid and the timeline line is there at once. Owners and admins remove a manual payment recorded by mistake.
+// "New invoice" makes one on the client's default provider (Manual: a record, no link). For a funding or credit-repair client only members
+// with the money power see any of it (EN10): the others get "—". A credit-repair client gets no invoice while credit repair is on hold.
+
+export type InvoicePayment = { id: number; amount_cents: number; refunded_cents: number; method: string | null; status: string; provider: string; paid_at: string | null };
+export type InvoiceRecord = {
+  id: number;
+  number: string | null;
+  description: string | null;
+  status: string;
+  provider: string;
+  total_cents: number;
+  amount_paid_cents: number;
+  due_on: string | null;
+  payments: InvoicePayment[];
+};
+
+const METHOD_WORDS: Record<string, string> = { cash: "cash", check: "check", other: "another way", card: "card", ach: "bank transfer", wallet: "wallet", financing: "financing" };
+const OPEN = new Set(["draft", "open", "partially_paid"]);
+const day = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
+const dueWords = (dueOn: string) => day.format(new Date(`${dueOn}T00:00:00Z`));
+
+export function InvoiceList(props: {
+  clientId: number;
+  contactId: number | null; // a deal with no contact: nobody to bill
+  opportunityId: number | null;
+  timeZone: string;
+  invoices: InvoiceRecord[];
+  canSee: boolean; // EN10: false for a funding or credit-repair client's member without the money power
+  billingHold: boolean; // a credit-repair client (EN7)
+  admin: boolean;
+}) {
+  const { invoices, timeZone } = props;
+  const router = useRouter();
+  const { busy, error, submit } = useSubmit();
+  const [notice, setNotice] = useState("");
+  const [paying, setPaying] = useState<number | null>(null);
+  const paidOn = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric", year: "numeric" }).format(new Date(iso));
+
+  if (!props.canSee)
+    return (
+      <p className="text-sm">
+        <span aria-hidden="true">—</span>
+        <span className="sr-only">Not shown.</span> <span className="meta">Only owners, admins and staff with the money permission see this client&apos;s invoices.</span>
+      </p>
+    );
+
+  async function remove(invoice: InvoiceRecord, payment: InvoicePayment) {
+    if (!window.confirm(`Remove the ${formatMoney(payment.amount_cents)} payment on ${invoice.number ?? "this invoice"}? Use this only for a payment recorded by mistake.`)) return;
+    setNotice("");
+    if (await submit(() => voidManualPayment({ payment_id: payment.id }))) {
+      setNotice(`${invoice.number ?? "Invoice"}: the ${formatMoney(payment.amount_cents)} payment was removed.`);
+      router.refresh();
+    }
+  }
+
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      {invoices.length === 0 && <p className="meta">No invoices yet.</p>}
+      {invoices.length > 0 && (
+        <ul aria-label="Invoices" className="flex flex-col divide-y text-sm">
+          {invoices.map((invoice) => {
+            const name = invoice.number ?? "Invoice";
+            const due = invoice.total_cents - invoice.amount_paid_cents;
+            const counted = invoice.payments.filter((p) => p.status !== "failed" && p.status !== "pending");
+            return (
+              <li key={invoice.id} className="flex flex-col gap-1 py-2 [overflow-wrap:anywhere]">
+                <span className="font-medium">
+                  {name}
+                  {invoice.description ? ` · ${invoice.description}` : ""}
+                </span>
+                <span className="meta">
+                  {INVOICE_WORDS[invoice.status] ?? invoice.status} · {formatMoney(invoice.total_cents)}
+                  {invoice.due_on ? ` · due ${dueWords(invoice.due_on)}` : ""} · paid {formatMoney(invoice.amount_paid_cents)}
+                  {isPaymentProvider(invoice.provider) && invoice.provider !== "manual" ? ` · ${PROVIDER_NAMES[invoice.provider]}` : ""}
+                </span>
+                {counted.length > 0 && (
+                  <ul aria-label={`Payments on ${name}`} className="flex flex-col gap-1">
+                    {counted.map((payment) => (
+                      <li key={payment.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <span className="meta">
+                          {formatMoney(payment.amount_cents)}
+                          {payment.method ? ` by ${METHOD_WORDS[payment.method] ?? payment.method}` : ""}
+                          {payment.paid_at ? ` on ${paidOn(payment.paid_at)}` : ""}
+                          {payment.refunded_cents > 0 ? `, ${formatMoney(payment.refunded_cents)} refunded` : ""}
+                        </span>
+                        {props.admin && payment.provider === "manual" && payment.status === "succeeded" && (
+                          <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Remove the ${formatMoney(payment.amount_cents)} payment on ${name}`} onClick={() => remove(invoice, payment)}>
+                            Remove
+                          </Button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {OPEN.has(invoice.status) && providerActions(invoice.provider).includes("record") && paying !== invoice.id && (
+                  <span>
+                    <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Record a payment on ${name}`} onClick={() => (setNotice(""), setPaying(invoice.id))}>
+                      Record a payment
+                    </Button>
+                  </span>
+                )}
+                {paying === invoice.id && (
+                  <PaymentForm
+                    invoice={invoice}
+                    due={due}
+                    onDone={(cents) => {
+                      setPaying(null);
+                      setNotice(`${name}: ${formatMoney(cents)} recorded.`);
+                      router.refresh();
+                    }}
+                    onCancel={() => setPaying(null)}
+                  />
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <FormError id="invoice-list-error" message={error} />
+      <p aria-live="polite" className="text-sm empty:hidden">
+        {notice}
+      </p>
+      {props.billingHold ? (
+        <p className="meta">Credit repair billing is not available yet.</p>
+      ) : props.contactId === null ? (
+        <p className="meta">Add a contact to this deal to make an invoice.</p>
+      ) : (
+        <Collapsible flat title="New invoice">
+          <InvoiceForm clientId={props.clientId} contactId={props.contactId} opportunityId={props.opportunityId} />
+        </Collapsible>
+      )}
+    </div>
+  );
+}
+
+// Cash by default, the amount still due filled in: typing an amount and "Save" records it.
+function PaymentForm({ invoice, due, onDone, onCancel }: { invoice: InvoiceRecord; due: number; onDone: (cents: number) => void; onCancel: () => void }) {
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const p = `pay-${invoice.id}-`;
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const amount = String(data.get(`${p}amount`) ?? "");
+    const saved = await submit(() =>
+      recordPayment({ invoice_id: invoice.id, amount, method: String(data.get(`${p}method`)) as "cash" | "check" | "other", note: String(data.get(`${p}note`) ?? "") }),
+    );
+    if (saved) onDone(toCents(amount.trim().replace(/^\$/, "").replaceAll(",", "")) ?? 0);
+  }
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3 rounded-md border p-3">
+      <TextField label="Amount paid" id={`${p}amount`} name={`${p}amount`} inputMode="decimal" autoComplete="off" defaultValue={due > 0 ? dollarsText(due) : ""} error={fieldErrors.amount} />
+      <SelectField label="Paid by" id={`${p}method`} name={`${p}method`} defaultValue="cash" error={fieldErrors.method}>
+        <option value="cash">Cash</option>
+        <option value="check">Check</option>
+        <option value="other">Another way</option>
+      </SelectField>
+      <TextField label="Note (optional)" id={`${p}note`} name={`${p}note`} autoComplete="off" maxLength={500} error={fieldErrors.note} />
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={busy}>
+          Save
+        </Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+      <FormError id={`${p}error`} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
+    </form>
+  );
+}
+
+function InvoiceForm({ clientId, contactId, opportunityId }: { clientId: number; contactId: number; opportunityId: number | null }) {
+  const router = useRouter();
+  const close = useCloseCollapsible();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const saved = await submit(() =>
+      createInvoice({
+        client_id: clientId,
+        contact_id: contactId,
+        opportunity_id: opportunityId,
+        description: String(data.get("invoice-description") ?? ""),
+        amount: String(data.get("invoice-amount") ?? ""),
+        due_on: String(data.get("invoice-due") ?? ""),
+      }),
+    );
+    if (saved) {
+      form.reset();
+      close();
+      router.refresh();
+    }
+  }
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+      <TextField label="What it is for" id="invoice-description" name="invoice-description" autoComplete="off" maxLength={200} error={fieldErrors.description} />
+      <TextField label="Amount" id="invoice-amount" name="invoice-amount" inputMode="decimal" autoComplete="off" error={fieldErrors.amount} />
+      <TextField label="Due date (optional)" id="invoice-due" name="invoice-due" type="date" error={fieldErrors.due_on} />
+      <Button type="submit" disabled={busy} className="w-fit">
+        Make the invoice
+      </Button>
+      <FormError id="invoice-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
+    </form>
+  );
+}

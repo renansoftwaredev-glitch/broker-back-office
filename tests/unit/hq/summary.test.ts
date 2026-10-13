@@ -17,6 +17,7 @@ const row = (over: Partial<HqRow> = {}): HqRow => ({
   last_lead_on: "2026-10-08",
   open_value_cents: 0,
   won_month_cents: 0,
+  collected_month_cents: 0,
   overdue_tasks: 0,
   oldest_overdue_on: null,
   last_sync_status: "done",
@@ -94,11 +95,18 @@ describe("summarizeHq", () => {
   });
 
   it("an empty agency is all zeros", () =>
-    expect(summarizeHq([], true).tiles).toEqual({ mrrCents: 0, renewals: 0, attention: 0, wonCents: 0, newLeads: 0 }));
+    expect(summarizeHq([], true).tiles).toEqual({ mrrCents: 0, renewals: 0, attention: 0, wonCents: 0, collectedCents: 0, newLeads: 0 }));
 
   it("won and new leads sum across clients", () => {
     const { tiles } = summarizeHq([row({ won_month_cents: 250, leads_week: 1 }), row({ won_month_cents: 70, leads_week: 2 })], true);
     expect(tiles).toMatchObject({ wonCents: 320, newLeads: 3 });
+  });
+
+  // Task 24: the clients' collections, for everyone; a client whose payments the viewer may not read (null, EN10) adds nothing
+  it("collected sums the clients the viewer may read, staff included", () => {
+    const rows = [row({ collected_month_cents: 50_000 }), row({ collected_month_cents: null }), row({ collected_month_cents: 1_250 })];
+    expect(summarizeHq(rows, false).tiles.collectedCents).toBe(51_250);
+    expect(summarizeHq(rows, true).tiles.collectedCents).toBe(51_250);
   });
 });
 

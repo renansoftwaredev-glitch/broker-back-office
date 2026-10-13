@@ -2,6 +2,8 @@ import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { ChecklistButton } from "@/components/checklist-button";
 import { ContactAppointments } from "@/components/contact-appointments";
+import { InvoiceList } from "@/components/invoice-list";
+import { isStatusOnly } from "@/lib/automation/content";
 import { TaskForm } from "@/components/contact-forms";
 import { appointmentRows, Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { LenderMatchPanel } from "@/components/funding/lender-match-panel";
@@ -95,7 +97,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const mine = { client_id: clientId };
 
   // Independent queries, one round trip's worth; row-level security limits all of them to this agency's clients.
-  const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult, vaultDocs, appointments, signings] = await Promise.all([
+  const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult, vaultDocs, appointments, signings, invoices, payPowers] = await Promise.all([
     getClient(clientId),
     getUserId(),
     getMemberRoles(),
@@ -116,6 +118,9 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     // this deal's own appointments only, so two jobs for one customer stay apart (GHL row B21)
     supabase.from("appointments").select("id, title, starts_at, ends_at, status").match({ ...mine, opportunity_id: id }).order("starts_at").order("id"),
     signingRows(supabase, clientId, { opportunity_id: id }, null, 20), // documents sent from this deal for signature (Task 84b)
+    // this deal's own invoices only (GHL row B21), with their payments (Task 24; money data, EN10)
+    supabase.from("invoices").select("id, number, description, status, provider, total_cents, amount_paid_cents, due_on, payments(id, amount_cents, refunded_cents, method, status, provider, paid_at)").match({ ...mine, opportunity_id: id }).order("id", { ascending: false }),
+    getClientPowers(clientId),
   ]);
   const deal = row(dealResult, "load the opportunity") ?? notFound();
   const historyRows = rows(history, "load the history");
@@ -457,6 +462,19 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
               opportunityId={id}
               timeZone={client.timezone}
               appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone)}
+            />
+          </Section>
+
+          <Section id="invoices" title="Invoices">
+            <InvoiceList
+              clientId={clientId}
+              contactId={deal.contact_id}
+              opportunityId={id}
+              timeZone={client.timezone}
+              invoices={rows(invoices, "load the invoices")}
+              canSee={!isStatusOnly(client.pack_key) || payPowers.money}
+              billingHold={client.pack_key === "credit-repair"}
+              admin={payPowers.admin}
             />
           </Section>
 

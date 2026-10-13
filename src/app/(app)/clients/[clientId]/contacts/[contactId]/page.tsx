@@ -1,6 +1,8 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { ContactAppointments } from "@/components/contact-appointments";
+import { InvoiceList } from "@/components/invoice-list";
+import { isStatusOnly } from "@/lib/automation/content";
 import { ContactAutomations } from "@/components/contact-automations";
 import { ContactDnd } from "@/components/contact-dnd";
 import { ConsentForm, NoteForm, TaskForm, TimezoneForm } from "@/components/contact-forms";
@@ -60,7 +62,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   );
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices] = await Promise.all([
     getClient(clientId),
     getUserId(),
     contactRead,
@@ -81,6 +83,8 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     supabase.rpc("contact_texts_stopped", { p_contact_id: contactId }), // the STOP in force for their number, for the card's notes
     signingRows(supabase, clientId, { contact_id: contactId }, null, 20), // documents sent to them for signature (Task 84b)
     getClientPowers(clientId), // the vault power: which saved contracts the send form offers
+    // the contact's invoices with their payments (Task 24; money data: none for a funding client's staff without the money grant, EN10)
+    supabase.from("invoices").select("id, number, description, status, provider, total_cents, amount_paid_cents, due_on, payments(id, amount_cents, refunded_cents, method, status, provider, paid_at)").match({ ...mine, contact_id: contactId }).order("id", { ascending: false }),
   ]);
   const contact = row(contactResult, "load the contact") ?? notFound();
   const vault = isFundingPack(client.pack_key);
@@ -271,6 +275,19 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
               opportunityId={null}
               timeZone={client.timezone}
               appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone)}
+            />
+          </Section>
+
+          <Section id="invoices" title="Invoices">
+            <InvoiceList
+              clientId={clientId}
+              contactId={contactId}
+              opportunityId={null}
+              timeZone={client.timezone}
+              invoices={rows(invoices, "load the invoices")}
+              canSee={!isStatusOnly(client.pack_key) || clientPowers.money}
+              billingHold={client.pack_key === "credit-repair"}
+              admin={clientPowers.admin}
             />
           </Section>
 

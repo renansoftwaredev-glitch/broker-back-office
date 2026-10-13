@@ -1402,3 +1402,36 @@ export async function seedVoicemail(clientId: number, recordingSid: string, seco
   const callId = must(await admin.rpc("call_record", { p_client_id: clientId, p_call: call }), "record the call");
   return { contactId: contact.id, callId };
 }
+
+// ---- payments (engine Task 24)
+
+// One contact with two deals in the client's first pipeline (its first stage), and one open manual invoice on each deal, made as server
+// code makes them (the service role). Returns the ids and the invoices' numbers (INV-<id>).
+export async function seedInvoicedDeals(clientId: number): Promise<{ contactId: number; deals: [number, number]; numbers: [string, string] }> {
+  const admin = adminClient();
+  const contact = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Pia", last_name: "Payments" }).select("id").single(), "add the contact");
+  const stage = must(await admin.from("pipeline_stages").select("id, pipeline_id").eq("client_id", clientId).eq("kind", "open").order("position").order("id").limit(1).single(), "find a stage");
+  const deal = (name: string) => ({ client_id: clientId, pipeline_id: stage.pipeline_id, stage_id: stage.id, contact_id: contact.id, name });
+  const [first, second] = must(await admin.from("opportunities").insert([deal("Furnace repair"), deal("AC install")]).select("id").order("id"), "make the deals");
+  const invoice = (opportunity_id: number, description: string, total_cents: number) => ({
+    client_id: clientId, contact_id: contact.id, opportunity_id, provider: "manual", status: "open", total_cents, description,
+  });
+  const [a, b] = must(
+    await admin.from("invoices").insert([invoice(first!.id, "Furnace repair", 125_000), invoice(second!.id, "AC install", 80_000)]).select("number").order("id"),
+    "make the invoices",
+  );
+  return { contactId: contact.id, deals: [first!.id, second!.id], numbers: [a!.number!, b!.number!] };
+}
+
+// The client's saved default payment provider, or null with no row yet.
+export async function paymentDefault(clientId: number): Promise<string | null> {
+  const { data, error } = await adminClient().from("payment_settings").select("default_provider").eq("client_id", clientId).maybeSingle();
+  if (error) throw error;
+  return data?.default_provider ?? null;
+}
+
+// A provider's payment of `cents`, paid now, as payment_record keeps it (no invoice): what HQ's "Collected for clients this month" counts.
+export async function seedPayment(clientId: number, cents: number): Promise<void> {
+  const payment = { client_id: clientId, provider: "stripe", provider_payment_id: `pi_${randomBytes(8).toString("hex")}`, amount_cents: cents, status: "succeeded", method: "card", paid_at: new Date().toISOString() };
+  must(await adminClient().from("payments").insert(payment).select("id").single(), "record a payment");
+}

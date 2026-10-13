@@ -24,7 +24,8 @@ export function ClientBreadcrumb({ clientId, name }: { clientId: number; name: s
 // Access, Billing and Plan are the last tabs, for owners and admins only (`billing`), with Authorizations and the Vault log between Access
 // and Billing on funding and credit-repair clients (`authorizations`, ruling FR7; the vault access log, Task 36), and Fees on funding clients
 // (`fees`, the default client fee, FR59). Registrations follows Sync on those clients for everyone who reaches them (`registrations`, ruling FR7),
-// and Connections and Closed days follow for every member (engine Task 15, EF21: staff read them; owners and admins change them).
+// and Connections and Closed days follow for every member (engine Task 15, EF21: staff read them; owners and admins change them). Payments
+// (the default payment provider, engine Task 24) follows Access and Authorizations, for owners and admins only (EN16).
 export function SettingsSections({
   clientId,
   billing,
@@ -47,7 +48,7 @@ export function SettingsSections({
         ...(registrations ? ["Registrations"] : []),
         "Connections",
         "Closed days",
-        ...(billing ? ["Access", ...(authorizations ? ["Authorizations", "Vault log"] : []), ...(fees ? ["Fees"] : []), "Billing", "Plan"] : []),
+        ...(billing ? ["Access", ...(authorizations ? ["Authorizations", "Vault log"] : []), "Payments", ...(fees ? ["Fees"] : []), "Billing", "Plan"] : []),
       ].map((text) => {
         const href = `${base}/${text.toLowerCase().replace(" ", "-")}`;
         return (

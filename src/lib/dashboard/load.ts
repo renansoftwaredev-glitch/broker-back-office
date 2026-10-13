@@ -2,7 +2,7 @@ import "server-only";
 import { getUserId, one, row, rows } from "@/lib/data/load";
 import { contactName } from "@/lib/contacts/phone";
 import { createServerSupabase } from "@/lib/supabase/server";
-import { localPeriod } from "@/lib/time";
+import { localDate, localPeriod } from "@/lib/time";
 import { type DashboardSummary, LEAD_SOURCE_LIMIT, summarizeDashboard } from "./summary";
 
 export type DueTask = { id: number; title: string; due_at: string; contact_id: number | null; contact: string | null };
@@ -33,7 +33,7 @@ export async function loadDashboard(
   clientId: number,
   timeZone: string,
   now: Date,
-): Promise<DashboardSummary & { tasks: { today: number; overdue: number; due: DueTask[] } }> {
+): Promise<DashboardSummary & { tasks: { today: number; overdue: number; due: DueTask[] }; collectedCents: number }> {
   const supabase = await createServerSupabase();
   const userId = await getUserId();
   const week = localPeriod("week", now, timeZone);
@@ -50,7 +50,10 @@ export async function loadDashboard(
   const newLeads = () =>
     supabase.from("contacts").select("id", { count: "exact", head: true }).eq("client_id", clientId).is("imported_at", null).gte("created_at", week.start).lt("created_at", week.end);
 
-  const [pipelines, stages, openDeals, wonDeals, leadCount, leadSources, overdue, today, due] = await Promise.all([
+  // Collected this month (Task 24): payment_summary over the client's local month so far, under row-level security (EN10: a funding
+  // client's staff without the money grant read no payment; the page shows them "—")
+  const todayLocal = localDate(now, timeZone);
+  const [pipelines, stages, openDeals, wonDeals, leadCount, leadSources, overdue, today, due, collected] = await Promise.all([
     supabase.from("pipelines").select("id, name").eq("client_id", clientId).order("position").order("id"),
     supabase.from("pipeline_stages").select("id, name, kind, pipeline_id").eq("client_id", clientId).order("position").order("id"),
     // ponytail: one row per open deal; switch the stage part to opportunity_stage_totals (parity Task 28) when it lands
@@ -90,6 +93,7 @@ export async function loadDashboard(
       .order("due_at")
       .order("id")
       .limit(DUE_LIMIT),
+    supabase.rpc("payment_summary", { p_client_id: clientId, p_from: `${todayLocal.slice(0, 8)}01`, p_to: todayLocal }),
   ]);
 
   const summary = summarizeDashboard({
@@ -101,6 +105,7 @@ export async function loadDashboard(
   });
   return {
     ...summary,
+    collectedCents: rows(collected, "load the payments collected")[0]?.collected_cents ?? 0,
     leads: { ...summary.leads, count: counted(leadCount, "count the new leads") },
     tasks: {
       today: counted(today, "count the tasks due today"),

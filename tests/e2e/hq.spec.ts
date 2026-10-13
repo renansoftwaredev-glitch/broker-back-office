@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
   addMemberToAgency, assignClients, createMemberInEmptyAgency, deleteAgency, deleteUserByEmail, enrollTotp, seedAgencyWhereStaff, seedConnection, seedFailedRuns,
-  seedHqClients, seedPublishedWorkflow, setMonthlyFee,
+  seedHqClients, seedPayment, seedPublishedWorkflow, setMonthlyFee,
 } from "./users";
 
 const ownerEmail = "e2e-hq-owner@example.com"; // this spec's own owner, in an agency of their own, with their own TOTP factor
@@ -30,6 +30,7 @@ test.describe.serial("agency hq", () => {
     const { password } = await addMemberToAgency(staffEmail, agencyId, "staff");
     staff = { email: staffEmail, password, totpSecret: await enrollTotp(staffEmail, password) };
     seeded = await seedHqClients(agencyId);
+    await seedPayment(seeded.alpha, 15_000); // Task 24: $150.00 collected for Alpha this month
     await assignClients(staffEmail, [seeded.alpha, seeded.beta, seeded.gamma]); // staff reach only the clients assigned to them
   });
   test.afterAll(async () => {
@@ -49,6 +50,7 @@ test.describe.serial("agency hq", () => {
       ["Renewals in the next 30 days", "1"],
       ["Clients needing attention", "2"],
       ["Won for clients this month", "$2,000.00"],
+      ["Collected for clients this month", "$150.00"],
       ["New leads this week", "3"],
     ] as const)
       await expect(tiles.getByRole("link", { name: new RegExp(`^${name} ${value.replace(/[$.]/g, "\\$&")}\\.`) })).toBeVisible();
@@ -93,8 +95,10 @@ test.describe.serial("agency hq", () => {
     await loginWithMfa(page, staff);
     await page.goto("/hq");
     const tiles = page.getByRole("region", { name: "Agency numbers" });
-    await expect(tiles.getByRole("link")).toHaveCount(3);
+    await expect(tiles.getByRole("link")).toHaveCount(4);
     await expect(tiles.getByRole("link", { name: /^Clients needing attention 2\./ })).toBeVisible();
+    // the clients' collections are their revenue, like Won for clients (Task 24): staff see them for the clients assigned to them
+    await expect(tiles.getByRole("link", { name: /^Collected for clients this month \$150\.00\./ })).toBeVisible();
     for (const header of ["Billing", "Monthly fee"]) await expect(page.getByRole("columnheader", { name: header })).toHaveCount(0);
     for (const text of ["$797.00", "$497.00", "Past due", "Payment problem", "Renewal due", "No billing record", "Monthly recurring revenue"])
       await expect(page.locator("main")).not.toContainText(text);
@@ -128,7 +132,7 @@ test.describe.serial("agency hq", () => {
     await page.goto("/hq");
     const tiles = page.getByRole("region", { name: "Agency numbers" });
     await expect(tiles.getByRole("link", { name: /^Monthly recurring revenue \$1,000,300\.00\./ })).toBeVisible();
-    await expect(tiles.getByRole("link")).toHaveCount(5);
+    await expect(tiles.getByRole("link")).toHaveCount(6);
     // Each value, and each tile around it, is no wider inside than it is on screen: nothing is cut off or spills out.
     const overflowing = await tiles.locator("a, a > span:last-child").evaluateAll((elements) => elements.filter((element) => element.scrollWidth > element.clientWidth).map((element) => element.textContent));
     expect(overflowing).toEqual([]);

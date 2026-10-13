@@ -319,7 +319,7 @@ test.describe.serial("design pass", () => {
     await page.goto(`/clients/${clientA}/settings/locations`);
     const tabs = page.getByRole("navigation", { name: "Settings pages" });
     const tops = await tabs.getByRole("link").evaluateAll((links) => links.map((link) => Math.round(link.getBoundingClientRect().top)));
-    expect(tops).toHaveLength(11); // the design member is an owner, so Access, Billing and Plan are among them, with Connections and Closed days (EF21)
+    expect(tops).toHaveLength(12); // the design member is an owner, so Access, Payments, Billing and Plan are among them, with Connections and Closed days (EF21)
     expect(new Set(tops).size, "every tab is on the same line").toBe(1);
     expect(await tabs.evaluate((nav) => nav.scrollWidth > nav.clientWidth), "the row scrolls inside itself").toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the page does not scroll sideways").toBe(true);

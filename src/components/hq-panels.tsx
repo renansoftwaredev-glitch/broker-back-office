@@ -10,7 +10,7 @@ import { statusLabel } from "@/lib/sync/describe";
 type Cell = { label: string; value: string; href: string; action: string };
 
 // One card split by hairlines into cells, as the dashboard's key numbers are. Each whole cell is a link, named by what it shows and where it goes.
-// The money cells (revenue, renewals) are for owners and admins; staff get the other three.
+// The money cells (revenue, renewals) are for owners and admins; staff get the other four.
 export function HqNumbers({ tiles, money }: { tiles: HqTiles; money: boolean }) {
   const { mrrCents, renewals } = tiles;
   const cells: Cell[] = [
@@ -22,12 +22,15 @@ export function HqNumbers({ tiles, money }: { tiles: HqTiles; money: boolean }) 
       : []),
     { label: "Clients needing attention", value: formatCount(tiles.attention), href: "/hq?show=attention#clients", action: "Show clients needing attention" },
     { label: "Won for clients this month", value: formatMoney(tiles.wonCents), href: "/hq#clients", action: "See won value by client" },
+    // the clients' revenue, like Won for clients (Task 24): everyone sees it, summed over the clients whose payments they read (EN10)
+    { label: "Collected for clients this month", value: formatMoney(tiles.collectedCents), href: "/hq#clients", action: "See the clients" },
     { label: "New leads this week", value: formatCount(tiles.newLeads), href: "/hq#clients", action: "See new leads by client" },
   ];
   return (
     <section aria-label="Agency numbers" className="card overflow-hidden">
-      {/* Two columns from 640 px (an odd last cell takes the whole row, so no empty slot shows the hairline colour), one cell per column from 1280 px. */}
-      <ul className={`grid gap-px bg-border sm:grid-cols-2 ${cells.length === 5 ? "xl:grid-cols-5" : "xl:grid-cols-3"}`}>
+      {/* Two columns from 640 px (an odd last cell takes the whole row, so no empty slot shows the hairline colour); from 1280 px the four
+          staff cells on one row, the owner's six on two rows of three. */}
+      <ul className={`grid gap-px bg-border sm:grid-cols-2 ${cells.length === 4 ? "xl:grid-cols-4" : "xl:grid-cols-3"}`}>
         {cells.map(({ label, value, href, action }) => (
           <li key={label} className="bg-card sm:max-xl:odd:last:col-span-2">
             <Link
