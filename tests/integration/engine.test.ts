@@ -723,21 +723,22 @@ test("a date already passed skips the next step; a wait past its limit ends the 
 
 test("steps the engine cannot run yet, or a version it cannot read, fail closed", async () => {
   const c = await client("Not built");
-  // an invoice's due date (Task 24; the appointment's start is read since Task 22)
+  // an invoice's due date with no invoice to read (Task 24; the appointment's start is read since Task 22) ends the run
   const record = await publishWorkflow(fx, c, flow([created], [{ id: "n_wait01", type: "wait", wait: { kind: "record", field: "invoice.due_on", offset_minutes: -60 }, max_days: 90 }]));
   const approval = await publishWorkflow(fx, c, flow([created], [{ id: "n_ok000001", type: "approval", approver: { role: "owner_or_admin" }, reviews: [], timeout_hours: 24, on_timeout: [] }]));
   const unknownGoal = await publishWorkflow(fx, c, flow([created], [tag("n_tag0001", "x")], { goals: [{ on: "not.an.event", then: { exit: true } }] }));
   await contact(c.id);
   await tick();
-  for (const [{ workflowId }, code] of [[record, "NOT_BUILT"], [approval, "NOT_BUILT"], [unknownGoal, "INVALID_DEFINITION"]] as const) {
+  for (const [{ workflowId }, status, code] of [[record, "exited", "NO_INVOICE"], [approval, "failed", "NOT_BUILT"], [unknownGoal, "failed", "INVALID_DEFINITION"]] as const) {
     const run = await runOf(workflowId);
-    expect([run.status, run.error_code]).toEqual(["failed", code]);
+    expect([run.status, run.error_code]).toEqual([status, code]);
   }
 });
 
 test("a person's Skip moves the run past its step, with one skipped line", async () => {
   const c = await client("Skip");
-  const { workflowId } = await publishWorkflow(fx, c, flow([created], [{ id: "n_wait01", type: "wait", wait: { kind: "record", field: "invoice.due_on", offset_minutes: 0 }, max_days: 90 }, tag("n_tag0001", "after")]));
+  // an approval step fails (not built yet, Task 32)
+  const { workflowId } = await publishWorkflow(fx, c, flow([created], [{ id: "n_ok000001", type: "approval", approver: { role: "owner_or_admin" }, reviews: [], timeout_hours: 24, on_timeout: [] }, tag("n_tag0001", "after")]));
   const contactId = await contact(c.id);
   await tick();
   const failed = await runOf(workflowId);
