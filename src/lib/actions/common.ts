@@ -85,6 +85,14 @@ export const CODE_MESSAGES: Record<string, string> = {
   EN005: "This contact unsubscribed with the link in an email. Only they can sign up again, for example through a form.",
   // the send gate's block for a text to a contact with no phone number (engine Task 5)
   NO_PHONE: "This contact has no phone number, so no text can go to them.",
+  // signing (Task 84a)
+  SG001: "This contact has no email address.",
+  SG002: "Choose a PDF saved as a contract for this client.",
+  SG003: "Tick the box to agree to sign electronically first.",
+  SG004: "This document changed after it was sent. Ask the sender for a new link.",
+  SG005: "This document can no longer be signed.",
+  SG006: "Confirm the document is not one that cannot be signed electronically.",
+  SG007: "Use a PDF of 100 pages or fewer, under 10 MB, that is not password-protected.",
   // Plans and entitlements codes (its plan's Error codes table, spec §9.3)
   PL001: "Not in your plan. This feature is off for this account.",
   PL002: "This month's allowance is used up. More come on the 1st, or sooner if the plan changes.",

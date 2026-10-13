@@ -17,6 +17,7 @@ export const VAULT_CLASSES = [
   "consent_record",
   "lender_agreement",
   "broker_kit",
+  "contract", // Task 84a: a document sent for signature, and its signed copy (no retention date: kept until the client is deleted)
 ] as const;
 export type VaultClass = (typeof VAULT_CLASSES)[number];
 
@@ -35,6 +36,7 @@ export const CLASS_LABELS: Record<VaultClass, string> = {
   consent_record: "Consent record",
   lender_agreement: "Lender agreement",
   broker_kit: "Broker kit",
+  contract: "Contract",
 };
 
 // The classes a client is asked to upload through a document link (Task 13); the others are staff's own records.

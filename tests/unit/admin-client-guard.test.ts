@@ -31,6 +31,11 @@ const ALLOWED = [
   // Task 83: a voicemail's audio. The call row is read with the member's own session (row-level security, aal2) first; only then is the
   // client's Auth Token read, through scopedDb, to fetch the recording from the client's own Twilio account
   "src/app/(app)/clients/*/calls/*/voicemail/route.ts", // [clientId] and [callId] read as glob classes, so *
+  // Task 84a (ruling 53): the signer link has no user, like /d/; its helpers read the sealed contract and store the signed copy, and the
+  // send action reads the member's own upload (signing_document_key checks the member uploaded it) and calls the service-role steps
+  "src/app/(public)/s/**",
+  "src/lib/signing/**",
+  "src/lib/actions/signing.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 

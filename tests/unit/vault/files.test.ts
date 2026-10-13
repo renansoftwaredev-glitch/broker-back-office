@@ -14,7 +14,7 @@ const HEIC_HEAD = "\0\0\0\x18ftypheic\0\0\0\0mif1heic";
 test("the lists are the brief's, verbatim", () => {
   expect(VAULT_CLASSES).toEqual([
     "identity", "bank_statement", "tax_return", "credit_report", "business_document", "funding_confirmation", "lender_disclosure",
-    "broker_file", "croa_document", "dispute_letter", "consent_record", "lender_agreement", "broker_kit",
+    "broker_file", "croa_document", "dispute_letter", "consent_record", "lender_agreement", "broker_kit", "contract",
   ]);
   expect(VALUE_KINDS).toEqual(["ssn", "itin", "ein", "dob", "account_number"]);
   expect(UPLOAD_TYPES).toEqual({ "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png", "image/heic": "heic" });

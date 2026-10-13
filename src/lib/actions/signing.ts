@@ -1,0 +1,182 @@
+"use server";
+
+import { z } from "zod";
+import { clientCopyProblem, isStatusOnly } from "@/lib/automation/content";
+import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
+import { checkPdf, textToPdf } from "@/lib/signing/pdf";
+import { newSigningToken } from "@/lib/signing/link";
+import { bytea, putSealed, readSealed, sha256Hex } from "@/lib/signing/store";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { seal } from "@/lib/vault/crypto";
+import { documentContext } from "@/lib/vault/files";
+import { newWrappedKey } from "@/lib/vault/server";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, recordId, type Supabase } from "./common";
+import type { ActionResult } from "./result";
+
+// Sending a document for signature (Task 84a; the send form is Task 84b). The member's own session checks access (row-level security, then
+// signing_create); the service role, through scopedDb, reads the member's own fresh upload (signing_document_key checks it is theirs and
+// logs the read), stores a typed document, and sends the email. The PDF's bytes never leave the server (C1).
+
+const DAY = 86_400_000;
+const NO_SENDER = "Connect an email account first";
+const NO_CONTROL = "Leave out line breaks and special characters";
+const COPY_RULES = "Leave claims, AI and tool names out of the title and the text.";
+const CONTROL = /[\u0000-\u001f\u007f]/;
+const CONTROL_BUT_LINES = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+const message = (code: keyof typeof CODE_MESSAGES) => CODE_MESSAGES[code]!;
+
+const sendSchema = z
+  .object({
+    client_id: recordId(),
+    contact_id: recordId("Choose a contact"),
+    opportunity_id: recordId().nullable(),
+    title: z.string().trim().min(1, "Give the document a title").max(200, "Use 200 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL),
+    source: z.enum(["upload", "text"], { error: "Choose a PDF or type the document" }),
+    document_id: recordId().optional(),
+    body: z.string().max(50_000, "Use 50,000 characters or fewer").refine((t) => !CONTROL_BUT_LINES.test(t), NO_CONTROL).optional(),
+    expires_in_days: z.int().min(1, "Use 1 to 60 days").max(60, "Use 1 to 60 days").default(30), // [A]
+    remind_every_days: z.int().min(0, "Use 0 to 14 days").max(14, "Use 0 to 14 days"),
+    not_excluded: z.boolean(),
+  })
+  .refine((v) => v.source !== "upload" || v.document_id !== undefined, { path: ["document_id"], message: message("SG002") })
+  .refine((v) => v.source !== "text" || (v.body ?? "").trim().length > 0, { path: ["body"], message: "Type the document's text" });
+
+// The client as the member sees it (row-level security): null when they do not reach it.
+async function memberClient(supabase: Supabase, clientId: number) {
+  const { data, error } = await supabase.from("clients").select("id, name, pack_key, timezone").eq("id", clientId).maybeSingle();
+  if (error) throw dbFailure(error, "read the client");
+  if (!data) throw fail("You do not have access to this client. Sign in again with MFA and retry.");
+  return data;
+}
+
+// A typed document through the vault's own upload path: the member begins it (vault_document_begin: a pending contract they uploaded,
+// logged), the server seals it under its row and puts it in Storage, the member completes it.
+async function storeText(supabase: Supabase, admin: ReturnType<typeof createAdminSupabase>, input: { client_id: number; contact_id: number; opportunity_id: number | null }, bytes: Uint8Array) {
+  const { dataKey, wrapped, version } = await newWrappedKey();
+  const { data, error } = await supabase.rpc("vault_document_begin", {
+    p_client_id: input.client_id,
+    p_contact_id: input.contact_id,
+    p_opportunity_id: input.opportunity_id as number, // the generated type cannot say a bigint argument may be null
+    p_class: "contract",
+    p_mime: "application/pdf",
+    p_size: bytes.length,
+    p_wrapped_key: bytea(wrapped),
+    p_kek_version: version,
+  });
+  const row = data?.[0];
+  if (error || !row) throw error ? dbFailure(error, "save the document") : fail("Could not save the document. Please try again.");
+  await putSealed(admin, row.storage_path, await seal(dataKey, bytes, documentContext(row.id, "contract")));
+  const { error: completeError } = await supabase.rpc("vault_document_complete", { p_document_id: row.id });
+  if (completeError) throw dbFailure(completeError, "save the document");
+  return row.id;
+}
+
+export async function sendForSignature(input: {
+  client_id: number;
+  contact_id: number;
+  opportunity_id: number | null;
+  title: string;
+  source: "upload" | "text";
+  document_id?: number;
+  body?: string;
+  expires_in_days: number;
+  remind_every_days: number;
+  not_excluded: boolean;
+}): Promise<ActionResult<{ request_id: number; emailed: boolean }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(sendSchema, input);
+    const client = await memberClient(supabase, data.client_id);
+    if (!data.not_excluded) throw fail(message("SG006"));
+    const admin = createAdminSupabase();
+    const db = scopedDb(admin, data.client_id);
+    if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
+    if (isStatusOnly(client.pack_key) && (clientCopyProblem(data.title) || (data.body && clientCopyProblem(data.body)))) throw fail(COPY_RULES);
+    const { data: contact, error: contactError } = await supabase.from("contacts").select("first_name, email").eq("id", data.contact_id).eq("client_id", data.client_id).maybeSingle();
+    if (contactError) throw dbFailure(contactError, "read the contact");
+    if (!contact) throw fail("Choose a contact of this client.");
+    if (!contact.email?.trim()) throw fail(message("SG001"));
+
+    let bytes: Uint8Array;
+    let documentId: number;
+    if (data.source === "text") {
+      try {
+        bytes = await textToPdf(data.title, data.body!, client.name);
+      } catch (caught) {
+        if (caught instanceof RangeError) throw fail(message("SG007"));
+        throw caught;
+      }
+      documentId = await storeText(supabase, admin, data, bytes);
+    } else {
+      documentId = data.document_id!;
+      try {
+        bytes = await readSealed(db, admin, documentId, userId);
+      } catch (caught) {
+        if ((caught as { code?: unknown }).code === "SG002") throw fail(message("SG002"));
+        throw caught;
+      }
+    }
+    const checked = await checkPdf(bytes);
+    if ("error" in checked) throw fail(message("SG007"));
+
+    const { token, hash } = newSigningToken();
+    const expiresAt = new Date(Date.now() + data.expires_in_days * DAY).toISOString();
+    const { data: requestId, error } = await supabase.rpc("signing_create", {
+      p_client_id: data.client_id,
+      p_contact_id: data.contact_id,
+      p_opportunity_id: data.opportunity_id as number,
+      p_title: data.title,
+      p_source: data.source,
+      p_document_id: documentId,
+      p_original_sha256: bytea(sha256Hex(bytes)),
+      p_page_count: checked.pages,
+      p_token_hash: hash,
+      p_expires_at: expiresAt,
+      p_remind_every_days: data.remind_every_days,
+      p_not_excluded: data.not_excluded,
+    });
+    if (error?.code === "22023" && /deal/.test(error.message)) throw fail("Choose one of this contact's deals.");
+    if (error || requestId === null) throw dbFailure(error ?? {}, "send the document");
+    const emailed = await emailLink(db, requestId, token, client);
+    return { ok: true, data: { request_id: requestId, emailed } };
+  });
+}
+
+// The request email for a fresh link. Whether it went (a hold or block is recorded on the request, and the tick tries again, Task 84b).
+async function emailLink(db: ReturnType<typeof scopedDb>, requestId: number, token: string, client: { id: number; name: string; timezone: string }) {
+  const { data, error } = await db.select("signing_signers", "id, name, expires_at, signing_requests!inner(title)").eq("request_id", requestId).maybeSingle();
+  if (error || !data) throw dbFailure(error ?? {}, "read the signer");
+  const signer = data as unknown as { id: number; name: string | null; expires_at: string; signing_requests: { title: string } };
+  const mail = await sendSigningRequest(db, {
+    clientId: client.id,
+    signerId: signer.id,
+    token,
+    title: signer.signing_requests.title,
+    business: client.name,
+    name: signer.name,
+    expiresAt: signer.expires_at,
+    timeZone: client.timezone,
+  });
+  return mail.sent;
+}
+
+const againSchema = z.object({ client_id: recordId(), request_id: recordId() });
+
+/** Send again: a new link (the old one stops working) to the contact's current email, valid 30 days [A]. */
+export async function sendSigningAgain(input: { client_id: number; request_id: number }): Promise<ActionResult<{ emailed: boolean }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(againSchema, input);
+    const client = await memberClient(supabase, data.client_id);
+    const db = scopedDb(createAdminSupabase(), data.client_id);
+    if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
+    const { token, hash } = newSigningToken();
+    const { error } = await supabase.rpc("signing_renew", {
+      p_client_id: data.client_id,
+      p_request_id: data.request_id,
+      p_token_hash: hash,
+      p_expires_at: new Date(Date.now() + 30 * DAY).toISOString(),
+    });
+    if (error) throw dbFailure(error, "send the link again");
+    return { ok: true, data: { emailed: await emailLink(db, data.request_id, token, client) } };
+  });
+}

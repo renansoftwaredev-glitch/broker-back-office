@@ -11,12 +11,27 @@ const PRIVATE_LINK = [
   { key: "X-Frame-Options", value: "DENY" },
 ];
 
+// The signer's PDF (/s/<token>/document, Task 84a, I1): the same, except that the signer page's own frame may show it, and the browser never
+// reads it as anything but a PDF.
+const SIGNING_DOCUMENT = [
+  ...PRIVATE_LINK.filter((h) => h.key !== "Content-Security-Policy" && h.key !== "X-Frame-Options"),
+  { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
+  { key: "X-Frame-Options", value: "SAMEORIGIN" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Content-Type", value: "application/pdf" },
+  { key: "Content-Disposition", value: 'inline; filename="document.pdf"' },
+];
+
 const nextConfig: NextConfig = {
-  // The proposal link (/p/<token>), and the document link (/d/<token>) with its upload and authorization routes.
+  // The proposal link (/p/<token>), the document link (/d/<token>) with its upload and authorization routes, and the signer link
+  // (/s/<token>) with its routes.
   async headers() {
     return [
       { source: "/p/:token", headers: PRIVATE_LINK },
       { source: "/d/:path*", headers: PRIVATE_LINK },
+      { source: "/s/:token", headers: PRIVATE_LINK },
+      { source: "/s/:token/:action(view|consent|sign|paper|decline)", headers: PRIVATE_LINK },
+      { source: "/s/:token/document", headers: SIGNING_DOCUMENT },
     ];
   },
   // No "X-Powered-By: Next.js": a client's page says nothing about how it is built (spec §7).

@@ -1,0 +1,124 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { cache } from "react";
+import { SignaturePad, ViewNotice } from "@/components/signature-pad";
+import { buttonVariants } from "@/components/ui/button";
+import { formatDateTime } from "@/lib/format";
+import { CONSENT_LINE, disclosureText } from "@/lib/signing/disclosure";
+import { resolveSigningLink, SIGNER_ERRORS, signingLinkPath } from "@/lib/signing/link";
+import { businessEmail } from "@/lib/signing/mail";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { scopedDb } from "@/lib/sync/scoped-db";
+
+// The signer link (Task 84a): no account, no login. The token is checked first; a dead or malformed one is the same 404. Reading the page
+// records nothing (a link scanner GETs it): the page's script posts the view, and the one sign post records it when there is no script
+// (I2). Typed signing works without JavaScript: tick, type, "Sign and agree". Below 768 px the page leads with "Open the document" (I14).
+const resolve = cache((token: string) => resolveSigningLink(createAdminSupabase(), token));
+
+export async function generateMetadata({ params }: PageProps<"/s/[token]">): Promise<Metadata> {
+  const link = await resolve((await params).token);
+  return { title: { absolute: link ? `${link.title}, from ${link.business}` : "Document to sign" }, robots: { index: false, follow: false } };
+}
+
+const BUTTON = buttonVariants({ size: "lg" }) + " min-h-11 px-5 text-base";
+const OUTLINE = buttonVariants({ variant: "outline", size: "lg" }) + " min-h-11 px-5 text-base";
+
+export default async function SigningPage({ params, searchParams }: PageProps<"/s/[token]">) {
+  const { token } = await params;
+  const query = await searchParams;
+  const link = (await resolve(token)) ?? notFound();
+  const base = signingLinkPath(token);
+  const document = `${base}/document`;
+  const error = typeof query.error === "string" && Object.hasOwn(SIGNER_ERRORS, query.error) ? SIGNER_ERRORS[query.error] : null;
+
+  if (link.mode === "copy") {
+    return (
+      <main className="mx-auto flex w-full max-w-[72ch] flex-col gap-4 px-4 py-10 [overflow-wrap:anywhere] sm:px-6">
+        <p className="meta">{`From ${link.business}`}</p>
+        <h1 className="page-title">{link.title}</h1>
+        <p role="status" className="font-medium">
+          {query.done === "signed" ? "Thank you. You signed this document." : "You signed this document."}
+        </p>
+        <p>{`Signed ${formatDateTime(link.signedAt!, link.timeZone)} by ${link.signedName ?? ""}.`}</p>
+        <a href={document} download="signed-document.pdf" className={BUTTON + " self-start"}>
+          Download signed copy
+        </a>
+        <p className="meta">{"This link keeps working for 90 days after signing. The email we sent you has the same link."}</p>
+        <div className="flex flex-col gap-1">
+          <p className="text-sm font-medium">The signed file&apos;s SHA-256 fingerprint</p>
+          <p className="font-mono text-sm break-all">{link.signedSha256}</p>
+          <p className="meta">Any change to the file would change this fingerprint.</p>
+        </div>
+        <p className="text-sm">{`Would you like it on paper? Reply to the email from ${link.business}, and they will send you a paper copy free of charge.`}</p>
+      </main>
+    );
+  }
+
+  const { replyTo } = await businessEmail(scopedDb(createAdminSupabase(), link.clientId));
+  const lines = disclosureText({ name: link.business, replyTo });
+  return (
+    <main className="mx-auto flex w-full max-w-[90ch] flex-col gap-6 px-4 py-10 [overflow-wrap:anywhere] sm:px-6">
+      <ViewNotice />
+      <div className="flex flex-col gap-1">
+        <p className="meta">{`${link.business} sent you this document to sign.`}</p>
+        <h1 className="page-title">{link.title}</h1>
+      </div>
+      <div role="status" aria-live="polite" className={error ? "font-medium text-destructive" : "sr-only"}>
+        {error ?? ""}
+      </div>
+
+      <section aria-labelledby="signing-document" className="flex flex-col gap-3">
+        <h2 id="signing-document" className="section-title">
+          The document
+        </h2>
+        <a href={document} target="_blank" rel="noopener" className={OUTLINE + " self-start md:hidden"}>
+          Open the document
+        </a>
+        <iframe title={`${link.title} (PDF, ${link.pageCount} ${link.pageCount === 1 ? "page" : "pages"})`} src={document} className="hidden h-[70vh] w-full rounded-md border border-border md:block" />
+        <p className="hidden text-sm md:block">
+          <a href={document} target="_blank" rel="noopener" className="underline underline-offset-4 hover:no-underline">
+            Open the document
+          </a>{" "}
+          in a new tab to read or save it.
+        </p>
+      </section>
+
+      <section aria-labelledby="signing-disclosure" className="flex flex-col gap-3">
+        <h2 id="signing-disclosure" className="section-title">
+          Before you sign
+        </h2>
+        <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
+          {lines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ol>
+      </section>
+
+      <form method="post" action={`${base}/sign`} className="card flex flex-col gap-4 p-4">
+        <input type="hidden" name="method" value="typed" />
+        <label className="flex items-start gap-3 text-sm font-medium">
+          <input type="checkbox" name="consent" required className="mt-0.5 size-6 shrink-0" />
+          <span>{CONSENT_LINE}</span>
+        </label>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="signer-name" className="text-sm font-medium">
+            Type your name
+          </label>
+          <input id="signer-name" name="name" required maxLength={200} autoComplete="name" className="min-h-11 rounded-md border border-border bg-card px-3 text-base" />
+          <p className="meta">Your typed name is your signature.</p>
+        </div>
+        <SignaturePad />
+        <button type="submit" className={BUTTON + " self-start"}>
+          Sign and agree
+        </button>
+      </form>
+
+      <form method="post" action={`${base}/paper`} className="flex flex-col gap-2">
+        <p className="text-sm">{`Rather have it on paper? ${link.business} will send it to you. This link then stops working.`}</p>
+        <button type="submit" className={OUTLINE + " self-start"}>
+          Ask for paper instead
+        </button>
+      </form>
+    </main>
+  );
+}

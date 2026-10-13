@@ -1,0 +1,46 @@
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { caller, signingRoute } from "@/lib/signing/link";
+import { readSealed, sha256Hex } from "@/lib/signing/store";
+import { VaultCryptoError } from "@/lib/vault/crypto";
+
+export const maxDuration = 60; // reading and unsealing up to 10 MB (I8)
+
+const pdf = (bytes: Uint8Array) =>
+  new Response(Buffer.from(bytes), {
+    headers: { "Content-Type": "application/pdf", "Content-Disposition": 'inline; filename="document.pdf"', "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
+  });
+
+// The document behind the signer link: the original while the link is open (the first fetch of each hour is recorded as opened, I14), the
+// signed copy once signed (copy mode, 90 days [A]): read again from the vault and checked against the hash stored at signing. A copy that
+// no longer matches is refused with words, recorded and audited (I5); each download is recorded at most once an hour [A].
+export async function GET(request: Request, { params }: RouteContext<"/s/[token]/document">) {
+  const { token } = await params;
+  const admin = createAdminSupabase();
+  return signingRoute(admin, token, "open the document", async (link, db) => {
+    const { ip, userAgent } = caller(request);
+    const note = async (kind: "opened" | "downloaded" | "tamper_detected") => {
+      const { error } = await db.rpc("signing_event_note", { p_signer_id: link.signerId, p_kind: kind, p_ip: ip as string, p_user_agent: userAgent as string });
+      if (error) throw Object.assign(new Error("Could not record a document read"), { code: error.code });
+    };
+    if (link.mode === "open") {
+      const bytes = await readSealed(db, admin, link.originalDocumentId, null);
+      await note("opened");
+      return pdf(bytes);
+    }
+    let bytes: Uint8Array | null = null;
+    try {
+      bytes = await readSealed(db, admin, link.signedDocumentId!, null);
+    } catch (error) {
+      if (!(error instanceof VaultCryptoError)) throw error; // a sealed file that no longer opens has changed too
+    }
+    if (!bytes || sha256Hex(bytes) !== link.signedSha256) {
+      await note("tamper_detected");
+      return new Response(`This file has changed since it was signed. Contact ${link.business}.`, {
+        status: 409,
+        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
+      });
+    }
+    await note("downloaded");
+    return pdf(bytes);
+  });
+}

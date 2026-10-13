@@ -10,10 +10,25 @@ const PRIVATE = [
   { key: "X-Frame-Options", value: "DENY" }, // the same, for browsers that predate frame-ancestors
 ];
 
-test("the /p/ and /d/ routes send the privacy and no-framing headers, no x-powered-by, and dev logs no server-function arguments", async () => {
+// The signer's PDF: shown in the signer page's own frame, so frame-ancestors 'self'; never sniffed as anything but a PDF.
+const SIGNING_DOCUMENT = [
+  { key: "X-Robots-Tag", value: "noindex, nofollow" },
+  { key: "Referrer-Policy", value: "no-referrer" },
+  { key: "Cache-Control", value: "private, no-store" },
+  { key: "Content-Security-Policy", value: "frame-ancestors 'self'" },
+  { key: "X-Frame-Options", value: "SAMEORIGIN" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Content-Type", value: "application/pdf" },
+  { key: "Content-Disposition", value: 'inline; filename="document.pdf"' },
+];
+
+test("the /p/, /d/ and /s/ routes send the privacy and no-framing headers, no x-powered-by, and dev logs no server-function arguments", async () => {
   expect(await nextConfig.headers!()).toEqual([
     { source: "/p/:token", headers: PRIVATE },
     { source: "/d/:path*", headers: PRIVATE }, // the document link page and its routes (Funding Task 12)
+    { source: "/s/:token", headers: PRIVATE }, // the signer page (Task 84a, I1)
+    { source: "/s/:token/:action(view|consent|sign|paper|decline)", headers: PRIVATE },
+    { source: "/s/:token/document", headers: SIGNING_DOCUMENT }, // the PDF, framed by the signer page only
   ]);
   expect(nextConfig.poweredByHeader).toBe(false);
   expect(nextConfig.logging).toMatchObject({ serverFunctions: false }); // F25: recordProposalView(token) would print the token

@@ -228,11 +228,12 @@ export async function linkOfferFigures(db: ScopedDb, link: Pick<DocumentLink, "c
 export const linkReply = (body: object, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 export const linkNotFound = () => linkReply({ error: "Not found" }, 404);
 
-// Whether a route's body may be read: its declared length is at most LINK_MAX_BODY_BYTES. A body with no length (chunked) is refused too,
-// so nothing reads more than that before the token is even looked up. The server holds a body to its declared length.
-export function smallBody(request: Request): boolean {
+// Whether a route's body may be read: its declared length is at most `max` (LINK_MAX_BODY_BYTES unless the route says; the signer link's
+// sign route takes a drawn signature, M1). A body with no length (chunked) is refused too, so nothing reads more than that before the token
+// is even looked up. The server holds a body to its declared length.
+export function smallBody(request: Request, max = LINK_MAX_BODY_BYTES): boolean {
   const length = request.headers.get("content-length");
-  return length !== null && /^[0-9]{1,5}$/.test(length) && Number(length) <= LINK_MAX_BODY_BYTES;
+  return length !== null && /^[0-9]{1,7}$/.test(length) && Number(length) <= max;
 }
 
 // Runs one of the link's routes: the token first (a dead or malformed one is Not found, the same for every case), then `run` with the

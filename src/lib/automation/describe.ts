@@ -80,6 +80,12 @@ export const REASON_TEXT: Record<string, string> = {
   CR024: "funding deals are closed with Mark funded",
   CR033: "these funding figures are locked",
   EN001: "that person does not work on this client",
+  // the signing functions' refusals (Task 84a; Task 85b's "Send for signature" step can meet them)
+  SG001: "the contact has no email address",
+  SG002: "the document is not a contract saved for this client",
+  SG003: "the signer has not agreed to sign electronically",
+  SG005: "the document can no longer be signed",
+  SG006: "the document was not confirmed as one that can be signed electronically",
   // an owner step's turns (Task 68): engine_effect's EN002, which the executor records as NO_ASSIGNEE
   NO_ASSIGNEE: "nobody in the step can take this record",
   EN002: "nobody in the step can take this record",
