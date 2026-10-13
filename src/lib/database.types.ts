@@ -2028,6 +2028,9 @@ isOneToOne: false
 "engine_stop":
 { Args: { "p_client_id": number,"p_detail": Json,"p_enrollment_id": number,"p_lock": string,"p_reason": string,"p_status": string }; Returns: boolean
                            },
+"engine_window_open_at":
+{ Args: { "p_at": string,"p_client_id": number,"p_window": Json,"p_zone": string }; Returns: string
+                           },
 "enrollment_job_cancel":
 { Args: { "p_job_id": number }; Returns: number
                            },
