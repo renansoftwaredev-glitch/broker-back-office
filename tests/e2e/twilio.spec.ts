@@ -1,0 +1,100 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
+import { startTwilioMock, type TwilioMock } from "../integration/mocks/twilio";
+import { TWILIO_MOCK_PORT } from "./app-url";
+import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
+
+// The Twilio card (engine Task 27): an owner connects the client's own Twilio account with two values and one button, ticks a number of
+// that account and presses "Use these numbers", then finds a number and buys it after reading Twilio's price; the card says who bills the
+// texts. Staff see the card in words, with no token field and no buttons. Twilio is the mock (tests/integration/mocks/twilio.ts) on
+// TWILIO_MOCK_PORT; the app was started with TWILIO_BASE_URL pointing at it (playwright.config.ts).
+const ownerEmail = "e2e-twilio-owner@example.com";
+const staffEmail = "e2e-twilio-staff@example.com";
+const CLIENT = "E2E Twilio";
+const BILLED = "Texts and numbers are billed by Twilio to your Twilio account.";
+let owner: Credentials;
+let staff: Credentials;
+let clientId = 0;
+let twilio: TwilioMock;
+
+const card = (page: Page) =>
+  page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Twilio texting", exact: true }) });
+
+test.describe.serial("twilio", () => {
+  test.beforeAll(async () => {
+    await deleteClientsNamed(CLIENT); // left by an interrupted run
+    twilio = await startTwilioMock({ port: TWILIO_MOCK_PORT });
+    const made = await createMember(ownerEmail, { role: "owner" });
+    owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
+    clientId = await createPackClient(owner, CLIENT, "hvac");
+    const assigned = await createMember(staffEmail, { role: "staff", clientIds: [clientId] });
+    staff = { email: staffEmail, password: assigned.password, totpSecret: await enrollTotp(staffEmail, assigned.password) };
+  });
+  test.afterAll(async () => {
+    await deleteClientsNamed(CLIENT);
+    await deleteUserByEmail(staffEmail);
+    await deleteUserByEmail(ownerEmail);
+    await twilio.close();
+  });
+
+  test("an owner connects Twilio with two values and one button, and the card says Twilio bills the texts", async ({ page }) => {
+    const account = twilio.addAccount();
+    const existing = twilio.addNumber(account, "+13125550188");
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/settings/connections`);
+    await hydrated(page);
+    const twilioCard = card(page);
+    await expect(twilioCard).toContainText("Not connected");
+    await expect(twilioCard).toContainText(BILLED);
+
+    // step 1: paste the two values; step 2: Connect
+    await twilioCard.getByLabel("Account SID").fill(account.sid);
+    await twilioCard.getByLabel("Auth Token").fill(account.token);
+    await twilioCard.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(twilioCard.getByRole("status").filter({ hasText: "Twilio connected." })).toBeVisible();
+    await expect(twilioCard.getByText("Connected", { exact: true })).toBeVisible();
+    await expect(twilioCard.getByLabel("Auth Token")).toHaveValue(""); // never kept on the page
+    expect(account.services.map((s) => s.friendly_name)).toEqual([`Trifecta ${clientId}`]);
+
+    // one tick, then "Use these numbers", after the words on what that does
+    const numbers = twilioCard.getByRole("group", { name: "Numbers in this Twilio account" });
+    await expect(numbers).toContainText("+13125550188: not in use");
+    await expect(twilioCard).toContainText("Texts to these numbers will come to Trifecta.");
+    await numbers.getByRole("checkbox").check();
+    await twilioCard.getByRole("button", { name: "Use these numbers" }).click();
+    await expect(twilioCard.getByRole("status").filter({ hasText: "Texting through Trifecta now: +13125550188." })).toBeVisible();
+    await expect(twilioCard).toContainText("Numbers texting through Trifecta: +13125550188");
+    expect(account.services[0]!.numbers).toEqual([existing.sid]);
+
+    // Find a number, read the price, Buy this number
+    await twilioCard.getByLabel("Area code").fill("312");
+    await twilioCard.getByRole("button", { name: "Find a number" }).click();
+    const buy = twilioCard.getByRole("button", { name: "Buy this number for $1.15 a month, billed by Twilio to your Twilio account" });
+    await expect(buy).toBeVisible();
+    expect(account.numbers).toHaveLength(1); // finding buys nothing
+    await buy.click();
+    await expect(twilioCard.getByRole("status").filter({ hasText: "Bought +13125550142. It texts through Trifecta now." })).toBeVisible();
+    await expect(twilioCard).toContainText("Numbers texting through Trifecta: +13125550142, +13125550188");
+    expect(account.numbers.map((n) => n.phone_number)).toEqual(["+13125550188", "+13125550142"]);
+
+    expect(await page.content()).not.toContain(account.token);
+    const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(violations.map((v) => v.id)).toEqual([]);
+    await page.setViewportSize({ width: 375, height: 812 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the card does not scroll sideways").toBe(true);
+  });
+
+  test("staff see the Twilio card in words with no token field and no buttons", async ({ page }) => {
+    await loginWithMfa(page, staff);
+    await page.goto(`/clients/${clientId}/settings/connections`);
+    await hydrated(page);
+    const twilioCard = card(page);
+    await expect(twilioCard.getByText("Connected", { exact: true })).toBeVisible();
+    await expect(twilioCard).toContainText(BILLED);
+    await expect(twilioCard).toContainText("Numbers texting through Trifecta: +13125550142, +13125550188");
+    await expect(twilioCard.getByRole("button")).toHaveCount(0);
+    await expect(twilioCard.locator("input, select, textarea")).toHaveCount(0);
+    await expect(page.getByLabel("Auth Token")).toHaveCount(0);
+  });
+});

@@ -1,13 +1,18 @@
 import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
 import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
-import { allowedLine, INVALID_WORDS, notAllowedLine } from "@/lib/connectors/google/spec";
+import { TwilioControls } from "@/components/twilio-card";
+import { allowedLine, INVALID_WORDS as GOOGLE_INVALID_WORDS, notAllowedLine } from "@/lib/connectors/google/spec";
+import { TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
 
 // The connection cards of a client's Connections page (engine Task 15), one per CONNECTOR_CARDS entry: its status in words, what it does,
 // who bills for it, and what must happen first. Every member sees them; owners and admins also get a card's own connect button (Google,
-// Task 20). What can be changed for webhooks lives in the cards below them.
+// Task 20; Twilio's fields and buttons, Task 27). What can be changed for webhooks lives in the cards below them. A card whose
+// hiddenForPacks holds the client's pack is not shown (Twilio for funding and credit repair, whose texts go through GoHighLevel only).
 
 type Connection = { provider: string; status: string; last_error_code?: string | null; scopes?: string[] };
-type Facts = { connections: Connection[]; endpoints: { direction: string; enabled: boolean }[] };
+// numbers: the client's Twilio numbers that text through Trifecta (phone_numbers), shown to every member
+type Facts = { connections: Connection[]; endpoints: { direction: string; enabled: boolean }[]; numbers?: string[]; packKey?: string | null };
+const INVALID_WORDS: Readonly<Record<string, string>> = { ...GOOGLE_INVALID_WORDS, ...TWILIO_INVALID_WORDS };
 
 // A webhook card counts as connected while the client has a switched-on webhook that way; any other card follows its connection row. A
 // connection the provider stopped says so plainly (INVALID_WORDS), never with its code.
@@ -52,7 +57,7 @@ export function ConnectionsPanel({ facts, clientId, admin, alerts }: { facts: Fa
 function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: number; admin: boolean }) {
   return (
     <ul aria-label="Connections" className="grid gap-4 sm:grid-cols-2">
-      {CONNECTOR_CARDS.map((card) => {
+      {CONNECTOR_CARDS.filter((card) => !(facts.packKey && card.hiddenForPacks?.includes(facts.packKey))).map((card) => {
         const status = cardStatus(card, facts);
         const first = card.outsideWait ?? (isWebhookCard(card) ? ADD_A_WEBHOOK : null);
         const connection = connectionOf(card, facts);
@@ -68,7 +73,9 @@ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: n
             {notAllowed && <p className="text-sm">{notAllowed}</p>}
             {card.billedBy && <p className="meta">{card.billedBy}</p>}
             {first && <p className="meta">{first}</p>}
+            {card.key === "twilio" && facts.numbers && facts.numbers.length > 0 && <p className="text-sm">Numbers texting through Trifecta: {facts.numbers.join(", ")}</p>}
             {card.key === "google" && admin && <GoogleConnect clientId={clientId} again={!!connection} />}
+            {card.key === "twilio" && admin && <TwilioControls clientId={clientId} connection={(connection?.status as "connected" | "invalid" | "pending" | undefined) ?? null} />}
           </li>
         );
       })}

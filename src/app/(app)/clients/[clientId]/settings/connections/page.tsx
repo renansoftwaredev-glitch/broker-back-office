@@ -31,7 +31,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
   const clientId = parseId((await params).clientId);
   const returned = googleReturnNotice(await searchParams);
   const supabase = await createServerSupabase();
-  const [client, powers, userId, links, connections, endpoints, settings, workflows] = await Promise.all([
+  const [client, powers, userId, links, connections, endpoints, settings, workflows, numbers] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     getUserId(),
@@ -51,6 +51,8 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
       .maybeSingle(),
     // live and in Deleted: a held workflow in Deleted keeps its hold (saveSendingRules), and the form says so (final review C-I1)
     supabase.from("workflows").select("id, name, deleted_at").eq("client_id", clientId).order("name").order("id"),
+    // the client's Twilio numbers (Task 27)
+    supabase.from("phone_numbers").select("e164").eq("client_id", clientId).order("e164"),
   ]);
   const admin = powers.admin;
   const endpointRows = rows(endpoints, "load the webhooks");
@@ -113,7 +115,12 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
           {returned.text}
         </p>
       )}
-      <ConnectionsPanel facts={{ connections: rows(connections, "load the connections"), endpoints: endpointRows }} clientId={clientId} admin={admin} alerts={alerts} />
+      <ConnectionsPanel
+        facts={{ connections: rows(connections, "load the connections"), endpoints: endpointRows, numbers: rows(numbers, "load the numbers").map((n) => n.e164), packKey: client.pack_key }}
+        clientId={clientId}
+        admin={admin}
+        alerts={alerts}
+      />
 
       <section aria-labelledby="webhooks-title" className="card flex min-w-0 flex-col gap-3 p-5">
         <h2 id="webhooks-title" tabIndex={-1} className="section-title outline-none">Webhooks</h2>

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { defineConfig } from "@playwright/test";
-import { APP_PORT, APP_URL, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT } from "./tests/e2e/app-url"; // also loads .env.local (Supabase URL and keys for the app, global setup and tests)
+import { APP_PORT, APP_URL, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT, TWILIO_MOCK_URL } from "./tests/e2e/app-url"; // also loads .env.local (Supabase URL and keys for the app, global setup and tests)
 import { GHL_MOCK_URL } from "./tests/e2e/mock-ghl";
 
 // The secret of POST /api/worker for this run: the app gets it through webServer.env, the specs read it from process.env. Workers load
@@ -27,7 +27,8 @@ export default defineConfig({
     // default 3000), the run stops with an error that says so: stop that server first. PORT is APP_URL's port, so the two cannot differ.
     reuseExistingServer: false,
     // APP_URL too: the addresses the app shows (webhook addresses, EF14) are the ones the specs post to, also in a checkout whose .env.local
-    // leaves it out (the default above). Google too goes to its mock, with a test-only OAuth client (never the real keys or the real Google).
+    // leaves it out (the default above). Google too goes to its mock, with a test-only OAuth client (never the real keys or the real Google),
+    // and Twilio to its mock (Task 27; the spec types the mock's own test account values).
     env: {
       PORT: String(APP_PORT),
       APP_URL,
@@ -35,6 +36,7 @@ export default defineConfig({
       GOOGLE_BASE_URL: GOOGLE_MOCK_URL,
       GOOGLE_CLIENT_ID: GOOGLE_TEST_CLIENT.id,
       GOOGLE_CLIENT_SECRET: GOOGLE_TEST_CLIENT.secret,
+      TWILIO_BASE_URL: TWILIO_MOCK_URL,
       WORKER_SECRET: process.env.WORKER_SECRET,
       VAULT_KEK_V1: process.env.VAULT_KEK_V1,
       LINK_TOKEN_SECRET: process.env.LINK_TOKEN_SECRET,

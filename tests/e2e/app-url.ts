@@ -22,3 +22,8 @@ export const GOOGLE_MOCK_PORT = parsePort(process.env.GOOGLE_MOCK_PORT, 4698, "G
 export const GOOGLE_MOCK_URL = `http://127.0.0.1:${GOOGLE_MOCK_PORT}`;
 // Test-only values for the app's Google OAuth client, so an e2e run never uses real Google keys, whatever .env.local holds (EN88).
 export const GOOGLE_TEST_CLIENT = { id: "e2e-google-client.apps.example.test", secret: "e2e-google-client-secret" };
+
+// The port of the Twilio mock (tests/integration/mocks/twilio.ts, engine Task 27): the app is started with TWILIO_BASE_URL pointing at it, so
+// an e2e run never reaches Twilio. Clear of 3100, 4699, 553xx and 543xx.
+export const TWILIO_MOCK_PORT = parsePort(process.env.TWILIO_MOCK_PORT, 4697, "TWILIO_MOCK_PORT");
+export const TWILIO_MOCK_URL = `http://127.0.0.1:${TWILIO_MOCK_PORT}`;
