@@ -924,3 +924,4 @@ Task 84c: minor (deferred): a failed issue leaves the link's "Documents still mi
 Task 84c: complete (commits b827c69..94c126a, review approved after fix round 1).
 Task 85a: implementer dispatched (opus; task-85a-brief.md + task-85a-carries.md).
 Task 85a: BASE 84674b3.
+Marketing kit DONE: 'Trifecta - What we sell and what's coming.pdf' (26 pages) and 'Trifecta CRM walkthrough.mp4' (19:18, 24.7 MB, 14 chapters) + chapters.md in Desktop\Trifecta Marketing Kit. Video worktree kept (AI CRM Platform Worktrees\video, detached at 8f76435, local config edit + untracked scripts/walkthrough; re-recordable). Side effect: the AI_CRM_Platform (543xx) local stack now holds the video run's database (engine migrations + demo seed); Renan's earlier main-folder local data is in Backups\main-local-db-2026-10-12.sql.
