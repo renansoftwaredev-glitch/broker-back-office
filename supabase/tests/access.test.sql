@@ -125,6 +125,12 @@ insert into phone_numbers (client_id, provider, e164, provider_ref) select id, '
 insert into contact_dnd (client_id, contact_id, channel, source) select client_id, id, 'sms', 'manual' from contacts;
 -- A2P registrations (Task 29; owners and admins write the form, the engine the rest): one per client
 insert into a2p_registrations (client_id, form, brand_type) select id, '{}', 'standard' from clients;
+-- team alerts (Task 82; a member reads only their own): A and B one each for SA, M and D (the staff, owner and admin checks), C one for M2
+insert into notifications (client_id, user_id, text, engine_key)
+  select c.id, u.u::uuid, 'Alert', 'fixture:' || u.u from clients c
+  join (values ('A', '44444444-4444-4444-4444-444444444444'), ('A', '11111111-1111-1111-1111-111111111111'), ('A', '55555555-5555-5555-5555-555555555555'),
+               ('B', '44444444-4444-4444-4444-444444444444'), ('B', '11111111-1111-1111-1111-111111111111'), ('B', '55555555-5555-5555-5555-555555555555'),
+               ('C', '22222222-2222-2222-2222-222222222222')) u (n, u) on u.n = c.name;
 -- appointments (Task 22): one per contact, members write them like tasks
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select client_id, id, 'Visit', now() + interval '1 day', now() + interval '25 hours' from contacts;
 -- webhooks in (Task 11): an inbound endpoint per client

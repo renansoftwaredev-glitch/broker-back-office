@@ -136,6 +136,8 @@ insert into phone_numbers (client_id, provider, e164, provider_ref) select id, '
 insert into contact_dnd (client_id, contact_id, channel, source) select client_id, id, 'sms', 'manual' from contacts;
 -- A2P registrations (Task 29; owners and admins write the form, the engine the rest): one per client
 insert into a2p_registrations (client_id, form, brand_type) select id, '{}', 'standard' from clients;
+-- team alerts (Task 82; written by notification_add only, members read their own and mark them read): one of M's, in A
+insert into notifications (client_id, user_id, text, engine_key) select id, '11111111-1111-1111-1111-111111111111', 'Alert', 'fixture' from clients where name = 'A';
 -- appointments (Task 22): one per contact, members write them like tasks
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select client_id, id, 'Visit', now() + interval '1 day', now() + interval '25 hours' from contacts;
 -- webhooks in (Task 11): an inbound endpoint per client (made by webhook_endpoint_create; owners and admins edit and delete, members read)
@@ -442,6 +444,7 @@ select is(
                 then 'INSERT,SELECT,UPDATE'
               when c.relname = 'tradeline_reports' then 'DELETE,INSERT,SELECT'
               when c.relname = 'webhook_endpoints' then 'DELETE,SELECT,UPDATE'
+              when c.relname = 'notifications' then 'SELECT,UPDATE'
               else 'DELETE,INSERT,SELECT,UPDATE'
             end),
   0::bigint, 'every table has exactly the policy verbs it is meant to allow');

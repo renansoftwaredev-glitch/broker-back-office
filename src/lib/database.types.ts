@@ -1093,6 +1093,26 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"notifications": {
+                  Row: {
+                    "client_id": number,"created_at": string,"engine_key": string | null,"id": number,"last_at": string,"link": string | null,"read_at": string | null,"repeats": number,"text": string,"updated_at": string,"user_id": string,"workflow_id": number | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"engine_key"?: string | null,"id"?: never,"last_at"?: string,"link"?: string | null,"read_at"?: string | null,"repeats"?: number,"text": string,"updated_at"?: string,"user_id": string,"workflow_id"?: number | null
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"engine_key"?: string | null,"id"?: never,"last_at"?: string,"link"?: string | null,"read_at"?: string | null,"repeats"?: number,"text"?: string,"updated_at"?: string,"user_id"?: string,"workflow_id"?: number | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "notifications_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"offers": {
                   Row: {
                     "amount_cents": number | null,"basis_amount_cents": number | null,"chosen_at": string | null,"chosen_user_agent": string | null,"client_choice": string | null,"client_id": number,"collateral_text": string | null,"created_at": string,"disclosure_document_id": number | null,"disclosure_sent_at": string | null,"expires_on": string | null,"fees_text": string | null,"holdback_text": string | null,"id": number,"net_disbursed_cents": number | null,"no_disclosure_reason": string | null,"opportunity_id": number,"payment_cents": number | null,"payment_frequency": string | null,"personal_guarantee": boolean | null,"prepayment_text": string | null,"published_at": string | null,"rate_text": string | null,"submission_id": number,"term_months": number | null,"total_repayment_cents": number | null,"updated_at": string
@@ -2006,6 +2026,9 @@ isOneToOne: false
 "engine_appointments_sync":
 { Args: { "p_client_id": number,"p_events": Json,"p_quiet": boolean }; Returns: number
                            },
+"engine_assigned_member":
+{ Args: { "p_client_id": number,"p_contact_id": number,"p_opportunity_id": number }; Returns: string
+                           },
 "engine_begin":
 { Args: { "p_client_id": number,"p_enrollment_id": number,"p_lock": string,"p_node_id": string,"p_provider": string,"p_send": Json,"p_visit_no": number }; Returns: Json
                            },
@@ -2233,6 +2256,9 @@ isOneToOne: false
                            },
 "move_opportunity":
 { Args: { "p_opportunity_id": number,"p_stage_id": number }; Returns: undefined
+                           },
+"notification_add":
+{ Args: { "p_client_id": number,"p_engine_key": string,"p_link": string,"p_text": string,"p_user_id": string,"p_workflow_id"?: number }; Returns: undefined
                            },
 "oauth_state_consume":
 { Args: { "p_state": string }; Returns: {
