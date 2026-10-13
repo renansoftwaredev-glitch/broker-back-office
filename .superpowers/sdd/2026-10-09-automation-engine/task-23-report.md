@@ -211,3 +211,28 @@ pushed. Packs stay at version 3 (no bump). No SQL change: no migration, gen:type
   minutes late no longer skips it.
 - A booking made less than 2 hours before the visit gets the confirmation only: the reply wait's end has passed, and the 2-hour reminder's
   time is more than 5 minutes past. No call task is made.
+
+## Final (margin cap, E2 gate)
+
+Status: DONE. Commit 5d0c276 fix(engine): a time just before the visit gets no on-time margin past the visit's start. Staged by path, not
+pushed. No SQL change.
+
+- Change (re-review 1): in `step.ts` `runRecordWait`, a negative offset caps the on-time margin at the offset:
+  `margin = offset < 0 ? min(ON_TIME_MS, −offset minutes) : ON_TIME_MS`. A wait "1 minute before" the visit, reached 3 minutes late, now
+  follows if_passed and never runs after the visit starts.
+- RED: step.test.ts "a wait a minute before the visit reached 3 minutes late follows if_passed" failed (1 failed / 96 passed); it went
+  on to the reminder.
+- GREEN: step.test.ts 97 passed.
+
+### E2 gate (one run each, after 5d0c276)
+| Step | Result |
+|---|---|
+| `npx supabase db reset && npm run seed:packs && npm run demo:seed` | 0 / "Seeded 13 new pack(s)" / 0 |
+| `npm run test:db` | 66 files, 3779 tests, PASS |
+| `npm test` (4 GB cap) | 161 files, 4260 passed |
+| `npm run test:int` (4 GB cap) | 28 files, 233 passed |
+| `npm run typecheck` / `npm run lint` | exit 0 / exit 0 |
+| `npm run gen:types` | no diff |
+| `npm run build` | success |
+| whole e2e (`npx playwright test`, 4 GB cap) | 262 passed (14.1 m), first run; no re-run needed |
+| `npm run demo:reset` | exit 0 |
