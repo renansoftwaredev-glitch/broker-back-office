@@ -10,6 +10,7 @@ import { googleAuthUrl, googleConfigured, googleRedirectUri, stateParam } from "
 import { GOOGLE_SCOPE_KEYS, GOOGLE_SCOPES, type GoogleScopeKey } from "@/lib/connectors/google/spec";
 import { readAccount, twilioAccountPoll } from "@/lib/connectors/twilio/account";
 import { inactiveCode, type TwilioAuth, twilioCredentials } from "@/lib/connectors/twilio/client";
+import { inboundUrl } from "@/lib/connectors/twilio/inbound";
 import { attachNumber, buyNumber, ensureService, findLocal, listNumbers, localPrice, readNumber, serviceNumbers } from "@/lib/connectors/twilio/numbers";
 import { ACCOUNT_SID, AUTH_TOKEN, INACTIVE_WORDS, type TwilioNumber } from "@/lib/connectors/twilio/spec";
 import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
@@ -345,7 +346,7 @@ export async function connectTwilio(input: { client_id: number; account_sid: str
     if (row?.agencies?.is_demo) throw fail(CODE_MESSAGES.EN004!);
     let inbound: string;
     try {
-      inbound = appUrl("/api/hooks/twilio/inbound");
+      inbound = inboundUrl(); // the address the inbound route signs over (Task 28)
     } catch {
       throw fail(TWILIO_NO_APP_URL);
     }

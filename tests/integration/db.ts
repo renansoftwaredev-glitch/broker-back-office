@@ -197,6 +197,14 @@ export class Fixture {
     }[];
   }
 
+  /** The client's text suppressions (engine Task 28; schema private) for one number: source and whether a START lifted it. */
+  suppressions(clientId: number, phone: string): { source: string; lifted: boolean }[] {
+    if (!/^\+[1-9][0-9]{1,14}$/.test(phone)) throw new Error("not an E.164 number");
+    return superuserQuery(
+      `select source, lifted_at is not null as lifted from private.sms_suppressions where client_id = ${Number(clientId)} and phone_sha256 = private.phone_hash('${phone}')`,
+    ) as { source: string; lifted: boolean }[];
+  }
+
   /** How many OAuth states (engine Task 20; schema private, which no API role reads) the user has open, used or not yet expired alike. */
   oauthStates(userId: string): number {
     if (!/^[0-9a-f-]{36}$/.test(userId)) throw new Error("not a user id");

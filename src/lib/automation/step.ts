@@ -13,7 +13,7 @@ import { appUrl } from "@/lib/app-url";
 import { emailSenderFor } from "@/lib/connectors/email";
 import { SCOPE_FAILURES } from "@/lib/connectors/google/spec";
 import { smsSenderFor } from "@/lib/connectors/sms";
-import { revokeTexts } from "@/lib/connectors/twilio/sms";
+import { recordCarrierOptOut } from "@/lib/connectors/twilio/sms";
 import type { Json, Tables, TablesUpdate } from "@/lib/database.types";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
@@ -878,10 +878,10 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
     else if (channel === "email") providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body, ...(headers && { headers }), ...sender })).providerId;
     else providerId = (await sms!.send({ clientId: ctx.run.client_id, to, body, messageId: begun.message_id! })).providerId;
   } catch (error) {
-    // the recipient opted out of texts at the carrier (Twilio's 21610, carry 15): the gate blocks texts to them from now on
+    // the recipient opted out of texts at the carrier (Twilio's 21610, carry 15): the number is suppressed (Task 28), so the gate blocks it
     // (a failure to record it is logged and the step's outcome is still recorded)
     if (channel === "sms" && error instanceof ProviderError && error.code === "TWILIO_21610") {
-      await revokeTexts(ctx.db, ctx.run.contact_id!).catch((failure: unknown) =>
+      await recordCarrierOptOut(ctx.db, ctx.run.contact_id!).catch((failure: unknown) =>
         ctx.log.error("engine: an opt-out was not recorded", { code: failureCode(failure), runId: ctx.run.id, clientId: ctx.run.client_id }),
       );
     }

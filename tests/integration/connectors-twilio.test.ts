@@ -390,6 +390,7 @@ test("a callback with Twilio's opt-out code 21610 records the revoked text conse
     { channel: "sms", purpose: "marketing", status: "revoked", source: "carrier_opt_out" },
     { channel: "sms", purpose: "transactional", status: "revoked", source: "carrier_opt_out" },
   ]);
+  expect(fx.suppressions(clientId, "+12125550166")).toEqual([{ source: "21610", lifted: false }]); // Task 28: the number, for every contact
 });
 
 test("a callback for no known message, with no AccountSid, or for a Deleted client answers 200 and writes nothing", async () => {

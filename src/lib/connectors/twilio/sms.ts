@@ -45,7 +45,7 @@ export type TrackedMessage = { id: number; status: string; contact_id: number | 
 /**
  * Applies Twilio's status for one of the client's messages, forward only; true when it changed the row. A failure keeps Twilio's code
  * (TWILIO_<ErrorCode>; 30034, an unregistered number, among them). 21610 (the recipient opted out at the carrier, Task 28's research:
- * it can come here instead of on the send) records the revoked text consent too (carry 15).
+ * it can come here instead of on the send) records the opt-out too (carry 15; Task 28: the number's suppression).
  */
 export async function applyTwilioStatus(db: ScopedDb, message: TrackedMessage, twilioStatus: string, errorCode: string | null): Promise<boolean> {
   const status = OURS[twilioStatus];
@@ -53,7 +53,7 @@ export async function applyTwilioStatus(db: ScopedDb, message: TrackedMessage, t
   const code = status === "failed" && errorCode && /^[0-9]{1,6}$/.test(errorCode) ? `TWILIO_${errorCode}` : null;
   // the opt-out first (review M3): if it cannot be recorded this throws before the message moves, so a later callback or the daily re-check
   // (which only read messages still at "sent") can record both; an insert is safe to repeat
-  if (code === "TWILIO_21610" && message.contact_id !== null) await revokeTexts(db, message.contact_id);
+  if (code === "TWILIO_21610" && message.contact_id !== null) await recordCarrierOptOut(db, message.contact_id);
   const { data, error } = await db
     .update("messages", { status, error_code: code })
     .eq("id", message.id)
@@ -63,12 +63,16 @@ export async function applyTwilioStatus(db: ScopedDb, message: TrackedMessage, t
   return !!data?.length;
 }
 
-/** The contact opted out of texts at the carrier (Twilio's 21610): a revoked SMS consent for both purposes, so the gate blocks them. */
-export async function revokeTexts(db: ScopedDb, contactId: number): Promise<void> {
-  const row = { contact_id: contactId, channel: "sms", status: "revoked", source: "carrier_opt_out", evidence: "Twilio error 21610" };
-  const { error } = await db.insert("consents", [
-    { ...row, purpose: "marketing" },
-    { ...row, purpose: "transactional" },
-  ]);
+/**
+ * The contact's number opted out at the carrier (Twilio's 21610, AE B4 #7): the client's suppression of that number and a revoked SMS
+ * consent for both purposes on every contact with it (sms_opt_out, Task 28), so the gate blocks them. A contact with no number has
+ * nothing to suppress. Safe to repeat.
+ */
+export async function recordCarrierOptOut(db: ScopedDb, contactId: number): Promise<void> {
+  const contact = await db.select("contacts", "phone").eq("id", contactId).maybeSingle();
+  if (contact.error) throw new DbError("read the contact's number", contact.error.code);
+  const phone = (contact.data as { phone: string | null } | null)?.phone;
+  if (!phone) return;
+  const { error } = await db.rpc("sms_opt_out", { p_phone: phone, p_source: "21610" });
   if (error) throw new DbError("record the opt-out", error.code);
 }
