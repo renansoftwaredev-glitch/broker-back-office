@@ -1,3 +1,5 @@
+SUPERSEDED by task-85a/85b-brief.md (EN151)
+
 ### Task 85: Documents & Contracts (full): fields on any PDF, several signers in order, templates, decline and void, in-person signing
 
 Added 2026-10-13 (Ruling EN122). Runs right after Task 84 and builds on its tables, functions, routes and `stampSigned`; then payments (24). Closes the rest of GHL-PARITY row M20 (templates with fields, several signers in order) except payment inside the contract, which Task 24 adds as a "Collect a deposit when signed" template once payments exist. Estimate [A]: 1–2 weeks. Signing order is strictly one signer at a time (positions 1–10 [A]); signing in parallel and a proposal "Sign" button are later (ROADMAP row 4c).

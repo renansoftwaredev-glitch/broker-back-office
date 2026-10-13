@@ -1,3 +1,5 @@
+SUPERSEDED by task-84a/84b-brief.md (EN151)
+
 ### Task 84: Documents & Contracts (basic): send a document for e-signature, sign by link, signed PDF with a certificate
 
 Added 2026-10-13 (Ruling EN122: "yes, own e-sign"; replaces the dropped BoldSign Task 52). Runs after Task 83; Task 85 builds on it; then payments (24). GHL-PARITY row M20 (TAKE): send a document from a deal, signers sign by link, a signature certificate, triggers when sent, viewed or signed. Ours: no provider, no per-signature cost, the signed PDF and its certificate stay on the deal in the vault. Estimate [A]: 2–3 days. One signer per document here; fields, several signers, templates, decline, void and in-person signing are Task 85.
