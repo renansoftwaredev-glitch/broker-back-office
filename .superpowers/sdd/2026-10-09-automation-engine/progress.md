@@ -638,3 +638,5 @@ Task 22: fix round 3/5 (2 addressed, 0 open — EN110 subject default, N2 edge; 
 Task 22: minor (deferred): no e2e covers the builder's subject switch (unit-tested, one-line wiring); contact-subject workflows chosen deliberately still read the contact's next appointment (accepted by EN110).
 Task 22: complete (commits 9bf5f92..09dbb12, review clean after 3 fix rounds).
 Task 81: implementer dispatched (opus; brief, carries 1–5).
+Task 81: BASE 0c42d86.
+Task 23: brief extracted (task-23-brief.md); carries written (task-23-carries.md 1–8). Not a connector. Closes phase E2 (full gate).
