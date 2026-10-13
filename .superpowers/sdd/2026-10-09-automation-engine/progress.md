@@ -633,3 +633,8 @@ Task 22: fix round 2/5 (3 addressed, 0 open; commits ee13b69..c29cae2).
 Ruling EN110: when every trigger of a workflow is an appointment trigger, the builder's "Who it runs for" defaults to Appointment (fitSubject switches contact → appointment for such triggers; a person can still pick Contact) — why: the default must give working reminders, as Task 23's templates do; a hidden wrong default sends nothing — cost: a person who wants a contact-subject appointment workflow picks Contact by hand. Fixed now in round 3 with the N2 edge (load-bearing: Task 23 and every user-built appointment workflow).
 Task 22: fix round 3 sent (resume implementer: EN110 subject default, N2 edge).
 Task 22: fix round 3 implementer DONE 09dbb12 (EN110 fitSubject moved to definition.ts: all-appointment triggers switch contact → appointment at the moment they become so; manual Contact sticks; N2 edge: unchanged appointment goes on, if_passed only when moved earlier). RED 4; GREEN unit 4237/160, int 219/26, typecheck/lint clean, workflows e2e 37/37, demo:reset. Scoped re-review 3 (resume reviewer, c29cae2..09dbb12).
+Task 22: re-review 3 (opus; task-22-re-review-3.md): EN110 and the N2 edge ADDRESSED; no new breakage; saved subjects and templates untouched.
+Task 22: fix round 3/5 (2 addressed, 0 open — EN110 subject default, N2 edge; commits c29cae2..09dbb12).
+Task 22: minor (deferred): no e2e covers the builder's subject switch (unit-tested, one-line wiring); contact-subject workflows chosen deliberately still read the contact's next appointment (accepted by EN110).
+Task 22: complete (commits 9bf5f92..09dbb12, review clean after 3 fix rounds).
+Task 81: implementer dispatched (opus; brief, carries 1–5).
