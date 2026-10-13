@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(116);
+select plan(117);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -240,6 +240,7 @@ select is(private.vault_retain_until('bank_statement', '2026-10-09'), '2028-10-0
 select is(private.vault_retain_until('lender_disclosure', '2026-10-09'), '2030-10-09'::date, 'disclosures: 4 years');
 select is(private.vault_retain_until('consent_record', '2026-10-09'), '2031-10-09'::date, 'consents: 5 years');
 select is(private.vault_retain_until('lender_agreement', '2026-10-09'), null, 'lender agreements: none until the agreement ends');
+select is(private.vault_retain_until('contract', '2026-10-09'), null, 'contracts: none, kept until the client is deleted (Task 84a)');
 select ok((select retain_until is null from vault_documents where id = (select doc from fx)), 'an open deal''s statement has no disposal date yet');
 select ok((select retain_until is null from vault_values where id = (select val from fx)), '... nor the SSN of its contact');
 -- FR2: a document with no deal counts from the contact's deals, else from the day it was received

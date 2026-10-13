@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(121);
+select plan(122);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -454,6 +454,18 @@ select is((select count(*)::int from engine_match_events(50)), 1, 'the matcher s
 reset role;
 select is((select array_agg(r.subject_id) from enrollments r where r.workflow_id = (select ws from fx)), (select array[bea_deal] from fx),
   'the "deal has not moved" workflow, for that deal only');
+
+-- ---------------------------------------------------------------- signing (Task 84a, M5)
+
+-- an expired signer of P2 (in Deleted): the hourly signing-expire job leaves it alone
+insert into vault_documents (client_id, class, file_name, mime, size_bytes, status, source, storage_path)
+  select id, 'contract', 'contract-1.pdf', 'application/pdf', 1, 'stored', 'staff', id || '/' || gen_random_uuid() from clients where name = 'P2';
+insert into signing_requests (client_id, title, source, original_document_id, original_sha256, page_count)
+  select d.client_id, 'Agreement', 'upload', d.id, sha256('x'::bytea), 1 from vault_documents d join clients c on c.id = d.client_id where c.name = 'P2';
+insert into signing_signers (client_id, request_id, email, token_hash, expires_at)
+  select client_id, id, 'p2@example.com', sha256('trash-sign'::bytea), now() - interval '1 hour' from signing_requests;
+select private.signing_expire();
+select is((select status from signing_signers where token_hash = sha256('trash-sign'::bytea)), 'sent', 'the signing-expire job skips a Deleted client');
 
 -- ---------------------------------------------------------------- the purge, 30 days after a delete
 

@@ -140,6 +140,12 @@ insert into contact_dnd (client_id, contact_id, channel, source) select client_i
 insert into a2p_registrations (client_id, form, brand_type) select id, '{}', 'standard' from clients;
 -- team alerts (Task 82; written by notification_add only, members read their own and mark them read): one of M's, in A
 insert into notifications (client_id, user_id, text, engine_key) select id, '11111111-1111-1111-1111-111111111111', 'Alert', 'fixture' from clients where name = 'A';
+-- signing (Task 84a; written by the signing functions only): a request per contact on the client's document, its signer and a sent event
+insert into signing_requests (client_id, contact_id, title, source, original_document_id, original_sha256, page_count)
+  select k.client_id, k.id, 'Agreement', 'upload', d.id, sha256('x'::bytea), 1 from contacts k join vault_documents d on d.client_id = k.client_id;
+insert into signing_signers (client_id, request_id, email, token_hash, expires_at)
+  select client_id, id, 'a@example.com', sha256(convert_to('rls-sign-' || id, 'UTF8')), now() + interval '30 days' from signing_requests;
+insert into signing_events (client_id, signer_id, kind) select client_id, id, 'sent' from signing_signers;
 -- appointments (Task 22): one per contact, members write them like tasks
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select client_id, id, 'Visit', now() + interval '1 day', now() + interval '25 hours' from contacts;
 -- webhooks in (Task 11): an inbound endpoint per client (made by webhook_endpoint_create; owners and admins edit and delete, members read)
@@ -439,7 +445,8 @@ select is(
               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log', 'client_grants',
                                  'vault_documents', 'vault_values', 'vault_access_log', 'authorizations', 'submissions', 'deal_fees', 'commissions',
                                  'commission_events', 'client_fee_defaults', 'client_plans', 'usage_counters', 'workflow_versions', 'enrollments', 'step_runs',
-                                 'enrollment_events', 'messages', 'connections', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'calls') then 'SELECT'
+                                 'enrollment_events', 'messages', 'connections', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'calls',
+                                 'signing_requests', 'signing_signers', 'signing_events') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows',
                                  'messaging_settings', 'clients', 'a2p_registrations')

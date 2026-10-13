@@ -133,6 +133,12 @@ insert into notifications (client_id, user_id, text, engine_key)
   join (values ('A', '44444444-4444-4444-4444-444444444444'), ('A', '11111111-1111-1111-1111-111111111111'), ('A', '55555555-5555-5555-5555-555555555555'),
                ('B', '44444444-4444-4444-4444-444444444444'), ('B', '11111111-1111-1111-1111-111111111111'), ('B', '55555555-5555-5555-5555-555555555555'),
                ('C', '22222222-2222-2222-2222-222222222222')) u (n, u) on u.n = c.name;
+-- signing (Task 84a; written by the signing functions only): a request per contact on the client's document, its signer and a sent event
+insert into signing_requests (client_id, contact_id, title, source, original_document_id, original_sha256, page_count)
+  select k.client_id, k.id, 'Agreement', 'upload', d.id, sha256('x'::bytea), 1 from contacts k join vault_documents d on d.client_id = k.client_id;
+insert into signing_signers (client_id, request_id, email, token_hash, expires_at)
+  select client_id, id, 'a@example.com', sha256(convert_to('access-sign-' || id, 'UTF8')), now() + interval '30 days' from signing_requests;
+insert into signing_events (client_id, signer_id, kind) select client_id, id, 'sent' from signing_signers;
 -- appointments (Task 22): one per contact, members write them like tasks
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select client_id, id, 'Visit', now() + interval '1 day', now() + interval '25 hours' from contacts;
 -- webhooks in (Task 11): an inbound endpoint per client
