@@ -67,6 +67,31 @@ const callFields = (account: MockAccount, number: MockNumber, sid: string, extra
   ApiVersion: "2010-04-01",
   ...extra,
 });
+// Twilio's recordingStatusCallback: only the fields task-83-verify.md row 27 lists (no To, no From)
+const recordingFields = (account: MockAccount, sid: string, recording: string, seconds: string) => ({
+  AccountSid: account.sid,
+  CallSid: sid,
+  RecordingSid: recording,
+  RecordingUrl: `https://api.twilio.com/2010-04-01/Accounts/${account.sid}/Recordings/${recording}`,
+  RecordingStatus: "completed",
+  RecordingDuration: seconds,
+  RecordingChannels: "1",
+  RecordingSource: "RecordVerb",
+});
+// The forwarded leg's status callback for "answered" (<Number statusCallbackEvent="answered">): the child call's own CallSid, its parent's
+// as ParentCallSid, and To the forward number (the NUM page: every TwiML request parameter plus CallSid, ParentCallSid, CallStatus ...)
+const legFields = (account: MockAccount, parent: string, forward: string) => ({
+  AccountSid: account.sid,
+  CallSid: callSid(),
+  ParentCallSid: parent,
+  CallStatus: "in-progress",
+  From: CALLER,
+  To: forward,
+  Direction: "outbound-dial",
+  ApiVersion: "2010-04-01",
+  CallbackSource: "call-progress-events",
+  SequenceNumber: "0",
+});
 const callOf = async (sid: string) =>
   (await admin.from("calls").select("client_id, contact_id, phone_number_id, direction, answered, duration_seconds, voicemail_ref, voicemail_seconds").eq("provider_call_id", sid).maybeSingle()).data;
 
@@ -191,7 +216,7 @@ test("an answered forwarded call is on the timeline and starts nothing", async (
   const sid = callSid();
   const answer = await voice("in", callFields(account, number, sid), account.token);
   expect(answer).toMatchObject({ status: 200, type: "text/xml" });
-  expect(answer.body).toContain(`<Dial timeout="20" action="${APP}/api/hooks/twilio/voice/after"><Number>+13125550100</Number><Number>+13125550101</Number></Dial>`);
+  expect(answer.body).toContain(`<Dial timeout="20" action="${APP}/api/hooks/twilio/voice/after"><Number statusCallbackEvent="answered" statusCallback="${APP}/api/hooks/twilio/voice/leg">+13125550100</Number><Number statusCallbackEvent="answered" statusCallback="${APP}/api/hooks/twilio/voice/leg">+13125550101</Number></Dial>`);
   expect((await voice("after", callFields(account, number, sid, { DialCallStatus: "completed", DialCallDuration: "170" }), account.token)).body).toContain("<Hangup/>");
   expect((await voice("status", callFields(account, number, sid, { CallStatus: "completed", CallDuration: "180" }), account.token)).status).toBe(200);
   expect(await callOf(sid)).toEqual({ client_id: clientId, contact_id: known, phone_number_id: numberId, direction: "in", answered: true, duration_seconds: 180, voicemail_ref: null, voicemail_seconds: null });
@@ -214,11 +239,52 @@ test("an unanswered call plays the greeting, keeps the voicemail id and emits ca
   expect((await voice("recorded", callFields(account, number, sid, { RecordingUrl: "https://api.twilio.com/x", RecordingDuration: "44", Digits: "hangup" }), account.token)).body).toContain("<Hangup/>");
   expect((await callOf(sid))?.voicemail_ref).toBeNull();
   const recording = `RE${hex()}`;
-  await voice("recording", { AccountSid: account.sid, CallSid: sid, To: number.phone_number, RecordingSid: recording, RecordingStatus: "completed", RecordingDuration: "42", RecordingUrl: `https://api.twilio.com/2010-04-01/Accounts/${account.sid}/Recordings/${recording}` }, account.token);
+  expect((await voice("recording", recordingFields(account, sid, recording, "42"), account.token)).status).toBe(200);
   // the end of the call, twice (a retry): still one missed call
   for (let i = 0; i < 2; i++) await voice("status", callFields(account, number, sid, { CallStatus: "completed", CallDuration: "61" }), account.token);
   expect(await callOf(sid)).toMatchObject({ contact_id: known, answered: false, duration_seconds: 61, voicemail_ref: recording, voicemail_seconds: 42 });
   expect(await missedCount(clientId)).toBe(1);
+});
+
+test("a recording request without To stores the RE id, and is refused when signed with another token or for an unknown call (C1)", async () => {
+  const { account, number } = await callingClient("Recording only");
+  const sid = callSid();
+  await voice("in", callFields(account, number, sid), account.token);
+  const recording = `RE${hex()}`;
+  const other = twilio.addAccount();
+  expect((await voice("recording", recordingFields(account, sid, recording, "30"), other.token)).status).toBe(403);
+  expect((await voice("recording", { ...recordingFields(account, sid, recording, "30"), AccountSid: other.sid }, account.token)).status).toBe(403);
+  expect((await voice("recording", recordingFields(account, callSid(), recording, "30"), account.token)).status).toBe(403);
+  expect((await callOf(sid))?.voicemail_ref).toBeNull();
+  expect((await voice("recording", recordingFields(account, sid, recording, "30"), account.token)).status).toBe(200);
+  expect(await callOf(sid)).toMatchObject({ voicemail_ref: recording, voicemail_seconds: 30 });
+});
+
+test("each forward number reports its answer, so a caller who hangs up first is not a missed call (I1)", async () => {
+  const { clientId, account, number } = await callingClient("Answered leg", ["+13125550100", "+13125550101"]);
+  ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", phone: CALLER }).select("id").single(), "make a contact");
+  const sid = callSid();
+  const answer = await voice("in", callFields(account, number, sid), account.token);
+  expect(answer.body).toContain(`<Number statusCallbackEvent="answered" statusCallback="${APP}/api/hooks/twilio/voice/leg">+13125550100</Number>`);
+  // the forward phone picks up; the caller hangs up first: the end of the call comes, and no Dial action
+  expect((await voice("leg", legFields(account, sid, "+13125550100"), account.token)).status).toBe(200);
+  await voice("status", callFields(account, number, sid, { CallStatus: "completed", CallDuration: "95" }), account.token);
+  expect(await callOf(sid)).toMatchObject({ answered: true, duration_seconds: 95 });
+  expect(await missedCount(clientId)).toBe(0);
+  // the end of the call before the Dial's action on an answered call: still not missed
+  const second = callSid();
+  await voice("in", callFields(account, number, second), account.token);
+  await voice("leg", legFields(account, second, "+13125550101"), account.token);
+  await voice("status", callFields(account, number, second, { CallStatus: "completed", CallDuration: "40" }), account.token);
+  await voice("after", callFields(account, number, second, { DialCallStatus: "completed" }), account.token);
+  expect(await callOf(second)).toMatchObject({ answered: true });
+  expect(await missedCount(clientId)).toBe(0);
+  // a leg signed with another token, or for an unknown call, is refused and changes nothing
+  const third = callSid();
+  await voice("in", callFields(account, number, third), account.token);
+  expect((await voice("leg", legFields(account, third, "+13125550100"), twilio.addAccount().token)).status).toBe(403);
+  expect((await voice("leg", legFields(account, callSid(), "+13125550100"), account.token)).status).toBe(403);
+  expect((await callOf(third))?.answered).toBeNull();
 });
 
 test("a call that ends at the greeting with no forward number is missed, from the end-of-call callback alone", async () => {
@@ -326,7 +392,7 @@ test("the voicemail address streams the recording from the client's account, say
   const sid = callSid();
   await voice("in", callFields(account, number, sid), account.token);
   const recording = `RE${hex()}`;
-  await voice("recording", { AccountSid: account.sid, CallSid: sid, To: number.phone_number, RecordingSid: recording, RecordingStatus: "completed", RecordingDuration: "12" }, account.token);
+  await voice("recording", recordingFields(account, sid, recording, "12"), account.token);
   const callId = ok(await admin.from("calls").select("id").eq("provider_call_id", sid).single(), "read the call").id;
   const play = (member: Member, client = clientId, call = callId) =>
     as(member, () => voicemailRoute(new Request(`${APP}/clients/${client}/calls/${call}/voicemail`), { params: Promise.resolve({ clientId: String(client), callId: String(call) }) }));
@@ -381,6 +447,17 @@ test("after a number joins texting, a changed voice address is reported (EN143)"
   } finally {
     twilio.voiceOnAttach = null;
   }
+});
+
+test("a refused disconnect changes nothing at Twilio (M6)", async () => {
+  const { clientId, number } = await callingClient("Disconnect refused");
+  const allow = fx.refuseDisconnect(clientId);
+  try {
+    expect(await as(owner, () => disconnectProvider({ client_id: clientId, provider: "twilio" }))).toMatchObject({ ok: false });
+  } finally {
+    allow();
+  }
+  expect(number).toMatchObject({ voice_url: `${APP}/api/hooks/twilio/voice/in`, status_callback: `${APP}/api/hooks/twilio/voice/status` });
 });
 
 test("disconnecting Twilio puts each number's calls back as they were", async () => {

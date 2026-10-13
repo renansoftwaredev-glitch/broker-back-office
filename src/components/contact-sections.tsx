@@ -177,7 +177,16 @@ export function Timeline({
               <time dateTime={activity.created_at}>{formatDateTime(activity.created_at, timeZone)}</time>
             </p>
             {text && <p className="mt-1 whitespace-pre-wrap break-words">{text}</p>}
-            {call?.voicemail && <audio controls preload="none" src={call.voicemail} aria-label={call.label} className="mt-2 w-full max-w-sm" />}
+            {call?.voicemail && (
+              <div className="mt-2 flex flex-col gap-1">
+                <audio controls preload="none" src={call.voicemail} aria-label={call.label} className="w-full max-w-sm" />
+                {/* the player shows no words when the audio is not ready; the link opens the same address, which says why (review M4) */}
+                <a href={call.voicemail} className="text-sm underline underline-offset-4 hover:no-underline">
+                  Open the voicemail
+                </a>
+                <p className="meta">A new voicemail can take a minute to be ready.</p>
+              </div>
+            )}
           </li>
         );
       })}

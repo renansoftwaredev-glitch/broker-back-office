@@ -135,6 +135,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/app/api/hooks/resend/[publicId]/route.ts: from webhook_endpoints", // the Resend endpoint and its client, by public id (Task 58)
   "src/app/api/hooks/twilio/inbound/route.ts: from messaging_settings", // the client that owns the Messaging Service (Task 28)
   "src/app/api/hooks/twilio/status/route.ts: from messages", // the message's client, by our own message id (Task 27)
+  "src/app/api/hooks/twilio/voice/[step]/route.ts: from calls", // the client of the call a recording or a forward leg is for (Task 83, C1)
   "src/app/api/hooks/twilio/voice/[step]/route.ts: from phone_numbers", // the client that owns the called number (Task 83)
   "src/lib/automation/run.ts: from clients", // the run's client's own row, by its id
   "src/lib/automation/run.ts: rpc engine_claim",

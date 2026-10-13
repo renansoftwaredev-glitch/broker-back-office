@@ -1059,22 +1059,30 @@ export async function saveNumberCalls(input: {
   });
 }
 
-// Before Twilio is disconnected, each number taking calls gets back what answered it before (EN143): the numbers' rows go with the
-// connection, and calls would otherwise meet a refusal. Best effort, at most 20 numbers [A]: a failure is logged by code and the
-// disconnect goes on (the owner can set the number in Twilio's Console).
-async function restoreCalls(client: number) {
-  const db = clientDb(client);
-  const read = await db.select("phone_numbers", "id, provider_ref").eq("voice_on", true).order("id").limit(20);
-  if (read.error || !read.data?.length) return;
+// What a disconnect must put back in Twilio (EN143): each number taking calls, with what answered it before, and the token to do it with.
+// Read before the disconnect, since the numbers' rows and the token go with the connection; put back only after it succeeded (review M6),
+// so a refused disconnect changes nothing at Twilio. Best effort, at most 20 numbers [A]: a failure is logged by code and the disconnect
+// stands (the owner can set the number in Twilio's Console).
+type CallsToRestore = { auth: TwilioAuth; numbers: { ref: string; before: VoiceBefore | null }[] } | null;
+async function callsToRestore(client: number): Promise<CallsToRestore> {
   try {
+    const db = clientDb(client);
+    const read = await db.select("phone_numbers", "id, provider_ref").eq("voice_on", true).order("id").limit(20);
+    if (read.error || !read.data?.length) return null;
     const { auth } = await twilioCredentials(db, { connected: false });
-    for (const n of read.data as { id: number; provider_ref: string }[]) {
-      await setNumberVoice(auth, n.provider_ref, false, await keptVoice(db, n.id)).catch((failure: unknown) =>
-        console.error("twilio: calls not put back", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client }),
-      );
-    }
+    const numbers = [];
+    for (const n of read.data as { id: number; provider_ref: string }[]) numbers.push({ ref: n.provider_ref, before: await keptVoice(db, n.id) });
+    return { auth, numbers };
   } catch (failure) {
     console.error("twilio: calls not put back", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+    return null;
+  }
+}
+async function restoreCalls(client: number, calls: CallsToRestore) {
+  for (const n of calls?.numbers ?? []) {
+    await setNumberVoice(calls!.auth, n.ref, false, n.before).catch((failure: unknown) =>
+      console.error("twilio: calls not put back", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client }),
+    );
   }
 }
 
@@ -1093,10 +1101,11 @@ export async function disconnectProvider(input: { client_id: number; provider: s
     const { data, supabase, userId } = await begin(disconnectSchema, input);
     await requireClientAdmin(supabase, userId, data.client_id);
     const card = CONNECTOR_CARDS.find((c) => c.key === data.provider)!;
-    if (data.provider === "twilio") await restoreCalls(data.client_id); // Task 83
+    const calls = data.provider === "twilio" ? await callsToRestore(data.client_id) : null; // Task 83
     const { data: deleted, error } = await supabase.rpc("connection_disconnect", { p_client_id: data.client_id, p_provider: data.provider });
     if (error) throw dbFailure(error, `disconnect ${card.label}`);
     if (!deleted) throw fail(`${card.label} is not connected.`);
+    await restoreCalls(data.client_id, calls);
     return { ok: true, data: { message: card.afterDisconnect! } };
   });
 }

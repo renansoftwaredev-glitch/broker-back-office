@@ -285,6 +285,22 @@ export class Fixture {
     return () => void runLocal(`drop function private.zz_test_refuse_numbers_${n}() cascade`);
   }
 
+  /** Until the returned function is called, the database refuses to delete this client's connections (a refused disconnect; Task 83). */
+  refuseDisconnect(clientId: number): () => void {
+    const n = Number(clientId);
+    if (!Number.isSafeInteger(n) || n < 1) throw new Error("not a client id");
+    runLocal(`create function private.zz_test_refuse_disconnect_${n}() returns trigger language plpgsql set search_path = '' as $$
+      begin
+        if old.client_id = ${n} then
+          raise exception 'refused for the test' using errcode = 'P0001';
+        end if;
+        return old;
+      end $$`);
+    runLocal(`create trigger zz_test_refuse_disconnect_${n} before delete on public.connections
+      for each row execute function private.zz_test_refuse_disconnect_${n}()`);
+    return () => void runLocal(`drop function private.zz_test_refuse_disconnect_${n}() cascade`);
+  }
+
   /** How many call.missed events a client has, matched or not (engine Task 83). */
   missedCalls(clientId: number): number {
     const [row] = superuserQuery(`select count(*)::int as n from private.automation_events where client_id = ${Number(clientId)} and kind = 'call.missed'`) as { n: number }[];

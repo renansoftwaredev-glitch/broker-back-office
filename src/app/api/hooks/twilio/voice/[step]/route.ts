@@ -19,8 +19,11 @@ import { failureCode } from "@/lib/sync/worker";
 //   recorded  the Record ended: hang up (its request has no recording id, row 25)
 //   recording the recording's callback: its RE id and length (EN142)
 //   status    the end of the call, the only callback Twilio always sends: its length; never answered means missed (EN144)
+//   leg       a forward phone answered (<Number statusCallbackEvent="answered">): the call is answered, whatever comes after (review I1)
 //   fallback  the number's fallback when `in` fails (EN145): a plain apology, nothing read or written
-// Callbacks come in any order and some never come (EN144): call_record builds one row by CallSid from whichever arrives. A client in
+// The recording callback has no To (verify row 27) and a leg's To is the forward phone, so those two find the client by the call instead:
+// the one Twilio call row with that CallSid (recording) or ParentCallSid (leg), which `in` made (review C1); the same AccountSid and
+// signature checks follow. Callbacks come in any order and some never come (EN144): call_record builds one row by CallSid from whichever arrives. A client in
 // Deleted gets a plain "not taking calls" and nothing is written (EN100). Every answer is TwiML well inside Twilio's 15 seconds (row 62).
 // Outside the proxy's session check (src/proxy.ts): the signature guards it. Logs hold codes and ids only: never a number, a recording
 // address or a token.
@@ -35,6 +38,10 @@ const xml = (body: string) => new Response(body, { status: 200, headers: { "Cont
 const refused = () => new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
 const seconds = (value: string | undefined) => (value !== undefined && /^[0-9]{1,6}$/.test(value) ? Number(value) : undefined);
 
+// The steps whose request does not name the called number, and the parameter that names the call `in` recorded
+const BY_CALL: Partial<Record<VoiceStep, "CallSid" | "ParentCallSid">> = { recording: "CallSid", leg: "ParentCallSid" };
+
+type Owner = { client_id: number; clients: { name: string; deleted_at: string | null } | null };
 type NumberRow = { id: number; client_id: number; voice_on: boolean; forward_to: string[]; ring_seconds: number; voicemail_greeting: string | null; clients: { name: string; deleted_at: string | null } | null };
 
 export async function POST(request: Request, context: RouteContext<"/api/hooks/twilio/voice/[step]">) {
@@ -47,22 +54,35 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/t
     const body = await readCapped(request);
     if (body === null) return refused();
     const params = Object.fromEntries(new URLSearchParams(body));
-    if (!E164.test(params.To ?? "")) return refused();
+    const byCall = BY_CALL[step];
+    const callSid = byCall ? (params[byCall] ?? "") : (params.CallSid ?? "");
+    if (byCall ? !CALL.test(callSid) : !E164.test(params.To ?? "")) return refused();
 
     const admin = createAdminSupabase();
-    // the one cross-client lookup (ruling 53): the client that owns the called number; everything after it is that client's only
-    const { data: found, error } = await admin
-      .from("phone_numbers")
-      .select("id, client_id, voice_on, forward_to, ring_seconds, voicemail_greeting, clients(name, deleted_at)")
-      .eq("provider", "twilio")
-      .eq("e164", params.To!)
-      .limit(2);
-    if (error) throw new DbError("find the number", error.code);
-    const number = (found as NumberRow[] | null)?.length === 1 ? (found as NumberRow[])[0]! : null;
-    if (!number?.clients || (step === "in" && !number.voice_on)) return refused();
-    if (number.clients.deleted_at !== null) return xml(step === "in" ? sayOnly(NOT_TAKING_CALLS) : twiml("")); // EN100: nothing written
-    clientId = number.client_id;
-    const db = scopedDb(admin, number.client_id);
+    // the one cross-client lookup (ruling 53): the client that owns the called number, or (recording, leg) the call `in` recorded;
+    // everything after it is that client's only
+    let number: NumberRow | null = null;
+    let owner: Owner | null;
+    if (byCall) {
+      const { data: found, error } = await admin.from("calls").select("client_id, clients(name, deleted_at)").eq("provider", "twilio").eq("provider_call_id", callSid).limit(2);
+      if (error) throw new DbError("find the call", error.code);
+      owner = (found as Owner[] | null)?.length === 1 ? (found as Owner[])[0]! : null;
+    } else {
+      const { data: found, error } = await admin
+        .from("phone_numbers")
+        .select("id, client_id, voice_on, forward_to, ring_seconds, voicemail_greeting, clients(name, deleted_at)")
+        .eq("provider", "twilio")
+        .eq("e164", params.To!)
+        .limit(2);
+      if (error) throw new DbError("find the number", error.code);
+      owner = number = (found as NumberRow[] | null)?.length === 1 ? (found as NumberRow[])[0]! : null;
+      if (step === "in" && !number?.voice_on) return refused();
+    }
+    if (!owner?.clients) return refused();
+    if (owner.clients.deleted_at !== null) return xml(step === "in" ? sayOnly(NOT_TAKING_CALLS) : twiml("")); // EN100: nothing written
+    const business = owner.clients.name;
+    clientId = owner.client_id;
+    const db = scopedDb(admin, owner.client_id);
 
     const settings = await db.select("messaging_settings", "twilio_account_sid").maybeSingle();
     if (settings.error) throw new DbError("read the Twilio account", settings.error.code);
@@ -76,29 +96,33 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/t
       throw failure;
     }
     if (!twilioSignatureMatches(token, voiceStepUrl(step), params, request.headers.get("x-twilio-signature"))) return refused();
-    if (!CALL.test(params.CallSid ?? "")) return xml(step === "in" || step === "after" ? HANG_UP : twiml(""));
+    if (!CALL.test(callSid)) return xml(step === "in" || step === "after" ? HANG_UP : twiml(""));
 
-    const call = { provider: "twilio", provider_call_id: params.CallSid!, direction: "in", phone_number_id: number.id };
+    const call = { provider: "twilio", provider_call_id: callSid, direction: "in", ...(number && { phone_number_id: number.id }) };
     const record = async (fields: Record<string, Json>) => {
       const saved = await db.rpc("call_record", { p_call: { ...call, ...fields } });
       if (saved.error) throw new DbError("record the call", saved.error.code);
     };
     switch (step) {
       case "in": {
+        if (!number) return refused();
         const from = E164.test(params.From ?? "") ? params.From! : null; // a withheld caller (anonymous, restricted …) makes no contact
         const contact = from ? await contactFor(db, from, "Phone call") : null;
         await record({ contact_id: contact?.id ?? null, started_at: new Date().toISOString() });
-        return xml(voiceAnswer(number, number.clients.name, voiceUrls()));
+        return xml(voiceAnswer(number, business, voiceUrls()));
       }
       case "after": {
         const answered = params.DialCallStatus === "completed";
         await record({ answered });
         if (answered) return xml(HANG_UP);
         kickEngine(); // a missed call starts its workflows within the minute
-        return xml(voicemailTwiml(number.voicemail_greeting ?? defaultGreeting(number.clients.name), voiceUrls()));
+        return xml(voicemailTwiml(number?.voicemail_greeting ?? defaultGreeting(business), voiceUrls()));
       }
       case "recorded":
         return xml(HANG_UP);
+      case "leg":
+        if (params.CallStatus === "in-progress") await record({ answered: true }); // the "answered" event (Twilio's CallStatus in-progress)
+        return xml(twiml(""));
       case "recording":
         if (params.RecordingStatus === "completed" && RECORDING.test(params.RecordingSid ?? "")) {
           await record({ voicemail_ref: params.RecordingSid!, voicemail_seconds: seconds(params.RecordingDuration) ?? null });

@@ -9,15 +9,15 @@ import { providerFetch } from "@/lib/connectors/http";
 import { type TwilioAuth, twilioCall, twilioError, twilioUrl } from "./client";
 import { readNumber } from "./numbers";
 
-/** The voice route's steps: the call comes in, the Dial ended, the Record ended, the recording is ready, the call ended; and the number's
- *  fallback when the first one fails (EN145). */
-export const VOICE_STEPS = ["in", "after", "recorded", "recording", "status", "fallback"] as const;
+/** The voice route's steps: the call comes in, the Dial ended, the Record ended, the recording is ready, the call ended, a forward phone
+ *  answered (review I1); and the number's fallback when the first one fails (EN145). */
+export const VOICE_STEPS = ["in", "after", "recorded", "recording", "status", "leg", "fallback"] as const;
 export type VoiceStep = (typeof VOICE_STEPS)[number];
 /** The address Twilio calls for a step; the signature is made over exactly this. */
 export const voiceStepUrl = (step: VoiceStep) => appUrl(`/api/hooks/twilio/voice/${step}`);
 
-export type VoiceUrls = { after: string; recorded: string; recording: string };
-export const voiceUrls = (): VoiceUrls => ({ after: voiceStepUrl("after"), recorded: voiceStepUrl("recorded"), recording: voiceStepUrl("recording") });
+export type VoiceUrls = { after: string; recorded: string; recording: string; leg: string };
+export const voiceUrls = (): VoiceUrls => ({ after: voiceStepUrl("after"), recorded: voiceStepUrl("recorded"), recording: voiceStepUrl("recording"), leg: voiceStepUrl("leg") });
 
 // EN145: a named standard voice, so the client's account default (perhaps a premium one, billed per 100 characters) is not used.
 export const VOICE = "Polly.Joanna";
@@ -40,16 +40,18 @@ export const HANG_UP = twiml("<Hangup/>");
  * id, row 25), and the recording's own callback brings the RE id (EN142). An owner's greeting is followed by the notice, so the caller is
  * always told a message is recorded.
  */
-export function voicemailTwiml(greeting: string, urls: Omit<VoiceUrls, "after">): string {
+export function voicemailTwiml(greeting: string, urls: Pick<VoiceUrls, "recorded" | "recording">): string {
   const notice = greeting.includes(VOICEMAIL_NOTICE) ? "" : say(VOICEMAIL_NOTICE);
   return twiml(`${say(greeting)}${notice}<Record maxLength="120" playBeep="true" action="${esc(urls.recorded)}" recordingStatusCallback="${esc(urls.recording)}"/><Hangup/>`);
 }
 
 /** A call to the number: every forward number rings at once for the ring time (Twilio adds about 5 seconds, row 5), and what the Dial did
- *  goes to `after`; with none, the voicemail at once. No callerId: Twilio shows the caller's number by default, with no promise (EN145). */
+ *  goes to `after`; with none, the voicemail at once. Each <Number> reports its own answer to `leg` (review I1; Twilio's <Number> page:
+ *  statusCallbackEvent "answered", statusCallback, POST by default), so a call whose caller hangs up first, with no Dial action, still reads
+ *  as answered. No callerId: Twilio shows the caller's number by default, with no promise (EN145). */
 export function voiceAnswer(n: { forward_to: string[]; ring_seconds: number; voicemail_greeting: string | null }, business: string, urls: VoiceUrls): string {
   if (n.forward_to.length === 0) return voicemailTwiml(n.voicemail_greeting ?? defaultGreeting(business), urls);
-  const numbers = n.forward_to.map((e164) => `<Number>${esc(e164)}</Number>`).join("");
+  const numbers = n.forward_to.map((e164) => `<Number statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}">${esc(e164)}</Number>`).join("");
   return twiml(`<Dial timeout="${n.ring_seconds}" action="${esc(urls.after)}">${numbers}</Dial>`);
 }
 

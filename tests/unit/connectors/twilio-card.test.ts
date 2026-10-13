@@ -130,5 +130,10 @@ describe("calls", () => {
     expect(html).toContain("Call, 45 sec, answered");
     expect(html).toContain("Call older than 13 months");
     expect(html.match(/<audio/g)).toHaveLength(1);
+    // review M4: the player shows no error words, so a plain link opens the same address, with a line on new voicemails
+    expect(html).toContain('<a href="/clients/7/calls/2/voicemail"');
+    expect(html).toContain(">Open the voicemail</a>");
+    expect(html).toContain("A new voicemail can take a minute to be ready.");
+    expect(html.match(/Open the voicemail/g)).toHaveLength(1);
   });
 });

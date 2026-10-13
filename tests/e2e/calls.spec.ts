@@ -101,6 +101,8 @@ test.describe.serial("calls", () => {
     const audio = line.getByLabel("Voicemail, 0:42");
     await expect(audio).toHaveAttribute("src", voicemailPath);
     await expect(audio).toHaveAttribute("controls", "");
+    await expect(line.getByRole("link", { name: "Open the voicemail" })).toHaveAttribute("href", voicemailPath);
+    await expect(line).toContainText("A new voicemail can take a minute to be ready.");
     // the one click (Play) loads the audio from the app's own address, never Twilio's
     await audio.evaluate((a: HTMLAudioElement) => a.play().catch(() => undefined));
     const played = await page.request.get(voicemailPath);
