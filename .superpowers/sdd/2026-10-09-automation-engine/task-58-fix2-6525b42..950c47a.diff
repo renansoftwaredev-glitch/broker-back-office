@@ -1,0 +1,256 @@
+950c47a fix(engine): a Retry drops the old key's time, and a sender switch after a try that may have gone through Resend is unknown, never sent again
+diff --git a/src/lib/automation/describe.ts b/src/lib/automation/describe.ts
+index 8455cb5..0e3bfad 100644
+--- a/src/lib/automation/describe.ts
++++ b/src/lib/automation/describe.ts
+@@ -160,20 +160,21 @@ export const REASON_TEXT: Record<string, string> = {
+   RESEND_NOT_CONNECTED: "Resend is not connected with a verified domain for this client: connect it on the Connections page",
+   RESEND_SEND_ONLY_KEY: "the saved Resend key can only send: connect Resend again with a Full access key",
+   RESEND_KEY_OFF: "Resend turned the saved key off: connect Resend again with a new Full access key",
+   RESEND_DOMAIN_NOT_VERIFIED: "Resend says the sending domain is not verified: press Check again on the Connections page",
+   RESEND_RATE_LIMIT: "Resend asked to slow down",
+   RESEND_DAILY_QUOTA: "Resend's daily sending limit for this account is reached (100 emails a day on Resend's free plan), so it waits for the next day",
+   RESEND_MONTHLY_QUOTA: "Resend's monthly sending limit for this account is reached, so it waits for the next month or a larger Resend plan",
+   RESEND_IN_FLIGHT: "Resend was still sending the first try of this email",
+   RESEND_KEY_REUSED: "an earlier try of this email may have gone out, so it is not sent again",
+   IDEMPOTENCY_KEY_EXPIRED: "an earlier try of this email may have gone out more than a day ago, so it is not sent again",
++  SENDER_CHANGED: "the email may already have gone out through the earlier sender, so it is not sent again through the new one",
+   RESEND_BAD_MESSAGE: "the email could not be made: check its subject, the from name and the contact's email address",
+   RESEND_ANSWER_INVALID: "Resend's answer could not be read",
+   RESEND_BOUNCED: "the email bounced: the address does not take mail",
+   RESEND_BOUNCED_SOFT: "the email bounced for now (for example a full mailbox)",
+   RESEND_FAILED: "Resend could not send the email",
+   RESEND_SUPPRESSED: "Resend has this address on its own block list",
+   RESEND_COMPLAINED: "the contact marked the email as spam, so marketing email to them stopped",
+   EMAIL_BOUNCED: "email to this address bounced before, so it is not emailed again until the address changes",
+   // appointments and Google Calendar (Task 22)
+   NO_APPOINTMENT: "there is no upcoming appointment to work from",
+diff --git a/src/lib/automation/step.ts b/src/lib/automation/step.ts
+index cc2e30f..73b53a8 100644
+--- a/src/lib/automation/step.ts
++++ b/src/lib/automation/step.ts
+@@ -903,23 +903,26 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
+     }
+     if (body !== out.body) {
+       const { error } = await ctx.db.update("messages", { body }).eq("id", begun.message_id!);
+       if (error) throw new DbError("record the text as sent", error.code);
+     }
+   }
+   const to = String(begun.to); // the address the gate checked (carry 11), never the contact read again
+   // Resend takes the step's idempotency key (Task 58, carry 8): an unclear outcome is tried again under it, never past the key's life
+   // (review C1: a send window, closed day, reconnect or quota hold can come between), so an older key is unknown and is never sent
+   const delivery: Delivery = channel === "email" && provider === "resend" ? "idempotent_key" : spec.delivery;
+-  const keyAt = delivery === "idempotent_key" ? keyFirstAt(ctx) : null;
+-  if (keyAt !== null && ctx.now - keyAt > IDEMPOTENCY_SAFE_MS) {
+-    await finish(ctx, begun.step_run_id, "unknown", null, "IDEMPOTENCY_KEY_EXPIRED", { node_id: nextNodeId(ctx.def, node.id) });
++  // a key taken by a provider that no longer sends this client's email (the owner switched senders, fix round 2) protects nothing: the
++  // new sender cannot know it, so that try too is unknown
++  const keyAt = channel === "email" ? keyFirstAt(ctx) : null;
++  const lost = keyAt === null ? null : delivery !== "idempotent_key" ? "SENDER_CHANGED" : ctx.now - keyAt > IDEMPOTENCY_SAFE_MS ? "IDEMPOTENCY_KEY_EXPIRED" : null;
++  if (lost) {
++    await finish(ctx, begun.step_run_id, "unknown", null, lost, { node_id: nextNodeId(ctx.def, node.id) });
+     return;
+   }
+   let providerId: string;
+   try {
+     if (ctx.demo) providerId = "demo";
+     else if (channel === "email") {
+       // one key for every try of this step (the message is made again after a refused try), so a sender that takes one sends it once
+       const idempotencyKey = `trifecta-step-${stepKey(ctx.run).replaceAll(":", "-")}`;
+       providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body, ...(headers && { headers }), ...sender, idempotencyKey })).providerId;
+     }
+diff --git a/supabase/migrations/20261013110850_resend_fixes_2.sql b/supabase/migrations/20261013110850_resend_fixes_2.sql
+new file mode 100644
+index 0000000..343b1c2
+--- /dev/null
++++ b/supabase/migrations/20261013110850_resend_fixes_2.sql
+@@ -0,0 +1,93 @@
++-- Automation engine Task 58, fix round 2 (task-58-re-review-1.md).
++--  * Correction to 20261013105546_resend_fixes.sql, whose comment says wait.key_first_at lasts exactly as long as the step's key: a
++--    person's Retry (private.enrollments_act) moves the run to a new visit, which is a new step key, but kept e.wait, so the old key's time
++--    stayed and the new key's first try could be judged by it. private.enrollments_act is re-created from its newest body
++--    (20261011175741_workflow_trash.sql) with key_first_at removed from wait when Retry or Skip moves the visit on; the person's Retry is
++--    their own choice to send again, as with Gmail's INTERRUPTED. engine_advance already replaces wait when the step ends. Revoke restated.
++
++create or replace function private.enrollments_act(p_ids bigint[], p_act text) returns int
++language plpgsql set search_path = ''
++as $$
++declare
++  v_ids bigint[];
++  s public.step_runs;
++  v_kind text := case p_act when 'retry' then 'retried' when 'skip' then 'skipped' when 'remove' then 'removed' end;
++begin
++  -- Retry and skip choose active or paused by workflows.enabled. Without a lock, under READ COMMITTED, a retry racing a switch-off
++  -- reads "on" and leaves an active run in a workflow that is off (the engine would then send), and a retry racing a switch-on
++  -- leaves a run paused with WORKFLOW_OFF in a workflow that is on. FOR KEY SHARE on the runs' workflows conflicts with the FOR UPDATE
++  -- that workflow_set_enabled, workflow_move_runs and workflow_publish take first (not with a draft save, FOR NO KEY UPDATE): a
++  -- switch in progress makes this wait, and the update below (a new statement, so a new snapshot) reads the committed value; a
++  -- switch that comes later waits for this transaction, then (again a new statement) sees and pauses or resumes these runs.
++  -- ORDER BY runs before the locking clause, so the workflows are locked in id order. Every other function here locks its one
++  -- workflow before any of its runs, so no lock cycle forms between them (nor with a concurrent move: this takes no run lock until
++  -- it holds every workflow lock it needs).
++  perform 1
++  from public.workflows w
++  where w.id in (select e.workflow_id from public.enrollments e
++                 where e.id = any (p_ids) and e.client_id = any (array(select private.admin_client_ids())))
++  order by w.id
++  for key share;
++
++  if p_act = 'remove' then
++    with changed as (
++      update public.enrollments e
++      set status = 'exited', error_code = 'REMOVED', ended_at = now()
++      where e.id = any (p_ids)
++        and e.client_id = any (array(select private.admin_client_ids()))
++        and e.status in ('active', 'paused', 'failed')
++      returning e.id)
++    select array_agg(id) into v_ids from changed;
++  else
++    -- EN46: a step that ran or may have is never run again by a person. The runs are locked (after their workflows, as every engine
++    -- function takes them); a send begun and never recorded is recorded as unknown first (it may have gone out), as engine_finish would;
++    -- then Retry moves past a step that is done or unknown, as Skip does. A step that failed (or never began) runs again.
++    v_ids := array(select e.id from public.enrollments e
++                   where e.id = any (p_ids)
++                     and e.client_id = any (array(select private.admin_client_ids()))
++                     and (e.status = 'failed' or (e.status = 'paused' and e.error_code is distinct from 'WORKFLOW_OFF'))
++                     -- Task 78 (EN78): a run of a workflow in the trash stays as it is until the workflow is restored
++                     and not exists (select 1 from public.workflows w where w.id = e.workflow_id and w.deleted_at is not null)
++                   order by e.id
++                   for update);
++    for s in
++      update public.step_runs x set status = 'unknown', error_code = 'INTERRUPTED'
++      from public.enrollments e
++      where e.id = any (v_ids) and x.client_id = e.client_id and x.enrollment_id = e.id and x.node_id = e.node_id and x.visit_no = e.visit_no
++        and x.status = 'started'
++      returning x.*
++    loop
++      update public.messages m set status = 'unknown', error_code = 'INTERRUPTED' where m.client_id = s.client_id and m.id = s.message_id;
++      perform private.engine_history(s.enrollment_id, 'step_unknown', 'INTERRUPTED', (select auth.uid()),
++                                     jsonb_strip_nulls(jsonb_build_object('step_run_id', s.id, 'message_id', s.message_id)));
++    end loop;
++
++    with changed as (
++      update public.enrollments e
++      set status = case when w.enabled or e.test then 'active' else 'paused' end,
++          error_code = case when w.enabled or e.test then null else 'WORKFLOW_OFF' end,
++          attempt = 0,
++          first_failed_at = null,
++          visit_no = e.visit_no + 1,
++          next_run_at = now(),
++          locked_until = null,  -- an executor that outlived its lease cannot hold the run a person moved on
++          wait = case when p_act = 'skip'
++                        or exists (select 1 from public.step_runs x
++                                   where x.enrollment_id = e.id and x.node_id = e.node_id and x.visit_no = e.visit_no and x.status in ('done', 'unknown'))
++                      then '{"skip": true}'::jsonb else e.wait - 'key_first_at' end,  -- a new visit is a new step key (Task 58 fix round 2)
++          pause_pending = null
++      from public.workflows w
++      where w.client_id = e.client_id and w.id = e.workflow_id
++        and e.id = any (v_ids)
++      returning e.id)
++    select array_agg(id) into v_ids from changed;
++  end if;
++
++  perform private.enrollment_events_add(v_ids, v_kind);
++  perform private.audit(c.agency_id, c.id, 'runs.' || v_kind, 'enrollment', null, null, jsonb_build_object('runs', x.n), (select auth.uid()))
++  from (select e.client_id, count(*) as n from public.enrollments e where e.id = any (v_ids) group by e.client_id) x
++  join public.clients c on c.id = x.client_id;
++  return coalesce(cardinality(v_ids), 0);
++end;
++$$;
++revoke execute on function private.enrollments_act(bigint[], text) from public, anon, authenticated, service_role;
+diff --git a/supabase/tests/resend_fixes.test.sql b/supabase/tests/resend_fixes.test.sql
+index 87e15c0..791cdad 100644
+--- a/supabase/tests/resend_fixes.test.sql
++++ b/supabase/tests/resend_fixes.test.sql
+@@ -1,13 +1,13 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(12);
++select plan(17);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+ -- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+ -- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+ do $$ begin
+   if statement_timestamp() = transaction_timestamp() then
+     raise exception 'run inside the test file''s transaction';
+   end if;
+   delete from public.agencies;
+@@ -55,12 +55,33 @@ create function pg_temp.hold(p_reason text, p_key timestamptz) returns boolean l
+ $$;
+ create function pg_temp.relock() returns void language sql as $$ update public.enrollments set locked_until = clock_timestamp() + interval '2 minutes' $$;
+ 
+ select ok(pg_temp.hold('TRANSIENT', '2026-10-13 10:00Z'), 'a hold with the key''s first time');
+ select pg_temp.relock();
+ select ok(pg_temp.hold('SEND_WINDOW', null), 'a later hold with none');
+ select pg_temp.relock();
+ select ok(pg_temp.hold('TRANSIENT', '2026-10-14 10:00Z'), 'a later hold with a later time');
+ select is((select wait ->> 'key_first_at' from enrollments)::timestamptz, '2026-10-13 10:00Z'::timestamptz, 'the earliest time is kept across holds');
+ 
++-- fix round 2: a person's Retry starts a new step key (a new visit), so the old key's time goes with it; the step's end clears it too
++insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111');
++insert into agency_members (agency_id, user_id, role) select id, '11111111-1111-1111-1111-111111111111', 'owner' from agencies;
++update enrollments set status = 'failed', error_code = 'RESEND_HTTP_500';
++create function pg_temp.as_owner() returns void language plpgsql as $$
++begin
++  perform set_config('request.jwt.claims', json_build_object('sub', '11111111-1111-1111-1111-111111111111', 'aal', 'aal2')::text, true);
++  perform set_config('role', 'authenticated', true);
++end $$;
++do $$ begin perform pg_temp.as_owner(); end $$;
++select is(public.enrollment_retry(array(select id from enrollments)), 1, 'the owner retries the run');
++reset role;
++select is((select (wait ? 'key_first_at') or visit_no <> 2 from enrollments), false, 'after a Retry (a new visit) the wait keeps no key time');
++update enrollments set status = 'active', error_code = null;
++select pg_temp.relock();
++select ok(pg_temp.hold('TRANSIENT', '2026-10-15 10:00Z'), 'a new key time on the new visit');
++select pg_temp.relock();
++select is((select (public.engine_apply(e.client_id, e.id, e.locked_until, e.node_id, e.visit_no, '{"kind": "none"}', '{"node_id": "n_next01"}') ->> 'applied')
++           from enrollments e), 'true', 'the step ends');
++select is((select wait ? 'key_first_at' from enrollments), false, 'the step''s end clears the key time');
++
+ select * from finish();
+ rollback;
+diff --git a/tests/unit/automation/step.test.ts b/tests/unit/automation/step.test.ts
+index 3a38184..aabe7d1 100644
+--- a/tests/unit/automation/step.test.ts
++++ b/tests/unit/automation/step.test.ts
+@@ -1311,20 +1311,38 @@ describe("email, links and staff notices (Task 21)", () => {
+     expect(soon.call("engine_finish")).toMatchObject({ p_status: "done" });
+     // a reached failure past the margin is unknown at once, never held for another try
+     email.send.mockImplementation(() => Promise.reject(new ProviderError("RESEND_HTTP_500", 500, true, null)));
+     const edge = stub();
+     await runStep(onResend(edge.db, { attempt: 1, first_failed_at: iso(NOW - 60_000), wait: { key_first_at: iso(NOW - 23 * 3_600_000 + 500) } }));
+     expect(edge.names()).not.toContain("engine_hold");
+     expect(edge.call("engine_finish")).toMatchObject({ p_status: "unknown", p_error_code: "RESEND_HTTP_500" });
+     email.send.mockImplementation(async () => ({ providerId: "p-1" }));
+   });
+ 
++  // Fix round 2: a try that may have reached Resend, then the owner switches the sender to Gmail: Gmail cannot know Resend's key, so the
++  // next try is unknown and never sent
++  test("a sender switch after a try that may have gone through Resend is unknown, never sent through the new sender", async () => {
++    const resend = { ...settings, email_provider: "resend" } as Tables<"messaging_settings">;
++    email.send.mockImplementation(() => Promise.reject(new ProviderError("RESEND_HTTP_500", 500, true, null)));
++    const first = stub();
++    const ctx = context(first.db, [mail("n_mail0001"), after]);
++    await runStep({ ...ctx, client: { ...ctx.client, settings: resend } });
++    expect(first.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_key_first_at: iso(NOW) });
++    // the owner chose Gmail meanwhile (the run's wait keeps the key's time)
++    email.send.mockClear();
++    email.send.mockImplementation(async () => ({ providerId: "p-1" }));
++    const next = stub();
++    await runStep(context(next.db, [mail("n_mail0001"), after], { wait: { key_first_at: iso(NOW - 60_000) } }));
++    expect(email.send).not.toHaveBeenCalled();
++    expect(next.call("engine_finish")).toMatchObject({ p_status: "unknown", p_error_code: "SENDER_CHANGED", p_next: { node_id: "n_after001" } });
++  });
++
+   // Review M1: Resend refused the key because an earlier try with it had another body: that try may have gone, so the step is unknown
+   test("Resend: a key used before with another body is unknown and the run goes on, with no on_fail", async () => {
+     const resend = { ...settings, email_provider: "resend" } as Tables<"messaging_settings">;
+     email.send.mockImplementation(() => Promise.reject(new ProviderError("RESEND_KEY_REUSED", 409, true, null)));
+     const db = stub();
+     const ctx = context(db.db, [mail("n_mail0001"), after]);
+     await runStep({ ...ctx, client: { ...ctx.client, settings: resend } });
+     expect(db.call("engine_finish")).toMatchObject({ p_status: "unknown", p_error_code: "RESEND_KEY_REUSED", p_next: { node_id: "n_after001" } });
+     expect(db.names()).not.toContain("engine_apply");
+     email.send.mockImplementation(async () => ({ providerId: "p-1" }));

@@ -202,3 +202,26 @@ No shared e2e helper or layout changed this round, so only the Resend and Connec
 ### Notes
 - The 1-hour margin before Resend's 24-hour key life is ours [A].
 - A step that ends `IDEMPOTENCY_KEY_EXPIRED` leaves its new message `unknown` (the earlier try's message is `failed` TRANSIENT, as any released try).
+
+## Fix round 2 (Retry key, sender switch)
+
+Status: DONE. Commit (staged by path, not pushed): 950c47a `fix(engine): a Retry drops the old key's time, and a sender switch after a try that may have gone through Resend is unknown, never sent again`.
+
+### Changes
+- New migration `20261013110850_resend_fixes_2.sql` (`npx supabase migration new resend_fixes_2`): `private.enrollments_act` re-created from its newest body (20261011175741_workflow_trash.sql; diff = one line) so Retry and Skip, which move the run to a new visit (a new step key), drop `key_first_at` from `wait`. The person's Retry is their own choice to send again, as with Gmail's INTERRUPTED. Revoke restated. Its header corrects 20261013105546's comment ("lasts exactly as long as the step's key": a Retry used to keep it).
+- `step.ts sendMessage`: an email step whose run carries `key_first_at` and whose sender is no longer the key's provider (not Resend now) finishes `unknown` with the new code `SENDER_CHANGED` and goes on, never sent through the new sender. REASON_TEXT: "the email may already have gone out through the earlier sender, so it is not sent again through the new one". The 23-hour check (IDEMPOTENCY_KEY_EXPIRED) is unchanged.
+
+### RED
+- pgTAP `resend_fixes.test.sql` (plan 12 → 17): 1 failed / 17 — "after a Retry (a new visit) the wait keeps no key time". The promised step-end assertion (engine_apply to the next node clears `key_first_at`) passed before the fix, as engine_advance replaces `wait`.
+- Unit `step.test.ts`: 1 failed / 101 — "a sender switch after a try that may have gone through Resend is unknown, never sent through the new sender" (Gmail sent it).
+
+### GREEN and gate (no db reset this round; the migration went in with `npx supabase migration up --local`)
+| Check | Result |
+|---|---|
+| pgTAP resend_fixes + workflow_functions + workflow_trash | 160/160 |
+| `npm run test:db` | 74 files, 4054 tests, PASS |
+| `npm test` | 169 files, 4464 passed |
+| `npm run test:int` (NODE_OPTIONS=--max-old-space-size=4096) | 35 files, 341 passed |
+| `npm run typecheck` / `npm run lint` | clean / clean |
+| `npm run gen:types` | no diff (no signature changed) |
+| `npm run demo:reset` | exit 0 |
