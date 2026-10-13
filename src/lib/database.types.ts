@@ -2447,6 +2447,11 @@ isOneToOne: false
 "set_member_role":
 { Args: { "p_client_ids"?: (number)[],"p_member_id": number,"p_role": string }; Returns: undefined
                            },
+"signed_document_counts":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "client_id": number,"signed": number
+            }[]
+                           },
 "signing_complete":
 { Args: { "p_client_id": number,"p_ip": string,"p_method": string,"p_signed_at": string,"p_signed_document_id": number,"p_signed_name": string,"p_signed_sha256": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
                            },
@@ -2471,8 +2476,13 @@ isOneToOne: false
               "client_id": number,"signer_id": number
             }[]
                            },
+"signing_email_states":
+{ Args: { "p_client_id": number,"p_request_ids": (number)[] }; Returns: {
+              "emailed": boolean,"last_code": string,"last_decision": string,"last_kind": string,"request_id": number
+            }[]
+                           },
 "signing_event_note":
-{ Args: { "p_client_id": number,"p_dest": string,"p_ip": string,"p_kind": string,"p_signer_id": number,"p_user_agent": string }; Returns: boolean
+{ Args: { "p_actor"?: string,"p_client_id": number,"p_dest": string,"p_ip": string,"p_kind": string,"p_signer_id": number,"p_user_agent": string }; Returns: boolean
                            },
 "signing_issue_token":
 { Args: { "p_client_id": number,"p_expires_at": string,"p_signer_id": number,"p_token_hash": string }; Returns: undefined

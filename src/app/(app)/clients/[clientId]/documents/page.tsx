@@ -1,10 +1,11 @@
 import { FileSignature, SearchX } from "lucide-react";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
-import { filterStatuses, SIGNING_FILTERS, SigningTable } from "@/components/signing-events";
+import { SigningTable } from "@/components/signing-events";
 import { SelectField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { getClient, param, parseId, signingRows } from "@/lib/data/load";
+import { filterStatuses, SIGNING_FILTERS } from "@/lib/signing/state";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Documents" };

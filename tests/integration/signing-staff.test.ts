@@ -7,7 +7,7 @@ import { PDFDocument } from "@pdfme/pdf-lib";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { fromBase64, seal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
@@ -30,7 +30,9 @@ import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { sendForSignature } from "@/lib/actions/signing";
 import { beginVaultUpload, finishVaultUpload } from "@/lib/actions/vault";
+import { signingContracts, signingReminderCount, signingRows } from "@/lib/data/load";
 import { resolveSigningLink } from "@/lib/signing/link";
+import { signingState } from "@/lib/signing/state";
 
 const admin = localAdmin();
 const stamp = randomUUID().slice(0, 8);
@@ -219,8 +221,8 @@ test("the staff download re-hashes and refuses a tampered copy (409, audited)", 
   expect(await tampered.text()).toBe("This file has changed since it was signed.");
   const signer = ok(await admin.from("signing_signers").select("id").eq("request_id", requestId).single(), "read the signer");
   expect(await kinds(signer.id)).toContain("tamper_detected");
-  const audit = ok(await admin.from("audit_log").select("object_id").eq("client_id", clientId).eq("action", "signing.tamper_detected"), "read the audit");
-  expect(audit).toContainEqual({ object_id: String(requestId) });
+  const audit = ok(await admin.from("audit_log").select("object_id, actor_user_id").eq("client_id", clientId).eq("action", "signing.tamper_detected"), "read the audit");
+  expect(audit).toContainEqual({ object_id: String(requestId), actor_user_id: owner.id }); // fix round 1 (M5): the member who found it
 
   // another client's request, or one not signed, is not found
   expect((await download(requestId + 1_000_000)).status).toBe(404);
@@ -239,4 +241,71 @@ test("document.signed starts a workflow that moves the deal to won", async () =>
   const signed = ok(await admin.from("signing_requests").select("id").eq("client_id", clientId).eq("status", "signed"), "count the signed requests");
   expect(signed.map((r) => r.id)).toContain(requestId);
   expect(fx.automationEvents({ id: clientId }, "document.signed")).toBe(signed.length); // one per signer
+});
+
+// ---------------------------------------------------------------- fix round 1 (task-84b-review.md)
+
+const stateOf = async (requestId: number) => {
+  const row = (await signingRows(owner.client as never, clientId, {})).find((r) => r.id === requestId)!;
+  return signingState(row.status, row.email).words;
+};
+
+// I1: "N of 3 sent" counts reminders that went, not the slots the sweep claimed
+test("the request page counts only reminders that went (no email sender connected: 0 sent)", async () => {
+  const { requestId, signerId } = await send();
+  ok(await admin.from("connections").update({ status: "invalid" }).eq("client_id", clientId).eq("provider", "google").select("id"), "disconnect Gmail");
+  try {
+    await age(requestId, signerId, 4);
+    await tick({ log: quiet });
+    const signer = ok(await admin.from("signing_signers").select("reminders_sent").eq("id", signerId).single(), "read the signer");
+    expect(signer.reminders_sent).toBe(1); // the slot was claimed
+    expect(await signingReminderCount(owner.client as never, clientId, signerId)).toBe(0); // nothing went
+  } finally {
+    ok(await admin.from("connections").update({ status: "connected" }).eq("client_id", clientId).eq("provider", "google").select("id"), "connect Gmail again");
+  }
+});
+
+// I2: the status is read in SQL, whatever the number of events (PostgREST returns at most 1,000 rows)
+test("a request with more than 1,000 email_blocked events still shows its correct latest status", async () => {
+  const day = (offset: number) => new Date(Date.now() + offset * DAY).toISOString().slice(0, 10);
+  ok(await admin.from("client_closed_days").insert({ client_id: clientId, label: "Closed", starts_on: day(-1), ends_on: day(1) }).select("id"), "close the business");
+  let held!: Awaited<ReturnType<typeof send>>;
+  try {
+    held = await send();
+  } finally {
+    ok(await admin.from("client_closed_days").delete().eq("client_id", clientId).select("id"), "open the business");
+  }
+  superuserQuery(
+    `insert into public.signing_events (client_id, signer_id, kind, at, detail) select ${clientId}, ${held.signerId}, 'email_blocked', now() + make_interval(secs => n / 10000.0), '{"code": "CLOSED_DAY", "decision": "hold"}' from generate_series(1, 1100) n returning 1`,
+  );
+  expect(await stateOf(held.requestId)).toBe("Not sent yet: the business is closed that day");
+  await age(held.requestId, held.signerId, 0, 2); // the daily retry is due
+  await tick({ log: quiet });
+  expect(mail.sent.at(-1)!.subject).toBe("Please sign: Service agreement");
+  expect(await stateOf(held.requestId)).toBe("Sent");
+});
+
+test("a blocked email stops retrying", async () => {
+  ok(await admin.from("contact_dnd").insert({ client_id: clientId, contact_id: contactId, channel: "email", source: "manual" }).select("id"), "turn email DND on");
+  let blocked!: Awaited<ReturnType<typeof send>>;
+  try {
+    blocked = await send();
+    await age(blocked.requestId, blocked.signerId, 1, 2);
+    await tick({ log: quiet });
+    expect((await kinds(blocked.signerId)).filter((k) => k === "email_blocked")).toHaveLength(1); // tried once, not again
+    expect(await stateOf(blocked.requestId)).toBe("Not sent yet: Do not disturb is on for this channel. It is not tried again until you send it again.");
+  } finally {
+    ok(await admin.from("contact_dnd").delete().eq("client_id", clientId).eq("contact_id", contactId).select("id"), "turn email DND off");
+  }
+});
+
+// M7: staff without the vault power are offered only their own fresh uploads that no request uses yet
+test("the send form offers staff without the vault power only their own unsent fresh uploads", async () => {
+  session.client = staff.client;
+  const own = await upload(await pdf());
+  expect((await signingContracts(staff.client as never, clientId, false, staff.id)).map((c) => c.id)).toEqual([own]);
+  const sent = await sendForSignature({ client_id: clientId, contact_id: contactId, opportunity_id: null, title: "Staff agreement", source: "upload", document_id: own, expires_in_days: 30, remind_every_days: 3, not_excluded: true });
+  expect(sent.ok).toBe(true);
+  expect(await signingContracts(staff.client as never, clientId, false, staff.id)).toEqual([]);
+  session.client = owner.client;
 });

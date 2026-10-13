@@ -30,7 +30,7 @@ const runLocal = (sql: string) =>
     encoding: "utf8",
     stdio: "pipe",
   });
-function superuserQuery(sql: string): unknown[] {
+export function superuserQuery(sql: string): unknown[] {
   return JSON.parse(runLocal(sql)) as unknown[];
 }
 

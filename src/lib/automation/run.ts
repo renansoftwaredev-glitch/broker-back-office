@@ -30,6 +30,7 @@ export const KICK_BUDGET_MS = 8_000;
 export const CLAIM_BATCH = 25;
 export const EVENT_BATCH = 50;
 export const REMINDER_BATCH = 20; // signing reminders claimed per tick [A]
+const REMINDER_MS = 1_000; // the budget one reminder is given [A]: a tick claims no more than its time left allows
 
 // The senders. Each connector task defines the interface it first needs: EmailSender lives in src/lib/connectors/email.ts (Task 21),
 // SmsSender in src/lib/connectors/sms.ts (Task 27). A sender given here (tests) replaces the client's own.
@@ -189,13 +190,17 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
   // a reminder, or the request email again when it was held. A client in the demo agency sends nothing. One reminder never fails the tick;
   // logs are codes and ids, never the address, the name or the link.
   async function reminders() {
+    const limit = Math.min(REMINDER_BATCH, Math.floor((deadline - Date.now()) / REMINDER_MS));
+    if (limit < 1) return;
     let due: { client_id: number; signer_id: number }[];
     try {
-      due = await rows(admin.rpc("signing_due_reminders", { p_limit: REMINDER_BATCH }), "claim the signing reminders");
+      due = await rows(admin.rpc("signing_due_reminders", { p_limit: limit }), "claim the signing reminders");
     } catch (error) {
       return log.error("engine: signing reminders could not be claimed", { code: failureCode(error) });
     }
     for (const row of due) {
+      // past the deadline no send starts: the slot stays claimed (at most once), and the next due slot comes as usual
+      if (Date.now() >= deadline) break;
       const db = scopedDb(admin, row.client_id);
       try {
         const client = await once(clients, row.client_id, () => readClient(admin, db, row.client_id));

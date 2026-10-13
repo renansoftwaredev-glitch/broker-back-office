@@ -185,14 +185,14 @@ select is(
                      'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz)',
                      'public.signing_paper_requested(bigint, bigint, text, text)', 'public.signing_document_key(bigint, bigint, uuid)',
                      'public.signing_message_begin(bigint, bigint, text, text, text)', 'public.signing_message_finish(bigint, bigint, text, text)',
-                     'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, text, text, text, text)',
+                     'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, text, text, text, text, uuid)',
                      'public.signing_issue_token(bigint, bigint, bytea, timestamptz)']) f,
         unnest(array['anon', 'authenticated']) r),
   array_fill(false, array[22]), 'service functions are refused to anon and authenticated');
 select is(
   (select array_agg(has_function_privilege('service_role', f, 'execute') order by f)
    from unnest(array['public.signing_viewed(bigint, bigint, text, text)', 'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz)',
-                     'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, text, text, text, text)',
+                     'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, text, text, text, text, uuid)',
                      'public.signing_issue_token(bigint, bigint, bytea, timestamptz)']) f),
   array[true, true, true, true, true], '... and granted to the service role');
 select is(

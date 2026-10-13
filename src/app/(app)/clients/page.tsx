@@ -19,12 +19,12 @@ export default async function ClientsPage({ searchParams }: PageProps<"/clients"
   const deletedView = owned.size > 0 && param(asked.status) === "deleted";
   // The generated type calls every column non-null; pack and kept_reason are null where they do not apply (DeletedClient).
   const deleted = deletedView ? (rows(await getDeletedClients(), "load the deleted clients") as DeletedClient[]) : [];
-  // the signed documents of each client, for the delete question (engine Task 84b): owners only, who are the ones asked.
-  // ponytail: one row per signed document, counted here; a count per client in SQL once an agency holds thousands
+  // the signed documents of each client, for the delete question (engine Task 84b): owners only, who are the ones asked; one count per
+  // client from SQL (fix round 1, M1), never a capped row read
   const signed = new Map<number, number>();
   if (owned.size > 0 && !deletedView) {
     const supabase = await createServerSupabase();
-    for (const r of rows(await supabase.from("signing_requests").select("client_id").eq("status", "signed"), "load the signed documents")) signed.set(r.client_id, (signed.get(r.client_id) ?? 0) + 1);
+    for (const r of rows(await supabase.rpc("signed_document_counts"), "load the signed documents")) signed.set(r.client_id, Number(r.signed));
   }
   const views: [string, string, boolean][] = [
     ["/clients", "All", !deletedView],

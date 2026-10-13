@@ -60,12 +60,14 @@ export async function GET(_request: Request, { params }: RouteContext<"/clients/
     if (!bytes || sha256Hex(bytes) !== row.signed_sha256.replace(/^\\x/, "")) {
       const signerId = row.signing_signers[0]?.id;
       if (signerId) {
+        const actor = (await supabase.auth.getClaims()).data?.claims.sub ?? null; // who found it, for the audit row (fix round 1, M5)
         const { error: noteError } = await scopedDb(admin, clientId).rpc("signing_event_note", {
           p_signer_id: signerId,
           p_kind: "tamper_detected",
           p_ip: null as unknown as string,
           p_user_agent: null as unknown as string,
           p_dest: null as unknown as string,
+          p_actor: actor as string,
         });
         if (noteError) throw new DbError("record the failed check", noteError.code);
       }

@@ -263,7 +263,7 @@ test("asking for paper stops reminders and alerts the sender", async () => {
   const due = ok(await admin.rpc("signing_due_reminders", { p_limit: 1000 }), "claim reminders");
   expect(due.some((d) => d.signer_id === link.signerId)).toBe(false);
   const alerts = ok(await admin.from("notifications").select("user_id, link").eq("engine_key", `signing:${link.requestId}:paper`), "read the alert");
-  expect(alerts).toEqual([{ user_id: owner.id, link: `/clients/${clientId}/contacts/${contactId}` }]);
+  expect(alerts).toEqual([{ user_id: owner.id, link: `/clients/${clientId}/documents/${link.requestId}` }]); // Task 84b fix round 1 (M4)
 });
 
 test("a link of a Deleted client is not found", async () => {

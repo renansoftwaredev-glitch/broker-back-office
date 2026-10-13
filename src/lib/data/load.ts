@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
-import type { SigningRow } from "@/components/signing-events";
+import type { EmailState, SigningRow } from "@/lib/signing/state";
 import { contactName } from "@/lib/contacts/phone";
 import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -133,7 +133,8 @@ export async function timelineSignings(
 }
 
 // Signing requests for a list (engine Task 84b), newest first, read with the member's own session: the client's (the Documents tab, by
-// status), a contact's or a deal's. Each carries its signer's sent and email events, so its status reads in words (signingState).
+// status), a contact's or a deal's. Each carries its signer's email outcome since its latest link, read in SQL (signing_email_states, fix
+// round 1 I2: never every event through PostgREST's row cap), so its status reads in words (signingState).
 export async function signingRows(
   supabase: Awaited<ReturnType<typeof createServerSupabase>>,
   clientId: number,
@@ -143,27 +144,14 @@ export async function signingRows(
 ): Promise<SigningRow[]> {
   let query = supabase
     .from("signing_requests")
-    .select("id, title, status, sent_at, signed_at, contact_id, contacts(first_name, last_name, email, phone), signing_signers(id)")
+    .select("id, title, status, sent_at, signed_at, contact_id, contacts(first_name, last_name, email, phone)")
     .match({ client_id: clientId, ...match })
     .order("sent_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(limit);
   if (statuses) query = query.in("status", statuses);
   const requests = rows(await query, "load the documents");
-  const signers = new Map(requests.flatMap((r) => r.signing_signers.map((s) => [s.id, r.id] as const)));
-  const events =
-    signers.size === 0
-      ? []
-      : rows(
-          await supabase
-            .from("signing_events")
-            .select("signer_id, kind, detail")
-            .eq("client_id", clientId)
-            .in("signer_id", [...signers.keys()])
-            .in("kind", ["sent", "email_sent", "email_blocked", "email_unknown"])
-            .order("id"),
-          "load the documents' emails",
-        );
+  const states = await signingEmailStates(supabase, clientId, requests.map((r) => r.id));
   return requests.map((r) => ({
     id: r.id,
     title: r.title,
@@ -172,12 +160,27 @@ export async function signingRows(
     signed_at: r.signed_at,
     contact_id: r.contact_id,
     contact: r.contacts ? contactName(r.contacts) : "",
-    events: events.filter((e) => signers.get(e.signer_id) === r.id).map(({ kind, detail }) => ({ kind, detail })),
+    email: states.get(r.id) ?? null,
   }));
 }
 
+/** Each request's email outcome since its latest link (signing_email_states, at most 500 requests a call), by request id. */
+export async function signingEmailStates(supabase: Awaited<ReturnType<typeof createServerSupabase>>, clientId: number, requestIds: number[]): Promise<Map<number, EmailState>> {
+  if (requestIds.length === 0) return new Map();
+  const found = rows(await supabase.rpc("signing_email_states", { p_client_id: clientId, p_request_ids: requestIds }), "load the documents' emails");
+  return new Map(found.map(({ request_id, ...state }) => [request_id, state]));
+}
+
+/** How many reminders went to the signer (its `reminded` events, written only when the provider took the email; fix round 1, I1). */
+export async function signingReminderCount(supabase: Awaited<ReturnType<typeof createServerSupabase>>, clientId: number, signerId: number): Promise<number> {
+  const result = await supabase.from("signing_events").select("id", { count: "exact", head: true }).match({ client_id: clientId, signer_id: signerId, kind: "reminded" });
+  ok(result, "count the reminders");
+  return result.count ?? 0;
+}
+
 // The saved contracts the send form offers (engine Task 84b): every stored contract of the client for a member with the vault power, else
-// only the member's own upload of the last 24 hours (signing_create's rule, review C2; the database checks it again). Newest first.
+// only the member's own upload of the last 24 hours that no request uses yet (signing_create's rule, review C2; the database checks it
+// again). Newest first.
 export async function signingContracts(
   supabase: Awaited<ReturnType<typeof createServerSupabase>>,
   clientId: number,
@@ -186,7 +189,11 @@ export async function signingContracts(
 ): Promise<{ id: number; file_name: string }[]> {
   let query = supabase.from("vault_documents").select("id, file_name").match({ client_id: clientId, class: "contract", status: "stored", source: "staff" });
   if (!vault) query = query.eq("uploaded_by", userId).gt("created_at", new Date(Date.now() - 86_400_000).toISOString());
-  return rows(await query.order("id", { ascending: false }).limit(50), "load the saved contracts");
+  const found = rows(await query.order("id", { ascending: false }).limit(50), "load the saved contracts");
+  if (vault || found.length === 0) return found;
+  // fix round 1 (M7): without the vault power, only an upload no request uses yet can be sent
+  const used = rows(await supabase.from("signing_requests").select("original_document_id").eq("client_id", clientId).in("original_document_id", found.map((d) => d.id)), "load the sent contracts");
+  return found.filter((d) => !used.some((u) => u.original_document_id === d.id));
 }
 
 // The calls the timeline's call lines point at ({"call_id": n}; engine Task 83), read with the member's own session. A call with a

@@ -130,3 +130,15 @@ test("a poll Google stopped marks its connection invalid under its lease, throug
   expect(rpcs.find((r) => r.name === "engine_poll_done")!.args).toMatchObject({ p_client_id: 7, p_cursor: "c-0", p_error_code: "GOOGLE_AUTH_REVOKED" });
   expect(logged).toEqual([["engine: a poll failed", { code: "GOOGLE_AUTH_REVOKED", connectionId: 41, clientId: 7 }]]);
 });
+
+// Task 84b fix round 1 (M3): the signing reminders claimed fit the budget left, so a short tick (the kick) does not claim sends it cannot make
+test("the signing reminders claimed fit the tick's budget", async () => {
+  const short = fakeAdmin();
+  await runEngine({ admin: short.admin, budgetMs: 3_000, log: quiet });
+  const limit = short.rpcs.find((r) => r.name === "signing_due_reminders")!.args.p_limit as number;
+  expect(limit).toBeGreaterThan(0);
+  expect(limit).toBeLessThanOrEqual(3);
+  const full = fakeAdmin();
+  await runEngine({ admin: full.admin, budgetMs: 35_000, log: quiet });
+  expect(full.rpcs.find((r) => r.name === "signing_due_reminders")!.args.p_limit).toBe(20);
+});

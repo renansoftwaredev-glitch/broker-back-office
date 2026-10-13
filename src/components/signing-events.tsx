@@ -4,49 +4,12 @@ import { StatusBadge } from "@/components/status-badge";
 import { reasonText } from "@/lib/automation/describe";
 import { formatDateTime } from "@/lib/format";
 import { isRecord } from "@/lib/record";
+import { type SigningRow, signingState } from "@/lib/signing/state";
 
-// Documents & Contracts for staff (engine Task 84b), the read-only parts: a request's status in words, its list, and its events (server
-// components; row-level security decides what the member reads).
+// Documents & Contracts for staff (engine Task 84b), the read-only parts: the requests' list and a request's events (server components;
+// row-level security decides what the member reads). The status words are src/lib/signing/state.ts.
 
 export type SigningEvent = { kind: string; at: string; ip: string | null; user_agent: string | null; detail: unknown };
-export type SigningRow = {
-  id: number;
-  title: string;
-  status: string;
-  sent_at: string;
-  signed_at: string | null;
-  contact_id: number | null;
-  contact: string;
-  events: Pick<SigningEvent, "kind" | "detail">[]; // the signer's email events and sent events, oldest first
-};
-
-const STATUS_WORDS: Record<string, string> = { sent: "Sent", viewed: "Opened", signed: "Signed", paper_requested: "Asked for paper", expired: "Expired" };
-
-/**
- * The request's status in words, and whether its latest link still waits for its email (a hold, a block or an unknown outcome since the
- * latest send, M2 and the Task 84a re-review N2): then Send again is offered.
- */
-export function signingState(row: Pick<SigningRow, "status" | "events">): { words: string; waiting: boolean } {
-  if (row.status !== "sent" && row.status !== "viewed") return { words: STATUS_WORDS[row.status] ?? row.status, waiting: false };
-  const latest = row.events.findLastIndex((e) => e.kind === "sent");
-  const since = row.events.slice(latest + 1).filter((e) => e.kind.startsWith("email_"));
-  const last = since.at(-1);
-  if (since.some((e) => e.kind === "email_sent")) return { words: STATUS_WORDS[row.status]!, waiting: false };
-  if (last?.kind === "email_unknown") return { words: "Not known whether the email went", waiting: true };
-  const code = last && isRecord(last.detail) && typeof last.detail.code === "string" ? last.detail.code : null;
-  return { words: code ? `Not sent yet: ${reasonText(code)}` : "Not sent yet", waiting: true };
-}
-
-export const SIGNING_FILTERS = [
-  ["", "All"],
-  ["waiting", "Waiting for a signature"],
-  ["signed", "Signed"],
-  ["paper_requested", "Asked for paper"],
-  ["expired", "Expired"],
-] as const;
-/** The request statuses a filter value reads (an unknown value reads all). */
-export const filterStatuses = (filter: string): string[] | null =>
-  filter === "waiting" ? ["sent", "viewed"] : ["signed", "paper_requested", "expired"].includes(filter) ? [filter] : null;
 
 /** The requests as a table: title (to its page), contact, status in words (with Send again while its email waits), sent, signed. */
 export function SigningTable({ clientId, rows, timeZone, caption }: { clientId: number; rows: SigningRow[]; timeZone: string; caption: string }) {
@@ -63,7 +26,7 @@ export function SigningTable({ clientId, rows, timeZone, caption }: { clientId: 
         </thead>
         <tbody>
           {rows.map((row) => {
-            const state = signingState(row);
+            const state = signingState(row.status, row.email);
             return (
               <tr key={row.id}>
                 <th scope="row" className="min-w-40 [overflow-wrap:anywhere]">
