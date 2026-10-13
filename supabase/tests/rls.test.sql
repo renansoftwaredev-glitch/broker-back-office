@@ -132,6 +132,8 @@ insert into connections (client_id, provider) select id, 'google' from clients;
 insert into messaging_settings (client_id) select id from clients;
 -- the client's Twilio numbers (Task 27; written by the engine after the admin check): one per client
 insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+1312555' || lpad((id % 10000)::text, 4, '0'), 'PN' || md5(id::text) from clients;
+-- calls (Task 83; written by call_record only): one per client, on its number
+insert into calls (client_id, phone_number_id, provider, provider_call_id, direction) select client_id, id, 'twilio', 'CA' || md5(id::text), 'in' from phone_numbers;
 -- do not disturb (Task 28b; written by contact_dnd_set, contact_dnd_auto and the opt-out functions only): one row per contact
 insert into contact_dnd (client_id, contact_id, channel, source) select client_id, id, 'sms', 'manual' from contacts;
 -- A2P registrations (Task 29; owners and admins write the form, the engine the rest): one per client
@@ -437,7 +439,7 @@ select is(
               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log', 'client_grants',
                                  'vault_documents', 'vault_values', 'vault_access_log', 'authorizations', 'submissions', 'deal_fees', 'commissions',
                                  'commission_events', 'client_fee_defaults', 'client_plans', 'usage_counters', 'workflow_versions', 'enrollments', 'step_runs',
-                                 'enrollment_events', 'messages', 'connections', 'enrollment_jobs', 'phone_numbers', 'contact_dnd') then 'SELECT'
+                                 'enrollment_events', 'messages', 'connections', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'calls') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows',
                                  'messaging_settings', 'clients', 'a2p_registrations')

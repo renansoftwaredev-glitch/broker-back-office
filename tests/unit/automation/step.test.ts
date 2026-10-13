@@ -154,6 +154,7 @@ function context(db: ScopedDb, nodes: WorkflowNode[], run: Partial<Tables<"enrol
       pause_pending: null,
       expired_leases: 0,
       caused_by_event_id: null,
+      from_call: false,
       trigger_id: "t_created1",
       started_by: null,
       job_id: null,

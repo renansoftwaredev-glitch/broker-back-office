@@ -271,6 +271,38 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"calls": {
+                  Row: {
+                    "answered": boolean | null,"client_id": number,"contact_id": number | null,"created_at": string,"direction": string,"duration_seconds": number | null,"id": number,"keyword": string | null,"landing_page": string | null,"outcome": string | null,"phone_number_id": number | null,"provider": string,"provider_call_id": string,"source": string | null,"started_at": string | null,"updated_at": string,"voicemail_ref": string | null,"voicemail_seconds": number | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "answered"?: boolean | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"direction": string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"outcome"?: string | null,"phone_number_id"?: number | null,"provider": string,"provider_call_id": string,"source"?: string | null,"started_at"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null
+                  }
+                  Update: {
+                    "answered"?: boolean | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"outcome"?: string | null,"phone_number_id"?: number | null,"provider"?: string,"provider_call_id"?: string,"source"?: string | null,"started_at"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "calls_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "calls_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "calls_client_id_phone_number_id_fkey"
+      columns: ["client_id","phone_number_id"]
+isOneToOne: false
+      referencedRelation: "phone_numbers"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"client_assignments": {
                   Row: {
                     "agency_id": number,"client_id": number,"created_at": string,"id": number,"updated_at": string,"user_id": string
@@ -797,14 +829,14 @@ isOneToOne: false
                   ]
                 },"enrollments": {
                   Row: {
-                    "attempt": number,"caused_by_event_id": number | null,"client_id": number,"contact_id": number | null,"created_at": string,"ended_at": string | null,"error_code": string | null,"expired_leases": number,"first_failed_at": string | null,"goto_counts": NonNullable<Json>,"id": number,"job_id": number | null,"locked_until": string | null,"next_run_at": string | null,"node_id": string | null,"pause_pending": string | null,"reentry_pending": boolean,"reentry_trigger_id": string | null,"reentry_vars": Json | null,"started_at": string,"started_by": string | null,"status": string,"subject_id": number,"subject_type": string,"test": boolean,"trigger_id": string | null,"updated_at": string,"vars": NonNullable<Json>,"version_id": number | null,"visit_no": number,"wait": NonNullable<Json>,"workflow_id": number
+                    "attempt": number,"caused_by_event_id": number | null,"client_id": number,"contact_id": number | null,"created_at": string,"ended_at": string | null,"error_code": string | null,"expired_leases": number,"first_failed_at": string | null,"from_call": boolean,"goto_counts": NonNullable<Json>,"id": number,"job_id": number | null,"locked_until": string | null,"next_run_at": string | null,"node_id": string | null,"pause_pending": string | null,"reentry_pending": boolean,"reentry_trigger_id": string | null,"reentry_vars": Json | null,"started_at": string,"started_by": string | null,"status": string,"subject_id": number,"subject_type": string,"test": boolean,"trigger_id": string | null,"updated_at": string,"vars": NonNullable<Json>,"version_id": number | null,"visit_no": number,"wait": NonNullable<Json>,"workflow_id": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "attempt"?: number,"caused_by_event_id"?: number | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"error_code"?: string | null,"expired_leases"?: number,"first_failed_at"?: string | null,"goto_counts"?: NonNullable<Json>,"id"?: never,"job_id"?: number | null,"locked_until"?: string | null,"next_run_at"?: string | null,"node_id"?: string | null,"pause_pending"?: string | null,"reentry_pending"?: boolean,"reentry_trigger_id"?: string | null,"reentry_vars"?: Json | null,"started_at"?: string,"started_by"?: string | null,"status"?: string,"subject_id": number,"subject_type": string,"test"?: boolean,"trigger_id"?: string | null,"updated_at"?: string,"vars"?: NonNullable<Json>,"version_id"?: number | null,"visit_no"?: number,"wait"?: NonNullable<Json>,"workflow_id": number
+                    "attempt"?: number,"caused_by_event_id"?: number | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"error_code"?: string | null,"expired_leases"?: number,"first_failed_at"?: string | null,"from_call"?: boolean,"goto_counts"?: NonNullable<Json>,"id"?: never,"job_id"?: number | null,"locked_until"?: string | null,"next_run_at"?: string | null,"node_id"?: string | null,"pause_pending"?: string | null,"reentry_pending"?: boolean,"reentry_trigger_id"?: string | null,"reentry_vars"?: Json | null,"started_at"?: string,"started_by"?: string | null,"status"?: string,"subject_id": number,"subject_type": string,"test"?: boolean,"trigger_id"?: string | null,"updated_at"?: string,"vars"?: NonNullable<Json>,"version_id"?: number | null,"visit_no"?: number,"wait"?: NonNullable<Json>,"workflow_id": number
                   }
                   Update: {
-                    "attempt"?: number,"caused_by_event_id"?: number | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"error_code"?: string | null,"expired_leases"?: number,"first_failed_at"?: string | null,"goto_counts"?: NonNullable<Json>,"id"?: never,"job_id"?: number | null,"locked_until"?: string | null,"next_run_at"?: string | null,"node_id"?: string | null,"pause_pending"?: string | null,"reentry_pending"?: boolean,"reentry_trigger_id"?: string | null,"reentry_vars"?: Json | null,"started_at"?: string,"started_by"?: string | null,"status"?: string,"subject_id"?: number,"subject_type"?: string,"test"?: boolean,"trigger_id"?: string | null,"updated_at"?: string,"vars"?: NonNullable<Json>,"version_id"?: number | null,"visit_no"?: number,"wait"?: NonNullable<Json>,"workflow_id"?: number
+                    "attempt"?: number,"caused_by_event_id"?: number | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"ended_at"?: string | null,"error_code"?: string | null,"expired_leases"?: number,"first_failed_at"?: string | null,"from_call"?: boolean,"goto_counts"?: NonNullable<Json>,"id"?: never,"job_id"?: number | null,"locked_until"?: string | null,"next_run_at"?: string | null,"node_id"?: string | null,"pause_pending"?: string | null,"reentry_pending"?: boolean,"reentry_trigger_id"?: string | null,"reentry_vars"?: Json | null,"started_at"?: string,"started_by"?: string | null,"status"?: string,"subject_id"?: number,"subject_type"?: string,"test"?: boolean,"trigger_id"?: string | null,"updated_at"?: string,"vars"?: NonNullable<Json>,"version_id"?: number | null,"visit_no"?: number,"wait"?: NonNullable<Json>,"workflow_id"?: number
                   }
                   Relationships: [
                     {
@@ -1211,14 +1243,14 @@ isOneToOne: false
                   ]
                 },"phone_numbers": {
                   Row: {
-                    "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"id": number,"provider": string,"provider_ref": string,"updated_at": string
+                    "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"forward_to": (string)[],"id": number,"provider": string,"provider_ref": string,"ring_seconds": number,"updated_at": string,"voice_on": boolean,"voicemail_greeting": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "bought_in_app"?: boolean,"client_id": number,"created_at"?: string,"e164": string,"id"?: never,"provider": string,"provider_ref": string,"updated_at"?: string
+                    "bought_in_app"?: boolean,"client_id": number,"created_at"?: string,"e164": string,"forward_to"?: (string)[],"id"?: never,"provider": string,"provider_ref": string,"ring_seconds"?: number,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
                   }
                   Update: {
-                    "bought_in_app"?: boolean,"client_id"?: number,"created_at"?: string,"e164"?: string,"id"?: never,"provider"?: string,"provider_ref"?: string,"updated_at"?: string
+                    "bought_in_app"?: boolean,"client_id"?: number,"created_at"?: string,"e164"?: string,"forward_to"?: (string)[],"id"?: never,"provider"?: string,"provider_ref"?: string,"ring_seconds"?: number,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
                   }
                   Relationships: [
                     {
@@ -1881,6 +1913,9 @@ isOneToOne: false
 "authorization_scope_required":
 { Args: { "p_kind": string }; Returns: (string)[]
                            },
+"call_record":
+{ Args: { "p_call": Json,"p_client_id": number }; Returns: number
+                           },
 "claim_sync_job":
 { Args: Record<PropertyKey, never>; Returns: {
               "client_id": number,
@@ -2048,6 +2083,7 @@ isOneToOne: false
 "error_code": string | null,
 "expired_leases": number,
 "first_failed_at": string | null,
+"from_call": boolean,
 "goto_counts": NonNullable<Json>,
 "id": number,
 "job_id": number | null,
@@ -2259,6 +2295,12 @@ isOneToOne: false
                            },
 "notification_add":
 { Args: { "p_client_id": number,"p_engine_key": string,"p_link": string,"p_text": string,"p_user_id": string,"p_workflow_id"?: number }; Returns: undefined
+                           },
+"number_calls_set":
+{ Args: { "p_actor": string,"p_before": Json,"p_client_id": number,"p_forward_to": (string)[],"p_greeting": string,"p_phone_number_id": number,"p_ring_seconds": number,"p_voice_on": boolean }; Returns: undefined
+                           },
+"number_voice_before":
+{ Args: { "p_client_id": number,"p_phone_number_id": number }; Returns: Json
                            },
 "oauth_state_consume":
 { Args: { "p_state": string }; Returns: {
