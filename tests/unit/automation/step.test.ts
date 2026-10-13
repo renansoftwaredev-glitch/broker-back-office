@@ -580,6 +580,15 @@ describe("a time around the appointment", () => {
     expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
   });
 
+  // Re-review 1: the on-time margin never reaches past the visit's start: a wait 1 minute before the visit reached 3 minutes late is late
+  test("a wait a minute before the visit reached 3 minutes late follows if_passed", async () => {
+    const oneMinute = (): WorkflowNode => ({ id: "n_wait0001", type: "wait", wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -1 }, max_days: 30, if_passed: "skip" }) as WorkflowNode;
+    const remind: WorkflowNode = { id: "n_remind01", type: "action", kind: "add_tag", params: { tag: "reminded" } };
+    const db = stub({}, null, null, appointment(NOW - 2 * 60_000));
+    await runStep(context(db.db, [oneMinute(), remind, after], forAppointment));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+  });
+
   test("at its time: an appointment unchanged (or moved earlier) goes on", async () => {
     for (const start of [NOW + DAY_MS, NOW + DAY_MS - 3_600_000]) {
       const db = stub({}, null, null, appointment(start, "confirmed"));

@@ -459,8 +459,10 @@ async function runRecordWait(ctx: StepContext, node: WaitNode, w: Extract<WaitNo
     return apply(ctx, NONE, { node_id: node.id, next_run_at: time, wait: { node: node.id, event: CHANGED, timeout_at: time, appointment: appointment.id } });
   };
   if (!armed) {
-    // EN116: reached within a few minutes after its time (the step before it ended right then, and the tick ran a little later), it is on time
-    if (until <= ctx.now) return until >= ctx.now - ON_TIME_MS ? void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) })) : passed(ctx, node);
+    // EN116: reached within a few minutes after its time (the step before it ended right then, and the tick ran a little later), it is on
+    // time; a time before the visit gets no more margin than it had before the start (re-review 1: "1 minute before" never runs after it)
+    const margin = w.offset_minutes < 0 ? Math.min(ON_TIME_MS, -w.offset_minutes * MINUTE) : ON_TIME_MS;
+    if (until <= ctx.now) return until >= ctx.now - margin ? void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) })) : passed(ctx, node);
     if (until - ctx.now > node.max_days * DAY) return void (await stop(ctx, "exited", "WAIT_MAX"));
     return void (await arm(false));
   }
