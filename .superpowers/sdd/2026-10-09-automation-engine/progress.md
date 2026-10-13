@@ -651,3 +651,5 @@ Task 81: fix round 1/5 (4 addressed, 0 open; commits 722579f..61d1ddd).
 Task 81: minor (deferred): the live step-override from-name path is unit-tested only (integration covers the workflow default; same senderDetails call); M5 has no dedicated test.
 Task 81: complete (commits 297283e..61d1ddd, review approved; 4 minors fixed in round 1, M4/M6 deferred).
 Task 23: implementer dispatched (opus; brief, carries 1–8; closes phase E2 with the full gate).
+Task 23: BASE 5b60c12.
+Task 27: brief extracted (task-27-brief.md); verify-first dispatched (sonnet, Twilio official pages → task-27-verify.md). Carries from EN99 (generic disconnectProvider built here to Task 26's interface) and FR66 (client's own Twilio) to be written after verify.
