@@ -121,3 +121,21 @@ test("the tracked review link (Task 21) needs the client's review link", () => {
   expect(placeholderGaps(def([email("Tell us: {{review.link}}")]), { ...ctx, client: { ...ctx.client, review_url: null } })).toEqual(["business.review_link"]);
   expect(placeholderGaps(def([email("Tell us: {{review.link}}")]), { ...ctx, client: { ...ctx.client, review_url: "https://g.page/r/x" } })).toEqual([]);
 });
+
+// Task 30: a text with an email fallback needs an email sender too, its fallback's values count as the text's do, and until texts can go
+// the list says email goes in their place (gate 5 refuses a text until A2P is approved on the texting provider, and the step sends its email)
+test("a text with an email fallback also needs email, reads the fallback's values, and says email goes until texts can", () => {
+  const both: WorkflowNode = {
+    id: "n_text0002",
+    type: "action",
+    kind: "send_sms",
+    params: { body: "On our way", email_fallback: { subject: "On our way", body: "Call {{business.phone}}" } },
+    purpose: "transactional",
+  };
+  expect(neededConnectors(def([both]))).toEqual(["sms_provider", "email_provider"]);
+  expect(connectionProviders(neededConnectors(def([both])), gmail)).toEqual(["google", "twilio"]);
+  expect(placeholderGaps(def([both]), ctx)).toEqual(["business.phone"]);
+  expect(workflowNeeds(def([both]), { ...ready, sms: false, a2p: "not_started" })).toEqual(["Connect Twilio to send texts (email goes until then)", "Texts go by email until A2P is approved"]);
+  // one text without a fallback keeps the plain words
+  expect(workflowNeeds(def([both, sms]), { ...ready, sms: false, a2p: "not_started" })).toEqual(["Connect Twilio to send texts", "Texts wait for A2P approval"]);
+});

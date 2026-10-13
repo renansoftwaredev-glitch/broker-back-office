@@ -891,6 +891,8 @@ async function seedWorkflows(db: Db, owner: DemoUser, plan: DemoClient, wf: Demo
     for (const step of run.steps) {
       const { node, at } = step;
       const then = later(at, 5);
+      // a text the gate refused first (Task 30): its line is written once the email's engine_begin answers, before the step's own
+      if (step.textBlocked) out.push(line(node, at, "blocked", step.textBlocked, { channel: "sms", then: "email" }));
       if (step.did === "deal") out.push(line(node, at, "step_done", null, { kind: "deal_create", opportunity_id: made.get(step)! }));
       else if (step.did === "tag") out.push(line(node, at, "step_done", null, { kind: "tag_add", contact_id: contactOf(run) }));
       else if (step.did === "message") out.push(line(node, at, "step_done", null, { message_id: message.get(step)!, step_run_id: stepRun.get(step)! }));

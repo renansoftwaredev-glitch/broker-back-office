@@ -18,11 +18,14 @@
         {
           "id": "n_reply01",
           "type": "action",
-          "kind": "send_email",
+          "kind": "send_sms",
           "purpose": "transactional",
           "params": {
-            "subject": "We got your request",
-            "body": "Hi {{contact.first_name}}, thanks for contacting {{business.name}}. We will get back to you shortly. If it is urgent, call us at {{business.phone}}."
+            "body": "Hi {{contact.first_name}}, thanks for contacting {{business.name}}. We got your request and will get back to you shortly. If it is urgent, call us at {{business.phone}}.",
+            "email_fallback": {
+              "subject": "We got your request",
+              "body": "Hi {{contact.first_name}}, thanks for contacting {{business.name}}. We will get back to you shortly. If it is urgent, call us at {{business.phone}}."
+            }
           },
           "on_fail": { "mode": "task" }
         },
@@ -37,11 +40,14 @@
               {
                 "id": "n_nudge01",
                 "type": "action",
-                "kind": "send_email",
+                "kind": "send_sms",
                 "purpose": "transactional",
                 "params": {
-                  "subject": "Following up on your request",
-                  "body": "Hi {{contact.first_name}}, we have not heard back from you yet. Reply to this email with a good time to talk, or call us at {{business.phone}}."
+                  "body": "Hi {{contact.first_name}}, following up on your request to {{business.name}}. Reply with a good time to talk, or call us at {{business.phone}}.",
+                  "email_fallback": {
+                    "subject": "Following up on your request",
+                    "body": "Hi {{contact.first_name}}, we have not heard back from you yet. Reply to this email with a good time to talk, or call us at {{business.phone}}."
+                  }
                 },
                 "on_fail": { "mode": "task" }
               }
@@ -70,12 +76,15 @@
         {
           "id": "n_confirm1",
           "type": "action",
-          "kind": "send_email",
+          "kind": "send_sms",
           "purpose": "transactional",
           "content_class": "appointment",
           "params": {
-            "subject": "Your appointment with {{business.name}}",
-            "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}."
+            "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}.",
+            "email_fallback": {
+              "subject": "Your appointment with {{business.name}}",
+              "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}."
+            }
           },
           "on_fail": { "mode": "task" }
         },
@@ -89,12 +98,15 @@
         {
           "id": "n_remind01",
           "type": "action",
-          "kind": "send_email",
+          "kind": "send_sms",
           "purpose": "transactional",
           "content_class": "appointment",
           "params": {
-            "subject": "Reminder: your appointment with {{business.name}}",
-            "body": "Hi {{contact.first_name}}, this is a reminder of your appointment with {{business.name}} on {{appointment.when}}. Reply to this email to confirm, or call us at {{business.phone}} if you need to change it."
+            "body": "Hi {{contact.first_name}}, a reminder of your appointment with {{business.name}} on {{appointment.when}}. Reply C to confirm or R to reschedule.",
+            "email_fallback": {
+              "subject": "Reminder: your appointment with {{business.name}}",
+              "body": "Hi {{contact.first_name}}, this is a reminder of your appointment with {{business.name}} on {{appointment.when}}. Reply to this email to confirm, or call us at {{business.phone}} if you need to change it."
+            }
           },
           "on_fail": { "mode": "task" }
         },
@@ -128,12 +140,15 @@
         {
           "id": "n_remind02",
           "type": "action",
-          "kind": "send_email",
+          "kind": "send_sms",
           "purpose": "transactional",
           "content_class": "appointment",
           "params": {
-            "subject": "Reminder: your appointment with {{business.name}}",
-            "body": "Hi {{contact.first_name}}, see you soon: your appointment with {{business.name}} is on {{appointment.when}}. If anything changes, call us at {{business.phone}}."
+            "body": "Hi {{contact.first_name}}, see you soon: your appointment with {{business.name}} is on {{appointment.when}}. If anything changes, call us at {{business.phone}}.",
+            "email_fallback": {
+              "subject": "Reminder: your appointment with {{business.name}}",
+              "body": "Hi {{contact.first_name}}, see you soon: your appointment with {{business.name}} is on {{appointment.when}}. If anything changes, call us at {{business.phone}}."
+            }
           },
           "on_fail": { "mode": "task" }
         }
@@ -193,11 +208,14 @@
         {
           "id": "n_review01",
           "type": "action",
-          "kind": "send_email",
+          "kind": "send_sms",
           "purpose": "marketing",
           "params": {
-            "subject": "How did we do?",
-            "body": "Hi {{contact.first_name}}, thank you for choosing {{business.name}}. If you have a minute, we would like to hear how it went. You can leave a review here: {{review.link}}"
+            "body": "Hi {{contact.first_name}}, thank you for choosing {{business.name}}. If you have a minute, we would like to hear how it went: {{review.link}}",
+            "email_fallback": {
+              "subject": "How did we do?",
+              "body": "Hi {{contact.first_name}}, thank you for choosing {{business.name}}. If you have a minute, we would like to hear how it went. You can leave a review here: {{review.link}}"
+            }
           },
           "on_fail": { "mode": "task" }
         },
@@ -205,11 +223,14 @@
         {
           "id": "n_review02",
           "type": "action",
-          "kind": "send_email",
+          "kind": "send_sms",
           "purpose": "marketing",
           "params": {
-            "subject": "A quick review for {{business.name}}?",
-            "body": "Hi {{contact.first_name}}, if you have not had a chance yet, you can leave a review of {{business.name}} here: {{review.link}}"
+            "body": "Hi {{contact.first_name}}, if you have not had a chance yet, you can leave a review of {{business.name}} here: {{review.link}}",
+            "email_fallback": {
+              "subject": "A quick review for {{business.name}}?",
+              "body": "Hi {{contact.first_name}}, if you have not had a chance yet, you can leave a review of {{business.name}} here: {{review.link}}"
+            }
           },
           "on_fail": { "mode": "task" }
         }

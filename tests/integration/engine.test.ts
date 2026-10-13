@@ -667,28 +667,20 @@ test("a marketing message naming payment terms becomes a task, even when on_fail
 });
 
 test("a text the gate blocks goes out as the step's email fallback", async () => {
-  // Task 30 adds email_fallback to send_sms; until then the test widens the step's params for itself.
-  const sms = ACTIONS.find((a) => a.kind === "send_sms")!;
-  const original = sms.params;
-  sms.params = z.strictObject({ body: z.string(), email_fallback: z.strictObject({ subject: z.string(), body: z.string() }).optional() });
-  try {
-    const c = await client("Fallback");
-    await emailSettings(c.id);
-    await publishWorkflow(
-      fx,
-      c,
-      flow([created], [{ id: "n_text0001", type: "action", kind: "send_sms", params: { body: "Your visit is set.", email_fallback: { subject: "Your visit", body: "Hi {{contact.first_name}}, your visit is set." } }, purpose: "transactional" }]),
-    );
-    await contact(c.id, { email: "ana@example.test", phone: "+12125550177" }); // no text consent
-    const mail = fakeEmail();
-    const text = fakeSms();
-    await tick({ providers: { email: mail.sender, sms: text.sender } });
-    expect(text.sent).toHaveLength(0);
-    expect(mail.sent).toEqual([{ to: "ana@example.test", subject: "Your visit", body: "Hi Ana, your visit is set." }]);
-    expect(ok(await admin.from("messages").select("channel, status").eq("client_id", c.id), "read the messages")).toEqual([{ channel: "email", status: "sent" }]);
-  } finally {
-    sms.params = original;
-  }
+  const c = await client("Fallback");
+  await emailSettings(c.id);
+  await publishWorkflow(
+    fx,
+    c,
+    flow([created], [{ id: "n_text0001", type: "action", kind: "send_sms", params: { body: "Your visit is set.", email_fallback: { subject: "Your visit", body: "Hi {{contact.first_name}}, your visit is set." } }, purpose: "transactional" }]),
+  );
+  await contact(c.id, { email: "ana@example.test", phone: "+12125550177" }); // no text consent
+  const mail = fakeEmail();
+  const text = fakeSms();
+  await tick({ providers: { email: mail.sender, sms: text.sender } });
+  expect(text.sent).toHaveLength(0);
+  expect(mail.sent).toEqual([{ to: "ana@example.test", subject: "Your visit", body: "Hi Ana, your visit is set." }]);
+  expect(ok(await admin.from("messages").select("channel, status").eq("client_id", c.id), "read the messages")).toEqual([{ channel: "email", status: "sent" }]);
 });
 
 test("branches follow the contact's fields", async () => {

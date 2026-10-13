@@ -129,14 +129,23 @@ const coreActions: ActionSpec[] = [
     connector: "core",
     group: "Messages",
     label: "Send text",
-    params: z.strictObject({ body: text("the message", 1_600) }),
+    // Task 30: the email sent in its place when the gate refuses the text with an email fallback (before A2P approval, no consent to
+    // texts, Do not disturb on texts, a status-only client's text: spec section 7); it goes through its own gate
+    params: z.strictObject({
+      body: text("the message", 1_600),
+      email_fallback: z.strictObject({ subject: text("the email's subject", 200), body: text("the email's message", 10_000) }, "Enter the email's subject and message").optional(),
+    }),
     delivery: "at_most_once",
     sends: "sms",
     needs: "sms_provider",
     defaultOnFail: "task",
-    textFields: ["body"],
-    fields: [{ key: "body", label: "Message", input: "textarea", help: placeholders }],
-    describe: ({ body }) => `Send the text "${clip(body)}"`,
+    textFields: ["body", "email_fallback.subject", "email_fallback.body"],
+    fields: [
+      { key: "body", label: "Message", input: "textarea", help: placeholders },
+      { key: "email_fallback.subject", label: "Email subject, when a text cannot go (optional)", input: "text", help: "Fill both email boxes to send an email when a text is not allowed, for example before texting is approved." },
+      { key: "email_fallback.body", label: "Email message, when a text cannot go (optional)", input: "textarea", help: placeholders },
+    ],
+    describe: ({ body, email_fallback }) => `Send the text "${clip(body)}"${email_fallback ? `, or the email "${clip(email_fallback.subject)}" when a text cannot go` : ""}`,
   }),
   defineAction({
     kind: "internal_notice",
@@ -518,6 +527,16 @@ const coreTriggers: TriggerSpec[] = [
   appointmentTrigger("appointment.changed", "Appointment changed", "An appointment's time changes"),
   appointmentTrigger("appointment.no_show", "Appointment no-show", "An appointment is marked no-show"),
   appointmentTrigger("appointment.completed", "Appointment completed", "An appointment is marked completed"),
+  // Task 30 (Task 28's carry): a text from the contact (every provider, handleInboundSms) or a person's "Mark replied" (Task 23)
+  defineTrigger({
+    kind: "message.replied",
+    connector: "core",
+    label: "Reply received",
+    subjects: ["contact"],
+    params: z.strictObject({}),
+    fields: [],
+    describe: () => "A contact replies",
+  }),
   // Task 29: a2p_status_set adds one event per change, in the client (subject the client) and on its onboarding deal in the agency's alert
   // client (subject that deal), with the status's label for {{event.status_label}}.
   defineTrigger({

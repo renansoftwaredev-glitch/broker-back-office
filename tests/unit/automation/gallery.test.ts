@@ -48,7 +48,7 @@ test("a shared template appears once, under For every business", () => {
   expect(speed[0]).toMatchObject({ name: "Speed to lead", category: EVERY_BUSINESS, packKeys: packs.map((p) => p.key).sort() });
   expect(EVERY_BUSINESS).toBe("For every business");
   // its connectors, as a publish computes them
-  expect(speed[0]!.needs).toEqual(["webhooks", "email_provider"]);
+  expect(speed[0]!.needs).toEqual(["webhooks", "sms_provider", "email_provider"]);
   // For every business comes first, then the packs by name; inside a category, by name
   expect(gallery.map((t) => [t.category, t.name])).toEqual([
     [EVERY_BUSINESS, "Appointment reminders"],
@@ -158,6 +158,7 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "appointment.no_show": { params: {}, reads: "Starts when an appointment is marked no-show." },
   "appointment.completed": { params: {}, reads: "Starts when an appointment is marked completed." },
   "a2p.status_changed": { params: {}, reads: "Starts when the A2P texting registration changes status." },
+  "message.replied": { params: {}, reads: "Starts when a contact replies." },
 };
 
 test("the card reads every registered trigger's sentence plainly", () => {
@@ -181,8 +182,8 @@ test("describeDefinition reads triggers and steps as sentences with no codes", (
     steps: [
       'Create the deal "[Contact first name] web lead"',
       'Add the tag "web_lead"',
-      'Send the email "We got your request"',
-      'Wait up to 15 minutes for a reply. If it does not come: send the email "Following up on your request"',
+      'Send the text "Hi [Contact first name], thanks for cont…", or the email "We got your request" when a text cannot go',
+      'Wait up to 15 minutes for a reply. If it does not come: send the text "Hi [Contact first name], following up on…", or the email "Following up on your request" when a text cannot go',
       'Create the task "Call [Contact first name] about their re…", due in 1 hour',
     ],
   });

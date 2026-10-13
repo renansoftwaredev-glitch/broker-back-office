@@ -1325,7 +1325,8 @@ export function generateDemo({ seed, now, packs }: { seed: number; now: Date; pa
 export type DemoRunTask = { title: string; createdAt: string; dueAt: string; doneAt: string | null };
 
 /** One step of a sample run, at its node, as the engine records it: one step run per step (a wait has two, setting it and waking). */
-export type DemoRunStep = { node: string; at: string } & (
+// `textBlocked`: the step was a text the gate refused first (Task 30), so its email fallback went in its place: the reason in the text's line.
+export type DemoRunStep = { node: string; at: string; textBlocked?: string } & (
   | { did: "deal"; name: string; pipeline: string; stage: string } // create_deal: a deal in the client's first pipeline, first open stage
   | { did: "tag"; tag: string } // add_tag
   | { did: "message"; channel: "email"; purpose: "transactional" | "marketing"; subject: string; body: string; status: "demo" } // "Demo: not sent"
@@ -1427,27 +1428,37 @@ function leadRun(client: DemoClient, pack: PackDefinition, contact: number, outc
         continue;
       }
       if (node.type !== "action") return void fail(`The demo's sample runs do not walk a ${node.type} step`);
-      const params = node.params as Record<string, unknown>;
+      let params = node.params as Record<string, unknown>;
       const when = next();
+      // Task 30: a text first. A web lead never agreed to texts (the webhook records no consent), so the gate refuses it with NO_CONSENT
+      // and its email fallback goes in its place, as the engine does for a demo client
+      let textBlocked: string | undefined;
+      if (node.kind === "send_sms") {
+        const fallback = params.email_fallback as { subject: string; body: string } | undefined;
+        if (!fallback) fail(`${LEAD_TEMPLATE}: the text ${node.id} has no email fallback`);
+        if (client.consents.some((x) => x.contact === contact && x.channel === "sms")) fail(`${client.key}: a web lead has a texting consent the walk does not read`);
+        params = fallback!;
+        textBlocked = "NO_CONSENT";
+      }
       if (node.kind === "create_deal") steps.push({ node: node.id, at: iso(when), did: "deal", name: render(params.name), pipeline: pipeline.key, stage: stage.key });
       else if (node.kind === "add_tag") steps.push({ node: node.id, at: iso(when), did: "tag", tag: String(params.tag) });
       else if (node.kind === "create_task") {
         const due = when + Number(params.due_in_hours ?? 0) * HOUR;
         steps.push({ node: node.id, at: iso(when), did: "task", task: runTask(render(params.title), when, due, now) });
-      } else if (node.kind === "send_email") {
+      } else if (node.kind === "send_email" || textBlocked) {
         if ("blocked" in outcome) {
           const spec = actionSpec(node.kind)!;
           const mode = node.on_fail?.mode ?? spec.defaultOnFail;
           if (mode === "stop") {
-            steps.push({ node: node.id, at: iso(when), did: "blocked", channel: "email", reason: outcome.blocked, then: "stop" });
+            steps.push({ node: node.id, at: iso(when), textBlocked, did: "blocked", channel: "email", reason: outcome.blocked, then: "stop" });
             stopped = true;
           } else if (mode === "task") {
             const title = (node.on_fail && "title" in node.on_fail && node.on_fail.title?.trim()) || failureTitle(spec, outcome.blocked, {}, "email");
-            steps.push({ node: node.id, at: iso(when), did: "blocked", channel: "email", reason: outcome.blocked, then: "task", task: runTask(title, when, when, now) });
+            steps.push({ node: node.id, at: iso(when), textBlocked, did: "blocked", channel: "email", reason: outcome.blocked, then: "task", task: runTask(title, when, when, now) });
           } else fail(`The demo's sample runs do not follow an on_fail ${mode}`);
         } else {
           const purpose = node.purpose ?? fail(`${LEAD_TEMPLATE}: ${node.id} has no purpose`);
-          steps.push({ node: node.id, at: iso(when), did: "message", channel: "email", purpose, subject: render(params.subject), body: render(params.body), status: "demo" });
+          steps.push({ node: node.id, at: iso(when), textBlocked, did: "message", channel: "email", purpose, subject: render(params.subject), body: render(params.body), status: "demo" });
         }
       } else fail(`The demo's sample runs do not walk a ${node.kind} step`);
     }
@@ -1506,9 +1517,10 @@ function checklistRuns(client: DemoClient, pack: PackDefinition): DemoWorkflowPl
  * The client's switched-on workflows and their sample runs (docs/demo.md "Workflows"): templates its pack installed, keyed as apply_pack
  * installs them, and only what the real engine does for a demo client (EN89, EN90, EN91). Where Speed to lead is on, the owner first makes
  * the client's lead webhook ("Website form"), and each sample run belongs to a lead delivered to it.
- * - Northside Heating & Air: Speed to lead on, three completed runs. Two leads' emails are recorded "Demo: not sent". The third lead left
+ * - Northside Heating & Air: Speed to lead on, three completed runs. Its texts come first (Task 30) and are refused with NO_CONSENT (a web
+ *   lead never agreed to texts), so each step's email fallback goes. Two leads' emails are recorded "Demo: not sent". The third lead left
  *   no email address, so both emails are blocked with NO_EMAIL (engine_begin), each with the step's task.
- * - Clearflow Plumbing: Speed to lead on, after the owner changed its first email to stop the workflow when the email cannot go out
+ * - Clearflow Plumbing: Speed to lead on, after the owner changed its first message to stop the workflow when it cannot go out
  *   (version 2). A lead that left only a phone number: the first email is blocked with NO_EMAIL and the run stops, failed, so Agency HQ
  *   shows "Workflow failing".
  * - Trifecta (Demo): both stage-checklist workflows on, one completed run per checklist they added.

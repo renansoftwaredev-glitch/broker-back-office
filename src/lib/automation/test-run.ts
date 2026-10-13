@@ -66,6 +66,7 @@ const NO_EVENT: Record<string, string> = {
   "opportunity.stage_entered": "The deal did not move",
   "appointment.confirmed": "Not confirmed",
   "appointment.cancelled": "Not cancelled",
+  "appointment.reschedule_requested": "No request for a new time",
 };
 const EVENT_WORDS: Record<string, string> = {
   "message.replied": "a reply",
@@ -76,6 +77,7 @@ const EVENT_WORDS: Record<string, string> = {
   "opportunity.stage_entered": "the deal to move",
   "appointment.confirmed": "a confirmation",
   "appointment.cancelled": "a cancellation",
+  "appointment.reschedule_requested": "a request for a new time",
 };
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
@@ -137,7 +139,7 @@ function windowOpenAt(w: SendWindow, zone: string, after: number): number | null
   return null;
 }
 
-// send_sms's email fallback (Task 30 adds the param), as step.ts reads it.
+// send_sms's email fallback (Task 30), as step.ts reads it.
 function emailTexts(value: unknown): Texts | null {
   const v = value as { subject?: unknown; body?: unknown } | null | undefined;
   return v && typeof v.subject === "string" && typeof v.body === "string" ? { subject: v.subject, body: v.body } : null;

@@ -121,12 +121,20 @@ export type ActionSpec = {
   sends?: "sms" | "email";
   needs?: Needs;
   defaultOnFail: OnFailMode;
-  // Params that may hold {{placeholders}}; the publish check reads them.
+  // Params that may hold {{placeholders}}; the publish check reads them. A dotted name is a field inside an object param
+  // ("email_fallback.subject", Task 30): read it with textValue.
   textFields?: string[];
   fields: ParamField[];
   // A sentence in plain words for the step card. Safe on any params, including a half-filled draft.
   describe(params: unknown, names?: DescribeNames): string;
 };
+
+/** A text field's value in a step's params, a dotted name read one object deep at a time; undefined when it is not a string. */
+export function textValue(params: unknown, field: string): string | undefined {
+  let value: unknown = params;
+  for (const key of field.split(".")) value = typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>)[key] : undefined;
+  return typeof value === "string" ? value : undefined;
+}
 
 export type TriggerSpec = {
   kind: string;

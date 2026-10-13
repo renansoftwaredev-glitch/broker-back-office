@@ -3,7 +3,7 @@
 // confirms once), START/YES/UNSTOP are opt_in, HELP/INFO are help, and everything else, keywords inside ordinary sentences included, is a
 // reply. Case, punctuation and extra spaces never matter (CTIA 5.1.3).
 import { describe, expect, test } from "vitest";
-import { classifyInbound, OPT_OUT_KEYWORDS, OPT_OUT_PHRASES } from "@/lib/connectors/sms-inbound";
+import { classifyInbound, OPT_OUT_KEYWORDS, OPT_OUT_PHRASES, REMINDER_READ_WITHIN_MS, reminderKeyword } from "@/lib/connectors/sms-inbound";
 
 test("the keywords are Twilio's eight, and the phrases the build's own list", () => {
   expect(OPT_OUT_KEYWORDS).toEqual(["stop", "stopall", "unsubscribe", "cancel", "end", "quit", "revoke", "optout"]);
@@ -106,5 +106,31 @@ describe("classifyInbound", () => {
     expect(classifyInbound("ok go", "START")).toBe("opt_in");
     expect(classifyInbound("aide", "HELP")).toBe("help");
     expect(classifyInbound("stop texting me", "SOMETHING")).toBe("opt_out_phrase"); // an unknown value is ignored
+  });
+});
+
+// Task 30: the reminder's "Reply C to confirm or R to reschedule" [A]. Only one letter alone, read like every other text (case, punctuation
+// and spaces never matter); anything longer is an ordinary reply. classifyInbound reads it first, so it is never an opt-out (a reply).
+describe("reminder keywords", () => {
+  test.each([
+    ["C", "confirm"],
+    ["c", "confirm"],
+    [" C. ", "confirm"],
+    ["Ｃ", "confirm"],
+    ["R", "reschedule"],
+    ["r!", "reschedule"],
+    ["CC", null],
+    ["C please", null],
+    ["Confirm", null],
+    ["R 3pm", null],
+    ["Yes", null],
+    ["", null],
+    ["STOP", null],
+  ] as const)("%j is %s", (body, expected) => expect(reminderKeyword(body)).toBe(expected));
+
+  test("C and R read as replies, never as opt-outs, and a late read is a day [A]", () => {
+    expect(classifyInbound("C")).toBe("reply");
+    expect(classifyInbound("R")).toBe("reply");
+    expect(REMINDER_READ_WITHIN_MS).toBe(24 * 60 * 60_000);
   });
 });

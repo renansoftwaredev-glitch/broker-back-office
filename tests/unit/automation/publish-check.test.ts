@@ -85,6 +85,14 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
     def([send("n_send001", "Paid {{event.amount}}")], { triggers: [trigger("t_paid001", "test.paid"), trigger("t_new0001", "contact.created")] }),
     one("n_send001", "UNKNOWN_PLACEHOLDER"),
   ],
+  // Task 30 (carry 2): a text's email fallback is read like an email step's subject and body
+  ["UNKNOWN_PLACEHOLDER: a key in a text's email fallback", def([text("n_text001", "Hi", { params: { body: "Hi", email_fallback: { subject: "Hi", body: "Hi {{contact.nickname}}" } } })]), one("n_text001", "UNKNOWN_PLACEHOLDER")],
+  ["UNKNOWN_PLACEHOLDER: stray braces in a text's email fallback subject", def([text("n_text001", "Hi", { params: { body: "Hi", email_fallback: { subject: "Hi {{contact.first_name}", body: "Hi" } } })]), one("n_text001", "UNKNOWN_PLACEHOLDER")],
+  [
+    "AI_NEEDS_APPROVAL: a draft sent with no approval in a text's email fallback",
+    def([draft("n_draft01", "reply"), text("n_text001", "Hi", { params: { body: "Hi", email_fallback: { subject: "Hi", body: "{{draft.reply}}" } } })]),
+    one("n_text001", "AI_NEEDS_APPROVAL"),
+  ],
   // PURPOSE_MISSING
   ["PURPOSE_MISSING: an email with no purpose", def([send("n_send001", "Hi", { purpose: undefined })]), one("n_send001", "PURPOSE_MISSING")],
   ["PURPOSE_MISSING: a text with no purpose", def([text("n_text001", "Hi", { purpose: undefined })]), one("n_text001", "PURPOSE_MISSING")],

@@ -1,6 +1,6 @@
 {
   "key": "membership",
-  "version": 3,
+  "version": 4,
   "name": "Membership business",
   "archetype": "membership",
   "pipelines": [

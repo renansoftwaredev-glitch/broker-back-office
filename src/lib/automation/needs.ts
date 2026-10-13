@@ -3,7 +3,7 @@
 import { actionSpec, triggerSpec } from "./catalog";
 import { type WorkflowDefinition, walkNodes } from "./definition";
 import { PLACEHOLDERS, type PlaceholderContext, placeholderKeys } from "./placeholders";
-import { CONNECTOR_KEYS, type ConnectorKey, type Needs } from "./registry";
+import { CONNECTOR_KEYS, type ConnectorKey, type Needs, textValue } from "./registry";
 
 type Def = Pick<WorkflowDefinition, "triggers" | "nodes">;
 
@@ -25,6 +25,7 @@ export type NeedsStatus = {
 };
 
 const actions = (def: Def) => walkNodes(def).flatMap(({ node }) => (node.type === "action" ? [node] : []));
+const hasFallback = (node: { kind: string; params: unknown }) => node.kind === "send_sms" && textValue(node.params, "email_fallback.subject") !== undefined;
 
 // The providers its steps need and the connectors (other than core) its steps and triggers come from, each once.
 export function neededConnectors(def: Def): Needs[] {
@@ -36,6 +37,7 @@ export function neededConnectors(def: Def): Needs[] {
   for (const node of actions(def)) {
     const spec = actionSpec(node.kind);
     if (spec?.needs) needs.add(spec.needs);
+    if (hasFallback(node)) needs.add("email_provider"); // a text's email fallback sends through the email sender (Task 30)
     add(spec?.connector);
   }
   return [...needs];
@@ -47,10 +49,7 @@ export function placeholderGaps(def: Def, data: PlaceholderContext): string[] {
   const used = new Set<string>();
   for (const node of actions(def)) {
     const params = typeof node.params === "object" && node.params !== null ? (node.params as Record<string, unknown>) : {};
-    for (const field of actionSpec(node.kind)?.textFields ?? []) {
-      const value = params[field];
-      if (typeof value === "string") for (const key of placeholderKeys(value)) used.add(key);
-    }
+    for (const field of actionSpec(node.kind)?.textFields ?? []) for (const key of placeholderKeys(textValue(params, field) ?? "")) used.add(key);
   }
   // the tracked review link (Task 21) needs the client's review link
   if (used.has("review.link")) used.add("business.review_link");
@@ -98,9 +97,13 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
     out.push(emailSenderWait(status.sending, status.connected) ?? (sender ? `Connect ${sender} to send email` : "Choose an email sender in the sending settings"));
   }
   if (needs.has("sms_provider")) {
+    // every text has an email fallback (Task 30): until texts can go, the gate refuses them (A2P, gate 5) and the email goes instead
+    const texts = actions(def).filter((node) => node.kind === "send_sms");
+    const emailed = texts.length > 0 && texts.every(hasFallback);
     // GoHighLevel texting is a switch on the client's GHL connection (Task 70), not a connection of its own
-    if (!status.sms) out.push(status.sending?.sms_provider === "ghl" ? "Turn on GoHighLevel texting" : `Connect ${senderName("sms_provider", status.sending)} to send texts`);
-    if (status.a2p !== "approved") out.push("Texts wait for A2P approval");
+    const connect = status.sending?.sms_provider === "ghl" ? "Turn on GoHighLevel texting" : `Connect ${senderName("sms_provider", status.sending)} to send texts`;
+    if (!status.sms) out.push(emailed ? `${connect} (email goes until then)` : connect);
+    if (status.a2p !== "approved") out.push(emailed ? "Texts go by email until A2P is approved" : "Texts wait for A2P approval");
   }
   if (needs.has("payment_provider") && !status.payments) out.push("Connect a payment provider");
   if (needs.has("calendar_provider") && !status.calendar) out.push("Connect a calendar");

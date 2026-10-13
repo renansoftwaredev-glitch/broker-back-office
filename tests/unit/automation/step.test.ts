@@ -668,22 +668,15 @@ describe("every step-function call follows EN43 (EN45)", () => {
 
   test("a history line that cannot be written after engine_begin goes is not a refusal of the send", async () => {
     // a text the gate blocks, then its email fallback: the "blocked" line is written once the email's engine_begin answers
-    const spec = ACTIONS.find((a) => a.kind === "send_sms")!;
-    const original = spec.params;
-    spec.params = z.strictObject({ body: z.string(), email_fallback: z.strictObject({ subject: z.string(), body: z.string() }).optional() });
-    try {
-      email.send.mockClear();
-      const blocked = { data: { go: false, decision: "block", reason: "NO_CONSENT", fallback: "email", first_sms: false } };
-      const db = stub({ engine_begin: (_args, n) => (n === 1 ? blocked : {}) }, null, { code: "23514" });
-      const text: WorkflowNode = { id: "n_text0001", type: "action", kind: "send_sms", params: { body: "Set.", email_fallback: { subject: "Set", body: "Set." } }, purpose: "transactional" };
-      // not engine_begin's refusal (that would make the on_fail task): the email's step is begun, so the error goes up and the next
-      // claim settles it (EN45b); nothing was sent and nothing ends the run
-      await expect(runStep(context(db.db, [text, after]))).rejects.toMatchObject({ name: "DbError", code: "23514" });
-      expect(db.names()).toEqual(["engine_begin", "engine_begin"]);
-      expect(email.send).not.toHaveBeenCalled();
-    } finally {
-      spec.params = original;
-    }
+    email.send.mockClear();
+    const blocked = { data: { go: false, decision: "block", reason: "NO_CONSENT", fallback: "email", first_sms: false } };
+    const db = stub({ engine_begin: (_args, n) => (n === 1 ? blocked : {}) }, null, { code: "23514" });
+    const text: WorkflowNode = { id: "n_text0001", type: "action", kind: "send_sms", params: { body: "Set.", email_fallback: { subject: "Set", body: "Set." } }, purpose: "transactional" };
+    // not engine_begin's refusal (that would make the on_fail task): the email's step is begun, so the error goes up and the next
+    // claim settles it (EN45b); nothing was sent and nothing ends the run
+    await expect(runStep(context(db.db, [text, after]))).rejects.toMatchObject({ name: "DbError", code: "23514" });
+    expect(db.names()).toEqual(["engine_begin", "engine_begin"]);
+    expect(email.send).not.toHaveBeenCalled();
   });
 });
 
@@ -710,19 +703,12 @@ describe("history details the run log reads", () => {
   });
 
   test("a text blocked with an email fallback says the email follows", async () => {
-    const spec = ACTIONS.find((a) => a.kind === "send_sms")!;
-    const original = spec.params;
-    spec.params = z.strictObject({ body: z.string(), email_fallback: z.strictObject({ subject: z.string(), body: z.string() }).optional() });
-    try {
-      const blocked = { data: { go: false, decision: "block", reason: "NO_CONSENT", fallback: "email", first_sms: false } };
-      const held = { data: { go: false, decision: "hold", reason: "CLOSED_DAY", until: "2026-10-13 05:00:00+00", first_sms: false } };
-      const db = stub({ engine_begin: (_args, n) => (n === 1 ? blocked : held) });
-      const text: WorkflowNode = { id: "n_text0001", type: "action", kind: "send_sms", params: { body: "Set.", email_fallback: { subject: "Set", body: "Set." } }, purpose: "transactional" };
-      await runStep(context(db.db, [text, after]));
-      expect(db.lines).toEqual([expect.objectContaining({ kind: "blocked", reason_code: "NO_CONSENT", detail: { channel: "sms", then: "email" } })]);
-    } finally {
-      spec.params = original;
-    }
+    const blocked = { data: { go: false, decision: "block", reason: "NO_CONSENT", fallback: "email", first_sms: false } };
+    const held = { data: { go: false, decision: "hold", reason: "CLOSED_DAY", until: "2026-10-13 05:00:00+00", first_sms: false } };
+    const db = stub({ engine_begin: (_args, n) => (n === 1 ? blocked : held) });
+    const text: WorkflowNode = { id: "n_text0001", type: "action", kind: "send_sms", params: { body: "Set.", email_fallback: { subject: "Set", body: "Set." } }, purpose: "transactional" };
+    await runStep(context(db.db, [text, after]));
+    expect(db.lines).toEqual([expect.objectContaining({ kind: "blocked", reason_code: "NO_CONSENT", detail: { channel: "sms", then: "email" } })]);
   });
 });
 

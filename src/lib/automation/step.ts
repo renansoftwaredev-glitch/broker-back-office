@@ -602,7 +602,7 @@ async function runAction(ctx: StepContext, node: ActionNode) {
   return runOutside(ctx, { ...step, params: rendered.values }, spec);
 }
 
-// send_sms's email fallback (Task 30 adds the param): {subject, body}.
+// send_sms's email fallback (Task 30): {subject, body}.
 function emailTexts(value: unknown): Texts | null {
   const v = value as { subject?: unknown; body?: unknown } | null | undefined;
   return v && typeof v.subject === "string" && typeof v.body === "string" ? { subject: v.subject, body: v.body } : null;

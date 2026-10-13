@@ -80,6 +80,14 @@ export function classifyInbound(body: string, optOutType?: string | null): Inbou
   return "reply";
 }
 
+// Task 30: the reminder's "Reply C to confirm or R to reschedule" [A]. Only the one letter alone, read like every other text (normalise),
+// so "C please" or "R 3pm" is a reply a person reads.
+const REMINDER_KEYWORDS = { c: "confirm", r: "reschedule" } as const;
+export type ReminderKeyword = (typeof REMINDER_KEYWORDS)[keyof typeof REMINDER_KEYWORDS];
+export const reminderKeyword = (body: string): ReminderKeyword | null => (Object.hasOwn(REMINDER_KEYWORDS, normalise(body)) ? REMINDER_KEYWORDS[normalise(body) as keyof typeof REMINDER_KEYWORDS] : null);
+/** [A] A C or R read later than this after it was received (a poll catching up) is a plain reply: the visit may have moved since. */
+export const REMINDER_READ_WITHIN_MS = 24 * 60 * 60_000;
+
 /** The one opt-out confirmation (FCC 64.1200(a)(12), CTIA 5.1.3): who it is from, what happens, how to undo it; nothing else. */
 export const optOutConfirmation = (business: string) => `${business}: you will not get any more texts from us. Reply START to get them again.`;
 
@@ -158,6 +166,9 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
     if (lifted.data === true) return "opt_in";
   }
   if (kind === "help" || contactId === null) return "reply";
+  // C or R to a reminder (Task 30), only after the opt-out, opt-in and help reading above, so a STOP is never one
+  const keyword = reminderKeyword(input.body);
+  if (keyword && Date.now() - Date.parse(input.receivedAt) <= REMINDER_READ_WITHIN_MS) await answerReminder(db, input, contactId, keyword);
   const added = await db.rpc("engine_event_add", {
     p_kind: "message.replied",
     p_source: input.provider,
@@ -169,6 +180,44 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
   });
   if (added.error) throw new DbError("queue the reply", added.error.code);
   return "reply";
+}
+
+// C confirms the contact's next booked or confirmed appointment that has not started (the status trigger emits appointment.confirmed once,
+// and an appointment already confirmed changes nothing); R records the wish to move it and makes a task for the team. With no such
+// appointment the text is only a reply.
+async function answerReminder(db: ScopedDb, input: InboundText, contactId: number, keyword: ReminderKeyword) {
+  const next = await db
+    .select("appointments", "id, opportunity_id, status")
+    .eq("contact_id", contactId)
+    .in("status", ["booked", "confirmed"])
+    .gt("starts_at", new Date().toISOString())
+    .order("starts_at")
+    .limit(1)
+    .maybeSingle();
+  if (next.error) throw new DbError("find the appointment", next.error.code);
+  const visit = next.data as { id: number; opportunity_id: number | null; status: string } | null;
+  if (!visit) return;
+  if (keyword === "confirm") {
+    if (visit.status === "confirmed") return;
+    const confirmed = await db.update("appointments", { status: "confirmed" }).eq("id", visit.id).eq("status", "booked");
+    if (confirmed.error) throw new DbError("confirm the appointment", confirmed.error.code);
+    return;
+  }
+  const asked = await db.rpc("engine_event_add", {
+    p_kind: "appointment.reschedule_requested",
+    p_source: input.provider,
+    p_external_id: `${input.providerId}:r`,
+    p_subject_type: "appointment",
+    p_subject_id: visit.id,
+    p_contact_id: contactId,
+    p_payload: { match: {} },
+  });
+  if (asked.error) throw new DbError("record the request", asked.error.code);
+  const named = await db.select("contacts", "first_name").eq("id", contactId).maybeSingle();
+  if (named.error) throw new DbError("read the contact", named.error.code);
+  const first = (named.data as { first_name: string | null } | null)?.first_name?.trim();
+  const task = await db.insert("tasks", { contact_id: contactId, opportunity_id: visit.opportunity_id, title: `Reschedule ${first || "this contact"}`, due_at: new Date().toISOString() });
+  if (task.error) throw new DbError("make the task", task.error.code);
 }
 
 // The client's oldest contact with this number, else a new one: a lead (imported_at cleared, as a webhook lead is) that starts no

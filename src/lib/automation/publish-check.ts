@@ -8,7 +8,7 @@ import { actionSpec, triggerSpec } from "./catalog";
 import { type Condition, type ConditionOp, knownField } from "./conditions";
 import { childLists, GOAL_EVENTS, type PublishError, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
 import { PLACEHOLDERS, placeholderFamily, placeholderKeys, strayBraces } from "./placeholders";
-import { SUBJECT_TYPES, type SubjectType } from "./registry";
+import { SUBJECT_TYPES, type SubjectType, textValue } from "./registry";
 import { SPLIT_TOTAL_WORDS } from "./split";
 
 const VALUE_OPS: ConditionOp[] = ["eq", "neq", "contains", "gte", "lte"];
@@ -122,10 +122,8 @@ export function publishErrors(def: WorkflowDefinition, fields?: { object: string
     } else if (node.type === "action") {
       const spec = actionSpec(node.kind);
       const params = paramsOf(node);
-      const texts = (spec?.textFields ?? []).flatMap((field) => {
-        const value = params[field];
-        return typeof value === "string" ? [value] : [];
-      });
+      // a text's email fallback (Task 30) is read with the rest: its placeholders and drafts are checked like an email step's
+      const texts = (spec?.textFields ?? []).flatMap((field) => textValue(params, field) ?? []);
       const keys = new Set(texts.flatMap(placeholderKeys));
       const stray = texts.map(strayBraces).find((found) => found !== null);
       if (stray) add(node.id, "UNKNOWN_PLACEHOLDER", `This step has braces that do not make a value: "${stray}". A value looks like {{contact.first_name}}.`);

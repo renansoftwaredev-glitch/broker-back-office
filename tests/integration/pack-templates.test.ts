@@ -72,7 +72,7 @@ test("version 2 applied to a client on version 1 adds only the templates and the
   const version = speed!.version;
   expect(version).toMatchObject({ version: 1, definition: (v2.workflows as Record<string, { definition: unknown }>).speed_to_lead!.definition });
   expect(version!.needs).toEqual(publishNeeds(version!.definition, null));
-  expect(version!.needs).toEqual(["google"]);
+  expect(version!.needs).toEqual(["google", "twilio"]); // Task 30: its texts come first
 
   // switched on, with Google broken, the workflow list and Agency HQ name it (Task 16)
   const switched = await owner.client.rpc("workflow_set_enabled", { p_workflow_id: speed!.id, p_enabled: true });
@@ -91,5 +91,5 @@ test("a client whose sending settings name Resend gets a version that needs Rese
   const speed = (await installed(c.id)).find((w) => w.key === "speed_to_lead");
   const version = speed!.version;
   expect(version!.needs).toEqual(publishNeeds(version!.definition, { email_provider: "resend", sms_provider: "twilio" }));
-  expect(version!.needs).toEqual(["resend"]);
+  expect(version!.needs).toEqual(["resend", "twilio"]);
 });

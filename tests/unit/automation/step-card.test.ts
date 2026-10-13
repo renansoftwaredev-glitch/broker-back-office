@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { editList, editNode, numberText, ownerPeople, readList } from "@/components/step-card";
+import { editList, editNode, numberText, ownerPeople, readList, withValue } from "@/components/step-card";
 import type { WorkflowNode } from "@/lib/automation/definition";
 
 // Task 68 fix round 1: every person on an owner step's card has a name of their own, for a screen reader too
@@ -61,4 +61,14 @@ test("a split's paths are lists the builder reads and changes, one path at a tim
   expect(readList(renamed, { parent: "n_inner001", slot: "path:0" })[0]).toMatchObject({ params: { title: "Call" } });
   expect(renamed[0]).toMatchObject({ paths: [{ percent: 40 }, { percent: 60 }] });
   expect(nodes[0]).toMatchObject({ paths: [{ nodes: [{ id: "n_aone0001" }] }, { nodes: [{ id: "n_inner001" }] }] }); // never changed in place
+});
+
+// Task 30: a text's email fallback is two boxes of one object param; emptying both leaves no fallback at all
+test("a dotted field sets a value inside its object param, and an emptied object goes", () => {
+  const one = withValue({ body: "Hi" }, "email_fallback.subject", "Your visit");
+  expect(one).toEqual({ body: "Hi", email_fallback: { subject: "Your visit" } });
+  const both = withValue(one, "email_fallback.body", "See you");
+  expect(both).toEqual({ body: "Hi", email_fallback: { subject: "Your visit", body: "See you" } });
+  expect(withValue(withValue(both, "email_fallback.subject", ""), "email_fallback.body", "")).toEqual({ body: "Hi" });
+  expect(withValue({ body: "Hi" }, "body", "")).toEqual({});
 });

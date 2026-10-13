@@ -43,6 +43,8 @@ const CORE_TRIGGERS = {
   "appointment.completed": "Appointment completed",
   // Task 29
   "a2p.status_changed": "A2P status changed",
+  // Task 30
+  "message.replied": "Reply received",
 };
 // Task 11: webhooks in
 const WEBHOOK_TRIGGERS = {
@@ -154,6 +156,7 @@ describe("listActions", () => {
 const ACTION_SAMPLES: [string, unknown][] = [
   ["send_email", { subject: "Hi", body: "Hello there" }],
   ["send_sms", { body: "Hello there" }],
+  ["send_sms", { body: "Hello there", email_fallback: { subject: "Hi", body: "Hello there" } }],
   // Task 21's { to } reads as a task and an email (definition.test.ts); these are the shapes the builder stores (Task 82)
   ["internal_notice", { to: "owners_and_admins", channels: ["task", "email"] }],
   ["calendar.create_event", {}],
@@ -230,6 +233,19 @@ describe("core action params", () => {
     expect(params?.safeParse({ name: "Deal", pipeline_key: "sales", stage_key: "new", value_cents: 5000 }).success).toBe(true);
     expect(params?.safeParse({ name: "Deal", stage_key: "new" }).success).toBe(false);
     expect(params?.safeParse({ name: "Deal", value_cents: 1.5 }).success).toBe(false);
+  });
+
+  // Task 30: a text's email fallback is a subject and a message, both or neither
+  test("a text may carry an email fallback with a subject and a message; half of one is refused in words", () => {
+    const params = actionSpec("send_sms")!.params;
+    expect(params.safeParse({ body: "Hi", email_fallback: { subject: "Hi", body: "Hello" } }).success).toBe(true);
+    const half = params.safeParse({ body: "Hi", email_fallback: { subject: "Hi" } });
+    expect(half.success === false && half.error.issues[0]?.message).toBe("Enter the email's message");
+    const blank = params.safeParse({ body: "Hi", email_fallback: { subject: " ", body: "Hello" } });
+    expect(blank.success === false && blank.error.issues[0]?.message).toBe("Enter the email's subject");
+    expect(params.safeParse({ body: "Hi", email_fallback: { subject: "Hi", body: "Hello", cc: "x" } }).success).toBe(false);
+    expect(actionSpec("send_sms")!.textFields).toEqual(["body", "email_fallback.subject", "email_fallback.body"]);
+    expect(actionSpec("send_sms")!.describe({ body: "See you", email_fallback: { subject: "Hi", body: "See you" } })).toBe('Send the text "See you", or the email "Hi" when a text cannot go');
   });
 
   test("the refusal says what to fix", () => {
@@ -404,6 +420,7 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["appointment.no_show", {}],
   ["appointment.completed", {}],
   ["a2p.status_changed", {}],
+  ["message.replied", {}],
 ];
 
 describe("params are never changed", () => {

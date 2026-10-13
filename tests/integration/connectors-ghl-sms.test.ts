@@ -5,13 +5,11 @@
 // the whole file. The actions run as the signed-in member (createServerSupabase is that member's client here).
 import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
-import { z } from "zod";
 
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 
 import { confirmGhlA2p, disableGhlTexting, enableGhlTexting, saveSendingRules } from "@/lib/actions/connections";
-import { ACTIONS } from "@/lib/automation/catalog";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { ghlSmsInboundPoll } from "@/lib/connectors/ghl-sms/inbound";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -192,34 +190,26 @@ test("a contact with no GHL id is upserted once, mapped, then texted", async () 
 });
 
 test("a contact on SMS DND in GHL is not texted, gets GoHighLevel's switch, and the step falls back to email", async () => {
-  // Task 30 adds email_fallback to send_sms; until then the test widens the step's params for itself (engine.test.ts does the same)
-  const sms = ACTIONS.find((a) => a.kind === "send_sms")!;
-  const original = sms.params;
-  sms.params = z.strictObject({ body: z.string(), email_fallback: z.strictObject({ subject: z.string(), body: z.string() }).optional() });
-  try {
-    const c = await textingClient("GHL DND");
-    ok(await admin.from("messaging_settings").update({ email_provider: "gmail" }).eq("client_id", c.id).select("client_id"), "set the email provider");
-    ghl.contacts.set("gc-dnd", { id: "gc-dnd", phone: PHONE, tags: [], dndSettings: { SMS: { status: "permanent" } } });
-    const fallback = { ...text, params: { body: TEXT, email_fallback: { subject: "Your visit", body: "Hi {{contact.first_name}}, your visit is confirmed." } } };
-    const { workflowId } = await publishWorkflow(fx, c, flow([fallback]));
-    const contactId = await contact(c.id, { email: "ana@example.test" });
-    const mail = fakeEmail();
-    await tick({ providers: { email: mail.sender } });
-    await tick({ providers: { email: mail.sender } });
-    expect(ghl.sent).toEqual([]);
-    expect(mail.sent).toEqual([{ to: "ana@example.test", subject: "Your visit", body: "Hi Ana, your visit is confirmed." }]);
-    expect((await runOf(workflowId)).status).toBe("completed");
-    expect((await messagesOf(c.id)).map((m) => [m.channel, m.status, m.error_code])).toEqual([
-      ["sms", "failed", "GHL_DND"],
-      ["email", "sent", null],
-    ]);
-    // the switch is GoHighLevel's; no opt-out is recorded (EN133: GHL also sets do-not-disturb after delivery errors)
-    expect(ok(await admin.from("contact_dnd").select("channel, source").eq("contact_id", contactId), "read the switches")).toEqual([{ channel: "sms", source: "ghl" }]);
-    expect(fx.suppressions(c.id, PHONE)).toEqual([]);
-    expect(ok(await admin.from("consents").select("status").eq("contact_id", contactId).eq("status", "revoked"), "read the consents")).toEqual([]);
-  } finally {
-    sms.params = original;
-  }
+  const c = await textingClient("GHL DND");
+  ok(await admin.from("messaging_settings").update({ email_provider: "gmail" }).eq("client_id", c.id).select("client_id"), "set the email provider");
+  ghl.contacts.set("gc-dnd", { id: "gc-dnd", phone: PHONE, tags: [], dndSettings: { SMS: { status: "permanent" } } });
+  const fallback = { ...text, params: { body: TEXT, email_fallback: { subject: "Your visit", body: "Hi {{contact.first_name}}, your visit is confirmed." } } };
+  const { workflowId } = await publishWorkflow(fx, c, flow([fallback]));
+  const contactId = await contact(c.id, { email: "ana@example.test" });
+  const mail = fakeEmail();
+  await tick({ providers: { email: mail.sender } });
+  await tick({ providers: { email: mail.sender } });
+  expect(ghl.sent).toEqual([]);
+  expect(mail.sent).toEqual([{ to: "ana@example.test", subject: "Your visit", body: "Hi Ana, your visit is confirmed." }]);
+  expect((await runOf(workflowId)).status).toBe("completed");
+  expect((await messagesOf(c.id)).map((m) => [m.channel, m.status, m.error_code])).toEqual([
+    ["sms", "failed", "GHL_DND"],
+    ["email", "sent", null],
+  ]);
+  // the switch is GoHighLevel's; no opt-out is recorded (EN133: GHL also sets do-not-disturb after delivery errors)
+  expect(ok(await admin.from("contact_dnd").select("channel, source").eq("contact_id", contactId), "read the switches")).toEqual([{ channel: "sms", source: "ghl" }]);
+  expect(fx.suppressions(c.id, PHONE)).toEqual([]);
+  expect(ok(await admin.from("consents").select("status").eq("contact_id", contactId).eq("status", "revoked"), "read the consents")).toEqual([]);
 });
 
 test("a lost send outcome is unknown and never re-sent", async () => {

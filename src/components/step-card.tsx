@@ -14,7 +14,7 @@ import { duration, recurringWords, stepLabel, triggerSummary, WEEKDAYS } from "@
 import type { BuilderOptions, StepCounts } from "@/lib/automation/load";
 import { emailSenderWait, senderName } from "@/lib/automation/needs";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
-import { type ActionSpec, type ConnectorKey, describeNames, OPTION_WORDS, type ParamField } from "@/lib/automation/registry";
+import { type ActionSpec, type ConnectorKey, describeNames, OPTION_WORDS, type ParamField, textValue } from "@/lib/automation/registry";
 import { equalShares, SPLIT_PATHS, SPLIT_TOTAL_WORDS, splitNoun } from "@/lib/automation/split";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
 import { toCents } from "@/lib/money";
@@ -98,6 +98,7 @@ const EVENT_WORDS: Record<string, string> = {
   "opportunity.stage_entered": "Their deal moves to a stage",
   "appointment.confirmed": "Their appointment is confirmed",
   "appointment.cancelled": "Their appointment is cancelled",
+  "appointment.reschedule_requested": "They ask for a new time",
 };
 const ON_FAIL_WORDS: Record<OnFail["mode"], string> = { stop: "Stop the run", continue: "Go on to the next step", task: "Create a task", path: "Run these steps" };
 const CONTENT_WORDS = { status: "Status update", document: "Document request", stip: "Stipulation request", appointment: "Appointment" } as const;
@@ -247,16 +248,34 @@ function InsertValue({ id, onInsert }: { id: string; onInsert: (token: string) =
 
 // ---------------------------------------------------------------- a spec's fields
 
+// A field's value; a dotted key ("email_fallback.subject", Task 30) is one inside an object param.
+const valueAt = (params: Params, key: string): unknown => {
+  const [outer = "", inner] = key.split(".");
+  return inner === undefined ? params[outer] : paramsOf(params[outer])[inner];
+};
+// The params with a field set; an empty value removes it, and an object param left empty goes too (an emptied email fallback is no fallback).
+export function withValue(params: Params, key: string, next: unknown): Params {
+  const [outer = "", inner] = key.split(".");
+  const copy = { ...params };
+  const put = (into: Params, name: string) => {
+    if (next === undefined || next === "") delete into[name];
+    else into[name] = next;
+  };
+  if (inner === undefined) put(copy, outer);
+  else {
+    const group = { ...paramsOf(params[outer]) };
+    put(group, inner);
+    if (Object.keys(group).length) copy[outer] = group;
+    else delete copy[outer];
+  }
+  return copy;
+}
+
 // One field of an action's or a trigger's params, drawn from its ParamField. `where`: endpoints are outbound for a step, inbound for a trigger.
 function ParamInput({ id, field, params, where, onChange }: { id: string; field: ParamField; params: Params; where: "step" | "trigger"; onChange: (params: Params) => void }) {
   const { options, statusOnly } = useBuilder();
-  const value = params[field.key];
-  const set = (next: unknown) => {
-    const copy = { ...params };
-    if (next === undefined || next === "") delete copy[field.key];
-    else copy[field.key] = next;
-    onChange(copy);
-  };
+  const value = valueAt(params, field.key);
+  const set = (next: unknown) => onChange(withValue(params, field.key, next));
   const text = typeof value === "string" ? value : "";
   const choose = (items: [string, string][], blank = "Choose one") => (
     <SelectField id={id} label={field.label} hint={field.help} value={text} onChange={(event) => set(event.target.value)}>
@@ -515,7 +534,7 @@ export function ParamFields({ id, fields, params, textFields = [], where, onChan
     <div key={field.key} className="flex min-w-0 flex-col gap-2">
       <ParamInput id={`${id}-${field.key}`} field={field} params={params} where={where} onChange={onChange} />
       {textFields.includes(field.key) && (
-        <InsertValue id={`${id}-${field.key}-insert`} onInsert={(token) => onChange({ ...params, [field.key]: `${typeof params[field.key] === "string" ? params[field.key] : ""}${token}` })} />
+        <InsertValue id={`${id}-${field.key}-insert`} onInsert={(token) => onChange(withValue(params, field.key, `${textValue(params, field.key) ?? ""}${token}`))} />
       )}
     </div>
   ));

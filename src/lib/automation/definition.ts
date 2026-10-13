@@ -25,6 +25,7 @@ export const GOAL_EVENTS: readonly string[] = [
   "opportunity.stage_entered",
   "appointment.confirmed", // Task 22
   "appointment.cancelled", // Task 22: the reminders template's goal (Task 23)
+  "appointment.reschedule_requested", // Task 30: R to the reminder's text
 ];
 
 export type OnFail = { mode: "stop" } | { mode: "continue" } | { mode: "task"; title?: string } | { mode: "path"; nodes: WorkflowNode[] };

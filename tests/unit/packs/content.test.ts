@@ -7,6 +7,7 @@ import { clientCopyProblem, isStatusOnly } from "@/lib/automation/content";
 import { parseDefinition, walkNodes } from "@/lib/automation/definition";
 import { connectionProviders, neededConnectors } from "@/lib/automation/needs";
 import { publishErrors } from "@/lib/automation/publish-check";
+import { textValue } from "@/lib/automation/registry";
 import { claimProblems } from "@/lib/funding/claims";
 import { loadAllPacks } from "@/lib/packs/load";
 import { estimateRestsOnAssumption, roiSchema } from "@/lib/packs/schema";
@@ -807,9 +808,17 @@ test("appointment reminders: a confirmation, a reminder a day before, a call tas
   expect(def.triggers.map((t) => [t.kind, t.params])).toEqual([["appointment.booked", {}]]);
   expect(def.settings.subject).toBe("appointment");
   expect(def.goals).toEqual([{ on: "appointment.cancelled", then: { exit: true } }]);
-  expect(shape("appointment_reminders")).toEqual(["0:send_email", "0:wait", "0:send_email", "0:wait", "1:create_task", "0:wait", "0:send_email"]);
-  const [confirm, day, , reply, hours] = def.nodes;
-  expect(confirm).toMatchObject({ purpose: "transactional", params: { body: expect.stringContaining("{{appointment.when}}") } });
+  // Task 30: each one a text first, with the same words by email when a text cannot go
+  expect(shape("appointment_reminders")).toEqual(["0:send_sms", "0:wait", "0:send_sms", "0:wait", "1:create_task", "0:wait", "0:send_sms"]);
+  const [confirm, day, remind, reply, hours, soon] = def.nodes;
+  expect(confirm).toMatchObject({ purpose: "transactional", params: { body: expect.stringContaining("{{appointment.when}}"), email_fallback: { body: expect.stringContaining("{{appointment.when}}") } } });
+  expect(remind).toMatchObject({
+    params: {
+      body: "Hi {{contact.first_name}}, a reminder of your appointment with {{business.name}} on {{appointment.when}}. Reply C to confirm or R to reschedule.",
+      email_fallback: { subject: "Reminder: your appointment with {{business.name}}", body: expect.stringContaining("Reply to this email to confirm") },
+    },
+  });
+  expect(soon).toMatchObject({ params: { body: expect.stringContaining("see you soon"), email_fallback: { body: expect.stringContaining("see you soon") } } });
   expect(day).toMatchObject({ wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -1440 }, if_passed: "skip" });
   expect(reply).toMatchObject({ wait: { kind: "event", event: "message.replied", timeout_minutes: 1200, on_timeout: [{ kind: "create_task", params: { title: "Call {{contact.first_name}} to confirm" } }] } });
   // fix round 1 (EN116): the wait for a reply ends no later than 2 hours before the visit, so the 2-hour reminder always has its turn
@@ -837,11 +846,13 @@ test("review request: a day after a deal is won, the review link; a reminder 3 d
   expect(def.triggers.map((t) => [t.kind, t.params])).toEqual([["opportunity.stage_entered", { stage_kind: "won" }]]);
   expect(def.settings.subject).toBe("opportunity");
   expect(def.goals).toEqual([{ on: "link.clicked", then: { exit: true } }, { on: "review.received", then: { exit: true } }]);
-  expect(shape("review_request")).toEqual(["0:wait", "0:send_email", "0:wait", "0:send_email"]);
-  const [day, email, days, again] = def.nodes;
+  // Task 30: a text first, with the review link by email when a text cannot go (no consent to marketing texts, a status-only client)
+  expect(shape("review_request")).toEqual(["0:wait", "0:send_sms", "0:wait", "0:send_sms"]);
+  const [day, ask, days, again] = def.nodes;
   expect(day).toMatchObject({ wait: { kind: "duration", minutes: 1440 } });
   expect(days).toMatchObject({ wait: { kind: "duration", minutes: 4320 } });
-  for (const node of [email, again]) expect(node).toMatchObject({ params: { body: expect.stringContaining("{{review.link}}") } });
+  for (const node of [ask, again])
+    expect(node).toMatchObject({ purpose: "marketing", params: { body: expect.stringContaining("{{review.link}}"), email_fallback: { body: expect.stringContaining("{{review.link}}") } } });
 });
 
 test("daily summary: every day at 7:00, one summary to the owners and admins that skips a day with nothing", () => {
@@ -861,21 +872,28 @@ test("speed to lead: a new lead gets a deal, a tag, a reply, a nudge after 15 mi
   expect(def.triggers).toEqual([{ id: "t_lead01", kind: "lead.received", params: {} }]);
   expect(def.settings).toEqual({ subject: "contact", reentry: "after_end", stop_on_reply: true, pause_on_closed_days: false, timezone: "contact" });
   expect(walkNodes(def).map(({ node, depth }) => `${depth}:${node.type === "action" ? node.kind : node.type}`)).toEqual([
-    "0:create_deal", "0:add_tag", "0:send_email", "0:wait", "1:send_email", "0:create_task",
+    "0:create_deal", "0:add_tag", "0:send_sms", "0:wait", "1:send_sms", "0:create_task",
   ]);
   const [deal, tag, reply, wait, task] = def.nodes;
   expect(deal).toMatchObject({ params: { name: "{{contact.first_name}} web lead" } });
   expect(deal).not.toHaveProperty("params.pipeline_key"); // the client's first pipeline and its first stage
   expect(tag).toMatchObject({ params: { tag: "web_lead" } });
+  // Task 30: the reply is a text first; Task 17's email is its fallback
   expect(reply).toMatchObject({
     purpose: "transactional",
     on_fail: { mode: "task" },
     params: {
-      subject: "We got your request",
-      body: "Hi {{contact.first_name}}, thanks for contacting {{business.name}}. We will get back to you shortly. If it is urgent, call us at {{business.phone}}.",
+      body: "Hi {{contact.first_name}}, thanks for contacting {{business.name}}. We got your request and will get back to you shortly. If it is urgent, call us at {{business.phone}}.",
+      email_fallback: {
+        subject: "We got your request",
+        body: "Hi {{contact.first_name}}, thanks for contacting {{business.name}}. We will get back to you shortly. If it is urgent, call us at {{business.phone}}.",
+      },
     },
   });
-  expect(wait).toMatchObject({ type: "wait", wait: { kind: "event", event: "message.replied", timeout_minutes: 15, on_timeout: [{ kind: "send_email", purpose: "transactional" }] } });
+  expect(wait).toMatchObject({
+    type: "wait",
+    wait: { kind: "event", event: "message.replied", timeout_minutes: 15, on_timeout: [{ kind: "send_sms", purpose: "transactional", params: { email_fallback: { subject: "Following up on your request" } } }] },
+  });
   expect(task).toMatchObject({ params: { title: "Call {{contact.first_name}} about their request", due_in_hours: 1 } });
 });
 
@@ -913,12 +931,16 @@ test("template copy passes the status-only copy check, and no template sends a s
   for (const p of packs) {
     for (const [key, t] of templates(p)) {
       for (const node of sendSteps(t.definition)) {
-        const params = node.params as Record<string, string>;
+        const params = node.params as Record<string, unknown>;
         for (const field of actionSpec(node.kind)!.textFields ?? []) {
-          expect(clientCopyProblem(params[field] ?? ""), `${p.key}/${key}/${node.id}.${field}`).toBeNull();
+          const value = textValue(params, field);
+          if (value === undefined) continue;
+          expect(clientCopyProblem(value), `${p.key}/${key}/${node.id}.${field}`).toBeNull();
           checked++;
         }
-        if (isStatusOnly(p.key)) expect(node.kind === "send_sms" && node.purpose === "marketing", `${p.key}/${key}/${node.id}`).toBe(false);
+        // Task 30: gate 2a refuses a status-only client's marketing text (only status, document, stip and appointment texts go, through
+        // GoHighLevel), so such a text in a shared template must carry the email the gate sends in its place
+        if (isStatusOnly(p.key) && node.kind === "send_sms" && node.purpose === "marketing") expect(params, `${p.key}/${key}/${node.id}`).toHaveProperty("email_fallback");
       }
     }
   }
@@ -936,23 +958,39 @@ test("no pack's never list asks the AI to take card numbers", () => {
 // EN64: a published pack version never changes (seed:packs refuses an edit, and staging holds version 1). Task 17's templates, never lines
 // and web_lead tag are version 2 of every pack; version 1 is as it was before (git history at a7a3360, and any database that holds it).
 // Task 23's templates are version 3 of every pack (version 2 as it was at 5b60c12). Task 29's agency A2P step and the "Suspended" A2P
-// status make ai-agency version 4 (version 3 as it was at f98e486).
-test("every pack carries Task 23's templates as version 3 or later, and every pack has the web_lead tag Speed to lead adds", () => {
+// status make ai-agency version 4 (version 3 as it was at f98e486). Task 30's text-first templates are version 4 of every pack and 5 of
+// ai-agency (the earlier ones as they were at fc293a4).
+test("every pack carries Task 30's templates as version 4 or later, and every pack has the web_lead tag Speed to lead adds", () => {
   for (const p of packs) {
-    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 4 : 3);
+    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 5 : 4);
     expect(p.tags, p.key).toContain("web_lead");
   }
 });
 
 // EN63: a template carries the connections a publish of it needs, and apply_pack turns them into providers by connectionProviders' rule.
-test("speed to lead needs a webhook and an email sender; installed with no sending settings, its version needs Google, as a publish records", () => {
+test("speed to lead needs a webhook, a text sender and an email sender; installed with no sending settings, its version needs Google and Twilio", () => {
   for (const p of packs) {
     const t = p.workflows!.speed_to_lead!;
     const parsed = parseDefinition(t.definition, "strict");
     if (!parsed.ok) throw new Error(`${p.key} does not parse`);
     expect(t.needs, p.key).toEqual(neededConnectors(parsed.def));
-    expect(connectionProviders(neededConnectors(parsed.def), null), p.key).toEqual(["google"]);
+    expect(connectionProviders(neededConnectors(parsed.def), null), p.key).toEqual(["google", "twilio"]);
   }
-  expect(pack("hvac").workflows!.speed_to_lead!.needs).toEqual(["webhooks", "email_provider"]);
+  expect(pack("hvac").workflows!.speed_to_lead!.needs).toEqual(["webhooks", "sms_provider", "email_provider"]);
   for (const key of ["agency_sales_checklists", "agency_onboarding_checklists", "agency_a2p_status"]) expect(pack("ai-agency").workflows![key]!.needs, key).toEqual([]);
+});
+
+// Task 30 (spec section 7): every text in a shared template fails closed into email. Each carries an email fallback with a subject and a
+// message, so before A2P approval, without consent to texts or without a texting connection, the same words go by email.
+test("every text in the shared templates has an email fallback with a subject and a message", () => {
+  let texts = 0;
+  for (const p of packs) {
+    for (const [key, t] of templates(p)) {
+      for (const node of sendSteps(t.definition).filter((n) => n.type === "action" && n.kind === "send_sms")) {
+        expect(node, `${p.key}/${key}/${node.id}`).toMatchObject({ params: { email_fallback: { subject: expect.any(String), body: expect.any(String) } } });
+        texts++;
+      }
+    }
+  }
+  expect(texts).toBe(packs.length * 7);
 });

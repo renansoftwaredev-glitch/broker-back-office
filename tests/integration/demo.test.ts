@@ -5,8 +5,6 @@
 // text, a blocked text's email fallback), outbound webhooks (deps.post), and every connector executor in EXECUTORS. The send gate still
 // runs first, so a demo client's messages show real holds and blocks. A real client in the same tick still reaches its provider.
 import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
-import { z } from "zod";
-import { ACTIONS } from "@/lib/automation/catalog";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { describeEvent } from "@/lib/automation/describe";
 import { EXECUTORS } from "@/lib/automation/executors";
@@ -269,30 +267,22 @@ test("the send gate still runs for a demo agency: a text at night waits for the 
 });
 
 test("a demo agency's blocked text takes its email fallback, recorded Demo: not sent", async () => {
-  // Task 30 adds email_fallback to send_sms; until then the test widens the step's params for itself (as engine.test.ts does).
-  const spec = ACTIONS.find((a) => a.kind === "send_sms")!;
-  const original = spec.params;
-  spec.params = z.strictObject({ body: z.string(), email_fallback: z.strictObject({ subject: z.string(), body: z.string() }).optional() });
-  try {
-    const c = await client(demo, "Demo fallback");
-    await texting(c.id);
-    const { workflowId } = await publishWorkflow(demo, c, flow([text("n_text0001", "Your visit is set.", { email_fallback: { subject: "Your visit", body: "Hi {{contact.first_name}}, your visit is set." } })]));
-    const contactId = await contact(c.id, { email: "ana@example.test", phone: "+12125550169", timezone: openZone() }); // no text consent
-    await consent(c.id, contactId, "email");
-    const mail = fakeEmail();
-    const sms = fakeSms();
-    await engineTick({ providers: { email: mail.sender, sms: sms.sender } });
+  const c = await client(demo, "Demo fallback");
+  await texting(c.id);
+  const { workflowId } = await publishWorkflow(demo, c, flow([text("n_text0001", "Your visit is set.", { email_fallback: { subject: "Your visit", body: "Hi {{contact.first_name}}, your visit is set." } })]));
+  const contactId = await contact(c.id, { email: "ana@example.test", phone: "+12125550169", timezone: openZone() }); // no text consent
+  await consent(c.id, contactId, "email");
+  const mail = fakeEmail();
+  const sms = fakeSms();
+  await engineTick({ providers: { email: mail.sender, sms: sms.sender } });
 
-    expect(sms.sent).toHaveLength(0);
-    expect(mail.sent).toHaveLength(0);
-    expect(await messages(c.id)).toMatchObject([{ channel: "email", status: "demo", body: "Hi Ana, your visit is set." }]);
-    const run = await runOf(workflowId);
-    expect(run.status).toBe("completed");
-    const blocked = (await history(run.id)).find((line) => line.kind === "blocked")!;
-    expect(words(blocked)).toBe("Blocked: no SMS consent → email instead");
-  } finally {
-    spec.params = original;
-  }
+  expect(sms.sent).toHaveLength(0);
+  expect(mail.sent).toHaveLength(0);
+  expect(await messages(c.id)).toMatchObject([{ channel: "email", status: "demo", body: "Hi Ana, your visit is set." }]);
+  const run = await runOf(workflowId);
+  expect(run.status).toBe("completed");
+  const blocked = (await history(run.id)).find((line) => line.kind === "blocked")!;
+  expect(words(blocked)).toBe("Blocked: no SMS consent → email instead");
 });
 
 test("in one tick a demo client's email is recorded and a real client's goes to its provider", async () => {
