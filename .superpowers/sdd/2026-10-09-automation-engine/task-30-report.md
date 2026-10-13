@@ -231,3 +231,54 @@ Staged by path, not pushed. No migration, no pack bump: v4 and ai-agency v5 were
 - The EN146 check covers only gate holds. A workflow's own sending hours (Task 81's send window, checked before the gate) can still hold a visit's text past its start. The templates have no send window.
 - A CLOSED_DAY hold past the visit sends the email now, but the email meets the same closed day in its own gate and is held too. This is only possible on a closed day before the visit.
 - After EN147, a visit moved while its run is live gets no fresh confirmation: the live run's record waits follow the new time, as in Task 23.
+
+## Fix round 2 (EN146 scope, N1, N2)
+
+Status: DONE. Staged by path, not pushed. No migration, no pack bump: v4 and ai-agency v5 are still unreleased.
+
+Commits:
+- f62c3f1 fix(engine): EN146 covers the workflow's sending hours and only a visit still ahead; a date condition can compare with now
+- 6879d31 fix(templates): appointment reminders end quietly for a visit that is not booked or confirmed and ahead (N2)
+
+### Changes
+- **The check is shared.** `step.ts` has a new `visitStartsFirst(ctx, node, until)`. It is true only when all of these hold:
+  - the step is an appointment-class send, or the run's subject is an appointment;
+  - the run's visit (`loadAppointment`) is still ahead (`starts_at > ctx.now`, N1);
+  - `until` is at or after the visit's start.
+- **Where it is used:**
+  - The gate-hold branch (round 1) uses it.
+  - The `SEND_WINDOW` branch uses it too: when the sending hours open at or after the start of a visit still ahead, the step is skipped (`skipped` `VISIT_STARTS_FIRST`), because the email would meet the same hours.
+  - The run log reads "Skipped: the visit starts before texts may go". These words were added in round 1.
+- **test-run.ts mirrors it** with its own `visitStartsFirst`, which uses the test's appointment and the test's own clock, in both the gate-hold and the sending-hours branches.
+- **N2, `conditions.ts`:** a date condition's value `"now"` is the moment the condition is read. "Appointment start is on or after now" reads in words. Only the template uses it; the builder does not offer it.
+- **N2, `packs/shared/workflows.json`:** appointment_reminders now starts with `n_ahead001`, an if_else:
+  - It goes on when (status = booked AND starts_at ≥ now) OR (status = confirmed AND starts_at ≥ now).
+  - Otherwise it goes to `n_ended001`, an exit ("Ended at an End step"), and nothing is sent.
+
+### RED (tests first)
+- **step.test: 2 failed.**
+  - N1: a visit that has passed, with a quiet-hours hold, sent the email instead of holding.
+  - Sending hours: the window hold was taken even though the hours opened after the visit's start.
+- **test-run.test: 1 failed** (both cases).
+- **conditions.test: 1 failed** ("now" did not match).
+- **content.test: 1 failed** (the if_else was missing).
+- **Integration**: the new test "moving a cancelled, completed or past visit sends nothing" failed: 5 texts went where 1 was expected.
+- The "a booked visit ahead, moved after its run ended, gets one fresh run" case is pinned by the existing C/R test (round 1). It stays green.
+
+### GREEN and checks
+| Step | Result |
+|---|---|
+| unit automation + packs | 1388 passed |
+| templates-sms + templates-e2 + pack-templates | 18 passed |
+| `npx supabase db reset && npm run seed:packs && npm run demo:seed` | 0 / "Seeded 13 new pack(s)" / 0 (so the e2e runs on the round-2 pack content) |
+| `npm test` (4 GB cap) | 170 files, 4500 passed |
+| `npm run test:int` (4 GB cap) | 36 files, 348 passed |
+| `npm run typecheck` / `npm run lint` | exit 0 / exit 0 |
+| content.test.ts | 227 passed |
+| `npm run build` | success |
+| whole e2e (`npx playwright test`, 4 GB cap) | 274 passed (13.0 m), first run |
+| `npm run demo:reset` | exit 0 |
+
+### Notes
+- `"now"` is a template-only value. A person typing "now" in a date condition gets the same meaning.
+- The skip on sending hours applies to email steps about a visit too, not only to texts.
