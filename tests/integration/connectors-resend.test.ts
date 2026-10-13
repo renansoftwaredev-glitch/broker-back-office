@@ -243,6 +243,12 @@ test("a client's domain moves from pending to verified and then sends from it", 
   expect(await check(c)).toMatchObject({ ok: true, data: { sendable: true, words: "Verified", records: expect.arrayContaining([expect.objectContaining({ status: "verified" })]) } });
   expect((await connectionOf(c))!.status).toBe("connected");
   expect(await settingsOf(c)).toEqual({ email_provider: "resend" });
+  // the usual first connect (Connect, then Check again until Verified) is audited once, provider only, with the member (review I1)
+  const audit = ok(await admin.from("audit_log").select("action, actor_user_id, after").eq("client_id", c).eq("action", "connection.connected"), "read the audit");
+  expect(audit).toEqual([{ action: "connection.connected", actor_user_id: owner.id, after: { provider: "resend" } }]);
+  // checking a verified domain again writes no second row
+  expect(await check(c)).toMatchObject({ ok: true, data: { sendable: true } });
+  expect(ok(await admin.from("audit_log").select("id").eq("client_id", c).eq("action", "connection.connected"), "read the audit")).toHaveLength(1);
 
   // a workflow email goes out from the client's own domain, with the Idempotency-Key, and is recorded as sent
   const { workflowId } = await emailContact(c, "marketing");
@@ -360,6 +366,14 @@ test("an event signed with another client's secret is refused", async () => {
   // B's own address, signed by B, naming A's email: B has no such email, so nothing changes in A
   expect((await postEvent(bId, secretOf(b.account), bounce)).status).toBe(200);
   expect((await messagesOf(a.clientId))[0]!.status).toBe("sent");
+});
+
+test("a switched-off Resend endpoint answers 200 and writes nothing (review M4)", async () => {
+  const { clientId, account, message } = await sentEmail("Resend off");
+  const endpoint = await endpointOf(clientId);
+  ok(await admin.from("webhook_endpoints").update({ enabled: false }).eq("id", endpoint.id).select("id"), "switch the endpoint off");
+  expect((await postEvent(endpoint.public_id!, secretOf(account), event("email.bounced", message.provider_id!, { bounce: { type: "Permanent" } }))).status).toBe(200);
+  expect((await messagesOf(clientId))[0]!.status).toBe("sent");
 });
 
 test("a Deleted client's events answer 200 and write nothing", async () => {

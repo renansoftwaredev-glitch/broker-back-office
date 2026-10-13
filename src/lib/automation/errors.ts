@@ -59,6 +59,11 @@ export const AUTH_WAIT_MS = 72 * 3_600_000;
 export const GATE_ERROR_HOLD_MS = 15 * 60_000;
 // How long a provider keeps an idempotency key (Resend: 24 hours, task-58-verify.md rows 22-23): a send under one is repeated only within it.
 export const IDEMPOTENCY_KEY_MS = 24 * 3_600_000;
+// The engine stops trying an hour before that [A], so a try never meets a key the provider has just dropped (review C1).
+export const IDEMPOTENCY_SAFE_MS = IDEMPOTENCY_KEY_MS - 3_600_000;
+// Codes whose outcome cannot be known, whatever their status: Resend refused a key an earlier try used with another body, so that try may
+// have gone (review M1). Unknown, never sent again, and the run goes on.
+const LOST_CODES = new Set(["RESEND_KEY_REUSED"]);
 
 // An outcome we cannot tell (a 5xx, a timeout, a thrown error) is `unknown` for a send (at_most_once): sending again could double it.
 // Every other delivery is safe to repeat, so it is `transient`: an outbound webhook (same_id_resend) goes again with its same webhook-id,
@@ -66,6 +71,7 @@ export const IDEMPOTENCY_KEY_MS = 24 * 3_600_000;
 export function classify(error: unknown, delivery: Delivery): FailureClass {
   const unclear = delivery === "at_most_once" ? "unknown" : "transient";
   if (!(error instanceof ProviderError)) return unclear;
+  if (LOST_CODES.has(error.code)) return "unknown";
   if (PERMANENT_CODES.has(error.code)) return "permanent";
   if (error.status === 401 || error.status === 403) return "auth";
   if (error.status === 429) return "rate_limit";

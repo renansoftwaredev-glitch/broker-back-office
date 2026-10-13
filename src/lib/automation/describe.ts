@@ -166,6 +166,7 @@ export const REASON_TEXT: Record<string, string> = {
   RESEND_MONTHLY_QUOTA: "Resend's monthly sending limit for this account is reached, so it waits for the next month or a larger Resend plan",
   RESEND_IN_FLIGHT: "Resend was still sending the first try of this email",
   RESEND_KEY_REUSED: "an earlier try of this email may have gone out, so it is not sent again",
+  IDEMPOTENCY_KEY_EXPIRED: "an earlier try of this email may have gone out more than a day ago, so it is not sent again",
   RESEND_BAD_MESSAGE: "the email could not be made: check its subject, the from name and the contact's email address",
   RESEND_ANSWER_INVALID: "Resend's answer could not be read",
   RESEND_BOUNCED: "the email bounced: the address does not take mail",

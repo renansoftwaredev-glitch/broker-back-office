@@ -23,10 +23,11 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/r
     if (!PUBLIC_ID.test(publicId)) return reply(404);
     const admin = createAdminSupabase();
     // the one cross-client lookup (ruling 53): the endpoint and its client by the public id; everything after it is that client's only
-    const { data, error } = await admin.from("webhook_endpoints").select("id, client_id, preset, direction, clients(deleted_at)").eq("public_id", publicId).maybeSingle();
+    const { data, error } = await admin.from("webhook_endpoints").select("id, client_id, preset, direction, enabled, clients(deleted_at)").eq("public_id", publicId).maybeSingle();
     if (error) throw new DbError("find the endpoint", error.code);
     if (!data || data.preset !== "resend" || data.direction !== "in") return reply(404);
-    if (data.clients?.deleted_at != null) return reply(200);
+    // a client in Deleted, or an endpoint switched off (as /api/hooks/in/ does, review M4): nothing is written
+    if (data.clients?.deleted_at != null || !data.enabled) return reply(200);
     clientId = data.client_id;
     return reply(await receiveResendEvent(scopedDb(admin, data.client_id), data.id, request.headers, raw, Math.floor(Date.now() / 1000)));
   } catch (error) {

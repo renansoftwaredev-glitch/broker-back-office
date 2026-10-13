@@ -23,7 +23,8 @@ export const KEY_HINT = "Make an API key with Full access in Resend and paste it
 // `code`: the call's error code (client.ts resendError: RESEND_SEND_ONLY_KEY, RESEND_KEY_OFF, else RESEND_HTTP_<status>).
 export function keyWords(code: string, status: number | null): string | null {
   if (code === "RESEND_SEND_ONLY_KEY") return "This key can only send. Make a Full access key.";
-  if (code === "RESEND_KEY_OFF") return "This key is turned off in Resend.";
+  // any 403 on a key (EN137, review M2); a domain refusal (RESEND_DOMAIN_NOT_VERIFIED) has its own words where it can come
+  if (code === "RESEND_KEY_OFF" || (status === 403 && code !== "RESEND_DOMAIN_NOT_VERIFIED")) return "This key is turned off in Resend.";
   if (status === 401) return "Resend did not accept this key.";
   return null;
 }

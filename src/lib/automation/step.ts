@@ -24,7 +24,7 @@ import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { failureTitle } from "./describe";
 import { buildEffect, type Effect, loadRecord } from "./effects";
-import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, IDEMPOTENCY_KEY_MS, ProviderError, retryDelayMs } from "./errors";
+import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, IDEMPOTENCY_SAFE_MS, ProviderError, retryDelayMs } from "./errors";
 import { type ActionNode, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor } from "./executors";
 import { linkToken } from "./links";
 import { connectionProviders } from "./needs";
@@ -78,7 +78,11 @@ type Begun = { applied: false } | { existing: string } | GateDecision | { go: tr
 
 // The keys Task 4, Task 6 and this file keep in enrollments.wait.
 // `appointment`: the appointment a record wait waits for (Task 22, re-review N1)
-type RunWait = { node?: string; until?: string; event?: string; timeout_at?: string; conditions?: boolean; fired?: string; event_id?: number; stop?: string; skip?: boolean; appointment?: number };
+type RunWait = { node?: string; until?: string; event?: string; timeout_at?: string; conditions?: boolean; fired?: string; event_id?: number; stop?: string; skip?: boolean; appointment?: number;
+  // Task 58 (review C1): when the step's idempotency key first reached the provider on a try whose outcome is not known; engine_hold keeps
+  // the earliest until the step ends
+  key_first_at?: string;
+};
 
 // ---------------------------------------------------------------- errors
 
@@ -204,7 +208,7 @@ async function leased(ctx: RunContext, name: "engine_hold" | "engine_stop" | "en
 }
 
 // The history line keeps the time it waits for, so the run log can say when it goes on (Task 14); a quiet hold writes none.
-const hold = (ctx: RunContext, until: string, reason: string, opts: { attempt?: number; detail?: Detail; release?: boolean; quiet?: boolean } = {}) =>
+const hold = (ctx: RunContext, until: string, reason: string, opts: { attempt?: number; detail?: Detail; release?: boolean; quiet?: boolean; keyFirstAt?: string } = {}) =>
   leased(ctx, "engine_hold", {
     p_until: until,
     p_reason: reason,
@@ -212,7 +216,13 @@ const hold = (ctx: RunContext, until: string, reason: string, opts: { attempt?: 
     p_attempt: opts.attempt ?? ctx.run.attempt,
     p_release: opts.release ?? false,
     p_quiet: opts.quiet ?? false,
+    p_key_first_at: opts.keyFirstAt ?? null,
   });
+// When the step's idempotency key first reached the provider (wait.key_first_at), or null.
+const keyFirstAt = (ctx: RunContext) => {
+  const at = (objectOf(ctx.run.wait) as RunWait).key_first_at;
+  return typeof at === "string" && Number.isFinite(Date.parse(at)) ? Date.parse(at) : null;
+};
 
 const stop = (ctx: RunContext, status: "failed" | "exited", reason: string | null, detail: Detail = {}) =>
   leased(ctx, "engine_stop", { p_status: status, p_reason: reason, p_detail: detail });
@@ -800,13 +810,14 @@ async function providerFailed(ctx: StepContext, node: ActionNode, spec: ActionSp
         return;
       }
       // a send that may have gone is repeated only under its idempotency key, which the provider keeps 24 hours (Resend, task-58-verify.md
-      // row 23): past that it is unknown and never sent again
-      const reached = !(error instanceof ProviderError) || error.reached;
-      if (spec.delivery === "idempotent_key" && reached && ctx.now + delay - (ms(run.first_failed_at) ?? ctx.now) > IDEMPOTENCY_KEY_MS) {
+      // row 23), counted from the key's first try that may have reached it, less a margin: past that it is unknown and never sent again.
+      // That first time stays on the run (wait.key_first_at) whatever holds come next; sendMessage checks it again before every send.
+      const unclear = spec.delivery === "idempotent_key" && (!(error instanceof ProviderError) || error.reached);
+      if (unclear && ctx.now + delay - (keyFirstAt(ctx) ?? ctx.now) > IDEMPOTENCY_SAFE_MS) {
         await finish(ctx, stepRunId, "unknown", null, code, { node_id: nextNodeId(ctx.def, node.id) });
         return;
       }
-      await hold(ctx, iso(ctx.now + delay), "TRANSIENT", { attempt: run.attempt + 1, detail: { code }, release: true });
+      await hold(ctx, iso(ctx.now + delay), "TRANSIENT", { attempt: run.attempt + 1, detail: { code }, release: true, ...(unclear && { keyFirstAt: iso(ctx.now) }) });
       return;
     }
     default:
@@ -896,6 +907,14 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
     }
   }
   const to = String(begun.to); // the address the gate checked (carry 11), never the contact read again
+  // Resend takes the step's idempotency key (Task 58, carry 8): an unclear outcome is tried again under it, never past the key's life
+  // (review C1: a send window, closed day, reconnect or quota hold can come between), so an older key is unknown and is never sent
+  const delivery: Delivery = channel === "email" && provider === "resend" ? "idempotent_key" : spec.delivery;
+  const keyAt = delivery === "idempotent_key" ? keyFirstAt(ctx) : null;
+  if (keyAt !== null && ctx.now - keyAt > IDEMPOTENCY_SAFE_MS) {
+    await finish(ctx, begun.step_run_id, "unknown", null, "IDEMPOTENCY_KEY_EXPIRED", { node_id: nextNodeId(ctx.def, node.id) });
+    return;
+  }
   let providerId: string;
   try {
     if (ctx.demo) providerId = "demo";
@@ -919,8 +938,6 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
     if (channel === "sms" && error instanceof ProviderError && error.code === "GHL_DND" && ctx.run.error_code !== "GHL_DND") {
       return void (await hold(ctx, iso(ctx.now), "GHL_DND", { release: true }));
     }
-    // Resend takes the step's idempotency key (Task 58, carry 8): an unclear outcome is tried again under it (within 24 hours), never unknown
-    const delivery: Delivery = channel === "email" && provider === "resend" ? "idempotent_key" : spec.delivery;
     return providerFailed(ctx, node, { ...spec, delivery }, begun.step_run_id, connection, error, channel);
   }
   await finish(ctx, begun.step_run_id, "done", providerId, null, { node_id: nextNodeId(ctx.def, node.id) });

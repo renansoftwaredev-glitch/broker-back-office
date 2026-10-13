@@ -1187,7 +1187,7 @@ export async function checkResendDomain(input: { client_id: number }): Promise<A
     const client = data.client_id;
     await requireClientAdmin(supabase, userId, client);
     const db = clientDb(client);
-    let saved: { key: string; from: string };
+    let saved: { key: string; from: string; status: string };
     try {
       saved = await resendKey(db, { connected: false });
     } catch (failure) {
@@ -1210,7 +1210,12 @@ export async function checkResendDomain(input: { client_id: number }): Promise<A
       }
       return resendFailed(failure, client, "check the domain");
     }
-    const updated = await db.update("connections", { status: view.sendable ? "connected" : "pending", last_error_code: null }).eq("provider", "resend");
+    // the first time it can send, the member is written too: the connections trigger audits connection.connected (provider only) with
+    // them, once (review I1)
+    const first = view.sendable && saved.status !== "connected";
+    const updated = await db
+      .update("connections", { status: view.sendable ? "connected" : "pending", last_error_code: null, ...(first && { connected_by: userId }) })
+      .eq("provider", "resend");
     if (updated.error) throw dbFailure(updated.error, "check Resend");
     if (view.sendable) await resendVerified(db, client);
     return { ok: true, data: { ...view, dmarc: await dmarcOf(saved.from, domain) } };

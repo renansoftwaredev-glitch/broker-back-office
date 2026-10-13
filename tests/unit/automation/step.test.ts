@@ -1255,9 +1255,9 @@ describe("email, links and staff notices (Task 21)", () => {
     await runStep(onResend(retried.db));
     expect(email.send).toHaveBeenLastCalledWith(expect.objectContaining({ idempotencyKey: "trifecta-step-11-n_mail0001-4" }));
     expect(retried.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_release: true });
-    // past the key's 24 hours a try that may have gone is unknown, and the run goes on
+    // past the key's 24 hours (less the 1-hour margin) from its first reached try, a try that may have gone is unknown, and the run goes on
     const late = stub();
-    await runStep(onResend(late.db, { attempt: 4, first_failed_at: iso(NOW - 24 * 3_600_000 + 500) }));
+    await runStep(onResend(late.db, { attempt: 4, first_failed_at: iso(NOW - 60_000), wait: { key_first_at: iso(NOW - 23 * 3_600_000 + 500) } }));
     expect(late.names()).not.toContain("engine_hold");
     expect(late.call("engine_finish")).toMatchObject({ p_status: "unknown", p_error_code: "RESEND_HTTP_500", p_next: { node_id: "n_after001" } });
     // Gmail has no key: the same failure is unknown at once
@@ -1273,6 +1273,60 @@ describe("email, links and staff notices (Task 21)", () => {
     const monthly = stub();
     await runStep(onResend(monthly.db));
     expect(monthly.call("engine_hold")).toMatchObject({ p_reason: "RESEND_MONTHLY_QUOTA", p_until: "2026-11-01T00:00:00.000Z", p_release: true });
+    email.send.mockImplementation(async () => ({ providerId: "p-1" }));
+  });
+
+  // Review C1 (fix round 1): the 24 hours count from the first try that may have reached Resend, kept on the run (wait.key_first_at)
+  // across any hold until the step ends, and are checked at send time, so a send window, closed day, reconnect or quota hold can never
+  // make a later try send under an expired key
+  test("Resend: a try that may have gone keeps its time, and a later try past the key's 24 hours is unknown and never sent", async () => {
+    const resend = { ...settings, email_provider: "resend" } as Tables<"messaging_settings">;
+    const onResend = (db: ScopedDb, run: Partial<Tables<"enrollments">> = {}) => {
+      const ctx = context(db, [mail("n_mail0001"), after], run);
+      return { ...ctx, client: { ...ctx.client, settings: resend } };
+    };
+    // a reached 500: the hold keeps the time the key first reached Resend
+    email.send.mockImplementation(() => Promise.reject(new ProviderError("RESEND_HTTP_500", 500, true, null)));
+    const first = stub();
+    await runStep(onResend(first.db));
+    expect(first.call("engine_hold")).toMatchObject({ p_reason: "TRANSIENT", p_key_first_at: iso(NOW) });
+    // a refusal that did nothing (a 429, a 401) keeps none
+    email.send.mockImplementation(() => Promise.reject(new ProviderError("RESEND_RATE_LIMIT", 429, true, null)));
+    const refused = stub();
+    await runStep(onResend(refused.db));
+    expect(refused.call("engine_hold")).toMatchObject({ p_reason: "RATE_LIMIT", p_key_first_at: null });
+
+    // later, after a send window or closed day hold of more than 24 hours: no send, the step is unknown, the run goes on
+    email.send.mockClear();
+    email.send.mockImplementation(async () => ({ providerId: "p-1" }));
+    const late = stub();
+    await runStep(onResend(late.db, { wait: { key_first_at: iso(NOW - 25 * 3_600_000) } }));
+    expect(email.send).not.toHaveBeenCalled();
+    expect(late.call("engine_finish")).toMatchObject({ p_status: "unknown", p_error_code: "IDEMPOTENCY_KEY_EXPIRED", p_next: { node_id: "n_after001" } });
+    // within 23 hours (the margin is 1 hour) it sends once, under the same key
+    const soon = stub();
+    await runStep(onResend(soon.db, { wait: { key_first_at: iso(NOW - 22 * 3_600_000) } }));
+    expect(email.send).toHaveBeenCalledTimes(1);
+    expect(email.send).toHaveBeenLastCalledWith(expect.objectContaining({ idempotencyKey: "trifecta-step-11-n_mail0001-4" }));
+    expect(soon.call("engine_finish")).toMatchObject({ p_status: "done" });
+    // a reached failure past the margin is unknown at once, never held for another try
+    email.send.mockImplementation(() => Promise.reject(new ProviderError("RESEND_HTTP_500", 500, true, null)));
+    const edge = stub();
+    await runStep(onResend(edge.db, { attempt: 1, first_failed_at: iso(NOW - 60_000), wait: { key_first_at: iso(NOW - 23 * 3_600_000 + 500) } }));
+    expect(edge.names()).not.toContain("engine_hold");
+    expect(edge.call("engine_finish")).toMatchObject({ p_status: "unknown", p_error_code: "RESEND_HTTP_500" });
+    email.send.mockImplementation(async () => ({ providerId: "p-1" }));
+  });
+
+  // Review M1: Resend refused the key because an earlier try with it had another body: that try may have gone, so the step is unknown
+  test("Resend: a key used before with another body is unknown and the run goes on, with no on_fail", async () => {
+    const resend = { ...settings, email_provider: "resend" } as Tables<"messaging_settings">;
+    email.send.mockImplementation(() => Promise.reject(new ProviderError("RESEND_KEY_REUSED", 409, true, null)));
+    const db = stub();
+    const ctx = context(db.db, [mail("n_mail0001"), after]);
+    await runStep({ ...ctx, client: { ...ctx.client, settings: resend } });
+    expect(db.call("engine_finish")).toMatchObject({ p_status: "unknown", p_error_code: "RESEND_KEY_REUSED", p_next: { node_id: "n_after001" } });
+    expect(db.names()).not.toContain("engine_apply");
     email.send.mockImplementation(async () => ({ providerId: "p-1" }));
   });
 

@@ -44,6 +44,9 @@ test("a key Resend refuses is said in words, never with Resend's own text (EN137
   expect(words(401, null)).toBe("Resend did not accept this key.");
   expect(words(403, { name: "restricted_api_key", message: "API key is not active" })).toBe("This key is turned off in Resend.");
   expect(words(403, { name: "suspended_api_key" })).toBe("This key is turned off in Resend.");
+  // review M2: any other 403 on a key (EN137), never "did not answer"
+  expect(words(403, { name: "invalid_api_key" })).toBe("This key is turned off in Resend.");
+  expect(words(403, null)).toBe("This key is turned off in Resend.");
   expect(words(500, null)).toBeNull();
 });
 

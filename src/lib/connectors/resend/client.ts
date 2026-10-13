@@ -17,7 +17,8 @@ export const resendUrl = (path: string) => `${process.env.RESEND_BASE_URL || RES
 // daily quota (resets at midnight UTC) and the monthly quota, which wait for the day or the month. A key used again with another body
 // means an earlier try may have gone (never sent again); one still in flight is refused without sending (try again later). 403
 // validation_error is a From domain Resend no longer has verified. A key that can only send (401 restricted_api_key) or is turned off (403
-// restricted_api_key, suspended_api_key) has its own code (EN137); both stay auth. Anything else is RESEND_HTTP_<status> (providerFetch).
+// restricted_api_key, suspended_api_key) has its own code (EN137); both stay auth. RESEND_KEY_REUSED is unknown whatever its 409 (errors.ts
+// LOST_CODES, review M1). Anything else is RESEND_HTTP_<status> (providerFetch).
 export function resendError(status: number, body: unknown): string | null {
   const name = typeof body === "object" && body !== null ? (body as { name?: unknown }).name : undefined;
   if (status === 401 && name === "restricted_api_key") return "RESEND_SEND_ONLY_KEY";
@@ -70,7 +71,7 @@ export async function resendCall<T>(
 }
 
 /** The client's connection and its key, read for this call only. Not connected (or no key): RESEND_NOT_CONNECTED, auth, nothing sent. */
-export async function resendKey(db: ScopedDb, opts: { connected?: boolean } = {}): Promise<{ key: string; from: string }> {
+export async function resendKey(db: ScopedDb, opts: { connected?: boolean } = {}): Promise<{ key: string; from: string; status: string }> {
   const { data, error } = await db.select("connections", "status, account_ref, vault_secret_name").eq("provider", "resend").maybeSingle();
   if (error) throw notReached(new DbError("read the Resend connection", error.code));
   const connection = data as { status: string; account_ref: string | null; vault_secret_name: string | null } | null;
@@ -79,7 +80,7 @@ export async function resendKey(db: ScopedDb, opts: { connected?: boolean } = {}
   const secret = await db.rpc("connection_secret_read", { p_name: connection.vault_secret_name });
   if (secret.error) throw notReached(new DbError("read the Resend key", secret.error.code));
   if (!secret.data) throw off;
-  return { key: secret.data, from: connection.account_ref };
+  return { key: secret.data, from: connection.account_ref, status: connection.status };
 }
 
 // The From header Resend takes: "Name <address>" (row 20), the name quoted with \ and " escaped; Resend encodes a name that is not ASCII.
