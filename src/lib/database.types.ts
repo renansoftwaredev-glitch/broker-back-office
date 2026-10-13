@@ -545,6 +545,32 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"contact_dnd": {
+                  Row: {
+                    "channel": string,"client_id": number,"contact_id": number,"created_at": string,"id": number,"set_at": string,"set_by": string | null,"source": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "channel": string,"client_id": number,"contact_id": number,"created_at"?: string,"id"?: never,"set_at"?: string,"set_by"?: string | null,"source": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "channel"?: string,"client_id"?: number,"contact_id"?: number,"created_at"?: string,"id"?: never,"set_at"?: string,"set_by"?: string | null,"source"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "contact_dnd_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "contact_dnd_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"contacts": {
                   Row: {
                     "client_id": number,"company_id": number | null,"created_at": string,"custom": NonNullable<Json>,"email": string | null,"email_key": string | null,"first_name": string | null,"id": number,"imported_at": string | null,"last_name": string | null,"location_id": number | null,"owner_user_id": string | null,"phone": string | null,"source": string | null,"tags": (string)[],"timezone": string | null,"updated_at": string
@@ -1884,6 +1910,12 @@ isOneToOne: false
                            },
 "connection_secret_store":
 { Args: { "p_client_id": number,"p_name": string,"p_secret": string }; Returns: string
+                           },
+"contact_dnd_auto":
+{ Args: { "p_channels": (string)[],"p_client_id": number,"p_contact_id": number,"p_on": boolean,"p_source": string }; Returns: Json
+                           },
+"contact_dnd_set":
+{ Args: { "p_channels": (string)[],"p_contact_id": number,"p_on": boolean }; Returns: undefined
                            },
 "contact_mark_replied":
 { Args: { "p_contact_id": number }; Returns: undefined
