@@ -88,3 +88,59 @@ Checkout `C:\Users\Renan\Desktop\AI CRM Platform Automations`, branch feat/autom
 ## Final message
 
 DONE_WITH_CONCERNS. Commits 76e6132, dfc6655, 6ad894e, 42a940c. Tests: pgTAP 4460/84 files, unit 4622/181, integration 406/42, e2e 300/300 (whole suite), typecheck/lint clean, build ok, gen:types no diff, demo:reset 0. Concerns: forClient takes the pack key (scopedDb cannot read clients); paymentProvider returns null for unbuilt providers; Task 26 must add the payment connection to version needs, the webhook's `provider` field, payment.disputed and Stripe's capabilities; PY001 is not re-checked when a client moves onto a status-only pack (the registry fails closed); a status-only client's message holding {{invoice.pay_link}} is readable by staff without the money grant (l.114 carry, Tasks 26/38); the test run does not mirror record waits; some tests were written after their code (listed under TDD).
+
+## Fix round 1 (review I1, I2, M1, M2, M4)
+
+Status: DONE. Commit 703ccea (migration `20261013233401_payments_fixes.sql`, made with `npx supabase migration new`; 20261013222233 untouched).
+
+- **I1 (EN10, Ruling EN159):** `private.payment_effects` and `public.payment_void_manual` were re-created from their only bodies (20261013222233), with grants restated.
+  - For a funding or credit-repair client the timeline lines read "Payment received (Manual)" and "Payment removed (Manual), recorded by mistake". `payment_id` is kept.
+  - A paid invoice still moves that client's deal to won, but `value_cents` is left as it was. Funding pipelines are still never touched (EF5).
+  - pgTAP fixtures gained a second funding-client pipeline, "renewals".
+  - The deal there is won and keeps its value (1000), and its line names no amount.
+  - Staff S, without the money grant, read 0 activities containing "$" for FD and 2 "Payment received (Manual)" lines.
+  - The void line on FD names no amount.
+- **I2 (EN158):**
+  - `private.invoice_counters` holds one counter row per client (no API role).
+  - `private.invoice_number()` is now a security definer. It numbers with `insert … on conflict do update … returning`, as `'INV-' || lpad(n, 4, '0')`, and keeps a provider's own number.
+  - Existing INV-<id> rows were renumbered in id order per client, and the counters seeded from the highest number.
+  - `unique (client_id, number)` is added. No stored number conflicted: only INV- numbers exist, and no provider has issued any.
+  - Comment added on `invoices.number`; the comment in `tests/e2e/users.ts` was updated.
+  - pgTAP checks:
+    - A's and FD's first invoices are each INV-0001, and FD's second is INV-0002.
+    - Another agency's client C also starts at INV-0001.
+    - A refused insert (check violation) uses no number: A's next is INV-0002.
+    - A PY002 refusal leaves credit repair no counter row.
+- **M1 (WCAG 2.4.3):**
+  - The payment form focuses "Amount paid" when it opens.
+  - Cancel returns focus to "Record a payment".
+  - Save returns focus to that button when the invoice is still not fully paid. When the payment pays it in full the button is gone, so focus goes to the notice (`tabIndex=-1`, live region) that says what was recorded.
+  - The e2e test checks all three.
+- **M2:** the deal move's handler stays quiet for CR024, CR033 and 22023. For any other SQLSTATE it raises a warning naming the deal id and the SQLSTATE. Either way the payment stands.
+- **M4:** `loadInvoice` for a contact's run reads `status in ('open', 'partially_paid')`. New unit test in conditions.test.ts, seen RED then GREEN.
+
+### TDD
+- `payments.test.sql` was run before the migration: test 4 (numbering) failed, then the run stopped at the missing `private.invoice_counters` (38 of 50 ran). With the migration all 62 pass.
+- Ordering bug found after `db reset`: the numbering test depended on client id order, and both the A/FD row and the C lookup failed until I fixed them. It now orders by client name, and C's invoice fixture (C has no deal) was restored.
+- The e2e focus checks were written alongside the code.
+
+### Gate (after 703ccea; `npx supabase db reset` + `seed:packs` + `demo:seed` first, to prove both migrations from scratch)
+
+| Step | Result |
+|---|---|
+| test:db | 84 files, 4472 tests, PASS |
+| unit | 181 files, 4623 passed |
+| integration (NODE_OPTIONS=--max-old-space-size=4096) | 42 files, 406 passed |
+| typecheck / lint | clean / clean |
+| build | success |
+| gen:types | no diff |
+| e2e: payments.spec.ts + clients-contacts.spec.ts (the changed invoice list, on the contact and deal pages) | 10 passed |
+| demo:reset | 0 |
+
+`tests/e2e/users.ts` changed only in a comment, so the whole e2e suite was not re-run.
+
+### Not in this round
+- M3 is carried to the first Authorize.net/NMI task (redact the link in the stored copy).
+- M5 is accepted.
+
+DONE. Commit 703ccea. Tests: pgTAP 4472/84, unit 4623/181, integration 406/42, payments and contacts e2e 10/10, typecheck/lint/build clean, gen:types no diff, demo:reset 0. Concerns: the whole e2e suite was not re-run, since users.ts changed only in a comment; after a payment that pays an invoice in full, focus goes to the notice, because the button is gone.
