@@ -16,6 +16,8 @@ import {
   BUSINESS_TYPES,
   COMPANY_TYPE_WORDS,
   COMPANY_TYPES,
+  feeLine,
+  feeNotes,
   RESTRICTED,
   type Restricted,
   STEP_WORDS,
@@ -147,6 +149,8 @@ function A2pForm({ clientId, view, reopen, onDone }: { clientId: number; view: A
   const sole = form.brand_type === "sole_proprietor";
   const ein = form.has_ein === "yes";
   const blocking = (problems ?? []).some((p) => !p.warning);
+  // the fees follow the registration type as it is chosen, so they are on the screen before the Submit
+  const fees = form.brand_type ? { line: feeLine(form.brand_type), notes: feeNotes(form.brand_type) } : null;
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -311,17 +315,17 @@ function A2pForm({ clientId, view, reopen, onDone }: { clientId: number; view: A
       </div>
       {problems && <ProblemList problems={problems} />}
 
-      {!reopen && view.fees && (
+      {!reopen && fees && (
         <div className="flex flex-col gap-2 rounded-md border p-3">
           <p className="text-sm font-semibold">Twilio&apos;s fees for this registration</p>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" checked={ticked} onChange={(e) => setTicked(e.target.checked)} className="mt-0.5 size-4 shrink-0" />
-            <span>{view.fees.line}</span>
+            <span>{fees.line}</span>
           </label>
-          {view.fees.notes.map((note) => <p key={note} className="meta">{note}</p>)}
+          {fees.notes.map((note) => <p key={note} className="meta">{note}</p>)}
         </div>
       )}
-      {!reopen && !view.fees && <p className="meta">Choose the registration type to see Twilio&apos;s fees.</p>}
+      {!reopen && !fees && <p className="meta">Choose the registration type to see Twilio&apos;s fees.</p>}
       <div>
         <Button type="button" disabled={busy || (!reopen && !ticked) || blocking} onClick={file} aria-describedby={error ? errorId : undefined}>
           {reopen ? "Resubmit" : "Submit"}

@@ -37,6 +37,8 @@ export default defineConfig({
       GOOGLE_CLIENT_ID: GOOGLE_TEST_CLIENT.id,
       GOOGLE_CLIENT_SECRET: GOOGLE_TEST_CLIENT.secret,
       TWILIO_BASE_URL: TWILIO_MOCK_URL,
+      // the business's website for the A2P review is the Twilio mock's /__site too (Task 29): no e2e run reads a real site
+      A2P_SITE_BASE_URL: TWILIO_MOCK_URL,
       WORKER_SECRET: process.env.WORKER_SECRET,
       VAULT_KEK_V1: process.env.VAULT_KEK_V1,
       LINK_TOKEN_SECRET: process.env.LINK_TOKEN_SECRET,
