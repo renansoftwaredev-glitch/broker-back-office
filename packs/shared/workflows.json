@@ -80,6 +80,23 @@
       ],
       "nodes": [
         {
+          "id": "n_ahead001",
+          "type": "if_else",
+          "branches": [
+            {
+              "label": "Booked and ahead",
+              "when": {
+                "any": [
+                  { "all": [{ "field": "appointment.status", "op": "eq", "value": "booked" }, { "field": "appointment.starts_at", "op": "gte", "value": "now" }] },
+                  { "all": [{ "field": "appointment.status", "op": "eq", "value": "confirmed" }, { "field": "appointment.starts_at", "op": "gte", "value": "now" }] }
+                ]
+              },
+              "nodes": []
+            }
+          ],
+          "else": [{ "id": "n_ended001", "type": "exit" }]
+        },
+        {
           "id": "n_confirm1",
           "type": "action",
           "kind": "send_sms",

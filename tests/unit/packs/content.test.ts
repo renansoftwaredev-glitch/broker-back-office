@@ -810,8 +810,11 @@ test("appointment reminders: a confirmation, a reminder a day before, a call tas
   expect(def.settings).toMatchObject({ subject: "appointment", reentry: "after_end" });
   expect(def.goals).toEqual([{ on: "appointment.cancelled", then: { exit: true } }, { on: "appointment.reschedule_requested", then: { exit: true } }]);
   // Task 30: each one a text first, with the same words by email when a text cannot go
-  expect(shape("appointment_reminders")).toEqual(["0:send_sms", "0:wait", "0:send_sms", "0:wait", "1:create_task", "0:wait", "0:send_sms"]);
-  const [confirm, day, remind, reply, hours, soon] = def.nodes;
+  // fix round 2 (N2): the first step ends a run for a visit that is not booked or confirmed, or not ahead (a move of a cancelled or past visit)
+  expect(shape("appointment_reminders")).toEqual(["0:if_else", "1:exit", "0:send_sms", "0:wait", "0:send_sms", "0:wait", "1:create_task", "0:wait", "0:send_sms"]);
+  const [open, confirm, day, remind, reply, hours, soon] = def.nodes;
+  const ahead = (status: string) => ({ all: [{ field: "appointment.status", op: "eq", value: status }, { field: "appointment.starts_at", op: "gte", value: "now" }] });
+  expect(open).toMatchObject({ type: "if_else", branches: [{ when: { any: [ahead("booked"), ahead("confirmed")] }, nodes: [] }], else: [{ type: "exit" }] });
   expect(confirm).toMatchObject({ purpose: "transactional", params: { body: expect.stringContaining("{{appointment.when}}"), email_fallback: { body: expect.stringContaining("{{appointment.when}}") } } });
   expect(remind).toMatchObject({
     params: {

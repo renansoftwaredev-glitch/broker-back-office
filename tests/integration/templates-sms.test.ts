@@ -243,6 +243,42 @@ test("C confirms the appointment and R makes a reschedule task", async () => {
   expect(sms.sent[2]!.body).toContain("is booked for");
 });
 
+// Fix round 2 (N2): a move of a visit that is cancelled, done or behind us starts no reminders (the template's first step ends such a run
+// quietly); a booked visit ahead moved after its run ended gets one fresh run (the C/R test above)
+test("moving a cancelled, completed or past visit sends nothing", async () => {
+  const c = await client("Reminders moved");
+  const { workflowId } = await publishWorkflow(fx, c, template("appointment_reminders"));
+  const ana = await contact(c.id);
+  const sms = fakeSms();
+  const email = fakeEmail();
+  const providers = { sms: sms.sender, email: email.sender };
+  const T0 = minute(Date.now());
+
+  // booked ahead: the confirmation; then cancelled (its goal ends the run); then moved: nothing more
+  const cancelled = await appointment(c.id, ana, T0 + 3 * DAY);
+  await tick({ now: () => T0, providers });
+  expect(sms.sent).toHaveLength(1);
+  ok(await admin.from("appointments").update({ status: "cancelled" }).eq("id", cancelled).select("id"), "cancel it");
+  await tick({ now: () => T0 + MINUTE, providers });
+  ok(await admin.from("appointments").update({ starts_at: iso(T0 + 4 * DAY), ends_at: iso(T0 + 4 * DAY + HOUR) }).eq("id", cancelled).select("id"), "move the cancelled visit");
+  await tick({ now: () => T0 + 2 * MINUTE, providers });
+
+  // a visit already done, and one that has passed, recorded and then moved (a calendar correction): nothing either
+  const done = ok(
+    await admin.from("appointments").insert({ client_id: c.id, contact_id: ana, title: "Done", status: "completed", starts_at: iso(T0 - DAY), ends_at: iso(T0 - DAY + HOUR) }).select("id").single(),
+    "record a done visit",
+  ).id;
+  const past = await appointment(c.id, ana, T0 - 2 * HOUR);
+  await tick({ now: () => T0 + 3 * MINUTE, providers });
+  for (const id of [done, past]) ok(await admin.from("appointments").update({ starts_at: iso(T0 - DAY - HOUR), ends_at: iso(T0 - DAY) }).eq("id", id).select("id"), "move it");
+  await tick({ now: () => T0 + 4 * MINUTE, providers });
+
+  expect(sms.sent).toHaveLength(1);
+  expect(email.sent).toEqual([]);
+  const runs = ok(await admin.from("enrollments").select("status").eq("workflow_id", workflowId), "read the runs");
+  expect(runs.filter((r) => r.status === "active")).toEqual([]);
+});
+
 // Fix round 1 (EN146): booked late at night for early the next morning, the texts would wait for 9:00 (quiet hours), after the visit has
 // started: the confirmation and the 2-hour reminder go by email at once instead, and no text goes late
 test("a visit that starts before texts may go gets its confirmation and reminder by email at once, and no late text", async () => {
