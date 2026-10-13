@@ -833,3 +833,9 @@ Task 58: complete (commits af4d1c7..950c47a, review approved after 2 fix rounds)
 Task 30: implementer dispatched (opus; brief, carries 1–8, EN141; closes phase E4 with the full gate).
 Task 30: BASE fc293a4.
 Task 83: brief extracted (task-83-brief.md); verify-first dispatched (sonnet: Dial, Record, Say, Call status, number VoiceUrl, recordings, voice signatures → task-83-verify.md). Lawyer question 1 (texting after a missed call) is parked (Renan: lawyer at the end), so Task 83 ships without the text-back text: alert + call-back task only (the brief's 'without an answer' path).
+Task 83: verify-first DONE (task-83-verify.md: 72 rows, VERIFIED 59, DIFFERS 4, NOT FOUND 9). Carries 1–10 written (task-83-carries.md).
+Ruling EN142: the voicemail recording id comes from recordingStatusCallback (never parsed from RecordingUrl); processing/404 shows "still being processed" — cost: none.
+Ruling EN143: setNumberVoice refuses numbers on a Twilio app or trunk, restores the previous VoiceUrl when turned off, and reads back voice_url after service changes — cost: none.
+Ruling EN144: call rows built idempotently by CallSid from whichever callback arrives; "missed" decided from the final status callback (+ DialCallStatus) — cost: none.
+Ruling EN145: no promise of caller-ID passthrough or answerOnBridge savings; greeting voice named, 300 chars [A]; voiceFallbackUrl on the inbound step only; answers < 15 s — cost: none.
+Carry → go-live: confirm on a real Twilio account that recording media streams with the Auth Token (Twilio's page names API keys).
