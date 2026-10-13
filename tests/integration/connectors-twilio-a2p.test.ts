@@ -436,3 +436,22 @@ test("a reconnect to the same account reads the registration again at once; anot
   expect((row.form as A2pDraft).legal_name).toBe("Acme Heating LLC");
   expect((await statusOf(c))!.a2p_status).toBe("not_started");
 });
+
+test("a rejection the owner enters by hand with no code reopens every field, and Fix and resubmit opens the step again", async () => {
+  const { c, site, account, service } = await connected("A2P rejected by hand");
+  await submitted(c, site);
+  expect(await mark(c, "profile", twilio.addProfile(account))).toMatchObject({ ok: true });
+  twilio.addBrand(account, { status: "APPROVED", identity_status: "VERIFIED" });
+  await mark(c, "brand", account.brands[0]!.sid);
+  await mark(c, "service_link", service);
+  await mark(c, "campaign", CAMPAIGN_SID); // not returned by the API: entered by the owner
+  expect(await as(owner, () => setA2pStatusByHand({ client_id: c, step: "campaign", status: "rejected" }))).toEqual({ ok: true, data: { status: "rejected" } });
+  const shown = await view(c);
+  expect(shown.rejection).toEqual([]);
+  expect(shown.reopen.length).toBeGreaterThan(30); // every field: Twilio's reason is only in the Console
+  expect(await as(owner, () => submitA2p({ client_id: c, fees_accepted: false }))).toEqual({ ok: true, data: { submitted: true, problems: [] } });
+  const again = await view(c);
+  expect(again.steps.find((s) => s.step === "campaign")).toMatchObject({ open: true, done: null });
+  expect(again.reopen).toEqual([]); // the fix is under way: no second Fix and resubmit
+  expect(await mark(c, "campaign", CAMPAIGN_SID)).toEqual({ ok: true, data: { status: "submitted", read: false } });
+});

@@ -81,7 +81,7 @@ export function A2pSection({ clientId }: { clientId: number }) {
       <p className="text-sm">{view.statusWords}</p>
       {view.note && <p className="text-sm">{view.note}</p>}
       <p className="meta">{view.timeline}</p>
-      {view.rejection.length > 0 && !fixing && <Rejection view={view} onFix={() => setFixing(true)} />}
+      {(view.rejection.length > 0 || view.reopen.length > 0) && !fixing && <Rejection view={view} onFix={() => setFixing(true)} />}
       {editing && (
         <A2pForm
           clientId={clientId}
@@ -110,6 +110,7 @@ function Rejection({ view, onFix }: { view: A2pView; onFix(): void }) {
           </li>
         ))}
       </ul>
+      {view.rejection.length === 0 && <p className="text-sm">Twilio rejected it. The reason is in your Twilio Console.</p>}
       {view.reopen.length > 0 ? (
         <div>
           <Button type="button" variant="outline" onClick={onFix}>Fix and resubmit</Button>
@@ -152,16 +153,23 @@ function A2pForm({ clientId, view, reopen, onDone }: { clientId: number; view: A
   // the fees follow the registration type as it is chosen, so they are on the screen before the Submit
   const fees = form.brand_type ? { line: feeLine(form.brand_type), notes: feeNotes(form.brand_type) } : null;
 
+  // blank sample boxes are kept on the screen, never saved
+  const saveForm = () => saveA2pForm({ client_id: clientId, form: { ...form, samples: (form.samples ?? []).filter((x) => x.trim() !== "") } });
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setStatus("");
-    const saved = await submit(() => saveA2pForm({ client_id: clientId, form }));
+    const saved = await submit(saveForm);
     if (!saved) return;
     setProblems(saved.problems);
     setStatus(saved.problems.some((p) => !p.warning) ? `Saved. ${saved.problems.filter((p) => !p.warning).length} thing(s) to fix before filing.` : "Saved. Nothing blocks the filing.");
   }
+  // what is on the screen is saved and checked first, so the Submit files exactly what the owner sees
   async function file() {
     setStatus("");
+    const saved = await submit(saveForm);
+    if (!saved) return;
+    setProblems(saved.problems);
+    if (saved.problems.some((p) => !p.warning)) return setStatus("Not filed yet: fix what the list names first.");
     const done = await submit(() => submitA2p({ client_id: clientId, fees_accepted: ticked }));
     if (!done) return;
     setProblems(done.problems);
@@ -285,7 +293,7 @@ function A2pForm({ clientId, view, reopen, onDone }: { clientId: number; view: A
             onChange={(e) => {
               const next = [...samples];
               next[i] = e.target.value;
-              set("samples", next.filter((s) => s.trim() !== ""));
+              set("samples", next);
             }}
           />
         ))}

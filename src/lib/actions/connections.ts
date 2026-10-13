@@ -731,7 +731,8 @@ export async function loadA2p(input: { client_id: number }): Promise<ActionResul
           const info = codeInfo(code);
           return { code, meaning: info.meaning, fix: info.fix, link: info.link, resubmittable: info.resubmittable };
         }),
-        reopen: r && registrationStatus(r) === "rejected" && r.rejection_codes.length ? reopenOf(r) : [],
+        // Fix and resubmit while Twilio's rejection stands (the failed step is still marked done); none once the fix is under way
+        reopen: r && registrationStatus(r) === "rejected" && done[r.brand_status === "FAILED" ? "brand" : "campaign"] ? reopenOf(r) : [],
         offService,
         timeline: TIMELINE,
       },
