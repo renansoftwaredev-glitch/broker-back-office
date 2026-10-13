@@ -116,7 +116,9 @@ function PageCanvas({ doc, page }: { doc: PDFDocumentProxy; page: number }) {
       const viewport = proxy.getViewport({ scale: (box / base.width) * Math.min(window.devicePixelRatio || 1, 2) });
       element.width = Math.floor(viewport.width);
       element.height = Math.floor(viewport.height);
-      task = proxy.render({ canvas: element, viewport });
+      // fix round 1 (M4): no annotation is painted, so the canvas shows what the signed copy keeps (its pages lose /Annots)
+      const { AnnotationMode } = await import("pdfjs-dist");
+      task = proxy.render({ canvas: element, viewport, annotationMode: AnnotationMode.DISABLE });
       await task.promise.catch(() => undefined); // cancelled by a newer draw
     };
     const watch = new ResizeObserver(() => void draw());

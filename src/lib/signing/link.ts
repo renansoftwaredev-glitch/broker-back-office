@@ -189,6 +189,7 @@ export const SIGNER_ERRORS: Record<string, string> = {
   SG004: "This document changed after it was sent. Ask the sender for a new link.",
   SG005: "This document can no longer be signed.",
   SG008: "Fill every required field first.", // Task 85b
+  FIELDS: "This document's fields do not fit its pages. Ask the sender for a new link.", // Task 85b fix round 1 (M8)
   SG009: "It is not your turn to sign yet. You will get an email when it is.",
   NAME: "Type your full name, 200 characters or fewer.",
   REASON: "Use 500 characters or fewer for the reason, with no special characters.",

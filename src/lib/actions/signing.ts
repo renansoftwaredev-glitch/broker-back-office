@@ -141,7 +141,7 @@ export async function sendForSignature(input: {
     const fields = data.fields ?? [];
     checkFields(fields, checked.pages, data.signers?.length ?? 1);
     await dryRun(bytes, data.title, client, fields);
-    const prefill = fields.some((f) => f.prefill) ? await prefillFor(supabase, client, data.contact_id, data.opportunity_id, fields) : {};
+    if (fields.some((f) => f.prefill)) await checkPrefill(supabase, client, data.contact_id, data.opportunity_id, fields);
 
     // a minute over the chosen days, so a 1-day link is never read as shorter than a day by the database's own clock
     const expiresAt = new Date(Date.now() + data.expires_in_days * DAY + 60_000).toISOString();
@@ -158,7 +158,7 @@ export async function sendForSignature(input: {
       p_remind_every_days: data.remind_every_days,
       p_not_excluded: data.not_excluded,
       ...(data.signers && { p_signers: data.signers }),
-      ...(fields.length > 0 && { p_fields: fields, p_prefill: prefill }),
+      ...(fields.length > 0 && { p_fields: fields }),
     });
     if (error || requestId === null) throw sendRefused(error ?? {});
     const emailed = await emailLink(db, requestId, expiresAt, client, false);
@@ -248,6 +248,8 @@ export async function startInPerson(input: { client_id: number; signer_id: numbe
 // ---------------------------------------------------------------- fields and templates (Task 85b)
 
 const TEMPLATE_GONE = "This template was archived or no longer exists. Choose another one.";
+const PREFILL_MISSING = "Add the values this document fills in from the record (the contact, the deal, the business) first, or make those fields optional.";
+const TEMPLATE_CHANGED = "This template's document changed since it was saved. Ask an owner or admin to save the template again.";
 
 // The database's refusals of a send, in words (the codes CODE_MESSAGES has words for go through dbFailure).
 function sendRefused(error: { code?: string; message?: string }) {
@@ -258,6 +260,7 @@ function sendRefused(error: { code?: string; message?: string }) {
   if (error.code === "22023" && /once/.test(said)) return fail("Each person signs once. Remove the second one.");
   if (error.code === "22023" && /template/.test(said)) return fail(TEMPLATE_GONE);
   if (error.code === "22023" && /email address/.test(said)) return fail("Type each signer's email address with plain letters, numbers and symbols only.");
+  if (error.code === "22023" && /prefilled/.test(said)) return fail(PREFILL_MISSING);
   return dbFailure(error, "send the document");
 }
 
@@ -290,8 +293,9 @@ async function dryRun(bytes: Uint8Array, title: string, client: { name: string; 
 }
 
 // The values the fields fill in from the record (PREFILL_KEYS, I19), read with the member's session and resolved by the placeholders' own
-// resolvers; a required one with no value is refused, naming it. The database masks them again.
-async function prefillFor(
+// resolvers, only to name a required one with no value before sending. The database reads and masks the values itself (fix round 1, I4):
+// nothing here is passed to it.
+async function checkPrefill(
   supabase: Supabase,
   client: { id: number; name: string; timezone: string },
   contactId: number,
@@ -321,7 +325,6 @@ async function prefillFor(
   if (missing.length > 0) {
     throw fail(`Add the ${missing.map((key) => PLACEHOLDERS[key]?.label.toLowerCase() ?? key).join(", ")} to the record first, or make that field optional.`);
   }
-  return values;
 }
 
 const templateSchema = z.object({
@@ -409,26 +412,36 @@ const fromTemplateSchema = z.object({
 });
 
 /**
- * Sends a template to a contact (any member who reaches the client): its document, signers and fields, the values filled in from the record
- * (resolved here, masked by the database), its link days and reminders. The template's saver confirmed the exclusions (SG006). Then the
- * server issues the first signer's link and emails it, as a one-off send does.
+ * Sends a template to a contact (any member who reaches the client): its document (read again and checked against the template's hash, fix
+ * round 1 M8), signers and fields, the values filled in from the record (read by the database, I4), its link days and reminders. The
+ * template's saver confirmed the exclusions (SG006). Then the server issues the first signer's link and emails it, as a one-off send does.
  */
 export async function sendFromTemplate(input: { client_id: number; template_id: number; contact_id: number; opportunity_id: number | null }): Promise<ActionResult<{ request_id: number; emailed: boolean }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(fromTemplateSchema, input);
+    const { data, supabase, userId } = await begin(fromTemplateSchema, input);
     const client = await memberClient(supabase, data.client_id);
-    const db = scopedDb(createAdminSupabase(), data.client_id);
+    const admin = createAdminSupabase();
+    const db = scopedDb(admin, data.client_id);
     if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
     const { data: template, error: templateError } = await supabase
       .from("signing_templates")
-      .select("expires_in_days, signing_fields(prefill, required)")
+      .select("expires_in_days, document_id, original_sha256, signing_fields(prefill, required)")
       .eq("id", data.template_id)
       .eq("client_id", data.client_id)
       .is("archived_at", null)
       .maybeSingle();
     if (templateError) throw dbFailure(templateError, "read the template");
     if (!template) throw fail(TEMPLATE_GONE);
-    const prefill = await prefillFor(supabase, client, data.contact_id, data.opportunity_id, template.signing_fields);
+    await checkPrefill(supabase, client, data.contact_id, data.opportunity_id, template.signing_fields);
+    // the file as it was when the template was saved (signing_document_key: a live template's document, logged)
+    let bytes: Uint8Array;
+    try {
+      bytes = await readSealed(db, admin, template.document_id, userId);
+    } catch (caught) {
+      if ((caught as { code?: unknown }).code === "SG002") throw fail(message("SG002"));
+      throw caught;
+    }
+    if (sha256Hex(bytes) !== template.original_sha256.replace(/^\\x/, "")) throw fail(TEMPLATE_CHANGED);
     // a minute over the chosen days, as a one-off send
     const expiresAt = new Date(Date.now() + template.expires_in_days * DAY + 60_000).toISOString();
     const { data: requestId, error } = await supabase.rpc("signing_create_from_template", {
@@ -437,7 +450,6 @@ export async function sendFromTemplate(input: { client_id: number; template_id: 
       p_contact_id: data.contact_id,
       p_opportunity_id: data.opportunity_id as number,
       p_expires_at: expiresAt,
-      p_prefill: prefill,
       p_remind_every_days: null as unknown as number, // the template's
       p_not_excluded: true, // confirmed when the template was saved
     });

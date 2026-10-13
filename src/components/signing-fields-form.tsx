@@ -1,15 +1,18 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { PdfPages } from "@/components/pdf-pages";
-import { FIELD_WORDS, type FieldKind, fieldName } from "@/lib/signing/fields";
+import { FIELD_WORDS, type FieldKind, fieldName, initialsOf } from "@/lib/signing/fields";
 
 // The signer's own fields on the signer page (engine Task 85b): a plain list in reading order, inside the sign form, so signing without
 // JavaScript still carries them (field-<id>; an unticked box is left out). What the signing fills itself (signature, initials, name, date)
-// is listed in words; a value filled in from the record is shown as it is. On screens 768 px and wider, the pages are drawn beside the list
-// with the signer's boxes marked (pdf.js in the browser only); a narrower screen has "Open the document".
+// is listed in words. Fix round 1 (I1): every field that already holds a value (one an earlier signer filled, or one filled in from the
+// record) is shown before signing, read-only, in words and on the pages. On screens 768 px and wider, the pages are drawn beside the list with
+// the signer's boxes marked and the values filled so far (pdf.js in the browser only); a narrower screen has "Open the document".
 
 export type SignerField = { id: number; kind: FieldKind; page: number; x: number; y: number; w: number; h: number; required: boolean; label: string | null; prefill: string | null; value: string | null };
+/** A field that already holds a value, in words: "Filled by signer 1 (Client): Company name, page 1: Acme" (fix round 1, I1). */
+export type FilledField = { id: number; page: number; x: number; y: number; w: number; h: number; words: string; value: string };
 
 const BY_SIGNING: Partial<Record<FieldKind, string>> = {
   signature: "your signature goes here when you sign",
@@ -17,23 +20,38 @@ const BY_SIGNING: Partial<Record<FieldKind, string>> = {
   name: "your name goes here when you sign",
   date_signed: "today's date goes here when you sign",
 };
+const MASKED = "Numbers that look like a card or Social Security number are kept masked.";
 
-/** The fields as form inputs, in the order given (the page sorts them: page, top to bottom, left to right). */
+/** The fields as form inputs, in the order given (the page sorts them: page, top to bottom, left to right). Values from the record are listed apart. */
 export function SignerFields({ fields }: { fields: SignerField[] }) {
+  const own = fields.filter((f) => !f.prefill);
+  if (own.length === 0) return null;
   return (
     <fieldset className="flex min-w-0 flex-col gap-3">
       <legend className="mb-1 text-sm font-medium">Your fields, in page order</legend>
       <ol className="flex flex-col gap-3">
-        {fields.map((f) => {
+        {own.map((f) => {
           const name = fieldName(f);
           const id = `field-${f.id}`;
-          if (f.kind === "text" && !f.prefill) {
+          if (f.kind === "text") {
             return (
               <li key={f.id} className="flex flex-col gap-1">
                 <label htmlFor={id} className="text-sm font-medium">
                   {f.required ? name : `${name} (optional)`}
                 </label>
-                <input id={id} name={id} required={f.required} maxLength={500} defaultValue={f.value ?? ""} autoComplete="off" className="min-h-11 rounded-md border border-border bg-card px-3 text-base" />
+                <input
+                  id={id}
+                  name={id}
+                  required={f.required}
+                  maxLength={500}
+                  defaultValue={f.value ?? ""}
+                  autoComplete="off"
+                  aria-describedby={`${id}-hint`}
+                  className="min-h-11 rounded-md border border-border bg-card px-3 text-base"
+                />
+                <p id={`${id}-hint`} className="meta">
+                  {MASKED}
+                </p>
               </li>
             );
           }
@@ -49,12 +67,44 @@ export function SignerFields({ fields }: { fields: SignerField[] }) {
           }
           return (
             <li key={f.id} className="text-sm">
-              {f.prefill ? `${name}: ${f.value ?? ""}` : `${name}: ${BY_SIGNING[f.kind] ?? FIELD_WORDS[f.kind]}`}
+              {`${name}: ${BY_SIGNING[f.kind] ?? FIELD_WORDS[f.kind]}`}
             </li>
           );
         })}
       </ol>
     </fieldset>
+  );
+}
+
+/** What is already filled in on the document (I1), read-only, in page order. */
+export function FilledFields({ filled }: { filled: FilledField[] }) {
+  return (
+    <ul className="flex flex-col gap-1 text-sm [overflow-wrap:anywhere]">
+      {filled.map((f) => (
+        <li key={f.id}>{f.words}</li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * The initials the signing puts in the initials boxes (M2): the first letter of each word of the typed name, shown as it is typed. Without
+ * JavaScript the rule is shown in words.
+ */
+export function InitialsPreview() {
+  const [name, setName] = useState("");
+  useEffect(() => {
+    const input = document.getElementById("signer-name");
+    if (!(input instanceof HTMLInputElement)) return;
+    const read = () => setName(input.value);
+    input.addEventListener("input", read);
+    return () => input.removeEventListener("input", read);
+  }, []);
+  const initials = initialsOf(name);
+  return (
+    <p className="text-sm" aria-live="polite">
+      {initials ? `Your initials: ${initials}` : "Your initials are the first letter of each word of your typed name."}
+    </p>
   );
 }
 
@@ -65,27 +115,33 @@ const subscribeWide = (onChange: () => void) => {
   return () => query.removeEventListener("change", onChange);
 };
 
-/** The pages with the signer's boxes marked and named, on wide screens only (a narrow screen opens the document instead). */
-export function SignerPages({ src, fields }: { src: string; fields: SignerField[] }) {
+/** The pages with the signer's boxes marked and named, and the values filled so far, on wide screens only (a narrow screen opens the document). */
+export function SignerPages({ src, fields, filled = [] }: { src: string; fields: SignerField[]; filled?: FilledField[] }) {
   const wide = useSyncExternalStore(subscribeWide, () => window.matchMedia(WIDE).matches, () => false);
   if (!wide) return null;
+  const place = (f: { x: number; y: number; w: number; h: number }) => ({ left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` });
   return (
     <PdfPages
       src={src}
-      overlay={(page) =>
-        fields
-          .filter((f) => f.page === page)
-          .map((f) => (
-            <div
-              key={f.id}
-              aria-hidden="true" // the list beside the pages names each field
-              className="absolute flex items-start border-2 border-primary bg-primary/10"
-              style={{ left: `${f.x * 100}%`, top: `${f.y * 100}%`, width: `${f.w * 100}%`, height: `${f.h * 100}%` }}
-            >
-              <span className="bg-primary px-1 text-xs leading-tight text-primary-foreground">{fieldName(f)}</span>
-            </div>
-          ))
-      }
+      overlay={(page) => (
+        <>
+          {filled
+            .filter((f) => f.page === page)
+            .map((f) => (
+              // the list beside the pages says each value in words
+              <div key={`v${f.id}`} aria-hidden="true" className="absolute flex items-end overflow-hidden text-[10px] leading-tight text-black" style={place(f)}>
+                <span className="truncate bg-yellow-100 px-0.5">{f.value}</span>
+              </div>
+            ))}
+          {fields
+            .filter((f) => f.page === page && !f.prefill)
+            .map((f) => (
+              <div key={f.id} aria-hidden="true" className="absolute flex items-start border-2 border-primary bg-primary/10" style={place(f)}>
+                <span className="bg-primary px-1 text-xs leading-tight text-primary-foreground">{fieldName(f)}</span>
+              </div>
+            ))}
+        </>
+      )}
     />
   );
 }

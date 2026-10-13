@@ -393,7 +393,7 @@ export function SigningFieldEditor({
         </div>
         <div className="flex flex-col gap-2">
           <label className="flex items-start gap-2 text-sm">
-            <input type="checkbox" name="template_not_excluded" className="mt-1 size-5 shrink-0" aria-describedby={listId} defaultChecked={!!template} />
+            <input type="checkbox" name="template_not_excluded" className="mt-1 size-5 shrink-0" aria-describedby={listId} /> {/* never ticked for them (fix round 1, M7) */}
             <span>This document is none of the kinds listed below, which cannot be signed this way.</span>
           </label>
           <ul id={listId} className="meta ml-6 list-disc">
@@ -454,6 +454,18 @@ export function SigningFieldEditor({
         </div>
 
         <p className="text-sm font-medium">{`Fields placed: ${boxes.length} of at most ${MAX_FIELDS}`}</p>
+        {/* fix round 1 (M6): every placed field is also a full-size button here, so a small box is never hard to choose (WCAG 2.5.8) */}
+        {boxes.length > 0 && (
+          <ul className="flex flex-wrap gap-2" aria-label="Placed fields">
+            {boxes.map((b) => (
+              <li key={b.key}>
+                <Button type="button" variant={b.key === selected ? "default" : "outline"} size="sm" className="h-auto min-h-6 max-w-full whitespace-normal text-left [overflow-wrap:anywhere]" aria-pressed={b.key === selected} onClick={() => (setSelected(b.key), focusBox(b.key))}>
+                  {`Choose ${boxWords(b)}`}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
 
         {chosen && (
           <fieldset className="flex min-w-0 flex-col gap-3 rounded-md border p-3">

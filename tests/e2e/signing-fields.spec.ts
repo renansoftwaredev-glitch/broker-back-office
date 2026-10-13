@@ -154,6 +154,8 @@ test.describe.serial("fields and templates", () => {
     const own = await browser.newContext();
     const counter = await own.newPage();
     await counter.goto(`/s/${tokenTo(ownerEmail)}`);
+    // fix round 1 (I1): what the client typed is shown before the countersigner signs
+    await expect(counter.getByText("Filled by signer 1 (Client): Company name, page 1: Casey Co LLC")).toBeVisible();
     await counter.getByLabel(/I agree to use electronic records/).check();
     await counter.getByLabel("Type your name").fill("Owner Countersigner");
     await counter.getByRole("button", { name: "Sign and agree" }).click();

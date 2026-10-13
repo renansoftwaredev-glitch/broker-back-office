@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { DocumentFrame, SignaturePad, ViewNotice } from "@/components/signature-pad";
-import { type SignerField, SignerFields, SignerPages } from "@/components/signing-fields-form";
-import { fieldsForSigner } from "@/lib/signing/fields";
+import { type FilledField, FilledFields, InitialsPreview, type SignerField, SignerFields, SignerPages } from "@/components/signing-fields-form";
+import { fieldName, fieldsForSigner, valueWords } from "@/lib/signing/fields";
 import { buttonVariants } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
 import { CONSENT_LINE, disclosureText } from "@/lib/signing/disclosure";
@@ -77,19 +77,28 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
   const db = scopedDb(createAdminSupabase(), link.clientId);
   const { replyTo } = await businessEmail(db);
   const lines = disclosureText({ name: link.business, replyTo });
-  // Task 85b: this signer's own fields, in reading order
-  const { data: fieldRows, error: fieldsError } = await db.select("signing_fields", "id, kind, page, x, y, w, h, required, label, prefill, value, signer_position").eq("request_id", link.requestId);
-  if (fieldsError) throw new Error("Could not read the fields");
-  const fields = fieldsForSigner(
-    ((fieldRows ?? []) as (Omit<SignerField, "x" | "y" | "w" | "h"> & { x: number | string; y: number | string; w: number | string; h: number | string; signer_position: number })[]).map((f) => ({
-      ...f,
-      x: Number(f.x),
-      y: Number(f.y),
-      w: Number(f.w),
-      h: Number(f.h),
-    })),
-    link.position,
+  // Task 85b: this signer's own fields, in reading order; fix round 1 (I1): every field already filled, by whom, with its value
+  const [{ data: fieldRows, error: fieldsError }, { data: signerRows, error: signersError }] = await Promise.all([
+    db.select("signing_fields", "id, kind, page, x, y, w, h, required, label, prefill, value, signer_position").eq("request_id", link.requestId),
+    db.select("signing_signers", "position, role").eq("request_id", link.requestId),
+  ]);
+  if (fieldsError || signersError) throw new Error("Could not read the fields");
+  const all = ((fieldRows ?? []) as (Omit<SignerField, "x" | "y" | "w" | "h"> & { x: number | string; y: number | string; w: number | string; h: number | string; signer_position: number })[]).map(
+    (f) => ({ ...f, x: Number(f.x), y: Number(f.y), w: Number(f.w), h: Number(f.h) }),
   );
+  const fields = fieldsForSigner(all, link.position);
+  const roles = new Map(((signerRows ?? []) as { position: number; role: string | null }[]).map((s) => [s.position, s.role ?? "Signer"]));
+  const filled: FilledField[] = [...new Set(all.map((f) => f.signer_position))]
+    .sort((a, b) => a - b)
+    .flatMap((position) => fieldsForSigner(all, position))
+    .filter((f) => f.value !== null && (f.prefill !== null || f.signer_position !== link.position))
+    .sort((a, b) => Number(a.prefill === null) - Number(b.prefill === null))
+    .map((f) => {
+      const value = valueWords(f.kind, f.value!);
+      const by = f.prefill ? "Filled in from the record" : `Filled by signer ${f.signer_position} (${roles.get(f.signer_position) ?? "Signer"})`;
+      return { id: f.id, page: f.page, x: f.x, y: f.y, w: f.w, h: f.h, value, words: `${by}: ${fieldName(f)}: ${value}` };
+    });
+  const hasInitials = fields.some((f) => f.kind === "initials");
   const frameTitle = `${link.title} (PDF, ${link.pageCount} ${link.pageCount === 1 ? "page" : "pages"})`;
   return (
     <main className="mx-auto flex w-full max-w-[90ch] flex-col gap-6 px-4 py-10 [overflow-wrap:anywhere] sm:px-6">
@@ -134,12 +143,21 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
         </ol>
       </section>
 
-      {fields.length > 0 && (
+      {filled.length > 0 && (
+        <section aria-labelledby="signing-filled" className="flex flex-col gap-3">
+          <h2 id="signing-filled" className="section-title">
+            Already filled in
+          </h2>
+          <FilledFields filled={filled} />
+        </section>
+      )}
+
+      {fields.length + filled.length > 0 && (
         <section aria-labelledby="signing-pages" className="hidden flex-col gap-3 md:flex">
           <h2 id="signing-pages" className="section-title">
             Where your fields are
           </h2>
-          <SignerPages src={`${document}?in=page`} fields={fields} />
+          <SignerPages src={`${document}?in=page`} fields={fields} filled={filled} />
         </section>
       )}
 
@@ -156,6 +174,7 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
           </label>
           <input id="signer-name" name="name" required maxLength={200} autoComplete="name" className="min-h-11 rounded-md border border-border bg-card px-3 text-base" />
           <p className="meta">Your typed name is your signature.</p>
+          {hasInitials && <InitialsPreview />}
         </div>
         <SignaturePad />
         <button type="submit" className={BUTTON + " self-start"}>

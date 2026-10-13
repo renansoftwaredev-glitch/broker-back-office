@@ -130,6 +130,9 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     const next = signers.find((s) => s.position > link.position);
     // one time for the signed copy and the record (review M4)
     const signedAt = new Date();
+    // fix round 1 (M1): the initials and the date the signed copy shows, made once here and stored as they are
+    const initials = initialsOf(name) || name.slice(0, 1);
+    const dateSigned = dateSignedText(signedAt, link.timeZone);
     const drawing = png ? await storeSignature(db, admin, link.signerId, png) : undefined;
     const complete = (extra: { p_signed_document_id?: number; p_signed_sha256?: string; p_next_token_hash?: string }) =>
       db.rpc("signing_complete", {
@@ -140,6 +143,8 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
         p_signed_sha256: (extra.p_signed_sha256 ?? null) as string,
         ...who,
         p_signed_at: signedAt.toISOString(),
+        p_initials: initials,
+        p_date_signed: dateSigned,
         ...(drawing !== undefined && { p_signature_document_id: drawing }),
         ...(extra.p_next_token_hash && { p_next_token_hash: extra.p_next_token_hash }),
       });
@@ -174,9 +179,11 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     // cannot be made, this signer's drawing goes again (fix round 1, M6)
     let stored: { id: number; sha256: string };
     try {
-      stored = await storeSigned(db, admin, link.signerId, await stampLast(db, admin, link, signers, original, { name, method, png, signedAt, ip, userAgent }));
+      stored = await storeSigned(db, admin, link.signerId, await stampLast(db, admin, link, signers, original, { name, method, png, signedAt, ip, userAgent, initials, dateSigned }));
     } catch (caught) {
       await removeSigned(db, admin, drawing);
+      // fix round 1 (M8): a field on a page the document does not have is never left out of the copy; the signing waits for a new link
+      if (caught instanceof Error && caught.message === "FIELD_PAGE") return signerAnswer(request, token, { error: "FIELDS" }, 409);
       throw caught;
     }
     const { error: completeError } = await complete({ p_signed_document_id: stored.id, p_signed_sha256: bytea(stored.sha256) });
@@ -215,13 +222,13 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
   });
 }
 
-type Current = { name: string; method: "typed" | "drawn"; png?: Uint8Array; signedAt: Date; ip: string | null; userAgent: string | null };
+type Current = { name: string; method: "typed" | "drawn"; png?: Uint8Array; signedAt: Date; ip: string | null; userAgent: string | null; initials: string; dateSigned: string };
 
 // The signed copy the last signer's route stores: every signer in order, each with their drawing (read again from the vault) or typed name,
 // their consent, whether they saw the document, their own events and, when hosted, the host's email; and every field (Task 85b). `current`
 // is the signer signing now.
 async function stampLast(db: ScopedDb, admin: ReturnType<typeof createAdminSupabase>, link: SigningLink, signers: SignerRow[], original: Uint8Array, current: Current) {
-  const { name, method, png, signedAt, ip, userAgent } = current;
+  const { name, method, png, signedAt, ip, userAgent, initials, dateSigned } = current;
   // the fields as they are now: this signer's own typed values were filled a moment ago (Task 85b)
   const { data: fieldData, error: fieldsError } = await db.select("signing_fields", FIELD_COLUMNS).eq("request_id", link.requestId).order("id");
   if (fieldsError) throw failure("read the fields", fieldsError.code);
@@ -269,7 +276,7 @@ async function stampLast(db: ScopedDb, admin: ReturnType<typeof createAdminSupab
     // Task 85b: every field in its box; this signer's own signing fields take what signing_complete stores for them in a moment
     fields: fields.map((f) => {
       const own = f.signer_position === link.position && (SIGNED_KINDS as readonly string[]).includes(f.kind);
-      const value = !own ? f.value : f.kind === "initials" ? initialsOf(name) : f.kind === "date_signed" ? dateSignedText(signedAt, link.timeZone) : name;
+      const value = !own ? f.value : f.kind === "initials" ? initials : f.kind === "date_signed" ? dateSigned : name;
       return {
         page: f.page,
         x: Number(f.x),
@@ -281,6 +288,7 @@ async function stampLast(db: ScopedDb, admin: ReturnType<typeof createAdminSupab
         signerPosition: f.signer_position,
         filledAt: own ? signedAt : f.filled_at ? new Date(f.filled_at) : null,
         label: f.label,
+        prefill: f.prefill, // fix round 1 (I3)
       };
     }),
   });

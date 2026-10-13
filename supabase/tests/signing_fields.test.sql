@@ -96,17 +96,17 @@ grant select on tf to authenticated, service_role;
 -- ---------------------------------------------------------------- the functions
 
 select is((select count(*) from pg_proc where proname = 'signing_create' and pronamespace = 'public'::regnamespace), 1::bigint, 'only one signing_create exists');
-select is((select pg_get_function_identity_arguments('public.signing_create'::regproc) like '%p_fields jsonb, p_prefill jsonb'), true,
+select is((select pg_get_function_identity_arguments('public.signing_create'::regproc) like '%p_signers jsonb, p_fields jsonb'), true, -- fix round 1 (I4): no p_prefill
   '... and it takes one-off fields and their prefilled values');
 select is(
   (select array_agg(has_function_privilege(rl, f, 'execute') order by f, rl)
-   from unnest(array['public.signing_send_from_template(bigint, bigint, bigint, bigint, bytea, timestamp with time zone, jsonb, bigint)',
+   from unnest(array['public.signing_send_from_template(bigint, bigint, bigint, bigint, bytea, timestamp with time zone, bigint, text)',
                      'public.signing_field_fill(bigint, bigint, jsonb)']) f,
         unnest(array['anon', 'authenticated', 'service_role']) rl),
   array[false, false, true, false, false, true], 'signing_send_from_template is refused to anon and authenticated (and so is signing_field_fill)');
 select is(
   (select array_agg(has_function_privilege(rl, f, 'execute') order by f, rl)
-   from unnest(array['public.signing_create_from_template(bigint, bigint, bigint, bigint, timestamp with time zone, jsonb, integer, boolean)',
+   from unnest(array['public.signing_create_from_template(bigint, bigint, bigint, bigint, timestamp with time zone, integer, boolean)',
                      'public.signing_template_save(bigint, bigint, text, text, bigint, bytea, integer, jsonb, integer, integer, jsonb, boolean)']) f,
         unnest(array['anon', 'authenticated']) rl),
   array[false, true, false, true], 'members send from a template and save one through their own functions');
@@ -165,11 +165,13 @@ select is((select string_agg(distinct action, ',' order by action) from audit_lo
 
 -- ---------------------------------------------------------------- sending from a template
 
+update contacts set first_name = 'Ann 123-45-6789' where id = (select ann from fx); -- fix round 1 (I4): the value comes from the record
 select pg_temp.as((select s from fx));
 create temp table q1 as select public.signing_create_from_template((select a from fx), (select id from t1), (select ann from fx), (select ds from fx),
-  now() + interval '30 days 1 minute', '{"contact.first_name": "Ann 123-45-6789"}', null, true) as id;
+  now() + interval '30 days 1 minute', null, true) as id;
 grant select on q1 to authenticated, service_role;
 reset role;
+update contacts set first_name = 'Ann' where id = (select ann from fx);
 select is((select string_agg(signer_position || ':' || kind || ':' || coalesce(value, '-'), ',' order by signer_position, page, y) from signing_fields where request_id = (select id from q1)),
   '1:text:Ann [number removed],1:text:-,1:signature:-,1:checkbox:-,1:initials:-,2:signature:-,2:date_signed:-',
   'sending copies the template''s fields; prefill values are stored masked');
@@ -220,13 +222,13 @@ select pg_temp.as((select m from fx));
 create temp table t2 as select pg_temp.save(null, '[{"position": 1, "role": "Client", "signer": "contact"}, {"position": 2, "role": "Witness", "signer": {"user_id": "77777777-7777-7777-7777-777777777777"}}]',
   jsonb_build_array(pg_temp.f(1, 'signature', 1, 0.8), pg_temp.f(2, 'signature', 2, 0.8))) as id;
 grant select on t2 to authenticated, service_role;
-select throws_ok($$select public.signing_create_from_template((select a from fx), (select id from t2), (select ann from fx), null, now() + interval '30 days 1 minute', null, null, true)$$,
+select throws_ok($$select public.signing_create_from_template((select a from fx), (select id from t2), (select ann from fx), null, now() + interval '30 days 1 minute', null, true)$$,
   'SG012', null, 'a team member who left the client cannot be a template''s signer');
 reset role;
 delete from signing_fields where template_id = (select id from t1) and signer_position = 2 and kind = 'signature';
 select pg_temp.as((select m from fx));
 select throws_ok($$select public.signing_create_from_template((select a from fx), (select id from t1), (select ann from fx), null, now() + interval '30 days 1 minute',
-                   '{"contact.first_name": "Ann"}', null, true)$$,
+                   null, true)$$,
   'SG010', null, '... and a template without a signature field per signer is not sent');
 reset role;
 
@@ -238,9 +240,9 @@ grant select on t3 to authenticated, service_role;
 reset role;
 set local role service_role;
 create temp table e1 as select public.signing_send_from_template((select a from fx), (select id from t3), (select ann from fx), (select ds from fx), pg_temp.tok('e1'),
-  now() + interval '30 days 1 minute', null, null) as id;
+  now() + interval '30 days 1 minute', null, 'step-e1') as id;
 create temp table e2 as select public.signing_send_from_template((select a from fx), (select id from t3), (select ann from fx), (select dn from fx), pg_temp.tok('e2'),
-  now() + interval '30 days 1 minute', null, null) as id;
+  now() + interval '30 days 1 minute', null, 'step-e2') as id;
 select pg_temp.sign(pg_temp.signer((select id from e1), 1), 'Ann Lee', null, pg_temp.copy(pg_temp.signer((select id from e1), 1)));
 select pg_temp.sign(pg_temp.signer((select id from e2), 1), 'Ann Lee', null, pg_temp.copy(pg_temp.signer((select id from e2), 1)));
 reset role;

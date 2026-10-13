@@ -6,7 +6,7 @@ const PNG_1x1 = Uint8Array.from(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQ
 
 async function pdf(pages: number, build?: (doc: PDFDocument) => void): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
-  for (let i = 0; i < pages; i += 1) doc.addPage([612, 792]).drawText(`Page ${i + 1}`, { x: 72, y: 700, size: 12 });
+  for (let i = 0; i < pages; i += 1) doc.addPage([612, 792]).drawText(`Page ${i + 1}`, { x: 540, y: 30, size: 12 }) // clear of every field box below;
   build?.(doc);
   return doc.save();
 }
@@ -276,4 +276,58 @@ test("the certificate lists each signer's fields filled and when", async () => {
   const lines = certificateLines({ ...(await input({ fields })), pages: 3 }).join("\n");
   expect(lines).toContain("Field filled: Company, page 1, 2026-10-13 15:20:00 UTC");
   expect(lines).toContain("Field filled: Initials, page 2, 2026-10-13 15:30:00 UTC");
+});
+
+// ---------------------------------------------------------------- Task 85b fix round 1 (task-85b-review.md I2, I3, M2, M5, M8)
+
+// The strings drawn on a page (pdf-lib writes the standard fonts' text as hex), in Windows-1252 as written.
+function strings(doc: PDFDocument, index: number): string[] {
+  const contents = doc.getPage(index).node.Contents();
+  const streams = contents instanceof PDFArray ? Array.from({ length: contents.size() }, (_, i) => contents.lookup(i)) : [contents];
+  const text = streams.map((s) => new TextDecoder("latin1").decode(decodePDFRawStream(s as PDFRawStream).decode())).join("\n");
+  return [...text.matchAll(/<([0-9A-Fa-f]+)>\s*Tj/g)].map((m) => Buffer.from(m[1]!, "hex").toString("latin1"));
+}
+
+test("a value cut to its box is marked, and the certificate prints every value in full", async () => {
+  const long = "Acme Holdings International Limited Liability Company of Springfield";
+  const fields = [fieldOf({ x: 0.1, w: 0.12, value: long, label: "Company" })];
+  const signed = await PDFDocument.load(await stampSigned(await input({ fields })));
+  const drawn = strings(signed, 0).filter((s) => s.startsWith("Acme"));
+  expect(drawn).toHaveLength(1);
+  expect(drawn[0]!.endsWith("\x85")).toBe(true); // Windows-1252's "…"
+  expect(drawn[0]!.length).toBeLessThan(long.length);
+  const lines = certificateLines({ ...(await input({ fields })), pages: 3 }).join(" ");
+  expect(lines).toContain(`Field filled: Company, page 1, 2026-10-13 15:20:00 UTC: ${long}`);
+});
+
+test("a value filled in from the record is the request's, never the signer's own entry", async () => {
+  const fields = [fieldOf({ kind: "text", prefill: "contact.first_name", label: "First name", value: "Ann", filledAt: new Date("2026-10-13T15:00:00Z") }), fieldOf({ label: "Company", page: 2 })];
+  const lines = certificateLines({ ...(await input({ fields })), pages: 3 }).join("\n");
+  expect(lines).toContain("Filled in from the record when sent: First name, page 1, 2026-10-13 15:00:00 UTC: Ann");
+  expect(lines).not.toContain("Field filled: First name");
+  expect(lines.indexOf("Filled in from the record when sent")).toBeLessThan(lines.indexOf("Signer 1 (Client)"));
+  expect(lines).toContain("Field filled: Company, page 2");
+});
+
+test("with a drawn signature, the initials boxes get the typed initials, and the certificate says so", async () => {
+  const fields = [fieldOf({ kind: "signature", page: 1, y: 0.5, value: "Ann Lee" }), fieldOf({ kind: "initials", page: 2, y: 0.5, w: 0.1, value: "AL" })];
+  const signed = await PDFDocument.load(await stampSigned(await input({ fields }, { method: "drawn", png: PNG_1x1 })));
+  expect(marks(signed, 0).filter((m) => m.kind === "image")).toHaveLength(1);
+  expect(marks(signed, 1).filter((m) => m.kind === "image")).toHaveLength(0);
+  expect(strings(signed, 1)).toContain("AL");
+  const lines = certificateLines({ ...(await input({ fields }, { method: "drawn", png: PNG_1x1 })), pages: 3 }).join("\n");
+  expect(lines).toContain("Initials: typed from the signed name");
+});
+
+test("a field on a page whose CropBox is larger than its MediaBox is drawn inside its box as displayed", async () => {
+  // pdf.js shows the CropBox cut to the MediaBox: the page as displayed is the MediaBox here
+  const original = await pdf(1, (doc) => doc.getPage(0).setCropBox(-100, -100, 812, 992));
+  const field = fieldOf({ page: 1, x: 0.3, y: 0.3, w: 0.2, h: 0.05 });
+  const signed = await PDFDocument.load(await stampSigned(await input({ original, fields: [field] })));
+  const text = marks(signed, 0).filter((m) => m.kind === "text" && inside([m.m[4]!, m.m[5]!], { x0: 183.6, x1: 306, y0: 514.8, y1: 554.4 }));
+  expect(text.length).toBeGreaterThan(0);
+});
+
+test("a field on a page the document does not have is refused, never left out", async () => {
+  await expect(stampSigned(await input({ fields: [fieldOf({ page: 4 })] }))).rejects.toThrow("FIELD_PAGE");
 });

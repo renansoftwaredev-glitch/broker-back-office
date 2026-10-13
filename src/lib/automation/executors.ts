@@ -232,22 +232,33 @@ type SigningSend = { template_id: number; expires_in_days: number; remind_every_
 const DAY_MS = 86_400_000;
 // the database's refusals of the send, as the run log's codes (REASON_TEXT has words for each); all permanent: nothing was sent
 const SIGNING_REFUSALS: Record<string, string> = { SG001: "SG001", SG002: "SG002", SG005: "SG005", SG010: "SG010", SG011: "SG011", SG012: "SIGNER_NOT_MEMBER" };
+// fix round 1 (M3): the 22023 refusals of a send, by the database's own message, as codes with words
+const SIGNING_22023: [RegExp, string][] = [
+  [/template/, "TEMPLATE_GONE"],
+  [/prefilled/, "MISSING_VALUE"],
+  [/once/, "SIGNER_TWICE"],
+  [/deal/, "DEAL_NOT_CONTACTS"],
+  [/email address|signer needs a name/, "SIGNER_INVALID"],
+];
 
-// The template to the run's contact (its role "contact"), on the run's deal when it is a deal's run: its fields' values filled from the
-// record (the placeholders' resolvers, I19), through signing_send_from_template with the service role (scopedDb, review C2), the first
-// signer's link made here (only the server sees a token). Once the request exists the step is `sent`: at most once, it never sends a
-// second request. The step's reminders are written to the request, then the request email goes to the first signer; a held or blocked
-// email is retried by the tick (Task 84b), and its reason is the done step's note.
-const signingSend: Executor = async (ctx, node, _key, step) => {
+// The template to the run's contact (its role "contact"), on the run's deal when it is a deal's run, through signing_send_from_template with
+// the service role (scopedDb, review C2), the first signer's link made here (only the server sees a token). The database fills the fields'
+// values from the record (fix round 1, I4); a required one with no value is named here first (MISSING_VALUE). Once the request exists the
+// step is `sent`: at most once. The step key is the request's (M3): a step run again after a lost answer finds the request it made and sends
+// nothing more (SIGNING_ALREADY_SENT; the tick retries an email that never went). The step's reminders are written to the request, then the
+// request email goes to the first signer; a held or blocked email is retried by the tick (Task 84b), and its reason is the done step's note.
+const signingSend: Executor = async (ctx, node, key, step) => {
   const params = node.params as SigningSend;
   if (ctx.run.contact_id === null) throw new ProviderError("NO_CONTACT", 400, false, null);
+  const { data: made, error: madeError } = await ctx.db.select("signing_requests", "id").eq("engine_key", key).maybeSingle();
+  if (madeError) throw new DbError("read the step's request", madeError.code);
+  if (made) return { status: "done", providerRef: `signing:${(made as { id: number }).id}`, code: "SIGNING_ALREADY_SENT" };
   const deal = ctx.run.subject_type === "opportunity" ? ctx.run.subject_id : null;
   const { data: fieldData, error: fieldsError } = await ctx.db.select("signing_fields", "prefill, required").eq("template_id", params.template_id);
   if (fieldsError) throw new DbError("read the template's fields", fieldsError.code);
   const fields = (fieldData ?? []) as { prefill: string | null; required: boolean }[];
   const placeholders = await placeholderContext(ctx, fields.flatMap((f) => (f.prefill ? [f.prefill] : [])));
-  const prefill = prefillValues(fields, placeholders);
-  if (missingPrefill(fields, prefill).length > 0) throw new ProviderError("MISSING_VALUE", 400, false, null);
+  if (missingPrefill(fields, prefillValues(fields, placeholders)).length > 0) throw new ProviderError("MISSING_VALUE", 400, false, null);
   const sender = ctx.providers.email ?? (await businessEmail(ctx.db)).sender;
   if (!sender) throw new ProviderError("NO_EMAIL_SENDER", 400, false, null);
 
@@ -260,11 +271,12 @@ const signingSend: Executor = async (ctx, node, _key, step) => {
     p_opportunity_id: deal as number, // null for a contact's run (the generated type cannot say a bigint argument may be null)
     p_token_hash: hash,
     p_expires_at: expiresAt,
-    p_prefill: prefill,
     p_workflow_id: ctx.run.workflow_id,
+    p_engine_key: key,
   });
   if (error?.code && Object.hasOwn(SIGNING_REFUSALS, error.code)) throw new ProviderError(SIGNING_REFUSALS[error.code]!, 400, false, null);
-  if (error?.code === "22023" && /template/.test(error.message)) throw new ProviderError("TEMPLATE_GONE", 400, false, null);
+  const refused = error?.code === "22023" ? SIGNING_22023.find(([words]) => words.test(error.message))?.[1] : undefined;
+  if (refused) throw new ProviderError(refused, 400, false, null);
   if (error || requestId === null) throw new DbError("send the document", error?.code);
   step.sent = true; // the request exists: never again (carry 2)
 

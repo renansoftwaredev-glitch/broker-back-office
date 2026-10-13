@@ -1511,14 +1511,14 @@ isOneToOne: false
                   ]
                 },"signing_requests": {
                   Row: {
-                    "client_id": number,"contact_id": number | null,"created_at": string,"expires_in_days": number,"id": number,"opportunity_id": number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"remind_every_days": number,"sent_at": string,"sent_by": string | null,"signed_at": string | null,"signed_document_id": number | null,"signed_sha256": string | null,"source": string,"status": string,"template_id": number | null,"title": string,"updated_at": string,"voided_reason": string | null
+                    "client_id": number,"contact_id": number | null,"created_at": string,"engine_key": string | null,"expires_in_days": number,"id": number,"opportunity_id": number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"remind_every_days": number,"sent_at": string,"sent_by": string | null,"signed_at": string | null,"signed_document_id": number | null,"signed_sha256": string | null,"source": string,"status": string,"template_id": number | null,"title": string,"updated_at": string,"voided_reason": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"contact_id"?: number | null,"created_at"?: string,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source": string,"status"?: string,"template_id"?: number | null,"title": string,"updated_at"?: string,"voided_reason"?: string | null
+                    "client_id": number,"contact_id"?: number | null,"created_at"?: string,"engine_key"?: string | null,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id": number,"original_sha256": string,"page_count": number,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source": string,"status"?: string,"template_id"?: number | null,"title": string,"updated_at"?: string,"voided_reason"?: string | null
                   }
                   Update: {
-                    "client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id"?: number,"original_sha256"?: string,"page_count"?: number,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source"?: string,"status"?: string,"template_id"?: number | null,"title"?: string,"updated_at"?: string,"voided_reason"?: string | null
+                    "client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"engine_key"?: string | null,"expires_in_days"?: number,"id"?: never,"opportunity_id"?: number | null,"original_document_id"?: number,"original_sha256"?: string,"page_count"?: number,"remind_every_days"?: number,"sent_at"?: string,"sent_by"?: string | null,"signed_at"?: string | null,"signed_document_id"?: number | null,"signed_sha256"?: string | null,"source"?: string,"status"?: string,"template_id"?: number | null,"title"?: string,"updated_at"?: string,"voided_reason"?: string | null
                   }
                   Relationships: [
                     {
@@ -2535,16 +2535,16 @@ isOneToOne: false
             }[]
                            },
 "signing_complete":
-{ Args: { "p_client_id": number,"p_ip": string,"p_method": string,"p_next_token_hash"?: string,"p_signature_document_id"?: number,"p_signed_at": string,"p_signed_document_id": number,"p_signed_name": string,"p_signed_sha256": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
+{ Args: { "p_client_id": number,"p_date_signed"?: string,"p_initials"?: string,"p_ip": string,"p_method": string,"p_next_token_hash"?: string,"p_signature_document_id"?: number,"p_signed_at": string,"p_signed_document_id": number,"p_signed_name": string,"p_signed_sha256": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
                            },
 "signing_consent":
 { Args: { "p_client_id": number,"p_disclosure_sha256": string,"p_disclosure_version": number,"p_ip": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
                            },
 "signing_create":
-{ Args: { "p_client_id": number,"p_contact_id": number,"p_document_id": number,"p_expires_at": string,"p_fields"?: Json,"p_not_excluded": boolean,"p_opportunity_id": number,"p_original_sha256": string,"p_page_count": number,"p_prefill"?: Json,"p_remind_every_days": number,"p_signers"?: Json,"p_source": string,"p_title": string }; Returns: number
+{ Args: { "p_client_id": number,"p_contact_id": number,"p_document_id": number,"p_expires_at": string,"p_fields"?: Json,"p_not_excluded": boolean,"p_opportunity_id": number,"p_original_sha256": string,"p_page_count": number,"p_remind_every_days": number,"p_signers"?: Json,"p_source": string,"p_title": string }; Returns: number
                            },
 "signing_create_from_template":
-{ Args: { "p_client_id": number,"p_contact_id": number,"p_expires_at": string,"p_not_excluded": boolean,"p_opportunity_id": number,"p_prefill": Json,"p_remind_every_days": number,"p_template_id": number }; Returns: number
+{ Args: { "p_client_id": number,"p_contact_id": number,"p_expires_at": string,"p_not_excluded": boolean,"p_opportunity_id": number,"p_remind_every_days": number,"p_template_id": number }; Returns: number
                            },
 "signing_decline":
 { Args: { "p_client_id": number,"p_ip": string,"p_reason": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
@@ -2603,7 +2603,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_expires_at": string,"p_request_id": number }; Returns: number
                            },
 "signing_send_from_template":
-{ Args: { "p_client_id": number,"p_contact_id": number,"p_expires_at": string,"p_opportunity_id": number,"p_prefill": Json,"p_template_id": number,"p_token_hash": string,"p_workflow_id": number }; Returns: number
+{ Args: { "p_client_id": number,"p_contact_id": number,"p_engine_key": string,"p_expires_at": string,"p_opportunity_id": number,"p_template_id": number,"p_token_hash": string,"p_workflow_id": number }; Returns: number
                            },
 "signing_template_save":
 { Args: { "p_client_id": number,"p_document_id": number,"p_expires_in_days": number,"p_fields": Json,"p_name": string,"p_not_excluded": boolean,"p_original_sha256": string,"p_page_count": number,"p_remind_every_days": number,"p_roles": Json,"p_template_id": number,"p_title": string }; Returns: number

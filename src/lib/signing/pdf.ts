@@ -174,6 +174,8 @@ export type StampField = {
   signerPosition: number;
   filledAt: Date | null;
   label?: string | null;
+  // filled in from the record when the request was sent (fix round 1, I3): the request's value, never the signer's own entry
+  prefill?: string | null;
 };
 
 export type StampInput = {
@@ -215,6 +217,9 @@ const local = (at: Date, timeZone: string) =>
 const inPerson = (host: string) => `Signed in person on the business's device, hosted by ${host}`;
 const inOrder = (signers: StampSigner[]) => [...signers].sort((a, b) => a.position - b.position);
 
+// A field's value as the certificate prints it: a ticked box in words, anything else whole.
+const valueWords = (f: StampField) => (f.kind === "checkbox" ? "ticked" : f.value ?? "");
+
 /** The certificate's lines, before wrapping: what was signed, then each signer in order with how they signed and their first 50 events. */
 export function certificateLines(input: StampInput & { pages: number }): string[] {
   return [
@@ -223,6 +228,11 @@ export function certificateLines(input: StampInput & { pages: number }): string[
     `Pages in the original: ${input.pages}`,
     `Original document SHA-256: ${input.originalSha256}`,
     `Sent by: ${input.business}`,
+    // fix round 1 (I3): the values the business filled in from its records when it sent the request, in full (I2)
+    ...(input.fields ?? [])
+      .filter((f) => f.prefill && f.value)
+      .sort((a, b) => a.page - b.page || a.y - b.y)
+      .map((f) => `Filled in from the record when sent: ${fieldName(f)}${f.filledAt ? `, ${utc(f.filledAt)}` : ""}: ${valueWords(f)}`),
     `Signers, in the order they signed: ${input.signers.length}`,
     ...inOrder(input.signers).flatMap((signer) => {
       const shown = signer.events.slice(0, CERTIFICATE_EVENTS);
@@ -236,11 +246,15 @@ export function certificateLines(input: StampInput & { pages: number }): string[
         `Signed at: ${utc(signer.signedAt)} (${local(signer.signedAt, input.timeZone)})`,
         ...signedFrom(signer.events).map((line) => `Signed ${line.charAt(0).toLowerCase()}${line.slice(1)}`),
         ...(signer.inPersonHost ? [inPerson(signer.inPersonHost)] : []),
-        // what they filled in, and when (the context of the signing: verify-first row 23)
+        // what they filled in, when, and its whole value (the context of the signing: verify-first row 23; fix round 1, I2 and I3)
         ...(input.fields ?? [])
-          .filter((f) => f.signerPosition === signer.position && f.filledAt && f.value)
+          .filter((f) => f.signerPosition === signer.position && f.filledAt && f.value && !f.prefill)
           .sort((a, b) => a.filledAt!.getTime() - b.filledAt!.getTime() || a.page - b.page)
-          .map((f) => `Field filled: ${fieldName(f)}, ${utc(f.filledAt!)}`),
+          .map((f) => `Field filled: ${fieldName(f)}, ${utc(f.filledAt!)}: ${valueWords(f)}`),
+        // fix round 1 (M2): a drawn signature goes in the signature boxes; the initials boxes get the initials of the typed name
+        ...(signer.method === "drawn" && (input.fields ?? []).some((f) => f.signerPosition === signer.position && f.kind === "initials")
+          ? ["Initials: typed from the signed name"]
+          : []),
         `Events (UTC, then ${input.timeZone}):`,
         ...shown.map((e) => {
           const at = new Date(e.at);
@@ -288,7 +302,9 @@ export async function stampSigned(input: StampInput): Promise<Uint8Array> {
     for (const signer of input.signers) if (signer.method === "drawn" && signer.png) drawings.set(signer.position, await doc.embedPng(signer.png));
     for (const field of fields) {
       const page = pages[field.page - 1];
-      if (page) drawField(page, field, { regular, script, drawing: drawings.get(field.signerPosition) });
+      // fix round 1 (M8): a field never silently left out of the signed copy
+      if (!page) throw new Error("FIELD_PAGE");
+      drawField(page, field, { regular, script, drawing: drawings.get(field.signerPosition) });
     }
   } else {
     await signaturePages(doc, input, { regular, bold, script });
@@ -371,11 +387,26 @@ export function pagePoint(page: PageBox, u: number, v: number): [number, number]
   }
 }
 
-// One field in its box: a checkbox's mark, a drawn signature or initials as the signer's image, anything else as text sized to the box. It
-// is turned with the page, so it reads upright as displayed, and starts from the box's displayed bottom-left corner.
+// The page as pdf.js displays it (fix round 1, M5): the CropBox, corners in order, cut to the MediaBox.
+function shownBox(page: PDFPage): { x: number; y: number; width: number; height: number } {
+  const ordered = (r: { x: number; y: number; width: number; height: number }) => ({
+    x0: Math.min(r.x, r.x + r.width), x1: Math.max(r.x, r.x + r.width), y0: Math.min(r.y, r.y + r.height), y1: Math.max(r.y, r.y + r.height),
+  });
+  const crop = ordered(page.getCropBox());
+  const media = ordered(page.getMediaBox());
+  const x0 = Math.max(crop.x0, media.x0);
+  const y0 = Math.max(crop.y0, media.y0);
+  const x1 = Math.min(crop.x1, media.x1);
+  const y1 = Math.min(crop.y1, media.y1);
+  return x1 > x0 && y1 > y0 ? { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } : { x: media.x0, y: media.y0, width: media.x1 - media.x0, height: media.y1 - media.y0 };
+}
+
+// One field in its box: a checkbox's mark, a drawn signature as the signer's image, anything else (initials too, fix round 1 M2) as text
+// sized to the box. It is turned with the page, so it reads upright as displayed, and starts from the box's displayed bottom-left corner.
+// A value too long for its box at 4 pt is cut and ends in "…"; the certificate holds it whole (fix round 1, I2).
 function drawField(page: PDFPage, field: StampField, fonts: { regular: PDFFont; script: PDFFont; drawing?: PDFImage }) {
   if (!field.value) return;
-  const crop = page.getCropBox();
+  const crop = shownBox(page);
   const angle = (((page.getRotation().angle % 360) + 360) % 360);
   const box: PageBox = { ...crop, rotation: angle };
   const across = angle % 180 === 0 ? crop.width : crop.height; // the page as displayed, in points
@@ -387,7 +418,7 @@ function drawField(page: PDFPage, field: StampField, fonts: { regular: PDFFont; 
   // a point `dx` points right of and `dy` points above the box's displayed bottom-left corner
   const from = (dx: number, dy: number) => pagePoint(box, field.x + dx / across, field.y + field.h - dy / down);
 
-  if ((field.kind === "signature" || field.kind === "initials") && fonts.drawing) {
+  if (field.kind === "signature" && fonts.drawing) {
     const image = fonts.drawing;
     const scale = Math.min((width - 2 * pad) / image.width, (height - 2 * pad) / image.height);
     const [x, y] = from(pad, pad);
@@ -398,8 +429,10 @@ function drawField(page: PDFPage, field: StampField, fonts: { regular: PDFFont; 
   let shown = field.kind === "checkbox" ? "X" : winAnsi(field.value);
   let size = Math.max(4, Math.min(height * 0.75, 24));
   while (size > 4 && font.widthOfTextAtSize(shown, size) > width - 2 * pad) size -= 0.5;
-  // ponytail: a value too long for its box at 4 pt is cut at the box's edge (the record keeps it whole)
-  while (shown.length > 1 && font.widthOfTextAtSize(shown, size) > width - 2 * pad) shown = shown.slice(0, -1);
+  if (font.widthOfTextAtSize(shown, size) > width - 2 * pad) {
+    while (shown.length > 1 && font.widthOfTextAtSize(`${shown}…`, size) > width - 2 * pad) shown = shown.slice(0, -1);
+    shown = `${shown}…`;
+  }
   const dx = field.kind === "checkbox" ? Math.max(pad, (width - font.widthOfTextAtSize(shown, size)) / 2) : pad;
   const [x, y] = from(dx, Math.max(pad, (height - size) / 2) + size * 0.2);
   page.drawText(shown, { x, y, size, font, rotate, color: rgb(0, 0, 0) });

@@ -95,6 +95,11 @@ export const REASON_TEXT: Record<string, string> = {
   // Task 85b: "Send a document for signature"
   SIGNER_NOT_MEMBER: "a team member who signs the template no longer works on this client",
   TEMPLATE_GONE: "the template was archived or no longer exists",
+  // fix round 1 (M3)
+  SIGNING_ALREADY_SENT: "this step had already sent the document, so it was not sent again",
+  SIGNER_TWICE: "the same person is a signer of the template twice",
+  DEAL_NOT_CONTACTS: "the run's deal is not its contact's",
+  SIGNER_INVALID: "a signer of the template has no valid name or email address",
   // a signing email whose outcome was lost (Task 84a review I4): it may have gone, so it is never sent again
   OUTCOME_UNKNOWN: "it is not known whether the email went, so it is not sent again",
   // a signing reminder whose fresh link could not be made (Task 84b): nothing went

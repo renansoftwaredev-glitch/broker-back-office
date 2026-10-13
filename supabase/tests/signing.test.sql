@@ -182,7 +182,7 @@ select is(
   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
    from unnest(array['public.signing_viewed(bigint, bigint, text, text)', 'public.signing_consent(bigint, bigint, int, bytea, text, text)',
                      'public.signing_document_begin(bigint, bigint, int, bytea, text, text)',
-                     'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea)',
+                     'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea, text, text)',
                      'public.signing_paper_requested(bigint, bigint, text, text)', 'public.signing_document_key(bigint, bigint, uuid)',
                      'public.signing_message_begin(bigint, bigint, text, text, text)', 'public.signing_message_finish(bigint, bigint, text, text, boolean)',
                      'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, text, text, text, text, uuid)',
@@ -191,13 +191,13 @@ select is(
   array_fill(false, array[22]), 'service functions are refused to anon and authenticated');
 select is(
   (select array_agg(has_function_privilege('service_role', f, 'execute') order by f)
-   from unnest(array['public.signing_viewed(bigint, bigint, text, text)', 'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea)',
+   from unnest(array['public.signing_viewed(bigint, bigint, text, text)', 'public.signing_complete(bigint, bigint, text, text, bigint, bytea, text, text, timestamptz, bigint, bytea, text, text)',
                      'public.signing_due_reminders(int)', 'public.signing_event_note(bigint, bigint, text, text, text, text, uuid)',
                      'public.signing_issue_token(bigint, bigint, bytea, timestamptz)']) f),
   array[true, true, true, true, true], '... and granted to the service role');
 select is(
   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
-   from unnest(array['public.signing_create(bigint, bigint, bigint, text, text, bigint, bytea, int, timestamptz, int, boolean, jsonb, jsonb, jsonb)', -- Task 85b: one-off fields
+   from unnest(array['public.signing_create(bigint, bigint, bigint, text, text, bigint, bytea, int, timestamptz, int, boolean, jsonb, jsonb)', -- Task 85b: one-off fields (fix round 1: no p_prefill)
                      'public.signing_renew(bigint, bigint, timestamptz)']) f,
         unnest(array['anon', 'authenticated']) r),
   array[false, true, false, true], 'members send and renew; anon does not');

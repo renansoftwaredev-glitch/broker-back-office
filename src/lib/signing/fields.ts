@@ -75,6 +75,9 @@ export function fieldsForSigner<F extends Placed>(fields: readonly F[], position
 export const fieldName = (f: { kind: string; page: number; label?: string | null }): string =>
   `${f.label?.trim() || FIELD_WORDS[f.kind as FieldKind] || "Field"}, page ${f.page}`;
 
+/** A field's value in words: a ticked box says so (fix round 1, I1). */
+export const valueWords = (kind: string, value: string): string => (kind === "checkbox" ? "ticked" : value);
+
 /** The signer's required fields still empty: the text and checkbox fields they fill (not those filled from the record, nor by signing). */
 export function missingRequired(fields: readonly { id: number; kind: string; required: boolean; prefill?: string | null }[], values: Record<number, string | boolean | null | undefined>): number[] {
   return fields
