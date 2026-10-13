@@ -1,0 +1,576 @@
+8a7b0f3 fix(twilio): 21610 suppresses the number the text went to, opt-outs show on new leads, odd numbers and punctuation read right
+647fedc fix(twilio): START gives back only the kinds of text still agreed to when the STOP came
+ src/app/api/hooks/twilio/status/route.ts           |  2 +-
+ src/lib/automation/step.ts                         |  2 +-
+ src/lib/connectors/sms-inbound.ts                  | 42 +++++++++++++++-------
+ src/lib/connectors/twilio/account.ts               |  4 +--
+ src/lib/connectors/twilio/sms.ts                   | 34 ++++++++++++------
+ .../migrations/20261013042540_sms_opt_in_fix.sql   | 30 ++++++++++++++++
+ supabase/tests/sms_opt_out.test.sql                | 13 ++++++-
+ .../integration/connectors-twilio-inbound.test.ts  | 33 +++++++++++++++++
+ tests/integration/connectors-twilio.test.ts        | 20 +++++++++++
+ tests/unit/automation/describe.test.ts             |  1 +
+ tests/unit/connectors/opt-out.test.ts              | 12 +++++--
+ 11 files changed, 162 insertions(+), 31 deletions(-)
+diff --git a/src/app/api/hooks/twilio/status/route.ts b/src/app/api/hooks/twilio/status/route.ts
+index 6f4663a..cce8e69 100644
+--- a/src/app/api/hooks/twilio/status/route.ts
++++ b/src/app/api/hooks/twilio/status/route.ts
+@@ -45,21 +45,21 @@ export async function POST(request: Request) {
+     const secretName = (connection.data as { vault_secret_name: string | null } | null)?.vault_secret_name;
+     if (!account || account !== params.AccountSid || !secretName) return refused();
+     const secret = await db.rpc("connection_secret_read", { p_name: secretName });
+     if (secret.error) throw new DbError("read the Twilio token", secret.error.code);
+     if (!twilioSignatureMatches(secret.data ?? "", statusCallbackUrl(messageId), params, request.headers.get("x-twilio-signature"))) return refused();
+ 
+     const message = await db.select("messages", "id, status, contact_id, provider_id").eq("id", messageId).maybeSingle();
+     if (message.error) throw new DbError("read the message", message.error.code);
+     const row = message.data as { id: number; status: string; contact_id: number | null; provider_id: string | null } | null;
+     if (!row?.provider_id || row.provider_id !== params.MessageSid) return ok();
+-    await applyTwilioStatus(db, row, params.MessageStatus ?? "", params.ErrorCode ?? null);
++    await applyTwilioStatus(db, row, params.MessageStatus ?? "", params.ErrorCode ?? null, params.To ?? null);
+     // 30002: Twilio suspended the account after it queued the text (EN111): the connection waits for the owner like any "not active"
+     if (params.ErrorCode === "30002") {
+       const marked = await db.update("connections", { status: "invalid", last_error_code: "TWILIO_ACCOUNT_INACTIVE" }).eq("provider", "twilio").neq("status", "invalid");
+       if (marked.error) throw new DbError("mark the connection", marked.error.code);
+     }
+     return ok();
+   } catch (error) {
+     console.error("twilio status failed", { code: failureCode(error), clientId });
+     return new Response(null, { status: 500, headers: { "Cache-Control": "no-store" } });
+   }
+diff --git a/src/lib/automation/step.ts b/src/lib/automation/step.ts
+index e718790..ec1fe29 100644
+--- a/src/lib/automation/step.ts
++++ b/src/lib/automation/step.ts
+@@ -874,21 +874,21 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
+   const to = String(begun.to); // the address the gate checked (carry 11), never the contact read again
+   let providerId: string;
+   try {
+     if (ctx.demo) providerId = "demo";
+     else if (channel === "email") providerId = (await email!.send({ clientId: ctx.run.client_id, to, subject: out.subject ?? "", body, ...(headers && { headers }), ...sender })).providerId;
+     else providerId = (await sms!.send({ clientId: ctx.run.client_id, to, body, messageId: begun.message_id! })).providerId;
+   } catch (error) {
+     // the recipient opted out of texts at the carrier (Twilio's 21610, carry 15): the number is suppressed (Task 28), so the gate blocks it
+     // (a failure to record it is logged and the step's outcome is still recorded)
+     if (channel === "sms" && error instanceof ProviderError && error.code === "TWILIO_21610") {
+-      await recordCarrierOptOut(ctx.db, ctx.run.contact_id!).catch((failure: unknown) =>
++      await recordCarrierOptOut(ctx.db, ctx.run.contact_id!, to).catch((failure: unknown) =>
+         ctx.log.error("engine: an opt-out was not recorded", { code: failureCode(failure), runId: ctx.run.id, clientId: ctx.run.client_id }),
+       );
+     }
+     return providerFailed(ctx, node, spec, begun.step_run_id, connection, error, channel);
+   }
+   await finish(ctx, begun.step_run_id, "done", providerId, null, { node_id: nextNodeId(ctx.def, node.id) });
+ }
+ 
+ // The gate said no (nothing was written): a hold waits for its time; a block takes the step's email fallback, goes on for someone who
+ // opted out, or follows on_fail (a task by default). A second GATE_ERROR in a row blocks (fail closed, spec 5).
+diff --git a/src/lib/connectors/sms-inbound.ts b/src/lib/connectors/sms-inbound.ts
+index 956b39e..54be973 100644
+--- a/src/lib/connectors/sms-inbound.ts
++++ b/src/lib/connectors/sms-inbound.ts
+@@ -9,31 +9,38 @@ import type { Json } from "@/lib/database.types";
+ import type { ScopedDb } from "@/lib/sync/scoped-db";
+ import { failureCode } from "@/lib/sync/worker";
+ import { smsSenderFor } from "./sms";
+ 
+ /** Twilio's eight opt-out keywords (verify row 2), any case. Twilio blocks the number and replies to each by itself, free (rows 1, 5, 6). */
+ export const OPT_OUT_KEYWORDS = ["stop", "stopall", "unsubscribe", "cancel", "end", "quit", "revoke", "optout"] as const;
+ /** [A] Plain-language opt-outs, anywhere in a text (the build's own list, not the FCC's: row 35). Twilio catches none of them. */
+ export const OPT_OUT_PHRASES = ["stop texting", "stop messaging", "remove me", "unsubscribe me", "do not text", "don't text", "take me off", "opt out", "no more texts"] as const;
+ 
+ export type InboundClass = "opt_out_keyword" | "opt_out_phrase" | "opt_in" | "help" | "reply";
+-export type InboundOutcome = "opt_out" | "opt_in" | "reply" | "duplicate";
++// no_number: an opt-out from a sender with no E.164 number (a short code, say): nothing could be suppressed (review M3)
++export type InboundOutcome = "opt_out" | "opt_in" | "reply" | "duplicate" | "no_number";
+ 
+-// Case, punctuation (an apostrophe too) and extra spaces never matter (CTIA 5.1.3, verify row 44).
++// Case, full-width letters, punctuation and extra spaces never matter (CTIA 5.1.3, verify row 44). An apostrophe is dropped ("don't" is
++// "dont"); any other punctuation separates words ("stop,please"). "optout" is read as "opt out": Twilio's handling of it and of
++// "opt-out" is undocumented (rows 10, 13), so all three get Trifecta's one confirmation (review M4).
+ const normalise = (text: string) =>
+   text
++    .normalize("nfkc".toUpperCase()) // NFKC, written so no upper-case literal reads as an engine reason code
+     .toLowerCase()
+-    .replace(/[\p{P}\p{S}]/gu, "")
++    .replace(/['‘’`]/g, "")
++    .replace(/[\p{P}\p{S}]/gu, " ")
+     .replace(/\s+/g, " ")
+-    .trim();
+-const KEYWORDS = new Set(OPT_OUT_KEYWORDS.map(normalise));
++    .trim()
++    .replace(/\boptout\b/g, "opt out");
++const KEYWORDS = new Set<string>(OPT_OUT_KEYWORDS.filter((k) => k !== "optout")); // optout is read as the phrase "opt out"
+ const PHRASES = OPT_OUT_PHRASES.map(normalise);
++const E164 = /^\+[1-9]\d{1,14}$/;
+ const OPT_IN = new Set(["start", "yes", "unstop"]);
+ const HELP = new Set(["help", "info"]);
+ // [A] words that leave a keyword an opt-out ("STOP PLEASE", "end it", "stop now thank you"); any other word makes it a sentence (EN118)
+ const FILLER = new Set(["please", "pls", "plz", "now", "thanks", "thank", "you", "thx", "it", "me", "all"]);
+ 
+ /**
+  * How a text is read (EN118). With Twilio's `OptOutType` (only when the client turned Advanced Opt-Out on, row 19) Twilio already matched
+  * and replied, so it is trusted. Otherwise: one keyword alone is opt_out_keyword; keywords with only polite filler, "no more", or a phrase
+  * anywhere is opt_out_phrase; START/YES/UNSTOP alone is opt_in (it acts only when there is a suppression to lift, EN120); HELP/INFO alone
+  * is help (Twilio answers it); anything else, a keyword inside an ordinary sentence ("Stop by at 3") included, is a reply.
+@@ -64,47 +71,56 @@ export type InboundText = {
+   /** Twilio's OptOutType (START, STOP or HELP) when Twilio matched the text itself; providers without one leave it out. */
+   optOutType?: string | null;
+ };
+ 
+ /**
+  * One inbound text for the client of `db`. In order: an opt-out is recorded first (it must never be lost, whatever fails after); the
+  * contact with that number is found or made (a new lead, source "Text message", fill-only import as a CSV row is cleaned, EF19); the
+  * text is stored (its body redacted by Task 5's trigger), and a text already stored (provider, provider id) is a duplicate that does
+  * nothing more; then an opt-out gets its one confirmation when it made the suppression active and either was a phrase, or the client
+  * turned `stop_confirmation` on and Twilio did not say it answered; START lifts an active suppression (else it is a reply, EN120); a reply
+- * queues message.replied (HELP queues nothing). A client in Deleted (EN100, EN109) gets its opt-outs recorded and nothing else.
++ * queues message.replied (HELP queues nothing). A client in Deleted (EN100, EN109) gets its opt-outs recorded and nothing else. A
++ * number libphonenumber does not accept is still used when it is E.164 (review M3); with none, an opt-out is logged by code only.
+  */
+ export async function handleInboundSms(db: ScopedDb, input: InboundText, client: { id: number; name: string; deleted: boolean }): Promise<InboundOutcome> {
+   const kind = classifyInbound(input.body, input.optOutType);
+   const optOut = kind === "opt_out_keyword" || kind === "opt_out_phrase";
+-  const phone = normalizePhone(input.from);
++  const phone = normalizePhone(input.from) ?? (E164.test(input.from) ? input.from : null);
++  if (optOut && !phone) console.error("inbound opt-out without a number", { code: "OPT_OUT_NO_NUMBER", clientId: client.id });
+   let suppressed = false;
+   if (optOut && phone) {
+     const result = await db.rpc("sms_opt_out", { p_phone: phone, p_source: kind === "opt_out_keyword" ? "stop" : "opt_out_phrase" });
+     if (result.error) throw new DbError("record the opt-out", result.error.code);
+     suppressed = result.data === true;
+   }
+-  if (client.deleted) return optOut ? "opt_out" : "reply";
++  if (client.deleted) return optOut ? (phone ? "opt_out" : "no_number") : "reply";
+ 
+-  const contactId = phone ? await contactFor(db, phone) : null;
++  const contact = phone ? await contactFor(db, phone) : null;
++  const contactId = contact?.id ?? null;
++  // a contact made just now for this opt-out shows it on its own record too (review M2); a repeat call changes nothing else
++  if (optOut && phone && contact?.created) {
++    const again = await db.rpc("sms_opt_out", { p_phone: phone, p_source: kind === "opt_out_keyword" ? "stop" : "opt_out_phrase" });
++    if (again.error) throw new DbError("record the opt-out", again.error.code);
++  }
+   const stored = await db.insert("messages", {
+     contact_id: contactId,
+     channel: "sms",
+     direction: "in",
+     status: "received",
+     provider: input.provider,
+     provider_id: input.providerId,
+     body: input.body,
+   });
+   if (stored.error?.code === "23505") return "duplicate";
+   if (stored.error) throw new DbError("store the text", stored.error.code);
+ 
++  if (optOut && !phone) return "no_number";
+   if (optOut) {
+     if (suppressed && phone && (kind === "opt_out_phrase" || !input.optOutType)) {
+       await confirm(db, client, contactId, phone, kind).catch((error: unknown) =>
+         console.error("opt-out confirmation not sent", { code: codeOf(error), clientId: client.id }),
+       );
+     }
+     return "opt_out";
+   }
+   if (kind === "opt_in" && phone) {
+     const lifted = await db.rpc("sms_opt_in", { p_phone: phone });
+@@ -121,35 +137,35 @@ export async function handleInboundSms(db: ScopedDb, input: InboundText, client:
+     p_contact_id: contactId,
+     p_payload: { match: { channel: "sms" } },
+   });
+   if (added.error) throw new DbError("queue the reply", added.error.code);
+   return "reply";
+ }
+ 
+ // The client's oldest contact with this number, else a new one: a lead (imported_at cleared, as a webhook lead is) that starts no
+ // "Contact created" run (EN35: the import emits nothing). import_contacts matches the number again under its per-client lock, so two
+ // first texts at once make one contact.
+-async function contactFor(db: ScopedDb, phone: string): Promise<number | null> {
++async function contactFor(db: ScopedDb, phone: string): Promise<{ id: number; created: boolean } | null> {
+   const found = await db.select("contacts", "id").eq("phone", phone).order("id").limit(1).maybeSingle();
+   if (found.error) throw new DbError("find the contact", found.error.code);
+-  if (found.data) return (found.data as { id: number }).id;
++  if (found.data) return { id: (found.data as { id: number }).id, created: false };
+   const row = prepareImportRows([{ phone, source: "Text message" }], []).rows[0];
+-  if (!row) return null;
++  if (!row?.phone) return null; // a number the contact form would refuse makes no contact
+   const imported = await db.rpc("import_contacts", { p_rows: [row] as unknown as Json, p_fill_only: true });
+   if (imported.error) throw new DbError("save the contact", imported.error.code);
+   const made = imported.data?.[0];
+   if (!made?.contact_id) return null;
+   if (made.created) {
+     const lead = await db.update("contacts", { imported_at: null }).eq("id", made.contact_id);
+     if (lead.error) throw new DbError("mark the lead", lead.error.code);
+   }
+-  return made.contact_id;
++  return { id: made.contact_id, created: made.created };
+ }
+ 
+ // The one confirmation, straight through the client's sender: it is the required answer to the opt-out, not a message the gate decides
+ // on (the number is suppressed now). A keyword gets one only when the client turned stop_confirmation on (EN119). Stored like any text,
+ // so the status callback tracks it. Its caller logs a failure by code and goes on: the opt-out is already recorded.
+ // ponytail: sent inside the request (Twilio waits up to 15 s, row 25); move it after the answer if sends get slow.
+ async function confirm(db: ScopedDb, client: { id: number; name: string }, contactId: number | null, to: string, kind: "opt_out_keyword" | "opt_out_phrase") {
+   const read = await db.select("messaging_settings", "sms_provider, stop_confirmation").maybeSingle();
+   if (read.error) throw new DbError("read the sending rules", read.error.code);
+   const settings = read.data as { sms_provider: string; stop_confirmation: boolean } | null;
+diff --git a/src/lib/connectors/twilio/account.ts b/src/lib/connectors/twilio/account.ts
+index baee75a..6044827 100644
+--- a/src/lib/connectors/twilio/account.ts
++++ b/src/lib/connectors/twilio/account.ts
+@@ -34,23 +34,23 @@ async function recheckStuck(db: ScopedDb, auth: TwilioAuth, now: number, deadlin
+     .gt("sent_at", new Date(now - STUCK_UNTIL_MS).toISOString())
+     .order("id")
+     .limit(STUCK_BATCH);
+   if (error) throw new ProviderError(`DB_${error.code ?? "unknown"}`.slice(0, 64), null, false, null);
+   for (const message of (data ?? []) as { id: number; status: string; contact_id: number | null; provider_id: string | null }[]) {
+     if (Date.now() >= deadline - 1_000) break; // the next day's poll goes on
+     if (!message.provider_id || !/^(SM|MM)[0-9a-f]{32}$/.test(message.provider_id)) continue;
+     // one text at a time (review M2): a text Twilio does not know in this account (404: sent under an account connected before) or that
+     // cannot be read is skipped and logged, so it never blocks the others; only "the account is not active" stops the check
+     try {
+-      const answer = await twilioCall<{ status?: unknown; error_code?: unknown }>(auth, "api", `/2010-04-01/Accounts/${auth.accountSid}/Messages/${message.provider_id}.json`, { deadline });
++      const answer = await twilioCall<{ status?: unknown; error_code?: unknown; to?: unknown }>(auth, "api", `/2010-04-01/Accounts/${auth.accountSid}/Messages/${message.provider_id}.json`, { deadline });
+       const code = typeof answer.error_code === "number" || typeof answer.error_code === "string" ? String(answer.error_code) : null;
+-      await applyTwilioStatus(db, message, String(answer.status ?? ""), code);
++      await applyTwilioStatus(db, message, String(answer.status ?? ""), code, typeof answer.to === "string" ? answer.to : null);
+     } catch (error) {
+       const held = asHold(error);
+       if (held instanceof ProviderError && held.code === "TWILIO_ACCOUNT_INACTIVE") throw held;
+       if (!(error instanceof ProviderError && error.status === 404)) {
+         console.error("twilio: a text's status was not read", {
+           code: error instanceof ProviderError ? error.code : error instanceof DbError ? `DB_${error.code ?? "unknown"}` : "UNEXPECTED",
+           messageId: message.id,
+         });
+       }
+     }
+diff --git a/src/lib/connectors/twilio/sms.ts b/src/lib/connectors/twilio/sms.ts
+index 9d138f9..edfba6a 100644
+--- a/src/lib/connectors/twilio/sms.ts
++++ b/src/lib/connectors/twilio/sms.ts
+@@ -40,39 +40,51 @@ const RANK: Record<string, number> = { sending: 0, sent: 1, delivered: 2, failed
+ // Twilio's statuses (row 46) as ours; the others (accepted, queued, scheduled, receiving…) say nothing new.
+ const OURS: Record<string, string> = { sent: "sent", delivered: "delivered", undelivered: "failed", failed: "failed" };
+ 
+ export type TrackedMessage = { id: number; status: string; contact_id: number | null };
+ 
+ /**
+  * Applies Twilio's status for one of the client's messages, forward only; true when it changed the row. A failure keeps Twilio's code
+  * (TWILIO_<ErrorCode>; 30034, an unregistered number, among them). 21610 (the recipient opted out at the carrier, Task 28's research:
+  * it can come here instead of on the send) records the opt-out too (carry 15; Task 28: the number's suppression).
+  */
+-export async function applyTwilioStatus(db: ScopedDb, message: TrackedMessage, twilioStatus: string, errorCode: string | null): Promise<boolean> {
++export async function applyTwilioStatus(db: ScopedDb, message: TrackedMessage, twilioStatus: string, errorCode: string | null, to: string | null = null): Promise<boolean> {
+   const status = OURS[twilioStatus];
+   if (!status || !(message.status in RANK) || RANK[status]! <= RANK[message.status]!) return false;
+   const code = status === "failed" && errorCode && /^[0-9]{1,6}$/.test(errorCode) ? `TWILIO_${errorCode}` : null;
+   // the opt-out first (review M3): if it cannot be recorded this throws before the message moves, so a later callback or the daily re-check
+   // (which only read messages still at "sent") can record both; an insert is safe to repeat
+-  if (code === "TWILIO_21610" && message.contact_id !== null) await recordCarrierOptOut(db, message.contact_id);
++  if (code === "TWILIO_21610" && message.contact_id !== null) await recordCarrierOptOut(db, message.contact_id, to);
+   const { data, error } = await db
+     .update("messages", { status, error_code: code })
+     .eq("id", message.id)
+     .eq("status", message.status) // nobody moved it meanwhile
+     .select("id");
+   if (error) throw new DbError("record the text's status", error.code);
+   return !!data?.length;
+ }
+ 
+ /**
+- * The contact's number opted out at the carrier (Twilio's 21610, AE B4 #7): the client's suppression of that number and a revoked SMS
+- * consent for both purposes on every contact with it (sms_opt_out, Task 28), so the gate blocks them. A contact with no number has
+- * nothing to suppress. Safe to repeat.
++ * The number a text went to opted out at the carrier (Twilio's 21610, AE B4 #7): the client's suppression of that number and a revoked
++ * SMS consent for both purposes on every contact with it (sms_opt_out, Task 28), so the gate blocks them. `to` is the number Twilio refused
++ * (the send's gate-checked address, or the callback's signed To); without one, the contact's number now. With no number at all, the
++ * contact's own texts are still revoked (review M1). Safe to repeat.
+  */
+-export async function recordCarrierOptOut(db: ScopedDb, contactId: number): Promise<void> {
+-  const contact = await db.select("contacts", "phone").eq("id", contactId).maybeSingle();
+-  if (contact.error) throw new DbError("read the contact's number", contact.error.code);
+-  const phone = (contact.data as { phone: string | null } | null)?.phone;
+-  if (!phone) return;
+-  const { error } = await db.rpc("sms_opt_out", { p_phone: phone, p_source: "21610" });
++export async function recordCarrierOptOut(db: ScopedDb, contactId: number, to: string | null): Promise<void> {
++  let phone = to && /^\+[1-9]\d{1,14}$/.test(to) ? to : null;
++  if (!phone) {
++    const contact = await db.select("contacts", "phone").eq("id", contactId).maybeSingle();
++    if (contact.error) throw new DbError("read the contact's number", contact.error.code);
++    phone = (contact.data as { phone: string | null } | null)?.phone ?? null;
++  }
++  if (phone) {
++    const { error } = await db.rpc("sms_opt_out", { p_phone: phone, p_source: "21610" });
++    if (error) throw new DbError("record the opt-out", error.code);
++    return;
++  }
++  const row = { contact_id: contactId, channel: "sms", status: "revoked", source: "carrier_opt_out", evidence: "Twilio error 21610" };
++  const { error } = await db.insert("consents", [
++    { ...row, purpose: "marketing" },
++    { ...row, purpose: "transactional" },
++  ]);
+   if (error) throw new DbError("record the opt-out", error.code);
+ }
+diff --git a/supabase/migrations/20261013042540_sms_opt_in_fix.sql b/supabase/migrations/20261013042540_sms_opt_in_fix.sql
+new file mode 100644
+index 0000000..17fe487
+--- /dev/null
++++ b/supabase/migrations/20261013042540_sms_opt_in_fix.sql
+@@ -0,0 +1,30 @@
++-- Automation engine Task 28, fix round 1 (review I1). EN13: re-stamped before the engine merges; nothing depends on the stamp.
++--  * public.sms_opt_in, re-created from its only body (20261013035149_sms_opt_out.sql). START gave back every kind of text the contact had
++--    EVER agreed to, so a kind withdrawn before the STOP (GHL DND's ghl_import revoke, a member's revoke) came back. Now a kind comes back
++--    only when the contact's latest consent for it, leaving out the rows the opt-out functions write (sms_stop, carrier_opt_out,
++--    ghl_dnd), is granted: what was still agreed to when the opt-out came. Same signature; the grants are restated.
++
++create or replace function public.sms_opt_in(p_client_id bigint, p_phone text) returns boolean
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  update private.sms_suppressions s set lifted_at = now()
++  where s.client_id = p_client_id and s.phone_sha256 = private.phone_hash(p_phone) and s.lifted_at is null;
++  if not found then
++    return false;
++  end if;
++  insert into public.consents (client_id, contact_id, channel, purpose, status, source, evidence)
++  select p_client_id, k.id, 'sms', p.purpose, 'granted', 'sms_start', 'Inbound opt-in'
++  from public.contacts k
++  cross join (values ('marketing'), ('transactional')) as p (purpose)
++  where k.client_id = p_client_id and k.phone = p_phone
++    and (select c.status from public.consents c
++         where c.client_id = p_client_id and c.contact_id = k.id and c.channel = 'sms' and c.purpose = p.purpose
++           and c.source is distinct from 'sms_stop' and c.source is distinct from 'carrier_opt_out' and c.source is distinct from 'ghl_dnd'
++         order by c.captured_at desc, c.id desc limit 1) = 'granted';
++  return true;
++end;
++$$;
++
++revoke execute on function public.sms_opt_in(bigint, text) from public, anon, authenticated;
++grant execute on function public.sms_opt_in(bigint, text) to service_role;
+diff --git a/supabase/tests/sms_opt_out.test.sql b/supabase/tests/sms_opt_out.test.sql
+index 3fdfa20..7d91256 100644
+--- a/supabase/tests/sms_opt_out.test.sql
++++ b/supabase/tests/sms_opt_out.test.sql
+@@ -1,13 +1,13 @@
+ begin;
+ create extension if not exists pgtap with schema extensions;
+-select plan(26);
++select plan(27);
+ 
+ -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+ -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+ -- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+ -- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+ do $$ begin
+   if statement_timestamp() = transaction_timestamp() then
+     raise exception 'run inside the test file''s transaction';
+   end if;
+   delete from public.agencies;
+@@ -73,20 +73,31 @@ select is((select array_agg(x order by x) from (select row(contact_id = (select
+   array['(f,marketing,sms_start)', '(f,transactional,sms_start)', '(t,transactional,sms_start)'],
+   'START records a new grant for each kind of text the contact had agreed to before, never a new kind');
+ select ok(not sms_opt_in((select a from fx), '+13125550111'), 'a second START lifts nothing');
+ select is((select count(*) from consents where source = 'sms_start'), 3::bigint, 'and records no grant');
+ select ok(not sms_opt_in((select a from fx), '+13125550199'), 'START (or YES) with no suppression does nothing');
+ select ok(sms_opt_out((select a from fx), '+13125550111', 'opt_out_phrase'), 'an opt-out after a START suppresses again');
+ select is((select row(source, lifted_at)::text from private.sms_suppressions
+            where client_id = (select a from fx) and phone_sha256 = private.phone_hash('+13125550111')), '(opt_out_phrase,)',
+   'with the new source and no lift');
+ 
++-- review I1: a kind of text the person withdrew before the STOP stays withdrawn after START
++insert into contacts (client_id, first_name, phone) select a, 'k5', '+13125550133' from fx;
++insert into consents (client_id, contact_id, channel, purpose, status, source, captured_at)
++select a, (select id from contacts where first_name = 'k5'), 'sms', 'marketing', 'granted', 'form', now() - interval '2 hours' from fx
++union all select a, (select id from contacts where first_name = 'k5'), 'sms', 'transactional', 'granted', 'form', now() - interval '2 hours' from fx
++union all select a, (select id from contacts where first_name = 'k5'), 'sms', 'marketing', 'revoked', 'ghl_import', now() - interval '1 hour' from fx;
++select sms_opt_out((select a from fx), '+13125550133', 'stop');
++select sms_opt_in((select a from fx), '+13125550133');
++select is((select array_agg(purpose order by purpose) from consents where contact_id = (select id from contacts where first_name = 'k5') and source = 'sms_start'),
++  array['transactional'], 'START gives back only what was still agreed to when the STOP came: a marketing revoke before it stays');
++
+ -- ---------------------------------------------------------------- the suppression outlives its contacts
+ 
+ delete from contacts where client_id = (select a from fx) and phone = '+13125550111';
+ select is((select count(*) from private.sms_suppressions where client_id = (select a from fx) and phone_sha256 = private.phone_hash('+13125550111')
+              and lifted_at is null), 1::bigint, 'the suppression survives the contact''s deletion');
+ insert into contacts (client_id, first_name, phone) select a, 'again', '+13125550111' from fx;
+ insert into consents (client_id, contact_id, channel, purpose, status, source)
+   select a, (select id from contacts where first_name = 'again'), 'sms', 'transactional', 'granted', 'webhook:Form' from fx;
+ select is(private.send_gate((select a from fx), (select id from contacts where first_name = 'again'), 'sms', 'transactional', null, null, null, false, now()) ->> 'reason',
+   'OPTED_OUT', 'a contact made again with that number, with a new form opt-in, cannot be texted until START');
+diff --git a/tests/integration/connectors-twilio-inbound.test.ts b/tests/integration/connectors-twilio-inbound.test.ts
+index 70a938d..5cb6760 100644
+--- a/tests/integration/connectors-twilio-inbound.test.ts
++++ b/tests/integration/connectors-twilio-inbound.test.ts
+@@ -345,15 +345,48 @@ test("a text for a Messaging Service no client owns is ignored", async () => {
+ 
+ test("a client in Deleted records an opt-out and nothing else", async () => {
+   const c = await textingClient("Inbound deleted");
+   const contactId = await contact(c.clientId);
+   ok(await admin.from("clients").update({ deleted_at: new Date().toISOString() }).eq("id", c.clientId).select("id"), "delete the client");
+   await expectTwiml(inbound(c, "Hello?"));
+   await expectTwiml(inbound(c, "stop texting me", { from: "+13125550188" }));
+   await expectTwiml(inbound(c, "STOP"));
+   expect(fx.suppressions(c.clientId, "+13125550188")).toEqual([{ source: "opt_out_phrase", lifted: false }]);
+   expect(fx.suppressions(c.clientId, PHONE)).toEqual([{ source: "stop", lifted: false }]);
++  // the opt-out is on the contact's record too (EN109; review M6)
++  expect((await consents(contactId)).map((x) => [x.purpose, x.status, x.source])).toEqual([
++    ["marketing", "revoked", "sms_stop"],
++    ["transactional", "revoked", "sms_stop"],
++  ]);
+   expect(await messages(c.clientId)).toEqual([]);
+   expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toEqual([{ id: contactId }]);
+   expect(fx.automationEvents({ id: c.clientId }, "message.replied")).toBe(0);
+   expect(c.account.messages).toEqual([]); // no confirmation: nothing goes out for a Deleted client
+ });
++
++test("an opt-out from an unknown number makes a lead whose record shows the opt-out (review M2)", async () => {
++  const c = await textingClient("Inbound new STOP");
++  await expectTwiml(inbound(c, "STOP", { from: "+13125550199" }));
++  const made = ok(await admin.from("contacts").select("id").eq("client_id", c.clientId).eq("phone", "+13125550199"), "read contacts");
++  expect(made).toHaveLength(1);
++  expect((await consents(made[0]!.id)).map((x) => [x.purpose, x.status, x.source])).toEqual([
++    ["marketing", "revoked", "sms_stop"],
++    ["transactional", "revoked", "sms_stop"],
++  ]);
++  expect(fx.suppressions(c.clientId, "+13125550199")).toEqual([{ source: "stop", lifted: false }]);
++});
++
++test("an opt-out from a number that does not read is honoured when it is E.164, and never claimed when it is not (review M3)", async () => {
++  const c = await textingClient("Inbound odd number");
++  // E.164 but not a number libphonenumber accepts: the raw number is suppressed
++  await expectTwiml(inbound(c, "STOP", { from: "+99912345678" }));
++  expect(fx.suppressions(c.clientId, "+99912345678")).toEqual([{ source: "stop", lifted: false }]);
++  // a short code: nothing can be suppressed, and the log says so by code only
++  await expectTwiml(inbound(c, "STOP", { from: "12345" }));
++  expect(JSON.stringify(logged)).toContain("OPT_OUT_NO_NUMBER");
++  // neither makes a contact without a number
++  expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toEqual([]);
++  expect((await messages(c.clientId)).map((m) => [m.contact_id, m.direction])).toEqual([
++    [null, "in"],
++    [null, "in"],
++  ]);
++});
+diff --git a/tests/integration/connectors-twilio.test.ts b/tests/integration/connectors-twilio.test.ts
+index e38baf4..686540b 100644
+--- a/tests/integration/connectors-twilio.test.ts
++++ b/tests/integration/connectors-twilio.test.ts
+@@ -386,20 +386,40 @@ test("a callback with Twilio's opt-out code 21610 records the revoked text conse
+   expect((await callback(message.id, fieldsFor(account, message.provider_id!, "failed", { ErrorCode: "21610" }), account.token)).status).toBe(200);
+   expect(await messageOf(clientId)).toMatchObject({ status: "failed", error_code: "TWILIO_21610" });
+   const revoked = ok(await admin.from("consents").select("channel, purpose, status, source").eq("contact_id", contactId).eq("status", "revoked").order("purpose"), "read consents");
+   expect(revoked).toEqual([
+     { channel: "sms", purpose: "marketing", status: "revoked", source: "carrier_opt_out" },
+     { channel: "sms", purpose: "transactional", status: "revoked", source: "carrier_opt_out" },
+   ]);
+   expect(fx.suppressions(clientId, "+12125550166")).toEqual([{ source: "21610", lifted: false }]); // Task 28: the number, for every contact
+ });
+ 
++test("a 21610 callback suppresses the number the text went to, and with no number still revokes the contact's texts (Task 28 review M1)", async () => {
++  const { clientId, account, message, contactId } = await sentText("Twilio 21610 number");
++  // the contact's number changed after the send: the number Twilio refused is the one suppressed
++  ok(await admin.from("contacts").update({ phone: "+12125550177" }).eq("id", contactId).select("id"), "change the number");
++  expect((await callback(message.id, fieldsFor(account, message.provider_id!, "failed", { ErrorCode: "21610" }), account.token)).status).toBe(200);
++  expect(fx.suppressions(clientId, "+12125550166")).toEqual([{ source: "21610", lifted: false }]);
++  expect(fx.suppressions(clientId, "+12125550177")).toEqual([]);
++
++  const second = await sentText("Twilio 21610 no number");
++  ok(await admin.from("contacts").update({ phone: null }).eq("id", second.contactId).select("id"), "clear the number");
++  const fields: Record<string, string> = fieldsFor(second.account, second.message.provider_id!, "failed", { ErrorCode: "21610" });
++  delete fields.To;
++  expect((await callback(second.message.id, fields, second.account.token)).status).toBe(200);
++  const revoked = ok(await admin.from("consents").select("purpose, source").eq("contact_id", second.contactId).eq("status", "revoked").order("purpose"), "read consents");
++  expect(revoked).toEqual([
++    { purpose: "marketing", source: "carrier_opt_out" },
++    { purpose: "transactional", source: "carrier_opt_out" },
++  ]);
++});
++
+ test("a callback for no known message, with no AccountSid, or for a Deleted client answers 200 and writes nothing", async () => {
+   const { clientId, account, message } = await sentText("Twilio ignored");
+   const fields = fieldsFor(account, message.provider_id!, "delivered");
+   expect((await callback(999_999_999, fields, account.token)).status).toBe(200);
+   expect((await callback("abc", fields, account.token, "m=abc")).status).toBe(200);
+   const noAccount: Record<string, string> = { ...fields };
+   delete noAccount.AccountSid;
+   expect((await callback(message.id, noAccount, account.token)).status).toBe(200);
+   expect((await messageOf(clientId)).status).toBe("sent");
+   ok(await admin.from("clients").update({ deleted_at: new Date().toISOString() }).eq("id", clientId).select("id"), "delete the client");
+diff --git a/tests/unit/automation/describe.test.ts b/tests/unit/automation/describe.test.ts
+index 7ded2ae..6921ab7 100644
+--- a/tests/unit/automation/describe.test.ts
++++ b/tests/unit/automation/describe.test.ts
+@@ -39,20 +39,21 @@ const NOT_REASONS: Record<string, string> = {
+   SENTENCE_TOO_LONG: "as above",
+   DESCRIBE_UNAVAILABLE: "as above",
+   CR007: "a member's refusal, worded by CODE_MESSAGES (agency_set_alert_client, Task 21; client_delete and client_restore refuse anyone but an owner, EN100); no run meets it",
+   EN005: "a member's refusal, worded by CODE_MESSAGES (a consent after a link unsubscribe, Task 21); the engine writes no member consent",
+   TEMPLATE_REFUSED: "a log code: the template gallery left out a stored template today's checks refuse (Task 80); never shown, never stored",
+   // the client trash (ruling EN100), whose migration re-creates the engine's claim functions: refusals and results of deleting a client,
+   // never a run's reason
+   CR036: "client_delete's typed name does not match; a CODE_MESSAGES code",
+   CR032: "the client purge's code for a client it keeps (authorizations); kept_reason holds the words",
+   PURGED: "the client purge's code for a client it removed; returned to the cron job, never stored",
++  OPT_OUT_NO_NUMBER: "a log code of the inbound text route (Task 28): an opt-out from a sender with no E.164 number; never stored",
+ };
+ const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
+ 
+ function engineSources(): { file: string; text: string; sql: boolean }[] {
+   const ts = (dir: string): string[] =>
+     readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? ts(`${dir}/${entry.name}`) : entry.name.endsWith(".ts") ? [`${dir}/${entry.name}`] : []));
+   const migrations = readdirSync("supabase/migrations")
+     // engine Task 3 on (re-stamped after main's 20261011050730, EN13), less any other build's migration merged from main in that range
+     .filter((file) => file >= "20261011050731" && file.endsWith(".sql") && !/funding|plans_|usage_counters|lender_hub_gate|hq_mrr/.test(file))
+     .map((file) => `supabase/migrations/${file}`);
+diff --git a/tests/unit/connectors/opt-out.test.ts b/tests/unit/connectors/opt-out.test.ts
+index 1c87ccd..3fca926 100644
+--- a/tests/unit/connectors/opt-out.test.ts
++++ b/tests/unit/connectors/opt-out.test.ts
+@@ -6,36 +6,44 @@ import { describe, expect, test } from "vitest";
+ import { classifyInbound, OPT_OUT_KEYWORDS, OPT_OUT_PHRASES } from "@/lib/connectors/sms-inbound";
+ 
+ test("the keywords are Twilio's eight, and the phrases the build's own list", () => {
+   expect(OPT_OUT_KEYWORDS).toEqual(["stop", "stopall", "unsubscribe", "cancel", "end", "quit", "revoke", "optout"]);
+   expect(OPT_OUT_PHRASES).toEqual(["stop texting", "stop messaging", "remove me", "unsubscribe me", "do not text", "don't text", "take me off", "opt out", "no more texts"]);
+ });
+ 
+ describe("classifyInbound", () => {
+   test.each<[string, string]>([
+     // each keyword alone, any case, with punctuation or spaces around it
+-    ...OPT_OUT_KEYWORDS.map((k) => [k.toUpperCase(), "opt_out_keyword"] as [string, string]),
++    // each keyword alone but OPTOUT, whose Twilio handling is undocumented (review M4: it is read as "opt out" below)
++    ...OPT_OUT_KEYWORDS.filter((k) => k !== "optout").map((k) => [k.toUpperCase(), "opt_out_keyword"] as [string, string]),
+     ["stop", "opt_out_keyword"],
+     ["sToP", "opt_out_keyword"],
+     ["  Stop.  ", "opt_out_keyword"],
+     ["STOP!!!", "opt_out_keyword"],
+-    ["Opt-out", "opt_out_keyword"],
++    ["ＳＴＯＰ", "opt_out_keyword"], // full-width letters (NFKC)
+     ["unsubscribe\n", "opt_out_keyword"],
+     // a keyword with polite filler only (EN118, verify row 35 and note 3)
+     ["STOP PLEASE", "opt_out_phrase"],
+     ["please cancel", "opt_out_phrase"],
+     ["Stop now, thank you", "opt_out_phrase"],
+     ["stop thanks", "opt_out_phrase"],
+     ["end it", "opt_out_phrase"],
+     ["Stop it now!", "opt_out_phrase"],
+     ["stop stop", "opt_out_phrase"],
+     ["no more", "opt_out_phrase"],
++    // punctuation between words is a space (review M4)
++    ["stop,please", "opt_out_phrase"],
++    ["STOP.Thanks", "opt_out_phrase"],
++    // "opt-out", "opt out" and "optout" are one thing: one Trifecta confirmation (review M4)
++    ["Opt-out", "opt_out_phrase"],
++    ["OPTOUT", "opt_out_phrase"],
++    ["optout please", "opt_out_phrase"],
+     // every phrase, alone and inside a sentence (Twilio catches none of them)
+     ...OPT_OUT_PHRASES.map((p) => [p, "opt_out_phrase"] as [string, string]),
+     ["OPT OUT", "opt_out_phrase"],
+     ["Please stop texting me.", "opt_out_phrase"],
+     ["can you stop messaging me", "opt_out_phrase"],
+     ["Remove me from your list", "opt_out_phrase"],
+     ["unsubscribe me please", "opt_out_phrase"],
+     ["Do NOT text this number again", "opt_out_phrase"],
+     ["Don’t text me", "opt_out_phrase"],
+     ["take me off this list!", "opt_out_phrase"],

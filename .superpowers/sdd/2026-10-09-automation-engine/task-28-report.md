@@ -211,3 +211,53 @@ Each was run once, after `npx supabase db reset && npm run seed:packs && npm run
   START restoring prior kinds only.
 - **Status-route parity:** the inbound route answers 403 for a known service with a wrong AccountSid, and 200 for an unknown one. This
   tells a prober whether a service id exists (the same low-impact split as Task 27 M4).
+
+## Fix round 1 (review I1, M1, M2, M3, M4, M6)
+
+Commits (staged by path, not pushed):
+- 647fedc fix(twilio): START gives back only the kinds of text still agreed to when the STOP came
+- 8a7b0f3 fix(twilio): 21610 suppresses the number the text went to, opt-outs show on new leads, odd numbers and punctuation read right
+
+### Changes
+| Item | Where | Change |
+|---|---|---|
+| I1 | new `supabase/migrations/20261013042540_sms_opt_in_fix.sql` (`npx supabase migration new sms_opt_in_fix`) | `sms_opt_in` is re-created from its only body, and its grants are restated. A purpose comes back only when the contact's **latest** consent for it is `granted`. Rows written by the opt-out functions themselves (`sms_stop`, `carrier_opt_out`, `ghl_dnd`) are left out of that check. A kind revoked before the STOP (GHL DND's `ghl_import`, a member's revoke) stays revoked. |
+| M1 | `twilio/sms.ts` `recordCarrierOptOut(db, contactId, to)` | Suppresses the number the text went to. On send, `step.ts` passes the gate-checked `to`. In the status callback, the signed `To` is passed through `applyTwilioStatus(…, to)`. The daily re-check passes Twilio's `to`. `messages` has no column for the number, so these are the sources. With no usable `to`, the contact's current number is used. With no number at all, the contact's SMS consents are still revoked (`carrier_opt_out`, both purposes), as Task 27 did. |
+| M2 | `sms-inbound.ts` | `contactFor` now returns `{id, created}`. When it made a contact for an opt-out, `sms_opt_out` runs again (idempotent), so the new lead's record shows both revocations. |
+| M3 | `sms-inbound.ts` | The phone is `normalizePhone(From)`, else the raw `From` when it is E.164. With neither, the opt-out is logged as `{code: "OPT_OUT_NO_NUMBER", clientId}` only, and the outcome is the new `"no_number"`, never `"opt_out"`. A number the contact form would refuse makes no contact; the message is stored with no contact. `OPT_OUT_NO_NUMBER` was added to describe.test's NOT_REASONS (a log code, never stored). |
+| M4 | `sms-inbound.ts` `normalise` | NFKC is restored (`"nfkc".toUpperCase()`). Apostrophes (`'`, `‘`, `’`, `` ` ``) are dropped. All other punctuation and symbols become a space. "optout" is read as "opt out", so "OPTOUT", "Opt-out" and "opt out" are all `opt_out_phrase` and get Trifecta's one confirmation. `OPTOUT` is no longer matched as a keyword; the exported `OPT_OUT_KEYWORDS` list is unchanged. |
+| M6 | integration test | The Deleted client's STOP is asserted to record the two `sms_stop` revocations. |
+
+M5 (no code change): the filler words that leave a keyword an opt-out are, exactly: please, pls, plz, now, thanks, thank, you, thx, it, me, all. "no more" (with only those words) is also an opt-out. For the lawyer packet.
+
+### TDD evidence
+- **I1, pgTAP.** New assertion 22 in `sms_opt_out.test.sql` (plan 26 → 27). The scenario: marketing granted, then revoked by `ghl_import`, then STOP, then START.
+  - RED: `have {marketing,transactional} want {transactional}`.
+  - After `migration up`: 27/27.
+- **M4, unit.** New `opt-out.test.ts` rows: "ＳＴＯＰ" (full width) is a keyword; "stop,please", "STOP.Thanks", "Opt-out", "OPTOUT" and "optout please" are phrases. The keyword rows now leave out OPTOUT.
+  - RED: 5 failed. "optout please" already passed, because its words reduce to a keyword.
+  - After the change: 1 failed ("OPTOUT", which the keyword set still matched). I removed optout from the matching set, and got 61/61 + describe 26/26.
+- **M1, M2, M3, integration.** New tests:
+  - `connectors-twilio.test.ts`: "a 21610 callback suppresses the number the text went to, and with no number still revokes the contact's texts (Task 28 review M1)".
+  - `connectors-twilio-inbound.test.ts`: "an opt-out from an unknown number makes a lead whose record shows the opt-out (review M2)".
+  - `connectors-twilio-inbound.test.ts`: "an opt-out from a number that does not read is honoured when it is E.164, and never claimed when it is not (review M3)".
+  - RED: all 3 failed.
+  - M6's added assertion passed on its first run: it pins behaviour that already worked.
+  - GREEN: connectors-twilio-inbound 15/15, connectors-twilio 30/30.
+
+### Counts
+Each was run once, after `npx supabase db reset && npm run seed:packs && npm run demo:seed`, all exit 0.
+
+| Check | Result |
+|---|---|
+| `npm run test:db` | 68 files, 3842 tests, PASS |
+| `npm test` | 164 files, 4331 passed |
+| `npm run test:int` (NODE_OPTIONS=--max-old-space-size=4096) | 30 files, 278 passed |
+| `npm run typecheck` / `npm run lint` | clean / clean |
+| `npm run gen:types` | no diff (`sms_opt_in`'s signature is unchanged) |
+| e2e | not run: no page changed |
+| `npm run demo:reset` | exit 0 |
+
+### Notes
+- `handleInboundSms` gained the outcome `"no_number"`. Tasks 59 and 70 should treat it as "nothing to suppress".
+- The callback's `To` is signed by Twilio (it is part of the HMAC), so it is trusted as much as the rest of the callback.
