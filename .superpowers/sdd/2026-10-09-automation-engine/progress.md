@@ -772,3 +772,4 @@ Ruling EN132: the GHL send body follows the official v3 spec exactly (mock enfor
 Ruling EN133: GHL DND (true, active or permanent) blocks via a contact_dnd 'ghl' row and GHL_DND; no sms_opt_out from the DND read (GHL also sets DND after delivery errors) — cost: a GHL-side STOP we never see as text blocks via DND only.
 Ruling EN134: GHL A2P confirmed by the owner by hand (no API); words include the number's "A2P Verified"; 30034 → hold GHL_A2P_UNREGISTERED — cost: none.
 Ruling EN135: keep our own opt-out line even though GHL may add its own on first texts — cost: an occasional doubled line.
+Task 70: implementer dispatched (opus; brief, verify, carries 1–14, EN131–EN135). BASE 30f5206.
