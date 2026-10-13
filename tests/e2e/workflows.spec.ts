@@ -69,9 +69,12 @@ test.describe.serial("workflows", () => {
     await expect(row.getByRole("switch", { name: "Speed to lead is off" })).not.toBeChecked();
     await expect(row.getByRole("cell").first()).toHaveText("Off");
     await expect(row.getByRole("cell").nth(1)).toHaveText("v1");
-    // a new client has no email sender chosen yet (EN55), no webhook and no business phone
+    // a new client has no email sender chosen yet (EN55), no texting (its texts go by email until then, Task 30), no webhook and no
+    // business phone
     await expect(row.getByRole("cell").last().getByRole("listitem")).toHaveText([
       "Choose an email sender in the sending settings",
+      "Connect Twilio to send texts (email goes until then)",
+      "Texts go by email until A2P is approved",
       "Add a webhook for this client first",
       "Add the business phone in Settings → Locations",
     ]);
@@ -1260,6 +1263,8 @@ test.describe.serial("workflows", () => {
     // what it needs before it can work for this client: no email sender, no webhook, no location phone, no pipeline for its deal
     await expect(speed.getByRole("list", { name: "Needs for this client" }).getByRole("listitem")).toHaveText([
       "Choose an email sender in the sending settings",
+      "Connect Twilio to send texts (email goes until then)",
+      "Texts go by email until A2P is approved",
       "Add a webhook for this client first",
       "Add the business phone in Settings → Locations",
       "Add a pipeline in Settings → Pipelines",
@@ -1271,8 +1276,8 @@ test.describe.serial("workflows", () => {
     await expect(steps.getByRole("listitem")).toHaveText([
       'Create the deal "[Contact first name] web lead"',
       'Add the tag "web_lead"',
-      'Send the email "We got your request"',
-      'Wait up to 15 minutes for a reply. If it does not come: send the email "Following up on your request"',
+      'Send the text "Hi [Contact first name], thanks for cont…", or the email "We got your request" when a text cannot go',
+      'Wait up to 15 minutes for a reply. If it does not come: send the text "Hi [Contact first name], following up on…", or the email "Following up on your request" when a text cannot go',
       /^Create the task "Call \[Contact first name\] about their r.*", due in 1 hour$/,
     ]);
 
@@ -1298,6 +1303,8 @@ test.describe.serial("workflows", () => {
     await expect(row.getByRole("cell").nth(1)).toHaveText("Draft only");
     await expect(row.getByRole("cell").last().getByRole("listitem")).toHaveText([
       "Choose an email sender in the sending settings",
+      "Connect Twilio to send texts (email goes until then)",
+      "Texts go by email until A2P is approved",
       "Add a webhook for this client first",
       "Add the business phone in Settings → Locations",
     ]);
