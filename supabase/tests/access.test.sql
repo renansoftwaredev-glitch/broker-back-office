@@ -155,6 +155,11 @@ insert into signing_fields (client_id, request_id, signer_position, kind, page, 
   select client_id, id, 1, 'signature', 1, 0.1, 0.1, 0.3, 0.05 from signing_requests;
 -- appointments (Task 22): one per contact, members write them like tasks
 insert into appointments (client_id, contact_id, title, starts_at, ends_at) select client_id, id, 'Visit', now() + interval '1 day', now() + interval '25 hours' from contacts;
+-- payments (Task 24; money data, read through payment_reader_ids): the default provider per client (owners and admins write it), an
+-- invoice per contact (server code writes it) and a payment of it (the payment functions write them)
+insert into payment_settings (client_id) select id from clients;
+insert into invoices (client_id, contact_id, provider, status, total_cents) select client_id, id, 'manual', 'open', 100 from contacts;
+insert into payments (client_id, invoice_id, provider, provider_payment_id, amount_cents, status) select client_id, id, 'manual', 'm' || id, 100, 'succeeded' from invoices;
 -- webhooks in (Task 11): an inbound endpoint per client
 insert into webhook_endpoints (client_id, direction, name, public_id) select id, 'in', 'Hook', rpad('access' || name, 24, 'x') from clients;
 -- the default client fee (Task 36, FR59; written by client_fee_default_set only, read under the money rule): one per client

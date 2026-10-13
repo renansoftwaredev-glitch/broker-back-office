@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(50);
+select plan(52);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -108,6 +108,19 @@ insert into opportunities (client_id, pipeline_id, stage_id, name, value_cents, 
   cross join lateral (select date_trunc('month', now() at time zone 'Asia/Tokyo') at time zone 'Asia/Tokyo' as mo) m
   cross join lateral (values (7, m.mo - interval '1 minute'), (70, m.mo + interval '1 minute')) v (cents, closed)
   where c.name = 'T';
+
+-- Payments (engine Task 24). A: 300 paid just before and 4000 just after the start of its local month (200 of it refunded), a failed one,
+-- and one paid in the future; collected this month is 4000 - 200.
+insert into payments (client_id, provider, provider_payment_id, amount_cents, refunded_cents, status, paid_at)
+  select c.id, 'stripe', v.ref, v.cents, v.refunded, v.st, v.paid
+  from clients c
+  cross join lateral (select date_trunc('month', now() at time zone 'America/Chicago') at time zone 'America/Chicago' as mo) m
+  cross join lateral (values
+    ('p1', 300, 0, 'succeeded', m.mo - interval '1 minute'),
+    ('p2', 4000, 200, 'partially_refunded', m.mo + interval '1 minute'),
+    ('p3', 900, 0, 'failed', null::timestamptz),
+    ('p4', 500, 0, 'succeeded', now() + interval '1 day')) v (ref, cents, refunded, st, paid)
+  where c.name = 'A';
 
 -- Tasks. A: open tasks due at 12:00 local on (today - 5) and one hour ago, a done task that is overdue, and one due tomorrow.
 insert into tasks (client_id, title, due_at, done_at)
@@ -255,6 +268,8 @@ select is((select leads_week from agency_hq_summary() where name = 'T'), 1, 'lea
 select is((select won_month_cents from agency_hq_summary() where name = 'A'), 250::bigint, 'won this month uses Chicago''s own month');
 select is((select won_month_cents from agency_hq_summary() where name = 'T'), 70::bigint, 'won this month uses Tokyo''s own month');
 select is((select leads_7d from agency_hq_summary() where name = 'B'), 1, 'leads_7d counts the last 7 local dates');
+select is((select collected_month_cents from agency_hq_summary() where name = 'A'), 3800::bigint, 'collected this month uses Chicago''s own month, net of refunds, paid payments only');
+select is((select collected_month_cents from agency_hq_summary() where name = 'B'), 0::bigint, 'a client with no payments collected 0, not null');
 select ok((select last_lead_on = today - 6 from agency_hq_summary() where name = 'B'), 'last_lead_on is the newest lead''s local date, ignoring leads outside the window');
 select is((select array[open_value_cents, overdue_tasks] from agency_hq_summary() where name = 'A'), array[3500, 2]::bigint[], 'open value sums open deals; overdue counts open tasks past due');
 select ok((select oldest_overdue_on = today - 5 from agency_hq_summary() where name = 'A'), 'oldest_overdue_on is the local date of the oldest overdue task');

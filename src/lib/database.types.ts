@@ -905,6 +905,38 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"invoices": {
+                  Row: {
+                    "amount_paid_cents": number,"client_id": number,"contact_id": number | null,"created_at": string,"created_by": string | null,"currency": string,"description": string | null,"due_on": string | null,"hosted_url": string | null,"id": number,"kind": string,"number": string | null,"opportunity_id": number | null,"paid_at": string | null,"provider": string,"provider_invoice_id": string | null,"sent_at": string | null,"status": string,"total_cents": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "amount_paid_cents"?: number,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"description"?: string | null,"due_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"kind"?: string,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"provider": string,"provider_invoice_id"?: string | null,"sent_at"?: string | null,"status": string,"total_cents": number,"updated_at"?: string
+                  }
+                  Update: {
+                    "amount_paid_cents"?: number,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"description"?: string | null,"due_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"kind"?: string,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"provider"?: string,"provider_invoice_id"?: string | null,"sent_at"?: string | null,"status"?: string,"total_cents"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "invoices_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "invoices_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "invoices_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"lender_agreements": {
                   Row: {
                     "auto_renew": boolean | null,"clawback_days": number | null,"clawback_returns_after_repayment": boolean | null,"client_id": number,"counsel_reviewed_on": string | null,"created_at": string,"data_security_duty": string | null,"ends_on": string | null,"exclusivity": string | null,"extra_client_fee_allowed": boolean | null,"id": number,"insurance_duty": string | null,"lender_id": number,"non_circumvention": string | null,"notice_days": number | null,"program_id": number | null,"prospect_protection": string | null,"renewal_check_days": number | null,"section_refs": Json | null,"signed_on": string | null,"status": string,"term_months": number | null,"updated_at": string,"vault_document_id": number | null,"volume_minimum_cents": number | null
@@ -1240,6 +1272,64 @@ isOneToOne: false
                   }
                   Relationships: [
                     
+                  ]
+                },"payment_settings": {
+                  Row: {
+                    "client_id": number,"created_at": string,"default_provider": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"default_provider"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"default_provider"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "payment_settings_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: true
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"payments": {
+                  Row: {
+                    "amount_cents": number,"client_id": number,"contact_id": number | null,"created_at": string,"failure_code": string | null,"id": number,"invoice_id": number | null,"method": string | null,"note": string | null,"opportunity_id": number | null,"paid_at": string | null,"provider": string,"provider_payment_id": string,"recorded_by": string | null,"recovered_by_enrollment_id": number | null,"refunded_cents": number,"status": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "amount_cents": number,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"failure_code"?: string | null,"id"?: never,"invoice_id"?: number | null,"method"?: string | null,"note"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"provider": string,"provider_payment_id": string,"recorded_by"?: string | null,"recovered_by_enrollment_id"?: number | null,"refunded_cents"?: number,"status": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "amount_cents"?: number,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"failure_code"?: string | null,"id"?: never,"invoice_id"?: number | null,"method"?: string | null,"note"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"provider"?: string,"provider_payment_id"?: string,"recorded_by"?: string | null,"recovered_by_enrollment_id"?: number | null,"refunded_cents"?: number,"status"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "payments_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "payments_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "payments_client_id_invoice_id_fkey"
+      columns: ["client_id","invoice_id"]
+isOneToOne: false
+      referencedRelation: "invoices"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "payments_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    }
                   ]
                 },"phone_numbers": {
                   Row: {
@@ -2067,7 +2157,7 @@ isOneToOne: false
                            },
 "agency_hq_summary":
 { Args: Record<PropertyKey, never>; Returns: {
-              "billing_status": string,"client_id": number,"client_since": string,"last_lead_on": string,"last_sync_status": string,"leads_7d": number,"leads_week": number,"monthly_fee_cents": number,"name": string,"oldest_overdue_on": string,"open_value_cents": number,"overdue_tasks": number,"pack_key": string,"pack_version": number,"started_on": string,"term_ends_on": string,"timezone": string,"today": string,"went_live_on": string,"won_month_cents": number,"workflow_problems": number
+              "billing_status": string,"client_id": number,"client_since": string,"collected_month_cents": number,"last_lead_on": string,"last_sync_status": string,"leads_7d": number,"leads_week": number,"monthly_fee_cents": number,"name": string,"oldest_overdue_on": string,"open_value_cents": number,"overdue_tasks": number,"pack_key": string,"pack_version": number,"started_on": string,"term_ends_on": string,"timezone": string,"today": string,"went_live_on": string,"won_month_cents": number,"workflow_problems": number
             }[]
                            },
 "agency_set_alert_client":
@@ -2490,6 +2580,20 @@ isOneToOne: false
                            },
 "package_check":
 { Args: { "p_issuer"?: string,"p_lender_id": number,"p_opportunity_id": number,"p_product": string }; Returns: Json
+                           },
+"payment_record":
+{ Args: { "p_client_id": number,"p_event": Json }; Returns: number
+                           },
+"payment_record_manual":
+{ Args: { "p_amount_cents": number,"p_invoice_id": number,"p_method": string,"p_note": string }; Returns: number
+                           },
+"payment_summary":
+{ Args: { "p_client_id": number,"p_from": string,"p_to": string }; Returns: {
+              "collected_cents": number,"payments": number,"recovered_cents": number,"refunded_cents": number
+            }[]
+                           },
+"payment_void_manual":
+{ Args: { "p_payment_id": number }; Returns: undefined
                            },
 "program_mark_submitted":
 { Args: { "p_program_id": number }; Returns: number
