@@ -105,6 +105,7 @@
             "kind": "event",
             "event": "message.replied",
             "timeout_minutes": 1200,
+            "ends_by": { "field": "appointment.starts_at", "offset_minutes": -120 },
             "on_timeout": [
               {
                 "id": "n_call0001",
@@ -145,7 +146,7 @@
       "schema": 1,
       "triggers": [{ "id": "t_noshow01", "kind": "appointment.no_show", "params": {} }],
       "settings": { "subject": "appointment", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false },
-      "goals": [],
+      "goals": [{ "on": "appointment.booked", "then": { "exit": true } }],
       "nodes": [
         { "id": "n_hour0001", "type": "wait", "wait": { "kind": "duration", "minutes": 60 }, "max_days": 1 },
         {

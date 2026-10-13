@@ -540,6 +540,46 @@ describe("a time around the appointment", () => {
     expect(db.call("engine_stop")).toBeUndefined();
   });
 
+  // Task 23 fix round 1 (EN116): the reminders' wait for a reply ends no later than 2 hours before the visit, its "call to confirm" task is
+  // made only while the visit is ahead, and a time around the appointment reached moments after it (the tick's lag) is on time.
+  const replyWait = (): WorkflowNode =>
+    ({
+      id: "n_reply001",
+      type: "wait",
+      wait: { kind: "event", event: "message.replied", timeout_minutes: 1200, ends_by: { field: "appointment.starts_at", offset_minutes: -120 }, on_timeout: [{ id: "n_call0001", type: "action", kind: "create_task", params: { title: "Call" } }] },
+      max_days: 1,
+    }) as WorkflowNode;
+
+  test("a wait for a reply bounded by the appointment ends at the sooner of its timeout and 2 hours before the visit", async () => {
+    let db = stub({}, null, null, appointment(NOW + 6 * 3_600_000));
+    await runStep(context(db.db, [replyWait(), after], forAppointment));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_reply001", next_run_at: iso(NOW + 4 * 3_600_000), wait: { event: "message.replied", timeout_at: iso(NOW + 4 * 3_600_000) } } });
+    db = stub({}, null, null, appointment(NOW + 3 * DAY_MS));
+    await runStep(context(db.db, [replyWait(), after], forAppointment));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_reply001", next_run_at: iso(NOW + 20 * 3_600_000) } });
+  });
+
+  test("its time out runs the call task while the visit is ahead, and skips it once the visit has started", async () => {
+    const due = { ...forAppointment, next_run_at: iso(NOW), wait: { node: "n_reply001", event: "message.replied", timeout_at: iso(NOW) } };
+    let db = stub({}, null, null, appointment(NOW + 2 * 3_600_000));
+    await runStep(context(db.db, [replyWait(), after], due));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_call0001" } });
+    db = stub({}, null, null, appointment(NOW - 60_000));
+    await runStep(context(db.db, [replyWait(), after], due));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+  });
+
+  test("a time around the appointment reached within 5 minutes after it is on time; later it follows if_passed", async () => {
+    const twoHours = (): WorkflowNode => ({ id: "n_wait0001", type: "wait", wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -120 }, max_days: 30, if_passed: "skip" }) as WorkflowNode;
+    const remind: WorkflowNode = { id: "n_remind01", type: "action", kind: "add_tag", params: { tag: "reminded" } };
+    let db = stub({}, null, null, appointment(NOW + 2 * 3_600_000 - 30_000));
+    await runStep(context(db.db, [twoHours(), remind, after], forAppointment));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_remind01" } });
+    db = stub({}, null, null, appointment(NOW + 3_600_000));
+    await runStep(context(db.db, [twoHours(), remind, after], forAppointment));
+    expect(db.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_after001" } });
+  });
+
   test("at its time: an appointment unchanged (or moved earlier) goes on", async () => {
     for (const start of [NOW + DAY_MS, NOW + DAY_MS - 3_600_000]) {
       const db = stub({}, null, null, appointment(start, "confirmed"));

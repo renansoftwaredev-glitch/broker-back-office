@@ -811,6 +811,8 @@ test("appointment reminders: a confirmation, a reminder a day before, a call tas
   expect(confirm).toMatchObject({ purpose: "transactional", params: { body: expect.stringContaining("{{appointment.when}}") } });
   expect(day).toMatchObject({ wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -1440 }, if_passed: "skip" });
   expect(reply).toMatchObject({ wait: { kind: "event", event: "message.replied", timeout_minutes: 1200, on_timeout: [{ kind: "create_task", params: { title: "Call {{contact.first_name}} to confirm" } }] } });
+  // fix round 1 (EN116): the wait for a reply ends no later than 2 hours before the visit, so the 2-hour reminder always has its turn
+  expect(reply).toMatchObject({ wait: { ends_by: { field: "appointment.starts_at", offset_minutes: -120 } } });
   expect(hours).toMatchObject({ wait: { kind: "record", field: "appointment.starts_at", offset_minutes: -120 } });
 });
 
@@ -818,6 +820,7 @@ test("no-show rebook: an email with the booking link after an hour, another afte
   expect(pack("hvac").workflows!.no_show_rebook!.name).toBe("No-show rebook");
   const def = strict("no_show_rebook");
   expect(def.triggers.map((t) => [t.kind, t.params])).toEqual([["appointment.no_show", {}]]);
+  expect(def.goals).toEqual([{ on: "appointment.booked", then: { exit: true } }]); // fix round 1 (EN117): booked again, it ends
   expect(def.settings.subject).toBe("appointment");
   expect(shape("no_show_rebook")).toEqual(["0:wait", "0:send_email", "0:wait", "0:send_email", "0:create_task"]);
   const [hour, email, days, , task] = def.nodes;

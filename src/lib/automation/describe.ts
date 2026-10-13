@@ -6,11 +6,11 @@ import { actionSpec, triggerSpec } from "./catalog";
 import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "./definition";
 import { type ActionSpec, OPTION_WORDS } from "./registry";
 
-// Every reason code the engine can write, in the words a client reads after "Held:", "Blocked:" or "Failed:". No codes and no tool or AI
-// names in them (describe.test.ts reads the engine's source for code literals and checks each has words here). Tasks append theirs.
 // A done step that did nothing, and why (the step's reason code).
 const DONE_SKIPPED = new Set(["ALREADY_IN_CALENDAR", "DIGEST_EMPTY", "NO_EMAIL_SENDER"]);
 
+// Every reason code the engine can write, in the words a client reads after "Held:", "Blocked:" or "Failed:". No codes and no tool or AI
+// names in them (describe.test.ts reads the engine's source for code literals and checks each has words here). Tasks append theirs.
 export const REASON_TEXT: Record<string, string> = {
   // the send gate (Task 5) and a message's own checks (Tasks 7, 8, 9)
   QUIET_HOURS: "quiet hours",

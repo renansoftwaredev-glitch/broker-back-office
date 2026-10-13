@@ -1523,6 +1523,7 @@ function WaitBody({ node, update, zone }: { node: WaitNode; update: (change: (no
           </SelectField>
           <NumberField id={`${node.id}-days`} label="Stop waiting after (days)" value={node.max_days} min={1} max={365} onChange={(max_days) => max_days !== undefined && update((n) => (n.type === "wait" ? { ...n, max_days } : n))} />
           {wait.timeout_minutes !== undefined && <p className="meta">Stops waiting after {wait.timeout_minutes} minutes.</p>}
+          {wait.ends_by && <p className="meta">Stops waiting {duration(Math.abs(wait.ends_by.offset_minutes))} before the appointment at the latest; then its steps run only while the appointment is still ahead.</p>}
           <Nested title="If it does not happen in time">
             <StepList list={{ parent: node.id, slot: "on_timeout" }} nodes={wait.on_timeout} label="Steps if the wait runs out" />
           </Nested>

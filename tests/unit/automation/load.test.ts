@@ -152,9 +152,14 @@ test("a contact's run of a deleted workflow is named as deleted and links to the
   expect(open).toBe(false); // Task 23: nothing going, so no "Mark replied"
 });
 
-// Task 23: "Mark replied" shows on the contact page while one of their runs is still going.
-test("a contact with a run still going can be marked as replied", async () => {
-  fake.ok("enrollments.select", [{ id: 32, workflow_id: 5, version_id: null, status: "active", error_code: null, node_id: null, next_run_at: null }]);
+// Task 23: "Mark replied" shows on the contact page while one of their runs is still going. Fix round 1 (review M4): whether one is going is
+// its own count of the contact's active runs, so a live run older than the 20 listed still counts.
+test("a contact with a run still going can be marked as replied, even beyond the 20 runs listed", async () => {
+  const done = Array.from({ length: 20 }, (_, i) => ({ id: 100 + i, workflow_id: 5, version_id: null, status: "completed", error_code: null, node_id: null, next_run_at: null }));
+  fake.okOnce("enrollments.select", done);
+  fake.count("enrollments.select", 1);
   fake.ok("workflows.select", [{ id: 5, name: "Speed to lead", enabled: true, trigger_kinds: ["lead.received"], deleted_at: null }]);
   expect((await loadContactRuns(7, 12)).open).toBe(true);
+  const counted = fake.all("enrollments.select").find((call) => JSON.stringify(call.filters).includes('"status","active"'));
+  expect(counted?.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "contact_id", 12], ["eq", "test", false], ["eq", "status", "active"]]));
 });

@@ -17,7 +17,7 @@ import { stripSensitive } from "@/lib/funding/sensitive";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
 import { actionSpec } from "./catalog";
-import { loadAppointment, loadAppointmentById, loadFacts, matchesWhen, type RunAppointment } from "./conditions";
+import { appointmentOpen, loadAppointment, loadAppointmentById, loadFacts, matchesWhen, type RunAppointment } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { failureTitle } from "./describe";
@@ -388,8 +388,8 @@ async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
     if (w.kind === "duration") until = ctx.now + w.minutes * MINUTE;
     else if (w.kind === "until") until = Date.parse(w.at);
     else if (w.kind === "recurring") until = await nextFire(ctx, w);
-    // EN18: an event wait's own timeout, else its limit
-    else until = ctx.now + (w.timeout_minutes ?? node.max_days * 1_440) * MINUTE;
+    // EN18: an event wait's own timeout, else its limit; EN116: or its time around the appointment, if that comes first
+    else until = Math.min(ctx.now + (w.timeout_minutes ?? node.max_days * 1_440) * MINUTE, await endsBy(ctx, w) ?? Number.POSITIVE_INFINITY);
     if (Number.isNaN(until)) return void (await stop(ctx, "failed", "INVALID_DEFINITION")); // no next time: not a recurring wait's days
     if (until <= ctx.now) return passed(ctx, node);
     if (until - ctx.now > node.max_days * DAY) return void (await stop(ctx, "exited", "WAIT_MAX"));
@@ -412,9 +412,23 @@ async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
   }
   if (w.kind === "event") {
     line(ctx, "resumed", "WAIT_TIMEOUT");
-    return void (await apply(ctx, NONE, { node_id: w.on_timeout[0]?.id ?? next }));
+    // EN116: a wait bounded by the appointment takes its timeout steps only while the visit is still ahead
+    const ahead = !w.ends_by || (await visitAhead(ctx));
+    return void (await apply(ctx, NONE, { node_id: (ahead ? w.on_timeout[0]?.id : undefined) ?? next }));
   }
   await apply(ctx, NONE, { node_id: next });
+}
+
+// An event wait's end around the run's appointment (Task 23, EN116: the reminders' wait for a reply ends 2 hours before the visit at the
+// latest), or null with no appointment to read.
+async function endsBy(ctx: StepContext, w: Extract<WaitNode["wait"], { kind: "event" }>): Promise<number | null> {
+  if (!w.ends_by) return null;
+  const appointment = await loadAppointment(ctx.db, ctx.run, ctx.now);
+  return appointment ? Date.parse(appointment.starts_at) + w.ends_by.offset_minutes * MINUTE : null;
+}
+async function visitAhead(ctx: StepContext): Promise<boolean> {
+  const appointment = await loadAppointment(ctx.db, ctx.run, ctx.now);
+  return !!appointment && appointmentOpen(appointment) && Date.parse(appointment.starts_at) > ctx.now;
 }
 
 // A time around the run's appointment (Task 22, EF18): its start plus the offset (-1440 is a day before), the appointment read as the
@@ -429,6 +443,7 @@ async function runWait(ctx: StepContext, node: WaitNode, wait: RunWait) {
 // booking never takes its place. A cancellation always ends it; a no-show or a completed visit ends only a wait before the visit (a
 // reminder): a wait after it ("2 hours after the appointment") is for exactly that visit.
 const CHANGED = "appointment.changed";
+const ON_TIME_MS = 5 * MINUTE; // [A] EN116
 const closed = (appointment: RunAppointment, offset: number) =>
   appointment.status === "cancelled" || (offset < 0 && (appointment.status === "no_show" || appointment.status === "completed"));
 async function runRecordWait(ctx: StepContext, node: WaitNode, w: Extract<WaitNode["wait"], { kind: "record" }>, wait: RunWait) {
@@ -444,7 +459,8 @@ async function runRecordWait(ctx: StepContext, node: WaitNode, w: Extract<WaitNo
     return apply(ctx, NONE, { node_id: node.id, next_run_at: time, wait: { node: node.id, event: CHANGED, timeout_at: time, appointment: appointment.id } });
   };
   if (!armed) {
-    if (until <= ctx.now) return passed(ctx, node);
+    // EN116: reached within a few minutes after its time (the step before it ended right then, and the tick ran a little later), it is on time
+    if (until <= ctx.now) return until >= ctx.now - ON_TIME_MS ? void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) })) : passed(ctx, node);
     if (until - ctx.now > node.max_days * DAY) return void (await stop(ctx, "exited", "WAIT_MAX"));
     return void (await arm(false));
   }

@@ -33,7 +33,9 @@ type Wait =
   | { kind: "duration"; minutes: number }
   | { kind: "until"; at: string } // an instant: ISO 8601 date and time with its offset (EN19)
   | { kind: "record"; field: "appointment.starts_at" | "invoice.due_on"; offset_minutes: number }
-  | { kind: "event"; event: string; timeout_minutes?: number; on_timeout: WorkflowNode[] } // on_timeout runs after timeout_minutes, else after max_days (EN18)
+  // on_timeout runs after timeout_minutes, else after max_days (EN18). ends_by (Task 23, EN116): the wait also ends by a time around the run's
+  // appointment, whichever comes first; at that end its on_timeout steps run only while the visit is still ahead.
+  | { kind: "event"; event: string; timeout_minutes?: number; ends_by?: { field: "appointment.starts_at"; offset_minutes: number }; on_timeout: WorkflowNode[] }
   // Task 74: the next of these days at a local time ("HH:MM") in the workflow's zone (settings.timezone); weekdays 0 = Sunday … 6
   | { kind: "recurring"; weekdays?: number[]; month_days?: number[]; at: string }
   // Task 74: until the run's records meet `when` (Task 73's conditions), checked every recheck_minutes and at once on any event for the
@@ -139,6 +141,7 @@ const waitSchema: z.ZodType<Wait> = z.discriminatedUnion("kind", [
     kind: z.literal("event"),
     event: z.string(),
     timeout_minutes: waitTimeout.optional(),
+    ends_by: z.strictObject({ field: z.literal("appointment.starts_at"), offset_minutes: z.number().int().min(-maxMinutes).max(0) }).optional(),
     get on_timeout(): z.ZodType<WorkflowNode[]> {
       return nodeList();
     },

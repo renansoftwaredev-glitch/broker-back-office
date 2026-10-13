@@ -42,7 +42,7 @@ export function MarkReplied({ contactId }: { contactId: number }) {
         </span>
       </div>
       <FormError id={`mark-replied-error-${contactId}`} message={error} />
-      <p role="status" className="text-sm empty:hidden">
+      <p role="status" className="min-h-5 text-sm">
         {notice}
       </p>
     </div>
@@ -108,7 +108,7 @@ export function ContactAutomations({ contactId, runs, startable, open }: { conta
         </form>
       )}
       <FormError id="start-error" message={error} />
-      <p aria-live="polite" className="text-sm empty:hidden">
+      <p aria-live="polite" className="min-h-5 text-sm">
         {notice}
       </p>
     </div>

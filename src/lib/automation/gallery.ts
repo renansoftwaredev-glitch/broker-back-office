@@ -251,7 +251,8 @@ export function describeDefinition(def: WorkflowDefinition, names: GalleryNames 
         return `Wait until ${duration(Math.abs(w.offset_minutes))} ${w.offset_minutes < 0 ? "before" : "after"} ${what}`;
       }
       case "event":
-        return `Wait up to ${limit(w.timeout_minutes)} for ${EVENT_WORDS[w.event] ?? "something to happen"}${timeout(w.on_timeout)}`;
+        // EN116: a wait that also ends by a time before the appointment says so
+        return `Wait up to ${limit(w.timeout_minutes)}${w.ends_by ? ` (and no later than ${duration(Math.abs(w.ends_by.offset_minutes))} before the appointment)` : ""} for ${EVENT_WORDS[w.event] ?? "something to happen"}${timeout(w.on_timeout)}`;
       case "recurring":
         return `Wait until ${recurringWords(w, def.settings.timezone)}`;
       case "conditions":

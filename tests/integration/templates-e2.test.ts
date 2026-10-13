@@ -175,6 +175,34 @@ test("reminders: confirmation now, 24 h and 2 h before, and a moved appointment 
   expect((await runOf(workflowId)).status).toBe("completed");
 });
 
+// Fix round 1 (EN116): booked 6 hours ahead, the day-before reminder has passed and the wait for a reply ends 2 hours before the visit, so
+// the 2-hour reminder still goes and the call task is made before the visit, never after it.
+test("reminders: a booking 6 h before the visit gets the confirmation and the 2-hour reminder, and no call task after the visit", async () => {
+  const c = await client("Same day");
+  const ana = await contact(c);
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("appointment_reminders"));
+  const email = fakeEmail();
+  const T0 = minute(Date.now());
+  const start = T0 + 6 * HOUR;
+  await appointment(c, ana, start);
+
+  await tick({ now: () => T0, providers: { email: email.sender } });
+  expect(email.sent).toHaveLength(1); // the confirmation; the day-before reminder's time has passed
+  let run = await runOf(workflowId);
+  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_reply001", start - 2 * HOUR]);
+
+  // the wait for a reply ends 2 hours before (the tick a little after that): the call task, then the 2-hour reminder at once
+  await due(run.id);
+  await tick({ now: () => start - 2 * HOUR + 30_000, providers: { email: email.sender } });
+  expect(email.sent).toHaveLength(2);
+  expect(email.sent[1]!.body).toContain(when(start));
+  const tasks = ok(await admin.from("tasks").select("title, due_at").eq("client_id", c), "read the tasks");
+  expect(tasks.map((t) => t.title)).toEqual(["Call Ana to confirm"]);
+  expect(Date.parse(tasks[0]!.due_at!)).toBeLessThan(start);
+  run = await runOf(workflowId);
+  expect(run.status).toBe("completed");
+});
+
 test("reminders: a cancelled appointment ends them", async () => {
   const c = await client("Cancelled");
   const ana = await contact(c);
@@ -259,6 +287,30 @@ test("no-show rebook sends within an hour, again after 2 days, then a task", asy
   expect(email.sent[1]!.body).toContain("https://book.example.test/northside");
   expect(await tasksOf(c)).toEqual(["Call to rebook"]);
   expect((await runOf(workflowId)).status).toBe("completed");
+});
+
+// Fix round 1 (EN117): a customer who books again after the first rebook email is not asked again.
+test("no-show rebook ends when they book again", async () => {
+  const c = await client("Rebooked");
+  const ana = await contact(c);
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("no_show_rebook"));
+  const email = fakeEmail();
+  const T0 = minute(Date.now());
+  const id = await appointment(c, ana, T0 - 2 * HOUR);
+  ok(await admin.from("appointments").update({ status: "no_show" }).eq("id", id).select("id"), "mark the no-show");
+  await tick({ now: () => T0, providers: { email: email.sender } });
+  let run = await runOf(workflowId);
+  await due(run.id);
+  await tick({ now: () => T0 + HOUR, providers: { email: email.sender } });
+  expect(email.sent).toHaveLength(1);
+
+  // they book a new time through the booking page
+  await appointment(c, ana, T0 + 3 * DAY);
+  await tick({ now: () => T0 + HOUR + MINUTE, providers: { email: email.sender } });
+  run = await runOf(workflowId);
+  expect([run.status, run.error_code]).toEqual(["exited", "GOAL"]);
+  expect(email.sent).toHaveLength(1);
+  expect(await tasksOf(c)).toEqual([]);
 });
 
 test("review request ends when the link is clicked", async () => {

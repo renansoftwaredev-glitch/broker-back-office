@@ -560,7 +560,7 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
 // timeline; and the workflows a member may start for the contact by hand (on, with a "Started from a contact" trigger).
 export async function loadContactRuns(clientId: number, contactId: number) {
   const supabase = await createServerSupabase();
-  const [runResult, workflowRows] = await Promise.all([
+  const [runResult, workflowRows, liveResult] = await Promise.all([
     supabase
       .from("enrollments")
       .select("id, workflow_id, version_id, status, node_id, error_code, next_run_at")
@@ -571,8 +571,11 @@ export async function loadContactRuns(clientId: number, contactId: number) {
       .order("id", { ascending: false })
       .limit(20),
     supabase.from("workflows").select("id, name, enabled, trigger_kinds, deleted_at").eq("client_id", clientId).order("name"),
+    // Task 23 fix round 1 (review M4): "Mark replied" while any run of theirs is going, the ones beyond the 20 listed too
+    supabase.from("enrollments").select("id", { count: "exact", head: true }).eq("client_id", clientId).eq("contact_id", contactId).eq("test", false).eq("status", "active"),
   ]);
   const runs = rows(runResult, "load the contact's runs");
+  rows(liveResult, "count the contact's live runs"); // a failed count is an error page, as every read here
   const workflows = rows(workflowRows, "load the workflows");
   const versionIds = [...new Set(runs.flatMap((r) => (r.version_id === null ? [] : [r.version_id])))];
   const versionRows = versionIds.length ? rows(await supabase.from("workflow_versions").select("id, definition").eq("client_id", clientId).in("id", versionIds), "load the versions") : [];
@@ -591,6 +594,6 @@ export async function loadContactRuns(clientId: number, contactId: number) {
     })),
     startable: workflows.filter((w) => w.enabled && w.deleted_at === null && w.trigger_kinds.includes("manual")).map((w) => ({ id: w.id, name: w.name })),
     // Task 23: "Mark replied" shows while any of their runs is still going
-    open: runs.some((r) => r.status === "active"),
+    open: (liveResult.count ?? 0) > 0,
   };
 }
