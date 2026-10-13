@@ -11,9 +11,10 @@ const pdf = (bytes: Uint8Array) =>
   });
 
 // The document behind the signer link: the original while the link is open (the first fetch of each hour is recorded as opened, I14, with
-// how it was fetched: Sec-Fetch-Dest iframe is the signing page's own frame, document the signer opening it, review I3), the
-// signed copy once signed (copy mode, 90 days [A]): read again from the vault and checked against the hash stored at signing. A copy that
-// no longer matches is refused with words, recorded and audited (I5); each download is recorded at most once an hour [A].
+// how it was fetched: Sec-Fetch-Dest iframe is the signing page's own frame, document the signer opening it, review I3) and to a signer
+// who signed while others still have to (Task 85a); the signed copy once everyone signed (copy mode, 90 days [A]): read again from the
+// vault and checked against the hash stored at signing. A copy that no longer matches is refused with words, recorded and audited (I5);
+// each download is recorded at most once an hour [A].
 export async function GET(request: Request, { params }: RouteContext<"/s/[token]/document">) {
   const { token } = await params;
   const admin = createAdminSupabase();
@@ -30,9 +31,9 @@ export async function GET(request: Request, { params }: RouteContext<"/s/[token]
       });
       if (error) throw Object.assign(new Error("Could not record a document read"), { code: error.code });
     };
-    if (link.mode === "open") {
+    if (link.mode !== "copy") {
       const bytes = await readSealed(db, admin, link.originalDocumentId, null);
-      await note("opened");
+      if (link.mode === "open") await note("opened"); // between turns (Task 85a) a signer who signed reads the original again; nothing to note
       return pdf(bytes);
     }
     let bytes: Uint8Array | null = null;

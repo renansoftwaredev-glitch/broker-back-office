@@ -120,11 +120,12 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const deal = row(dealResult, "load the opportunity") ?? notFound();
   const historyRows = rows(history, "load the history");
   // the engine's texts and emails of the deal's runs (EF20), the documents its signing lines name (Task 84b), and the saved contracts the
-  // send form offers (by the vault power)
-  const [sentMessages, signingTitles, contracts] = await Promise.all([
+  // send form offers (by the vault power), and the team who may countersign (Task 85a)
+  const [sentMessages, signingTitles, contracts, signTeam] = await Promise.all([
     timelineMessages(supabase, historyRows),
     timelineSignings(supabase, clientId, historyRows),
     getClientPowers(clientId).then((p) => signingContracts(supabase, clientId, p.vault, userId)),
+    getClientTeam(clientId),
   ]);
   // The vault belongs to the funding and credit-repair packs; see the contact page.
   const vault = isFundingPack(client.pack_key);
@@ -325,6 +326,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                   dealId={id}
                   contracts={contracts}
                   excluded={EXCLUDED_KINDS}
+                  team={signTeam.map((m) => ({ userId: m.userId, email: m.email }))}
                 />
               </Collapsible>
             ) : (

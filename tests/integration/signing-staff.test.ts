@@ -7,7 +7,7 @@ import { PDFDocument } from "@pdfme/pdf-lib";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { fromBase64, seal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
-import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserQuery, superuserExec } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 
 process.env.VAULT_KEK_V1 ??= randomBytes(32).toString("base64"); // FC7: this run's own KEK unless the environment has one
@@ -96,6 +96,8 @@ async function send(over: Record<string, unknown> = {}) {
 }
 const age = async (requestId: number, signerId: number, days: number, remindedDaysAgo: number | null = null) => {
   ok(await admin.from("signing_requests").update({ sent_at: new Date(Date.now() - days * DAY).toISOString() }).eq("id", requestId).select("id"), "age the request");
+  // Task 85a: reminders count from the signer's latest link (its sent event), so that ages too (signing_events is append-only: the superuser)
+  if (days > 0) superuserExec(`update public.signing_events set at = now() - interval '${Number(days)} days' where signer_id = ${Number(signerId)} and kind in ('sent', 'link_sent')`);
   const at = remindedDaysAgo === null ? null : new Date(Date.now() - remindedDaysAgo * DAY).toISOString();
   ok(await admin.from("signing_signers").update({ last_reminded_at: at }).eq("id", signerId).select("id"), "age the reminder");
 };

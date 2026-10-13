@@ -7,8 +7,8 @@ import { linkReply } from "@/lib/vault/link";
 
 // The signer link, /s/<token> (Task 84a), copied from the document link (src/lib/vault/link.ts): a random 256-bit token of which only the
 // SHA-256 is stored (Ruling EN148, an exception to Global Constraint §11, as /d/ and /p/), so expiry, a paper request, Send again and
-// Task 85a's void can kill it. The page and its routes check the token, then reach the database with the service role through scopedDb
-// (ruling 53); nothing here logs the token, the signer's email or name.
+// Task 85a's void and decline can kill it. The page and its routes check the token, then reach the database with the service role through
+// scopedDb (ruling 53); nothing here logs the token, the signer's email or name.
 
 export const signingLinkPath = (token: string): string => `/s/${token}`;
 
@@ -28,6 +28,17 @@ export async function issueSigningHash(db: ScopedDb, signerId: number, hash: str
   if (error) throw failure("issue a signing link", error.code);
 }
 
+/**
+ * In-person signing (Task 85a): after the member's signing_in_person_start, the server issues the session's token (one use, 15 minutes [A])
+ * and returns the address the host opens on their device. Never logged.
+ */
+export async function issueInPersonLink(db: ScopedDb, signerId: number): Promise<string> {
+  const { token, hash } = newLinkToken();
+  const { error } = await db.rpc("signing_in_person_issue", { p_signer_id: signerId, p_token_hash: hash });
+  if (error) throw failure("issue an in-person link", error.code);
+  return signingLinkPath(token);
+}
+
 const OPEN = ["sent", "viewed", "consented"];
 
 export type SigningLink = {
@@ -40,9 +51,16 @@ export type SigningLink = {
   title: string;
   name: string | null;
   email: string | null;
+  role: string | null;
   status: string;
-  // open: the document can be signed; copy: it was signed, and the link serves the signed copy for 90 days [A] (I4)
-  mode: "open" | "copy";
+  // open: the document can be signed; between: this signer signed and waits for the others (the link serves the original, Task 85a);
+  // copy: everyone signed, and the link serves the signed copy for 90 days [A] (I4)
+  mode: "open" | "between" | "copy";
+  position: number;
+  signerCount: number;
+  signedCount: number;
+  // signed in person on the host's device (Task 85a): the member hosting it; null on the signer's own emailed link
+  inPerson: { host: string } | null;
   originalDocumentId: number;
   originalSha256: string; // hex
   signedDocumentId: number | null;
@@ -61,14 +79,19 @@ type Row = {
   id: number;
   name: string | null;
   email: string | null;
+  role: string | null;
   status: string;
+  position: number;
   method: string | null;
   signed_name: string | null;
+  in_person_host: string | null;
+  in_person_expires_at: string | null;
   signing_requests: {
     id: number;
     client_id: number;
     contact_id: number | null;
     title: string;
+    status: string;
     original_document_id: number;
     original_sha256: string;
     signed_document_id: number | null;
@@ -76,26 +99,33 @@ type Row = {
     signed_at: string | null;
     page_count: number;
     clients: { name: string; timezone: string };
+    signing_signers: { status: string }[];
   };
 };
 
-// The live signer with this token: unknown, expired, turned to paper and a Deleted client's all read the same (null). One query by the
-// token's unique hash; a malformed token is never hashed or looked up. A database failure throws.
+const SELECT =
+  "id, name, email, role, status, position, method, signed_name, in_person_host, in_person_expires_at, signing_requests!inner(id, client_id, contact_id, title, status, original_document_id, original_sha256, signed_document_id, signed_sha256, signed_at, page_count, clients!inner(name, timezone), signing_signers(status))";
+
+// The live signer with this token: unknown, expired, stopped (voided, declined, paper) and a Deleted client's all read the same (null). The
+// token is the signer's emailed link or, while an in-person session lasts, its one-use in-person link (Task 85a); meanwhile the emailed link
+// waits (null), so every act in the session is the device in hand's. One query by the token's unique hash (a second for an in-person one);
+// a malformed token is never hashed or looked up. A database failure throws.
 export async function resolveSigningLink(admin: SupabaseClient<Database>, token: string): Promise<SigningLink | null> {
   if (!isLinkToken(token)) return null;
-  const { data, error } = await admin
-    .from("signing_signers")
-    .select(
-      "id, name, email, status, method, signed_name, signing_requests!inner(id, client_id, contact_id, title, original_document_id, original_sha256, signed_document_id, signed_sha256, signed_at, page_count, clients!inner(name, timezone))",
-    )
-    .eq("token_hash", tokenHash(token))
-    .in("status", [...OPEN, "signed"])
-    .is("signing_requests.clients.deleted_at", null) // EN100: a link of a client in Deleted is as dead as an unknown one
-    .gt("expires_at", new Date().toISOString())
-    .maybeSingle();
+  const hash = tokenHash(token);
+  const now = new Date().toISOString();
+  const live = () => admin.from("signing_signers").select(SELECT).is("signing_requests.clients.deleted_at", null).gt("expires_at", now); // EN100
+  let inPerson = false;
+  let { data, error } = await live().eq("token_hash", hash).in("status", [...OPEN, "signed"]).maybeSingle();
+  if (!error && !data) {
+    ({ data, error } = await live().eq("in_person_token_hash", hash).in("status", OPEN).gt("in_person_expires_at", now).maybeSingle());
+    inPerson = !!data;
+  }
   if (error) throw failure("read a signing link", error.code);
   if (!data) return null;
   const row = data as unknown as Row;
+  const hosted = row.in_person_host !== null && row.in_person_expires_at !== null && Date.parse(row.in_person_expires_at) > Date.now();
+  if (!inPerson && OPEN.includes(row.status) && hosted) return null;
   const r = row.signing_requests;
   return {
     signerId: row.id,
@@ -107,8 +137,13 @@ export async function resolveSigningLink(admin: SupabaseClient<Database>, token:
     title: r.title,
     name: row.name,
     email: row.email,
+    role: row.role,
     status: row.status,
-    mode: row.status === "signed" ? "copy" : "open",
+    mode: row.status !== "signed" ? "open" : r.status === "signed" ? "copy" : "between",
+    position: row.position,
+    signerCount: r.signing_signers.length,
+    signedCount: r.signing_signers.filter((s) => s.status === "signed").length,
+    inPerson: inPerson && row.in_person_host ? { host: row.in_person_host } : null,
     originalDocumentId: r.original_document_id,
     originalSha256: hex(r.original_sha256)!,
     signedDocumentId: r.signed_document_id,
@@ -143,7 +178,9 @@ export const SIGNER_ERRORS: Record<string, string> = {
   SG003: "Tick the box to agree to sign electronically first.",
   SG004: "This document changed after it was sent. Ask the sender for a new link.",
   SG005: "This document can no longer be signed.",
+  SG009: "It is not your turn to sign yet. You will get an email when it is.",
   NAME: "Type your full name, 200 characters or fewer.",
+  REASON: "Use 500 characters or fewer for the reason, with no special characters.",
   DRAWING: "Draw your signature again, or type your name instead.",
   RETRY: "Something went wrong. Please try again.",
 };
@@ -161,3 +198,14 @@ export function signerAnswer(request: Request, token: string, outcome: { done: s
 /** The code of a database refusal the page has words for, else null. */
 export const signerCode = (error: { code?: string } | null): string | null =>
   error?.code && Object.hasOwn(SIGNER_ERRORS, error.code) ? error.code : null;
+
+const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/**
+ * The short page a step answers with when the link no longer opens after it (a paper request, a decline, an in-person signing: Task 84a's
+ * paper page, shared by Task 85a). Plain HTML with one h1 and the outcome in a status region.
+ */
+export function endPage(heading: string, status: string): Response {
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><title>${escape(heading)}</title><style>body{font:16px/1.5 system-ui,sans-serif;color:#111;background:#fff;margin:0}main{max-width:72ch;margin:0 auto;padding:64px 16px}h1{font-size:1.5rem}</style></head><body><main><h1>${escape(heading)}</h1><p role="status">${escape(status)}</p></main></body></html>`;
+  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+}

@@ -13,6 +13,7 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 // The signer link (Task 84a): no account, no login. The token is checked first; a dead or malformed one is the same 404. Reading the page
 // records nothing (a link scanner GETs it): the page's script posts the view, and the one sign post records it when there is no script
 // (I2). Typed signing works without JavaScript: tick, type, "Sign and agree". Below 768 px the page leads with "Open the document" (I14).
+// Task 85a: "Decline to sign" beside "Ask for paper instead"; a signer who signed while others still have to sees how far it got.
 const resolve = cache((token: string) => resolveSigningLink(createAdminSupabase(), token));
 
 export async function generateMetadata({ params }: PageProps<"/s/[token]">): Promise<Metadata> {
@@ -30,6 +31,23 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
   const base = signingLinkPath(token);
   const document = `${base}/document`;
   const error = typeof query.error === "string" && Object.hasOwn(SIGNER_ERRORS, query.error) ? SIGNER_ERRORS[query.error] : null;
+
+  if (link.mode === "between") {
+    // Task 85a: this signer signed; the others have not all signed yet
+    return (
+      <main className="mx-auto flex w-full max-w-[72ch] flex-col gap-4 px-4 py-10 [overflow-wrap:anywhere] sm:px-6">
+        <p className="meta">{`From ${link.business}`}</p>
+        <h1 className="page-title">{link.title}</h1>
+        <p role="status" className="font-medium">
+          {`Signed ${link.signedCount} of ${link.signerCount}. You will get the signed copy by email when everyone has signed.`}
+        </p>
+        <a href={document} target="_blank" rel="noopener" className={OUTLINE + " self-start"}>
+          Open the document
+        </a>
+        <p className="meta">This is the document as it was sent, without the signatures.</p>
+      </main>
+    );
+  }
 
   if (link.mode === "copy") {
     return (
@@ -61,7 +79,9 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
     <main className="mx-auto flex w-full max-w-[90ch] flex-col gap-6 px-4 py-10 [overflow-wrap:anywhere] sm:px-6">
       <ViewNotice />
       <div className="flex flex-col gap-1">
-        <p className="meta">{`${link.business} sent you this document to sign.`}</p>
+        <p className="meta">
+          {link.inPerson ? `You are signing in person on ${link.business}'s device.` : `${link.business} sent you this document to sign.`}
+        </p>
         <h1 className="page-title">{link.title}</h1>
       </div>
       <div role="status" aria-live="polite" className={error ? "font-medium text-destructive" : "sr-only"}>
@@ -117,12 +137,27 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
         </button>
       </form>
 
-      <form method="post" action={`${base}/paper`} className="flex flex-col gap-2">
-        <p className="text-sm">{`Rather have it on paper? ${link.business} will send it to you. This link then stops working.`}</p>
-        <button type="submit" className={OUTLINE + " self-start"}>
-          Ask for paper instead
-        </button>
-      </form>
+      <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
+        <form method="post" action={`${base}/paper`} className="flex flex-1 flex-col gap-2">
+          <p className="text-sm">{`Rather have it on paper? ${link.business} will send it to you. This link then stops working.`}</p>
+          <button type="submit" className={OUTLINE + " self-start"}>
+            Ask for paper instead
+          </button>
+        </form>
+        <details className="flex flex-1 flex-col gap-2">
+          <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium underline underline-offset-4">I do not want to sign</summary>
+          <form method="post" action={`${base}/decline`} className="mt-2 flex flex-col gap-2">
+            <p className="text-sm">{`Declining stops this document for everyone who signs it. ${link.business} will be told.`}</p>
+            <label htmlFor="decline-reason" className="text-sm font-medium">
+              Why (optional)
+            </label>
+            <textarea id="decline-reason" name="reason" maxLength={500} rows={3} className="rounded-md border border-border bg-card px-3 py-2 text-base" />
+            <button type="submit" className={OUTLINE + " self-start"}>
+              Decline to sign
+            </button>
+          </form>
+        </details>
+      </div>
     </main>
   );
 }

@@ -13,34 +13,53 @@ async function pdf(pages: number, build?: (doc: PDFDocument) => void): Promise<U
 
 const event = (n: number): CertificateEvent => ({ kind: n === 0 ? "sent" : "viewed", at: new Date(Date.UTC(2026, 9, 13, 15, n % 60)).toISOString(), ip: "203.0.113.9", userAgent: "x".repeat(300), email: null });
 
-const input = async (over: Partial<Parameters<typeof stampSigned>[0]> = {}): Promise<Parameters<typeof stampSigned>[0]> => ({
+type Input = Parameters<typeof stampSigned>[0];
+type Signer = Input["signers"][number];
+
+// One signer (Task 85a: the signed copy carries every signer, in order).
+const signer = (over: Partial<Signer> = {}): Signer => ({
+  position: 1,
+  role: "Client",
+  name: "Ann Lee",
+  email: "ann@example.com",
+  method: "typed",
+  signedAt: new Date("2026-10-13T15:30:00Z"),
+  opened: "opened",
+  consent: { version: 2, sha256: "b".repeat(64) },
+  events: [event(0), event(1)],
+  ...over,
+});
+
+const input = async (over: Partial<Input> = {}, one: Partial<Signer> = {}): Promise<Input> => ({
   original: await pdf(3),
   title: "Service agreement",
   business: "Bright Plumbing",
-  signer: { name: "Ann Lee", email: "ann@example.com" },
-  method: "typed",
-  signedAt: new Date("2026-10-13T15:30:00Z"),
   timeZone: "America/Chicago",
   originalSha256: "a".repeat(64),
-  opened: "opened",
-  consent: { version: 1, sha256: "b".repeat(64) },
-  events: [event(0), event(1)],
   requestRef: "42",
+  signers: [signer(one)],
   ...over,
 });
+
+// The images drawn into a PDF (each drawn signature is one; its transparency mask, a second image, is not counted).
+const images = (doc: PDFDocument) => {
+  const all = [...doc.context.enumerateIndirectObjects()].filter(([, o]) => o instanceof PDFStream && o.dict.get(PDFName.of("Subtype"))?.toString() === "/Image");
+  const masks = new Set(all.map(([, o]) => (o as PDFStream).dict.get(PDFName.of("SMask"))?.toString()).filter(Boolean));
+  return all.filter(([ref]) => !masks.has(ref.toString())).length;
+};
 
 test("the signed PDF keeps every original page and adds a signature page and a certificate", async () => {
   const signed = await PDFDocument.load(await stampSigned(await input()));
   expect(signed.getPageCount()).toBe(5);
-  const drawn = await PDFDocument.load(await stampSigned(await input({ method: "drawn", png: PNG_1x1 })));
+  const drawn = await PDFDocument.load(await stampSigned(await input({}, { method: "drawn", png: PNG_1x1 })));
   expect(drawn.getPageCount()).toBe(5);
 });
 
 test("the certificate prints the original SHA-256, whether the document was opened, and the first 50 events", async () => {
   const many = Array.from({ length: 60 }, (_, n) => event(n));
-  const lines = certificateLines({ ...(await input({ events: many })), pages: 3 }).join("\n");
+  const lines = certificateLines({ ...(await input({}, { events: many })), pages: 3 }).join("\n");
   expect(lines).toContain(`Original document SHA-256: ${"a".repeat(64)}`);
-  expect(lines).toContain(`version 1, text SHA-256 ${"b".repeat(64)}`);
+  expect(lines).toContain(`version 2, text SHA-256 ${"b".repeat(64)}`);
   expect(lines).toContain("Pages in the original: 3");
   expect(lines).toContain("Reference: 42");
   expect(lines.match(/203\.0\.113\.9/g)).toHaveLength(50);
@@ -49,12 +68,12 @@ test("the certificate prints the original SHA-256, whether the document was open
   expect(lines).toContain("2026-10-13 15:00:00 UTC");
   // the signing act itself (review M4): its IP and browser, from the signed event the route adds
   const signedEvent = { kind: "signed", at: "2026-10-13T15:30:00.000Z", ip: "198.51.100.4", userAgent: "Signer Browser", email: null };
-  expect(certificateLines({ ...(await input({ events: [...many, signedEvent] })), pages: 3 }).join("\n")).toContain("Signed from IP 198.51.100.4, Signer Browser");
+  expect(certificateLines({ ...(await input({}, { events: [...many, signedEvent] })), pages: 3 }).join("\n")).toContain("Signed from IP 198.51.100.4, Signer Browser");
   expect(lines).toContain("Opened the document before signing: Yes, opened it");
-  expect(certificateLines({ ...(await input({ opened: "shown" })), pages: 3 }).join("\n")).toContain("Opened the document before signing: Yes, shown on the signing page");
-  expect(certificateLines({ ...(await input({ opened: null })), pages: 3 }).join("\n")).toContain("Opened the document before signing: No");
+  expect(certificateLines({ ...(await input({}, { opened: "shown" })), pages: 3 }).join("\n")).toContain("Opened the document before signing: Yes, shown on the signing page");
+  expect(certificateLines({ ...(await input({}, { opened: null })), pages: 3 }).join("\n")).toContain("Opened the document before signing: No");
   // 60 events still fit: the certificate runs on to more pages
-  expect((await PDFDocument.load(await stampSigned(await input({ events: many })))).getPageCount()).toBeGreaterThanOrEqual(5);
+  expect((await PDFDocument.load(await stampSigned(await input({}, { events: many })))).getPageCount()).toBeGreaterThanOrEqual(5);
 });
 
 test("an encrypted, XFA, broken or over-10-MB PDF is refused (SG007)", async () => {
@@ -113,7 +132,7 @@ test("the signed PDF's metadata names no tool", async () => {
 test("a typed name with non-Latin letters signs; the PDF shows ? and the event keeps the exact text", async () => {
   expect(winAnsi("Zoë Ünal 李雷 – “ok” €5")).toBe("Zoë Ünal ?? – “ok” €5");
   expect(winAnsi("3:00 PM")).toBe("3:00 PM");
-  const signed = await stampSigned(await input({ signer: { name: "李雷 Zoë", email: "li@example.com" }, title: "Contrato 契約" }));
+  const signed = await stampSigned(await input({ title: "Contrato 契約" }, { name: "李雷 Zoë", email: "li@example.com" }));
   expect((await PDFDocument.load(signed)).getPageCount()).toBe(5);
 });
 
@@ -152,4 +171,40 @@ test("a PDF with a fill-in form and a script is signed flat, with no script", as
   const doc = await PDFDocument.load(signed);
   expect(doc.getPageCount()).toBe(3);
   expect(doc.getForm().getFields()).toHaveLength(0);
+});
+
+// Task 85a: several signers in order.
+test("the signature page shows each signer's typed name or drawing", async () => {
+  const two = await input({ signers: [signer({ method: "drawn", png: PNG_1x1 }), signer({ position: 2, role: "Countersigner", name: "Mia Owner", email: "mia@example.com" })] });
+  const doc = await PDFDocument.load(await stampSigned(two));
+  expect(doc.getPageCount()).toBe(5); // 3 pages, one signature page for both, the certificate
+  expect(images(doc)).toBe(1);
+  const both = await PDFDocument.load(await stampSigned(await input({ signers: [signer({ method: "drawn", png: PNG_1x1 }), signer({ position: 2, method: "drawn", png: PNG_1x1 })] })));
+  expect(images(both)).toBe(2);
+  const typed = await PDFDocument.load(await stampSigned(await input()));
+  expect(images(typed)).toBe(0);
+  // ten signers run on to more signature pages
+  const ten = await input({ signers: Array.from({ length: 10 }, (_, i) => signer({ position: i + 1, role: `Signer ${i + 1}`, method: "drawn", png: PNG_1x1 })) });
+  expect((await PDFDocument.load(await stampSigned(ten))).getPageCount()).toBeGreaterThan(5);
+});
+
+test("the certificate lists signers in order and marks in-person signing", async () => {
+  const lines = certificateLines({
+    ...(await input({
+      signers: [
+        signer({ inPersonHost: "Sam Staff (sam@example.com)", events: [{ kind: "consented", at: "2026-10-13T15:10:00.000Z", ip: "198.51.100.1", userAgent: "Desk", email: null }] }),
+        signer({ position: 2, role: "Countersigner", name: "Mia Owner", email: "mia@example.com", opened: null, events: [{ kind: "link_sent", at: "2026-10-13T15:31:00.000Z", ip: null, userAgent: null, email: null }] }),
+      ],
+    })),
+    pages: 3,
+  }).join("\n");
+  const first = lines.indexOf("Signer 1 (Client): Ann Lee <ann@example.com>");
+  const second = lines.indexOf("Signer 2 (Countersigner): Mia Owner <mia@example.com>");
+  expect(first).toBeGreaterThan(-1);
+  expect(second).toBeGreaterThan(first);
+  expect(lines).toContain("Signed in person on the business's device, hosted by Sam Staff (sam@example.com)");
+  expect(lines.indexOf("198.51.100.1")).toBeGreaterThan(first);
+  expect(lines.indexOf("198.51.100.1")).toBeLessThan(second);
+  expect(lines.indexOf("Link sent when their turn came")).toBeGreaterThan(second);
+  expect(lines.match(/Signed in person/g)).toHaveLength(1);
 });

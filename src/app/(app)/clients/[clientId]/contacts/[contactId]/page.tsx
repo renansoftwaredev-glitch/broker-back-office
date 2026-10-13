@@ -98,11 +98,12 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const dnd = dndSwitches(dndRows, onDay, (id) => dndTeam.get(id) || undefined);
   const stopNotes = textsNotes(rows(stoppedRead, "load the STOP in force"), onDay);
   const timeline = rows(activities, "load the timeline");
-  const [sentMessages, callRows, signingTitles, contracts] = await Promise.all([
+  const [sentMessages, callRows, signingTitles, contracts, signTeam] = await Promise.all([
     timelineMessages(supabase, timeline), // the engine's texts and emails on it (EF20)
     timelineCalls(supabase, clientId, timeline), // its calls (Task 83)
     timelineSignings(supabase, clientId, timeline), // its documents sent for signature (Task 84b)
     signingContracts(supabase, clientId, clientPowers.vault, userId),
+    getClientTeam(clientId), // who may countersign (Task 85a)
   ]);
   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
   const opportunityRows = rows(opportunities, "load the opportunities");
@@ -324,6 +325,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                 dealId={null}
                 contracts={contracts}
                 excluded={EXCLUDED_KINDS}
+                team={signTeam.map((m) => ({ userId: m.userId, email: m.email }))}
               />
             </Collapsible>
           </Section>

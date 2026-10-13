@@ -28,8 +28,8 @@ const CODES = [
   "webhook.created", "webhook.updated", "webhook.rotated", "webhook.deleted",
   "connection.connected", "connection.disconnected", "messaging.number_bought", "messaging.ghl_a2p_confirmed", "contact.dnd_on", "contact.dnd_off",
   "plan.assigned", "plan.addon_added", "plan.addon_removed", "plan.ai_tier_set", "plan.internal_set",
-  // Documents & Contracts (engine Tasks 84a and 84b)
-  "signing.sent", "signing.signed", "signing.link_renewed", "signing.tamper_detected",
+  // Documents & Contracts (engine Tasks 84a, 84b and 85a)
+  "signing.sent", "signing.signed", "signing.link_renewed", "signing.tamper_detected", "signing.voided", "signing.declined", "signing.in_person_started",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {
@@ -44,6 +44,9 @@ test("every action code the database writes has a label in words, and no label i
   expect(auditLabel("signing.signed")).toBe("Document signed");
   expect(auditLabel("signing.link_renewed")).toBe("Sent a signing link again");
   expect(auditLabel("signing.tamper_detected")).toBe("Signed file failed its check");
+  expect(auditLabel("signing.voided")).toBe("Voided a signing request");
+  expect(auditLabel("signing.declined")).toBe("Signer declined");
+  expect(auditLabel("signing.in_person_started")).toBe("Started in-person signing");
   expect(auditLabel("grant.removed")).toBe("Removed access");
   expect(auditLabel("vault.legal_hold")).toBe("Changed a legal hold");
   expect(auditLabel("authorization_text.published")).toBe("Published an authorization text");

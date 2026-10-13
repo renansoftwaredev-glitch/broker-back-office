@@ -165,6 +165,7 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "document.sent": { params: {}, reads: "Starts when a document is sent for signature." },
   "document.viewed": { params: {}, reads: "Starts when the signer opens a document sent for signature." },
   "document.signed": { params: {}, reads: "Starts when a document sent for signature is signed." },
+  "document.declined": { params: {}, reads: "Starts when a signer declines to sign a document sent for signature." },
 };
 
 test("the card reads every registered trigger's sentence plainly", () => {

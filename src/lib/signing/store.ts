@@ -39,17 +39,28 @@ export async function openSealed(admin: SupabaseClient<Database>, key: SealedKey
 
 /** Stores the signed copy for the signer: a pending contract (signing_document_begin), sealed under its own row, put in Storage. */
 export async function storeSigned(db: ScopedDb, admin: SupabaseClient<Database>, signerId: number, bytes: Uint8Array): Promise<{ id: number; sha256: string }> {
-  const { dataKey, wrapped, version } = await newWrappedKey();
-  const { data, error } = await db.rpc("signing_document_begin", { p_signer_id: signerId, p_size: bytes.length, p_wrapped_key: bytea(wrapped), p_kek_version: version });
-  const row = data?.[0];
-  if (error || !row) throw failure("start the signed copy", error?.code);
-  await putSealed(admin, row.storage_path, await seal(dataKey, bytes, documentContext(row.id, "contract")));
-  return { id: row.id, sha256: sha256Hex(bytes) };
+  return { id: await storeFile(db, admin, signerId, bytes, "application/pdf"), sha256: sha256Hex(bytes) };
 }
 
-/** Removes a signed copy whose signing did not complete: its pending row (the key goes with it) and its object. Never a stored one. */
-export async function removeSigned(db: ScopedDb, admin: SupabaseClient<Database>, docId: number): Promise<void> {
-  const { data, error } = await db.delete("vault_documents").eq("id", docId).eq("status", "pending").eq("source", "signing").select("storage_path");
+/** Keeps a signer's drawn signature (Task 85a, C3): the PNG as a pending contract image, sealed and stored the same way. Its id. */
+export function storeSignature(db: ScopedDb, admin: SupabaseClient<Database>, signerId: number, png: Uint8Array): Promise<number> {
+  return storeFile(db, admin, signerId, png, "image/png");
+}
+
+async function storeFile(db: ScopedDb, admin: SupabaseClient<Database>, signerId: number, bytes: Uint8Array, mime: "application/pdf" | "image/png"): Promise<number> {
+  const { dataKey, wrapped, version } = await newWrappedKey();
+  const { data, error } = await db.rpc("signing_document_begin", { p_signer_id: signerId, p_size: bytes.length, p_wrapped_key: bytea(wrapped), p_kek_version: version, p_mime: mime });
+  const row = data?.[0];
+  if (error || !row) throw failure("start a signed file", error?.code);
+  await putSealed(admin, row.storage_path, await seal(dataKey, bytes, documentContext(row.id, "contract")));
+  return row.id;
+}
+
+/** Removes files of a signing that did not complete (the signed copy, a drawing): their pending rows (the keys go with them) and objects. */
+export async function removeSigned(db: ScopedDb, admin: SupabaseClient<Database>, ...docIds: (number | undefined)[]): Promise<void> {
+  const ids = docIds.filter((id): id is number => id !== undefined);
+  if (ids.length === 0) return;
+  const { data, error } = await db.delete("vault_documents").in("id", ids).eq("status", "pending").eq("source", "signing").select("storage_path");
   if (error) throw failure("remove an unused signed copy", error.code);
   const paths = ((data ?? []) as { storage_path: string }[]).map((d) => d.storage_path);
   for (const path of paths) checkPath(Number(path.split("/")[0]), path);

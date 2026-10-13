@@ -9,7 +9,8 @@ import { type SigningRow, signingState } from "@/lib/signing/state";
 // Documents & Contracts for staff (engine Task 84b), the read-only parts: the requests' list and a request's events (server components;
 // row-level security decides what the member reads). The status words are src/lib/signing/state.ts.
 
-export type SigningEvent = { kind: string; at: string; ip: string | null; user_agent: string | null; detail: unknown };
+// `who`: the signer, when a request has several (Task 85a)
+export type SigningEvent = { kind: string; at: string; ip: string | null; user_agent: string | null; detail: unknown; who?: string };
 
 /** The requests as a table: title (to its page), contact, status in words (with Send again while its email waits), sent, signed. */
 export function SigningTable({ clientId, rows, timeZone, caption }: { clientId: number; rows: SigningRow[]; timeZone: string; caption: string }) {
@@ -26,7 +27,7 @@ export function SigningTable({ clientId, rows, timeZone, caption }: { clientId: 
         </thead>
         <tbody>
           {rows.map((row) => {
-            const state = signingState(row.status, row.email);
+            const state = signingState(row.status, row.email, row.signers);
             return (
               <tr key={row.id}>
                 <th scope="row" className="min-w-40 [overflow-wrap:anywhere]">
@@ -55,6 +56,7 @@ export function SigningTable({ clientId, rows, timeZone, caption }: { clientId: 
 // What each event says, as the certificate words it (src/lib/signing/pdf.ts), for staff.
 const EVENT_WORDS: Record<string, string> = {
   sent: "Link made",
+  link_sent: "Link made when their turn came",
   email_sent: "Email sent",
   email_blocked: "Email not sent",
   email_unknown: "Not known whether the email went",
@@ -64,6 +66,10 @@ const EVENT_WORDS: Record<string, string> = {
   signed: "Signed",
   reminded: "Reminder sent",
   paper_requested: "Asked for paper",
+  declined: "Declined to sign",
+  voided: "Voided",
+  in_person_started: "In-person signing started",
+  fields_filled: "Fields filled in",
   expired: "Link expired",
   downloaded: "Signed copy downloaded",
   tamper_detected: "File check failed",
@@ -72,18 +78,22 @@ const EVENT_WORDS: Record<string, string> = {
 /** The device in a few words: the browser's own text, cut to 80 characters (it is what the signer's browser sent). */
 const device = (agent: string | null) => (agent ? (agent.length > 80 ? `${agent.slice(0, 79)}…` : agent) : "Not recorded");
 
-export function SigningEvents({ events, timeZone }: { events: SigningEvent[]; timeZone: string }) {
+/** The events in order; each says who, when a request has several signers, and the member who hosted a signing in person (`hosts`: emails). */
+export function SigningEvents({ events, timeZone, hosts = new Map() }: { events: SigningEvent[]; timeZone: string; hosts?: ReadonlyMap<string, string> }) {
   if (events.length === 0) return <p className="meta">Nothing has happened yet.</p>;
   return (
     <ol className="flex flex-col gap-3">
       {events.map((e, i) => {
         const code = isRecord(e.detail) && typeof e.detail.code === "string" ? e.detail.code : null;
+        const host = isRecord(e.detail) && e.detail.in_person === true && typeof e.detail.host === "string" ? (hosts.get(e.detail.host) ?? "a former team member") : null;
         return (
           <li key={i} className="min-w-0 rounded-md border p-3">
             <p className="font-medium">
               {EVENT_WORDS[e.kind] ?? e.kind}
               {code && <span className="font-normal">: {reasonText(code)}</span>}
             </p>
+            {e.who && <p className="text-sm">{e.who}</p>}
+            {host && e.kind === "signed" && <p className="text-sm">{`Signed in person, hosted by ${host}`}</p>}
             <p className="meta">
               <time dateTime={e.at}>{formatDateTime(e.at, timeZone)}</time>
             </p>

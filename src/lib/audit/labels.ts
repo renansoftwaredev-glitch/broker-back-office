@@ -58,6 +58,9 @@ export const AUDIT_LABELS: Record<string, string> = {
   "signing.signed": "Document signed",
   "signing.link_renewed": "Sent a signing link again",
   "signing.tamper_detected": "Signed file failed its check",
+  "signing.voided": "Voided a signing request",
+  "signing.declined": "Signer declined",
+  "signing.in_person_started": "Started in-person signing",
   // the automation engine's workflow and run functions (engine Task 4)
   "workflow.published": "Published a workflow",
   "workflow.enabled": "Turned a workflow on",

@@ -134,7 +134,8 @@ export async function timelineSignings(
 
 // Signing requests for a list (engine Task 84b), newest first, read with the member's own session: the client's (the Documents tab, by
 // status), a contact's or a deal's. Each carries its signer's email outcome since its latest link, read in SQL (signing_email_states, fix
-// round 1 I2: never every event through PostgREST's row cap), so its status reads in words (signingState).
+// round 1 I2: never every event through PostgREST's row cap), so its status reads in words (signingState), and how many of its signers
+// signed ("Signed 1 of 2", Task 85a).
 export async function signingRows(
   supabase: Awaited<ReturnType<typeof createServerSupabase>>,
   clientId: number,
@@ -144,7 +145,7 @@ export async function signingRows(
 ): Promise<SigningRow[]> {
   let query = supabase
     .from("signing_requests")
-    .select("id, title, status, sent_at, signed_at, contact_id, contacts(first_name, last_name, email, phone)")
+    .select("id, title, status, sent_at, signed_at, contact_id, contacts(first_name, last_name, email, phone), signing_signers(status)")
     .match({ client_id: clientId, ...match })
     .order("sent_at", { ascending: false })
     .order("id", { ascending: false })
@@ -161,6 +162,7 @@ export async function signingRows(
     contact_id: r.contact_id,
     contact: r.contacts ? contactName(r.contacts) : "",
     email: states.get(r.id) ?? null,
+    signers: { signed: r.signing_signers.filter((x) => x.status === "signed").length, total: r.signing_signers.length },
   }));
 }
 
@@ -187,7 +189,8 @@ export async function signingContracts(
   vault: boolean,
   userId: string,
 ): Promise<{ id: number; file_name: string }[]> {
-  let query = supabase.from("vault_documents").select("id, file_name").match({ client_id: clientId, class: "contract", status: "stored", source: "staff" });
+  // only PDFs (Task 84b re-review B2): a contract may also be a drawn signature (image/png, Task 85a) or another file
+  let query = supabase.from("vault_documents").select("id, file_name").match({ client_id: clientId, class: "contract", status: "stored", source: "staff", mime: "application/pdf" });
   if (!vault) query = query.eq("uploaded_by", userId).gt("created_at", new Date(Date.now() - 86_400_000).toISOString());
   const found = rows(await query.order("id", { ascending: false }).limit(50), "load the saved contracts");
   if (vault || found.length === 0) return found;

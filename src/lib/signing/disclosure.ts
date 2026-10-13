@@ -5,13 +5,14 @@ import { createHash } from "node:crypto";
 // the SHA-256 of the exact lines shown. Any change to these words is a new version (§7001(c)(1)(D)): tests/unit/signing/disclosure.test.ts
 // pins the text's hash, so a change fails there until the version moves up.
 
-export const DISCLOSURE_VERSION = 1;
+// Version 2 (Task 85a, row 21): a decline stops the document for everyone who signs it.
+export const DISCLOSURE_VERSION = 2;
 
 export function disclosureText(business: { name: string; replyTo: string }): string[] {
   const reply = business.replyTo.trim() ? `reply to ${business.replyTo.trim()}` : "reply to the email that brought you this link";
   return [
     "You can have this document on paper instead of signing it electronically.",
-    `You can change your mind at any time before you sign by choosing "Ask for paper instead". There is no fee. ${business.name} will then send you the document on paper, and this link will stop working.`,
+    `You can change your mind at any time before you sign by choosing "Ask for paper instead". There is no fee. ${business.name} will then send you the document on paper, and this link will stop working. Declining stops this document for everyone who signs it.`,
     "Your agreement covers this document only.",
     `To withdraw your agreement or to change the email address ${business.name} has for you, ${reply}.`,
     `After you sign, ${business.name} will give you a paper copy of the signed document free of charge if you ask for one.`,

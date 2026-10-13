@@ -1,0 +1,40 @@
+import { z } from "zod";
+
+// Who signs a document and in what order (engine Task 85a). Pure, so the send form, the action and the tests share it; signing_create
+// checks the same again. Signers sign one at a time, in their positions' order: 1, 2, 3 and so on, with no gap.
+
+export const MAX_SIGNERS = 10; // [A]
+
+const NO_CONTROL = "Leave out line breaks and special characters";
+const CONTROL = /\p{Cc}/u;
+
+/** One signer: the request's contact, a team member (who signs from their own email link), or someone else by name and email. */
+export const signerSchema = z.union([
+  z.literal("contact"),
+  z.strictObject({ user_id: z.uuid("Choose a team member") }),
+  z.strictObject({
+    name: z.string().trim().min(1, "Type the signer's name").max(200, "Use 200 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL),
+    email: z.email("Type the signer's email address").max(320, "Use 320 characters or fewer"),
+  }),
+]);
+
+export type SignerWho = z.infer<typeof signerSchema>;
+
+/** The signers of one request: 1 to 10, numbered 1 to n with no gap, at most one the contact, each with a role in words. */
+export const rolesSchema = z
+  .array(
+    z.object({
+      position: z.int().min(1).max(MAX_SIGNERS),
+      role: z.string().trim().min(1, "Give each signer a role, such as Client").max(60, "Use 60 characters or fewer for a role").refine((t) => !CONTROL.test(t), NO_CONTROL),
+      signer: signerSchema,
+    }),
+  )
+  .min(1, "Add at least one signer")
+  .max(MAX_SIGNERS, `Add at most ${MAX_SIGNERS} signers`)
+  .superRefine((signers, ctx) => {
+    const positions = signers.map((s) => s.position).sort((a, b) => a - b);
+    if (signers.length <= MAX_SIGNERS && positions.some((p, i) => p !== i + 1)) ctx.addIssue({ code: "custom", message: "Number the signers 1, 2, 3 and so on, with no gap" });
+    if (signers.filter((s) => s.signer === "contact").length > 1) ctx.addIssue({ code: "custom", message: "Only one signer can be the contact" });
+  });
+
+export type Roles = z.infer<typeof rolesSchema>;

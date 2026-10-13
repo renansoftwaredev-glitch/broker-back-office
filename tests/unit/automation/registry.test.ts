@@ -50,6 +50,7 @@ const CORE_TRIGGERS = {
   "document.sent": "Document sent for signature",
   "document.viewed": "Document opened",
   "document.signed": "Document signed",
+  "document.declined": "Document declined",
 };
 // Task 11: webhooks in
 const WEBHOOK_TRIGGERS = {
@@ -431,6 +432,7 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["document.sent", {}],
   ["document.viewed", {}],
   ["document.signed", {}],
+  ["document.declined", {}],
 ];
 
 describe("params are never changed", () => {

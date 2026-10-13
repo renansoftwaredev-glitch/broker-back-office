@@ -112,6 +112,8 @@ const SIGNING_WORDS: Record<string, string> = {
   viewed: "Signing page opened",
   signed: "Document signed",
   paper_requested: "Asked for paper instead",
+  declined: "Document declined",
+  voided: "Document voided",
   expired: "Signing link expired",
 };
 function signingLine(body: Record<string, unknown>, titles: ReadonlyMap<number, string>, clientId: number | undefined): { text: string; href: string | null } | null {

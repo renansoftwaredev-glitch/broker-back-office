@@ -93,6 +93,10 @@ export const CODE_MESSAGES: Record<string, string> = {
   SG005: "This document can no longer be signed.",
   SG006: "Confirm the document is not one that cannot be signed electronically.",
   SG007: "Use a PDF of 100 pages or fewer, under 10 MB, that is not password-protected.",
+  // several signers (Task 85a)
+  SG009: "It is not this signer's turn yet.",
+  SG011: "A team member signs from their own email link.",
+  SG012: "This team member no longer works on this client.",
   // Plans and entitlements codes (its plan's Error codes table, spec §9.3)
   PL001: "Not in your plan. This feature is off for this account.",
   PL002: "This month's allowance is used up. More come on the 1st, or sooner if the plan changes.",

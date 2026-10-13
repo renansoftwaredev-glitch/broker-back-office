@@ -7,11 +7,12 @@ import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { newLinkToken } from "@/lib/proposals/token";
 import { issueSigningHash, signingLinkPath } from "./link";
 
-// The signing emails (Task 84a), plain text, through the client's own email sender: each goes through signing_message_begin (the send
-// gate; the stored copy has the link masked) and signing_message_finish. Every one says how to ask for paper. Nothing here logs an
-// address, a name or the link.
+// The signing emails (Task 84a; Task 85a adds the next signer's turn and the cancelled email), plain text, through the client's own email
+// sender: each goes through signing_message_begin (the send gate; the stored copy has the link masked) and signing_message_finish. Every
+// one with a link says how to ask for paper. Nothing here logs an address, a name or the link.
 
 export type SigningMail = { sent: boolean; code?: string };
+type Kind = "signing_request" | "signing_reminder" | "signing_done" | "signing_turn" | "signing_cancelled";
 
 const failure = (what: string, code: string | undefined) => Object.assign(new Error(`Could not ${what}`), { code });
 
@@ -30,8 +31,9 @@ export async function businessEmail(db: ScopedDb): Promise<{ sender: EmailSender
 }
 
 // `issue`: makes the email's link the working one, called only once the gate let the email go (a reminder the gate holds leaves the link
-// already sent working, Task 84b); if it fails the email is recorded as not sent (LINK_FAILED) and nothing goes.
-async function send(db: ScopedDb, clientId: number, signerId: number, kind: "signing_request" | "signing_reminder" | "signing_done", subject: string, body: string, sender?: EmailSender, issue?: () => Promise<void>): Promise<SigningMail> {
+// already sent working, Task 84b); if it fails the email is recorded as not sent (LINK_FAILED) and nothing goes. A provider's refusal that
+// never succeeds on a retry (a refused or suppressed address) is recorded as a block, any other as a hold (Task 84b re-review).
+async function send(db: ScopedDb, clientId: number, signerId: number, kind: Kind, subject: string, body: string, sender?: EmailSender, issue?: () => Promise<void>): Promise<SigningMail> {
   const from = sender ? { sender, replyTo: "" } : await businessEmail(db);
   if (!from.sender) return { sent: false, code: "NO_EMAIL_SENDER" };
   const { data, error } = await db.rpc("signing_message_begin", { p_signer_id: signerId, p_kind: kind, p_subject: subject, p_body: body });
@@ -40,18 +42,26 @@ async function send(db: ScopedDb, clientId: number, signerId: number, kind: "sig
   if (!begun.go || !begun.message_id || !begun.to) return { sent: false, code: begun.reason ?? "BLOCKED" };
   let providerId: string | null = null;
   let code: string | null = null;
+  let permanent = false;
   try {
     await issue?.();
     try {
       providerId = (await from.sender.send({ clientId, to: begun.to, subject, body, ...(from.replyTo && { replyTo: from.replyTo }) })).providerId;
     } catch (caught) {
       // a timeout, a 5xx or a thrown error may still have sent it: unknown, never sent again (review I4); a refusal is a failure
-      code = classify(caught, "at_most_once") === "unknown" ? "OUTCOME_UNKNOWN" : String((caught as { code?: unknown })?.code ?? "SEND_FAILED").slice(0, 64);
+      const kind = classify(caught, "at_most_once");
+      code = kind === "unknown" ? "OUTCOME_UNKNOWN" : String((caught as { code?: unknown })?.code ?? "SEND_FAILED").slice(0, 64);
+      permanent = kind === "permanent";
     }
   } catch {
     code = "LINK_FAILED"; // the link was not issued, so nothing went
   }
-  const { error: finishError } = await db.rpc("signing_message_finish", { p_message_id: begun.message_id, p_provider_id: providerId as string, p_error_code: code as string });
+  const { error: finishError } = await db.rpc("signing_message_finish", {
+    p_message_id: begun.message_id,
+    p_provider_id: providerId as string,
+    p_error_code: code as string,
+    p_permanent: permanent,
+  });
   if (finishError) throw failure("record a signing email", finishError.code);
   return code ? { sent: false, code } : { sent: true };
 }
@@ -59,6 +69,7 @@ async function send(db: ScopedDb, clientId: number, signerId: number, kind: "sig
 type Common = { clientId: number; signerId: number; token: string; title: string; business: string; name: string | null; issue?: () => Promise<void> };
 const hello = (name: string | null) => `Hello ${name?.trim() || "there"},`;
 const PAPER = 'Prefer paper? Open the link and choose "Ask for paper instead", or reply to this email. There is no fee.';
+const DECLINE = 'Do not want to sign? Open the link and choose "Decline to sign".';
 // EN152: each re-send and reminder carries a fresh link, and the one before it stops working
 const REPLACES = "This link replaces the one we sent before.";
 const until = (iso: string, timeZone: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone }).format(new Date(iso));
@@ -76,26 +87,51 @@ export function sendSigningRequest(db: ScopedDb, m: Common & { expiresAt: string
     `The link works until ${until(m.expiresAt, m.timeZone)}. You can read the whole document before you agree to anything.`,
     "",
     PAPER,
+    DECLINE,
     "",
     m.business,
   ].join("\n");
   return send(db, m.clientId, m.signerId, "signing_request", `Please sign: ${m.title}`, body, sender, m.issue);
 }
 
-/** A reminder (the tick, Task 84b), with the fresh link issued for it (EN152). */
-export function sendSigningReminder(db: ScopedDb, m: Common, sender?: EmailSender) {
-  const body = [hello(m.name), "", `"${m.title}" from ${m.business} is still waiting for your signature.`, "", `Read and sign it here: ${appUrl(signingLinkPath(m.token))}`, REPLACES, "", PAPER, "", m.business].join("\n");
-  return send(db, m.clientId, m.signerId, "signing_reminder", `Reminder: please sign "${m.title}"`, body, sender, m.issue);
-}
-
-/** After signing: the signed copy's link (the same link, in copy mode, for 90 days [A]) and the file's SHA-256 (M11). */
-export function sendSigningDone(db: ScopedDb, m: Common & { signedSha256: string }, sender?: EmailSender) {
+/** The next signer's email once the one before has signed (Task 85a): their own link, for the request's link length. */
+export function sendSigningTurn(db: ScopedDb, m: Common & { expiresAt: string; timeZone: string; replaces?: boolean }, sender?: EmailSender) {
   const body = [
     hello(m.name),
     "",
-    `Thank you for signing "${m.title}".`,
+    `${m.business} sent you "${m.title}" to sign. The people before you have signed it, so it is your turn now.`,
+    "",
+    `Read and sign it here: ${appUrl(signingLinkPath(m.token))}`,
+    ...(m.replaces ? [REPLACES] : []),
+    "",
+    `The link works until ${until(m.expiresAt, m.timeZone)}. You can read the whole document before you agree to anything.`,
+    "",
+    PAPER,
+    DECLINE,
+    "",
+    m.business,
+  ].join("\n");
+  return send(db, m.clientId, m.signerId, "signing_turn", `Your turn to sign: ${m.title}`, body, sender, m.issue);
+}
+
+/** A reminder (the tick, Task 84b), with the fresh link issued for it (EN152). */
+export function sendSigningReminder(db: ScopedDb, m: Common, sender?: EmailSender) {
+  const body = [hello(m.name), "", `"${m.title}" from ${m.business} is still waiting for your signature.`, "", `Read and sign it here: ${appUrl(signingLinkPath(m.token))}`, REPLACES, "", PAPER, DECLINE, "", m.business].join("\n");
+  return send(db, m.clientId, m.signerId, "signing_reminder", `Reminder: please sign "${m.title}"`, body, sender, m.issue);
+}
+
+/**
+ * Once everyone has signed, to each signer: the signed copy's link (in copy mode, for 90 days [A]) and the file's SHA-256 (M11). `replaces`
+ * when the link is a fresh one (an earlier signer, Task 85a; EN152).
+ */
+export function sendSigningDone(db: ScopedDb, m: Common & { signedSha256: string; replaces?: boolean }, sender?: EmailSender) {
+  const body = [
+    hello(m.name),
+    "",
+    `Thank you for signing "${m.title}". Everyone who needed to sign it has signed.`,
     "",
     `Download your signed copy here for the next 90 days: ${appUrl(signingLinkPath(m.token))}`,
+    ...(m.replaces ? [REPLACES] : []),
     "",
     `The signed file's SHA-256 fingerprint is ${m.signedSha256}. Any change to the file would change it.`,
     "",
@@ -103,28 +139,83 @@ export function sendSigningDone(db: ScopedDb, m: Common & { signedSha256: string
     "",
     m.business,
   ].join("\n");
-  return send(db, m.clientId, m.signerId, "signing_done", `Signed: ${m.title}`, body, sender);
+  return send(db, m.clientId, m.signerId, "signing_done", `Signed: ${m.title}`, body, sender, m.issue);
+}
+
+export type Stopped = "voided" | "declined" | "paper_requested";
+const WHY: Record<Stopped, string> = {
+  voided: "The request was cancelled.",
+  declined: "One of the signers declined to sign it.",
+  paper_requested: "One of the signers asked to sign it on paper instead.",
+};
+
+/** The request was stopped (Task 85a): a signer who had a link is told, with no link, that it no longer works. */
+export function sendSigningCancelled(db: ScopedDb, m: Omit<Common, "token" | "issue"> & { why: Stopped }, sender?: EmailSender) {
+  const body = [
+    hello(m.name),
+    "",
+    `${m.business} stopped the signing of "${m.title}". ${WHY[m.why]}`,
+    "",
+    "The link we sent you no longer works. You do not need to do anything.",
+    "",
+    m.business,
+  ].join("\n");
+  return send(db, m.clientId, m.signerId, "signing_cancelled", `Cancelled: ${m.title}`, body, sender);
+}
+
+/**
+ * The cancelled email to every signer of a stopped request who had a link (Task 85a), but `except` (the one who declined or asked for
+ * paper). Each goes on its own: one that fails is logged by code and the rest still go. How many went.
+ */
+export async function tellStopped(db: ScopedDb, requestId: number, client: { id: number; name: string }, why: Stopped, except: number | null): Promise<number> {
+  const { data, error } = await db.select("signing_signers", "id, name, signing_requests!inner(title)").eq("request_id", requestId).order("position");
+  if (error) throw failure("read the signers", error.code);
+  const signers = (data ?? []) as unknown as { id: number; name: string | null; signing_requests: { title: string } }[];
+  const { data: linked, error: linkedError } = await db
+    .select("signing_events", "signer_id")
+    .in("signer_id", signers.map((s) => s.id))
+    .in("kind", ["sent", "link_sent"]);
+  if (linkedError) throw failure("read the signers' links", linkedError.code);
+  const had = new Set(((linked ?? []) as { signer_id: number }[]).map((e) => e.signer_id));
+  const from = await businessEmail(db);
+  let told = 0;
+  for (const signer of signers) {
+    if (signer.id === except || !had.has(signer.id)) continue;
+    try {
+      const mail = await sendSigningCancelled(db, { clientId: client.id, signerId: signer.id, title: signer.signing_requests.title, business: client.name, name: signer.name, why }, from.sender ?? undefined);
+      if (mail.sent) told += 1;
+      else console.error("signing: a cancelled email did not go", { code: mail.code });
+    } catch (caught) {
+      console.error("signing: a cancelled email failed", { code: (caught as { code?: unknown })?.code ?? "UNEXPECTED" });
+    }
+  }
+  return told;
 }
 
 const DAY = 86_400_000;
 
 /**
- * The tick's email to one signer signing_due_reminders claimed (Task 84b): a reminder when the request email went out, else the request
- * email again (it was held or blocked, M2). Each carries a fresh link (EN152), made the working one only once the gate lets the email go;
- * it lasts as long as the link before it, and at least a day (signing_issue_token's floor).
+ * The tick's email to one signer signing_due_reminders claimed (Task 84b): a reminder when the email of the signer's latest link went
+ * out, else that email again (it was held or blocked, M2): the request email, or the turn email for a later signer (Task 85a). Each carries
+ * a fresh link (EN152), made the working one only once the gate lets the email go; it lasts as long as the link before it, and at least a
+ * day (signing_issue_token's floor).
  */
 export async function remindSigner(db: ScopedDb, signerId: number, client: { id: number; name: string; timezone: string }, sender?: EmailSender): Promise<SigningMail> {
-  const [signer, sent] = await Promise.all([
-    db.select("signing_signers", "name, expires_at, signing_requests!inner(title)").eq("id", signerId).maybeSingle(),
-    db.select("signing_events", "id").eq("signer_id", signerId).eq("kind", "email_sent").limit(1),
+  const [signer, link] = await Promise.all([
+    db.select("signing_signers", "name, position, expires_at, signing_requests!inner(title)").eq("id", signerId).maybeSingle(),
+    db.select("signing_events", "at").eq("signer_id", signerId).in("kind", ["sent", "link_sent"]).order("at", { ascending: false }).limit(1),
   ]);
   if (signer.error || !signer.data) throw failure("read the signer", signer.error?.code ?? "NOT_FOUND");
+  if (link.error) throw failure("read the signer's link", link.error.code);
+  // whether the latest link's email went (a held one after a Send again is sent again as such, never as a reminder)
+  const since = ((link.data ?? []) as { at: string }[])[0]?.at ?? "-infinity";
+  const sent = await db.select("signing_events", "id").eq("signer_id", signerId).eq("kind", "email_sent").gte("at", since).limit(1);
   if (sent.error) throw failure("read the signer's emails", sent.error.code);
-  const row = signer.data as unknown as { name: string | null; expires_at: string; signing_requests: { title: string } };
+  const row = signer.data as unknown as { name: string | null; position: number; expires_at: string; signing_requests: { title: string } };
   const expiresAt = new Date(Math.max(Date.parse(row.expires_at), Date.now() + DAY + 60_000)).toISOString();
   const { token, hash } = newLinkToken();
   const common = { clientId: client.id, signerId, token, title: row.signing_requests.title, business: client.name, name: row.name, issue: () => issueSigningHash(db, signerId, hash, expiresAt) };
-  return (sent.data ?? []).length > 0
-    ? sendSigningReminder(db, common, sender)
-    : sendSigningRequest(db, { ...common, expiresAt, timeZone: client.timezone }, sender);
+  if ((sent.data ?? []).length > 0) return sendSigningReminder(db, common, sender);
+  const again = { ...common, expiresAt, timeZone: client.timezone };
+  return row.position > 1 ? sendSigningTurn(db, again, sender) : sendSigningRequest(db, again, sender);
 }

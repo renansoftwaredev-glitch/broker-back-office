@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useId, useRef, useState } from "react";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
+import { MAX_SIGNERS } from "@/lib/signing/signers";
 import { Button } from "@/components/ui/button";
 import { sendForSignature } from "@/lib/actions/signing";
 import { beginVaultUpload, finishVaultUpload } from "@/lib/actions/vault";
@@ -14,14 +15,18 @@ import { documentContext, sniffType } from "@/lib/vault/files";
 // click send it. The document is a saved contract, a PDF uploaded here (sealed in this browser and stored in the vault as a contract, as
 // the vault's own upload), or text typed here (the server makes the PDF). The exclusions tick starts unticked and lists, in words, what
 // may not be signed this way (`excluded`, src/lib/signing/disclosure.ts). Errors come back as the server words them; the outcome is said
-// in a live region.
+// in a live region. Task 85a: "Add a signer" (up to 10): each with a role and who signs (this contact, a team member, or a name and an
+// email); they sign in the list's order, changed with "Move up" and "Move down".
 
 const MAX_BYTES = 10 * 1024 * 1024; // the signing PDF limit (MAX_PDF_BYTES in src/lib/signing/pdf.ts)
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
 type Source = "saved" | "upload" | "text";
+// who: "contact", "user:<id>" (a team member) or "other" (a name and an email)
+type Signer = { key: number; role: string; who: string; name: string; email: string };
+const firstSigner = (): Signer => ({ key: 0, role: "Client", who: "contact", name: "", email: "" });
 
 export function SendForSignatureForm({
-  clientId, contactId, contact, deals, dealId, contracts, excluded,
+  clientId, contactId, contact, deals, dealId, contracts, excluded, team = [],
 }: {
   clientId: number;
   contactId: number;
@@ -30,6 +35,7 @@ export function SendForSignatureForm({
   dealId: number | null;
   contracts: { id: number; file_name: string }[];
   excluded: string[];
+  team?: { userId: string; email: string }[];
 }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
@@ -39,6 +45,8 @@ export function SendForSignatureForm({
   const [status, setStatus] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [signers, setSigners] = useState<Signer[]>([firstSigner()]);
+  const nextKey = useRef(1);
 
   if (!contact.email) return <p className="meta">Add an email address to this contact to send a document for signature.</p>;
 
@@ -71,6 +79,28 @@ export function SendForSignatureForm({
     return id;
   }
 
+  const change = (key: number, values: Partial<Signer>) => setSigners((list) => list.map((s) => (s.key === key ? { ...s, ...values } : s)));
+  // after a change of order, keyboard focus stays on the moved signer's button (or its other one at the end of the list)
+  const focusSoon = (id: string, fallback: string) =>
+    requestAnimationFrame(() => {
+      const button = document.getElementById(id) as HTMLButtonElement | null;
+      (button && !button.disabled ? button : document.getElementById(fallback))?.focus();
+    });
+  function move(index: number, by: -1 | 1) {
+    const key = signers[index]!.key;
+    setSigners((list) => {
+      const next = [...list];
+      [next[index], next[index + by]] = [next[index + by]!, next[index]!];
+      return next;
+    });
+    focusSoon(`signer-${by < 0 ? "up" : "down"}-${key}`, `signer-${by < 0 ? "down" : "up"}-${key}`);
+  }
+  function add() {
+    const key = nextKey.current++;
+    setSigners((list) => [...list, { key, role: "", who: team[0] ? `user:${team[0].userId}` : "other", name: "", email: "" }]);
+    requestAnimationFrame(() => document.getElementById(`signer-role-${key}`)?.focus());
+  }
+
   async function send(form: HTMLFormElement) {
     const data = new FormData(form);
     const deal = Number(data.get("opportunity_id") || 0) || null;
@@ -84,6 +114,12 @@ export function SendForSignatureForm({
     if (source === "upload" && !(file instanceof File && file.name !== "")) fields.file = "Choose a PDF file";
     if (source === "saved" && !data.get("document_id")) fields.document_id = "Choose a saved contract";
     if (source === "text" && !String(data.get("body") ?? "").trim()) fields.body = "Type the document's text";
+    signers.forEach((s) => {
+      if (!s.role.trim()) fields[`signer-role-${s.key}`] = "Give each signer a role, such as Client";
+      if (s.who === "other" && !s.name.trim()) fields[`signer-name-${s.key}`] = "Type the signer's name";
+      if (s.who === "other" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s.email.trim())) fields[`signer-email-${s.key}`] = "Type the signer's email address";
+    });
+    if (signers.filter((s) => s.who === "contact").length > 1) fields[`signer-who-${signers.findLast((s) => s.who === "contact")!.key}`] = "Only one signer can be the contact";
     if (Object.keys(fields).length > 0) return stop(null, fields);
 
     let documentId: number | undefined = source === "saved" ? Number(data.get("document_id")) : undefined;
@@ -104,9 +140,15 @@ export function SendForSignatureForm({
       expires_in_days: days,
       remind_every_days: every,
       not_excluded: data.get("not_excluded") === "on",
+      signers: signers.map((s, i) => ({
+        position: i + 1,
+        role: s.role.trim(),
+        signer: s.who === "contact" ? ("contact" as const) : s.who.startsWith("user:") ? { user_id: s.who.slice(5) } : { name: s.name.trim(), email: s.email.trim() },
+      })),
     });
     if (!result.ok) return stop(result.fieldErrors ? null : result.error, result.fieldErrors ?? {});
     form.reset();
+    setSigners([firstSigner()]);
     setSource(contracts.length > 0 ? "saved" : "upload");
     setError(null);
     setFieldErrors({});
@@ -170,8 +212,60 @@ export function SendForSignatureForm({
         <TextField label="PDF file" id="file" type="file" accept=".pdf,application/pdf" hint="Up to 10 MB and 100 pages. The file is encrypted before it leaves this browser." error={fieldErrors.file} />
       )}
       {source === "text" && <TextAreaField label="Text" id="body" maxLength={50_000} rows={8} error={fieldErrors.body} hint="We turn it into a PDF with the title on top." />}
+      <fieldset className="flex min-w-0 flex-col gap-3">
+        <legend className="mb-1 text-sm font-medium">Signers, in the order they sign</legend>
+        <ol className="flex flex-col gap-3">
+          {signers.map((s, i) => (
+            <li key={s.key} className="flex min-w-0 flex-col gap-3 rounded-md border p-3">
+              <p className="text-sm font-medium">{`Signer ${i + 1}`}</p>
+              <TextField
+                label={`Role, signer ${i + 1}`}
+                id={`signer-role-${s.key}`}
+                maxLength={60}
+                autoComplete="off"
+                value={s.role}
+                onChange={(event) => change(s.key, { role: event.target.value })}
+                error={fieldErrors[`signer-role-${s.key}`]}
+              />
+              <SelectField label={`Who signs, signer ${i + 1}`} id={`signer-who-${s.key}`} value={s.who} onChange={(event) => change(s.key, { who: event.target.value })} error={fieldErrors[`signer-who-${s.key}`]}>
+                <option value="contact">{`This contact (${contact.name})`}</option>
+                {team.map((m) => (
+                  <option key={m.userId} value={`user:${m.userId}`}>{`Team member: ${m.email}`}</option>
+                ))}
+                <option value="other">Someone else (name and email)</option>
+              </SelectField>
+              {s.who === "other" && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <TextField label={`Name, signer ${i + 1}`} id={`signer-name-${s.key}`} maxLength={200} autoComplete="off" value={s.name} onChange={(event) => change(s.key, { name: event.target.value })} error={fieldErrors[`signer-name-${s.key}`]} />
+                  <TextField label={`Email, signer ${i + 1}`} id={`signer-email-${s.key}`} type="email" maxLength={320} autoComplete="off" value={s.email} onChange={(event) => change(s.key, { email: event.target.value })} error={fieldErrors[`signer-email-${s.key}`]} />
+                </div>
+              )}
+              {s.who.startsWith("user:") && <p className="meta">A team member signs from their own email link, after the signers before them.</p>}
+              {signers.length > 1 && (
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" size="sm" id={`signer-up-${s.key}`} disabled={i === 0} onClick={() => move(i, -1)}>
+                    Move up<span className="sr-only">{` signer ${i + 1}`}</span>
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" id={`signer-down-${s.key}`} disabled={i === signers.length - 1} onClick={() => move(i, 1)}>
+                    Move down<span className="sr-only">{` signer ${i + 1}`}</span>
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" onClick={() => setSigners((list) => list.filter((x) => x.key !== s.key))}>
+                    Remove<span className="sr-only">{` signer ${i + 1}`}</span>
+                  </Button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ol>
+        <div>
+          <Button type="button" variant="secondary" disabled={signers.length >= MAX_SIGNERS} onClick={add}>
+            Add a signer
+          </Button>
+        </div>
+        {signers.length >= MAX_SIGNERS && <p className="meta">{`A document can have at most ${MAX_SIGNERS} signers.`}</p>}
+      </fieldset>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <TextField label="Link works for (days)" id="expires_in_days" type="number" inputMode="numeric" min={1} max={60} defaultValue={30} error={fieldErrors.expires_in_days} />
+        <TextField label="Link works for (days)" hint="Each next signer's link works this long from their turn." id="expires_in_days" type="number" inputMode="numeric" min={1} max={60} defaultValue={30} error={fieldErrors.expires_in_days} />
         <TextField
           label="Remind every (days)"
           id="remind_every_days"

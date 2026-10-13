@@ -566,11 +566,13 @@ const coreTriggers: TriggerSpec[] = [
     fields: [],
     describe: () => "The A2P texting registration changes status",
   }),
-  // Task 84b: a document sent for signature (its first email went), opened, or signed (Task 84a's signing_emit, once per signer). The
-  // subject is the deal the request was sent from, else the contact.
+  // Task 84b: a document sent for signature (its first email went), opened, or signed by everyone (Task 84a's signing_emit, once per
+  // request). The subject is the deal the request was sent from, else the contact.
   documentTrigger("document.sent", "Document sent for signature", "A document is sent for signature"),
   documentTrigger("document.viewed", "Document opened", "The signer opens a document sent for signature"),
   documentTrigger("document.signed", "Document signed", "A document sent for signature is signed"),
+  // Task 85a: a signer declined (signing_decline, once per request)
+  documentTrigger("document.declined", "Document declined", "A signer declines to sign a document sent for signature"),
   defineTrigger({
     kind: "schedule",
     connector: "core",

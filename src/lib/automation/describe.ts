@@ -86,6 +86,10 @@ export const REASON_TEXT: Record<string, string> = {
   SG003: "the signer has not agreed to sign electronically",
   SG005: "the document can no longer be signed",
   SG006: "the document was not confirmed as one that can be signed electronically",
+  // several signers in order (Task 85a)
+  SG009: "it is not this signer's turn yet",
+  SG011: "a team member signs from their own email link",
+  SG012: "the team member no longer works on this client",
   // a signing email whose outcome was lost (Task 84a review I4): it may have gone, so it is never sent again
   OUTCOME_UNKNOWN: "it is not known whether the email went, so it is not sent again",
   // a signing reminder whose fresh link could not be made (Task 84b): nothing went

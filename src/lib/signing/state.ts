@@ -15,20 +15,47 @@ export type SigningRow = {
   contact_id: number | null;
   contact: string;
   email: EmailState | null;
+  // how many of its signers have signed, of how many (Task 85a: "Signed 1 of 2" between turns)
+  signers: { signed: number; total: number };
 };
 
-const STATUS_WORDS: Record<string, string> = { sent: "Sent", viewed: "Opened", signed: "Signed", paper_requested: "Asked for paper", expired: "Expired" };
+const STATUS_WORDS: Record<string, string> = {
+  sent: "Sent",
+  viewed: "Opened",
+  signed: "Signed",
+  paper_requested: "Asked for paper",
+  expired: "Expired",
+  declined: "Declined",
+  voided: "Voided",
+};
+
+/** A signer's status in words on the request page (Task 85a): "Waiting" for their turn, "Signed", "Declined"; "Stopped" when another stopped it. */
+export const SIGNER_WORDS: Record<string, string> = {
+  waiting: "Waiting",
+  sent: "Link sent",
+  viewed: "Opened",
+  consented: "Opened",
+  signed: "Signed",
+  declined: "Declined",
+  voided: "Stopped",
+  paper_requested: "Asked for paper",
+  expired: "Expired",
+};
 
 /**
  * The request's status in words, and whether its latest link still waits for its email (a hold, a block or an unknown outcome since the
- * latest send, M2 and the Task 84a re-review N2): then Send again is offered. A blocked email is not tried again, and says so.
+ * latest send, M2 and the Task 84a re-review N2): then Send again is offered. A blocked email is not tried again, and says so. A request
+ * part signed reads "Signed 1 of 2" (Task 85a); its email state is the signer's whose turn it is.
  */
-export function signingState(status: string, email: EmailState | null): { words: string; waiting: boolean } {
-  if (status !== "sent" && status !== "viewed") return { words: STATUS_WORDS[status] ?? status, waiting: false };
-  if (email?.emailed) return { words: STATUS_WORDS[status]!, waiting: false };
-  if (email?.last_kind === "email_unknown") return { words: "Not known whether the email went", waiting: true };
-  if (email?.last_kind !== "email_blocked" || !email.last_code) return { words: "Not sent yet", waiting: true };
-  const why = `Not sent yet: ${reasonText(email.last_code)}`;
+export function signingState(status: string, email: EmailState | null, signers?: { signed: number; total: number }): { words: string; waiting: boolean } {
+  const progress = status === "partly_signed" ? `Signed ${signers?.signed ?? 1} of ${signers?.total ?? 2}` : null;
+  const open = progress ?? STATUS_WORDS[status];
+  if (!["sent", "viewed", "partly_signed"].includes(status)) return { words: open ?? status, waiting: false };
+  const lead = progress ? `${progress}. ` : "";
+  if (email?.emailed) return { words: open!, waiting: false };
+  if (email?.last_kind === "email_unknown") return { words: `${lead}Not known whether the email went`, waiting: true };
+  if (email?.last_kind !== "email_blocked" || !email.last_code) return { words: `${lead}Not sent yet`, waiting: true };
+  const why = `${lead}Not sent yet: ${reasonText(email.last_code)}`;
   return { words: email.last_decision === "block" ? `${why}. It is not tried again until you send it again.` : why, waiting: true };
 }
 
@@ -40,8 +67,10 @@ export const SIGNING_FILTERS = [
   ["waiting", "Waiting for a signature"],
   ["signed", "Signed"],
   ["paper_requested", "Asked for paper"],
+  ["declined", "Declined"],
+  ["voided", "Voided"],
   ["expired", "Expired"],
 ] as const;
 /** The request statuses a filter value reads (an unknown value reads all). */
 export const filterStatuses = (filter: string): string[] | null =>
-  filter === "waiting" ? ["sent", "viewed"] : ["signed", "paper_requested", "expired"].includes(filter) ? [filter] : null;
+  filter === "waiting" ? ["sent", "viewed", "partly_signed"] : ["signed", "paper_requested", "declined", "voided", "expired"].includes(filter) ? [filter] : null;

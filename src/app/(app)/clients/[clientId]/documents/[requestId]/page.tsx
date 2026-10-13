@@ -1,13 +1,14 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { Details, Section } from "@/components/contact-sections";
-import { SendAgainButton, SignedCopyButton } from "@/components/signing-buttons";
+import { InPersonButton, SendAgainButton, SignedCopyButton, VoidButton } from "@/components/signing-buttons";
 import { SigningEvents } from "@/components/signing-events";
 import { StatusBadge } from "@/components/status-badge";
 import { contactName } from "@/lib/contacts/phone";
-import { getClient, getClientPowers, one, parseId, row, rows, signingEmailStates, signingReminderCount } from "@/lib/data/load";
+import { getClient, getClientPowers, getUserId, one, parseId, row, rows, signingEmailStates, signingReminderCount } from "@/lib/data/load";
+import { getClientTeam } from "@/lib/data/team";
 import { formatDateTime } from "@/lib/format";
-import { remindersWords, signingState } from "@/lib/signing/state";
+import { remindersWords, SIGNER_WORDS, signingState } from "@/lib/signing/state";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Document" };
@@ -15,49 +16,60 @@ export const metadata = { title: "Document" };
 const hex = (bytea: string | null) => (bytea ? bytea.replace(/^\\x/, "") : null);
 const METHOD = { typed: "typed name", drawn: "drawn signature" } as const;
 const HISTORY_LIMIT = 200; // [A] the latest events shown (fix round 1, I2)
+const OPEN = ["sent", "viewed", "consented"];
 
-// One document sent for signature (engine Task 84b): where it stands, its history with time, IP and device, and the SHA-256 of the file
-// sent and of the signed copy (M11). Send again while it can still be signed; the signed copy opens for owners, admins and staff with the
-// vault grant (Ruling EN149), with a fresh code; other staff are told to ask an owner. Row-level security decides what the member reads.
+// One document sent for signature (engine Task 84b): where it stands, its signers in order (Task 85a) with their status in words, its
+// history with time, IP and device, and the SHA-256 of the file sent and of the signed copy (M11). Send again while it can still be signed;
+// Void for the sender, owners and admins; Sign in person on the signer whose turn it is (never a team member signer, who signs from their
+// own link). The signed copy opens for owners, admins and staff with the vault grant (Ruling EN149), with a fresh code; other staff are
+// told to ask an owner. Row-level security decides what the member reads.
 export default async function SigningRequestPage({ params }: PageProps<"/clients/[clientId]/documents/[requestId]">) {
   const route = await params;
   const clientId = parseId(route.clientId);
   const id = parseId(route.requestId);
   const supabase = await createServerSupabase();
-  const [client, powers, requestResult] = await Promise.all([
+  const [client, powers, userId, requestResult] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
+    getUserId(),
     supabase
       .from("signing_requests")
       .select(
-        "id, title, status, page_count, original_sha256, signed_sha256, sent_at, signed_at, remind_every_days, contact_id, opportunity_id, contacts(first_name, last_name, email, phone), opportunities(name), signing_signers(id, email, expires_at, signed_name, method)",
+        "id, title, status, page_count, original_sha256, signed_sha256, sent_at, signed_at, remind_every_days, voided_reason, sent_by, contact_id, opportunity_id, contacts(first_name, last_name, email, phone), opportunities(name), signing_signers(id, position, role, name, email, status, expires_at, signed_name, method, signed_at, user_id, declined_reason)",
       )
       .match({ client_id: clientId, id })
       .maybeSingle(),
   ]);
   const request = row(requestResult, "load the document") ?? notFound();
-  const signer = request.signing_signers[0];
-  // the latest events, newest last; the status and the reminders that went are read in SQL, whatever the number of events (fix round 1)
-  const [latest, states, reminded] = await Promise.all([
-    signer
+  const signers = [...request.signing_signers].sort((a, b) => a.position - b.position);
+  // the signer whose turn it is (or whose link expired)
+  const current = signers.find((s) => [...OPEN, "expired"].includes(s.status));
+  // the latest events of every signer, newest last; the status and the reminders that went are read in SQL, whatever the number of events
+  const [latest, states, reminded, team] = await Promise.all([
+    signers.length > 0
       ? supabase
           .from("signing_events")
-          .select("kind, at, ip, user_agent, detail")
-          .match({ client_id: clientId, signer_id: signer.id })
+          .select("signer_id, kind, at, ip, user_agent, detail")
+          .eq("client_id", clientId)
+          .in("signer_id", signers.map((s) => s.id))
           .order("at", { ascending: false })
           .order("id", { ascending: false })
           .limit(HISTORY_LIMIT)
       : null,
     signingEmailStates(supabase, clientId, [request.id]),
-    signer ? signingReminderCount(supabase, clientId, signer.id) : 0,
+    current ? signingReminderCount(supabase, clientId, current.id) : 0,
+    getClientTeam(clientId),
   ]);
   const events = latest ? rows(latest, "load the document's history").reverse() : [];
   const when = (iso: string) => formatDateTime(iso, client.timezone);
-  const state = signingState(request.status, states.get(request.id) ?? null);
+  const signed = signers.filter((s) => s.status === "signed").length;
+  const state = signingState(request.status, states.get(request.id) ?? null, { signed, total: signers.length });
   const contact = one(request.contacts);
   const deal = one(request.opportunities);
-  const open = ["sent", "viewed", "expired"].includes(request.status);
+  const open = ["sent", "viewed", "partly_signed", "expired"].includes(request.status);
   const signedSha = hex(request.signed_sha256);
+  const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const who = new Map(signers.map((s) => [s.id, `${s.signed_name ?? s.name ?? s.email ?? "Signer"} (signer ${s.position})`]));
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -74,23 +86,43 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
                 ["Status", <StatusBadge key="status" status={state.words} />],
                 ["Contact", contact && request.contact_id ? <AppLink href={`/clients/${clientId}/contacts/${request.contact_id}`}>{contactName(contact)}</AppLink> : "Contact deleted"],
                 ["Deal", deal && request.opportunity_id ? <AppLink href={`/clients/${clientId}/opportunities/${request.opportunity_id}`}>{deal.name}</AppLink> : "None"],
-                ["Sent to", signer?.email ?? "No address"],
                 ["Sent", when(request.sent_at)],
                 ...(request.signed_at
-                  ? [["Signed", `${when(request.signed_at)}${signer?.signed_name ? ` by ${signer.signed_name}, ${METHOD[signer.method as keyof typeof METHOD] ?? "signature"}` : ""}`] as [string, string]]
-                  : signer && open
-                    ? [["Link works until", when(signer.expires_at)] as [string, string]]
+                  ? [["Signed by everyone", when(request.signed_at)] as [string, string]]
+                  : current?.expires_at && open
+                    ? [["Link works until", when(current.expires_at)] as [string, string]]
                     : []),
                 ["Reminders", remindersWords(request.remind_every_days, reminded)],
                 ["Pages", String(request.page_count)],
+                ...(request.voided_reason ? [["Why it was voided", request.voided_reason] as [string, string]] : []),
               ]}
             />
-            {open && signer && (
+            {open && current && (
               <div className="flex flex-col gap-1">
-                <p className="meta">Send again emails a new link to the contact&apos;s current address. The earlier link stops working.</p>
+                <p className="meta">Send again emails a new link to the signer whose turn it is. The earlier link stops working.</p>
                 <SendAgainButton clientId={clientId} requestId={request.id} title={request.title} />
               </div>
             )}
+            {open && (powers.admin || request.sent_by === userId) && <VoidButton clientId={clientId} requestId={request.id} />}
+          </Section>
+
+          <Section id="signers" title="Signers">
+            <ol className="flex flex-col gap-3">
+              {signers.map((s) => (
+                <li key={s.id} className="min-w-0 rounded-md border p-3 [overflow-wrap:anywhere]">
+                  <p className="font-medium">{`${s.position}. ${s.role ?? "Signer"}: ${s.name ?? s.email ?? "No name"}`}</p>
+                  <p className="meta">{s.email ?? "No address"}{s.user_id ? ", team member" : ""}</p>
+                  <p className="mt-1 text-sm">
+                    <StatusBadge status={SIGNER_WORDS[s.status] ?? s.status} />
+                  </p>
+                  {s.signed_at && <p className="meta mt-1">{`Signed ${when(s.signed_at)} by ${s.signed_name ?? ""}, ${METHOD[s.method as keyof typeof METHOD] ?? "signature"}`}</p>}
+                  {s.declined_reason && <p className="mt-1 text-sm">{`Why: ${s.declined_reason}`}</p>}
+                  {s.id === current?.id && OPEN.includes(s.status) && !s.user_id && (
+                    <InPersonButton clientId={clientId} signerId={s.id} name={s.name ?? s.email ?? `signer ${s.position}`} />
+                  )}
+                </li>
+              ))}
+            </ol>
           </Section>
 
           <Section id="files" title="Files">
@@ -103,7 +135,7 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
                 {powers.vault ? <SignedCopyButton clientId={clientId} requestId={request.id} /> : <p className="text-sm">Ask an owner for the signed copy.</p>}
               </>
             ) : (
-              <p className="meta">The signed copy appears here once it is signed.</p>
+              <p className="meta">The signed copy appears here once everyone has signed.</p>
             )}
           </Section>
         </div>
@@ -111,7 +143,11 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
         <div className="flex min-w-0 flex-col gap-6">
           <Section id="history" title="History">
             {events.length === HISTORY_LIMIT && <p className="meta">Showing the latest {HISTORY_LIMIT} events.</p>}
-            <SigningEvents events={events} timeZone={client.timezone} />
+            <SigningEvents
+              events={events.map((e) => ({ ...e, who: signers.length > 1 ? who.get(e.signer_id) : undefined }))}
+              timeZone={client.timezone}
+              hosts={emails}
+            />
           </Section>
         </div>
       </div>

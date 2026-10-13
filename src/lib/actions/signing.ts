@@ -2,9 +2,10 @@
 
 import { z } from "zod";
 import { clientCopyProblem, isStatusOnly } from "@/lib/automation/content";
-import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
-import { issueSigningLink } from "@/lib/signing/link";
+import { businessEmail, sendSigningRequest, sendSigningTurn, tellStopped } from "@/lib/signing/mail";
+import { issueInPersonLink, issueSigningLink } from "@/lib/signing/link";
 import { checkPdf, stampSigned, textToPdf } from "@/lib/signing/pdf";
+import { type Roles, rolesSchema } from "@/lib/signing/signers";
 import { bytea, putSealed, readSealed, sha256Hex } from "@/lib/signing/store";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -17,7 +18,7 @@ import type { ActionResult } from "./result";
 // Sending a document for signature (Task 84a; the send form is Task 84b). The member's own session checks access (row-level security, then
 // signing_create); the service role, through scopedDb, reads the member's own fresh upload (signing_document_key checks it is theirs and
 // logs the read), stores a typed document, issues the signer's link (only the server ever sees a token, review C1) and sends the email. The
-// PDF's bytes never leave the server.
+// PDF's bytes never leave the server. Task 85a: several signers in order (`signers`), Void and in-person signing.
 
 const DAY = 86_400_000;
 const NO_SENDER = "Connect an email account first";
@@ -42,6 +43,7 @@ const sendSchema = z
     expires_in_days: z.int().min(1, "Use 1 to 60 days").max(60, "Use 1 to 60 days").default(30), // [A]
     remind_every_days: z.int().min(0, "Use 0 to 14 days").max(14, "Use 0 to 14 days"),
     not_excluded: z.boolean(),
+    signers: rolesSchema.optional(),
   })
   .refine((v) => v.source !== "upload" || v.document_id !== undefined, { path: ["document_id"], message: message("SG002") })
   .refine((v) => v.source !== "text" || (v.body ?? "").trim().length > 0, { path: ["body"], message: "Type the document's text" });
@@ -87,6 +89,8 @@ export async function sendForSignature(input: {
   expires_in_days: number;
   remind_every_days: number;
   not_excluded: boolean;
+  // Task 85a: who signs, in order (left out: the contact alone); a team member signs from their own email link
+  signers?: Roles;
 }): Promise<ActionResult<{ request_id: number; emailed: boolean }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(sendSchema, input);
@@ -99,7 +103,8 @@ export async function sendForSignature(input: {
     const { data: contact, error: contactError } = await supabase.from("contacts").select("first_name, email").eq("id", data.contact_id).eq("client_id", data.client_id).maybeSingle();
     if (contactError) throw dbFailure(contactError, "read the contact");
     if (!contact) throw fail("Choose a contact of this client.");
-    if (!contact.email?.trim()) throw fail(message("SG001"));
+    const contactSigns = !data.signers || data.signers.some((s) => s.signer === "contact");
+    if (contactSigns && !contact.email?.trim()) throw fail(message("SG001"));
 
     let bytes: Uint8Array;
     let documentId: number;
@@ -128,15 +133,12 @@ export async function sendForSignature(input: {
         original: bytes,
         title: data.title,
         business: client.name,
-        signer: { name: "Signer", email: "signer@example.com" },
-        method: "typed",
-        signedAt: new Date(),
         timeZone: client.timezone,
         originalSha256: "0".repeat(64),
-        opened: null,
-        consent: { version: 1, sha256: "0".repeat(64) },
-        events: [],
         requestRef: "0",
+        signers: [
+          { position: 1, role: "Signer", name: "Signer", email: "signer@example.com", method: "typed", signedAt: new Date(), opened: null, consent: { version: 1, sha256: "0".repeat(64) }, events: [] },
+        ],
       });
     } catch {
       throw fail(UNPREPARED);
@@ -156,6 +158,7 @@ export async function sendForSignature(input: {
       p_expires_at: expiresAt,
       p_remind_every_days: data.remind_every_days,
       p_not_excluded: data.not_excluded,
+      ...(data.signers && { p_signers: data.signers }),
     });
     if (error?.code === "22023" && /deal/.test(error.message)) throw fail("Choose one of this contact's deals.");
     if (error || requestId === null) throw dbFailure(error ?? {}, "send the document");
@@ -164,30 +167,27 @@ export async function sendForSignature(input: {
   });
 }
 
-// Issues the signer's link (the server's own token, C1) and sends the request email with it. Whether it went (a hold or block is recorded on
-// the request, and the tick tries again, Task 84b).
+// Issues the link of the signer whose turn it is (the server's own token, C1) and sends their email: the request email to the first signer,
+// the turn email to a later one (Send again after someone signed, Task 85a). Whether it went (a hold or block is recorded on the request,
+// and the tick tries again, Task 84b).
 async function emailLink(db: ReturnType<typeof scopedDb>, requestId: number, expiresAt: string, client: { id: number; name: string; timezone: string }, replaces: boolean) {
-  const { data, error } = await db.select("signing_signers", "id, name, expires_at, signing_requests!inner(title)").eq("request_id", requestId).maybeSingle();
+  const { data, error } = await db
+    .select("signing_signers", "id, name, position, signing_requests!inner(title)")
+    .eq("request_id", requestId)
+    .in("status", ["sent", "viewed", "consented"])
+    .order("position")
+    .limit(1)
+    .maybeSingle();
   if (error || !data) throw dbFailure(error ?? {}, "read the signer");
-  const signer = data as unknown as { id: number; name: string | null; expires_at: string; signing_requests: { title: string } };
+  const signer = data as unknown as { id: number; name: string | null; position: number; signing_requests: { title: string } };
   const token = await issueSigningLink(db, signer.id, expiresAt);
-  const mail = await sendSigningRequest(db, {
-    clientId: client.id,
-    signerId: signer.id,
-    token,
-    title: signer.signing_requests.title,
-    business: client.name,
-    name: signer.name,
-    expiresAt,
-    timeZone: client.timezone,
-    replaces,
-  });
-  return mail.sent;
+  const mail = { clientId: client.id, signerId: signer.id, token, title: signer.signing_requests.title, business: client.name, name: signer.name, expiresAt, timeZone: client.timezone, replaces };
+  return (signer.position > 1 ? await sendSigningTurn(db, mail) : await sendSigningRequest(db, mail)).sent;
 }
 
 const againSchema = z.object({ client_id: recordId(), request_id: recordId() });
 
-/** Send again: a new link (the old one stops working) to the contact's current email, valid 30 days [A]. */
+/** Send again: a new link (the old one stops working) to the current signer's current email, valid 30 days [A]. */
 export async function sendSigningAgain(input: { client_id: number; request_id: number }): Promise<ActionResult<{ emailed: boolean }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(againSchema, input);
@@ -198,5 +198,45 @@ export async function sendSigningAgain(input: { client_id: number; request_id: n
     const { error } = await supabase.rpc("signing_renew", { p_client_id: data.client_id, p_request_id: data.request_id, p_expires_at: expiresAt });
     if (error) throw dbFailure(error, "send the link again");
     return { ok: true, data: { emailed: await emailLink(db, data.request_id, expiresAt, client, true) } };
+  });
+}
+
+const voidSchema = z.object({
+  client_id: recordId(),
+  request_id: recordId(),
+  reason: z.string().trim().max(500, "Use 500 characters or fewer").refine((t) => !CONTROL_BUT_LINES.test(t), NO_CONTROL),
+});
+
+/**
+ * Void (Task 85a): the sender, an owner or an admin stops a request that is not signed yet (signing_void, with the member's session: CR007
+ * for other staff, SG005 once it is signed or stopped). Every link dies; every signer who had a link is told by email. How many were told.
+ */
+export async function voidSigning(input: { client_id: number; request_id: number; reason: string }): Promise<ActionResult<{ told: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(voidSchema, input);
+    const client = await memberClient(supabase, data.client_id);
+    const { error } = await supabase.rpc("signing_void", { p_client_id: data.client_id, p_request_id: data.request_id, p_reason: data.reason });
+    if (error?.code === "CR007") throw fail("Only the sender, an owner or an admin can void this document.");
+    if (error) throw dbFailure(error, "void the document");
+    const told = await tellStopped(scopedDb(createAdminSupabase(), data.client_id), data.request_id, client, "voided", null);
+    return { ok: true, data: { told } };
+  });
+}
+
+const inPersonSchema = z.object({ client_id: recordId(), signer_id: recordId() });
+
+/**
+ * In-person signing (Task 85a): the member hosts the signer whose turn it is on their own device (signing_in_person_start with the member's
+ * session records them as host; SG009 out of turn; SG011 for a team member signer). The server then issues the one-use link, valid 15
+ * minutes [A]; the address to open in a new tab is returned once and never logged.
+ */
+export async function startInPerson(input: { client_id: number; signer_id: number }): Promise<ActionResult<{ path: string; expires_at: string }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(inPersonSchema, input);
+    await memberClient(supabase, data.client_id);
+    const { data: until, error } = await supabase.rpc("signing_in_person_start", { p_client_id: data.client_id, p_signer_id: data.signer_id });
+    if (error || !until) throw dbFailure(error ?? {}, "start signing in person");
+    const path = await issueInPersonLink(scopedDb(createAdminSupabase(), data.client_id), data.signer_id);
+    return { ok: true, data: { path, expires_at: until } };
   });
 }

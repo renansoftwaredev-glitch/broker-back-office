@@ -1,0 +1,34 @@
+import { expect, test } from "vitest";
+import { MAX_SIGNERS, rolesSchema, signerSchema } from "@/lib/signing/signers";
+
+const contact = (position: number, role = "Client") => ({ position, role, signer: "contact" as const });
+const outside = (position: number) => ({ position, role: `Partner ${position}`, signer: { name: `Bo ${position}`, email: `bo${position}@example.com` } });
+const member = (position: number) => ({ position, role: "Countersigner", signer: { user_id: "11111111-1111-4111-8111-111111111111" } });
+const words = (value: unknown) => {
+  const parsed = rolesSchema.safeParse(value);
+  return parsed.success ? null : parsed.error.issues.map((i) => i.message);
+};
+
+test("at most 10 signers, positions without gaps, one contact", () => {
+  expect(MAX_SIGNERS).toBe(10);
+  expect(words([contact(1), member(2)])).toBeNull();
+  expect(words([member(2), contact(1)])).toBeNull(); // the order in the list does not matter, the positions do
+  expect(words(Array.from({ length: 10 }, (_, i) => outside(i + 1)))).toBeNull();
+  expect(words(Array.from({ length: 11 }, (_, i) => outside(i + 1)))).toEqual(expect.arrayContaining(["Add at most 10 signers"]));
+  expect(words([])).toEqual(["Add at least one signer"]);
+  expect(words([contact(1), outside(3)])).toEqual(["Number the signers 1, 2, 3 and so on, with no gap"]);
+  expect(words([contact(1), outside(1)])).toEqual(["Number the signers 1, 2, 3 and so on, with no gap"]);
+  expect(words([contact(1), contact(2, "Client again")])).toEqual(["Only one signer can be the contact"]);
+});
+
+test("each signer has a role in words and is the contact, a team member, or a name and an email", () => {
+  expect(words([{ ...contact(1), role: " " }])).toEqual(["Give each signer a role, such as Client"]);
+  expect(words([{ ...contact(1), role: "x".repeat(61) }])).toEqual(["Use 60 characters or fewer for a role"]);
+  expect(words([{ ...contact(1), role: "Client\u0007" }])).toEqual(["Leave out line breaks and special characters"]);
+  expect(signerSchema.safeParse("contact").success).toBe(true);
+  expect(signerSchema.safeParse({ user_id: "not-a-user" }).success).toBe(false);
+  expect(signerSchema.safeParse({ name: "Bo", email: "not an email" }).success).toBe(false);
+  expect(signerSchema.safeParse({ name: "", email: "bo@example.com" }).success).toBe(false);
+  expect(signerSchema.safeParse({ name: "Bo", email: "bo@example.com", extra: 1 }).success).toBe(false);
+  expect(rolesSchema.parse([{ ...outside(1), role: "  Partner  " }])[0]!.role).toBe("Partner");
+});

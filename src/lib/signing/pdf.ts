@@ -141,33 +141,49 @@ export async function textToPdf(title: string, body: string, business: string): 
 
 export type CertificateEvent = { kind: string; at: string; ip: string | null; userAgent: string | null; email?: string | null };
 
-export type StampInput = {
-  original: Uint8Array;
-  title: string;
-  business: string;
-  signer: { name: string; email: string };
+/** One signer of the signed copy (Task 85a: every signer, in order), with their own consent, events and, when hosted, the host. */
+export type StampSigner = {
+  position: number;
+  role: string;
+  name: string;
+  email: string;
   method: "typed" | "drawn";
   png?: Uint8Array;
   signedAt: Date;
-  timeZone: string;
-  originalSha256: string;
   // whether the signer saw the document before signing: opened it, saw it on the signing page, or neither (I14, review I3)
   opened: "opened" | "shown" | null;
   consent: { version: number; sha256: string };
   events: CertificateEvent[];
+  // signed in person on the business's device: the member who hosted it, in words (name or email)
+  inPersonHost?: string;
+};
+
+export type StampInput = {
+  original: Uint8Array;
+  title: string;
+  business: string;
+  timeZone: string;
+  originalSha256: string;
   requestRef: string;
+  signers: StampSigner[];
 };
 
 const EVENT_WORDS: Record<string, string> = {
   sent: "Link sent",
+  link_sent: "Link sent when their turn came",
   email_sent: "Email sent",
   email_blocked: "Email not sent",
+  email_unknown: "Not known whether the email went",
   viewed: "Signing page opened",
   opened: "Document opened",
   consented: "Agreed to electronic records",
+  in_person_started: "In-person signing started",
+  fields_filled: "Fields filled in",
   signed: "Signed",
   reminded: "Reminder sent",
   paper_requested: "Asked for paper",
+  declined: "Declined to sign",
+  voided: "Request voided",
   expired: "Link expired",
   downloaded: "Signed copy downloaded",
   tamper_detected: "File check failed",
@@ -176,30 +192,38 @@ const EVENT_WORDS: Record<string, string> = {
 const utc = (at: Date) => `${at.toISOString().slice(0, 19).replace("T", " ")} UTC`;
 const local = (at: Date, timeZone: string) =>
   new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "long", timeZone }).format(at);
+const inPerson = (host: string) => `Signed in person on the business's device, hosted by ${host}`;
+const inOrder = (signers: StampSigner[]) => [...signers].sort((a, b) => a.position - b.position);
 
-/** The certificate's lines, before wrapping: what was signed, by whom, how, and the first 50 events (I5, I14). */
+/** The certificate's lines, before wrapping: what was signed, then each signer in order with how they signed and their first 50 events. */
 export function certificateLines(input: StampInput & { pages: number }): string[] {
-  const shown = input.events.slice(0, CERTIFICATE_EVENTS);
-  const more = input.events.length - shown.length;
   return [
     `Document: ${input.title}`,
     `Reference: ${input.requestRef}`,
     `Pages in the original: ${input.pages}`,
     `Original document SHA-256: ${input.originalSha256}`,
     `Sent by: ${input.business}`,
-    `Signer: ${input.signer.name} <${input.signer.email}>`,
-    `Agreement to electronic records: version ${input.consent.version}, text SHA-256 ${input.consent.sha256}`,
-    `Opened the document before signing: ${input.opened === "opened" ? "Yes, opened it" : input.opened === "shown" ? "Yes, shown on the signing page" : "No"}`,
-    `Signature: ${input.method === "typed" ? "typed name" : "drawn by hand"}, adopted by pressing "Sign and agree"`,
-    `Signed at: ${utc(input.signedAt)} (${local(input.signedAt, input.timeZone)})`,
-    ...signedFrom(input.events).map((line) => `Signed ${line.charAt(0).toLowerCase()}${line.slice(1)}`),
-    "",
-    `Events (UTC, then ${input.timeZone}):`,
-    ...shown.map((e) => {
-      const at = new Date(e.at);
-      return `${utc(at)} | ${local(at, input.timeZone)} | ${EVENT_WORDS[e.kind] ?? e.kind} | IP ${e.ip ?? "not recorded"} | ${(e.userAgent ?? "no browser recorded").slice(0, 120)}`;
+    `Signers, in the order they signed: ${input.signers.length}`,
+    ...inOrder(input.signers).flatMap((signer) => {
+      const shown = signer.events.slice(0, CERTIFICATE_EVENTS);
+      const more = signer.events.length - shown.length;
+      return [
+        "",
+        `Signer ${signer.position} (${signer.role}): ${signer.name} <${signer.email}>`,
+        `Agreement to electronic records: version ${signer.consent.version}, text SHA-256 ${signer.consent.sha256}`,
+        `Opened the document before signing: ${signer.opened === "opened" ? "Yes, opened it" : signer.opened === "shown" ? "Yes, shown on the signing page" : "No"}`,
+        `Signature: ${signer.method === "typed" ? "typed name" : "drawn by hand"}, adopted by pressing "Sign and agree"`,
+        `Signed at: ${utc(signer.signedAt)} (${local(signer.signedAt, input.timeZone)})`,
+        ...signedFrom(signer.events).map((line) => `Signed ${line.charAt(0).toLowerCase()}${line.slice(1)}`),
+        ...(signer.inPersonHost ? [inPerson(signer.inPersonHost)] : []),
+        `Events (UTC, then ${input.timeZone}):`,
+        ...shown.map((e) => {
+          const at = new Date(e.at);
+          return `${utc(at)} | ${local(at, input.timeZone)} | ${EVENT_WORDS[e.kind] ?? e.kind} | IP ${e.ip ?? "not recorded"} | ${(e.userAgent ?? "no browser recorded").slice(0, 120)}`;
+        }),
+        ...(more > 0 ? [`and ${more} more, kept with the request`] : []),
+      ];
     }),
-    ...(more > 0 ? [`and ${more} more, kept with the request`] : []),
   ];
 }
 
@@ -231,33 +255,47 @@ export async function stampSigned(input: StampInput): Promise<Uint8Array> {
     page.drawText(footer, { x: 24, y: 12, size: 8, font: regular, color: rgb(0.2, 0.2, 0.2) });
   }
 
-  // the signature page
-  const sign = doc.addPage(LETTER);
-  let at = writeLines(doc, { page: sign, y: LETTER[1] - MARGIN }, ["Signature"], bold, 16);
+  // the signature pages: every signer in order, with their drawing or their typed name; a new page when the next one would not fit
+  let at = writeLines(doc, { page: doc.addPage(LETTER), y: LETTER[1] - MARGIN }, [input.signers.length === 1 ? "Signature" : "Signatures"], bold, 16);
   at = writeLines(doc, { page: at.page, y: at.y - 6 }, wrap(`${input.title}, from ${input.business}`, regular, 11, WIDTH), regular, 11);
-  let y = at.y - 24;
-  if (input.method === "drawn" && input.png) {
-    const image = await doc.embedPng(input.png);
-    const scale = Math.min(300 / image.width, 100 / image.height, 1);
-    y -= image.height * scale;
-    sign.drawImage(image, { x: MARGIN, y, width: image.width * scale, height: image.height * scale });
-  } else {
-    y -= 28;
-    sign.drawText(winAnsi(input.signer.name), { x: MARGIN, y, size: 28, font: script });
+  let { page, y } = at;
+  y -= 12;
+  for (const signer of inOrder(input.signers)) {
+    if (y < MARGIN + 200) {
+      page = doc.addPage(LETTER);
+      y = LETTER[1] - MARGIN;
+    }
+    if (input.signers.length > 1) {
+      page.drawText(winAnsi(`Signer ${signer.position}, ${signer.role}`), { x: MARGIN, y: y - 11, size: 11, font: bold });
+      y -= 17;
+    }
+    y -= 12;
+    if (signer.method === "drawn" && signer.png) {
+      const image = await doc.embedPng(signer.png);
+      const scale = Math.min(300 / image.width, 100 / image.height, 1);
+      y -= image.height * scale;
+      page.drawImage(image, { x: MARGIN, y, width: image.width * scale, height: image.height * scale });
+    } else {
+      y -= 28;
+      page.drawText(winAnsi(signer.name), { x: MARGIN, y, size: 28, font: script });
+    }
+    page.drawLine({ start: { x: MARGIN, y: y - 6 }, end: { x: MARGIN + 300, y: y - 6 }, thickness: 0.5 });
+    at = writeLines(
+      doc,
+      { page, y: y - 24 },
+      [
+        ...wrap(`${signer.name} (${signer.email})`, regular, 11, WIDTH),
+        `Signed ${local(signer.signedAt, input.timeZone)} (${utc(signer.signedAt)})`,
+        ...signedFrom(signer.events),
+        ...(signer.inPersonHost ? wrap(inPerson(signer.inPersonHost), regular, 11, WIDTH) : []),
+      ].map(winAnsi),
+      regular,
+      11,
+    );
+    page = at.page;
+    y = at.y - 18;
   }
-  sign.drawLine({ start: { x: MARGIN, y: y - 6 }, end: { x: MARGIN + 300, y: y - 6 }, thickness: 0.5 });
-  writeLines(
-    doc,
-    { page: sign, y: y - 24 },
-    [
-      ...wrap(`${input.signer.name} (${input.signer.email})`, regular, 11, WIDTH),
-      `Signed ${local(input.signedAt, input.timeZone)} (${utc(input.signedAt)})`,
-      ...signedFrom(input.events),
-      `Reference ${input.requestRef}`,
-    ].map(winAnsi),
-    regular,
-    11,
-  );
+  writeLines(doc, { page, y }, [`Reference ${input.requestRef}`], regular, 11);
 
   // the certificate
   const certificate = doc.addPage(LETTER);
