@@ -347,6 +347,11 @@ export function reviewA2p(d: A2pDraft, site: { home: SitePage; privacy: SitePage
     ["stop_message", d.stop_message ?? ""],
   ];
 
+  // a prefilled placeholder still in a text (review M5): the owner states what really happens
+  for (const [field, value] of Object.entries(d) as [A2pField, unknown][]) {
+    const held = (Array.isArray(value) ? value : [value]).some((v) => typeof v === "string" && PLACEHOLDER_MARK.test(v));
+    if (held) add("placeholder", null, [field], `Replace the part in brackets that starts "[Describe" in the ${A2P_LABELS[field].toLowerCase()} with what really happens: carriers check it.`);
+  }
   // a new EIN (EN126: 30 to 90 days to reach the tax databases carriers check)
   if (d.has_ein === "yes" && d.ein_issued_on && now.getTime() - Date.parse(d.ein_issued_on) < 90 * 86_400_000) {
     add("ein_new", null, ["ein_issued_on"], "This EIN is new. Twilio says a new EIN can take 30 to 90 days to show up in the tax databases carriers check, so the brand may fail until it does. If it fails on the tax ID, wait a few weeks before resubmitting.", true);
@@ -508,18 +513,34 @@ export const A2P_CODES: Record<string, A2pCode> = {
 
 export const errorPage = (code: string) => `https://www.twilio.com/docs/api/errors/${code}`;
 
-/** A code's meaning and fix in our words; an unknown code is "Twilio code <n>" with Twilio's page, and reopens every field. */
+/** A code's meaning and fix in our words; an unknown code is "Twilio code <n>" with Twilio's page (reopenFields gives it the step's fields). */
 export function codeInfo(code: string): A2pCode & { link: string } {
   const known = A2P_CODES[code];
   if (known) return { ...known, link: errorPage(code) };
-  return { meaning: `Twilio code ${code}`, fix: "Read Twilio's page for this code, fix what it names, then resubmit.", fields: A2P_FIELD_KEYS, resubmittable: true, link: errorPage(code) };
+  return { meaning: `Twilio code ${code}`, fix: "Read Twilio's page for this code, fix what it names, then resubmit.", fields: [], resubmittable: true, link: errorPage(code) };
 }
 
-/** The fields "Fix and resubmit" reopens: those the codes name; none when any code cannot be resubmitted. */
-export function reopenFields(codes: string[]): A2pField[] {
+// The fields each Console step files (review I1): a rejection with no code, or a code we do not know, reopens the rejected step's own.
+export const BRAND_FIELDS: A2pField[] = [
+  "legal_name", "ein", "ein_issued_on", "business_type", "company_type", "stock_ticker", "stock_exchange", "brand_contact_email", "industry", "website",
+  "street", "city", "region", "postal_code", "country", "rep_first_name", "rep_last_name", "rep_title", "rep_email", "rep_phone", "mobile",
+];
+export const CAMPAIGN_FIELDS: A2pField[] = [
+  ...TEXT_FIELDS, "use_case", "privacy_url", "terms_url", "website", "has_embedded_links", "has_embedded_phone", "direct_lending", "restricted",
+];
+// A change to either is a new registration with its own fees (30915: a new brand type, not an edit), never a resubmission.
+const NEVER_REOPENED = new Set<A2pField>(["has_ein", "brand_type"]);
+
+/**
+ * The fields "Fix and resubmit" reopens: those the codes name, plus the rejected step's own fields when there is no code or one we do not
+ * know; never the EIN question or the registration type; none when any code cannot be resubmitted.
+ */
+export function reopenFields(codes: string[], step?: "brand" | "campaign"): A2pField[] {
   const infos = codes.map(codeInfo);
   if (infos.some((i) => !i.resubmittable)) return [];
-  return [...new Set(infos.flatMap((i) => i.fields))];
+  const unknown = codes.length === 0 || codes.some((code) => !A2P_CODES[code]);
+  const own = unknown && step ? (step === "brand" ? BRAND_FIELDS : CAMPAIGN_FIELDS) : [];
+  return [...new Set([...infos.flatMap((i) => i.fields), ...own])].filter((field) => !NEVER_REOPENED.has(field));
 }
 
 // ---------------------------------------------------------------- prefill from what Trifecta holds
@@ -534,6 +555,10 @@ const BRACKETS: Record<string, string> = {
   "invoice.pay_link": "[payment link]",
   "unsubscribe.link": "[unsubscribe link]",
 };
+
+// The marked part of a prefilled text the owner must replace; the review blocks the filing while any text still holds one.
+const PLACEHOLDER = "[Describe where customers give their mobile number and the unticked box they tick, with its page address.]";
+const PLACEHOLDER_MARK = /\[(Describe|Replace) [^\]]*\]/;
 
 export type PrefillFacts = { name: string; address: string | null; phone: string | null; email: string | null; bodies: string[] };
 
@@ -558,7 +583,8 @@ export function prefillFrom({ name, address, phone, email, bodies }: PrefillFact
     ...(email && { rep_email: email }),
     ...(phone && PHONE.test(phone) && { rep_phone: phone }),
     description: `${name} texts customers who gave us their number and asked to hear from us: replies to their questions, appointment confirmations and reminders, and follow-ups on their requests.`,
-    message_flow: `Customers give their mobile number on ${name}'s website form or in person, and tick an unticked box that says: "${name} may text me about my request. Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help."`,
+    // review M5: where and how people agree is the owner's to state; carriers check it (30909, 30924), so it starts as a marked placeholder
+    message_flow: `${PLACEHOLDER} Suggested wording for the box: "${name} may text me about my request. Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help."`,
     samples,
     help_message: `${name}: for help, ${contact}. Reply STOP to opt out.`,
     stop_message: `${name}: you will not get any more texts from us. Reply START to get them again.`,

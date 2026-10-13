@@ -39,7 +39,7 @@ import { readAccount, twilioAccountPoll } from "@/lib/connectors/twilio/account"
 import { inactiveCode, type TwilioAuth, twilioCredentials } from "@/lib/connectors/twilio/client";
 import { inboundUrl } from "@/lib/connectors/twilio/inbound";
 import { attachNumber, buyNumber, ensureService, findLocal, listNumbers, localPrice, readNumber, serviceNumbers } from "@/lib/connectors/twilio/numbers";
-import { ACCOUNT_SID, AUTH_TOKEN, INACTIVE_WORDS, type TwilioNumber } from "@/lib/connectors/twilio/spec";
+import { ACCOUNT_SID, AUTH_TOKEN, INACTIVE_WORDS, twilioCard, type TwilioNumber } from "@/lib/connectors/twilio/spec";
 import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
 import type { Json, TablesInsert } from "@/lib/database.types";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -327,10 +327,17 @@ const twilioConnectSchema = z.object({
 });
 
 // The owner's or admin's check, then the client's own database handle through the service role.
+// Funding and credit-repair clients text through GoHighLevel only (gate 2a): their card is hidden, and every Twilio action refuses them too
+// (review M2), so a direct call can never connect Twilio or take gate 5's provider.
+const TWILIO_NOT_FOR_PACK = "This client texts through GoHighLevel, so Twilio is not used here.";
+
 async function twilioAdmin<S extends z.ZodType<{ client_id: number }>>(schema: S, input: unknown) {
   const { data, supabase, userId } = await begin(schema, input);
   const client = data.client_id;
   await requireClientAdmin(supabase, userId, client);
+  const { data: row, error } = await supabase.from("clients").select("pack_key").eq("id", client).maybeSingle();
+  if (error) throw dbFailure(error, "check the client");
+  if (row?.pack_key && twilioCard.hiddenForPacks?.includes(row.pack_key)) throw fail(TWILIO_NOT_FOR_PACK);
   return { data, supabase, userId, db: scopedDb(createAdminSupabase(), client), client };
 }
 
@@ -389,9 +396,9 @@ export async function connectTwilio(input: { client_id: number; account_sid: str
     if (account.status !== "active") throw fail(`This Twilio account is ${["suspended", "closed"].includes(account.status) ? account.status : "not active"}. Fix it in Twilio first.`);
 
     // everything Twilio must accept comes first (review M1): a failure at Twilio writes nothing, so a previous connection stays as it was
-    const before = await db.select("messaging_settings", "twilio_account_sid, messaging_service_sid").maybeSingle();
+    const before = await db.select("messaging_settings", "twilio_account_sid, messaging_service_sid, a2p_provider").maybeSingle();
     if (before.error) throw dbFailure(before.error, "connect Twilio");
-    const was = before.data as { twilio_account_sid: string | null; messaging_service_sid: string | null } | null;
+    const was = before.data as { twilio_account_sid: string | null; messaging_service_sid: string | null; a2p_provider: string | null } | null;
     const sameAccount = was?.twilio_account_sid === auth.accountSid;
     let serviceSid: string;
     let onService: { sid: string; phone_number: string }[];
@@ -412,8 +419,8 @@ export async function connectTwilio(input: { client_id: number; account_sid: str
     if (was?.twilio_account_sid && !sameAccount) {
       const cleared = await db.delete("phone_numbers").eq("provider", "twilio");
       if (cleared.error) throw dbFailure(cleared.error, "connect Twilio");
-      const reset = await db.update("messaging_settings", { a2p_status: "not_started" }).eq("a2p_provider", "twilio");
-      if (reset.error) throw dbFailure(reset.error, "connect Twilio");
+      // through a2p_status_set, so the client and the agency's onboarding deal are told (review M4)
+      if (was.a2p_provider === "twilio") await setA2pStatus(db, "not_started");
     }
     const saved = await db.upsert("messaging_settings", { twilio_account_sid: auth.accountSid, messaging_service_sid: serviceSid }, { onConflict: "client_id" });
     if (saved.error) throw dbFailure(saved.error, "connect Twilio");
@@ -592,6 +599,16 @@ export async function buyTwilioNumber(input: { client_id: number; e164: string; 
 
 // ---------------------------------------------------------------- A2P help (engine Task 29)
 
+// A registration that starts over: every account-bound field and the fee tick go; the form is kept.
+async function resetRegistration(db: ScopedDb, what: string) {
+  const reset = await db.update("a2p_registrations", {
+    twilio_account_sid: null, mode: null, steps: {}, profile_sid: null, brand_sid: null, campaign_sid: null, brand_status: null, brand_identity_status: null,
+    campaign_status: null, rejection_codes: [], last_error_code: null, fees_accepted_at: null, fees_accepted_by: null, fees_brand_type: null, submitted_at: null,
+    checked_at: null, brand_resubmissions: 0, status_set_by: null, status_set_at: null,
+  });
+  if (reset.error) throw dbFailure(reset.error, what);
+}
+
 // After a Connect (Task 27 concern): another account than the registration's starts its steps over (that account's profile, brand and
 // campaign are not this one's; the form is kept); the same account again is read back at once, as Disconnect reset gate 5's status. A
 // failed read is logged by code and waits for the daily check.
@@ -600,14 +617,7 @@ async function a2pAfterConnect(db: ScopedDb, client: number, auth: TwilioAuth, s
   if (error) throw dbFailure(error, "connect Twilio");
   const account = (data as { twilio_account_sid: string | null } | null)?.twilio_account_sid;
   if (!account) return;
-  if (account !== auth.accountSid) {
-    const reset = await db.update("a2p_registrations", {
-      twilio_account_sid: null, mode: null, steps: {}, profile_sid: null, brand_sid: null, campaign_sid: null, brand_status: null, brand_identity_status: null,
-      campaign_status: null, rejection_codes: [], last_error_code: null, fees_accepted_at: null, fees_accepted_by: null, submitted_at: null, checked_at: null,
-    });
-    if (reset.error) throw dbFailure(reset.error, "connect Twilio");
-    return;
-  }
+  if (account !== auth.accountSid) return resetRegistration(db, "connect Twilio");
   try {
     await pollA2p(db, auth, serviceSid, Date.now() + 10_000);
   } catch (failure) {
@@ -622,6 +632,7 @@ async function a2pAfterConnect(db: ScopedDb, client: number, auth: TwilioAuth, s
 const A2P_TICK_FIRST = "Tick the line on Twilio's fees first: nothing is filed until you do.";
 const A2P_NO_FORM = "Save the form first.";
 const A2P_WITH_TWILIO = "Twilio has this registration now. Change it in your Twilio Console.";
+const A2P_NEW_TYPE = "The registration type changed after the fees were accepted, so this is a new registration. Tick the line on its fees, then press Submit.";
 const A2P_NO_RESUBMIT = "Carriers do not accept this registration again as it is, so it cannot be resubmitted. Each code above says why.";
 
 export type A2pStepState = { step: A2pStep; mode: "api" | "console"; done: StepDone | null; open: boolean; byHand: boolean; waiting: string | null; sidLabel: string; guide: StepGuide };
@@ -636,6 +647,7 @@ export type A2pView = {
   steps: A2pStepState[];
   rejection: { code: string; meaning: string; fix: string; link: string; resubmittable: boolean }[];
   reopen: A2pField[];
+  resubmitNote: string | null;
   offService: { e164: string; provider_ref: string }[];
   timeline: string;
 };
@@ -649,14 +661,19 @@ const formOf = (r: Registration | null): A2pDraft => {
   const parsed = a2pDraftSchema.safeParse(r?.form ?? {});
   return parsed.success ? parsed.data : {};
 };
-// a rejection with no code (set by hand) reopens every field
-const reopenOf = (r: Registration): A2pField[] => (r.rejection_codes.length ? reopenFields(r.rejection_codes) : A2P_FIELD_KEYS);
+// The step Twilio rejected, and the fields Fix and resubmit may change (review I1): computed from that step while its rejection stands
+// (the step still marked done), never from a code list a resubmission cleared; none once the fix is under way.
+const failedStep = (r: Registration): "brand" | "campaign" | null =>
+  r.brand_status === "FAILED" ? "brand" : r.campaign_status === "FAILED" ? "campaign" : null;
+const reopenOf = (r: Registration): A2pField[] => {
+  const step = failedStep(r);
+  return step && stepsOf(r)[step] ? reopenFields(r.rejection_codes, step) : [];
+};
 const resubmittable = (r: Registration) => r.rejection_codes.every((code) => codeInfo(code).resubmittable);
 const brandTypeOf = (d: A2pDraft): BrandType => d.brand_type ?? (d.has_ein === "no" ? "sole_proprietor" : "low_volume_standard");
 
 // Gate 5's status through a2p_status_set (once per change it tells the client and the agency's onboarding deal); not before Twilio has it.
 async function setA2pStatus(db: ScopedDb, status: A2pStatus) {
-  if (status === "not_started") return;
   const set = await db.rpc("a2p_status_set", { p_status: status, p_label: statusLabel(status) });
   if (set.error) throw dbFailure(set.error, "save the A2P status");
 }
@@ -731,8 +748,9 @@ export async function loadA2p(input: { client_id: number }): Promise<ActionResul
           const info = codeInfo(code);
           return { code, meaning: info.meaning, fix: info.fix, link: info.link, resubmittable: info.resubmittable };
         }),
-        // Fix and resubmit while Twilio's rejection stands (the failed step is still marked done); none once the fix is under way
-        reopen: r && registrationStatus(r) === "rejected" && done[r.brand_status === "FAILED" ? "brand" : "campaign"] ? reopenOf(r) : [],
+        reopen: r && registrationStatus(r) === "rejected" ? reopenOf(r) : [],
+        // review M7: Twilio says the fourth brand resubmission may cost a fee (error 21724)
+        resubmitNote: (r?.brand_resubmissions ?? 0) >= 3 ? `This brand has been resubmitted ${r!.brand_resubmissions} times. Twilio says a further resubmission may cost a fee (Twilio code 21724).` : null,
         offService,
         timeline: TIMELINE,
       },
@@ -752,8 +770,8 @@ export async function saveA2pForm(input: { client_id: number; form: A2pDraft }):
     const r = await a2pRegistration(db);
     let form: A2pDraft = data.form;
     if (r?.fees_accepted_at) {
-      if (registrationStatus(r) !== "rejected") throw fail(A2P_WITH_TWILIO);
-      const reopen = new Set<string>(reopenOf(r));
+      const reopen = new Set<string>(registrationStatus(r) === "rejected" ? reopenOf(r) : []);
+      if (reopen.size === 0) throw fail(A2P_WITH_TWILIO);
       const sent = data.form as Record<string, unknown>;
       const stored = formOf(r) as Record<string, unknown>;
       form = Object.fromEntries(A2P_FIELD_KEYS.map((key) => [key, reopen.has(key) ? sent[key] : stored[key]]).filter(([, v]) => v !== undefined)) as A2pDraft;
@@ -783,6 +801,12 @@ export async function submitA2p(input: { client_id: number; fees_accepted: boole
     const { data, db, userId, client } = await twilioAdmin(submitSchema, input);
     const r = await a2pRegistration(db);
     if (!r) throw fail(A2P_NO_FORM);
+    // the type changed around the form after the fees were accepted (review I1): that is a new registration with its own fees
+    if (r.fees_accepted_at && r.fees_brand_type && brandTypeOf(formOf(r)) !== r.fees_brand_type) {
+      await resetRegistration(db, "submit the registration");
+      if (registrationStatus(r) !== "not_started") await setA2pStatus(db, "not_started");
+      throw fail(A2P_NEW_TYPE);
+    }
     const rejected = !!r.fees_accepted_at && registrationStatus(r) === "rejected";
     if (r.fees_accepted_at && !rejected) return { ok: true, data: { submitted: true, problems: [] } }; // pressed twice: nothing more to do
     if (rejected && !resubmittable(r)) throw fail(A2P_NO_RESUBMIT);
@@ -797,7 +821,9 @@ export async function submitA2p(input: { client_id: number; fees_accepted: boole
       // the rejected part and every step after it open again; the statuses stay what Twilio says until the step is marked again
       const from = r.brand_status === "FAILED" ? "brand" : "campaign";
       const steps = Object.fromEntries(Object.entries(stepsOf(r)).filter(([step]) => A2P_STEPS.indexOf(step as A2pStep) < A2P_STEPS.indexOf(from)));
-      saved = await db.update("a2p_registrations", { steps, rejection_codes: [] }).select("client_id");
+      saved = await db
+        .update("a2p_registrations", { steps, rejection_codes: [], ...(from === "brand" && { brand_resubmissions: r.brand_resubmissions + 1 }) })
+        .select("client_id");
     } else {
       saved = await db
         .update("a2p_registrations", {
@@ -806,6 +832,7 @@ export async function submitA2p(input: { client_id: number; fees_accepted: boole
           mode: "guided",
           fees_accepted_at: new Date().toISOString(),
           fees_accepted_by: userId,
+          fees_brand_type: brandTypeOf(parsed),
           twilio_account_sid: auth.accountSid,
         })
         .select("client_id");
@@ -878,7 +905,7 @@ export async function markA2pStepDone(input: { client_id: number; step: A2pStep;
       .select("client_id");
     if (saved.error) throw dbFailure(saved.error, "save the step");
     const status = registrationStatus(next);
-    await setA2pStatus(db, status);
+    if (status !== "not_started") await setA2pStatus(db, status);
     return { ok: true, data: { status, read: !!found } };
   });
 }
@@ -902,7 +929,7 @@ export async function setA2pStatusByHand(input: {
   codes?: string[];
 }): Promise<ActionResult<{ status: A2pStatus }>> {
   return attempt(async () => {
-    const { data, db } = await twilioAdmin(byHandSchema, input);
+    const { data, db, userId } = await twilioAdmin(byHandSchema, input);
     const r = await a2pRegistration(db);
     if (!r || stepsOf(r)[data.step]?.read !== false) throw fail("Twilio's own status is read every day for this step, so it is not set by hand.");
     const value = BY_HAND[data.step][data.status];
@@ -911,10 +938,12 @@ export async function setA2pStatusByHand(input: {
       data.step === "brand"
         ? { brand_status: value, brand_identity_status: data.status === "approved" ? "VERIFIED" : r.brand_identity_status, rejection_codes: codes }
         : { campaign_status: value, rejection_codes: codes };
-    const saved = await db.update("a2p_registrations", changes).select("client_id");
+    // review M3: who said what Twilio shows, and when (an owner's "Approved" opens gate 5, EN123)
+    const traced = { ...changes, status_set_by: userId, status_set_at: new Date().toISOString() };
+    const saved = await db.update("a2p_registrations", traced).select("client_id");
     if (saved.error) throw dbFailure(saved.error, "save the status");
     const status = registrationStatus({ ...r, ...changes });
-    await setA2pStatus(db, status);
+    if (status !== "not_started") await setA2pStatus(db, status);
     return { ok: true, data: { status } };
   });
 }

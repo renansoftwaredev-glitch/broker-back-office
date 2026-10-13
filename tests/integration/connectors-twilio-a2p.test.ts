@@ -426,6 +426,7 @@ test("a reconnect to the same account reads the registration again at once; anot
   // Disconnect resets gate 5's status (Task 27); connecting the same account again reads it back without waiting a day
   expect(await as(owner, () => disconnectProvider({ client_id: c, provider: "twilio" }))).toMatchObject({ ok: true });
   expect((await statusOf(c))!.a2p_status).toBe("not_started");
+  expect(fx.a2pEvents(c)).toHaveLength(3); // submitted, approved, not started: the Disconnect was told through a2p_status_set (review M4)
   expect(await as(owner, () => connectTwilio({ client_id: c, account_sid: account.sid, auth_token: account.token }))).toMatchObject({ ok: true });
   expect(await statusOf(c)).toEqual({ a2p_status: "approved", a2p_provider: "twilio" });
   // another account: its registration is not this one's, so the steps and the fee tick start over (the form is kept)
@@ -435,9 +436,10 @@ test("a reconnect to the same account reads the registration again at once; anot
   expect(row).toMatchObject({ steps: {}, brand_sid: null, campaign_sid: null, brand_status: null, campaign_status: null, fees_accepted_at: null, rejection_codes: [] });
   expect((row.form as A2pDraft).legal_name).toBe("Acme Heating LLC");
   expect((await statusOf(c))!.a2p_status).toBe("not_started");
+  expect(fx.a2pEvents(c)).toHaveLength(5); // approved again on the reconnect, then not started for the other account (review M4)
 });
 
-test("a rejection the owner enters by hand with no code reopens every field, and Fix and resubmit opens the step again", async () => {
+test("a campaign-only rejection entered by hand reopens the campaign's own fields only, never the registration type, and Fix and resubmit opens the step again (review I1)", async () => {
   const { c, site, account, service } = await connected("A2P rejected by hand");
   await submitted(c, site);
   expect(await mark(c, "profile", twilio.addProfile(account))).toMatchObject({ ok: true });
@@ -448,10 +450,86 @@ test("a rejection the owner enters by hand with no code reopens every field, and
   expect(await as(owner, () => setA2pStatusByHand({ client_id: c, step: "campaign", status: "rejected" }))).toEqual({ ok: true, data: { status: "rejected" } });
   const shown = await view(c);
   expect(shown.rejection).toEqual([]);
-  expect(shown.reopen.length).toBeGreaterThan(30); // every field: Twilio's reason is only in the Console
+  // no code: the rejected step's own fields, never the EIN question or the registration type (a change there is a new registration)
+  expect(shown.reopen).toEqual(expect.arrayContaining(["description", "message_flow", "samples", "help_message", "stop_message", "privacy_url"]));
+  for (const field of ["has_ein", "brand_type", "legal_name", "ein"]) expect(shown.reopen, field).not.toContain(field);
+  // a by-hand rejection cannot change the registration type (or the brand) through the form
+  const tried = form(site, { brand_type: "standard", use_case: "MIXED", legal_name: "Other Name LLC", description: `${form(site).description!} We also send booking links.` });
+  expect(await as(owner, () => saveA2pForm({ client_id: c, form: tried }))).toMatchObject({ ok: true });
+  const kept = (await registration(c))!;
+  expect(kept.brand_type).toBe("low_volume_standard");
+  expect(kept.form).toMatchObject({ brand_type: "low_volume_standard", legal_name: "Acme Heating LLC", description: tried.description });
   expect(await as(owner, () => submitA2p({ client_id: c, fees_accepted: false }))).toEqual({ ok: true, data: { submitted: true, problems: [] } });
+  // once the fix is under way the form is the Console's again: nothing else changes here
+  expect(await as(owner, () => saveA2pForm({ client_id: c, form: form(site) }))).toEqual({ ok: false, error: "Twilio has this registration now. Change it in your Twilio Console." });
   const again = await view(c);
   expect(again.steps.find((s) => s.step === "campaign")).toMatchObject({ open: true, done: null });
   expect(again.reopen).toEqual([]); // the fix is under way: no second Fix and resubmit
   expect(await mark(c, "campaign", CAMPAIGN_SID)).toEqual({ ok: true, data: { status: "submitted", read: false } });
+});
+
+test("an unknown code on a failed brand reopens the brand's own fields only (review I1)", async () => {
+  const { c, site, account } = await connected("A2P unknown code");
+  await submitted(c, site);
+  await mark(c, "profile", twilio.addProfile(account));
+  const brand = twilio.addBrand(account, { status: "FAILED", errors: [{ error_code: 30999, description: "something new" }] });
+  expect(await mark(c, "brand", brand.sid)).toMatchObject({ ok: true, data: { status: "rejected" } });
+  const shown = await view(c);
+  expect(shown.rejection).toEqual([expect.objectContaining({ code: "30999", meaning: "Twilio code 30999" })]);
+  expect(shown.reopen).toEqual(expect.arrayContaining(["legal_name", "ein", "street", "rep_email"]));
+  for (const field of ["has_ein", "brand_type", "description", "samples"]) expect(shown.reopen, field).not.toContain(field);
+});
+
+test("a form whose registration type no longer matches the fees accepted is a new registration that needs a new tick (review I1)", async () => {
+  const { c, site } = await connected("A2P type changed");
+  await submitted(c, site);
+  expect((await registration(c))!.fees_brand_type).toBe("low_volume_standard");
+  // written around the form (row-level security lets an owner write form and brand_type)
+  ok(await owner.client.from("a2p_registrations").update({ brand_type: "standard", form: form(site, { brand_type: "standard", use_case: "MIXED" }) }).eq("client_id", c).select("client_id"), "change the type");
+  expect(await as(owner, () => submitA2p({ client_id: c, fees_accepted: false }))).toEqual({
+    ok: false,
+    error: "The registration type changed after the fees were accepted, so this is a new registration. Tick the line on its fees, then press Submit.",
+  });
+  expect((await registration(c))!).toMatchObject({ fees_accepted_at: null, fees_brand_type: null, steps: {} });
+  expect((await view(c)).fees!.line).toBe(feeLine("standard"));
+  expect(await as(owner, () => submitA2p({ client_id: c, fees_accepted: true }))).toEqual({ ok: true, data: { submitted: true, problems: [] } });
+  expect((await registration(c))!.fees_brand_type).toBe("standard");
+});
+
+test("a funding or credit-repair client cannot use Twilio or its A2P help: their texts go through GoHighLevel (review M2)", async () => {
+  const words = "This client texts through GoHighLevel, so Twilio is not used here.";
+  for (const pack of ["funding", "credit-repair"]) {
+    const c = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `A2P ${pack} ${randomUUID().slice(0, 6)}`, pack_key: pack }).select("id").single(), "make a client").id;
+    const account = twilio.addAccount();
+    expect(await as(owner, () => connectTwilio({ client_id: c, account_sid: account.sid, auth_token: account.token })), pack).toEqual({ ok: false, error: words });
+    expect(await as(owner, () => loadA2p({ client_id: c })), pack).toEqual({ ok: false, error: words });
+    expect(await as(owner, () => saveA2pForm({ client_id: c, form: form("https://x.example") })), pack).toEqual({ ok: false, error: words });
+    expect(account.services, pack).toEqual([]);
+  }
+});
+
+test("an owner's own status is traced to the member who set it (review M3)", async () => {
+  const { c, site, account } = await connected("A2P traced");
+  await submitted(c, site);
+  await mark(c, "profile", twilio.addProfile(account));
+  await mark(c, "brand", `BN${"7".repeat(32)}`);
+  expect(await as(owner, () => setA2pStatusByHand({ client_id: c, step: "brand", status: "approved" }))).toMatchObject({ ok: true });
+  const row = (await registration(c))!;
+  expect(row.status_set_by).toBe(owner.id);
+  expect(Date.now() - Date.parse(row.status_set_at!)).toBeLessThan(60_000);
+});
+
+test("from the third brand resubmission the card says a further one may cost a fee (review M7)", async () => {
+  const { c, site, account } = await connected("A2P resubmissions");
+  await submitted(c, site);
+  await mark(c, "profile", twilio.addProfile(account));
+  const brand = twilio.addBrand(account, { status: "FAILED", errors: [{ error_code: 30918, description: "name" }] });
+  for (let round = 1; round <= 3; round++) {
+    expect(await mark(c, "brand", brand.sid)).toMatchObject({ ok: true, data: { status: "rejected" } });
+    expect((await view(c)).resubmitNote, `round ${round}`).toBeNull();
+    expect(await as(owner, () => submitA2p({ client_id: c, fees_accepted: false }))).toMatchObject({ ok: true, data: { submitted: true } });
+  }
+  expect((await registration(c))!.brand_resubmissions).toBe(3);
+  expect(await mark(c, "brand", brand.sid)).toMatchObject({ ok: true, data: { status: "rejected" } });
+  expect((await view(c)).resubmitNote).toBe("This brand has been resubmitted 3 times. Twilio says a further resubmission may cost a fee (Twilio code 21724).");
 });

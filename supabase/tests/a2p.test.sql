@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(39);
+select plan(48);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -150,18 +150,47 @@ reset role;
 select is((select count(*) from pg_temp.a2p_events((select hq from fx))), 2::bigint, 'and a deal outside the alert client hears nothing');
 select is((select count(*) from pg_temp.a2p_events((select b from fx))), 1::bigint, 'B''s own deal hears nothing either (B''s event is its own)');
 
+-- ---------------------------------------------------------------- fix round 1 (review I1, M2, M3, M4, M7)
+
+select throws_ok($$update a2p_registrations set fees_brand_type = 'enterprise' where client_id = (select a from fx)$$, '23514', null,
+  'the brand type the fees were accepted for is one of the three (I1)');
+select ok(exists (select 1 from pg_indexes where schemaname = 'public' and tablename = 'a2p_registrations' and indexdef like '%(status_set_by)%'),
+  'status_set_by is indexed (EF28, M3)');
+select is((select brand_resubmissions from a2p_registrations where client_id = (select a from fx)), 0, 'brand resubmissions start at 0 (M7)');
+select is((select count(*) from information_schema.column_privileges
+           where table_schema = 'public' and table_name = 'a2p_registrations' and grantee = 'authenticated' and privilege_type in ('INSERT', 'UPDATE')
+             and column_name in ('fees_brand_type', 'status_set_by', 'status_set_at', 'brand_resubmissions')),
+  0::bigint, 'members write none of the new columns');
+
+-- M2: a client texting through GoHighLevel keeps GoHighLevel's registration in gate 5
+insert into clients (agency_id, name, created_at) select agency_id, 'G', now() - interval '1 day' from clients where name = 'A';
+insert into messaging_settings (client_id, sms_provider, a2p_status, a2p_provider) select id, 'ghl', 'approved', 'ghl' from clients where name = 'G';
+set local role service_role;
+select ok(not a2p_status_set((select id from clients where name = 'G'), 'submitted', 'Submitted'), 'a GoHighLevel texter''s status is not set from Twilio');
+reset role;
+select is((select array[a2p_status, a2p_provider] from messaging_settings s join clients c on c.id = s.client_id where c.name = 'G'), array['approved', 'ghl'],
+  'its provider and status stay GoHighLevel''s');
+
+-- M4: a Disconnect tells the client and the onboarding deal that gate 5 is back to not started
+update client_billing set onboarding_opportunity_id = (select deal from fx) where client_id = (select a from fx);
+insert into connections (client_id, provider, status) select a, 'twilio', 'connected' from fx;
+delete from connections where client_id = (select a from fx) and provider = 'twilio';
+select is((select a2p_status from messaging_settings where client_id = (select a from fx)), 'not_started', 'a Disconnect resets gate 5');
+select is((select label from pg_temp.a2p_events((select hq from fx)) limit 1), 'Not started', 'and the onboarding deal hears it');
+select is((select label from pg_temp.a2p_events((select a from fx)) limit 1), 'Not started', 'and the client');
+
 -- a Deleted client emits nothing (EN100-EN102); a Deleted alert client hears nothing
 update client_billing set onboarding_opportunity_id = (select deal from fx) where client_id = (select a from fx);
 update clients set deleted_at = now() where id = (select hq from fx);
 set local role service_role;
 select ok(a2p_status_set((select a from fx), 'suspended', 'Suspended'), 'a suspension is a change');
 reset role;
-select is((select count(*) from pg_temp.a2p_events((select hq from fx))), 2::bigint, 'a Deleted alert client hears nothing');
+select is((select count(*) from pg_temp.a2p_events((select hq from fx))), 3::bigint, 'a Deleted alert client hears nothing');
 update clients set deleted_at = now() where id = (select a from fx);
 set local role service_role;
 select ok(a2p_status_set((select a from fx), 'approved', 'Approved'), 'a Deleted client''s status still changes');
 reset role;
-select is((select count(*) from pg_temp.a2p_events((select a from fx))), 4::bigint, 'but a Deleted client emits nothing');
+select is((select count(*) from pg_temp.a2p_events((select a from fx))), 5::bigint, 'but a Deleted client emits nothing');
 
 select * from finish();
 rollback;

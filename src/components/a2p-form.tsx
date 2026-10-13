@@ -80,6 +80,7 @@ export function A2pSection({ clientId }: { clientId: number }) {
       <h3 id={`${errorId}-title`} className="text-base font-semibold">Business texting registration (A2P 10DLC)</h3>
       <p className="text-sm">{view.statusWords}</p>
       {view.note && <p className="text-sm">{view.note}</p>}
+      {view.resubmitNote && <p className="text-sm">{view.resubmitNote}</p>}
       <p className="meta">{view.timeline}</p>
       {(view.rejection.length > 0 || view.reopen.length > 0) && !fixing && <Rejection view={view} onFix={() => setFixing(true)} />}
       {editing && (

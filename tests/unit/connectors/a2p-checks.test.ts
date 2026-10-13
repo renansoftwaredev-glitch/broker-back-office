@@ -336,3 +336,42 @@ describe("the status (EN124)", () => {
     expect(status("APPROVED", "VERIFIED", "sole_proprietor", "VERIFIED")).toBe("approved");
   });
 });
+
+describe("fix round 1 (review I1, M5, M6)", () => {
+  test("Fix and resubmit never reopens the EIN question or the registration type; an unknown or missing code reopens the rejected step's own fields", () => {
+    expect(reopenFields(["30915"], "brand")).toEqual([]);
+    for (const step of ["brand", "campaign"] as const) {
+      for (const codes of [[], ["30999"]]) {
+        const fields = reopenFields(codes, step);
+        expect(fields, `${step} ${codes}`).not.toContain("has_ein");
+        expect(fields, `${step} ${codes}`).not.toContain("brand_type");
+      }
+    }
+    expect(reopenFields([], "brand")).toEqual(expect.arrayContaining(["legal_name", "ein", "street", "rep_email"]));
+    expect(reopenFields([], "brand")).not.toContain("samples");
+    expect(reopenFields([], "campaign")).toEqual(expect.arrayContaining(["description", "message_flow", "samples", "privacy_url", "has_embedded_links"]));
+    expect(reopenFields([], "campaign")).not.toContain("legal_name");
+    expect(reopenFields(["30893", "30999"], "campaign")).toEqual(expect.arrayContaining(["samples", "description"]));
+  });
+
+  test("the prefilled opt-in is a marked placeholder the owner must replace, and the review blocks it until they do", () => {
+    const form = prefillFrom({ name: "Acme Heating LLC", address: null, phone: "+13125550100", email: null, bodies: [] });
+    expect(form.message_flow).toMatch(/^\[Describe /);
+    const problem = reviewA2p({ ...good(), message_flow: form.message_flow }, SITE, NOW).find((p) => p.rule === "placeholder");
+    expect(problem).toMatchObject({ fields: ["message_flow"], warning: false });
+    expect(problem!.words).toMatch(/^Replace the part in brackets/);
+    // brackets for the parts of a sample that change are not a placeholder
+    expect(rules().includes("placeholder")).toBe(false);
+  });
+
+  test("a direct lender's \"loan offer\" sample and a restaurant's wine or beer sample are refused, with words to reword them (review M6, [A])", () => {
+    const lender = review({ direct_lending: "yes", description: `${good().description!} Direct Lending: we make our own loans.`, samples: [good().samples![0]!, "Acme Heating LLC: your loan offer is ready to review. Reply STOP to opt out."] });
+    expect(lender.find((p) => p.code === "30942")).toMatchObject({ rule: "content_class", warning: false });
+    expect(lender.find((p) => p.code === "30942")!.words).toMatch(/change the wording/);
+    for (const drink of ["wine", "beer"]) {
+      const bar = review({ samples: [good().samples![0]!, `Acme Heating LLC: tonight's ${drink} special is on the menu at our bistro.`] });
+      expect(bar.find((p) => p.code === "30955"), drink).toMatchObject({ rule: "content_class", warning: false });
+      expect(bar.find((p) => p.code === "30955")!.words, drink).toMatch(/change the wording/);
+    }
+  });
+});

@@ -119,9 +119,11 @@ export type Registration = {
   campaign_status: string | null;
   rejection_codes: string[];
   fees_accepted_at: string | null;
+  fees_brand_type: string | null;
+  brand_resubmissions: number;
 };
 export const REGISTRATION_COLUMNS =
-  "brand_type, form, steps, profile_sid, brand_sid, campaign_sid, brand_status, brand_identity_status, campaign_status, rejection_codes, fees_accepted_at";
+  "brand_type, form, steps, profile_sid, brand_sid, campaign_sid, brand_status, brand_identity_status, campaign_status, rejection_codes, fees_accepted_at, fees_brand_type, brand_resubmissions";
 
 export function stepsOf(r: Pick<Registration, "steps">): Partial<Record<A2pStep, StepDone>> {
   const raw = typeof r.steps === "object" && r.steps !== null ? (r.steps as Record<string, unknown>) : {};

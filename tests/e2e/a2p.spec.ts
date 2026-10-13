@@ -92,10 +92,15 @@ test.describe.serial("a2p", () => {
     const problems = form.getByRole("list", { name: "What to fix before filing" });
     await expect(problems).toContainText("The privacy policy allows sharing information with third parties.");
     await expect(problems).toContainText("(carrier code 30932)");
+    // the prefilled opt-in is a marked placeholder until the owner says what really happens (review M5)
+    await expect(problems).toContainText('Replace the part in brackets that starts "[Describe"');
     await form.getByText("Twilio charges our Twilio account").click(); // the tick
     await expect(form.getByRole("button", { name: "Submit" })).toBeDisabled(); // not while the review names a problem
 
-    // the owner fixes the policy on the website, and checks again
+    // the owner fixes the policy on the website, states the opt-in, and checks again
+    await form
+      .getByLabel("How customers agree to texts (opt-in)")
+      .fill(`Customers enter their number on the booking form at ${SITE}/book and tick an unticked box: "E2E A2P may text me about my visit. Message frequency varies. Message and data rates may apply. Reply STOP to opt out, HELP for help."`);
     twilio.sites.set(`${SITE}/privacy`, { status: 200, body: "<p>Mobile numbers and text consent are not shared with third parties or affiliates for marketing.</p>" });
     await form.getByRole("button", { name: "Save and check" }).click();
     await expect(form.getByRole("status").filter({ hasText: "Saved. Nothing blocks the filing." })).toBeVisible();
