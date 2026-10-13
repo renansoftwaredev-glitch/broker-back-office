@@ -49,7 +49,12 @@ const inHours = (hours: number) => {
   if (hours % 24 === 0) return `in ${hours / 24} ${hours === 24 ? "day" : "days"}`;
   return `in ${hours} ${hours === 1 ? "hour" : "hours"}`;
 };
-const who = (to: "owners_and_admins" | { user_id: string }) => (to === "owners_and_admins" ? "the owners and admins" : "one team member");
+const who = (to: "owners_and_admins" | "assigned" | { user_id: string }) =>
+  to === "owners_and_admins" ? "the owners and admins" : to === "assigned" ? "the assigned person" : "one team member";
+// "Notify the team" (Task 21, Task 82): the ways a step tells the team. Texts to the team are not built (EN136).
+export const NOTICE_CHANNELS = ["task", "email", "in_app"] as const;
+const NOTICE_WAYS = { task: "a task", email: "an email", in_app: "an alert in the app" } as const;
+const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
 const placeholders = "You can use values like {{contact.first_name}}.";
 
@@ -137,11 +142,25 @@ const coreActions: ActionSpec[] = [
     connector: "core",
     group: "Messages",
     label: "Notify the team",
-    params: z.strictObject({ to: z.union([z.literal("owners_and_admins"), z.strictObject({ user_id: userId })], "Choose who to tell") }),
-    delivery: "at_most_once", // the staff email is never sent twice; the task is keyed by the step
+    // Task 21's { to } is a task and an email with Task 21's own words (channels' default, no message)
+    params: z.strictObject({
+      to: z.union([z.literal("owners_and_admins"), z.literal("assigned"), z.strictObject({ user_id: userId })], "Choose who to tell"),
+      channels: z
+        .array(z.enum(NOTICE_CHANNELS, "Choose a task, an email or an alert in the app"), "Choose how to tell them")
+        .min(1, "Choose at least one way to tell them")
+        .refine((ways) => new Set(ways).size === ways.length, "Choose each way once")
+        .default(["task", "email"]),
+      message: text("a message", 300).optional(),
+    }),
+    delivery: "at_most_once", // the staff email is never sent twice; the task and the alerts are keyed by the step
     defaultOnFail: "stop",
-    fields: [{ key: "to", label: "Who to tell", input: "user", help: "A team member, or the owners and admins." }],
-    describe: ({ to }) => `Create a task and email ${who(to)}`,
+    textFields: ["message"],
+    fields: [
+      { key: "to", label: "Who to tell", input: "user", help: "The assigned person is the deal's owner for a deal, else the contact's owner; with nobody assigned, the owners and admins are told." },
+      { key: "channels", label: "How", input: "checkbox", options: [...NOTICE_CHANNELS], ticked: ["task", "email"], help: "Texts to the team are not available yet." },
+      { key: "message", label: "Message", input: "textarea", help: `What the task and the alert say. ${placeholders} Leave it empty to say which workflow asks them to follow up.` },
+    ],
+    describe: ({ to, channels }) => `Tell ${who(to)} with ${listed(channels.map((way) => NOTICE_WAYS[way]))}`,
   }),
   // Task 23: the morning summary to the team (purpose internal, as a staff notice: no consent gate, quiet hours or sending hours). Its
   // numbers come from client_daily_digest only, in one fixed sentence (executors.ts digestSentence).

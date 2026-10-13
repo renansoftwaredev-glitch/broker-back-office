@@ -154,9 +154,11 @@ describe("listActions", () => {
 const ACTION_SAMPLES: [string, unknown][] = [
   ["send_email", { subject: "Hi", body: "Hello there" }],
   ["send_sms", { body: "Hello there" }],
-  ["internal_notice", { to: "owners_and_admins" }],
+  // Task 21's { to } reads as a task and an email (definition.test.ts); these are the shapes the builder stores (Task 82)
+  ["internal_notice", { to: "owners_and_admins", channels: ["task", "email"] }],
   ["calendar.create_event", {}],
-  ["internal_notice", { to: { user_id: USER } }],
+  ["internal_notice", { to: { user_id: USER }, channels: ["task", "email"] }],
+  ["internal_notice", { to: "assigned", channels: ["in_app"], message: "New lead: {{contact.first_name}}" }],
   ["digest.send", { to: "owners_and_admins", skip_if_empty: true }],
   ["create_task", { title: "Call", due_in_hours: 1 }],
   ["create_task", { title: "Call" }],

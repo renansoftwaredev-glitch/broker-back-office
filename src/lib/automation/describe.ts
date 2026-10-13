@@ -163,6 +163,8 @@ export const REASON_TEXT: Record<string, string> = {
   // the daily summary (Task 23)
   DIGEST_EMPTY: "there was nothing to report for the day",
   NO_EMAIL_SENDER: "no email is connected for this client",
+  // "Notify the team" to the assigned person (Task 82)
+  ASSIGNED_NONE: "nobody is assigned, so owners and admins were told",
   CALENDAR_SCOPE_MISSING: "Google was connected without permission to add calendar events: connect Google again and allow it",
   CALENDAR_HTTP_401: "Google Calendar refused the connection: connect Google again and allow adding calendar events",
   CALENDAR_HTTP_403: "Google Calendar refused the event: the Google account does not allow it",
@@ -490,6 +492,8 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
       if (detail.skipped === "has_owner") return "Skipped: already has an owner"; // an owner step's turns, only for those with no owner yet
       // Task 22 review I2: a booking the calendar brought in; Task 23: a daily summary with nothing to report, or no email to send it with
       if (e.reason_code && DONE_SKIPPED.has(e.reason_code)) return `Skipped: ${reason}`;
+      // Task 82: "Notify the team" told the owners and admins because nobody is assigned
+      if (e.reason_code === "ASSIGNED_NONE") return `Done: ${name} (${reason})`;
       // Task 28b (EN128): a workflow turned off what the contact set by opting out; the line names it
       if (typeof detail.dnd_removed === "string" && Object.hasOwn(DND_REMOVED, detail.dnd_removed)) return `Done: ${name} (${DND_REMOVED[detail.dnd_removed]})`;
       return e.test ? `Test: would do «${name}». Nothing was changed.` : `Done: ${name}`;

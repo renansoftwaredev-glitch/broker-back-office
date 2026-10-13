@@ -26,6 +26,7 @@ const NOT_REASONS: Record<string, string> = {
   PST: "a time zone abbreviation the zone check refuses",
   UTF8: "an encoding",
   YYYY_MM: "a date pattern for partition names",
+  YYYYMMDDHH24: "a date pattern: the hour in the key of the alerts' hourly summary line (Task 82)",
   INSERT: "a trigger operation",
   DELETE: "a trigger operation",
   ECONNREFUSED: "Node's own error name; mapped to <provider>_NETWORK before anything is stored",

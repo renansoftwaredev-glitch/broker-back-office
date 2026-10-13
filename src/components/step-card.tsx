@@ -341,9 +341,9 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
       );
     }
     case "user": {
-      // internal_notice's "to" also offers the owners and admins together
+      // internal_notice's "to" also offers the owners and admins together, and the run's assigned person (Task 82)
       const everyone = field.key === "to";
-      const current = value === "owners_and_admins" ? "owners_and_admins" : typeof value === "object" && value !== null ? String((value as { user_id?: unknown }).user_id ?? "") : text;
+      const current = value === "owners_and_admins" || value === "assigned" ? value : typeof value === "object" && value !== null ? String((value as { user_id?: unknown }).user_id ?? "") : text;
       return (
         <SelectField
           id={id}
@@ -352,11 +352,12 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
           value={current}
           onChange={(event) => {
             const picked = event.target.value;
-            set(!picked ? undefined : everyone ? (picked === "owners_and_admins" ? picked : { user_id: picked }) : picked);
+            set(!picked ? undefined : everyone ? (picked === "owners_and_admins" || picked === "assigned" ? picked : { user_id: picked }) : picked);
           }}
         >
           <option value="">Choose a person</option>
           {everyone && <option value="owners_and_admins">The owners and admins</option>}
+          {everyone && <option value="assigned">The assigned person</option>}
           {options.team.map((member) => <option key={member.id} value={member.id}>{member.email}</option>)}
         </SelectField>
       );
@@ -405,7 +406,7 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
     case "checkbox": {
       // no options: one tick for a yes-or-no value (the daily summary's "Skip a day with nothing to report", Task 23)
       if (!field.options) return <Check id={id} label={field.label} checked={value === undefined ? field.checked === true : value === true} onChange={(on) => set(on)} />;
-      const ticked = Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+      const ticked = Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : (field.ticked ?? []);
       // a funding or credit-repair client's amounts never leave (EN10): not offered, and shown only to be unticked
       const offered = (field.options ?? []).filter((o) => !statusOnly || !(STATUS_ONLY_REFUSED as readonly string[]).includes(o) || ticked.includes(o));
       // EN57: the chosen webhook's allow-list decides what leaves; a value it does not allow is marked, so a tick that sends nothing is no surprise

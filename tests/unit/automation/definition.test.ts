@@ -776,3 +776,40 @@ describe("fitSubject", () => {
     expect(fitSubject(draft(["appointment.booked", "appointment.changed"]), draft(["appointment.booked"])).settings.subject).toBe("contact");
   });
 });
+
+// "Notify the team" (Task 21, extended by Task 82): who (the owners and admins, the assigned person or one member), how (a task, an email,
+// an alert in the app; texts to the team are not built, EN136) and an optional message.
+describe("Notify the team", () => {
+  const notice = actionSpec("internal_notice")!;
+  const M = "11111111-1111-1111-1111-111111111111";
+  const firstError = (params: unknown) => {
+    const parsed = notice.params.safeParse(params);
+    return parsed.success ? null : parsed.error.issues[0]!.message;
+  };
+
+  test("an older Notify the team step { to } reads as task and email", () => {
+    expect(notice.params.parse({ to: "owners_and_admins" })).toEqual({ to: "owners_and_admins", channels: ["task", "email"] });
+    expect(notice.params.parse({ to: { user_id: M } })).toEqual({ to: { user_id: M }, channels: ["task", "email"] });
+    expect(notice.describe({ to: "owners_and_admins" })).toBe("Tell the owners and admins with a task and an email");
+  });
+
+  test("the assigned person, an alert in the app and a message", () => {
+    expect(notice.params.parse({ to: "assigned", channels: ["in_app"], message: "New lead: {{contact.first_name}}" })).toEqual({
+      to: "assigned",
+      channels: ["in_app"],
+      message: "New lead: {{contact.first_name}}",
+    });
+    expect(notice.describe({ to: "assigned", channels: ["task", "in_app"] })).toBe("Tell the assigned person with a task and an alert in the app");
+    expect(notice.describe({ to: { user_id: M }, channels: ["task", "email", "in_app"] })).toBe("Tell one team member with a task, an email and an alert in the app");
+    expect(notice.textFields).toEqual(["message"]);
+  });
+
+  test("at least one way, each once, no texts yet, and a message of 1 to 300 characters", () => {
+    expect(firstError({ to: "assigned", channels: [] })).toBe("Choose at least one way to tell them");
+    expect(firstError({ to: "assigned", channels: ["task", "task"] })).toBe("Choose each way once");
+    expect(firstError({ to: "assigned", channels: ["sms"] })).not.toBeNull(); // EN136: texts to the team are not available yet
+    expect(firstError({ to: "assigned", channels: ["in_app"], message: " " })).toBe("Enter a message");
+    expect(firstError({ to: "assigned", channels: ["in_app"], message: "x".repeat(301) })).toBe("Use 300 characters or fewer");
+    expect(firstError({ to: "everyone" })).toBe("Choose who to tell");
+  });
+});

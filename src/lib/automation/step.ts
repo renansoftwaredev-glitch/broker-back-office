@@ -582,7 +582,9 @@ async function runAction(ctx: StepContext, node: ActionNode) {
     return sendMessage(ctx, step, spec, spec.sends, texts, emailTexts(params.email_fallback));
   }
   if (spec.delivery === "internal") return runInternal(ctx, step, spec, params);
-  return runOutside(ctx, step, spec);
+  const rendered = await renderFields(ctx, spec, params);
+  if (!rendered.ok) return fail(ctx, step, spec, rendered.code, keyDetail(rendered.key));
+  return runOutside(ctx, { ...step, params: rendered.values }, spec);
 }
 
 // send_sms's email fallback (Task 30 adds the param): {subject, body}.
@@ -647,13 +649,19 @@ async function render(ctx: StepContext, texts: Record<string, string>): Promise<
   return { ok: true, values };
 }
 
+// The step's params with its text fields' placeholders filled in (an internal step's; an outside step's too, "Notify the team"'s message).
+async function renderFields(ctx: StepContext, spec: ActionSpec, params: Record<string, unknown>) {
+  const texts = Object.fromEntries((spec.textFields ?? []).filter((field) => typeof params[field] === "string").map((field) => [field, params[field] as string]));
+  const rendered = Object.keys(texts).length > 0 ? await render(ctx, texts) : { ok: true as const, values: {} };
+  return rendered.ok ? { ok: true as const, values: { ...params, ...rendered.values } } : rendered;
+}
+
 async function runInternal(ctx: StepContext, node: ActionNode, spec: ActionSpec, params: Record<string, unknown>) {
   // "Remove from a workflow", this one (GoHighLevel's current workflow): the run ends here, as an End step would, saying why
   if (node.kind === "workflow.remove" && params.from === "this") return void (await stop(ctx, "exited", "REMOVED_BY_STEP"));
-  const texts = Object.fromEntries((spec.textFields ?? []).filter((field) => typeof params[field] === "string").map((field) => [field, params[field] as string]));
-  const rendered = Object.keys(texts).length > 0 ? await render(ctx, texts) : { ok: true as const, values: {} };
+  const rendered = await renderFields(ctx, spec, params);
   if (!rendered.ok) return fail(ctx, node, spec, rendered.code, keyDetail(rendered.key));
-  const values = { ...params, ...rendered.values };
+  const { values } = rendered;
   const loaded = await loadRecord(ctx.db, ctx.run, node.kind, values, { timezone: ctx.client.timezone, packKey: ctx.client.packKey });
   if (!loaded.ok) return fail(ctx, node, spec, loaded.code, {}, { workflow: loaded.workflow });
   // "all" of them: the contact's runs in every other workflow end in this step's apply; this run comes back to the step with a stop mark,

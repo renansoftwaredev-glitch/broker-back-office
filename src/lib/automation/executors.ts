@@ -35,16 +35,33 @@ export type Executor = (
   step: ExecutorStep,
 ) => Promise<{ status: "done"; providerRef?: string; vars?: Record<string, string>; code?: string }>;
 
-// ---------------------------------------------------------------- "Notify the team" (Task 21)
+// ---------------------------------------------------------------- "Notify the team" (Task 21, Task 82)
 
-type NoticeTo = "owners_and_admins" | { user_id: string };
-const noticeTo = (node: ActionNode) => (node.params as { to: NoticeTo }).to;
+type NoticeTo = "owners_and_admins" | "assigned" | { user_id: string };
+type Notice = { to: NoticeTo; channels: ("task" | "email" | "in_app")[]; message?: string };
+const noticeOf = (node: ActionNode) => node.params as Notice;
 
 // The owners and admins of the client's agency (engine_owners_and_admins: none for a client in Deleted).
 async function ownersAndAdmins(ctx: StepContext): Promise<string[]> {
   const { data, error } = await ctx.db.rpc("engine_owners_and_admins", {});
   if (error) throw new DbError("read the owners and admins", error.code);
   return (data as string[] | null) ?? [];
+}
+
+// Who the step tells: `users`, and `assignee`, the one person its task is for (none: the owners and admins). The assigned person is the
+// deal's owner for a deal, else the contact's owner, while they reach the client (engine_assigned_member); with nobody, the owners and
+// admins, and `note` ASSIGNED_NONE says so in the run log (Task 82).
+async function noticeUsers(ctx: StepContext, to: NoticeTo): Promise<{ users: string[]; assignee: string | null; note?: string }> {
+  if (to === "owners_and_admins") return { users: await ownersAndAdmins(ctx), assignee: null };
+  if (to !== "assigned") return { users: [to.user_id], assignee: to.user_id };
+  const deal = ctx.run.subject_type === "opportunity" ? ctx.run.subject_id : null;
+  const { data, error } = await ctx.db.rpc("engine_assigned_member", {
+    p_contact_id: ctx.run.contact_id as number, // null for a run with no contact: nobody (the generated types call it a number)
+    p_opportunity_id: deal as number,
+  });
+  if (error) throw new DbError("read the assigned person", error.code);
+  if (data) return { users: [data], assignee: data };
+  return { users: await ownersAndAdmins(ctx), assignee: null, note: "ASSIGNED_NONE" };
 }
 
 async function workflowName(ctx: StepContext): Promise<string> {
@@ -62,13 +79,13 @@ function noticePath({ run }: StepContext): string {
 }
 
 // The notice's email for engine_begin (purpose internal: no consent gate, no quiet hours, no send lock; members who reach the client
-// only, at the addresses engine_begin reads): to the agency's owners and admins, or to one member, through the client's own email
-// sender. No sender: no email, the task alone. `code`: the step fails before anything begins. `note`: why there is no email (Task 23).
+// only, at the addresses engine_begin reads): to the people the step tells, through the client's own email sender, in Task 21's words. No
+// email way ticked, or no sender: no email. `code`: the step fails before anything begins. `note`: why there is no email (Task 23).
 export type Prepared = { send: null; note?: string } | { send: Json; provider: string; connection: string } | { code: string };
 async function noticeEmail(ctx: StepContext, node: ActionNode): Promise<Prepared> {
-  if (!(ctx.providers.email ?? emailSenderFor(ctx.db, ctx.client.settings))) return { send: null };
-  const to = noticeTo(node);
-  const users = to === "owners_and_admins" ? await ownersAndAdmins(ctx) : [to.user_id];
+  const notice = noticeOf(node);
+  if (!notice.channels.includes("email") || !(ctx.providers.email ?? emailSenderFor(ctx.db, ctx.client.settings))) return { send: null };
+  const { users } = await noticeUsers(ctx, notice.to);
   if (users.length === 0) return { send: null };
   const name = await workflowName(ctx);
   let link: string;
@@ -85,30 +102,47 @@ async function noticeEmail(ctx: StepContext, node: ActionNode): Promise<Prepared
       purpose: "internal",
       to_user_ids: users,
       subject: `Notice from the workflow "${name}"`,
-      body: `The workflow "${name}" for ${ctx.client.name} asks the team to follow up. A task was added for it.\n\nOpen it: ${link}\n`,
+      body: `The workflow "${name}" for ${ctx.client.name} asks the team to follow up.${notice.channels.includes("task") ? " A task was added for it." : ""}
+
+Open it: ${link}
+`,
     },
   };
 }
 
-// The task first (made once per step key, assigned to the one member it names), then one email per address engine_begin checked. A
-// failure before the first email left retries; after it, the step is unknown and nothing is sent again (carry 2).
+// The task (made once per step key, for the one person it names), then an alert in the app for each person (notification_add: once per
+// step key and person, the same text from the same workflow within 10 minutes counted into one), then one email per address engine_begin
+// checked. Their words: the step's message, else Task 21's. A failure before the first email left retries; after it, the step is unknown
+// and nothing is sent again (carry 2). `code`: ASSIGNED_NONE when the owners and admins were told for nobody assigned.
 const internalNotice: Executor = async (ctx, node, key, step) => {
-  const to = noticeTo(node);
-  const title = stripSensitive(`Follow up: the workflow "${await workflowName(ctx)}" asked the team`).text;
-  const { error } = await ctx.db.upsert(
-    "tasks",
-    {
-      contact_id: ctx.run.contact_id,
-      opportunity_id: ctx.run.subject_type === "opportunity" ? ctx.run.subject_id : null,
-      title,
-      due_at: new Date(ctx.now).toISOString(),
-      assignee_user_id: to === "owners_and_admins" ? null : to.user_id,
-      engine_key: `notice:${key}`,
-    },
-    { onConflict: "client_id,engine_key", ignoreDuplicates: true },
-  );
-  if (error) throw new DbError("make the notice's task", error.code);
-  return sendToTeam(ctx, step);
+  const notice = noticeOf(node);
+  const { users, assignee, note } = await noticeUsers(ctx, notice.to);
+  const name = await workflowName(ctx);
+  const words = stripSensitive(notice.message ?? "").text.trim();
+  if (notice.channels.includes("task")) {
+    const { error } = await ctx.db.upsert(
+      "tasks",
+      {
+        contact_id: ctx.run.contact_id,
+        opportunity_id: ctx.run.subject_type === "opportunity" ? ctx.run.subject_id : null,
+        title: (words || stripSensitive(`Follow up: the workflow "${name}" asked the team`).text).slice(0, 200),
+        due_at: new Date(ctx.now).toISOString(),
+        assignee_user_id: assignee,
+        engine_key: `notice:${key}`,
+      },
+      { onConflict: "client_id,engine_key", ignoreDuplicates: true },
+    );
+    if (error) throw new DbError("make the notice's task", error.code);
+  }
+  if (notice.channels.includes("in_app")) {
+    const text = words || `The workflow "${name}" asks you to follow up.`;
+    for (const user of users.slice(0, 50)) {
+      const { error } = await ctx.db.rpc("notification_add", { p_user_id: user, p_text: text, p_link: noticePath(ctx), p_engine_key: `alert:${key}:${user}`, p_workflow_id: ctx.run.workflow_id });
+      if (error) throw new DbError("add the alert in the app", error.code);
+    }
+  }
+  const out = await sendToTeam(ctx, step);
+  return note && !out.code ? { ...out, code: note } : out;
 };
 
 // One email per address engine_begin checked, through the client's own sender; `sent` once the first is accepted (carry 2). With no email

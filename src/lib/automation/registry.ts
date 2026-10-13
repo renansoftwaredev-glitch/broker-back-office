@@ -30,6 +30,8 @@ export type ParamField = {
   options?: string[];
   // a one-tick "checkbox" (no options): ticked while the step has no value yet, as its schema's default is true
   checked?: boolean;
+  // a "checkbox" with options: the ticks while the step has no value yet, as its schema's default ("Notify the team"'s task and email)
+  ticked?: string[];
   // a "number" input's range (default 0 to 100,000,000,000), and what it counts, named in the range's message ("days": "Use a whole number
   // of days from 1 to 365", the words of the trigger's own schema)
   min?: number;
@@ -49,6 +51,9 @@ export const OPTION_WORDS: Readonly<Record<string, string>> = {
   lost: "Lost",
   webhook: "Webhook",
   owners_and_admins: "The owners and admins", // the daily summary's "Who gets it" (Task 23)
+  // the ways "Notify the team" tells them (Task 82; email as below)
+  task: "Task",
+  in_app: "In the app",
   // the channels of "Turn Do not disturb on or off" (Task 28b)
   sms: "Texts",
   email: "Email",
