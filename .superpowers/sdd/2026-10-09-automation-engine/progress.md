@@ -932,3 +932,10 @@ Ruling: fix round 1 = I1, I2, M1–M7, M10 — cost: one round. M8 no change; M1
 Carry → the reminders tick (later polish): retry held signed-copy and cancelled emails (M9).
 Task 85a: fix round 1 sent (resume implementer).
 Task 85a: fix round 1 implementer DONE a260a3e (I1 private.signing_member_email used at in-person start and send; I2 own signed_at; M1 signing_in_person_issue(p_actor) + signing_in_person_cancel; M2–M7, M10). test:db 4356/81, unit 4567/177, int 397/40, typecheck/lint/build clean, gen:types none, signing e2e 15/15, demo:reset; RED first. Scoped re-review (resume reviewer, eece7d4..a260a3e).
+Task 85a: re-review 1 (opus; task-85a-re-review-1.md): I1, I2, M1–M7, M10 ADDRESSED; Approved; no new breakage.
+Task 85a: fix round 1/5 (10 addressed, 0 open; commits eece7d4..a260a3e).
+Task 85a: minor (deferred): no pgTAP for cancel by a different actor; an unassigned member party has no path (wording could say "assign them first"); superseded in-person sessions leave an in_person_started event with no outcome.
+Carry → Task 85b: make the database signer-email format ASCII-printable only (^[!-~]+$ plus the current shape) so a direct signing_create RPC cannot store a visually identical address; add the cancel-by-another-actor pgTAP line.
+Carry → lawyer packet line 9: a host can still sign in person as any outside signer they entered (certificate shows host and exact address).
+Task 85a: complete (commits 84674b3..a260a3e, review approved after fix round 1).
+Task 85b: implementer dispatched (opus; task-85b-brief.md + task-85b-carries.md).

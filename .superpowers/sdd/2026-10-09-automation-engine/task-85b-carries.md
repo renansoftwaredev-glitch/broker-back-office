@@ -1,0 +1,8 @@
+# Task 85b carries (controller, 2026-10-13)
+
+The brief (task-85b-brief.md) already applies the e-sign plan review (incl. C2: a service-role engine definer for the Send-for-signature step). Also:
+1. **84a/84b/84c/85a as built:** read LEDGER\task-84a-report.md, task-84b-report.md, task-84c-report.md, task-85a-report.md (all fix rounds) for exact names (signing_create/complete as re-created in 20261013200806_signing_multi_fixes.sql, signers/turns, in-person, signing_member_email, the token guard pattern, signing_issue_token, EN152).
+2. **From the 85a re-review:** the database signer-email format becomes ASCII-printable only (`^[!-~]+$` plus the current shape) in the re-created signing_create; add the pgTAP line "cancel with a different actor leaves the session alone".
+3. **Dependency:** `npm install pdfjs-dist@6.3.289 --save-exact` in its own commit `build(deps): …` (stage package.json and package-lock.json by path); import it only in 'use client' files (a unit test asserts no server file imports it); render with `getDocument({ data, isEvalSupported: false, enableXfa: false })`, canvas only, no text/annotation/scripting layer. If the install is blocked, stop BLOCKED with the exact domain.
+4. **Newest bodies:** every re-created function from its NEWEST body (20261013200806_signing_multi_fixes.sql or later), grants restated; changed signatures by drop + create.
+5. **Machine/memory/rules:** LEDGER\pc-context.md; integration and e2e with NODE_OPTIONS=--max-old-space-size=4096; every loop bounded; no legal promises (M17 grep); Delete client; never touch C:\Users\Renan\Desktop\AI CRM Platform Worktrees\ or ports 543xx/3000.
