@@ -23,7 +23,27 @@ export type Database = {
           }
         },"public": {
           Tables: {
-            "activities": {
+            "a2p_registrations": {
+                  Row: {
+                    "brand_identity_status": string | null,"brand_sid": string | null,"brand_status": string | null,"brand_type": string,"campaign_sid": string | null,"campaign_status": string | null,"checked_at": string | null,"client_id": number,"created_at": string,"fees_accepted_at": string | null,"fees_accepted_by": string | null,"form": NonNullable<Json>,"last_error_code": string | null,"mode": string | null,"profile_sid": string | null,"rejection_codes": (string)[],"steps": NonNullable<Json>,"submitted_at": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "brand_identity_status"?: string | null,"brand_sid"?: string | null,"brand_status"?: string | null,"brand_type": string,"campaign_sid"?: string | null,"campaign_status"?: string | null,"checked_at"?: string | null,"client_id": number,"created_at"?: string,"fees_accepted_at"?: string | null,"fees_accepted_by"?: string | null,"form"?: NonNullable<Json>,"last_error_code"?: string | null,"mode"?: string | null,"profile_sid"?: string | null,"rejection_codes"?: (string)[],"steps"?: NonNullable<Json>,"submitted_at"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "brand_identity_status"?: string | null,"brand_sid"?: string | null,"brand_status"?: string | null,"brand_type"?: string,"campaign_sid"?: string | null,"campaign_status"?: string | null,"checked_at"?: string | null,"client_id"?: number,"created_at"?: string,"fees_accepted_at"?: string | null,"fees_accepted_by"?: string | null,"form"?: NonNullable<Json>,"last_error_code"?: string | null,"mode"?: string | null,"profile_sid"?: string | null,"rejection_codes"?: (string)[],"steps"?: NonNullable<Json>,"submitted_at"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "a2p_registrations_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: true
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"activities": {
                   Row: {
                     "actor_user_id": string | null,"body": NonNullable<Json>,"client_id": number,"contact_id": number | null,"created_at": string,"id": number,"opportunity_id": number | null,"type": string,"updated_at": string
                   }
@@ -279,14 +299,14 @@ isOneToOne: false
                   ]
                 },"client_billing": {
                   Row: {
-                    "billing_status": string,"client_id": number,"created_at": string,"monthly_fee_cents": number,"notes": string | null,"setup_fee_cents": number,"started_on": string | null,"term_ends_on": string | null,"term_months": number | null,"updated_at": string,"went_live_on": string | null
+                    "billing_status": string,"client_id": number,"created_at": string,"monthly_fee_cents": number,"notes": string | null,"onboarding_opportunity_id": number | null,"setup_fee_cents": number,"started_on": string | null,"term_ends_on": string | null,"term_months": number | null,"updated_at": string,"went_live_on": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "billing_status"?: string,"client_id": number,"created_at"?: string,"monthly_fee_cents"?: number,"notes"?: string | null,"setup_fee_cents"?: number,"started_on"?: string | null,"term_ends_on"?: string | null,"term_months"?: number | null,"updated_at"?: string,"went_live_on"?: string | null
+                    "billing_status"?: string,"client_id": number,"created_at"?: string,"monthly_fee_cents"?: number,"notes"?: string | null,"onboarding_opportunity_id"?: number | null,"setup_fee_cents"?: number,"started_on"?: string | null,"term_ends_on"?: string | null,"term_months"?: number | null,"updated_at"?: string,"went_live_on"?: string | null
                   }
                   Update: {
-                    "billing_status"?: string,"client_id"?: number,"created_at"?: string,"monthly_fee_cents"?: number,"notes"?: string | null,"setup_fee_cents"?: number,"started_on"?: string | null,"term_ends_on"?: string | null,"term_months"?: number | null,"updated_at"?: string,"went_live_on"?: string | null
+                    "billing_status"?: string,"client_id"?: number,"created_at"?: string,"monthly_fee_cents"?: number,"notes"?: string | null,"onboarding_opportunity_id"?: number | null,"setup_fee_cents"?: number,"started_on"?: string | null,"term_ends_on"?: string | null,"term_months"?: number | null,"updated_at"?: string,"went_live_on"?: string | null
                   }
                   Relationships: [
                     {
@@ -294,6 +314,12 @@ isOneToOne: false
       columns: ["client_id"]
 isOneToOne: true
       referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "client_billing_onboarding_opportunity_id_fkey"
+      columns: ["onboarding_opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
       referencedColumns: ["id"]
     }
                   ]
@@ -1809,7 +1835,10 @@ isOneToOne: false
             [_ in never]: never
           }
           Functions: {
-            "add_agency_member":
+            "a2p_status_set":
+{ Args: { "p_client_id": number,"p_label": string,"p_status": string }; Returns: boolean
+                           },
+"add_agency_member":
 { Args: { "p_actor": string,"p_agency_id": number,"p_client_ids": (number)[],"p_role": string,"p_user_id": string }; Returns: number
                            },
 "agency_hq_summary":
