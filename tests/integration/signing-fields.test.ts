@@ -179,7 +179,7 @@ test("a workflow step sends from a template to the run's contact", async () => {
   expect(sent).toHaveLength(1);
   const token = tokenOf(sent[0]!.body);
   const [signer] = ok(await admin.from("signing_signers").select("token_hash").eq("request_id", request!.id), "read the signer");
-  expect(signer!.token_hash.replace(/^\\x/, "")).toBe(createHash("sha256").update(token).digest("hex"));
+  expect(signer!.token_hash!.replace(/^\\x/, "")).toBe(createHash("sha256").update(token).digest("hex"));
 });
 
 test("a member signer who left the client fails the step SIGNER_NOT_MEMBER", async () => {
