@@ -28,6 +28,30 @@ export const STEP_SID: Record<A2pStep, RegExp> = {
   campaign: /^QE[0-9a-f]{32}$/,
 };
 
+// ---------------------------------------------------------------- the status (EN124)
+
+export const A2P_STATUSES = ["not_started", "submitted", "approved", "rejected", "suspended"] as const;
+export type A2pStatus = (typeof A2P_STATUSES)[number];
+// The label a2p_status_set sends with a change ({{event.status_label}}): the options of the agency's onboarding deal field.
+export const A2P_STATUS_LABELS: Record<A2pStatus, string> = { not_started: "Not started", submitted: "Submitted", approved: "Approved", rejected: "Rejected", suspended: "Suspended" };
+export const A2P_STATUS_WORDS: Record<A2pStatus, string> = {
+  not_started: "Not registered yet: texts wait until the business is registered.",
+  submitted: "Submitted: Twilio and the carriers are reviewing it. Texts wait until it is approved.",
+  approved: "Approved: texts can go out.",
+  rejected: "Rejected: texts wait until it is fixed and approved.",
+  suspended: "Suspended by the carriers: texts are stopped. Check the reason in your Twilio Console.",
+};
+
+/** Gate 5's status from Twilio's values: a campaign is approved at VERIFIED, and a sole proprietor's brand only once its code was answered. */
+export function a2pStatus(r: { brand_type: string; brand_status: string | null; brand_identity_status: string | null; campaign_status: string | null }): A2pStatus {
+  const { brand_status: brand, campaign_status: campaign } = r;
+  if (brand === "SUSPENDED" || campaign === "SUSPENDED") return "suspended";
+  if (brand === "FAILED" || campaign === "FAILED") return "rejected";
+  const brandApproved = brand === "APPROVED" && (r.brand_type !== "sole_proprietor" || r.brand_identity_status === "VERIFIED");
+  if (brandApproved && campaign === "VERIFIED") return "approved";
+  return brand ? "submitted" : "not_started";
+}
+
 // ---------------------------------------------------------------- the fees (EN125: Twilio Help Center, updated 2026-09-26)
 
 export const A2P_FEES = {
@@ -549,12 +573,12 @@ export async function prefillA2p(db: ScopedDb, me: { name: string; email: string
     db.select("locations", "address, phone").order("id").limit(1).maybeSingle(),
     db.select("workflows", "current_version_id").is("deleted_at", null).not("current_version_id", "is", null).limit(100),
   ]);
-  if (location.error || workflows.error) throw new Error("A2P_PREFILL_READ");
+  if (location.error || workflows.error) throw new Error("could not read the client's details");
   const ids = ((workflows.data ?? []) as { current_version_id: number }[]).map((w) => w.current_version_id);
   const bodies: string[] = [];
   if (ids.length) {
     const versions = await db.select("workflow_versions", "definition").in("id", ids);
-    if (versions.error) throw new Error("A2P_PREFILL_READ");
+    if (versions.error) throw new Error("could not read the client's details");
     // every send_sms body, anywhere in the definition (nested paths included); bounded by the 100 versions read
     const walk = (value: unknown, depth: number): void => {
       if (depth > 20 || bodies.length >= 20 || typeof value !== "object" || value === null) return;
@@ -566,4 +590,104 @@ export async function prefillA2p(db: ScopedDb, me: { name: string; email: string
   }
   const loc = location.data as { address: string | null; phone: string | null } | null;
   return prefillFrom({ name: me.name, address: loc?.address ?? null, phone: loc?.phone ?? null, email: me.email, bodies });
+}
+
+// ---------------------------------------------------------------- the guided steps (EN123)
+
+// [A] Twilio Console pages for each step, as the Console names them (verify rows 2, 3, 6, 7 name the pages; the addresses were not on the
+// verify list): re-check them before each release.
+export const CONSOLE_PAGES: Record<A2pStep, string> = {
+  profile: "https://console.twilio.com/us1/develop/sms/regulatory-compliance/onboarding",
+  brand: "https://console.twilio.com/us1/develop/sms/regulatory-compliance/onboarding",
+  service_link: "https://console.twilio.com/us1/develop/sms/services",
+  campaign: "https://console.twilio.com/us1/develop/sms/regulatory-compliance/campaigns",
+};
+export const STEP_WORDS: Record<A2pStep, { name: string; sid: string }> = {
+  profile: { name: "the business profile", sid: "Customer profile SID (starts with BU)" },
+  brand: { name: "the brand", sid: "Brand SID (starts with BN)" },
+  service_link: { name: "the Messaging Service", sid: "Messaging Service SID (starts with MG)" },
+  campaign: { name: "the campaign", sid: "Campaign SID (starts with QE)" },
+};
+export type StepGuide = { title: string; link: string; does: string[]; values: { label: string; value: string }[] };
+
+/** What the owner does in the Console for one step, with each value from the form to copy (empty values left out). */
+export function stepGuide(step: A2pStep, d: A2pDraft, ctx: { clientId: number; serviceSid: string | null; resubmit?: boolean }): StepGuide {
+  const sole = d.brand_type === "sole_proprietor";
+  const yes = (v: boolean | string | undefined) => (v === true || v === "yes" ? "Yes" : v === false || v === "no" ? "No" : "");
+  const pick = (fields: A2pField[]) => fields.map((f) => ({ label: A2P_LABELS[f], value: String(d[f] ?? "").trim() }));
+  const keep = (values: { label: string; value: string }[]) => values.filter((v) => v.value !== "");
+  const title = `Do this in your Twilio Console: ${STEP_WORDS[step].name}`;
+  const link = CONSOLE_PAGES[step];
+  if (step === "profile") {
+    return {
+      title,
+      link,
+      does: [
+        sole ? "Open Messaging, then Regulatory Compliance, then Onboarding, and make the Starter profile." : "Open Messaging, then Regulatory Compliance, then Onboarding, and make the customer profile.",
+        "Copy each value below into the field of the same name.",
+        "Twilio may take 72 hours or more to approve the profile; you can go on to the brand meanwhile.",
+        "The profile's page shows its SID, starting with BU. Paste it below and press I did this.",
+      ],
+      values: keep([
+        ...pick(["legal_name"]),
+        ...(sole ? [] : [...pick(["ein"]), { label: A2P_LABELS.business_type, value: d.business_type ?? "" }, { label: A2P_LABELS.company_type, value: d.company_type ? COMPANY_TYPE_WORDS[d.company_type] : "" }]),
+        ...pick(["stock_ticker", "stock_exchange", "industry", "website", "street", "city", "region", "postal_code", "country"]),
+        ...pick(["rep_first_name", "rep_last_name", "rep_title", "rep_email", "rep_phone"]),
+      ]),
+    };
+  }
+  if (step === "brand") {
+    return {
+      title,
+      link,
+      does: [
+        `On the same Onboarding page, register the brand as ${BRAND_TYPE_WORDS[d.brand_type ?? "low_volume_standard"]}.`,
+        ...(sole
+          ? [
+              "Twilio texts a code to the mobile number below. Reply YES within 24 hours; the whole check must be finished within 30 days.",
+              "That mobile can be used for at most three sole-proprietor brands ever, and it cannot be a Twilio number.",
+            ]
+          : []),
+        ...(ctx.resubmit ? ["Fix the brand in the Console and resubmit it: up to three brand resubmissions are free."] : []),
+        "The brand's page shows its SID, starting with BN. Paste it below and press I did this.",
+      ],
+      values: keep([{ label: A2P_LABELS.brand_type, value: d.brand_type ? BRAND_TYPE_WORDS[d.brand_type] : "" }, ...pick(["legal_name", "ein", "brand_contact_email", "mobile"])]),
+    };
+  }
+  if (step === "service_link") {
+    return {
+      title,
+      link,
+      does: [
+        "Your texts go out through the Messaging Service Trifecta made in your Twilio account. When you make the campaign, choose this service.",
+        sole ? "A sole-proprietor registration texts from exactly one number: the service must hold exactly one." : "The service must hold at least one of your numbers before the campaign is made.",
+        "Paste the service's SID below to confirm, and press I did this.",
+      ],
+      values: keep([
+        { label: "Messaging Service name", value: `Trifecta ${ctx.clientId}` },
+        { label: "Messaging Service SID", value: ctx.serviceSid ?? "" },
+      ]),
+    };
+  }
+  const samples = (d.samples ?? []).map((s, i) => ({ label: `Sample message ${i + 1}`, value: s }));
+  return {
+    title,
+    link,
+    does: [
+      "Open Messaging, then Regulatory Compliance, then Campaigns, and make the campaign on the Messaging Service above.",
+      ctx.resubmit
+        ? "Edit the rejected campaign with the values below and resubmit it. Editing is free; deleting it and making a new one costs a new $15."
+        : "Copy each value below into the field of the same name.",
+      "The campaign's page shows its SID, starting with QE. Paste it below and press I did this.",
+    ],
+    values: keep([
+      { label: A2P_LABELS.use_case, value: sole ? "Sole proprietor" : d.brand_type === "low_volume_standard" ? "Low volume mixed" : d.use_case ? USE_CASE_WORDS[d.use_case] : "" },
+      ...pick(["description", "message_flow"]),
+      ...samples,
+      ...pick(["help_message", "stop_message", "privacy_url", "terms_url"]),
+      { label: A2P_LABELS.has_embedded_links, value: yes(d.has_embedded_links) },
+      { label: A2P_LABELS.has_embedded_phone, value: yes(d.has_embedded_phone) },
+      { label: "Direct lending", value: yes(d.direct_lending) },
+    ]),
+  };
 }

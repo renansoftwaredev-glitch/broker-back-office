@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { actionSpec } from "@/lib/automation/catalog";
+import { A2P_STATUS_LABELS } from "@/lib/connectors/twilio/a2p-checks";
 import { clientCopyProblem, isStatusOnly } from "@/lib/automation/content";
 import { parseDefinition, walkNodes } from "@/lib/automation/definition";
 import { connectionProviders, neededConnectors } from "@/lib/automation/needs";
@@ -769,11 +770,11 @@ test("every pack's templates pass the strict schema and publish checks", () => {
 // Task 23 adds the E2 templates to the shared file.
 const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest"];
 
-test("every base pack inherits the shared templates; ai-agency adds its two checklist workflows", () => {
+test("every base pack inherits the shared templates; ai-agency adds its two checklist workflows and the A2P status step", () => {
   const shared = JSON.parse(readFileSync(join("packs", "shared", "workflows.json"), "utf8")) as Record<string, unknown>;
   expect(Object.keys(shared)).toEqual(SHARED_KEYS);
   for (const p of packs) expect(Object.keys(p.workflows ?? {}), p.key).toEqual(expect.arrayContaining(Object.keys(shared)));
-  expect(Object.keys(pack("ai-agency").workflows!).sort()).toEqual([...SHARED_KEYS, "agency_onboarding_checklists", "agency_sales_checklists"].sort());
+  expect(Object.keys(pack("ai-agency").workflows!).sort()).toEqual([...SHARED_KEYS, "agency_a2p_status", "agency_onboarding_checklists", "agency_sales_checklists"].sort());
   for (const p of packs.filter((x) => x.key !== "ai-agency")) expect(Object.keys(p.workflows!), p.key).toEqual(SHARED_KEYS);
 });
 
@@ -890,6 +891,21 @@ test("the agency's checklist workflows add a stage's checklist when a deal enter
   }
 });
 
+// Task 29: when a client's A2P status changes, the agency's own client sets the client's onboarding deal's A2P field to the status's label
+// and adds a task; every label a2p_status_set sends is an option of that field.
+test("the agency's A2P step writes the onboarding deal's A2P field and adds a task", () => {
+  const parsed = parseDefinition(pack("ai-agency").workflows!.agency_a2p_status!.definition, "strict");
+  if (!parsed.ok) throw new Error("agency_a2p_status does not parse");
+  expect(parsed.def.triggers.map((t) => t.kind)).toEqual(["a2p.status_changed"]);
+  expect(parsed.def.settings.subject).toBe("opportunity");
+  expect(parsed.def.nodes).toMatchObject([
+    { type: "action", kind: "set_field", params: { object: "opportunity", key: "a2p_status", value: "{{event.status_label}}" } },
+    { type: "action", kind: "create_task", params: { title: "A2P is {{event.status_label}}: check the next step" } },
+  ]);
+  const field = pack("ai-agency").fields.find((f) => f.object === "opportunity" && f.key === "a2p_status")!;
+  expect(field.options).toEqual(Object.values(A2P_STATUS_LABELS));
+});
+
 // Carry 3 (FR80, F rules 11–12, EN42): a template's customer copy names no AI or tool and promises nothing, a status-only client gets no
 // marketing text from one, and every value comes from the offered list (publishErrors above refuses {{owner.name}}).
 test("template copy passes the status-only copy check, and no template sends a status-only client a marketing text", () => {
@@ -919,10 +935,11 @@ test("no pack's never list asks the AI to take card numbers", () => {
 
 // EN64: a published pack version never changes (seed:packs refuses an edit, and staging holds version 1). Task 17's templates, never lines
 // and web_lead tag are version 2 of every pack; version 1 is as it was before (git history at a7a3360, and any database that holds it).
-// Task 23's templates are version 3 of every pack (version 2 as it was at 5b60c12).
-test("every pack carries Task 23's templates as version 3, and every pack has the web_lead tag Speed to lead adds", () => {
+// Task 23's templates are version 3 of every pack (version 2 as it was at 5b60c12). Task 29's agency A2P step and the "Suspended" A2P
+// status make ai-agency version 4 (version 3 as it was at f98e486).
+test("every pack carries Task 23's templates as version 3 or later, and every pack has the web_lead tag Speed to lead adds", () => {
   for (const p of packs) {
-    expect(p.version, p.key).toBe(3);
+    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 4 : 3);
     expect(p.tags, p.key).toContain("web_lead");
   }
 });
@@ -937,5 +954,5 @@ test("speed to lead needs a webhook and an email sender; installed with no sendi
     expect(connectionProviders(neededConnectors(parsed.def), null), p.key).toEqual(["google"]);
   }
   expect(pack("hvac").workflows!.speed_to_lead!.needs).toEqual(["webhooks", "email_provider"]);
-  for (const key of ["agency_sales_checklists", "agency_onboarding_checklists"]) expect(pack("ai-agency").workflows![key]!.needs, key).toEqual([]);
+  for (const key of ["agency_sales_checklists", "agency_onboarding_checklists", "agency_a2p_status"]) expect(pack("ai-agency").workflows![key]!.needs, key).toEqual([]);
 });

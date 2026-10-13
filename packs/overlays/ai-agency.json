@@ -1,6 +1,6 @@
 {
   "key": "ai-agency",
-  "version": 3,
+  "version": 4,
   "name": "AI agency",
   "base": "b2b",
   "pipelines": [
@@ -69,7 +69,7 @@
     { "object": "opportunity", "key": "setup_fee", "label": "Setup fee", "type": "money", "required": false },
     { "object": "opportunity", "key": "monthly_fee", "label": "Monthly fee", "type": "money", "required": false },
     { "object": "opportunity", "key": "term_months", "label": "Term (months)", "type": "number", "required": false },
-    { "object": "opportunity", "key": "a2p_status", "label": "A2P status", "type": "dropdown", "options": ["Not started", "Submitted", "Approved", "Rejected"], "required": false },
+    { "object": "opportunity", "key": "a2p_status", "label": "A2P status", "type": "dropdown", "options": ["Not started", "Submitted", "Approved", "Rejected", "Suspended"], "required": false },
     { "object": "opportunity", "key": "go_live_date", "label": "Go-live date", "type": "date", "required": false },
     { "object": "opportunity", "key": "health", "label": "Health", "type": "dropdown", "options": ["Healthy", "Watch", "At risk"], "required": false },
     { "object": "contact", "key": "lead_source_detail", "label": "Lead source detail", "type": "text", "required": false }
@@ -172,6 +172,19 @@
         "settings": { "subject": "opportunity", "reentry": "queue", "stop_on_reply": false, "pause_on_closed_days": false },
         "goals": [],
         "nodes": [{ "id": "n_list01", "type": "action", "kind": "add_stage_checklist", "params": {} }]
+      }
+    },
+    "agency_a2p_status": {
+      "name": "A2P status on the onboarding deal",
+      "definition": {
+        "schema": 1,
+        "triggers": [{ "id": "t_a2p00001", "kind": "a2p.status_changed", "params": {} }],
+        "settings": { "subject": "opportunity", "reentry": "queue", "stop_on_reply": false, "pause_on_closed_days": false },
+        "goals": [],
+        "nodes": [
+          { "id": "n_a2pfield1", "type": "action", "kind": "set_field", "params": { "object": "opportunity", "key": "a2p_status", "value": "{{event.status_label}}" } },
+          { "id": "n_a2ptask01", "type": "action", "kind": "create_task", "params": { "title": "A2P is {{event.status_label}}: check the next step" } }
+        ]
       }
     }
   }

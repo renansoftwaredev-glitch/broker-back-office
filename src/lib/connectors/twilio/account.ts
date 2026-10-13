@@ -5,6 +5,7 @@ import "server-only";
 import type { PollSpec } from "@/lib/automation/polls";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { pollA2p } from "./a2p";
 import { asHold, type TwilioAuth, twilioCall, twilioCredentials } from "./client";
 import { applyTwilioStatus } from "./sms";
 
@@ -58,20 +59,22 @@ async function recheckStuck(db: ScopedDb, auth: TwilioAuth, now: number, deadlin
 }
 
 // The daily check (everyMs 24 h): an account Twilio stopped marks the connection invalid with TWILIO_ACCOUNT_INACTIVE (auth, so run.ts
-// marks it and the card says what to fix). Polls skip Deleted clients and demo agencies, and engine_claim_polls claims connected rows only,
+// marks it and the card says what to fix). Then the A2P registration's status is read (Task 29: one poll per provider, so the A2P read
+// rides on this one). Polls skip Deleted clients and demo agencies, and engine_claim_polls claims connected rows only,
 // so this poll never restores a connection: only "Check again" (checkTwilio) or a new Connect does (review M8; Task 29 must not count on it).
 export const twilioAccountPoll: PollSpec = {
   provider: "twilio",
   everyMs: 24 * 3_600_000,
   jitterMs: 3_600_000,
   async run({ db, now, deadline }) {
-    const { auth } = await twilioCredentials(db);
+    const { auth, serviceSid } = await twilioCredentials(db);
     const account = await readAccount(auth).catch((error: unknown) => {
       throw asHold(error);
     });
     const problem = accountProblem(account);
     if (problem) throw new ProviderError(problem, 401, false, null);
     await recheckStuck(db, auth, now, deadline);
+    await pollA2p(db, auth, serviceSid, deadline);
     return { cursor: null };
   },
 };

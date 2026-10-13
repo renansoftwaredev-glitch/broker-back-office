@@ -56,6 +56,7 @@ test("a shared template appears once, under For every business", () => {
     [EVERY_BUSINESS, "No-show rebook"],
     [EVERY_BUSINESS, "Review request"],
     [EVERY_BUSINESS, "Speed to lead"],
+    ["AI agency", "A2P status on the onboarding deal"],
     ["AI agency", "Onboarding stage checklists"],
     ["AI agency", "Sales stage checklists"],
   ]);
@@ -156,6 +157,7 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "appointment.changed": { params: {}, reads: "Starts when an appointment's time changes." },
   "appointment.no_show": { params: {}, reads: "Starts when an appointment is marked no-show." },
   "appointment.completed": { params: {}, reads: "Starts when an appointment is marked completed." },
+  "a2p.status_changed": { params: {}, reads: "Starts when the A2P texting registration changes status." },
 };
 
 test("the card reads every registered trigger's sentence plainly", () => {
@@ -256,7 +258,7 @@ test("the funding and credit repair templates show only for clients on that pack
   expect(keys("credit-repair")).toContain("dispute_check");
   expect(keys("credit-repair")).not.toContain("funding_status_check");
   for (const other of ["hvac", "ai-agency", null]) {
-    expect(keys(other)).toEqual(["appointment_reminders", "daily_digest", "no_show_rebook", "review_request", "speed_to_lead", "agency_onboarding_checklists", "agency_sales_checklists"]);
+    expect(keys(other)).toEqual(["appointment_reminders", "daily_digest", "no_show_rebook", "review_request", "speed_to_lead", "agency_a2p_status", "agency_onboarding_checklists", "agency_sales_checklists"]);
   }
   expect(galleryFor(packs, "funding").find((t) => t.key === "funding_status_check")?.category).toBe("Funding brokerage");
 });
@@ -341,9 +343,9 @@ test("the gallery's address holds a name search and a category only", () => {
 
   const gallery = galleryFrom(filePacks());
   expect(filterGallery(gallery, { q: "LEAD" }).map((t) => t.name)).toEqual(["Speed to lead"]);
-  expect(filterGallery(gallery, { category: "AI agency" }).map((t) => t.name)).toEqual(["Onboarding stage checklists", "Sales stage checklists"]);
+  expect(filterGallery(gallery, { category: "AI agency" }).map((t) => t.name)).toEqual(["A2P status on the onboarding deal", "Onboarding stage checklists", "Sales stage checklists"]);
   expect(filterGallery(gallery, { q: "sales", category: "AI agency" }).map((t) => t.name)).toEqual(["Sales stage checklists"]);
   // a search reads template names only: a word of a step's text finds nothing
   expect(filterGallery(gallery, { q: "shortly" })).toEqual([]);
-  expect(filterGallery(gallery, {})).toHaveLength(7);
+  expect(filterGallery(gallery, {})).toHaveLength(8);
 });

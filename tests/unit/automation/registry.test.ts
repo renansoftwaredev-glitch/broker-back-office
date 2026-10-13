@@ -41,6 +41,8 @@ const CORE_TRIGGERS = {
   "appointment.changed": "Appointment changed",
   "appointment.no_show": "Appointment no-show",
   "appointment.completed": "Appointment completed",
+  // Task 29
+  "a2p.status_changed": "A2P status changed",
 };
 // Task 11: webhooks in
 const WEBHOOK_TRIGGERS = {
@@ -399,6 +401,7 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["appointment.changed", {}],
   ["appointment.no_show", {}],
   ["appointment.completed", {}],
+  ["a2p.status_changed", {}],
 ];
 
 describe("params are never changed", () => {

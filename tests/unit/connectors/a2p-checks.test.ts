@@ -6,6 +6,7 @@ import {
   A2P_CODES,
   A2P_FEES,
   A2P_STEP_MODES,
+  a2pStatus,
   type A2pDraft,
   a2pFormSchema,
   codeInfo,
@@ -312,5 +313,26 @@ describe("prefill", () => {
     // with no template, two plain samples still come
     expect(prefillFrom({ name: "Acme", address: "Somewhere", phone: null, email: null, bodies: [] }).samples).toHaveLength(2);
     expect(prefillFrom({ name: "Acme", address: "Somewhere", phone: null, email: null, bodies: [] }).street).toBe("Somewhere");
+  });
+});
+
+describe("the status (EN124)", () => {
+  const status = (brand: string | null, campaign: string | null, type: "sole_proprietor" | "standard" = "standard", identity: string | null = null) =>
+    a2pStatus({ brand_type: type, brand_status: brand, brand_identity_status: identity, campaign_status: campaign });
+  test("Twilio's values become gate 5's status", () => {
+    expect(status(null, null)).toBe("not_started");
+    for (const brand of ["PENDING", "IN_REVIEW", "DELETION_PENDING", "DELETION_FAILED"]) expect(status(brand, null), brand).toBe("submitted");
+    expect(status("APPROVED", null)).toBe("submitted");
+    expect(status("APPROVED", "IN_PROGRESS")).toBe("submitted");
+    expect(status("APPROVED", "APPROVED")).toBe("submitted"); // a campaign is approved at VERIFIED, not APPROVED
+    expect(status("APPROVED", "VERIFIED")).toBe("approved");
+    expect(status("FAILED", null)).toBe("rejected");
+    expect(status("APPROVED", "FAILED")).toBe("rejected");
+    expect(status("SUSPENDED", "VERIFIED")).toBe("suspended");
+    expect(status("APPROVED", "SUSPENDED")).toBe("suspended");
+  });
+  test("a sole proprietor's brand counts as approved only once its code was answered", () => {
+    expect(status("APPROVED", "VERIFIED", "sole_proprietor", "UNVERIFIED")).toBe("submitted");
+    expect(status("APPROVED", "VERIFIED", "sole_proprietor", "VERIFIED")).toBe("approved");
   });
 });

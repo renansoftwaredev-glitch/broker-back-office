@@ -497,6 +497,18 @@ const coreTriggers: TriggerSpec[] = [
   appointmentTrigger("appointment.changed", "Appointment changed", "An appointment's time changes"),
   appointmentTrigger("appointment.no_show", "Appointment no-show", "An appointment is marked no-show"),
   appointmentTrigger("appointment.completed", "Appointment completed", "An appointment is marked completed"),
+  // Task 29: a2p_status_set adds one event per change, in the client (subject the client) and on its onboarding deal in the agency's alert
+  // client (subject that deal), with the status's label for {{event.status_label}}.
+  defineTrigger({
+    kind: "a2p.status_changed",
+    connector: "core",
+    label: "A2P status changed",
+    subjects: ["client", "opportunity"],
+    params: z.strictObject({}),
+    vars: ["status_label"],
+    fields: [],
+    describe: () => "The A2P texting registration changes status",
+  }),
   defineTrigger({
     kind: "schedule",
     connector: "core",

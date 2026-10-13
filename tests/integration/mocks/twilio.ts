@@ -11,6 +11,12 @@
 //   GET  /2010-04-01/Accounts/{AC}/Messages/{SM}.json                     a message's status
 //   GET|POST /v1/Services, GET|POST /v1/Services/{MG}, GET|POST /v1/Services/{MG}/PhoneNumbers   Messaging Services
 //   GET  /v1/PhoneNumbers/Countries/US                                    the monthly price per number type
+//   GET  /v1/CustomerProfiles/{BU}                                        a Trust Hub customer profile (trusthub.twilio.com; Task 29)
+//   GET  /v1/a2p/BrandRegistrations/{BN}                                  an A2P brand: status, identity_status, errors[] (Task 29)
+//   GET  /v1/Services/{MG}/Compliance/Usa2p/{QE}                          an A2P campaign: campaign_status, errors[] (Task 29)
+// A record made in the Console that the API does not return is simply not added (404). Any POST to Trust Hub, BrandRegistrations or Usa2p
+// is recorded and refused, so a test can show none was made (EN123: every step is guided). GET /__site?url=<address> (no auth) is the
+// business's own website for the A2P review (A2P_SITE_BASE_URL points there in tests): mock.sites holds each page.
 // Every request needs HTTP Basic auth with an account's SID and Auth Token (wrong: 401, code 20003); anything else is 404, so a wrong path
 // fails a test. Integration tests: port 0, and TWILIO_BASE_URL points at the mock until it is closed. E2E: the spec passes
 // TWILIO_MOCK_PORT, and the app was started with TWILIO_BASE_URL already set. Nothing here streams: every body is read whole and small.
@@ -29,8 +35,16 @@ export type MockAccount = {
   numbers: MockNumber[];
   services: MockService[];
   messages: MockMessage[];
+  profiles: { sid: string; status: string }[];
+  brands: MockBrand[];
+  campaigns: MockCampaign[];
 };
 export type MockAnswer = { status: number; body?: unknown };
+export type MockA2pError = { error_code: number; description: string };
+export type MockBrand = { sid: string; status: string; identity_status: string; brand_type: string; errors: MockA2pError[] };
+export type MockCampaign = { service: string; sid: string; campaign_status: string; errors: MockA2pError[] };
+// Twilio's one campaign SID per Messaging Service (task-29-verify.md row 10)
+export const CAMPAIGN_SID = "QE2c6890da8086d771620e9b13fadeba0b";
 
 export type TwilioMock = {
   url: string;
@@ -51,6 +65,12 @@ export type TwilioMock = {
   failBuy: MockAnswer[];
   /** The next answers for a Messaging Service create, one per create, in order. */
   failService: MockAnswer[];
+  /** A2P records the API returns (made in the Console), Task 29. */
+  addProfile(account: MockAccount): string;
+  addBrand(account: MockAccount, options?: Partial<Omit<MockBrand, "sid">>): MockBrand;
+  addCampaign(account: MockAccount, service: string, options?: Partial<Omit<MockCampaign, "sid" | "service">>): MockCampaign;
+  /** The business's website pages by address: their status, body and redirect (Task 29's review). An address not here does not answer. */
+  sites: Map<string, { status: number; body?: string; location?: string }>;
   /** Every request: method, path, the account it was for and its form body. */
   requests: { method: string; path: string; account: string | null; form: Record<string, string> }[];
   close(): Promise<void>;
@@ -76,7 +96,7 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     url: "",
     accounts: new Map(),
     addAccount({ status = "active", type = "Full" } = {}) {
-      const account: MockAccount = { sid: `AC${hex(16)}`, token: hex(16), status, type, numbers: [], services: [], messages: [] };
+      const account: MockAccount = { sid: `AC${hex(16)}`, token: hex(16), status, type, numbers: [], services: [], messages: [], profiles: [], brands: [], campaigns: [] };
       mock.accounts.set(account.sid, account);
       return account;
     },
@@ -85,6 +105,22 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
       account.numbers.push(number);
       return number;
     },
+    addProfile(account) {
+      const profile = { sid: sid("BU"), status: "in-review" };
+      account.profiles.push(profile);
+      return profile.sid;
+    },
+    addBrand(account, options = {}) {
+      const brand: MockBrand = { sid: sid("BN"), status: "IN_REVIEW", identity_status: "UNVERIFIED", brand_type: "STANDARD", errors: [], ...options };
+      account.brands.push(brand);
+      return brand;
+    },
+    addCampaign(account, service, options = {}) {
+      const campaign: MockCampaign = { service, sid: CAMPAIGN_SID, campaign_status: "IN_PROGRESS", errors: [], ...options };
+      account.campaigns.push(campaign);
+      return campaign;
+    },
+    sites: new Map(),
     available: [{ phone_number: "+13125550142", friendly_name: "(312) 555-0142", address_requirements: "none" }],
     localPrice: "1.15",
     pricingStatus: null,
@@ -124,6 +160,13 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
     const path = url.pathname;
     const method = request.method ?? "GET";
     const form = method === "POST" ? await readForm(request) : {};
+    // the business's own website (Task 29), no auth: an address with no page does not answer (599)
+    if (path === "/__site" && method === "GET") {
+      const page = mock.sites.get(url.searchParams.get("url") ?? "");
+      if (!page) return void (response.writeHead(599), response.end());
+      response.writeHead(page.status, { "content-type": "text/html", ...(page.location && { location: page.location }) });
+      return void response.end(page.body ?? "");
+    }
     const account = authOf(request);
     mock.requests.push({ method, path, account: account?.sid ?? null, form });
     if (!account) return error(response, 401, 20003, "Authenticate");
@@ -215,6 +258,23 @@ export async function startTwilioMock({ port = 0 }: { port?: number } = {}): Pro
       if (account.services.some((s) => s.numbers.includes(n.sid))) return error(response, 409, 21712, "A sender can belong to only one Messaging Service at a time");
       service.numbers.push(n.sid);
       return json(response, 201, asSender(n));
+    }
+
+    // A2P (Task 29): status reads only; a create is recorded and refused (EN123: no step is filed by API)
+    if (/^\/v1\/(CustomerProfiles|a2p\/BrandRegistrations)|\/Compliance\/Usa2p/.test(path) && method !== "GET") return error(response, 400, 20001, "Not filed by API in this mock");
+    if ((m = /^\/v1\/CustomerProfiles\/(BU[0-9a-f]{32})$/.exec(path))) {
+      const profile = account.profiles.find((p) => p.sid === m![1]);
+      return profile ? json(response, 200, { ...profile, account_sid: account.sid }) : error(response, 404, 20404, "The requested resource was not found");
+    }
+    if ((m = /^\/v1\/a2p\/BrandRegistrations\/(BN[0-9a-f]{32})$/.exec(path))) {
+      const brand = account.brands.find((b) => b.sid === m![1]);
+      return brand ? json(response, 200, { ...brand, account_sid: account.sid }) : error(response, 404, 20404, "The requested resource was not found");
+    }
+    if ((m = /^\/v1\/Services\/(MG[0-9a-f]{32})\/Compliance\/Usa2p\/(QE[0-9a-f]{32})$/.exec(path))) {
+      const campaign = account.campaigns.find((c) => c.service === m![1] && c.sid === m![2]);
+      return campaign
+        ? json(response, 200, { sid: campaign.sid, messaging_service_sid: campaign.service, campaign_status: campaign.campaign_status, errors: campaign.errors, account_sid: account.sid })
+        : error(response, 404, 20404, "The requested resource was not found");
     }
 
     // Pricing (pricing.twilio.com)

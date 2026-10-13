@@ -48,6 +48,16 @@ const NOT_REASONS: Record<string, string> = {
   PURGED: "the client purge's code for a client it removed; returned to the cron job, never stored",
   CR037: "a member's refusal from contact_dnd_set (Task 28b, review M2), answered by the card's confirm step; never on a run",
   OPT_OUT_NO_NUMBER: "a log code of the inbound text route (Task 28): an opt-out from a sender with no E.164 number; never stored",
+  // Task 29: Twilio's own A2P values, stored in a2p_registrations as Twilio gives them; never a run's reason
+  SUSPENDED: "Twilio's brand or campaign status (Task 29)",
+  APPROVED: "Twilio's brand status (Task 29)",
+  VERIFIED: "Twilio's campaign status and a sole proprietor's identity status (Task 29)",
+  MIXED: "a Twilio campaign use case (Task 29), a form value",
+  CUSTOMER_CARE: "as above",
+  ACCOUNT_NOTIFICATION: "as above",
+  DELIVERY_NOTIFICATION: "as above",
+  MARKETING: "as above",
+  EIN: "the A2P form's label for the tax id (Task 29)",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 

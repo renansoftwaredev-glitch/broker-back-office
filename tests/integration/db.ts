@@ -263,6 +263,12 @@ export class Fixture {
     return row!.n;
   }
 
+  /** The status labels of a client's a2p.status_changed events, oldest first, with their subject (engine Task 29). */
+  a2pEvents(clientId: number): { subject: string; label: string }[] {
+    return superuserQuery(`select subject_type || ':' || subject_id as subject, payload #>> '{vars,status_label}' as label from private.automation_events
+                           where client_id = ${Number(clientId)} and kind = 'a2p.status_changed' order by id`) as { subject: string; label: string }[];
+  }
+
   /** Moves a deal's stage clock `days` back, as if it had sat in its stage that long (engine Task 79). No API role can: the keep-trigger
    *  holds the clock, so it is off for this one statement (a DO block is one transaction, so no other session sees it off). */
   ageDeal(dealId: number, days: number): void {
