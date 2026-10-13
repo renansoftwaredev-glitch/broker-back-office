@@ -2286,6 +2286,9 @@ isOneToOne: false
 "remove_member":
 { Args: { "p_member_id": number }; Returns: undefined
                            },
+"resend_event":
+{ Args: { "p_bounce_type": string,"p_client_id": number,"p_email_id": string,"p_event_id": string,"p_to": string,"p_type": string }; Returns: string
+                           },
 "save_incident_notices":
 { Args: { "p_cleared": (string)[],"p_id": number,"p_set": Json }; Returns: number
                            },
