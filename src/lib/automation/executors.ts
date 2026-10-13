@@ -277,6 +277,12 @@ const signingSend: Executor = async (ctx, node, key, step) => {
     p_workflow_id: ctx.run.workflow_id,
     p_engine_key: key,
   });
+  // EN155 N1: a racing repeat of this step reached the database after the first made the request; its new link was never stored
+  if (error?.code === "SG013") {
+    const { data: theirs, error: theirsError } = await ctx.db.select("signing_requests", "id").eq("engine_key", key).maybeSingle();
+    if (theirsError || !theirs) throw new DbError("read the step's request", theirsError?.code);
+    return { status: "done", providerRef: `signing:${(theirs as { id: number }).id}`, code: "SIGNING_ALREADY_SENT" };
+  }
   if (error?.code && Object.hasOwn(SIGNING_REFUSALS, error.code)) throw new ProviderError(SIGNING_REFUSALS[error.code]!, 400, false, null);
   const refused = error?.code === "22023" ? SIGNING_22023.find(([words]) => words.test(error.message))?.[1] : undefined;
   if (refused) throw new ProviderError(refused, 400, false, null);

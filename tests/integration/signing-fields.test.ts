@@ -30,6 +30,7 @@ import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
 import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { saveSigningTemplate, sendFromTemplate } from "@/lib/actions/signing";
+import { EXECUTORS } from "@/lib/automation/executors";
 import { beginVaultUpload, finishVaultUpload } from "@/lib/actions/vault";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { readSealed } from "@/lib/signing/store";
@@ -180,6 +181,37 @@ test("a workflow step sends from a template to the run's contact", async () => {
   const token = tokenOf(sent[0]!.body);
   const [signer] = ok(await admin.from("signing_signers").select("token_hash").eq("request_id", request!.id), "read the signer");
   expect(signer!.token_hash!.replace(/^\\x/, "")).toBe(createHash("sha256").update(token).digest("hex"));
+});
+
+// EN155 N1: two executors racing one step (a lease taken over): the second's pre-check misses, the database finds the step's request, and
+// the step ends SIGNING_ALREADY_SENT with no second email (its new link was never stored, so it would not work)
+test("a repeat of one signing step that reaches the database sends one request and one email", async () => {
+  const [request] = ok(await admin.from("signing_requests").select("id, engine_key").eq("client_id", clientId).not("engine_key", "is", null), "read the step's request");
+  const key = request!.engine_key!;
+  const [run] = ok(await admin.from("enrollments").select("*").eq("client_id", clientId).limit(1), "read the run");
+  const [templateRow] = ok(await admin.from("signing_requests").select("template_id").eq("id", request!.id), "read the template");
+  const node = { id: "n_sign0001", type: "action" as const, kind: "signing.send", params: { template_id: templateRow!.template_id, expires_in_days: 10, remind_every_days: 2 } };
+  const real = scopedDb(admin, clientId);
+  // the pre-check (the first read of the step's request by key) misses, as it does for a racing executor; every other read is the real one
+  let missed = false;
+  const racing = { ...real, select: ((table: string, columns: string) => {
+    if (table !== "signing_requests" || columns !== "id" || missed) return real.select(table as never, columns);
+    missed = true;
+    return { eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) };
+  }) as typeof real.select };
+  const before = mail.sent.length;
+  const ctxFor = (db: typeof real) => ({
+    db, run: run!, def: stepWorkflow(templateRow!.template_id!), now: Date.now(), random: Math.random, demo: false, statusOnly: false,
+    providers: {}, post: async () => ({ status: 200 }), log: quiet, version: 1,
+    client: { name: "Sign Fields", timezone: "America/Chicago", bookingUrl: null, reviewUrl: null, packKey: null, location: null, settings: null },
+  });
+  const step = () => ({ send: null, to: null, sent: false });
+  const racingStep = step();
+  await expect(EXECUTORS["signing.send"]!(ctxFor(racing) as never, node as never, key, racingStep)).resolves.toMatchObject({ status: "done", code: "SIGNING_ALREADY_SENT", providerRef: `signing:${request!.id}` });
+  expect(racingStep.sent).toBe(false);
+  await expect(EXECUTORS["signing.send"]!(ctxFor(real) as never, node as never, key, step())).resolves.toMatchObject({ code: "SIGNING_ALREADY_SENT" });
+  expect(ok(await admin.from("signing_requests").select("id").eq("client_id", clientId).eq("engine_key", key), "count the step's requests")).toHaveLength(1);
+  expect(mail.sent.length).toBe(before);
 });
 
 test("a member signer who left the client fails the step SIGNER_NOT_MEMBER", async () => {

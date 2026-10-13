@@ -92,5 +92,8 @@ test("initials and the date signed are made from the signing itself", () => {
   expect(initialsOf(" ann  marie lee ")).toBe("AML");
   expect(initialsOf("Émile Zola")).toBe("ÉZ");
   expect(initialsOf("a b c d e f g")).toBe("ABCDE");
+  // EN155 N2: an astral fifth initial is kept whole, never cut to a lone surrogate the database refuses
+  expect(initialsOf("a b c d 😀x f")).toBe("ABCD😀");
+  expect(initialsOf("𝐀nn 𝐁ell")).toBe("𝐀𝐁");
   expect(dateSignedText(new Date("2026-10-14T03:00:00Z"), "America/Chicago")).toBe("October 13, 2026");
 });

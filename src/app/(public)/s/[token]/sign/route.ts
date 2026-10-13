@@ -131,7 +131,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     // one time for the signed copy and the record (review M4)
     const signedAt = new Date();
     // fix round 1 (M1): the initials and the date the signed copy shows, made once here and stored as they are
-    const initials = initialsOf(name) || name.slice(0, 1);
+    const initials = initialsOf(name) || Array.from(name).slice(0, 1).join(""); // by code points (EN155 N2)
     const dateSigned = dateSignedText(signedAt, link.timeZone);
     const drawing = png ? await storeSignature(db, admin, link.signerId, png) : undefined;
     const complete = (extra: { p_signed_document_id?: number; p_signed_sha256?: string; p_next_token_hash?: string }) =>

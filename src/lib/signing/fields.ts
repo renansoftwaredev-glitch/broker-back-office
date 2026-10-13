@@ -112,13 +112,16 @@ export function signersWithoutSignature(fields: readonly { signer_position: numb
 
 /** Initials from a signed name: the first letter of each word, capitals, at most 5 (signing_complete makes the same). */
 export const initialsOf = (name: string): string =>
-  name
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((word) => Array.from(word)[0]!.toUpperCase())
-    .join("")
-    .slice(0, 5);
+  Array.from(
+    name
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((word) => Array.from(word)[0]!.toUpperCase())
+      .join(""),
+  )
+    .slice(0, 5) // by code points (EN155 N2): never half an astral letter
+    .join("");
 
 /** The date signed in the client's time zone, "October 13, 2026" (signing_complete makes the same). */
 export const dateSignedText = (at: Date, timeZone: string): string => new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone }).format(at);

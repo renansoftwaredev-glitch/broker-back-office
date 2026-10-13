@@ -73,6 +73,7 @@ const NOT_REASONS: Record<string, string> = {
   // Task 24: the payment settings' and invoices' refusals (CODE_MESSAGES), a provider's name and a voided payment's failure code
   PY001: "Stripe as a funding or credit-repair client's default; a CODE_MESSAGES code, never a run's reason",
   PY002: "an invoice for a credit-repair client; the step refuses first (CREDIT_REPAIR_CHARGE_ONLY), so no run meets it",
+  SG013: "signing_send_from_template's repeat of one step (EN155 N1); the executor ends the step SIGNING_ALREADY_SENT, never a run's reason",
   NMI: "the provider's name in a timeline line (private.provider_words)",
   VOIDED: "payments.failure_code of a manual payment removed by mistake; never a run's reason",
 };

@@ -128,8 +128,9 @@ update contacts set first_name = 'Ann' where id = (select ann from fx);
 
 -- M3: the engine's step sends once
 set local role service_role;
-select is(public.signing_send_from_template((select a from fx), (select id from t1), (select ann from fx), (select ds from fx), pg_temp.tok('e1-again'),
-  now() + interval '30 days 1 minute', null, 'run:1:n_sign0001:1'), (select id from e1), 'a repeat of the same step returns the request it already made');
+select throws_ok($q$select public.signing_send_from_template((select a from fx), (select id from t1), (select ann from fx), (select ds from fx), pg_temp.tok('e1-again'),
+  now() + interval '30 days 1 minute', null, 'run:1:n_sign0001:1')$q$, 'SG013', 'This step already sent the document.',
+  'a repeat of the same step is told apart (EN155 N1): the executor ends it SIGNING_ALREADY_SENT and emails nothing');
 reset role;
 select is((select count(*) from signing_requests where engine_key = 'run:1:n_sign0001:1'), 1::bigint, '... and makes no second one');
 select is((select token_hash from signing_signers where request_id = (select id from e1)), pg_temp.tok('e1'), '... nor changes its link');
