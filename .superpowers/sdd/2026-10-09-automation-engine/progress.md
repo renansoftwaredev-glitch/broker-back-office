@@ -1070,3 +1070,4 @@ Task 32 (R2, lane 1): brief and carries written; dispatch after Task 90's re-rev
 Task 90: re-review 1 Approved (task-90-re-review-1.md). Carry → Task 92: close a deadline's open task when it is skipped; skipped list checks the pack; hide "Does not apply" on renewals of held registrations; show who skipped/marked.
 Task 90: complete
 Task 32: implementer dispatched (lane 1).
+Release 1: Renan said push (2026-10-14). release/r1 (9133870) pushed to origin. Renan believed the backup needs the upgraded plan; the dump in step 2 (supabase db dump) works on the Free plan — asked him to try; if it fails he proceeds without it (his call).
