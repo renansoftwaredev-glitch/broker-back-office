@@ -222,7 +222,7 @@ const MESSAGE_WORDS: Record<string, string> = {
 export function oneOffWords(result: Extract<OneOffResult, { ok: false }>, channel: Channel, timeZone: string): string {
   const what = channel === "sms" ? "text" : "email";
   let words: string;
-  if (result.code === "SEND_UNKNOWN") words = `It is not known whether the ${what} was sent (${reasonText(result.key)}). Check the timeline before you send it again.`;
+  if (result.code === "SEND_UNKNOWN") words = `It is not known whether the ${what} was sent (${reasonText(result.key)}). Ask the contact before you send it again.`;
   else if (Object.hasOwn(MESSAGE_WORDS, result.code)) words = MESSAGE_WORDS[result.code]!;
   else if (result.code === "NO_CONSENT") words = `This contact has not agreed to ${channel === "sms" ? "texts" : "email"}.`;
   else if (result.until) words = `${capital(reasonText(result.code))}, so it cannot go now. It can go ${formatDateTime(result.until, timeZone)}.`;

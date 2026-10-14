@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, type RefObject, useRef, useState } from "react";
 import { FormError, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
@@ -24,6 +24,7 @@ function useOneOff() {
   const request = useRef<string>(crypto.randomUUID());
   const [offer, setOffer] = useState(false);
   const [notice, setNotice] = useState("");
+  const status = useRef<HTMLParagraphElement>(null);
   // one try; a refused text keeps its request id for "Send it by email", anything else starts a new one
   async function send(run: (requestId: string) => Promise<ActionResult<Sent>>): Promise<boolean> {
     setOffer(false);
@@ -38,10 +39,11 @@ function useOneOff() {
     setOffer(emailInstead);
     if (!sent) return false;
     setNotice(SENT_WORDS[sent.status] ?? "Sent.");
+    status.current?.focus(); // "Send it by email", if pressed, is gone: focus goes to what happened (WCAG 2.4.3)
     router.refresh();
     return true;
   }
-  return { ...form, offer, notice, send };
+  return { ...form, offer, notice, status, send };
 }
 
 function ChannelChoice({ name, channel, onChange }: { name: string; channel: Channel; onChange: (channel: Channel) => void }) {
@@ -58,7 +60,8 @@ function ChannelChoice({ name, channel, onChange }: { name: string; channel: Cha
   );
 }
 
-function Outcome({ id, error, fieldErrors, offer, notice, busy, onEmail }: { id: string; error: string | null; fieldErrors: Record<string, string>; offer: boolean; notice: string; busy: boolean; onEmail: () => void }) {
+type OutcomeProps = { id: string; error: string | null; fieldErrors: Record<string, string>; offer: boolean; notice: string; status: RefObject<HTMLParagraphElement | null>; busy: boolean; onEmail: () => void };
+function Outcome({ id, error, fieldErrors, offer, notice, status, busy, onEmail }: OutcomeProps) {
   return (
     <>
       <FormError id={`${id}-error`} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
@@ -67,7 +70,7 @@ function Outcome({ id, error, fieldErrors, offer, notice, busy, onEmail }: { id:
           Send it by email
         </Button>
       )}
-      <p role="status" className="min-h-5 text-sm">
+      <p ref={status} role="status" tabIndex={-1} className="min-h-5 text-sm">
         {notice}
       </p>
     </>
@@ -75,7 +78,7 @@ function Outcome({ id, error, fieldErrors, offer, notice, busy, onEmail }: { id:
 }
 
 export function RequestPaymentForm({ contactId, hasPhone }: { contactId: number; hasPhone: boolean }) {
-  const { formRef, busy, error, fieldErrors, offer, notice, send } = useOneOff();
+  const { formRef, busy, error, fieldErrors, offer, notice, status, send } = useOneOff();
   const [channel, setChannel] = useState<Channel>(hasPhone ? "sms" : "email");
   async function go(form: HTMLFormElement, by: Channel) {
     const data = new FormData(form);
@@ -102,6 +105,7 @@ export function RequestPaymentForm({ contactId, hasPhone }: { contactId: number;
         fieldErrors={fieldErrors}
         offer={offer}
         notice={notice}
+        status={status}
         busy={busy}
         onEmail={() => {
           setChannel("email");
@@ -113,7 +117,7 @@ export function RequestPaymentForm({ contactId, hasPhone }: { contactId: number;
 }
 
 export function SendMessageForm({ contactId, hasPhone }: { contactId: number; hasPhone: boolean }) {
-  const { formRef, busy, error, fieldErrors, offer, notice, send } = useOneOff();
+  const { formRef, busy, error, fieldErrors, offer, notice, status, send } = useOneOff();
   const [channel, setChannel] = useState<Channel>(hasPhone ? "sms" : "email");
   async function go(form: HTMLFormElement, by: Channel) {
     const data = new FormData(form);
@@ -141,6 +145,7 @@ export function SendMessageForm({ contactId, hasPhone }: { contactId: number; ha
         fieldErrors={fieldErrors}
         offer={offer}
         notice={notice}
+        status={status}
         busy={busy}
         onEmail={() => {
           setChannel("email");

@@ -201,6 +201,7 @@ test.describe.serial("payments", () => {
       await expect(message.getByRole("alert")).toHaveText("This contact has not agreed to texts. Send it by email instead?");
       await message.getByRole("button", { name: "Send it by email" }).click();
       await expect(message.getByRole("status")).toHaveText("Sent.");
+      await expect(message.getByRole("status")).toBeFocused(); // the button is gone: focus is on what happened
       expect(account.emails.at(-1)).toMatchObject({ to: ["pia.payments@example.test"], subject: "Your duct sealing is booked for Friday." });
       await expect(timeline).toContainText("Your duct sealing is booked for Friday. · Sent");
       await axe(page);
