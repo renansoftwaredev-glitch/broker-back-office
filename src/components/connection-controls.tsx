@@ -1,7 +1,7 @@
 "use client";
 
 import { unstable_rethrow, useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState, useTransition } from "react";
 import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
@@ -12,21 +12,21 @@ import { disconnectProvider, startStripeConnect } from "@/lib/actions/connection
 // to finish, so it is rethrown inside the transition rather than read as a failure (as GoogleConnect).
 export function StripeConnect({ clientId, again }: { clientId: number; again: boolean }) {
   const errorId = useId();
-  const [pending, setPending] = useState(false);
+  const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+  function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    setPending(true);
-    try {
-      const refused = await startStripeConnect({ client_id: clientId });
-      if (!refused.ok) setError(refused.error);
-    } catch (thrown) {
-      unstable_rethrow(thrown); // the redirect to Stripe's page
-      setError("Could not reach the server. Check your connection and try again.");
-    }
-    setPending(false);
+    startTransition(async () => {
+      try {
+        const refused = await startStripeConnect({ client_id: clientId });
+        if (!refused.ok) setError(refused.error);
+      } catch (thrown) {
+        unstable_rethrow(thrown); // the redirect to Stripe's page
+        setError("Could not reach the server. Check your connection and try again.");
+      }
+    });
   }
 
   return (

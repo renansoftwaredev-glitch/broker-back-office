@@ -242,7 +242,7 @@ test.describe.serial("connections", () => {
     const tabs = page.getByRole("navigation", { name: "Settings pages" });
     await expect(tabs.getByRole("link", { name: "Connections", exact: true })).toBeVisible();
     await expect(tabs.getByRole("link", { name: "Closed days", exact: true })).toBeVisible();
-    await expect(page.getByRole("list", { name: "Connections" }).getByRole("listitem")).toHaveCount(6); // GoHighLevel texting (engine Task 70) and Resend email (Task 58) join
+    await expect(page.getByRole("list", { name: "Connections" }).getByRole("listitem")).toHaveCount(7); // GoHighLevel texting (engine Task 70), Resend email (Task 58) and Stripe (Task 26) join
     // the Google card in words (connected by the owner above), with no Connect button for staff
     const google = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Google", exact: true }) });
     await expect(google).toContainText("Connected");
