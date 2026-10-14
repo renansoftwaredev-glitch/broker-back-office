@@ -12,3 +12,8 @@
 **Tests:** pgTAP (gate 1 passes only the call.missed transactional case; every other gate still blocks — STOP, DND, quiet hours; consent row created/skipped as above; repeat guard); integration (a missed call → one text through the Twilio mock; a revoked caller gets no text; a second missed call within 20 minutes sends nothing; recording on → announcement TwiML first); unit (publish check exemption); e2e (turn on text-back template and see it publishable; recording toggle on the number settings).
 
 **Usability acceptance:** the template and the number settings say in plain words what happens ("We text callers you miss: …", "Callers hear 'This call may be recorded.' first").
+
+**Step 0 and first items (controller, EN186 follow-up):**
+- Rebase feat/lane2 onto the local branch `feat/automation-engine` (its current committed head). Task 31's lane-2 commits are already on it (dropped as applied). Re-stamp Task 89's five migrations (033352, 035944, 041833, 050613, 052825) with `git mv` to stamps after feat's newest migration, keeping order and content. Resolve the `src/app/api/hooks/stripe/connect/route.ts` conflict by keeping the main lane's `apply(..., connection)` and adding Task 89's two `watched` lines. db reset, seed:packs, demo:seed, gen:types, full gate; commit "chore(lane2): rebase onto the engine branch; Task 89 migrations re-stamped".
+- R2-1: clear the Twilio `app` streak only at each Twilio route's own success returns (not on any 2xx; junk posts answered 200 must not reset it); test.
+- R2-2: on each health check, alert open problems with `alerted_at is null` once their key has not alerted for 6 hours; pgTAP.
