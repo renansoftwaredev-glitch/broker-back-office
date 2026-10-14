@@ -32,3 +32,10 @@ export const TWILIO_MOCK_URL = `http://127.0.0.1:${TWILIO_MOCK_PORT}`;
 // so an e2e run never reaches Resend. Clear of 3100, 4697-4699, 553xx and 543xx.
 export const RESEND_MOCK_PORT = parsePort(process.env.RESEND_MOCK_PORT, 4696, "RESEND_MOCK_PORT");
 export const RESEND_MOCK_URL = `http://127.0.0.1:${RESEND_MOCK_PORT}`;
+
+// The port of the Stripe mock (tests/integration/mocks/stripe.ts, engine Task 26) and the test-only key the app is started with: the app
+// calls the mock for a client's own connected account (payments.spec.ts), so an e2e run never reaches Stripe. Clear of 3100, 4696-4699,
+// 553xx and 543xx. No agency in the e2e suite has an alert client, so the proposal's "Pay the setup fee" box stays hidden (Task 25).
+export const STRIPE_MOCK_PORT = parsePort(process.env.STRIPE_MOCK_PORT, 4695, "STRIPE_MOCK_PORT");
+export const STRIPE_MOCK_URL = `http://127.0.0.1:${STRIPE_MOCK_PORT}`;
+export const STRIPE_TEST = { key: "rk_test_e2e_stripe_mock_only", connectClientId: "ca_e2e_stripe_mock_only" };

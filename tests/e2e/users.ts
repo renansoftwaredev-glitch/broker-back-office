@@ -1435,3 +1435,20 @@ export async function seedPayment(clientId: number, cents: number): Promise<void
   const payment = { client_id: clientId, provider: "stripe", provider_payment_id: `pi_${randomBytes(8).toString("hex")}`, amount_cents: cents, status: "succeeded", method: "card", paid_at: new Date().toISOString() };
   must(await adminClient().from("payments").insert(payment).select("id").single(), "record a payment");
 }
+
+// Task 26: a client's own Stripe account, connected (the OAuth page itself is Stripe's, so the spec writes the row the callback writes), and
+// a Google connection with its refresh token in Vault, for Disconnect.
+export async function connectStripeAccount(clientId: number, account: string) {
+  must(await adminClient().from("connections").upsert({ client_id: clientId, provider: "stripe", status: "connected", account_ref: account, scopes: ["read_write"] }, { onConflict: "client_id,provider" }).select("id"), "connect Stripe");
+}
+export async function connectGoogleWithToken(clientId: number, refreshToken: string) {
+  const admin = adminClient();
+  must(await admin.from("connections").upsert({ client_id: clientId, provider: "google", status: "connected", account_ref: "owner@e2e-payments.example.test", vault_secret_name: `conn_google_${clientId}`, scopes: [] }, { onConflict: "client_id,provider" }).select("id"), "connect Google");
+  const { error } = await admin.rpc("connection_secret_store", { p_client_id: clientId, p_name: `conn_google_${clientId}`, p_secret: refreshToken });
+  if (error) throw error;
+}
+export async function connectionOf(clientId: number, provider: string) {
+  const { data, error } = await adminClient().from("connections").select("status").eq("client_id", clientId).eq("provider", provider).maybeSingle();
+  if (error) throw error;
+  return data;
+}

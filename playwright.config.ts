@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { defineConfig } from "@playwright/test";
-import { APP_PORT, APP_URL, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT, RESEND_MOCK_URL, TWILIO_MOCK_URL } from "./tests/e2e/app-url"; // also loads .env.local (Supabase URL and keys for the app, global setup and tests)
+import { APP_PORT, APP_URL, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT, RESEND_MOCK_URL, STRIPE_MOCK_URL, STRIPE_TEST, TWILIO_MOCK_URL } from "./tests/e2e/app-url"; // also loads .env.local (Supabase URL and keys for the app, global setup and tests)
 import { GHL_MOCK_URL } from "./tests/e2e/mock-ghl";
 
 // The secret of POST /api/worker for this run: the app gets it through webServer.env, the specs read it from process.env. Workers load
@@ -39,10 +39,13 @@ export default defineConfig({
       TWILIO_BASE_URL: TWILIO_MOCK_URL,
       // Resend to its mock (Task 58; the spec types the mock's own test key)
       RESEND_BASE_URL: RESEND_MOCK_URL,
-      // Trifecta's Stripe account (Task 25): never the real one from an e2e run; no key, so no card-payment button and no Stripe call
-      STRIPE_BASE_URL: "http://127.0.0.1:9",
-      STRIPE_SECRET_KEY: "",
+      // Stripe (Tasks 25, 26): never the real one from an e2e run. Every Stripe call goes to the mock with a test-only key and Connect client
+      // id (a client's own connected account, payments.spec.ts); no webhook secret, so no Stripe webhook is taken
+      STRIPE_BASE_URL: STRIPE_MOCK_URL,
+      STRIPE_SECRET_KEY: STRIPE_TEST.key,
+      STRIPE_CONNECT_CLIENT_ID: STRIPE_TEST.connectClientId,
       STRIPE_WEBHOOK_SECRET: "",
+      STRIPE_CONNECT_WEBHOOK_SECRET: "",
       // the business's website for the A2P review is the Twilio mock's /__site too (Task 29): no e2e run reads a real site
       A2P_SITE_BASE_URL: TWILIO_MOCK_URL,
       WORKER_SECRET: process.env.WORKER_SECRET,
