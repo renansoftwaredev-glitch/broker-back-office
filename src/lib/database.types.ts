@@ -135,6 +135,26 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"ai_usage": {
+                  Row: {
+                    "calls": number,"client_id": number,"cost_microcents": number,"created_at": string,"month": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "calls"?: number,"client_id": number,"cost_microcents"?: number,"created_at"?: string,"month": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "calls"?: number,"client_id"?: number,"cost_microcents"?: number,"created_at"?: string,"month"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "ai_usage_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"app_errors": {
                   Row: {
                     "code": string | null,"count": number,"created_at": string,"digest": string | null,"fingerprint": string,"first_at": string,"id": number,"kind": string,"last_at": string,"name": string,"route": string,"source": string,"stack": string | null,"updated_at": string
@@ -1217,14 +1237,14 @@ isOneToOne: false
                   ]
                 },"messaging_settings": {
                   Row: {
-                    "a2p_provider": string | null,"a2p_status": string,"client_id": number,"created_at": string,"email_provider": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"paused_reason": string | null,"quiet_end": string,"quiet_start": string,"sms_per_day": number,"sms_provider": string,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
+                    "a2p_provider": string | null,"a2p_status": string,"ai_monthly_cap_cents": number,"client_id": number,"created_at": string,"email_provider": string | null,"holds": NonNullable<Json>,"marketing_sms_per_day": number,"messaging_service_sid": string | null,"paused_reason": string | null,"quiet_end": string,"quiet_start": string,"sms_per_day": number,"sms_provider": string,"stop_confirmation": boolean,"sunday_start": string,"twilio_account_sid": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "a2p_provider"?: string | null,"a2p_status"?: string,"client_id": number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"client_id": number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "a2p_provider"?: string | null,"a2p_status"?: string,"client_id"?: number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
+                    "a2p_provider"?: string | null,"a2p_status"?: string,"ai_monthly_cap_cents"?: number,"client_id"?: number,"created_at"?: string,"email_provider"?: string | null,"holds"?: NonNullable<Json>,"marketing_sms_per_day"?: number,"messaging_service_sid"?: string | null,"paused_reason"?: string | null,"quiet_end"?: string,"quiet_start"?: string,"sms_per_day"?: number,"sms_provider"?: string,"stop_confirmation"?: boolean,"sunday_start"?: string,"twilio_account_sid"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -2538,6 +2558,12 @@ isOneToOne: false
                            },
 "agency_set_alert_client":
 { Args: { "p_client_id": number }; Returns: undefined
+                           },
+"ai_step_facts":
+{ Args: { "p_client_id": number }; Returns: Json
+                           },
+"ai_usage_add":
+{ Args: { "p_client_id": number,"p_cost": number,"p_model": string }; Returns: number
                            },
 "app_error_record":
 { Args: { "p_code": string,"p_digest": string,"p_kind": string,"p_name": string,"p_route": string,"p_source": string,"p_stack": string }; Returns: undefined

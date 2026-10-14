@@ -160,7 +160,7 @@ select is(
                                  'vault_documents', 'vault_values', 'submissions', 'deal_fees', 'commissions', 'commission_events', 'client_fee_defaults',
                                  'client_plans', 'usage_counters', 'workflows', 'workflow_folders', 'workflow_versions', 'enrollments', 'step_runs', 'messages', 'connections',
                                  'messaging_settings', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'a2p_registrations', 'notifications', 'calls',
-                                 'payment_settings', 'invoices', 'payments', 'review_locations', 'reviews', 'review_settings',
+                                 'payment_settings', 'invoices', 'payments', 'review_locations', 'reviews', 'review_settings', 'ai_usage',
                                  'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners', 'partner_users', 'referrals')
                 then 'authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries')
