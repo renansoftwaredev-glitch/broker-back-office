@@ -1,0 +1,154 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { InvoicePageActions } from "@/components/invoice-page-actions";
+import { formatPhone } from "@/lib/contacts/phone";
+import { dayWords } from "@/lib/format";
+import { formatMoney } from "@/lib/money";
+import { INVOICE_PAGE_STATUS, readInvoiceView } from "@/lib/payments/invoice-view";
+import { isLinkToken } from "@/lib/proposals/token";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+
+export const metadata: Metadata = { title: { absolute: "Invoice" }, robots: { index: false, follow: false }, referrer: "no-referrer" };
+
+// The paper: no page margin, so a browser never prints its own header or footer (they would show the address, and so the token); the
+// page pads itself, and the buttons are not printed.
+const INVOICE_PRINT_CSS = ["@page { size: letter; margin: 0 }", "@media print { html { font-size: 12px; } body, [data-proposal] { background: #fff; } [data-invoice] { padding: 0.6in; } }"].join("\n");
+
+// The customer's invoice (engine Task 34a, ghl-gaps #3): /i/<token>, the token its only check, no-store and never indexed (next.config.ts).
+// invoice_view runs with the service role, as the signer link's page does (the page has no user; ruling 52's anon list is unchanged), and
+// rendering writes nothing: the open is recorded by InvoicePageActions once the page has loaded. Its business details, the customer, the
+// line, the totals, the due date, the status, the pay button when the provider made a page (it opens the provider's own page; card
+// numbers never touch Trifecta), the terms, and Print or save as PDF. No amount is ever in an address. Errors log their code only.
+export default async function InvoicePage({ params }: PageProps<"/i/[token]">) {
+  const { token } = await params;
+  if (!isLinkToken(token)) notFound();
+  const { data, error } = await createAdminSupabase().rpc("invoice_view", { p_token: token, p_record: false });
+  if (error) {
+    console.error("could not load an invoice", { code: error.code });
+    throw new Error("Could not load the invoice.");
+  }
+  const v = readInvoiceView(data) ?? notFound();
+  const status = INVOICE_PAGE_STATUS[v.status] ?? "Open";
+  const payable = v.status === "open" || v.status === "partially_paid";
+  const phone = v.business.phone ? (/^\+[1-9]\d{1,14}$/.test(v.business.phone) ? formatPhone(v.business.phone) : v.business.phone) : null;
+
+  return (
+    <main data-invoice className="mx-auto flex w-full max-w-[52rem] flex-col gap-8 px-4 py-10 sm:px-8">
+      <style href="invoice-paper" precedence="default">
+        {INVOICE_PRINT_CSS}
+      </style>
+      <header className="flex flex-wrap items-start justify-between gap-6">
+        <div className="flex min-w-0 flex-col gap-1">
+          {v.business.logo_url && (
+            // an outside image the business chose; no referrer goes with it (the page's own address holds the token)
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={v.business.logo_url} alt={`${v.business.name} logo`} referrerPolicy="no-referrer" className="mb-2 max-h-16 max-w-48 object-contain" />
+          )}
+          <p className="text-lg font-semibold break-words">{v.business.name}</p>
+          {v.business.address && <p className="text-sm break-words whitespace-pre-line">{v.business.address}</p>}
+          {phone && <p className="text-sm">{phone}</p>}
+        </div>
+        <div className="flex flex-col items-start gap-1 sm:items-end">
+          <h1 className="page-title break-words">
+            {v.title} {v.number}
+          </h1>
+          <p className="text-sm">
+            Status: <strong>{status}</strong>
+          </p>
+        </div>
+      </header>
+
+      <div className="grid gap-6 sm:grid-cols-2">
+        <section aria-labelledby="bill-to" className="flex min-w-0 flex-col gap-1">
+          <h2 id="bill-to" className="text-sm font-medium text-muted-foreground">
+            Bill to
+          </h2>
+          {v.customer ? (
+            <>
+              {v.customer.name && <p className="break-words">{v.customer.name}</p>}
+              {v.customer.company && <p className="break-words">{v.customer.company}</p>}
+              {v.customer.address.map((line) => (
+                <p key={line} className="break-words">
+                  {line}
+                </p>
+              ))}
+              {v.customer.email && <p className="break-words">{v.customer.email}</p>}
+            </>
+          ) : (
+            <p>Not stated</p>
+          )}
+        </section>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm sm:justify-self-end">
+          <dt className="text-muted-foreground">Issued</dt>
+          <dd>{dayWords(v.issued_on)}</dd>
+          <dt className="text-muted-foreground">Due</dt>
+          <dd>{v.due_on ? dayWords(v.due_on) : "Not stated"}</dd>
+        </dl>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="data-table w-full">
+          <caption className="sr-only">What this invoice is for</caption>
+          <thead>
+            <tr>
+              <th scope="col">Description</th>
+              <th scope="col" className="num">
+                Quantity
+              </th>
+              <th scope="col" className="num">
+                Price
+              </th>
+              <th scope="col" className="num">
+                Amount
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {v.lines.map((line, i) => (
+              <tr key={i}>
+                <td className="break-words">{line.description}</td>
+                <td className="num">{line.quantity}</td>
+                <td className="num">{formatMoney(line.unit_cents)}</td>
+                <td className="num">{formatMoney(line.amount_cents)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <dl aria-label="Totals" className="grid grid-cols-[auto_auto] justify-end gap-x-6 gap-y-1 text-sm">
+        <dt>Total</dt>
+        <dd className="num">{formatMoney(v.total_cents)}</dd>
+        <dt>Paid</dt>
+        <dd className="num">{formatMoney(v.paid_cents)}</dd>
+        <dt className="font-semibold">Amount due</dt>
+        <dd className="num font-semibold">{formatMoney(v.status === "void" ? 0 : v.due_cents)}</dd>
+      </dl>
+
+      {v.terms && (
+        <section aria-labelledby="terms" className="flex flex-col gap-1">
+          <h2 id="terms" className="text-sm font-medium text-muted-foreground">
+            Terms and notes
+          </h2>
+          <p className="text-sm break-words whitespace-pre-line">{v.terms}</p>
+        </section>
+      )}
+
+      <div className="flex flex-wrap items-center gap-3 print:hidden">
+        {payable && v.pay_url && (
+          <a href={v.pay_url} rel="noopener noreferrer" className="inline-flex min-h-10 items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+            Pay {formatMoney(v.due_cents)}
+          </a>
+        )}
+        <InvoicePageActions />
+      </div>
+      {payable && !v.pay_url && (
+        <p className="text-sm">
+          To pay, contact {v.business.name}
+          {phone ? ` at ${phone}` : ""}.
+        </p>
+      )}
+      {v.status === "void" && <p className="text-sm">This invoice was voided. Nothing is due on it.</p>}
+    </main>
+  );
+}

@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { type ContactListRow, NO_OWNER, TAG_FILTER, toListRow } from "@/lib/contacts/search";
 import {
-  attempt, begin, changes, checkReferences, customInput, dbFailure, email, fail, idOnly, optionalText, phone, recordId, tagList, teamMember, writtenId,
+  attempt, begin, changes, checkReferences, customInput, dbFailure, email, fail, idOnly, optionalDay, optionalText, phone, recordId, tagList, teamMember, writtenId,
 } from "./common";
 import type { ActionResult } from "./result";
 
@@ -16,6 +16,18 @@ const fields = {
   email,
   phone, // normalized to E.164; invalid -> "Phone not valid"
   source: optionalText(100),
+  // Task 34a (ghl-gaps #11): the address used on invoices, the date of birth and the website
+  address_street: optionalText(200),
+  address_city: optionalText(100),
+  address_state: optionalText(50),
+  address_zip: optionalText(20),
+  date_of_birth: optionalDay.refine((day) => day === null || day >= "1900-01-01", "Use a date from 1900 on").nullish(),
+  website: z
+    .string()
+    .trim()
+    .transform((value) => (value && !/^https?:\/\//i.test(value) ? `https://${value}` : value) || null)
+    .refine((value) => value === null || (value.length <= 2048 && /^https?:\/\/[^\s]+\.[^\s]+$/i.test(value)), "Enter a website like example.com")
+    .nullish(),
   owner_user_id: teamMember,
   tags: tagList(50).optional(),
   custom: customInput,

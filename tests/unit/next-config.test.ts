@@ -21,13 +21,14 @@ const SIGNING_DOCUMENT = [
   { key: "X-Content-Type-Options", value: "nosniff" },
 ];
 
-test("the /p/, /d/ and /s/ routes send the privacy and no-framing headers, no x-powered-by, and dev logs no server-function arguments", async () => {
+test("the /p/, /d/, /s/ and /i/ routes send the privacy and no-framing headers, no x-powered-by, and dev logs no server-function arguments", async () => {
   expect(await nextConfig.headers!()).toEqual([
     { source: "/p/:token", headers: PRIVATE },
     { source: "/d/:path*", headers: PRIVATE }, // the document link page and its routes (Funding Task 12)
     { source: "/s/:token", headers: PRIVATE }, // the signer page (Task 84a, I1)
     { source: "/s/:token/:action(view|consent|sign|paper|decline)", headers: PRIVATE },
     { source: "/s/:token/document", headers: SIGNING_DOCUMENT }, // the PDF, framed by the signer page only
+    { source: "/i/:token", headers: PRIVATE }, // the customer's invoice (Task 34a)
   ]);
   expect(nextConfig.poweredByHeader).toBe(false);
   expect(nextConfig.logging).toMatchObject({ serverFunctions: false }); // F25: recordProposalView(token) would print the token

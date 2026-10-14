@@ -57,6 +57,9 @@ const ALLOWED = [
   // Task 38 (EF13): "Send a message" on the contact page. The member's own session reads the contact and its client (row-level security,
   // aal2) first; only then do message_begin, the send and message_finish run with the service role, through scopedDb
   "src/lib/actions/messages.ts",
+  // Task 34a: the customer's invoice link has no user, like /s/; its page and view action call invoice_view (service role) with the token,
+  // which decides everything (never a draft, never a client in Deleted)
+  "src/app/(public)/i/**",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 

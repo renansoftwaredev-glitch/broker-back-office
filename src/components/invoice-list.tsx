@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
+import { InvoiceActions } from "@/components/invoice-actions";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
@@ -16,6 +17,7 @@ import { isPaymentProvider, PROVIDER_NAMES, providerActions } from "@/lib/paymen
 // so the invoice shows Paid and the timeline line is there at once. Owners and admins remove a manual payment recorded by mistake.
 // "New invoice" makes one on the client's default provider (Manual: a record, no link). For a funding or credit-repair client only members
 // with the money power see any of it (EN10): the others get "—". A credit-repair client gets no invoice while credit repair is on hold.
+// Task 34a: a new invoice is a draft; each invoice has its actions (InvoiceActions: Send, Change, Copy link, Make a copy, Void, Remove).
 
 export type InvoicePayment = { id: number; amount_cents: number; refunded_cents: number; method: string | null; status: string; provider: string; paid_at: string | null };
 export type InvoiceRecord = {
@@ -29,6 +31,12 @@ export type InvoiceRecord = {
   due_on: string | null;
   hosted_url?: string | null; // the provider's page where the customer pays (Task 26: Stripe's hosted invoice or payment link)
   provider_number?: string | null; // the provider's own number (EN169)
+  kind: string;
+  title: string | null;
+  terms: string | null;
+  sent_at: string | null;
+  provider_tried_at: string | null;
+  provider_invoice_id: string | null;
   payments: InvoicePayment[];
 };
 
@@ -46,12 +54,15 @@ export function InvoiceList(props: {
   canSee: boolean; // EN10: false for a funding or credit-repair client's member without the money power
   billingHold: boolean; // a credit-repair client (EN7)
   admin: boolean;
+  hasPhone: boolean; // the contact's: an invoice can be sent by text too
+  statusOnly: boolean; // a funding or credit-repair client: its contacts' texts are status updates only
 }) {
   const { invoices, timeZone } = props;
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   const [notice, setNotice] = useState("");
   const [paying, setPaying] = useState<number | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   // M1 (WCAG 2.4.3): where focus goes when the payment form closes: the invoice's "Record a payment" button while it still shows (Cancel,
   // or a part payment), else the notice that says what was recorded
   const refocus = useRef<number | "notice" | null>(null);
@@ -77,10 +88,16 @@ export function InvoiceList(props: {
     if (!window.confirm(`Remove the ${formatMoney(payment.amount_cents)} payment on ${invoice.number ?? "this invoice"}? Use this only for a payment recorded by mistake.`)) return;
     setNotice("");
     if (await submit(() => voidManualPayment({ payment_id: payment.id }))) {
+      refocus.current = "notice"; // Task 24 review (EN160c): the Remove button is gone, so focus goes to what happened (WCAG 2.4.3)
       setNotice(`${invoice.number ?? "Invoice"}: the ${formatMoney(payment.amount_cents)} payment was removed.`);
       router.refresh();
     }
   }
+  const said = (words: string, focus?: "notice") => {
+    setActionError(null);
+    if (focus) refocus.current = "notice";
+    setNotice(words);
+  };
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -128,6 +145,15 @@ export function InvoiceList(props: {
                     ))}
                   </ul>
                 )}
+                <InvoiceActions
+                  invoice={{ ...invoice, number: name }}
+                  admin={props.admin}
+                  hasPhone={props.hasPhone}
+                  statusOnly={props.statusOnly}
+                  busy={busy}
+                  onDone={said}
+                  onError={(words) => (setNotice(""), setActionError(words))}
+                />
                 {OPEN.has(invoice.status) && providerActions(invoice.provider).includes("record") && paying !== invoice.id && (
                   <span>
                     <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Record a payment on ${name}`}
@@ -159,7 +185,7 @@ export function InvoiceList(props: {
           })}
         </ul>
       )}
-      <FormError id="invoice-list-error" message={error} />
+      <FormError id="invoice-list-error" message={error ?? actionError} />
       <p ref={noticeRef} tabIndex={-1} aria-live="polite" className="text-sm empty:hidden">
         {notice}
       </p>
@@ -169,7 +195,7 @@ export function InvoiceList(props: {
         <p className="meta">Add a contact to this deal to make an invoice.</p>
       ) : (
         <Collapsible flat title="New invoice">
-          <InvoiceForm clientId={props.clientId} contactId={props.contactId} opportunityId={props.opportunityId} />
+          <InvoiceForm clientId={props.clientId} contactId={props.contactId} opportunityId={props.opportunityId} onMade={() => said("The invoice was made as a draft. Select Send when it is ready.", "notice")} />
         </Collapsible>
       )}
     </div>
@@ -213,7 +239,7 @@ function PaymentForm({ invoice, due, onDone, onCancel }: { invoice: InvoiceRecor
   );
 }
 
-function InvoiceForm({ clientId, contactId, opportunityId }: { clientId: number; contactId: number; opportunityId: number | null }) {
+function InvoiceForm({ clientId, contactId, opportunityId, onMade }: { clientId: number; contactId: number; opportunityId: number | null; onMade: () => void }) {
   const router = useRouter();
   const close = useCloseCollapsible();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
@@ -234,6 +260,7 @@ function InvoiceForm({ clientId, contactId, opportunityId }: { clientId: number;
     if (saved) {
       form.reset();
       close();
+      onMade();
       router.refresh();
     }
   }
@@ -241,7 +268,8 @@ function InvoiceForm({ clientId, contactId, opportunityId }: { clientId: number;
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
       <TextField label="What it is for" id="invoice-description" name="invoice-description" autoComplete="off" maxLength={200} error={fieldErrors.description} />
       <TextField label="Amount" id="invoice-amount" name="invoice-amount" inputMode="decimal" autoComplete="off" error={fieldErrors.amount} />
-      <TextField label="Due date (optional)" id="invoice-due" name="invoice-due" type="date" error={fieldErrors.due_on} />
+      <TextField label="Due date (optional)" id="invoice-due" name="invoice-due" type="date" hint="Left blank, it is due after the client's default number of days." error={fieldErrors.due_on} />
+      <p className="meta">It is saved as a draft. Nothing goes to the customer until you select Send.</p>
       <Button type="submit" disabled={busy} className="w-fit">
         Make the invoice
       </Button>

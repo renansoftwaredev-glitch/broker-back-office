@@ -98,7 +98,10 @@ export const MONEY_WORDS = {
   paid: "Paid",
   paidOn: "Paid on",
   paidAmount: "Amount paid",
-  invoiceTool: "Until payments are built in, make the invoice in your current invoicing tool and type its reference here.",
+  // Task 34a (ghl-gaps #2): the fee line becomes an invoice here
+  invoiceTool: "Invoice this fee makes a draft invoice for the deal's contact. Send it from Invoices on this page; its payment marks the fee paid.",
+  invoiceFee: "Invoice this fee",
+  feeInvoiced: "A draft invoice was made for this fee. Send it from Invoices on this page.",
   editFee: "Change the fee line",
   rateInput: "Fee rate (percent)",
   saveFee: "Save the fee line",

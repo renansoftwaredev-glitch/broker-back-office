@@ -28,6 +28,8 @@ test.each([
   "/docs",
   "/d-x",
   "/sx",
+  "/ix",
+  "/invoices",
   "/settings",
   "/api/engines",
   "/api/hooksx",
@@ -61,6 +63,8 @@ test.each([
   "/s/tok", // a signer link and its routes run with no session (the service role, through the token; Task 84a)
   "/s/tok/sign",
   "/s",
+  "/i/tok", // the customer's invoice and its view action run with no session (the service role, through the token; Task 34a)
+  "/i",
   "/api/engine", // the engine tick: pg_cron calls it with the worker secret
   "/api/hooks/in/abcdefghijklmnopqrstuvwx", // webhooks in: each checks its own signature or secret
   "/api/hooks/twilio/status",

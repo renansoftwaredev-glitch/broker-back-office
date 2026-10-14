@@ -8,6 +8,7 @@ import { SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { recordClawback, recordCommission, recordReturned, updateFee } from "@/lib/actions/money";
+import { invoiceFee } from "@/lib/actions/payments";
 import type { ActionResult } from "@/lib/actions/result";
 import { dayWords } from "@/lib/funding/lenders";
 import { FEE_STATUS_WORDS, FEE_STATUSES, MONEY_WORDS, NO_FEE_TEXT, type NoFeeReason, payoutWords, varianceWords } from "@/lib/funding/money";
@@ -103,6 +104,7 @@ export function MoneySection({ fee, commission, events, today }: { fee: FeeLine 
               ]}
             />
             <p className="meta">{MONEY_WORDS.invoiceTool}</p>
+            {fee.status === "to_invoice" && <InvoiceFeeButton feeId={fee.id} onDone={() => done(MONEY_WORDS.feeInvoiced)} />}
             {fee.status !== "void" && (
               <Collapsible flat title={MONEY_WORDS.editFee}>
                 <FeeForm fee={fee} onDone={() => done(MONEY_WORDS.feeSaved)} />
@@ -177,6 +179,24 @@ export function MoneySection({ fee, commission, events, today }: { fee: FeeLine 
       <p ref={statusRef} role="status" tabIndex={-1} className="min-h-5 text-sm">
         {message}
       </p>
+    </div>
+  );
+}
+
+// "Invoice this fee" (Task 34a): the fee line becomes a draft invoice on the client's default provider (invoiceFee); a refusal is said
+// next to the button.
+function InvoiceFeeButton({ feeId, onDone }: { feeId: number; onDone: () => void }) {
+  const p = useId();
+  const { busy, error, submit } = useSubmit();
+  async function onClick() {
+    if (await submit(() => invoiceFee({ fee_id: feeId }))) onDone();
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <Button type="button" variant="outline" className="w-fit" disabled={busy} onClick={onClick}>
+        {MONEY_WORDS.invoiceFee}
+      </Button>
+      <FocusedError id={`${p}error`} message={error} />
     </div>
   );
 }

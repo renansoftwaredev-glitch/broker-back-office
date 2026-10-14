@@ -121,7 +121,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     supabase.from("appointments").select("id, title, starts_at, ends_at, status").match({ ...mine, opportunity_id: id }).order("starts_at").order("id"),
     signingRows(supabase, clientId, { opportunity_id: id }, null, 20), // documents sent from this deal for signature (Task 84b)
     // this deal's own invoices only (GHL row B21), with their payments (Task 24; money data, EN10)
-    supabase.from("invoices").select("id, number, provider_number, description, status, provider, total_cents, amount_paid_cents, due_on, hosted_url, payments(id, amount_cents, refunded_cents, method, status, provider, paid_at)").match({ ...mine, opportunity_id: id }).order("id", { ascending: false }),
+    supabase.from("invoices").select("id, number, provider_number, description, status, provider, total_cents, amount_paid_cents, due_on, hosted_url, kind, title, terms, sent_at, provider_tried_at, provider_invoice_id, payments(id, amount_cents, refunded_cents, method, status, provider, paid_at)").match({ ...mine, opportunity_id: id }).order("id", { ascending: false }),
     getClientPowers(clientId),
   ]);
   const deal = row(dealResult, "load the opportunity") ?? notFound();
@@ -479,6 +479,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
               canSee={!isStatusOnly(client.pack_key) || payPowers.money}
               billingHold={client.pack_key === "credit-repair"}
               admin={payPowers.admin}
+              hasPhone={!!contact?.phone}
+              statusOnly={isStatusOnly(client.pack_key)}
             />
           </Section>
 

@@ -269,7 +269,8 @@ describe("MoneySection", () => {
     expect(Object.values(MONEY_WORDS).flatMap((w) => claimProblems(w))).toEqual([]);
     expect(Object.values(FEE_STATUS_WORDS).flatMap((w) => claimProblems(w))).toEqual([]);
     expect(claimProblems(MONEY_WORDS.invoiceTool, {})).toEqual([]);
-    expect(MONEY_WORDS.invoiceTool).toBe("Until payments are built in, make the invoice in your current invoicing tool and type its reference here.");
+    expect(MONEY_WORDS.invoiceTool).toBe("Invoice this fee makes a draft invoice for the deal's contact. Send it from Invoices on this page; its payment marks the fee paid.");
+    expect(claimProblems(MONEY_WORDS.feeInvoiced, {})).toEqual([]);
   });
 });
 

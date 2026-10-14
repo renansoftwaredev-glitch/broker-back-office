@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, type RefObject, useEffect, useRef, useState } from "react";
-import { FormError, TextAreaField, TextField } from "@/components/text-field";
+import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { sendContactMessage } from "@/lib/actions/messages";
@@ -18,7 +18,7 @@ type Channel = "sms" | "email";
 type Sent = { message_id: number; status: string };
 const SENT_WORDS: Record<string, string> = { sent: "Sent.", demo: "Demo: not sent.", sending: "Sending." };
 
-function useOneOff() {
+export function useOneOff() {
   const router = useRouter();
   const form = useSubmit();
   const request = useRef<string>(crypto.randomUUID());
@@ -32,6 +32,11 @@ function useOneOff() {
   useEffect(() => {
     if (failures > 0 && (!document.activeElement || document.activeElement === document.body)) formRef.current?.querySelector<HTMLButtonElement>('button[type="submit"]')?.focus();
   }, [failures, formRef]);
+  // a new request: a fresh id (so a changed amount or text never reuses a provider's key, Task 38's carry) and no email offer
+  function renew() {
+    request.current = crypto.randomUUID();
+    setOffer(false);
+  }
   // one try; a refused text keeps its request id for "Send it by email", anything else starts a new one
   async function send(run: (requestId: string) => Promise<ActionResult<Sent>>): Promise<boolean> {
     setOffer(false);
@@ -42,7 +47,7 @@ function useOneOff() {
       emailInstead = !result.ok && result.emailInstead === true;
       return result;
     });
-    if (!emailInstead) request.current = crypto.randomUUID();
+    if (!emailInstead) renew();
     setOffer(emailInstead);
     if (!sent) {
       setFailures((n) => n + 1);
@@ -53,10 +58,10 @@ function useOneOff() {
     router.refresh();
     return true;
   }
-  return { ...form, offer, notice, status, send };
+  return { ...form, offer, notice, status, send, renew };
 }
 
-function ChannelChoice({ name, channel, onChange }: { name: string; channel: Channel; onChange: (channel: Channel) => void }) {
+export function ChannelChoice({ name, channel, onChange }: { name: string; channel: Channel; onChange: (channel: Channel) => void }) {
   return (
     <fieldset className="flex min-w-0 flex-col gap-1">
       <legend className="mb-1 text-sm font-medium">Send by</legend>
@@ -72,9 +77,9 @@ function ChannelChoice({ name, channel, onChange }: { name: string; channel: Cha
 
 type OutcomeProps = { id: string; error: string | null; fieldErrors: Record<string, string>; offer: boolean; notice: string; status: RefObject<HTMLParagraphElement | null>; busy: boolean; onEmail: () => void };
 // review M5 (the funding offer policy): a status-only client's customers get status texts only
-const STATUS_ONLY_HINT = "Texts to this client's contacts are status updates only. Send offers by email.";
+export const STATUS_ONLY_HINT = "Texts to this client's contacts are status updates only. Send offers by email.";
 
-function Outcome({ id, error, fieldErrors, offer, notice, status, busy, onEmail }: OutcomeProps) {
+export function Outcome({ id, error, fieldErrors, offer, notice, status, busy, onEmail }: OutcomeProps) {
   return (
     <>
       <FormError id={`${id}-error`} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
@@ -90,13 +95,23 @@ function Outcome({ id, error, fieldErrors, offer, notice, status, busy, onEmail 
   );
 }
 
-export function RequestPaymentForm({ contactId, hasPhone, statusOnly }: { contactId: number; hasPhone: boolean; statusOnly: boolean }) {
-  const { formRef, busy, error, fieldErrors, offer, notice, status, send } = useOneOff();
+// `deals`: the contact's open deals; the link's invoice goes on the one chosen, so its payment is recorded there (Task 38's carry). Changing the
+// amount or what it is for starts a new request (a fresh provider key), so "Send it by email" never resends other values.
+export function RequestPaymentForm({ contactId, hasPhone, statusOnly, deals = [] }: { contactId: number; hasPhone: boolean; statusOnly: boolean; deals?: { id: number; name: string }[] }) {
+  const { formRef, busy, error, fieldErrors, offer, notice, status, send, renew } = useOneOff();
   const [channel, setChannel] = useState<Channel>(hasPhone ? "sms" : "email");
   async function go(form: HTMLFormElement, by: Channel) {
     const data = new FormData(form);
+    const deal = Number(data.get("pay-deal") ?? "");
     const done = await send((request_id) =>
-      requestPayment({ contact_id: contactId, amount: String(data.get("pay-amount") ?? ""), description: String(data.get("pay-description") ?? ""), channel: by, request_id }),
+      requestPayment({
+        contact_id: contactId,
+        opportunity_id: deal > 0 ? deal : null,
+        amount: String(data.get("pay-amount") ?? ""),
+        description: String(data.get("pay-description") ?? ""),
+        channel: by,
+        request_id,
+      }),
     );
     if (done) form.reset();
   }
@@ -106,8 +121,18 @@ export function RequestPaymentForm({ contactId, hasPhone, statusOnly }: { contac
   }
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
-      <TextField label="Amount" id="pay-amount" inputMode="decimal" autoComplete="off" error={fieldErrors.amount} />
-      <TextField label="What it is for" id="pay-description" autoComplete="off" maxLength={200} error={fieldErrors.description} />
+      <TextField label="Amount" id="pay-amount" inputMode="decimal" autoComplete="off" error={fieldErrors.amount} onChange={renew} />
+      <TextField label="What it is for" id="pay-description" autoComplete="off" maxLength={200} error={fieldErrors.description} onChange={renew} />
+      {deals.length > 0 && (
+        <SelectField label="Deal (optional)" id="pay-deal" defaultValue="" hint="The payment is recorded on this deal." error={fieldErrors.opportunity_id} onChange={renew}>
+          <option value="">No deal</option>
+          {deals.map((deal) => (
+            <option key={deal.id} value={deal.id}>
+              {deal.name}
+            </option>
+          ))}
+        </SelectField>
+      )}
       <ChannelChoice name="pay-channel" channel={channel} onChange={setChannel} />
       {statusOnly && <p className="meta">{STATUS_ONLY_HINT}</p>}
       <Button type="submit" disabled={busy} className="w-fit">

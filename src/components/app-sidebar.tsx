@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  BadgeCheck, Building2, ChartNoAxesCombined, Check, ChevronsUpDown, Compass, FilePenLine, Gauge, HandCoins, Landmark, LayoutDashboard, ListChecks, type LucideIcon, Package, ScrollText, Settings, ShieldAlert, SquareKanban, Tags,
+  BadgeCheck, Building2, ChartNoAxesCombined, Check, ChevronsUpDown, Compass, FilePenLine, Gauge, HandCoins, Landmark, LayoutDashboard, ListChecks, type LucideIcon, Package, Receipt, ScrollText, Settings, ShieldAlert, SquareKanban, Tags,
   UserCog, Users, Workflow,
 } from "lucide-react";
 import Image from "next/image";
@@ -63,6 +63,8 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
           { href: `${base}/workflows`, label: "Workflows", icon: Workflow, current: mark(`${base}/workflows`, true) },
           // documents sent for signature (engine Task 84b)
           { href: `${base}/documents`, label: "Documents", icon: FilePenLine, current: mark(`${base}/documents`, true) },
+          // the client's invoices, their totals and its payments (engine Task 34a)
+          { href: `${base}/invoices`, label: "Invoices", icon: Receipt, current: mark(`${base}/invoices`, true) },
           // a funding client's lenders (Funding Task 21), program hub and broker profile (Task 22); not on credit-repair or any other pack,
           // and only when the client's plan holds the lender hub (plans spec §9.4)
           ...(client?.packKey === "funding"

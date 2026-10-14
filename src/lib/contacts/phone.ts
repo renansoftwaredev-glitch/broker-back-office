@@ -24,6 +24,14 @@ type Named = { first_name: string | null; last_name: string | null; email: strin
 export const contactName = (c: Named) =>
   [c.first_name, c.last_name].filter(Boolean).join(" ") || c.email || formatPhone(c.phone) || "Unnamed contact";
 
+// The contact's address as lines (Task 34a): the street, then "City, ST 12345"; blank parts left out, none when nothing is stored. The
+// invoice page builds the same lines in SQL (invoice_view).
+type Addressed = { address_street: string | null; address_city: string | null; address_state: string | null; address_zip: string | null };
+export function addressLines(c: Addressed): string[] {
+  const place = [[c.address_city, c.address_state].map((v) => v?.trim()).filter(Boolean).join(", "), c.address_zip?.trim()].filter(Boolean).join(" ");
+  return [c.address_street?.trim(), place].filter((line): line is string => !!line);
+}
+
 // A stored custom value as text. Money is stored as integer cents; everything else prints as stored.
 export function formatCustomValue(type: string, value: unknown): string {
   if (value == null || value === "" || (typeof value === "object" && !Array.isArray(value))) return "";

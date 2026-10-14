@@ -22,8 +22,8 @@ const SIGNING_DOCUMENT = [
 ];
 
 const nextConfig: NextConfig = {
-  // The proposal link (/p/<token>), the document link (/d/<token>) with its upload and authorization routes, and the signer link
-  // (/s/<token>) with its routes.
+  // The proposal link (/p/<token>), the document link (/d/<token>) with its upload and authorization routes, the signer link
+  // (/s/<token>) with its routes, and the invoice link (/i/<token>, Task 34a).
   async headers() {
     return [
       { source: "/p/:token", headers: PRIVATE_LINK },
@@ -31,6 +31,7 @@ const nextConfig: NextConfig = {
       { source: "/s/:token", headers: PRIVATE_LINK },
       { source: "/s/:token/:action(view|consent|sign|paper|decline)", headers: PRIVATE_LINK },
       { source: "/s/:token/document", headers: SIGNING_DOCUMENT },
+      { source: "/i/:token", headers: PRIVATE_LINK }, // the customer's invoice (Task 34a)
     ];
   },
   // No "X-Powered-By: Next.js": a client's page says nothing about how it is built (spec §7).

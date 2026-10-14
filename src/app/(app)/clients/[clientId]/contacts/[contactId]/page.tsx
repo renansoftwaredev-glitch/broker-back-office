@@ -27,8 +27,8 @@ import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
-import { contactName, formatPhone } from "@/lib/contacts/phone";
-import { formatDateTime, formatMoney } from "@/lib/format";
+import { addressLines, contactName, formatPhone } from "@/lib/contacts/phone";
+import { dayWords, formatDateTime, formatMoney } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { EXCLUDED_KINDS } from "@/lib/signing/disclosure";
 import { CONTACT_ZONES, NO_CONTACT_ZONE } from "@/lib/time";
@@ -86,7 +86,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     signingRows(supabase, clientId, { contact_id: contactId }, null, 20), // documents sent to them for signature (Task 84b)
     getClientPowers(clientId), // the vault power: which saved contracts the send form offers
     // the contact's invoices with their payments (Task 24; money data: none for a funding client's staff without the money grant, EN10)
-    supabase.from("invoices").select("id, number, provider_number, description, status, provider, total_cents, amount_paid_cents, due_on, hosted_url, payments(id, amount_cents, refunded_cents, method, status, provider, paid_at)").match({ ...mine, contact_id: contactId }).order("id", { ascending: false }),
+    supabase.from("invoices").select("id, number, provider_number, description, status, provider, total_cents, amount_paid_cents, due_on, hosted_url, kind, title, terms, sent_at, provider_tried_at, provider_invoice_id, payments(id, amount_cents, refunded_cents, method, status, provider, paid_at)").match({ ...mine, contact_id: contactId }).order("id", { ascending: false }),
   ]);
   const contact = row(contactResult, "load the contact") ?? notFound();
   const vault = isFundingPack(client.pack_key);
@@ -128,6 +128,12 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     email: contact.email ?? "",
     phone: formatPhone(contact.phone),
     source: contact.source ?? "",
+    address_street: contact.address_street ?? "",
+    address_city: contact.address_city ?? "",
+    address_state: contact.address_state ?? "",
+    address_zip: contact.address_zip ?? "",
+    date_of_birth: contact.date_of_birth ?? "",
+    website: contact.website ?? "",
     tags: contact.tags.join(", "),
     custom: Object.fromEntries(fieldDefs.map((def) => [def.key, customFormValue(def.type, custom[def.key])])),
   };
@@ -153,6 +159,9 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                 ["Email", contact.email],
                 ["Phone", formatPhone(contact.phone)],
                 ["Source", contact.source],
+                ["Address", addressLines(contact).join(", ") || null],
+                ["Date of birth", contact.date_of_birth ? dayWords(contact.date_of_birth) : null],
+                ["Website", contact.website],
                 ["Tags", contact.tags.join(", ")],
                 ["Time zone", contact.timezone ? contact.timezone.replaceAll("_", " ") : NO_CONTACT_ZONE],
                 ["Added", when(contact.created_at)],
@@ -295,11 +304,18 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
               canSee={!isStatusOnly(client.pack_key) || clientPowers.money}
               billingHold={client.pack_key === "credit-repair"}
               admin={clientPowers.admin}
+              hasPhone={contact.phone !== null}
+              statusOnly={isStatusOnly(client.pack_key)}
             />
             {/* Task 38: text-to-pay, for the members who see the client's invoices; none for credit repair while it is on hold (EN7) */}
             {(!isStatusOnly(client.pack_key) || clientPowers.money) && client.pack_key !== "credit-repair" && (
               <Collapsible flat title="Request a payment">
-                <RequestPaymentForm contactId={contactId} hasPhone={contact.phone !== null} statusOnly={isStatusOnly(client.pack_key)} />
+                <RequestPaymentForm
+                  contactId={contactId}
+                  hasPhone={contact.phone !== null}
+                  statusOnly={isStatusOnly(client.pack_key)}
+                  deals={opportunityRows.filter((o) => o.status === "open").map((o) => ({ id: o.id, name: o.name }))}
+                />
               </Collapsible>
             )}
           </Section>
