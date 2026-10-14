@@ -39,3 +39,9 @@ export const RESEND_MOCK_URL = `http://127.0.0.1:${RESEND_MOCK_PORT}`;
 export const STRIPE_MOCK_PORT = parsePort(process.env.STRIPE_MOCK_PORT, 4695, "STRIPE_MOCK_PORT");
 export const STRIPE_MOCK_URL = `http://127.0.0.1:${STRIPE_MOCK_PORT}`;
 export const STRIPE_TEST = { key: "rk_test_e2e_stripe_mock_only", connectClientId: "ca_e2e_stripe_mock_only" };
+
+// The port of the Authorize.net mock (tests/integration/mocks/authorizenet.ts, engine Task 41): the app is started with
+// AUTHORIZENET_BASE_URL pointing at it, so an e2e run never reaches Authorize.net, and the customer's browser posts the hosted form there
+// too. Clear of 3100, 4695-4699, 553xx and 543xx.
+export const ANET_MOCK_PORT = parsePort(process.env.ANET_MOCK_PORT, 4694, "ANET_MOCK_PORT");
+export const ANET_MOCK_URL = `http://127.0.0.1:${ANET_MOCK_PORT}`;

@@ -1,13 +1,15 @@
+import { createHmac } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { startAnetMock } from "../integration/mocks/authorizenet";
 import { startGoogleMock } from "../integration/mocks/google";
 import { type MockResendAccount, startResendMock } from "../integration/mocks/resend";
 import { startStripeMock, type StripeMock } from "../integration/mocks/stripe";
-import { GOOGLE_MOCK_PORT, GOOGLE_TEST_CLIENT, RESEND_MOCK_PORT, STRIPE_MOCK_PORT, STRIPE_TEST } from "./app-url";
+import { ANET_MOCK_PORT, GOOGLE_MOCK_PORT, GOOGLE_TEST_CLIENT, RESEND_MOCK_PORT, STRIPE_MOCK_PORT, STRIPE_TEST } from "./app-url";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
   addContact, connectGoogleWithToken, connectionOf, connectStripeAccount, createMember, createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, enrollTotp, paymentDefault,
-  seedInvoicedDeals, seedSigningSender,
+  seedInvoicedDeals, seedProviderInvoice, seedSigningSender,
 } from "./users";
 
 // Invoices and payments by hand (engine Task 24). This spec's own owner and staff member (each with a TOTP factor of their own) join the
@@ -23,6 +25,7 @@ const ACCOUNT = "acct_e2epayments0001"; // the client's own Stripe account (Task
 let owner: Credentials;
 let staff: Credentials;
 let clientId = 0;
+let fundingId = 0; // made by the funding test below; Authorize.net's test uses it
 let seeded: Awaited<ReturnType<typeof seedInvoicedDeals>>;
 let stripe: StripeMock;
 
@@ -242,7 +245,7 @@ test.describe.serial("payments", () => {
 
   // EN3, A7: Stripe is never offered to a funding or credit-repair client, so there is nothing wrong to pick
   test("a credit-repair or funding client's Connections page shows no Stripe card and its payment settings list no Stripe", async ({ page }) => {
-    const funding = await createPackClient(owner, FUNDING, "funding");
+    const funding = (fundingId = await createPackClient(owner, FUNDING, "funding"));
     const credit = await createPackClient(owner, CREDIT, "credit-repair");
     await loginWithMfa(page, owner);
     for (const c of [funding, credit]) {
@@ -258,6 +261,55 @@ test.describe.serial("payments", () => {
     const message = page.getByRole("region", { name: "Notes and timeline" }).locator("details", { has: page.locator("summary", { hasText: "Send a message" }) });
     await message.locator("summary").click();
     await expect(message).toContainText("Texts to this client's contacts are status updates only. Send offers by email.");
+  });
+
+  // Task 41: the funding client's card route. The owner pastes the three keys in one form; Authorize.net becomes the default; the customer's
+  // pay page names the business only and holds no card field, and its Pay button posts a fresh form token to Authorize.net's page (the mock)
+  test("an owner connects Authorize.net for a funding client, and the customer's pay page holds no card field", async ({ page, browser }) => {
+    const anet = await startAnetMock({ port: ANET_MOCK_PORT });
+    try {
+      const funding = fundingId;
+      const account = anet.addAccount();
+      await loginWithMfa(page, owner);
+      await open(page, `/clients/${funding}/settings/connections`);
+      const card = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Authorize.net", exact: true }) });
+      await expect(card).toContainText("Card fees are charged by Authorize.net to your merchant account. Trifecta takes no fee.");
+      await card.getByLabel("API Login ID").fill(account.loginId);
+      await card.getByLabel("Transaction Key").fill(account.transactionKey);
+      await card.getByLabel("Signature Key").fill(account.signatureKey);
+      await card.getByRole("button", { name: "Connect", exact: true }).click();
+      await expect(card.getByRole("status").filter({ hasText: "Authorize.net connected." })).toBeFocused();
+      await expect(card.getByRole("heading", { name: "Authorize.net", exact: true }).locator("xpath=following-sibling::p[1]")).toHaveText("Connected");
+      await expect(card.getByLabel("Transaction Key")).toHaveValue(""); // the keys are never kept on the page
+      await axe(page);
+      expect(await paymentDefault(funding)).toBe("authorize_net");
+      expect(account.webhooks).toHaveLength(1);
+
+      // an open invoice on Authorize.net for our reference, and its /pay/ link as the server makes it (src/lib/payments/providers/authorizenet.ts)
+      const ref = "T0E2E000000000000001";
+      await seedProviderInvoice(funding, "authorize_net", ref, 25_000, "Client fee");
+      const body = Buffer.from(`${funding}.${ref}`).toString("base64url");
+      const token = `${body}.${createHmac("sha256", process.env.LINK_TOKEN_SECRET!).update(`pay.${body}`).digest("base64url")}`;
+      const context = await browser.newContext(); // no session: the customer's own browser
+      const customer = await context.newPage();
+      try {
+        await customer.goto(`/pay/${token}`);
+        await expect(customer.getByRole("heading", { level: 1 })).toHaveText(`Pay ${FUNDING}`);
+        await expect(customer.getByText("Amount due: $250.00")).toBeVisible();
+        await expect(customer.getByRole("textbox")).toHaveCount(0);
+        await expect(customer.locator("input")).toHaveCount(0);
+        await expect(customer.getByText(/Authorize|Trifecta/)).toHaveCount(0);
+        await axe(customer);
+        await customer.getByRole("button", { name: "Pay $250.00" }).click();
+        await expect(customer.getByText("Form token accepted")).toBeVisible();
+        expect(anet.formPosts).toHaveLength(1);
+        expect([...anet.tokens.values()].map((t) => (t.body.transactionRequest as { amount: string }).amount)).toEqual(["250.00"]);
+      } finally {
+        await context.close();
+      }
+    } finally {
+      await anet.close();
+    }
   });
 
   // EN28 16: one button and a confirm; the card then says in one sentence what to check at Google

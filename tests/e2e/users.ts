@@ -1458,6 +1458,12 @@ export async function paymentDefault(clientId: number): Promise<string | null> {
   return data?.default_provider ?? null;
 }
 
+// Task 41: an open payment link of `cents` on a provider, kept under the provider's reference (as a link step keeps it).
+export async function seedProviderInvoice(clientId: number, provider: string, ref: string, cents: number, description: string): Promise<number> {
+  const row = { client_id: clientId, provider, provider_invoice_id: ref, kind: "payment_link", status: "open", total_cents: cents, description };
+  return must(await adminClient().from("invoices").insert(row).select("id").single(), "make the invoice").id;
+}
+
 // A provider's payment of `cents`, paid now, as payment_record keeps it (no invoice): what HQ's "Collected for clients this month" counts.
 export async function seedPayment(clientId: number, cents: number): Promise<void> {
   const payment = { client_id: clientId, provider: "stripe", provider_payment_id: `pi_${randomBytes(8).toString("hex")}`, amount_cents: cents, status: "succeeded", method: "card", paid_at: new Date().toISOString() };
