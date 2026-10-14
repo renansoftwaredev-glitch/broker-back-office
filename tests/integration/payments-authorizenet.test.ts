@@ -235,7 +235,7 @@ test("the pay page makes a fresh hosted token at click time and contains no card
   expect(await invoiceRow(link.id)).toEqual({ status: "open", amount_paid_cents: 0 });
   // a changed token, a voided invoice: the same 404 words, nothing asked
   const calls = anet.requests.length;
-  expect((await pageOf(`${link.token.slice(0, -1)}A`, "POST")).status).toBe(404);
+  expect((await pageOf(`${link.token.slice(0, -1)}${link.token.endsWith("A") ? "B" : "A"}`, "POST")).status).toBe(404); // always a changed token
   ok(await admin.from("invoices").update({ status: "void" }).eq("id", link.id).select("id"), "void it");
   expect((await pageOf(link.token, "POST")).status).toBe(404);
   const voidedReturn = await pageOf(link.token, "GET", "?done=1"); // review M3: no thanks for a void invoice
