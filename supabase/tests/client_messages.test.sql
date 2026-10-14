@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(28);
+select plan(29);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -164,6 +164,12 @@ insert into messages (client_id, contact_id, channel, direction, purpose, status
 select private.messages_stuck_sweep();
 select is((select array_agg(status || ':' || coalesce(error_code, '-') order by created_at) from messages where body = 'Hi' and status <> 'sent'),
           array['unknown:INTERRUPTED', 'sending:-'], 'a one-off message still sending after 15 minutes becomes unknown; a newer one is left');
+-- EN190: the sweep takes at most 500 a run, the ids claimed once (CTE, skip locked)
+insert into messages (client_id, contact_id, channel, direction, purpose, status, body, created_at)
+  select f, fk, 'email', 'out', 'transactional', 'sending', 'Stuck', now() - interval '20 minutes' from fx, generate_series(1, 501);
+select private.messages_stuck_sweep();
+select is((select count(*) filter (where status = 'unknown') || '/' || count(*) filter (where status = 'sending') from messages where body = 'Stuck'), '500/1',
+          'the sweep changes at most 500 messages a run');
 
 select * from finish();
 rollback;
