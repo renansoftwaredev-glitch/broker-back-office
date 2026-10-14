@@ -1,9 +1,10 @@
 // The engine's poll seam (engine Task 20): a connector that has to ask its provider for changes (a calendar's new bookings, new reviews)
 // registers a PollSpec here; runEngine (run.ts) claims each connection whose poll is due with a 120 s lease (engine_claim_polls), runs the
 // provider's spec for it, and saves the cursor it returns under that lease (engine_poll_done). Task 22 adds Google Calendar's, Task 27 Twilio's
-// daily account check, Task 70 GoHighLevel's inbound texts, Task 31 the Business Profile's. Not "server-only": run.ts imports it, and the route and the integration tests import run.ts.
+// daily account check, Task 70 GoHighLevel's inbound texts, Task 31 the Business Profile's (inside Google's, below). Not "server-only": run.ts imports it, and the route and the integration tests import run.ts.
 import { ghlSmsInboundPoll } from "@/lib/connectors/ghl-sms/inbound";
 import { googleCalendarPoll } from "@/lib/connectors/google/calendar";
+import { pollReviews } from "@/lib/connectors/google/gbp";
 import { twilioAccountPoll } from "@/lib/connectors/twilio/account";
 import type { Tables } from "@/lib/database.types";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
@@ -22,7 +23,32 @@ export type PollSpec = {
   run(ctx: PollContext): Promise<{ cursor: string | null }>;
 };
 
-export const POLLS: PollSpec[] = [googleCalendarPoll, twilioAccountPoll, ghlSmsInboundPoll];
+// One poll per provider (pollSpec): the Google connection's runs its Calendar part (Task 22, the connection's cursor) and its Business
+// Profile part (Task 31: each chosen location every 30 minutes, with a cursor of its own in review_locations). One part's failure does not
+// stop the other; the first failure is the poll's.
+export const googlePoll: PollSpec = {
+  provider: "google",
+  everyMs: googleCalendarPoll.everyMs,
+  jitterMs: googleCalendarPoll.jitterMs,
+  async run(ctx) {
+    let failure: { error: unknown } | null = null;
+    let cursor = ctx.connection.poll_cursor;
+    try {
+      cursor = (await googleCalendarPoll.run(ctx)).cursor;
+    } catch (error) {
+      failure = { error };
+    }
+    try {
+      await pollReviews(ctx);
+    } catch (error) {
+      failure ??= { error };
+    }
+    if (failure) throw failure.error;
+    return { cursor };
+  },
+};
+
+export const POLLS: PollSpec[] = [googlePoll, twilioAccountPoll, ghlSmsInboundPoll];
 
 // The last one registered for the provider: a test registers its own in front of the real one.
 export const pollSpec = (provider: string): PollSpec | undefined => POLLS.findLast((spec) => spec.provider === provider);

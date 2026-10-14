@@ -3,7 +3,7 @@
 // Profile) add their actions, triggers and polls; this task adds the connection only.
 import type { ConnectorCard } from "@/lib/automation/catalog";
 import { z } from "zod";
-import { type ActionSpec, defineAction, type TriggerSpec } from "@/lib/automation/registry";
+import { type ActionSpec, defineAction, defineTrigger, type TriggerSpec } from "@/lib/automation/registry";
 
 // Google's own scope addresses (Gmail: Sensitive, verify row 1; calendar.events and business.manage: their class is read in the Cloud
 // Console's Data access picker, verify rows 2 and 3a). The app asks for them by key.
@@ -70,6 +70,9 @@ export const INVALID_WORDS: Readonly<Record<string, string>> = {
   // Calendar (Task 22): Calendar refused the access token; connected without "add events"
   CALENDAR_HTTP_401: "Connect Google again and allow adding events to Google Calendar.",
   CALENDAR_SCOPE_MISSING: "Connect Google again and allow adding events to Google Calendar.",
+  // Business Profile (Task 31): Google refused the access token for it; connected without "manage the Business Profile"
+  GBP_HTTP_401: "Connect Business Profile again to bring in reviews.",
+  GBP_SCOPE_MISSING: "Connect Business Profile again to bring in reviews.",
 };
 
 // Carry 8b (Task 21 review M5): a failure that takes away one permission (Gmail's or Calendar's) is that permission's, not the connection's.
@@ -81,6 +84,8 @@ export const SCOPE_FAILURES: Readonly<Record<string, string>> = {
   GOOGLE_EMAIL_MISSING: GOOGLE_SCOPES.gmail,
   CALENDAR_SCOPE_MISSING: GOOGLE_SCOPES.calendar,
   CALENDAR_HTTP_401: GOOGLE_SCOPES.calendar,
+  GBP_SCOPE_MISSING: GOOGLE_SCOPES.gbp,
+  GBP_HTTP_401: GOOGLE_SCOPES.gbp,
 };
 
 // Google's own steps (Task 31 adds the Business Profile's). Gmail sends through the core "Send email" step; the appointment triggers are core
@@ -101,8 +106,48 @@ export const googleActions: ActionSpec[] = [
     fields: [],
     describe: () => "Add the appointment to Google Calendar",
   }),
+  // Task 31: post a reply to the review that started the run ({{event.review_id}}). Only while the client's owner lets workflows post
+  // replies (EN171, Google's policy: "prior specific and express consent"); else it stops with REVIEW_CONSENT. At most once: a lost answer
+  // is settled by reading the review (gbp.ts), and is never sent again after that.
+  defineAction({
+    kind: "gbp.reply",
+    connector: "google",
+    group: "Messages",
+    label: "Post a reply to the review",
+    params: z.strictObject({ text: z.string("Write the reply").trim().min(1, "Write the reply").max(4096, "Use 4,096 characters or fewer") }),
+    delivery: "at_most_once",
+    defaultOnFail: "stop",
+    textFields: ["text"],
+    fields: [{ key: "text", label: "Reply", input: "textarea", help: "Posted on Google under the review, for everyone to see. Only while the owner lets workflows post replies (Reviews page)." }],
+    describe: () => "Post a reply to the review on Google",
+  }),
 ];
-export const googleTriggers: TriggerSpec[] = [];
+// Task 31: a new review on one of the client's chosen Business Profile locations (reviews_record, once per review); {{event.review_id}}
+export const googleTriggers: TriggerSpec[] = [
+  defineTrigger({
+    kind: "review.received",
+    connector: "google",
+    label: "Review received",
+    subjects: ["client"],
+    params: z.strictObject({}),
+    vars: ["review_id"],
+    fields: [],
+    describe: () => "A new Google review comes in",
+  }),
+];
+
+// A location's last check, in words (review_locations.note_code); a code with no entry reads as Google not answering.
+export const LOCATION_NOTES: Readonly<Record<string, string>> = {
+  // 429 RESOURCE_EXHAUSTED or 403 SERVICE_DISABLED (task-31-verify.md row 41): not an error
+  GBP_WAITING_APPROVAL: "Waiting for Google's API approval",
+  GBP_FORBIDDEN: "Google refused access to this location. Check that the connected Google account still manages it.",
+  GBP_NOT_FOUND: "Google no longer finds this location. Choose the locations again.",
+};
+export const locationNote = (code: string | null): string | null =>
+  code === null ? null : (LOCATION_NOTES[code] ?? "Google did not answer the last check. It tries again within 30 minutes.");
+
+/** A star rating in words: "5 of 5"; none: "No rating". */
+export const ratingWords = (rating: number | null): string => (rating === null ? "No rating" : `${rating} of 5`);
 
 // How a Google sign-in ended, from the callback's redirect (?connected=google or ?error=<kind>), in words for the Connections page. A
 // value the callback never sends shows nothing.

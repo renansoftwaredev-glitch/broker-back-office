@@ -1507,6 +1507,72 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"review_locations": {
+                  Row: {
+                    "average_rating": number | null,"client_id": number,"created_at": string,"full_read_at": string | null,"id": number,"location_ref": string,"new_review_uri": string | null,"next_poll_at": string,"note_code": string | null,"poll_cursor": string | null,"polled_at": string | null,"title": string,"total_reviews": number | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "average_rating"?: number | null,"client_id": number,"created_at"?: string,"full_read_at"?: string | null,"id"?: never,"location_ref": string,"new_review_uri"?: string | null,"next_poll_at"?: string,"note_code"?: string | null,"poll_cursor"?: string | null,"polled_at"?: string | null,"title": string,"total_reviews"?: number | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "average_rating"?: number | null,"client_id"?: number,"created_at"?: string,"full_read_at"?: string | null,"id"?: never,"location_ref"?: string,"new_review_uri"?: string | null,"next_poll_at"?: string,"note_code"?: string | null,"poll_cursor"?: string | null,"polled_at"?: string | null,"title"?: string,"total_reviews"?: number | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "review_locations_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"review_settings": {
+                  Row: {
+                    "auto_reply": boolean,"changed_at": string | null,"changed_by": string | null,"client_id": number,"created_at": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "auto_reply"?: boolean,"changed_at"?: string | null,"changed_by"?: string | null,"client_id": number,"created_at"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "auto_reply"?: boolean,"changed_at"?: string | null,"changed_by"?: string | null,"client_id"?: number,"created_at"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "review_settings_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: true
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"reviews": {
+                  Row: {
+                    "anonymous": boolean,"client_id": number,"comment": string | null,"created_at": string,"fetched_at": string,"id": number,"location_ref": string,"rating": number | null,"replied_at": string | null,"reply_state": string | null,"reply_text": string | null,"review_ref": string,"review_updated_at": string | null,"reviewed_at": string | null,"reviewer_name": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "anonymous"?: boolean,"client_id": number,"comment"?: string | null,"created_at"?: string,"fetched_at"?: string,"id"?: never,"location_ref": string,"rating"?: number | null,"replied_at"?: string | null,"reply_state"?: string | null,"reply_text"?: string | null,"review_ref": string,"review_updated_at"?: string | null,"reviewed_at"?: string | null,"reviewer_name"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "anonymous"?: boolean,"client_id"?: number,"comment"?: string | null,"created_at"?: string,"fetched_at"?: string,"id"?: never,"location_ref"?: string,"rating"?: number | null,"replied_at"?: string | null,"reply_state"?: string | null,"reply_text"?: string | null,"review_ref"?: string,"review_updated_at"?: string | null,"reviewed_at"?: string | null,"reviewer_name"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "reviews_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "reviews_client_id_location_ref_fkey"
+      columns: ["client_id","location_ref"]
+isOneToOne: false
+      referencedRelation: "review_locations"
+      referencedColumns: ["client_id","location_ref"]
+    }
+                  ]
                 },"security_incidents": {
                   Row: {
                     "agency_id": number,"consumers_by_state": NonNullable<Json>,"created_at": string,"discovered_on": string,"id": number,"notices": NonNullable<Json>,"summary": string,"texas_registrant": boolean,"updated_at": string
@@ -2630,6 +2696,18 @@ isOneToOne: false
                            },
 "resend_event":
 { Args: { "p_bounce_type": string,"p_client_id": number,"p_email_id": string,"p_event_id": string,"p_to": string,"p_type": string }; Returns: string
+                           },
+"review_auto_reply_set":
+{ Args: { "p_client_id": number,"p_on": boolean }; Returns: undefined
+                           },
+"review_locations_set":
+{ Args: { "p_actor": string,"p_client_id": number,"p_locations": Json }; Returns: undefined
+                           },
+"review_replied":
+{ Args: { "p_actor": string,"p_client_id": number,"p_review_id": number,"p_state": string,"p_text": string }; Returns: undefined
+                           },
+"reviews_record":
+{ Args: { "p_after": string,"p_client_id": number,"p_location_ref": string,"p_reviews": Json }; Returns: number
                            },
 "save_incident_notices":
 { Args: { "p_cleared": (string)[],"p_id": number,"p_set": Json }; Returns: number

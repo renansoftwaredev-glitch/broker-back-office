@@ -5,6 +5,7 @@ import "server-only";
 import { appUrl } from "@/lib/app-url";
 import { emailSenderFor } from "@/lib/connectors/email";
 import { googleCalendar } from "@/lib/connectors/google/calendar";
+import { postReply, replyProblem } from "@/lib/connectors/google/gbp";
 import { stripeClient, stripeFailure } from "@/lib/connectors/stripe/client";
 import { sendWebhook } from "@/lib/connectors/webhooks/send";
 import type { Json } from "@/lib/database.types";
@@ -230,6 +231,33 @@ const createEvent: Executor = async (ctx, _node, _key, step) => {
   return { status: "done", providerRef: providerId };
 };
 
+// ---------------------------------------------------------------- "Post a reply to the review" (Task 31)
+
+// The review that started the run ({{event.review_id}}), answered with the step's words on Google. Only while the client's owner lets
+// workflows post replies (EN171: REVIEW_CONSENT, permanent); a review that already has a reply is left as it is (ALREADY_REPLIED). At most
+// once: postReply settles a lost answer itself; once Google took the reply, a failure to save it here is unknown, never posted again.
+const gbpReply: Executor = async (ctx, node, _key, step) => {
+  step.connection = "google";
+  const { data: setting, error: settingError } = await ctx.db.select("review_settings", "auto_reply").maybeSingle();
+  if (settingError) throw new DbError("read the review reply switch", settingError.code);
+  if ((setting as { auto_reply: boolean } | null)?.auto_reply !== true) throw new ProviderError("REVIEW_CONSENT", 400, false, null);
+  const vars = typeof ctx.run.vars === "object" && ctx.run.vars !== null && !Array.isArray(ctx.run.vars) ? ctx.run.vars : {};
+  const id = Number(vars.review_id);
+  if (!Number.isSafeInteger(id) || id <= 0) throw new ProviderError("NO_REVIEW", 400, false, null);
+  const { data, error } = await ctx.db.select("reviews", "id, review_ref, reply_text").eq("id", id).maybeSingle();
+  if (error) throw new DbError("read the review", error.code);
+  const review = data as { id: number; review_ref: string; reply_text: string | null } | null;
+  if (!review) throw new ProviderError("NO_REVIEW", 400, false, null);
+  if (review.reply_text) return { status: "done", code: "ALREADY_REPLIED" };
+  const text = (node.params as { text: string }).text.trim();
+  if (replyProblem(text)) throw new ProviderError("REPLY_INVALID", 400, false, null);
+  const { state } = await postReply(ctx.db, review.review_ref, text);
+  step.sent = true;
+  const saved = await ctx.db.rpc("review_replied", { p_review_id: review.id, p_text: text, p_state: state as string, p_actor: null as unknown as string });
+  if (saved.error) throw new DbError("save the reply", saved.error.code);
+  return { status: "done", providerRef: review.review_ref };
+};
+
 // ---------------------------------------------------------------- "Send a document for signature" (Task 85b)
 
 type SigningSend = { template_id: number; expires_in_days: number; remind_every_days: number };
@@ -433,6 +461,7 @@ export const EXECUTORS: Record<string, Executor> = {
   "webhook.send": sendWebhook, // Task 12
   internal_notice: internalNotice, // Task 21
   "calendar.create_event": createEvent, // Task 22
+  "gbp.reply": gbpReply, // Task 31
   "digest.send": digestSend, // Task 23
   "signing.send": signingSend, // Task 85b
   "payment.create_link": createLink, // Task 24

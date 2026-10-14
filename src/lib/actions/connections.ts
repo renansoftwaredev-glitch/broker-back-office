@@ -9,6 +9,7 @@ import { ProviderError } from "@/lib/automation/errors";
 import { mappingSchema, PRESETS } from "@/lib/automation/webhooks";
 import { countGhlRequests, type GhlTexting, ghlTexting, toProviderError } from "@/lib/connectors/ghl-sms/sms";
 import { CONNECT_GHL_FIRST } from "@/lib/connectors/ghl-sms/spec";
+import { type GbpLocation, listGbpLocations } from "@/lib/connectors/google/gbp";
 import { googleAuthUrl, googleConfigured, googleRedirectUri, revokeGoogle, stateParam } from "@/lib/connectors/google/oauth";
 import { GOOGLE_SCOPE_KEYS, GOOGLE_SCOPES, type GoogleScopeKey } from "@/lib/connectors/google/spec";
 import { pollA2p, readSite, readStep, REGISTRATION_COLUMNS, type Registration, registrationStatus, statusLabel, type StepDone, stepRefusal, stepsOf } from "@/lib/connectors/twilio/a2p";
@@ -350,6 +351,55 @@ export async function startStripeConnect(input: { client_id: number }): Promise<
   if (!started.ok) return started;
   // outside the try (Next's redirect throws): the browser leaves for Stripe's page
   redirect(started.data.url);
+}
+
+// ---------------------------------------------------------------- Business Profile: the location choice (engine Task 31)
+
+// Owners and admins only (requireClientAdmin first); then the client's Google token through the service role, scoped to the client (EF13),
+// to list what the connected Google account manages. Saving lists again and keeps only locations Google listed, so a location the account
+// does not manage can never be chosen; review_locations_set audits the choice with the member.
+const gbpLocationsSchema = z.object({
+  client_id: clientId,
+  refs: z.array(z.string().max(100), "Choose the locations").max(50, "Choose 50 locations or fewer").transform((refs) => [...new Set(refs)]),
+});
+
+async function gbpListed(client: number): Promise<GbpLocation[]> {
+  try {
+    return await listGbpLocations(clientDb(client));
+  } catch (error) {
+    const code = error instanceof ProviderError ? error.code : "UNEXPECTED";
+    console.error("gbp: list the locations", { code, clientId: client });
+    if (code === "GBP_WAITING_APPROVAL") throw fail("Waiting for Google's API approval: the locations can be listed once Google approves this app's Business Profile access.");
+    if (/^GOOGLE_|^GBP_SCOPE_MISSING$|^GBP_HTTP_401$/.test(code)) throw fail("Connect Business Profile first.");
+    if (code === "GBP_FORBIDDEN") throw fail("Google refused to list the locations for this Google account.");
+    throw fail("Google did not answer. Try again in a minute.");
+  }
+}
+
+/** The Business Profile locations the client's connected Google account manages, for the owner or admin to choose from. */
+export async function findGbpLocations(input: { client_id: number }): Promise<ActionResult<{ locations: GbpLocation[] }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(z.object({ client_id: clientId }), input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    return { ok: true, data: { locations: await gbpListed(data.client_id) } };
+  });
+}
+
+/** Saves the chosen locations (each is checked every 30 minutes for new reviews); one not chosen any more goes with its reviews. */
+export async function saveGbpLocations(input: { client_id: number; refs: string[] }): Promise<ActionResult<{ saved: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(gbpLocationsSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const listed = await gbpListed(data.client_id);
+    const chosen = listed.filter((location) => data.refs.includes(location.ref));
+    if (chosen.length !== data.refs.length) throw fail("Google no longer lists one of these locations. Find the locations again.");
+    const { error } = await clientDb(data.client_id).rpc("review_locations_set", {
+      p_locations: chosen.map((location) => ({ ref: location.ref, title: location.title, new_review_uri: location.newReviewUri })),
+      p_actor: userId,
+    });
+    if (error) throw dbFailure(error, "save the locations");
+    return { ok: true, data: { saved: chosen.length } };
+  });
 }
 
 // ---------------------------------------------------------------- Twilio: the client's own account and numbers (engine Task 27)

@@ -5,7 +5,7 @@ import { DoneButton } from "@/components/contact-forms";
 import { EmptyState } from "@/components/empty-state";
 import { StatusBadge } from "@/components/status-badge";
 import type { DueTask } from "@/lib/dashboard/load";
-import { type DashboardSummary, LEAD_SOURCE_LIMIT } from "@/lib/dashboard/summary";
+import { type DashboardSummary, googleRatings, LEAD_SOURCE_LIMIT, REVIEW_DAYS, type ReviewLocationSnapshot } from "@/lib/dashboard/summary";
 import { formatCount, formatMoney } from "@/lib/format";
 
 /** "1 deal", "2 deals". */
@@ -22,12 +22,14 @@ export function KeyNumbers({
   tasks,
   since,
   collected,
+  reviews,
 }: {
   clientId: number;
   summary: DashboardSummary;
   tasks: { today: number; overdue: number };
   since: string;
   collected: number | null;
+  reviews: { count: number; locations: ReviewLocationSnapshot[] };
 }) {
   const base = `/clients/${clientId}`;
   const { open, won, leads } = summary;
@@ -60,11 +62,24 @@ export function KeyNumbers({
     collected === null
       ? { label: "Collected this month", value: "—", parts: ["Shown to members with the money permission"] }
       : { label: "Collected this month", value: formatMoney(collected), parts: ["Payments recorded, less refunds"] },
+    // Task 31: only for a client with Business Profile locations chosen; Google's own rating, never an average of ours (EN172)
+    ...(reviews.locations.length
+      ? [
+          {
+            label: `New reviews (last ${REVIEW_DAYS} days)`,
+            value: formatCount(reviews.count),
+            parts: googleRatings(reviews.locations),
+            href: `${base}/reviews`,
+            action: "Open the reviews",
+          },
+        ]
+      : []),
   ];
   return (
     <section aria-label="Key numbers" className="card overflow-hidden">
-      {/* Two columns from 640 px (the odd last cell takes the whole row, so no empty slot shows the hairline colour), five from 1280 px. */}
-      <ul className="grid gap-px bg-border sm:grid-cols-2 xl:grid-cols-5">
+      {/* Two columns from 640 px (the odd last cell takes the whole row, so no empty slot shows the hairline colour), five from 1280 px (three
+          when the reviews make six cells). */}
+      <ul className={`grid gap-px bg-border sm:grid-cols-2 ${cells.length === 6 ? "xl:grid-cols-3" : "xl:grid-cols-5"}`}>
         {cells.map(({ label, value, parts, alert, note, href, action }) => {
           const body = (
             <>

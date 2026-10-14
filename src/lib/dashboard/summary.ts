@@ -61,3 +61,25 @@ export function summarizeDashboard({ pipelines, stages, openDeals, wonValues, le
     pipeline,
   };
 }
+
+// ---------------------------------------------------------------- reviews (engine Task 31)
+
+/** A review kept for at most 30 days (EN172), so new reviews are counted over the last 30 days. */
+export const REVIEW_DAYS = 30;
+
+export type ReviewLocationSnapshot = { title: string; average_rating: number | null; total_reviews: number | null };
+
+/**
+ * Google's own rating of each chosen location, in words, as the latest check read it (EN172: Google's averageRating and totalReviewCount,
+ * never an average of ours): "Google rating 4.8 from 120 reviews", led by the location's name when there are several. A location not
+ * checked yet, or with no reviews on Google, says so.
+ */
+export function googleRatings(locations: ReviewLocationSnapshot[]): string[] {
+  return locations.map((location) => {
+    const named = locations.length > 1 ? `${location.title}: ` : "";
+    if (location.total_reviews === null) return `${named}Google rating not read yet`;
+    if (location.total_reviews === 0 || location.average_rating === null) return `${named}no reviews on Google yet`;
+    const reviews = `${location.total_reviews} review${location.total_reviews === 1 ? "" : "s"}`;
+    return `${named}Google rating ${location.average_rating.toFixed(1)} from ${reviews}`;
+  });
+}

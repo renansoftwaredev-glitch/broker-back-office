@@ -52,6 +52,10 @@ export const PERMANENT_CODES = new Set([
   "GHL_DND",
   // Trifecta's Stripe account (Task 25): no key yet (Renan's release step), so a retry cannot succeed
   "STRIPE_NOT_SET_UP",
+  // Business Profile (Task 31): Google has not approved the app's access yet (a 429 or 403 that a retry cannot change, verify row 40), and
+  // any other 403 (the account does not manage the location). Neither is the connection's, so neither is "auth".
+  "GBP_WAITING_APPROVAL",
+  "GBP_FORBIDDEN",
 ]);
 
 // [A] spec 4.5 and 5. Full jitter below each rung; the whole ladder stays inside RETRY_TOTAL_MS.

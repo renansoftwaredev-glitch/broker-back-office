@@ -7,7 +7,7 @@ import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "./defini
 import { type ActionSpec, OPTION_WORDS } from "./registry";
 
 // A done step that did nothing, and why (the step's reason code).
-const DONE_SKIPPED = new Set(["ALREADY_IN_CALENDAR", "DIGEST_EMPTY", "NO_EMAIL_SENDER"]);
+const DONE_SKIPPED = new Set(["ALREADY_IN_CALENDAR", "DIGEST_EMPTY", "NO_EMAIL_SENDER", "ALREADY_REPLIED"]);
 
 // A "Turn Do not disturb off" step that removed a switch the contact set by opting out (Task 28b, EN128): which one, from its history.
 export const DND_REMOVED: Readonly<Record<string, string>> = {
@@ -230,6 +230,21 @@ export const REASON_TEXT: Record<string, string> = {
   CALENDAR_ANSWER_INVALID: "Google Calendar's answer could not be read",
   CALENDAR_NETWORK: "it is not known whether Google Calendar added the event, so it is not added again",
   CALENDAR_TIMEOUT: "Google Calendar did not answer in time",
+  // Google Business Profile reviews (Task 31)
+  REVIEW_CONSENT: "the client's owner has not let workflows post review replies (Reviews page)",
+  NO_REVIEW: "there is no review to reply to: the run did not start from one, or it is no longer kept",
+  ALREADY_REPLIED: "the review already has a reply",
+  REPLY_INVALID: "the reply is empty or longer than Google takes",
+  GBP_WAITING_APPROVAL: "Google has not approved this app's Business Profile access yet",
+  GBP_FORBIDDEN: "Google refused: the connected Google account does not manage this location",
+  GBP_NOT_FOUND: "Google no longer has this review or location",
+  GBP_SCOPE_MISSING: "Google was connected without permission to manage the Business Profile: connect Business Profile again",
+  GBP_HTTP_401: "Google refused the Business Profile connection: connect Business Profile again",
+  GBP_REPLY_UNKNOWN: "it is not known whether Google posted the reply, so it is not posted again",
+  GBP_ANSWER_INVALID: "Google's answer could not be read",
+  GBP_TIMEOUT: "Google did not answer in time",
+  GBP_NETWORK: "it is not known whether Google got the request",
+  GBP_UNREACHABLE: "Google could not be reached",
   LINK_SECRET_MISSING: "the app's key for signing links is not set up yet",
   APP_URL_MISSING: "the app's web address is not set up yet",
   BAD_SIGNATURE: "the webhook's signature did not match",

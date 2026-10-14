@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type DashboardInput, summarizeDashboard } from "@/lib/dashboard/summary";
+import { type DashboardInput, googleRatings, summarizeDashboard } from "@/lib/dashboard/summary";
 
 const p1 = { id: 1, name: "Service" };
 const p2 = { id: 2, name: "Install" };
@@ -61,5 +61,21 @@ describe("summarizeDashboard", () => {
         { id: 11, name: "Stage 11", deals: 2, valueCents: 350 },
       ],
     });
+  });
+});
+
+describe("googleRatings (Task 31, EN172)", () => {
+  it("is Google's own rating and count, one decimal, never an average of ours", () => {
+    expect(googleRatings([{ title: "Main St", average_rating: 4.8333, total_reviews: 120 }])).toEqual(["Google rating 4.8 from 120 reviews"]);
+  });
+
+  it("names each location when there are several, and says when nothing was read or there is nothing", () => {
+    expect(
+      googleRatings([
+        { title: "Main St", average_rating: 5, total_reviews: 1 },
+        { title: "Oak Ave", average_rating: null, total_reviews: null },
+        { title: "Elm Rd", average_rating: null, total_reviews: 0 },
+      ]),
+    ).toEqual(["Main St: Google rating 5.0 from 1 review", "Oak Ave: Google rating not read yet", "Elm Rd: no reviews on Google yet"]);
   });
 });

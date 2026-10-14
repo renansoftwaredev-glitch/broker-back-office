@@ -1,3 +1,4 @@
+import { BusinessProfile } from "@/components/business-profile";
 import { ConnectionsPanel } from "@/components/connections-panel";
 import { MessageLinksForm, PauseWorkflowsForm, type SendingRules, SendingRulesForm } from "@/components/sending-rules-form";
 import { type EndpointRow, WebhookEndpoints } from "@/components/webhook-endpoints";
@@ -5,7 +6,8 @@ import { appUrl } from "@/lib/app-url";
 import { isStatusOnly } from "@/lib/automation/content";
 import { deliveryWords } from "@/lib/automation/describe";
 import { type AuthMode, mappingSchema, PRESETS } from "@/lib/automation/webhooks";
-import { googleReturnNotice } from "@/lib/connectors/google/spec";
+import { GOOGLE_SCOPES, googleReturnNotice, locationNote } from "@/lib/connectors/google/spec";
+import { formatDateTime } from "@/lib/format";
 import { stripeReturnNotice } from "@/lib/connectors/stripe/spec";
 import { EMAIL_PROVIDER_WORDS, emailSenderChoices } from "@/lib/connectors/resend/spec";
 import { A2P_STATUSES, type A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
@@ -38,7 +40,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
   const query = await searchParams;
   const returned = googleReturnNotice(query) ?? stripeReturnNotice(query); // Google (Task 20) or Stripe (Task 26) sent the owner back
   const supabase = await createServerSupabase();
-  const [client, powers, userId, links, connections, endpoints, settings, workflows, numbers, ghl] = await Promise.all([
+  const [client, powers, userId, links, connections, endpoints, settings, workflows, numbers, ghl, locations] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     getUserId(),
@@ -62,6 +64,8 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
     supabase.from("phone_numbers").select("id, e164, voice_on, forward_to, ring_seconds, voicemail_greeting").eq("client_id", clientId).order("e164"),
     // the core GHL connection, which GoHighLevel texting rides on (Task 70)
     supabase.from("ghl_connections").select("status").eq("client_id", clientId).maybeSingle(),
+    // the Business Profile locations whose reviews come in (Task 31)
+    supabase.from("review_locations").select("location_ref, title, polled_at, note_code").eq("client_id", clientId).order("title").order("id"),
   ]);
   const admin = powers.admin;
   const numberRows = rows(numbers, "load the numbers");
@@ -126,6 +130,12 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
     ? row(await supabase.from("agency_members").select("role").eq("agency_id", business.agency_id).eq("user_id", userId).maybeSingle(), "load your role")
     : null;
   const alerts = { chosen: one(business?.agencies)?.alert_client_id === clientId, owner: role?.role === "owner" };
+  const google = connectionRows.find((c) => c.provider === "google");
+  const chosen = rows(locations, "load the Business Profile locations").map((l) => ({
+    ref: l.location_ref,
+    title: l.title,
+    status: locationNote(l.note_code) ?? (l.polled_at ? `Last checked ${formatDateTime(l.polled_at, client.timezone)}` : "Not checked yet: the first check runs within about 5 minutes"),
+  }));
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -151,6 +161,8 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
         admin={admin}
         alerts={alerts}
       />
+
+      <BusinessProfile clientId={clientId} admin={admin} allowed={google?.status === "connected" && !!google.scopes?.includes(GOOGLE_SCOPES.gbp)} chosen={chosen} />
 
       <section aria-labelledby="webhooks-title" className="card flex min-w-0 flex-col gap-3 p-5">
         <h2 id="webhooks-title" tabIndex={-1} className="section-title outline-none">Webhooks</h2>

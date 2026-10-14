@@ -178,6 +178,7 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "invoice.overdue": { params: {}, reads: "Starts when an invoice is past its due date (checked every hour)." },
   "invoice.voided": { params: {}, reads: "Starts when an invoice is voided or marked uncollectible at the payment provider." },
   "agency.payment_failed": { params: {}, reads: "Starts when a client's subscription payment to the agency fails." },
+  "review.received": { params: {}, reads: "Starts when a new Google review comes in." },
 };
 
 test("the card reads every registered trigger's sentence plainly", () => {

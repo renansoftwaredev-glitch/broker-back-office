@@ -51,6 +51,9 @@ const ALLOWED = [
   // Task 24 (EF13): an invoice is written with the service role, through scopedDb, only after the member's own session read the client
   // (row-level security, aal2) and, for a funding client, the money power; payments go through the database's functions in the member's name
   "src/lib/actions/payments.ts",
+  // Task 31 (EF13): a review reply is posted with the client's Google token and saved with review_replied, through scopedDb, only after the
+  // member's own session read the review (row-level security) and requireClientAdmin passed
+  "src/lib/actions/reviews.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -101,6 +104,16 @@ test("calls (Task 83): the voicemail route reads the call as the member before i
   expect(route).toMatch(/scopedDb\(createAdminSupabase\(\), clientId\)/);
   expect(route.indexOf('supabase.from("calls")')).toBeGreaterThan(-1);
   expect(route.indexOf('supabase.from("calls")')).toBeLessThan(route.indexOf("createAdminSupabase()"));
+});
+
+test("reviews (Task 31): the reply action reads the review and checks the role as the member first, then reaches the service role only through scopedDb; the connector never does", () => {
+  const action = readFileSync("src/lib/actions/reviews.ts", "utf8");
+  expect(action.match(/createAdminSupabase\(\)/g)).toHaveLength(1);
+  expect(action).toMatch(/scopedDb\(createAdminSupabase\(\), review\.client_id\)/);
+  expect(action.indexOf('supabase.from("reviews")')).toBeGreaterThan(-1);
+  expect(action.indexOf("requireClientAdmin(supabase, userId, review.client_id)")).toBeGreaterThan(action.indexOf('supabase.from("reviews")'));
+  expect(action.indexOf("requireClientAdmin(supabase, userId, review.client_id)")).toBeLessThan(action.indexOf("createAdminSupabase()"));
+  expect(SERVICE_ROLE.test(readFileSync("src/lib/connectors/google/gbp.ts", "utf8"))).toBe(false);
 });
 
 test("Resend (Task 58): the events route is on the allow-list, and the connector code never reaches the service role", () => {

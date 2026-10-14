@@ -1244,6 +1244,34 @@ export async function seedConnection(clientId: number, provider: string, status:
   must(await adminClient().from("connections").insert({ client_id: clientId, provider, status }).select("id"), "add the connection");
 }
 
+// A Business Profile location of the client with Google's own rating and count, and its reviews as the 30-minute poll stores them (engine
+// Task 31): `daysAgo` is when each was written. Removed with the client.
+export async function seedReviews(
+  clientId: number,
+  location: { ref: string; title: string; average: number; total: number },
+  reviews: { id: string; name: string; stars: number; comment: string; daysAgo: number }[],
+): Promise<void> {
+  const admin = adminClient();
+  must(
+    await admin
+      .from("review_locations")
+      .upsert(
+        { client_id: clientId, location_ref: location.ref, title: location.title, average_rating: location.average, total_reviews: location.total, polled_at: new Date().toISOString(), next_poll_at: new Date(Date.now() + 30 * 60_000).toISOString() },
+        { onConflict: "client_id,location_ref" },
+      )
+      .select("id"),
+    "add the location",
+  );
+  const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  must(
+    await admin
+      .from("reviews")
+      .insert(reviews.map((r) => ({ client_id: clientId, location_ref: location.ref, review_ref: `${location.ref}/reviews/${r.id}`, rating: r.stars, reviewer_name: r.name, comment: r.comment, reviewed_at: at(r.daysAgo), review_updated_at: at(r.daysAgo) })))
+      .select("id"),
+    "add the reviews",
+  );
+}
+
 // A contact of the client, as the contacts page would add it. Removed with the client.
 export async function addContact(clientId: number, firstName: string, lastName: string, email: string | null = null): Promise<number> {
   const admin = adminClient();

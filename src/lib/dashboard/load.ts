@@ -3,7 +3,7 @@ import { getUserId, one, row, rows } from "@/lib/data/load";
 import { contactName } from "@/lib/contacts/phone";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate, localPeriod } from "@/lib/time";
-import { type DashboardSummary, LEAD_SOURCE_LIMIT, summarizeDashboard } from "./summary";
+import { type DashboardSummary, LEAD_SOURCE_LIMIT, REVIEW_DAYS, type ReviewLocationSnapshot, summarizeDashboard } from "./summary";
 
 export type DueTask = { id: number; title: string; due_at: string; contact_id: number | null; contact: string | null };
 
@@ -33,7 +33,9 @@ export async function loadDashboard(
   clientId: number,
   timeZone: string,
   now: Date,
-): Promise<DashboardSummary & { tasks: { today: number; overdue: number; due: DueTask[] }; collectedCents: number }> {
+): Promise<
+  DashboardSummary & { tasks: { today: number; overdue: number; due: DueTask[] }; collectedCents: number; reviews: { count: number; locations: ReviewLocationSnapshot[] } }
+> {
   const supabase = await createServerSupabase();
   const userId = await getUserId();
   const week = localPeriod("week", now, timeZone);
@@ -53,7 +55,10 @@ export async function loadDashboard(
   // Collected this month (Task 24): payment_summary over the client's local month so far, under row-level security (EN10: a funding
   // client's staff without the money grant read no payment; the page shows them "—")
   const todayLocal = localDate(now, timeZone);
-  const [pipelines, stages, openDeals, wonDeals, leadCount, leadSources, overdue, today, due, collected] = await Promise.all([
+  // Reviews (Task 31): the chosen Business Profile locations with Google's own rating, and the reviews written in the last 30 days that are
+  // still kept (EN172)
+  const reviewsSince = new Date(now.getTime() - REVIEW_DAYS * 86_400_000).toISOString();
+  const [pipelines, stages, openDeals, wonDeals, leadCount, leadSources, overdue, today, due, collected, reviewLocations, newReviews] = await Promise.all([
     supabase.from("pipelines").select("id, name").eq("client_id", clientId).order("position").order("id"),
     supabase.from("pipeline_stages").select("id, name, kind, pipeline_id").eq("client_id", clientId).order("position").order("id"),
     // ponytail: one row per open deal; switch the stage part to opportunity_stage_totals (parity Task 28) when it lands
@@ -94,6 +99,8 @@ export async function loadDashboard(
       .order("id")
       .limit(DUE_LIMIT),
     supabase.rpc("payment_summary", { p_client_id: clientId, p_from: `${todayLocal.slice(0, 8)}01`, p_to: todayLocal }),
+    supabase.from("review_locations").select("title, average_rating, total_reviews").eq("client_id", clientId).order("title").order("id"),
+    supabase.from("reviews").select("id", { count: "exact", head: true }).eq("client_id", clientId).gte("reviewed_at", reviewsSince),
   ]);
 
   const summary = summarizeDashboard({
@@ -106,6 +113,10 @@ export async function loadDashboard(
   return {
     ...summary,
     collectedCents: rows(collected, "load the payments collected")[0]?.collected_cents ?? 0,
+    reviews: {
+      count: counted(newReviews, "count the new reviews"),
+      locations: rows(reviewLocations, "load the review locations").map((l) => ({ ...l, average_rating: l.average_rating === null ? null : Number(l.average_rating) })),
+    },
     leads: { ...summary.leads, count: counted(leadCount, "count the new leads") },
     tasks: {
       today: counted(today, "count the tasks due today"),

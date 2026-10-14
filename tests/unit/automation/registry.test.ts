@@ -76,12 +76,14 @@ const WEBHOOK_TRIGGERS = {
 // Task 12: webhooks out (GHL row Q5: a connector brings its own steps)
 const WEBHOOK_ACTIONS = { "webhook.send": "Send a webhook" };
 // Task 22: Google Calendar
-const GOOGLE_ACTIONS = { "calendar.create_event": "Create a calendar event" };
+const GOOGLE_ACTIONS = { "calendar.create_event": "Create a calendar event", "gbp.reply": "Post a reply to the review" };
+// Task 31: Google Business Profile
+const GOOGLE_TRIGGERS = { "review.received": "Review received" };
 const USER = "5f0b1c52-0000-4000-8000-000000000001";
 
 test("the registry holds the core actions and triggers, with the labels people read", () => {
   expect(Object.fromEntries(ACTIONS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_ACTIONS, ...WEBHOOK_ACTIONS, ...GOOGLE_ACTIONS, ...PAYMENT_ACTIONS, ...STRIPE_ACTIONS });
-  expect(Object.fromEntries(TRIGGERS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_TRIGGERS, ...WEBHOOK_TRIGGERS, ...PAYMENT_TRIGGERS, ...STRIPE_TRIGGERS });
+  expect(Object.fromEntries(TRIGGERS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_TRIGGERS, ...WEBHOOK_TRIGGERS, ...GOOGLE_TRIGGERS, ...PAYMENT_TRIGGERS, ...STRIPE_TRIGGERS });
   expect(CONNECTOR_KEYS).toEqual(["core", "webhooks", "google"]);
 });
 
@@ -131,6 +133,9 @@ test("records change only our own data (internal delivery) and every spec names 
   expect(actionSpec("webhook.send")?.sends).toBeUndefined();
   // a calendar event is never added twice (spec 4.3), and it needs a calendar (Task 22)
   expect(actionSpec("calendar.create_event")).toMatchObject({ connector: "google", group: "Calendar", delivery: "at_most_once", needs: "calendar_provider", defaultOnFail: "stop" });
+  // a review reply is posted at most once, from the review that started the run (Task 31)
+  expect(actionSpec("gbp.reply")).toMatchObject({ connector: "google", delivery: "at_most_once", textFields: ["text"], defaultOnFail: "stop" });
+  expect(triggerSpec("review.received")).toMatchObject({ connector: "google", subjects: ["client"], vars: ["review_id"] });
   for (const spec of TRIGGERS) {
     expect(CONNECTOR_KEYS).toContain(spec.connector);
     expect(spec.subjects.length).toBeGreaterThan(0);
@@ -189,6 +194,7 @@ const ACTION_SAMPLES: [string, unknown][] = [
   // Task 21's { to } reads as a task and an email (definition.test.ts); these are the shapes the builder stores (Task 82)
   ["internal_notice", { to: "owners_and_admins", channels: ["task", "email"] }],
   ["calendar.create_event", {}],
+  ["gbp.reply", { text: "{{draft.reply}}" }],
   ["internal_notice", { to: { user_id: USER }, channels: ["task", "email"] }],
   ["internal_notice", { to: "assigned", channels: ["in_app"], message: "New lead: {{contact.first_name}}" }],
   ["digest.send", { to: "owners_and_admins", skip_if_empty: true }],
@@ -472,6 +478,7 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["invoice.overdue", {}],
   ["invoice.voided", {}],
   ["agency.payment_failed", {}], // Task 25
+  ["review.received", {}],
 ];
 
 describe("params are never changed", () => {

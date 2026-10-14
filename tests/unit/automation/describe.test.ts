@@ -79,6 +79,12 @@ const NOT_REASONS: Record<string, string> = {
   SG013: "signing_send_from_template's repeat of one step (EN155 N1); the executor ends the step SIGNING_ALREADY_SENT, never a run's reason",
   NMI: "the provider's name in a timeline line (private.provider_words)",
   VOIDED: "payments.failure_code of a manual payment removed by mistake; never a run's reason",
+  // Task 31: Google's own values, read from its answers (an error's status and reason, a reply's moderation state) and an HTTP method
+  RESOURCE_EXHAUSTED: "Google's error status for a zero quota or a rate limit (task-31-verify.md row 39); read, never stored",
+  SERVICE_DISABLED: "Google's ErrorInfo reason for an API not enabled (row 41); read, never stored",
+  PENDING: "Google's reviewReplyState, stored in reviews.reply_state; the Reviews page words it",
+  REJECTED: "as above",
+  PUT: "the HTTP method of Google's updateReply",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 

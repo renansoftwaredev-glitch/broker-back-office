@@ -183,6 +183,7 @@ const EXECUTOR_SAMPLES: Record<string, (clientId: number) => Promise<Record<stri
   },
   internal_notice: async () => ({ to: "owners_and_admins" }), // Task 21: its task and its email to the team
   "calendar.create_event": async () => ({}), // Task 22: the run's appointment into Google Calendar
+  "gbp.reply": async () => ({ text: "Thank you for the review." }), // Task 31: a reply on Google (the demo never asks for the switch either)
   "digest.send": async () => ({ to: "owners_and_admins", skip_if_empty: false }), // Task 23: the daily summary to the team
   "signing.send": async () => ({ template_id: 1, expires_in_days: 30, remind_every_days: 3 }), // Task 85b: no request is made for a demo client
   "payment.create_link": async () => ({ amount: { cents: 12_550 }, description: "Tune-up" }), // Task 24: no link is made for a demo client
