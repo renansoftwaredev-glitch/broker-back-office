@@ -661,7 +661,8 @@ test.describe.serial("workflows", () => {
     const when = won.getByRole("group", { name: "Goes on when" }).getByRole("group", { name: "All of these are true" });
     await when.getByLabel("Field of condition 1").selectOption({ label: "Deal status" });
     await when.getByLabel("Value of condition 1").selectOption({ label: "Won" });
-    await won.getByLabel("Give up after (days)").fill("30");
+    await won.getByLabel("Give up after", { exact: true }).fill("30");
+    await expect(won.getByLabel("Unit", { exact: true })).toHaveValue("days");
     await expect(won.getByText("Waits until: Deal status is Won", { exact: true })).toBeVisible();
     // EN71: a contact workflow says which deal its deal conditions read
     await expect(won.getByText("Deal conditions read the contact's most recently updated deal, open, won or lost.", { exact: true })).toBeVisible();

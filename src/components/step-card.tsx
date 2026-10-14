@@ -9,7 +9,7 @@ import { actionSpec, listActions } from "@/lib/automation/catalog";
 import {
   BRANCH_LIMITS, type BranchWhen, CHOICE_WORDS, type Condition, INVOICE_WORDS, CONDITION_FIELDS, type ConditionField, type ConditionOp, conditionLabel, describeWhen, dollars, opWords, readsLatestDeal,
 } from "@/lib/automation/conditions";
-import { GOAL_EVENTS, newNodeId, newPathId, type OnFail, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
+import { GOAL_EVENTS, LIMITS, newNodeId, newPathId, type OnFail, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
 import { duration, recurringWords, stepLabel, triggerSummary, WEEKDAYS } from "@/lib/automation/describe";
 import type { BuilderOptions, StepCounts } from "@/lib/automation/load";
 import { emailSenderWait, senderName } from "@/lib/automation/needs";
@@ -1392,6 +1392,49 @@ const UNITS = [
 
 type WaitNode = Extract<Node, { type: "wait" }>;
 
+// The minutes after which a wait gives up and runs its "if it does not happen in time" steps: timeout_minutes, else max_days (EN18).
+export const waitTimeout = (node: WaitNode): number =>
+  ("timeout_minutes" in node.wait ? node.wait.timeout_minutes : undefined) ?? node.max_days * 1_440;
+
+// Sets the timeout that applies (saved as timeout_minutes, which the engine reads first). The wait's hard limit (max_days) grows to cover it,
+// up to the 365-day cap, so the draft stays valid; it never shrinks.
+export const withWaitTimeout = (node: WaitNode, minutes: number): WaitNode =>
+  node.wait.kind !== "event" && node.wait.kind !== "conditions"
+    ? node
+    : { ...node, wait: { ...node.wait, timeout_minutes: minutes }, max_days: Math.min(LIMITS.waitMaxDays, Math.max(node.max_days, Math.ceil(minutes / 1_440))) };
+
+// "Stop waiting after": one amount in minutes, hours or days, for the timeout in effect.
+function TimeoutField({ node, label, update }: { node: WaitNode; label: string; update: (change: (node: Node) => Node) => void }) {
+  const minutes = waitTimeout(node);
+  const [unit, setUnit] = useState<(typeof UNITS)[number]>(() => [...UNITS].reverse().find(([, size]) => minutes % size === 0) ?? UNITS[0]);
+  const set = (next: number) => update((n) => (n.type === "wait" ? withWaitTimeout(n, Math.min(next, LIMITS.waitMaxDays * 1_440)) : n));
+  return (
+    <div className="flex flex-wrap items-end gap-2">
+      <NumberField
+        key={unit[0]}
+        id={`${node.id}-timeout`}
+        label={label}
+        value={minutes / unit[1]}
+        min={1}
+        max={Math.floor((LIMITS.waitMaxDays * 1_440) / unit[1])}
+        onChange={(amount) => amount !== undefined && set(amount * unit[1])}
+      />
+      <SelectField
+        id={`${node.id}-timeout-unit`}
+        label="Unit"
+        value={unit[0]}
+        onChange={(event) => {
+          const next = UNITS.find(([name]) => name === event.target.value) ?? UNITS[2];
+          setUnit(next);
+          set(Math.max(1, Math.round(minutes / unit[1])) * next[1]);
+        }}
+      >
+        {UNITS.map(([name]) => <option key={name} value={name}>{name}</option>)}
+      </SelectField>
+    </div>
+  );
+}
+
 // A time of day typed freely: what is typed stays on screen, and only a whole "HH:MM" reaches the step.
 function TimeField({ id, label, hint, value, onChange }: { id: string; label: string; hint: string; value: string; onChange: (value: string) => void }) {
   const [text, setText] = useState(value);
@@ -1537,9 +1580,9 @@ function WaitBody({ node, update, zone }: { node: WaitNode; update: (change: (no
             max={1440}
             onChange={(minutes) => minutes !== undefined && setWait({ ...wait, recheck_minutes: minutes })}
           />
-          <NumberField id={`${node.id}-days`} label="Give up after (days)" value={node.max_days} min={1} max={365} onChange={(max_days) => max_days !== undefined && update((n) => (n.type === "wait" ? { ...n, max_days } : n))} />
+          <TimeoutField node={node} label="Give up after" update={update} />
           <p className="text-sm">
-            Checks again every {wait.recheck_minutes} minutes and gives up after {duration(wait.timeout_minutes ?? node.max_days * 1_440)}.
+            Checks again every {wait.recheck_minutes} minutes and gives up after {duration(waitTimeout(node))}.
           </p>
           <Nested title="If it gives up waiting">
             <StepList list={{ parent: node.id, slot: "on_timeout" }} nodes={wait.on_timeout} label="Steps if it gives up waiting" />
@@ -1589,8 +1632,7 @@ function WaitBody({ node, update, zone }: { node: WaitNode; update: (change: (no
           <SelectField id={`${node.id}-event`} label="Until" value={wait.event} onChange={(event) => setWait({ ...wait, event: event.target.value })}>
             {GOAL_EVENTS.map((name) => <option key={name} value={name}>{EVENT_WORDS[name] ?? name}</option>)}
           </SelectField>
-          <NumberField id={`${node.id}-days`} label="Stop waiting after (days)" value={node.max_days} min={1} max={365} onChange={(max_days) => max_days !== undefined && update((n) => (n.type === "wait" ? { ...n, max_days } : n))} />
-          {wait.timeout_minutes !== undefined && <p className="meta">Stops waiting after {wait.timeout_minutes} minutes.</p>}
+          <TimeoutField node={node} label="Stop waiting after" update={update} />
           {wait.ends_by && <p className="meta">Stops waiting {duration(Math.abs(wait.ends_by.offset_minutes))} before the appointment at the latest; then its steps run only while the appointment is still ahead.</p>}
           <Nested title="If it does not happen in time">
             <StepList list={{ parent: node.id, slot: "on_timeout" }} nodes={wait.on_timeout} label="Steps if the wait runs out" />

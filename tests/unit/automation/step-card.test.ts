@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { editList, editNode, numberText, ownerPeople, readList, withValue } from "@/components/step-card";
+import { editList, editNode, numberText, ownerPeople, readList, waitTimeout, withValue, withWaitTimeout } from "@/components/step-card";
+import { parseDefinition } from "@/lib/automation/definition";
 import type { WorkflowNode } from "@/lib/automation/definition";
 
 // Task 68 fix round 1: every person on an owner step's card has a name of their own, for a screen reader too
@@ -71,4 +72,23 @@ test("a dotted field sets a value inside its object param, and an emptied object
   expect(both).toEqual({ body: "Hi", email_fallback: { subject: "Your visit", body: "See you" } });
   expect(withValue(withValue(both, "email_fallback.subject", ""), "email_fallback.body", "")).toEqual({ body: "Hi" });
   expect(withValue({ body: "Hi" }, "body", "")).toEqual({});
+});
+
+// Task 95-1 (build-plan carry): the wait's "Stop waiting after" edits the timeout that applies (timeout_minutes, else max_days, EN18)
+test("a wait's stop-waiting time is the timeout in effect, and editing it saves timeout_minutes", () => {
+  const speed: WorkflowNode = { id: "n_wait0001", type: "wait", wait: { kind: "event", event: "message.replied", timeout_minutes: 15, on_timeout: [] }, max_days: 90 };
+  const old: WorkflowNode = { id: "n_wait0002", type: "wait", wait: { kind: "event", event: "message.replied", on_timeout: [] }, max_days: 3 };
+  const conditions: WorkflowNode = { id: "n_wait0003", type: "wait", wait: { kind: "conditions", when: { any: [{ all: [] }] }, recheck_minutes: 60, on_timeout: [] }, max_days: 7 };
+  expect(waitTimeout(speed)).toBe(15); // the template's 15 minutes, not the 90 days of max_days
+  expect(waitTimeout(old)).toBe(3 * 1_440);
+  expect(waitTimeout(conditions)).toBe(7 * 1_440);
+  // two hours: saved where the engine reads it; the hard limit is untouched
+  expect(withWaitTimeout(speed, 120)).toMatchObject({ wait: { timeout_minutes: 120 }, max_days: 90 });
+  expect(withWaitTimeout(old, 60)).toMatchObject({ wait: { timeout_minutes: 60 }, max_days: 3 });
+  expect(waitTimeout(withWaitTimeout(old, 60))).toBe(60);
+  // longer than the hard limit: the limit grows with it, so the draft stays valid
+  const long = withWaitTimeout(conditions, 10 * 1_440 + 1);
+  expect(long).toMatchObject({ wait: { timeout_minutes: 10 * 1_440 + 1 }, max_days: 11 });
+  expect(parseDefinition({ schema: 1, triggers: [{ id: "t_trig0001", kind: "manual", params: {} }], goals: [], nodes: [long] }, "draft")).toMatchObject({ ok: true });
+  expect(withWaitTimeout(speed, 999_999)).toMatchObject({ max_days: 365 }); // never past the 365-day cap
 });
