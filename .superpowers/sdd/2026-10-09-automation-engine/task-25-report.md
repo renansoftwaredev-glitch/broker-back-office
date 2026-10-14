@@ -153,3 +153,41 @@
    - On Billing settings, paste the client's **Stripe customer ID** (`cus_…`) and choose the **Billing contact** (a contact in the agency's own client for alerts, which must be chosen on its Connections page first).
    - In the agency's own client, install and turn on the template "Client payment failed: pay link, then a call". Templates install switched off.
 7. Run `npm run seed:packs` on staging for ai-agency v7, and apply the two migrations (20261013235800, 20261014000707) with the normal release process.
+
+## Fix round 1 (review I1, M1, M2, M3, M5, M7)
+
+**Status: DONE**
+
+**Commits:**
+- bca9f74 fix(stripe): relinking the Stripe customer clears the old subscription and add-on, dunning email says pay the invoice, version-proof setup e2e (M1, M2, M7)
+- a25947f fix(billing): a client linked to Stripe shows Stripe's billing status and a save never writes it (I1)
+- 8a56f48 test: no unused binding in the billing status test (I1)
+- 29ce774 fix(stripe): setup-fee link key carries the amount; payment only on the agency's own client's proposals (M3, M5; EN167)
+
+(Other lanes' chore(sdd) commits are interleaved; I did not touch them.)
+
+**Fixes:**
+- **I1 (billing status for linked clients):** `saveClientBilling` reads the stored row first. When it has a `stripe_customer_id`, the upsert leaves `billing_status` out, whatever is posted; `billing_status` is now optional in the schema. On the billing form, a linked client sees "Billing status: <word> (from the client's Stripe subscription)" as text, with no select, and the status is not sent.
+  - Test: a new unit test in `billing.test.ts` (linked client: a posted status and a missing status both leave it out; unlinked client: written as before). It failed first.
+- **M1 (dunning wording):** the email now says "You can pay the invoice here: {{invoice.pay_link}}". ai-agency v7 is edited in place because it is local only; the local database was reset and reseeded.
+  - Test: the content test checks the sentence and that the template never says "card".
+- **M2 (relinking the customer):** migration `20261014013557_stripe_customer_relink.sql` re-creates `private.client_billing_stripe_guard` from its only body, with the grant restated. A change or clear of `stripe_customer_id` now sets `stripe_subscription_id` and `ai_addon` to null. A member still cannot set either column; the check runs before the clearing.
+  - Test: 4 new pgTAP cases (relink clears; the new customer's canceled first event is written; clearing the customer clears; a member cannot set the add-on together with a new customer). The plan is now 37. Three failed first.
+- **M3 (link key carries the amount, EN162 as amended by EN167):** the Payment Link key is now `proposal:<id>:v<n>:<cents>:link`.
+  - Test: an orphan link is made for v1 at $1,999.00 (an earlier failed send), then the send at $2,500.00 makes a new link with the new key, and the proposal shows that link. It failed first, with "The payment link could not be made".
+- **M5 (agency's own client only):** `sendProposal` with take_payment refuses any proposal outside the agency's own client for alerts, before Stripe is called and before anything is sent. The refusal reads "Card payments go to the agency's own account, so they are offered only on proposals made in the agency's own client. Untick the payment button to send without it." The editor shows the checkbox only there (`cardPayments = stripeConfigured() && agency.alert_client_id === clientId`). The webhook also records a setup-fee payment only for a proposal in the alert client, as a second check.
+  - Test: a new integration test, "a proposal of any client but the agency's own gets no Trifecta payment link" (no Stripe request, no version). The paid-proposal test now runs in the alert client. It failed first.
+- **M7 (version-proof setup e2e):** `settings.spec.ts` (the "no switcher" line) accepts any number of ai-agency versions. With several, it checks that the switcher marks this version with `aria-current`.
+
+**Tests (exact):**
+- Local database reset, `npm run seed:packs` and `npm run demo:seed` before the gate, needed for the v7 wording change.
+- test:db: 85 files, **4509 tests, all pass**.
+- unit: 182 files, **4637 tests pass**.
+- integration: 43 files, **415 tests pass**.
+- typecheck, lint: clean. build: OK. gen:types: no diff.
+- e2e for the changed screens plus settings and proposals (settings, proposals, agency-os, hq, plans, workflows): **107/107 passed**.
+- `npm run demo:reset`: done.
+
+**Untested:** M7 with two ai-agency versions in the database. The local database now holds v7 only, so only the one-version branch ran.
+
+**Carried as ruled (EN167):** M4 to Task 26 (a superseded version's link stays payable), M6 to polish (button wording), and concerns 1, 3, 4 and 6.
