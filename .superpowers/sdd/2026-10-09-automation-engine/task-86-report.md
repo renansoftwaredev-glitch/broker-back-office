@@ -68,3 +68,39 @@
 3. `search_contacts` changed signature. The controller should check that the main lane has no migration touching it before cherry-picking. None existed when I checked.
 4. CR038 is a new code. The controller should check the main lane has not taken CR038 meanwhile. It had not when I checked.
 5. `step-card.tsx` changed in two small places (the import line, and the removed local helper), so a cherry-pick conflict there is possible but small.
+
+## Fix round 1 (review I1, M1, M2)
+
+**Status: DONE**
+
+**Commit on feat/lane2:** `2b2f2d9` fix(crm): no "Task edited" line for a rule's own task change; deal name on owner lines; task edit names (Task 86 fix round 1, EN166). It sits on top of `fae996d`.
+
+### What changed
+- **I1:** new migration `20261014005835_task_timeline_direct_edits.sql` (made with `npx supabase migration new`).
+  - It re-creates `private.task_timeline` from its newest body (20261014001528). The only change is an early return when `pg_trigger_depth() > 1`, so a change made by another trigger writes no line. Execute stays revoked from public, anon, authenticated and service_role.
+  - Direct edits still write their line: a member through the app or the API (trigger depth 1).
+  - Proof in pgTAP (`owners.test.sql`, now 31 tests): a document request's status change recounts the reminder task. Its title becomes "Documents still missing: 0 of 1", and no "Task edited" line is written. Before the fix this check failed (`have: 2, want: 0`).
+  - The existing member-edit checks still pass ("Task edited: Call back (…)").
+- **M1:** `Timeline` (src/components/contact-sections.tsx) puts the deal's name (from `dealNames`, as stage changes do) in front of a `system` line that has an `opportunity_id` and starts with "Deal owner". The stored line does not change. Proof:
+  - unit `tests/unit/contacts/owner-lines.test.ts`;
+  - the e2e test "sets a deal's owner…" now also checks the contact timeline for "Duct cleaning: Deal owner changed to …".
+- **M2:** each open task's edit disclosure is named "Edit <task title>", on the contact page, the deal page and My tasks.
+  - `Collapsible` gains an optional `label` (the summary's `aria-label`; the visible word stays "Edit", so it starts the name, WCAG 2.5.3).
+  - First try: I put the title into the visible summary text ("Edit <title>"). That broke two existing e2e specs, whose `getByText(title)` then matched two elements. So the name now comes from the aria-label.
+  - Unit and e2e tests use the new name (`getByLabel("Edit Order the filter")`).
+
+### Tests seen failing first
+- pgTAP: the new reminder case (`have: 2, want: 0`).
+- Unit `owner-lines.test.ts`: both tests (no deal-name prefix; no "Edit Call Pat").
+
+### Gate (lane 2)
+- `npm run test:db`: 85 files, **4503 tests, all pass**.
+- Unit: **182 files, 4635 tests, all pass**, in a run on its own. A unit run at the same time as e2e had 2 timeouts in `proposals/what-if.test.ts`, which this task does not touch, caused by the load.
+- `npm run test:int`: **42 files, 407 tests, all pass**.
+- typecheck, lint, build: clean.
+- `gen:types`: no diff.
+- E2E, the same specs as before (`pipelines-tasks`, `clients-contacts`, `crm-flow`, `design`, `csv-import`, `contact-dnd`, `workflows`): **103/103 pass**. An earlier run alongside the unit suite had load timeouts at login and client creation; the clean rerun passed.
+- `npm run demo:reset`: done.
+
+### Concerns
+None new. `src/components/collapsible.tsx` changed (one optional prop, used only by the task edit disclosures), so the cherry-pick should check it.
