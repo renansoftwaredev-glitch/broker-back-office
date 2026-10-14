@@ -1141,3 +1141,4 @@ Task 97: review Changes needed (task-97-review.md): no Critical; I1 delete quest
 Task 94c: fix round 1 DONE (646ca996, 52624b75; task-94c-fix-1-report.md; test:db 5217, unit 4993, int 532). Scoped re-review dispatched (task-94c-fix-1-package.diff).
 Task 94c: re-review 1 Changes needed (task-94c-re-review-1.md): R1 app send checks the wrong template for no-commission partners; R2 a signed agreement/W-9 can never be re-sent (person change, No→Yes). Fix round 2 = R1, R2. Carry → Task 94d: minor 1 (TIN row after a person change) and the payout check counts only a commission-template agreement and a W-9 signed by the current person. Carry → Task 92: minor 2. Accept: minor 3.
 Task 97: fix round 1 DONE (5768f9ca, efd360dd; task-97-fix-1-report.md; unit 4995, e2e 98/98). Scoped re-review dispatched.
+Task 94c: fix round 2 DONE (c391bb0a; task-94c-fix-2-report.md; int 534, unit 4995). Scoped re-review 2 dispatched.
