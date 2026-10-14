@@ -1,20 +1,34 @@
 import { Building2 } from "lucide-react";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
+import { StateDeadlines } from "@/components/funding/deadlines";
 import { HqErrors, HqHealth } from "@/components/hq-health";
 import { HqNumbers, HqTable } from "@/components/hq-panels";
-import { getMemberRoles } from "@/lib/data/load";
+import { canManageBilling, getMemberRoles, rows } from "@/lib/data/load";
+import { deadlineLine } from "@/lib/funding/deadlines";
 import { loadHealth } from "@/lib/hq/health";
 import { loadHq } from "@/lib/hq/load";
 import { filterHq, parseShow } from "@/lib/hq/summary";
+import { createServerSupabase } from "@/lib/supabase/server";
+import { localDate } from "@/lib/time";
 
 export const metadata = { title: "HQ" };
 
 const SHOWING = { attention: "clients that need attention", renewals: "renewals due", billed: "billed clients" } as const;
 
-// The whole agency at a glance: the numbers, then one row per client with its flags. The tiles link here with ?show= (words only, no ids).
+// The whole agency at a glance: the numbers, the state deadlines of its funding clients (engine Task 90; shown only when there are some),
+// then one row per client with its flags. The tiles link here with ?show= (words only, no ids).
 export default async function HqPage({ searchParams }: PageProps<"/hq">) {
-  const [{ clients, tiles, money }, roles] = await Promise.all([loadHq(), getMemberRoles()]);
+  const [{ clients, tiles, money }, roles, deadlineRows] = await Promise.all([
+    loadHq(),
+    getMemberRoles(),
+    createServerSupabase().then((supabase) => supabase.rpc("state_deadlines_due")),
+  ]);
+  const now = new Date();
+  const zones = new Map(clients.map((c) => [c.client_id, c.timezone]));
+  const deadlines = rows(deadlineRows, "load the state deadlines").map((r) =>
+    deadlineLine(r, { today: localDate(now, zones.get(r.client_id) ?? "UTC"), canMark: canManageBilling(roles, r.agency_id), named: true }),
+  );
   // Health and Errors (Task 89) are for agency owners; the database shows them to nobody else
   const health = roles.some((member) => member.role === "owner") ? await loadHealth() : null;
   const requested = parseShow((await searchParams).show);
@@ -30,6 +44,7 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
       </div>
       <HqNumbers tiles={tiles} money={money} />
       {health && <HqHealth problems={health.problems} />}
+      {deadlines.length > 0 && <StateDeadlines lines={deadlines} />}
       <section aria-labelledby="clients-heading" id="clients" className="flex flex-col gap-3">
         <div>
           <h2 id="clients-heading" className="section-title">Clients</h2>
@@ -57,6 +72,10 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
         )}
       </section>
       {health && <HqErrors errors={health.errors} />}
+      <p className="meta max-w-prose">
+        Install the app on your phone: on iPhone, open this page in Safari, tap Share, then Add to Home Screen. On Android, open the Chrome
+        menu and tap Install app.
+      </p>
     </div>
   );
 }

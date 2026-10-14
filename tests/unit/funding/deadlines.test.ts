@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { deadlineText, parseDeadlines, renewsAfter, STATE_DEADLINES } from "@/lib/funding/deadlines";
+import { deadlineLine, deadlineText, parseDeadlines, renewsAfter, STATE_DEADLINES } from "@/lib/funding/deadlines";
 
 // State deadlines (engine Task 90): every date is in state-rules.json, with the official source the research read it from; nothing is
 // invented. Each date below is checked against the research's own words.
@@ -53,4 +53,16 @@ describe("state deadlines from state-rules.json", () => {
     expect(renewsAfter(yearly, "2027-09-15")).toBe("2028-09-15");
     expect(renewsAfter(once, "2026-12-31")).toBeNull();
   });
+});
+
+test("an HQ line: past due only once its day is over; Agency HQ names the client", () => {
+  const row = {
+    client_id: 7, client_name: "Trifecta Funding", state: "TX", state_name: "Texas", kind: "sales_based_broker", what: "register your business with the state",
+    due_on: "2026-12-31", applies_to: null, source_url: "https://occc.texas.gov/industry/regulated-lenders/commercial-sales-based-finance/",
+  };
+  expect(deadlineLine(row, { today: "2026-12-31", canMark: true, named: false })).toEqual({
+    clientId: 7, clientName: null, state: "TX", stateName: "Texas", kind: "sales_based_broker", text: "Texas: register your business with the state by Dec 31, 2026",
+    pastDue: false, appliesTo: null, sourceUrl: row.source_url, canMark: true,
+  });
+  expect(deadlineLine(row, { today: "2027-01-01", canMark: false, named: true })).toMatchObject({ clientName: "Trifecta Funding", pastDue: true, canMark: false });
 });

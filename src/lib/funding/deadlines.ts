@@ -49,3 +49,23 @@ export const deadlineText = (d: { state: string; what: string }, due: string) =>
 // The renewal date "Mark as done" records: a yearly duty is next due a year after `due`; a one-time duty has none.
 export const renewsAfter = (d: Pick<StateDeadline, "every_year">, due: string): string | null =>
   d.every_year === null ? null : `${Number(due.slice(0, 4)) + 1}${due.slice(4)}`;
+
+// A row of public.state_deadlines_due as the HQ pages show it. `today` is the client's own date (localDate in its zone): a one-time date
+// before it is past due (a yearly one has already moved to next year). `named`: Agency HQ says whose line it is.
+export function deadlineLine(
+  row: { client_id: number; client_name: string; state: string; state_name: string; kind: string; what: string; due_on: string; applies_to: string | null; source_url: string },
+  { today, canMark, named }: { today: string; canMark: boolean; named: boolean },
+) {
+  return {
+    clientId: row.client_id,
+    clientName: named ? row.client_name : null,
+    state: row.state,
+    stateName: row.state_name,
+    kind: row.kind as StateDeadline["kind"],
+    text: deadlineText(row, row.due_on),
+    pastDue: row.due_on < today,
+    appliesTo: row.applies_to,
+    sourceUrl: row.source_url,
+    canMark,
+  };
+}

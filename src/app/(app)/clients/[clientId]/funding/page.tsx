@@ -2,8 +2,10 @@ import { notFound } from "next/navigation";
 import {
   type FundedFile, FundingNumbers, FundedFiles, LenderScorecard, type MoneyFigures, numberCells, StuckFiles, type StuckFile, UpkeepList, VaultAlerts, vaultBursts,
 } from "@/components/funding/hq-panels";
+import { StateDeadlines } from "@/components/funding/deadlines";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
+import { deadlineLine } from "@/lib/funding/deadlines";
 import { type FundingFile, fundingTiles, type LenderStat, scorecardRows, type StuckReason, stuckReasons, upkeepAlerts } from "@/lib/funding/hq";
 import { dayWords } from "@/lib/funding/lenders";
 import { moduleOn } from "@/lib/plans/entitlements";
@@ -16,7 +18,8 @@ export const metadata = { title: "Funding HQ" };
 const LENDER_REASONS: StuckReason[] = ["no_decision", "stip", "offer_expiring"];
 
 // A funding client's Funding HQ (Funding Task 29, spec §9.3): the numbers, the stuck files, this year's funded files, the lender
-// scorecard, upkeep and, for owners and admins, vault alerts. Funding clients only; any other client gets a 404. Every figure is read
+// scorecard, upkeep and, for owners and admins, vault alerts; and the state deadlines not yet done (engine Task 90), marked done by owners
+// and admins. Funding clients only; any other client gets a 404. Every figure is read
 // through row-level security for the viewer:
 //  * The fee and commission figures are loaded only for holders of the money power (FR49), so nobody else's page or RSC payload can
 //    carry them, whatever the database would answer.
@@ -37,7 +40,7 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
   const [powers, lenderHub] = await Promise.all([getClientPowers(id), moduleOn(id, "lender_hub")]);
   const mine = { client_id: id };
 
-  const [fileRows, statRows, profile, moneyRows, fees, commissions, bursts, team] = await Promise.all([
+  const [fileRows, statRows, profile, moneyRows, fees, commissions, bursts, team, deadlineRows] = await Promise.all([
     // the files the page reads: open ones (stuck), funded this year (tiles, list), and links made since the day before this month began
     // (the documents tile puts each link on the client's calendar itself). The day before keeps any zone's first of the month in.
     // ponytail: PostgREST returns at most 1,000 rows (max_rows), so a client with more files than that in these three groups sees partial
@@ -53,6 +56,7 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
     powers.money ? supabase.from("commissions").select("id", { count: "exact", head: true }).match(mine) : null,
     powers.admin ? supabase.rpc("vault_open_bursts", { p_client_id: id }) : null,
     powers.admin ? getClientTeam(id) : [],
+    supabase.rpc("state_deadlines_due", { p_client_id: id }),
   ]);
   const files = rows(fileRows, "load the funding files") as FundingFile[];
   const stats = statRows ? (rows(statRows, "load the lender figures") as unknown as LenderStat[]) : []; // decline_codes is typed Json
@@ -82,6 +86,7 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
       days: f.created_on === null ? null : daysBetween(f.created_on, f.funded_on!),
     }));
   const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const deadlines = rows(deadlineRows, "load the state deadlines").map((r) => deadlineLine(r, { today, canMark: powers.admin, named: false }));
   const alerts = bursts ? vaultBursts(rows(bursts, "load the vault alerts"), emails) : null;
 
   return (
@@ -92,6 +97,7 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
         {files.length === 1000 && <p className="meta">Showing the first 1,000 files; some may be missing.</p>}
       </div>
       <FundingNumbers cells={numberCells(id, fundingTiles(files, today), money, lenderHub)} />
+      <StateDeadlines lines={deadlines} />
       <StuckFiles clientId={id} files={stuck} />
       <FundedFiles clientId={id} files={funded} />
       {lenderHub && <LenderScorecard clientId={id} rows={scorecardRows(stats)} period={`from ${dayWords(yearStart)} to ${dayWords(today)}`} />}
