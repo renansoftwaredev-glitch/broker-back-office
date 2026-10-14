@@ -11,7 +11,8 @@ const event = (e: Partial<LogEvent>): LogEvent => ({ kind: "step_done", reason_c
 test("every reason code has a sentence with no codes in it", () => {
   for (const [code, text] of Object.entries(REASON_TEXT)) {
     expect(text, code).not.toMatch(/[A-Z_]{3,}/);
-    expect(text, code).not.toMatch(/\b(?:AI|Claude|Anthropic|Twilio|Zapier)\b/); // plain client words, no tool or AI names
+    // plain client words, no tool or AI names; the AI steps' own reasons (Task 33) name AI, as their steps do ("Write a reply with AI")
+    expect(text, code).not.toMatch(code.startsWith("AI_") ? /\b(?:Claude|Anthropic|Twilio|Zapier)\b/ : /\b(?:AI|Claude|Anthropic|Twilio|Zapier)\b/);
   }
 });
 

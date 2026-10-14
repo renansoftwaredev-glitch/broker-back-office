@@ -769,8 +769,8 @@ test("every pack's templates pass the strict schema and publish checks", () => {
 });
 
 // Task 23 adds the E2 templates to the shared file.
-// Task 83 adds the missed-call template; Task 26 the invoice chaser and the payment receipt (ghl-gaps #8).
-const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest", "missed_call_text_back", "invoice_chaser", "payment_receipt"];
+// Task 83 adds the missed-call template; Task 26 the invoice chaser and the payment receipt (ghl-gaps #8); Task 33 the review reply.
+const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest", "missed_call_text_back", "invoice_chaser", "payment_receipt", "review_reply"];
 // Task 26: the job-estimate base (and the overlays on it) add the payment link when a job is done
 const JOB_ESTIMATE = (key: string) => pack(key).archetype === "job-estimate";
 

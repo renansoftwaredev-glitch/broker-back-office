@@ -470,5 +470,35 @@
         }
       ]
     }
+  },
+  "review_reply": {
+    "name": "Reply to new reviews",
+    "definition": {
+      "schema": 1,
+      "triggers": [{ "id": "t_review01", "kind": "review.received", "params": {} }],
+      "settings": { "subject": "review", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false },
+      "goals": [],
+      "nodes": [
+        {
+          "id": "n_draft001",
+          "type": "action",
+          "kind": "ai_draft",
+          "params": {
+            "name": "reply",
+            "instructions": "Thank the reviewer in two or three warm sentences. If the review is unhappy, apologize and invite them to call the business so it can make things right.",
+            "inputs": ["review.comment", "review.rating", "business.name"]
+          },
+          "on_fail": {
+            "mode": "path",
+            "nodes": [
+              { "id": "n_task0001", "type": "action", "kind": "create_task", "params": { "title": "Reply to the new review yourself: no draft could be written" } },
+              { "id": "n_exit0001", "type": "exit" }
+            ]
+          }
+        },
+        { "id": "n_appr0001", "type": "approval", "approver": { "role": "owner_or_admin" }, "reviews": ["reply"], "timeout_hours": 72, "on_timeout": [] },
+        { "id": "n_reply001", "type": "action", "kind": "gbp.reply", "params": { "text": "{{draft.reply}}" } }
+      ]
+    }
   }
 }

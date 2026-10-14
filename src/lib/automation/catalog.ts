@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { DND_CHANNEL_WORDS, DND_CHANNELS } from "@/lib/contacts/dnd";
 import { CALC_OPS, CALC_TYPES, calcSentence } from "./calc";
-import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type DescribeNames, type TriggerSpec } from "./registry";
+import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type DescribeNames, OPTION_WORDS, type TriggerSpec } from "./registry";
 import { googleActions, googleCard, googleTriggers } from "@/lib/connectors/google/spec";
 import { ghlTextingCard } from "@/lib/connectors/ghl-sms/spec";
 import { resendCard } from "@/lib/connectors/resend/spec";
@@ -12,6 +12,20 @@ import { stripeActions, stripeCard, stripeTriggers } from "@/lib/connectors/stri
 import { twilioCard } from "@/lib/connectors/twilio/spec";
 import { webhookActions, webhookTriggers } from "@/lib/connectors/webhooks/spec";
 import { paymentActions, paymentTriggers } from "@/lib/payments/spec";
+
+// Task 33: what "Sort with AI" can read, and its labels: 2 to 10 different ones, typed as one line separated by commas (lower-cased).
+const AI_SOURCES = ["review.comment", "message.last_inbound"] as const;
+// The only values an AI step may send (plan Task 33): never an email address, a phone number or anything funding or credit.
+export const AI_INPUT_KEYS = ["contact.first_name", "review.comment", "review.rating", "business.name", "stage.name", "message.last_inbound"] as const;
+export type AiInputKey = (typeof AI_INPUT_KEYS)[number];
+const AI_SOURCE_WORDS = { "review.comment": "the review", "message.last_inbound": "their last message" } as const;
+export function aiLabels(value: string): string[] | null {
+  const labels = value.split(",").map((label) => label.trim().toLowerCase());
+  const fit = labels.every((label) => /^[a-z0-9][a-z0-9 _-]{0,29}$/.test(label)) && labels.length >= 2 && labels.length <= 10 && new Set(labels).size === labels.length;
+  return fit ? labels : null;
+}
+/** The tag "Sort with AI" adds for a label: ai_ and the label, spaces as _. */
+export const aiTag = (label: string) => `ai_${label.replace(/ /g, "_")}`;
 
 // A schema never changes a value (no trim). Free text is stored exactly as typed, so only a blank is refused; a body ending in a newline is normal (EN21).
 const filled = (what: string, verb: "Enter" | "Choose") => z.string(`${verb} ${what}`).refine((value) => value.trim() !== "", `${verb} ${what}`);
@@ -447,7 +461,67 @@ const coreActions: ActionSpec[] = [
       return calcSentence(op, by, { label: found(field)?.label ?? words(field), type: found(field)?.type });
     },
   }),
+  // Task 33: the AI steps, for clients with the AI add-on (step.ts runAi; src/lib/ai/step.ts). They read only the values ticked (AI_INPUT_KEYS)
+  // and reach no customer: a draft goes out only from a later step, after an approval (publish's AI_NEEDS_APPROVAL, EN23 at send time).
+  defineAction({
+    kind: "ai_classify",
+    connector: "core",
+    group: "AI",
+    label: "Sort with AI",
+    params: z.strictObject({
+      labels: z.string("Enter 2 to 10 labels, separated by commas").refine((value) => aiLabels(value) !== null, "Enter 2 to 10 different labels, separated by commas, each of letters, numbers, spaces, _ or - (30 characters at most)"),
+      source: z.enum(AI_SOURCES, "Choose what to sort"),
+      tag: z.boolean().default(true),
+    }),
+    delivery: "internal",
+    defaultOnFail: "continue",
+    fields: [
+      { key: "labels", label: "Labels", input: "text", help: 'For example "praise, complaint, question". The AI picks one, or none when no label fits.' },
+      { key: "source", label: "What to sort", input: "select", options: [...AI_SOURCES] },
+      { key: "tag", label: "Tag the contact with the label (ai_ and the label), so an If / else can check it", input: "checkbox", checked: true },
+    ],
+    describe: ({ labels, source }) => `Sort ${AI_SOURCE_WORDS[source]} into ${listed(aiLabels(labels) ?? [])}`,
+  }),
+  defineAction({
+    kind: "ai_draft",
+    connector: "core",
+    group: "AI",
+    label: "Write a reply with AI",
+    params: z.strictObject({
+      name: exact("a name for the draft", "Enter").regex(/^[a-z][a-z0-9_]{0,30}$/, "Use lower-case letters, numbers and _, starting with a letter (31 at most)"),
+      instructions: text("what to write", 500),
+      inputs: z.array(z.enum(AI_INPUT_KEYS, "Choose what the AI may read"), "Choose what the AI may read").refine((keys) => new Set(keys).size === keys.length, "Choose each value once").default([]),
+      model: z.enum(["default", "opus"], "Choose a model").default("default"),
+    }),
+    delivery: "internal",
+    defaultOnFail: "task",
+    fields: [
+      { key: "name", label: "Draft name", input: "text", help: "A later step uses it as {{draft.<name>}}, for example {{draft.reply}}. It is sent only after an approval step that reviews it." },
+      { key: "instructions", label: "What to write", input: "textarea", help: "For example: Thank them for the review in two sentences, in a warm tone. The AI never writes amounts, asks for card numbers or promises results." },
+      { key: "inputs", label: "What the AI may read", input: "checkbox", options: [...AI_INPUT_KEYS], ticked: [] },
+      { key: "model", label: "Model", input: "select", options: ["default", "opus"], help: "The careful model costs about twice as much a draft." },
+    ],
+    describe: ({ name }) => `Draft "${name}" for a person to approve`,
+  }),
+  defineAction({
+    kind: "ai_summarize",
+    connector: "core",
+    group: "AI",
+    label: "Summarize with AI",
+    params: z.strictObject({
+      inputs: z
+        .array(z.enum(AI_INPUT_KEYS, "Choose what the AI may read"), "Choose what to summarize")
+        .min(1, "Choose at least one thing to summarize")
+        .refine((keys) => new Set(keys).size === keys.length, "Choose each value once"),
+    }),
+    delivery: "internal",
+    defaultOnFail: "continue",
+    fields: [{ key: "inputs", label: "What to summarize", input: "checkbox", options: [...AI_INPUT_KEYS], help: "The summary is added as a note on the contact or the deal, for your team." }],
+    describe: ({ inputs }) => `Summarize ${listed(inputs.map((key) => OPTION_WORDS[key]?.toLowerCase() ?? key))} into a note`,
+  }),
 ];
+
+
 
 // Task 22: the appointment's own events. A workflow for appointments runs once per appointment; one for contacts runs for its contact.
 const appointmentTrigger = (kind: string, label: string, sentence: string) =>

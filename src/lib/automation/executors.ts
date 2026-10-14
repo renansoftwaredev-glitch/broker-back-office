@@ -20,6 +20,7 @@ import { missingPrefill, prefillValues } from "@/lib/signing/fields";
 import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
 import { localDate } from "@/lib/time";
 import { appointmentOpen, loadAppointment, loadInvoice } from "./conditions";
+import { contentCheck } from "./content";
 import type { WorkflowNode } from "./definition";
 import { DbError, ProviderError } from "./errors";
 import { connectionProviders } from "./needs";
@@ -257,6 +258,10 @@ const gbpReply: Executor = async (ctx, node, _key, step) => {
   if (review.reply_text) return { status: "done", code: "ALREADY_REPLIED" };
   const text = (node.params as { text: string }).text.trim();
   if (replyProblem(text)) throw new ProviderError("REPLY_INVALID", 400, false, null);
+  // EN199 M3 (Task 33): the content gate on what goes on Google, an approved AI draft as typed by its approver too: no card number or SSN,
+  // no promise of revenue
+  const checked = contentCheck(text, { channel: "email", purpose: "transactional", firstSms: false, businessName: ctx.client.name });
+  if (!checked.ok) throw new ProviderError(checked.code, 400, false, null);
   const outcome = await postReply(ctx.db, review.review_ref, text);
   if (!outcome.posted) {
     await keepGoogleReply(ctx.db, review.id, outcome.existing).catch((failure: unknown) => {

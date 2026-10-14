@@ -146,7 +146,8 @@ export function publishErrors(def: WorkflowDefinition, fields?: { object: string
           (family?.family === "draft" && scope.drafts.has(family.name)) ||
           (family?.family === "event" && eventsKnown.has(family.name));
         if (!known) add(node.id, "UNKNOWN_PLACEHOLDER", `This step uses {{${key}}}, which is not a known value.`);
-        else if (spec?.sends && family?.family === "draft" && !scope.approved.has(family.name)) unapproved.push(family.name);
+        // EN23 / ledger l.59 (Task 33): every step that reaches a customer or the public, a Google review reply too, not only email and texts
+        else if (spec && (spec.sends || spec.delivery !== "internal") && family?.family === "draft" && !scope.approved.has(family.name)) unapproved.push(family.name);
       }
       if (unapproved.length) add(node.id, "AI_NEEDS_APPROVAL", "An AI draft must be approved before it is sent.");
       if (spec?.sends && !node.purpose) add(node.id, "PURPOSE_MISSING", "Choose whether this message is marketing or transactional.");

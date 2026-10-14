@@ -1,42 +1,30 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { z } from "zod";
-import { ACTIONS, TRIGGERS } from "@/lib/automation/catalog";
+import { TRIGGERS } from "@/lib/automation/catalog";
 import type { BranchWhen, Condition } from "@/lib/automation/conditions";
 import { GOAL_EVENTS, parseDefinition, type WorkflowDefinition, type WorkflowNode } from "@/lib/automation/definition";
 import { publishErrors, RUN_CHECKS } from "@/lib/automation/publish-check";
-import { defineAction, defineTrigger } from "@/lib/automation/registry";
+import { defineTrigger } from "@/lib/automation/registry";
 
 // publishErrors reads the registry. These specs exist only while this file runs: a call trigger and an event with values (neither is
-// registered yet), and `ai_draft` (Task 33 registers the real one).
+// registered yet).
 const temporary = [
   defineTrigger({ kind: "test.call", connector: "core", label: "A call", subjects: ["contact"], params: z.strictObject({}), call: true, fields: [], describe: () => "A call comes in" }),
   defineTrigger({ kind: "test.paid", connector: "core", label: "A payment", subjects: ["contact"], params: z.strictObject({}), vars: ["amount"], fields: [], describe: () => "A payment arrives" }),
 ];
-const draftAction = defineAction({
-  kind: "ai_draft",
-  connector: "core",
-  group: "AI",
-  label: "Draft a message",
-  params: z.strictObject({ name: z.string() }),
-  delivery: "internal",
-  defaultOnFail: "stop",
-  fields: [],
-  describe: () => "Draft a message",
-});
 beforeAll(() => {
   TRIGGERS.push(...temporary);
-  ACTIONS.push(draftAction);
 });
 afterAll(() => {
   for (const spec of temporary) TRIGGERS.splice(TRIGGERS.indexOf(spec), 1);
-  ACTIONS.splice(ACTIONS.indexOf(draftAction), 1);
 });
 
 type Action = Extract<WorkflowNode, { type: "action" }>;
 const send = (id: string, body: string, extra: Partial<Action> = {}): WorkflowNode => ({ id, type: "action", kind: "send_email", params: { subject: "Hello", body }, purpose: "transactional", ...extra });
 const text = (id: string, body: string, extra: Partial<Action> = {}): WorkflowNode => ({ id, type: "action", kind: "send_sms", params: { body }, purpose: "transactional", ...extra });
 const task = (id: string, title = "Call"): WorkflowNode => ({ id, type: "action", kind: "create_task", params: { title } });
-const draft = (id: string, name: string): WorkflowNode => ({ id, type: "action", kind: "ai_draft", params: { name } });
+const draft = (id: string, name: string): WorkflowNode => ({ id, type: "action", kind: "ai_draft", params: { name, instructions: "Thank them", inputs: [] } });
+const reply = (id: string, text: string): WorkflowNode => ({ id, type: "action", kind: "gbp.reply", params: { text } });
 const approval = (id: string, reviews: string[], on_timeout: WorkflowNode[] = []): WorkflowNode => ({ id, type: "approval", approver: { role: "owner_or_admin" }, reviews, timeout_hours: 24, on_timeout });
 const pause = (id: string, minutes: number, max_days = 90): WorkflowNode => ({ id, type: "wait", wait: { kind: "duration", minutes }, max_days });
 const eventWait = (id: string, event: string, on_timeout: WorkflowNode[] = []): WorkflowNode => ({ id, type: "wait", wait: { kind: "event", event, on_timeout }, max_days: 90 });
@@ -112,6 +100,8 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
   ["UNREACHABLE: a step after an exit inside a timeout list", def([approval("n_appr001", ["x"], [exit("n_exit001"), task("n_task001")])]), one("n_exit001", "UNREACHABLE")],
   // AI_NEEDS_APPROVAL
   ["AI_NEEDS_APPROVAL: a draft sent with no approval", def([draft("n_draft01", "reply"), send("n_send001", "{{draft.reply}}")]), one("n_send001", "AI_NEEDS_APPROVAL")],
+  // ledger l.59 (Task 33): a step that is not a text or an email but reaches the public, a Google review reply
+  ["AI_NEEDS_APPROVAL: a draft posted as a review reply with no approval", def([draft("n_draft01", "reply"), reply("n_rply001", "{{draft.reply}}")]), one("n_rply001", "AI_NEEDS_APPROVAL")],
   ["AI_NEEDS_APPROVAL: an approval of another draft", def([draft("n_draft01", "reply"), draft("n_draft02", "nudge"), approval("n_appr001", ["nudge"]), send("n_send001", "{{draft.reply}}")]), one("n_send001", "AI_NEEDS_APPROVAL")],
   ["AI_NEEDS_APPROVAL: an approval that comes after the send", def([draft("n_draft01", "reply"), send("n_send001", "{{draft.reply}}"), approval("n_appr001", ["reply"])]), one("n_send001", "AI_NEEDS_APPROVAL")],
   [
@@ -498,6 +488,11 @@ describe("publishErrors", () => {
   describe("AI drafts", () => {
     test("a draft approved earlier on the same path is sent without an error", () => {
       expect(publishErrors(def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), send("n_send001", "{{draft.reply}}")]))).toEqual([]);
+    });
+    test("an approved draft posted as a review reply, and a draft an internal step uses, publish clean", () => {
+      const review = { triggers: [trigger("t_review01", "review.received")], settings: settings("review") };
+      expect(publishErrors(def([draft("n_draft01", "reply"), approval("n_appr001", ["reply"]), reply("n_rply001", "{{draft.reply}}")], review))).toEqual([]);
+      expect(publishErrors(def([draft("n_draft01", "reply"), { id: "n_note0001", type: "action", kind: "add_note", params: { text: "{{draft.reply}}" } }]))).toEqual([]);
     });
 
     test("the approval may sit before an if/else, and cover a send inside its branch and after it", () => {

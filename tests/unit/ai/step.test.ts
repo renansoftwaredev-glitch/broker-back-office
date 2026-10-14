@@ -1,0 +1,176 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import { APIConnectionError, APIError } from "@anthropic-ai/sdk";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { aiCostMicrocents, AI_PRICES_MICROCENTS_PER_TOKEN } from "@/lib/ai/prices";
+import { AI_MODELS, AiError, aiBlocked, type AiFacts, runAiStep } from "@/lib/ai/step";
+
+// The fake Anthropic client: only beta.messages.create, answering with the text, stop reason and usage given. No key, no network.
+type Reply = { text?: string; stop_reason?: string; usage?: Record<string, unknown> };
+function fake(reply: Reply) {
+  const create = vi.fn(async (params: { model: string }) => ({
+    model: params.model,
+    stop_reason: reply.stop_reason ?? "end_turn",
+    content: reply.text === undefined ? [] : [{ type: "text", text: reply.text }],
+    usage: reply.usage ?? { input_tokens: 1_000, output_tokens: 200, iterations: null },
+  }));
+  return { client: { beta: { messages: { create } } } as unknown as Anthropic, create };
+}
+const sentTo = (create: ReturnType<typeof fake>["create"]) => create.mock.calls[0]![0] as Record<string, unknown> & { model: string; system: string; messages: { content: string }[] };
+const code = async (work: Promise<unknown>) => work.then(() => "no error", (error: unknown) => (error instanceof AiError ? error.code : String(error)));
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+describe("runAiStep", () => {
+  it("classify uses claude-haiku-5-5 and a label outside the list is none", async () => {
+    const { client, create } = fake({ text: JSON.stringify({ label: "Praise" }) });
+    const out = await runAiStep({ kind: "classify", input: { "review.comment": "Great service" }, guardrails: [], labels: ["praise", "complaint"], client });
+    expect(sentTo(create).model).toBe("claude-haiku-5-5");
+    expect(out).toMatchObject({ output: "praise", model: "claude-haiku-5-5", tokens: { input: 1_000, output: 200 } });
+    // Haiku has no server-side fallback
+    expect(sentTo(create).fallbacks).toBeUndefined();
+    const other = fake({ text: JSON.stringify({ label: "refund" }) });
+    expect((await runAiStep({ kind: "classify", input: {}, guardrails: [], labels: ["praise", "complaint"], client: other.client })).output).toBe("none");
+  });
+
+  it("draft uses claude-sonnet-5-5; opus uses claude-opus-5-5", async () => {
+    const sonnet = fake({ text: JSON.stringify({ text: "Thank you, Ana!" }) });
+    expect((await runAiStep({ kind: "draft", input: {}, guardrails: [], instructions: "Thank them", client: sonnet.client })).output).toBe("Thank you, Ana!");
+    expect(sentTo(sonnet.create)).toMatchObject({ model: "claude-sonnet-5-5", fallbacks: "default", betas: ["server-side-fallback-2026-07-01"] });
+    const opus = fake({ text: JSON.stringify({ text: "Thank you." }) });
+    await runAiStep({ kind: "draft", input: {}, guardrails: [], model: "opus", client: opus.client });
+    expect(sentTo(opus.create).model).toBe("claude-opus-5-5");
+    const summary = fake({ text: JSON.stringify({ note: "Asked about hours." }) });
+    expect((await runAiStep({ kind: "summarize", input: {}, guardrails: [], client: summary.client })).output).toBe("Asked about hours.");
+    expect(sentTo(summary.create).model).toBe(AI_MODELS.summarize);
+  });
+
+  it("a draft with a dollar amount fails with AI_AMOUNT, and its cost is still counted", async () => {
+    const { client } = fake({ text: JSON.stringify({ text: "Your visit was $ 40, thanks!" }) });
+    const error = await runAiStep({ kind: "draft", input: {}, guardrails: [], client }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AiError);
+    expect(error).toMatchObject({ code: "AI_AMOUNT", usage: { model: "claude-sonnet-5-5", costMicrocents: aiCostMicrocents("claude-sonnet-5-5", { input: 1_000, output: 200 }) } });
+    const note = fake({ text: JSON.stringify({ note: "Owes $120." }) });
+    expect(await code(runAiStep({ kind: "summarize", input: {}, guardrails: [], client: note.client }))).toBe("AI_AMOUNT");
+  });
+
+  it("a refusal fails with AI_REFUSED", async () => {
+    const { client } = fake({ text: "I can't help with that.", stop_reason: "refusal" });
+    expect(await code(runAiStep({ kind: "draft", input: {}, guardrails: [], client }))).toBe("AI_REFUSED");
+  });
+
+  it("an answer cut short, not in the form asked for, too long or with control characters fails with AI_BAD_OUTPUT", async () => {
+    for (const reply of [
+      { text: '{"text": "Thank', stop_reason: "max_tokens" },
+      { text: "not json" },
+      { text: JSON.stringify({ words: "x" }) },
+      { text: JSON.stringify({ text: "a".repeat(1_601) }) },
+      { text: JSON.stringify({ text: "bell\u0007" }) },
+      { text: JSON.stringify({ text: "   " }) },
+    ])
+      expect(await code(runAiStep({ kind: "draft", input: {}, guardrails: [], client: fake(reply).client }))).toBe("AI_BAD_OUTPUT");
+    expect(await code(runAiStep({ kind: "summarize", input: {}, guardrails: [], client: fake({ text: JSON.stringify({ note: "a".repeat(2_001) }) }).client }))).toBe("AI_BAD_OUTPUT");
+  });
+
+  it("a draft fits the approval's edit rules: line breaks as LF, tabs as spaces", async () => {
+    const { client } = fake({ text: JSON.stringify({ text: "Hi Ana,\r\n\tthanks!" }) });
+    expect((await runAiStep({ kind: "draft", input: {}, guardrails: [], client })).output).toBe("Hi Ana,\n thanks!");
+  });
+
+  it("no key fails closed with AI not configured", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
+    expect(await code(runAiStep({ kind: "draft", input: {}, guardrails: [] }))).toBe("AI_NOT_CONFIGURED");
+  });
+
+  it("sends only the allowed inputs, inside input tags, with the guardrails and fixed rules in the system prompt", async () => {
+    const { client, create } = fake({ text: JSON.stringify({ text: "Thanks!" }) });
+    await runAiStep({
+      kind: "draft",
+      input: { "review.comment": "Loved it", "contact.email": "ana@example.com", "review.rating": "5" },
+      guardrails: ["Text outside quiet hours"],
+      facts: ["Draft review responses"],
+      instructions: "Thank them warmly",
+      client,
+    });
+    const sent = sentTo(create);
+    expect(sent.messages[0]!.content).toContain("Loved it");
+    expect(sent.messages[0]!.content).not.toContain("ana@example.com");
+    expect(sent.system).toContain("Text outside quiet hours");
+    expect(sent.system).toContain("Draft review responses");
+    expect(sent.system).toMatch(/never write an amount/i);
+    expect(sent.system).toMatch(/card number/i);
+    expect(sent.system).toMatch(/promise/i);
+    expect(sent.system).toContain("Thank them warmly");
+  });
+
+  it("logs nothing: no prompt, input or output reaches the console", async () => {
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => {}));
+    await runAiStep({ kind: "draft", input: { "review.comment": "Secret words" }, guardrails: [], client: fake({ text: JSON.stringify({ text: "Reply words" }) }).client });
+    await code(runAiStep({ kind: "draft", input: {}, guardrails: [], client: fake({ text: "x", stop_reason: "refusal" }).client }));
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("an API failure keeps its status and retry time, and none of its message", async () => {
+    const failing = (thrown: unknown) => ({ beta: { messages: { create: vi.fn(async () => Promise.reject(thrown)) } } }) as unknown as Anthropic;
+    const overloaded = new APIError(529, {}, "secret body", new Headers({ "retry-after": "7" }));
+    const error = await runAiStep({ kind: "draft", input: {}, guardrails: [], client: failing(overloaded) }).catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: "AI_HTTP_529", status: 529, retryAfterMs: 7_000 });
+    expect(String((error as Error).message)).not.toContain("secret");
+    // a refused key is the setup's, never a retry
+    expect(await code(runAiStep({ kind: "draft", input: {}, guardrails: [], client: failing(new APIError(401, {}, "bad key", new Headers())) }))).toBe("AI_NOT_CONFIGURED");
+    // no answer at all (a reset, a timeout)
+    expect(await runAiStep({ kind: "draft", input: {}, guardrails: [], client: failing(new APIConnectionError({ message: "reset" })) }).catch((e: unknown) => e)).toMatchObject({
+      code: "AI_NO_ANSWER",
+      status: null,
+    });
+  });
+});
+
+describe("cost", () => {
+  it("cost comes from the verified price table", () => {
+    expect(AI_PRICES_MICROCENTS_PER_TOKEN["claude-sonnet-5-5"]).toEqual({ input: 200, output: 1_000 });
+    // 1,000 input and 200 output tokens on Sonnet 5.5 ($2 / $10 per million): 0.2 + 0.2 cents
+    expect(aiCostMicrocents("claude-sonnet-5-5", { input: 1_000, output: 200 })).toBe(400_000);
+    expect(aiCostMicrocents("claude-haiku-5-5", { input: 1_000, output: 200 })).toBe(20_000);
+    expect(aiCostMicrocents("claude-haiku-5-5", { input: 100_001, output: 0 })).toBe(5_000_050); // over 100,000 prompt tokens
+    expect(aiCostMicrocents("claude-opus-5-5", { input: 1, output: 1 })).toBe(2_400);
+    expect(aiCostMicrocents("claude-unknown-9", { input: 1, output: 1 })).toBe(6_000); // the dearest row
+  });
+
+  it("a fallback-served answer is priced per model that ran", async () => {
+    const usage = {
+      input_tokens: 300,
+      output_tokens: 30,
+      iterations: [
+        { type: "message", model: "claude-sonnet-5-5", input_tokens: 100, output_tokens: 10 },
+        { type: "fallback_message", model: "claude-opus-5-5", input_tokens: 200, output_tokens: 20 },
+      ],
+    };
+    const out = await runAiStep({ kind: "draft", input: {}, guardrails: [], client: fake({ text: JSON.stringify({ text: "Thanks" }), usage }).client });
+    expect(out.costMicrocents).toBe(100 * 200 + 10 * 1_000 + 200 * 400 + 20 * 2_000);
+    expect(out.tokens).toEqual({ input: 300, output: 30 });
+  });
+});
+
+describe("aiBlocked", () => {
+  const facts: AiFacts = { addon: true, tier: "growth", hipaa: false, never: [], jobs: [], used_microcents: 0, cap_cents: 2_000 };
+  it("a funding or credit-repair client's AI step fails with AI_PACK_EXCLUDED before anything else", () => {
+    expect(aiBlocked(true, null)).toBe("AI_PACK_EXCLUDED");
+    expect(aiBlocked(true, facts)).toBe("AI_PACK_EXCLUDED");
+  });
+  it("a client without the AI add-on fails with AI_ADDON_NEEDED", () => {
+    expect(aiBlocked(false, { ...facts, addon: false, tier: null })).toBe("AI_ADDON_NEEDED");
+    expect(aiBlocked(false, null)).toBe("AI_ADDON_NEEDED");
+  });
+  it("the agency's own client needs no add-on (the database answers addon true for it)", () => {
+    expect(aiBlocked(false, { ...facts, tier: null })).toBeNull();
+  });
+  it("a healthcare pack is excluded, and the monthly cap stops AI steps", () => {
+    expect(aiBlocked(false, { ...facts, hipaa: true })).toBe("AI_HEALTHCARE_EXCLUDED");
+    expect(aiBlocked(false, { ...facts, used_microcents: 2_000 * 1_000_000 })).toBe("AI_CAP_REACHED");
+    expect(aiBlocked(false, { ...facts, used_microcents: 2_000 * 1_000_000 - 1 })).toBeNull();
+    expect(aiBlocked(false, { ...facts, cap_cents: 0 })).toBe("AI_CAP_REACHED");
+  });
+});

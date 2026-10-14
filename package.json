@@ -21,6 +21,7 @@
     "demo:reset": "tsx scripts/seed-demo.ts reset"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "0.129.0",
     "@base-ui/react": "1.8.0",
     "@pdfme/pdf-lib": "6.2.1",
     "@supabase/ssr": "0.12.7",

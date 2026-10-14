@@ -57,6 +57,7 @@ test("a shared template appears once, under For every business", () => {
     [EVERY_BUSINESS, "Invoice chaser"],
     [EVERY_BUSINESS, "No-show rebook"],
     [EVERY_BUSINESS, "Payment receipt"],
+    [EVERY_BUSINESS, "Reply to new reviews"],
     [EVERY_BUSINESS, "Review request"],
     [EVERY_BUSINESS, "Speed to lead"],
     ["AI agency", "A2P status on the onboarding deal"],
@@ -282,7 +283,7 @@ test("the funding and credit repair templates show only for clients on that pack
   expect(keys("credit-repair")).not.toContain("funding_status_check");
   for (const other of ["hvac", "ai-agency", null]) {
     expect(keys(other)).toEqual([
-      "missed_call_text_back", "appointment_reminders", "daily_digest", "invoice_chaser", "no_show_rebook", "payment_receipt", "review_request", "speed_to_lead", "agency_a2p_status",
+      "missed_call_text_back", "appointment_reminders", "daily_digest", "invoice_chaser", "no_show_rebook", "payment_receipt", "review_reply", "review_request", "speed_to_lead", "agency_a2p_status",
       "agency_dunning", "agency_contract_signed", "agency_onboarding_checklists", "agency_sales_checklists", "payment_link_on_complete",
     ]);
   }

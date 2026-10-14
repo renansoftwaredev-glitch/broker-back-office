@@ -8,7 +8,7 @@ import { emailSenderWait, senderName } from "./needs";
 import type { ActionSpec, ConnectorKey } from "./registry";
 import type { Sending } from "./needs";
 
-export const STEP_GROUPS = ["Send a message", "Wait or decide", "Update records", "Get paid", "Connected apps"] as const;
+export const STEP_GROUPS = ["Send a message", "Wait or decide", "Update records", "Use AI", "Get paid", "Connected apps"] as const;
 export type StepGroup = (typeof STEP_GROUPS)[number];
 
 /** A step and a trigger only the agency's own client (agencies.alert_client_id) can use: its billing of its clients (Task 25). */
@@ -41,6 +41,9 @@ const PICKS: Record<string, Words> = {
   "action:contact.set_dnd": { group: "Update records", title: "Turn Do not disturb on or off", does: "Stop or allow texts, emails or calls to this contact.", also: "dnd opt out unsubscribe" },
   "action:workflow.start": { group: "Update records", title: "Add to another workflow", does: "Start one of your other workflows for this contact.", also: "enroll start" },
   "action:workflow.remove": { group: "Update records", title: "Remove from a workflow", does: "Take the contact out of another workflow.", also: "unenroll stop" },
+  "action:ai_draft": { group: "Use AI", title: "Write a reply with AI", does: "A draft that a later step sends once a person approves it.", also: "ai write draft respond compose" },
+  "action:ai_classify": { group: "Use AI", title: "Sort with AI", does: "Pick one of your categories for a review or a message, and tag the contact with it.", also: "ai classify categorize sentiment" },
+  "action:ai_summarize": { group: "Use AI", title: "Summarize with AI", does: "A short note for your team about a review or their last message.", also: "ai summary note" },
   "action:payment.create_link": { group: "Get paid", title: "Create a payment link", does: "A link to pay online, for a later message to send.", also: "invoice pay card money" },
   "action:payment.refund": { group: "Get paid", title: "Refund the payment", does: "Give back the invoice's payment in full.", also: "money return" },
   "action:stripe.invoice_pay_link": { group: "Get paid", title: "Get the failed invoice's pay link", does: "For the agency's own client: the pay link of a client's failed subscription invoice.", also: "stripe billing" },
@@ -51,9 +54,10 @@ const PICKS: Record<string, Words> = {
 
 export type StepPick = Words & { choice: string; need: string | null };
 
-/** What the picker needs to know about the client: its connections and senders (the builder's options), the workflow's subject, and whether
- *  this is the agency's own client. */
-export type PickerFacts = { connected: string[]; email: boolean; sms: boolean; sending: Sending; subject: string; agencyOwn: boolean };
+/** What the picker needs to know about the client: its connections and senders (the builder's options), the workflow's subject, whether
+ *  this is the agency's own client, and the AI steps (Task 33): "ready" with the AI add-on (or the agency's own client), "addon" without
+ *  it, "off" for a funding or credit client (never offered). */
+export type PickerFacts = { connected: string[]; email: boolean; sms: boolean; sending: Sending; subject: string; agencyOwn: boolean; ai: "ready" | "addon" | "off" };
 
 const AFTER = " You can still add it to the draft.";
 
@@ -67,6 +71,7 @@ export function missingWords(spec: ActionSpec & { connected: boolean }, facts: P
   if (spec.needs === "sms_provider" && !facts.sms) return `Set up texting first.${AFTER}`;
   if (!spec.connected && spec.connector === "webhooks") return `Add a webhook first.${AFTER}`;
   if (!spec.connected && spec.connector === "google") return `Connect Google first.${AFTER}`;
+  if (spec.group === "AI" && facts.ai !== "ready") return `Needs the AI add-on.${AFTER}`;
   return null;
 }
 
@@ -78,6 +83,7 @@ export function stepPicks(facts: PickerFacts): StepPick[] {
   return order
     .filter((choice) => {
       if (choice === "split") return facts.subject !== "client";
+      if (specs.get(choice)?.group === "AI" && facts.ai === "off") return false;
       if (!choice.startsWith("action:")) return true;
       return specs.has(choice) && (facts.agencyOwn || !AGENCY_ONLY.has(choice.slice("action:".length)));
     })

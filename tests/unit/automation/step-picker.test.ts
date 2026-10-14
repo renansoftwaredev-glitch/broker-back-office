@@ -4,8 +4,8 @@ import { AGENCY_ONLY, oftenNext, type PickerFacts, pickTitle, searchStepPicks, S
 
 // Task 95i: "Add a step" lists every step in plain words by job, finds one by the words people use, suggests what often comes next and
 // says in a sentence what a step still needs.
-const ready: PickerFacts = { connected: ["webhooks", "google"], email: true, sms: true, sending: { email_provider: "resend", sms_provider: "twilio" }, subject: "contact", agencyOwn: true };
-const fresh: PickerFacts = { connected: [], email: false, sms: false, sending: { email_provider: null, sms_provider: "twilio" }, subject: "contact", agencyOwn: false };
+const ready: PickerFacts = { connected: ["webhooks", "google"], email: true, sms: true, sending: { email_provider: "resend", sms_provider: "twilio" }, subject: "contact", agencyOwn: true, ai: "ready" };
+const fresh: PickerFacts = { connected: [], email: false, sms: false, sending: { email_provider: null, sms_provider: "twilio" }, subject: "contact", agencyOwn: false, ai: "addon" };
 
 test("every action of the catalog and every step that shapes the flow has words, in the order of the groups", () => {
   const picks = stepPicks(ready);
@@ -51,6 +51,10 @@ test("the agency's billing step is only for the agency's own client, and a split
   for (const kind of AGENCY_ONLY) expect(stepPicks(fresh).map((p) => p.choice)).not.toContain(`action:${kind}`);
   expect(stepPicks(ready).map((p) => p.choice)).toContain("action:stripe.invoice_pay_link");
   expect(stepPicks({ ...ready, subject: "client" }).map((p) => p.choice)).not.toContain("split");
+  // Task 33: the AI steps are never offered to a funding or credit client, and say what they need without the add-on
+  expect(stepPicks({ ...ready, ai: "off" }).map((p) => p.choice).filter((c) => c.startsWith("action:ai_"))).toEqual([]);
+  expect(stepPicks(fresh).find((p) => p.choice === "action:ai_draft")?.need).toBe("Needs the AI add-on. You can still add it to the draft.");
+  expect(stepPicks(ready).find((p) => p.choice === "action:ai_draft")?.need).toBeNull();
 });
 
 test("often next: three steps by the one before, only among the steps offered", () => {

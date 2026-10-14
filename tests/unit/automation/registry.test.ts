@@ -6,6 +6,9 @@ import { z } from "zod";
 
 const CORE_ACTIONS = {
   send_email: "Send email",
+  ai_classify: "Sort with AI",
+  ai_draft: "Write a reply with AI",
+  ai_summarize: "Summarize with AI",
   send_sms: "Send text",
   internal_notice: "Notify the team",
   create_task: "Create a task",
@@ -118,7 +121,15 @@ test("a send that is blocked becomes a task, as does an owner nobody can be (Tas
   // Task 85b: a document that could not be sent for signature leaves a person a task, as a blocked message does; so does a payment step
   // (Task 24)
   for (const spec of ACTIONS)
-    expect(spec.defaultOnFail).toBe(spec.sends || spec.kind === "assign_owner" || spec.kind === "workflow.start" || spec.kind === "signing.send" || spec.group === "Payments" ? "task" : "stop");
+    // Task 33: a draft that could not be written leaves a task (the approval would have nothing to show); a label or a note that could
+    // not be made lets the run go on
+    expect(spec.defaultOnFail).toBe(
+      spec.sends || spec.kind === "assign_owner" || spec.kind === "workflow.start" || spec.kind === "signing.send" || spec.group === "Payments" || spec.kind === "ai_draft"
+        ? "task"
+        : spec.group === "AI"
+          ? "continue"
+          : "stop",
+    );
 });
 
 test("records change only our own data (internal delivery) and every spec names a known connector and group", () => {
@@ -228,6 +239,11 @@ const ACTION_SAMPLES: [string, unknown][] = [
   ["workflow.remove", { from: { key: "nurture" } }],
   ["workflow.remove", { from: { id: 42 } }],
   ["calc", { object: "contact", field: "next_service_date", op: "add_months", amount: 6 }],
+  // Task 33: the AI steps, as the builder stores them (defaults filled)
+  ["ai_classify", { labels: "praise, complaint, question", source: "review.comment", tag: true }],
+  ["ai_draft", { name: "reply", instructions: "Thank them in two sentences.", inputs: ["review.comment", "contact.first_name"], model: "default" }],
+  ["ai_draft", { name: "nudge", instructions: "Ask for a good time to call.", inputs: [], model: "opus" }],
+  ["ai_summarize", { inputs: ["message.last_inbound"] }],
   ["calc", { object: "deal", field: "balance", op: "add", amount: 5_000 }],
   ["calc", { object: "contact", field: "balance", op: "multiply", amount: 1.075 }],
   ["calc", { object: "contact", field: "balance", op: "add", amount: { field: "deposit" } }],

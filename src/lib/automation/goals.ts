@@ -69,6 +69,12 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     when: "When a deal is won",
     rest: ", ask for a review the next day, and once more 3 days later.",
   },
+  review_reply: {
+    goal: "Get reviews",
+    title: "Answer every new review",
+    when: "When a new Google review comes in",
+    rest: ", draft a reply, wait for an owner or admin to approve or edit it, then post it under the review.",
+  },
   daily_digest: {
     goal: "Keep the team on track",
     title: "Start each day knowing what matters",

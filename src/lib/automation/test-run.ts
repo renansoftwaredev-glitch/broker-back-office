@@ -303,6 +303,12 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
       const texts: Texts = { ...(spec.sends === "email" ? { subject: String(params.subject) } : {}), body: String(params.body) };
       return message(node, spec, spec.sends, texts, emailTexts(params.email_fallback));
     }
+    // Task 33: a test never calls the AI (and spends nothing); the steps after a draft get a sample in its place
+    if (spec.group === "AI") {
+      if (node.kind === "ai_draft") lookups.context.drafts[String(params.name)] = "A sample of the AI's draft";
+      steps.push({ nodeId: node.id, kind: "step_done", text: `Would ${lowerFirst(spec.describe(params, lookups.names))}. A test never uses the AI.` });
+      return nextNodeId(def, node.id);
+    }
     if (spec.delivery !== "internal") {
       steps.push({ nodeId: node.id, kind: "step_done", text: `Would ${lowerFirst(spec.describe(params, lookups.names))}. Nothing leaves in a test.` });
       return nextNodeId(def, node.id);

@@ -73,6 +73,14 @@ export const OPTION_WORDS: Readonly<Record<string, string>> = {
   "invoice.number": "Invoice number",
   "invoice.total_cents": "Invoice total",
   "invoice.status": "Invoice status",
+  // what an AI step may read (Task 33; contact.first_name as above), its models and what "Sort with AI" sorts
+  "review.comment": "Review text",
+  "review.rating": "Review stars",
+  "business.name": "Business name",
+  "stage.name": "Deal stage",
+  "message.last_inbound": "Last message in",
+  default: "Standard",
+  opus: "Careful",
   // "Calculate a value" (Task 76): the field types it works on and its operations
   number: "Number",
   money: "Money",

@@ -18,7 +18,8 @@ import type { Json, Tables, TablesUpdate } from "@/lib/database.types";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
-import { actionSpec } from "./catalog";
+import { AiError, type AiFacts, type AiKind, aiBlocked, runAiStep } from "@/lib/ai/step";
+import { actionSpec, type AiInputKey, aiLabels, aiTag } from "./catalog";
 import { appointmentOpen, invoiceOpen, loadAppointment, loadAppointmentById, loadFacts, loadInvoice, loadInvoiceById, matchesWhen, type RunAppointment } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
 import { findNode, inApprovalTimeout, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
@@ -55,7 +56,7 @@ export type StepContext = {
   statusOnly: boolean;
   providers: Providers;
   post: SafePost;
-  log: Pick<Console, "error">;
+  log: Pick<Console, "error"> & Partial<Pick<Console, "info">>; // info: an AI step's model, token counts and label (Task 33)
   client: ClientFacts;
   version: number; // the run's version number, for the history lines written here
 };
@@ -728,6 +729,7 @@ async function runAction(ctx: StepContext, node: ActionNode) {
     const texts = { ...(spec.sends === "email" ? { subject: String(params.subject) } : {}), body: String(params.body) };
     return sendMessage(ctx, step, spec, spec.sends, texts, emailTexts(params.email_fallback));
   }
+  if (spec.group === "AI") return runAi(ctx, step, spec, params);
   if (spec.delivery === "internal") return runInternal(ctx, step, spec, params);
   const rendered = await renderFields(ctx, spec, params);
   if (!rendered.ok) return fail(ctx, step, spec, rendered.code, keyDetail(rendered.key), { task: rendered.code === "DRAFT_NOT_APPROVED" });
@@ -845,6 +847,113 @@ async function runInternal(ctx: StepContext, node: ActionNode, spec: ActionSpec,
       fail(ctx, node, spec, code === "EN002" ? "NO_ASSIGNEE" : code === "EN003" ? "TARGET_NOT_STARTABLE" : code, {}, { workflow: loaded.record.workflowName }),
     );
   }
+}
+
+// ---------------------------------------------------------------- AI steps (Task 33)
+
+const AI_KINDS: Record<string, AiKind> = { ai_classify: "classify", ai_draft: "draft", ai_summarize: "summarize" };
+// What a demo client's AI step writes: no call, no cost (a demo agency never spends on Trifecta's key).
+const DEMO_AI = { draft: "Thank you for taking the time to share this. We are glad you visited and hope to see you again soon.", summarize: "Demo summary: the AI writes the real one for a client with the AI add-on." };
+
+// One AI step: the funding and credit exclusion before anything is read, then the add-on, the pack's healthcare flag and the monthly cap
+// (ai_step_facts), the values ticked (whitelisted), the call on Trifecta's key, its cost added to the month (a refused or unusable answer is
+// billed too), then one engine_apply: the label as vars.ai_label and its tag, the draft as vars.draft_<name>, or the summary as a note.
+// It reaches no customer, so a repeat after a lost lease is one more call, counted. A call Claude could not answer waits on the retry
+// ladder; any other failure takes the step's on_fail. Logs keep the model, the token counts and the label, never a prompt or an output.
+async function runAi(ctx: StepContext, node: ActionNode, spec: ActionSpec, params: Record<string, unknown>) {
+  const { run } = ctx;
+  const kind = AI_KINDS[node.kind]!;
+  if (ctx.statusOnly) return fail(ctx, node, spec, "AI_PACK_EXCLUDED");
+  const { data, error } = await ctx.db.rpc("ai_step_facts", {});
+  if (error) throw new DbError("read the AI add-on", error.code);
+  const facts = data as AiFacts | null;
+  const blocked = aiBlocked(false, facts);
+  if (blocked) return fail(ctx, node, spec, blocked);
+  const keys = kind === "classify" ? [params.source as AiInputKey] : (params.inputs as AiInputKey[]);
+  const input = await aiInput(ctx, keys);
+  if (input === "REVIEW_GONE") return void (await stop(ctx, "exited", "REVIEW_GONE"));
+  if (kind !== "draft" && !Object.values(input).some((value) => value.trim() !== "")) return fail(ctx, node, spec, "AI_NO_INPUT");
+  const labels = kind === "classify" ? (aiLabels(String(params.labels)) ?? []) : undefined;
+
+  let output: string;
+  if (ctx.demo) output = kind === "classify" ? labels![0]! : DEMO_AI[kind];
+  else {
+    try {
+      const out = await runAiStep({
+        kind,
+        input,
+        guardrails: facts!.never,
+        facts: facts!.jobs,
+        labels,
+        instructions: typeof params.instructions === "string" ? params.instructions : undefined,
+        model: params.model === "opus" ? "opus" : "default",
+        client: ctx.providers.ai,
+      });
+      await aiSpent(ctx, out);
+      output = out.output;
+      ctx.log.info?.("engine: an AI step ran", { model: out.model, inputTokens: out.tokens.input, outputTokens: out.tokens.output, ...(kind === "classify" && { label: output }), runId: run.id, nodeId: node.id, clientId: run.client_id });
+    } catch (failure) {
+      if (!(failure instanceof AiError)) throw failure;
+      if (failure.usage) await aiSpent(ctx, failure.usage);
+      if (!failure.retryable) return fail(ctx, node, spec, failure.code);
+      ctx.log.error("engine: an AI call failed", { code: failure.code, runId: run.id, nodeId: node.id, clientId: run.client_id });
+      const delay = retryDelayMs(run.attempt, ms(run.first_failed_at), ctx.now, ctx.random);
+      if (delay === null) return fail(ctx, node, spec, failure.code);
+      return void (await hold(ctx, iso(ctx.now + Math.max(delay, failure.retryAfterMs ?? 0)), "TRANSIENT", { attempt: run.attempt + 1, detail: { code: failure.code } }));
+    }
+  }
+
+  const tag = kind === "classify" && params.tag === true && output !== "none" && run.contact_id !== null;
+  const effect: Effect = tag ? { kind: "tag_add", tag: aiTag(output) } : kind === "summarize" ? { kind: "note_add", text: output } : NONE;
+  const vars = kind === "classify" ? { ai_label: output } : kind === "draft" ? { [`draft_${String(params.name)}`]: output } : undefined;
+  try {
+    await apply(ctx, effect, { node_id: nextNodeId(ctx.def, node.id), ...(vars && { vars }) });
+  } catch (failure) {
+    // 23514: a note needs a contact or a deal and a tag a contact; a contact keeps at most 50 tags
+    await refused(ctx, failure, (code) => fail(ctx, node, spec, code));
+  }
+}
+
+async function one<T>(request: PromiseLike<{ data: unknown; error: { code?: string } | null }>, what: string): Promise<T | null> {
+  const { data, error } = await request;
+  if (error) throw new DbError(`read ${what}`, error.code);
+  return data as T | null;
+}
+
+// The values an AI step may read, by key: the run's contact's first name, its review (a review gone since the run started ends the run, as
+// the reply step and the approval do, Task 31b), the business's name, the deal's stage and the contact's last message in.
+async function aiInput(ctx: StepContext, keys: AiInputKey[]): Promise<Record<string, string> | "REVIEW_GONE"> {
+  const { run } = ctx;
+  const input: Record<string, string> = {};
+  if (keys.includes("review.comment") || keys.includes("review.rating")) {
+    const id = run.subject_type === "review" ? run.subject_id : Number(objectOf(run.vars).review_id);
+    const review = Number.isSafeInteger(id) && id > 0 ? await one<{ comment: string | null; rating: number | null }>(ctx.db.select("reviews", "comment, rating").eq("id", id).maybeSingle(), "the review") : null;
+    if (!review && run.subject_type === "review") return "REVIEW_GONE";
+    if (keys.includes("review.comment") && review?.comment) input["review.comment"] = review.comment;
+    if (keys.includes("review.rating") && review?.rating) input["review.rating"] = `${review.rating} of 5`;
+  }
+  if (keys.includes("contact.first_name") && run.contact_id !== null) {
+    const contact = await one<{ first_name: string | null }>(ctx.db.select("contacts", "first_name").eq("id", run.contact_id).maybeSingle(), "the contact");
+    if (contact?.first_name?.trim()) input["contact.first_name"] = contact.first_name.trim();
+  }
+  if (keys.includes("business.name")) input["business.name"] = ctx.client.name;
+  if (keys.includes("stage.name") && run.subject_type === "opportunity") {
+    const deal = await one<{ stage_id: number }>(ctx.db.select("opportunities", "stage_id").eq("id", run.subject_id).maybeSingle(), "the deal");
+    const stage = deal ? await one<{ name: string }>(ctx.db.select("pipeline_stages", "name").eq("id", deal.stage_id).maybeSingle(), "the stage") : null;
+    if (stage) input["stage.name"] = stage.name;
+  }
+  if (keys.includes("message.last_inbound") && run.contact_id !== null) {
+    const last = ctx.db.select("messages", "body").eq("contact_id", run.contact_id).eq("direction", "in").order("created_at", { ascending: false }).limit(1).maybeSingle();
+    const message = await one<{ body: string | null }>(last, "the last message");
+    if (message?.body) input["message.last_inbound"] = message.body;
+  }
+  return input;
+}
+
+// What a call cost, added to this month's use (the cap reads it before the next call).
+async function aiSpent(ctx: StepContext, usage: { model: string; costMicrocents: number }) {
+  const { error } = await ctx.db.rpc("ai_usage_add", { p_model: usage.model, p_cost: usage.costMicrocents });
+  if (error) throw new DbError("count the AI use", error.code);
 }
 
 // ---------------------------------------------------------------- outside steps

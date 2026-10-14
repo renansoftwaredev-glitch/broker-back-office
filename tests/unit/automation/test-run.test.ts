@@ -533,3 +533,19 @@ test("an approval waits for a person in words, and the test goes on as if approv
     ["", "completed", "The run would end here."],
   ]);
 });
+
+// Task 33: a test never calls the AI; a draft's later steps read a sample in its place
+test("an AI draft is never written in a test, and the steps after it read a sample", async () => {
+  const flow = def([
+    { id: "n_draft001", type: "action", kind: "ai_draft", params: { name: "reply", instructions: "Thank them.", inputs: [] } },
+    { id: "n_appr0001", type: "approval", approver: { role: "owner_or_admin" }, reviews: ["reply"], timeout_hours: 72, on_timeout: [] },
+    task("n_after001", "Check {{draft.reply}}"),
+  ]);
+  const steps = await simulateRun(flow, lookups());
+  expect(steps.map((s) => [s.nodeId, s.kind, s.text])).toEqual([
+    ["n_draft001", "step_done", 'Would draft "reply" for a person to approve. A test never uses the AI.'],
+    ["n_appr0001", "waiting", "Would wait up to 3 days for an owner or admin to approve. The test goes on as if approved."],
+    ["n_after001", "step_done", `Would create the task "Check A sample of the AI's draft"`],
+    ["", "completed", "The run would end here."],
+  ]);
+});

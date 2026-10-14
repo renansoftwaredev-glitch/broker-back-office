@@ -6,6 +6,7 @@
 // connection's client, except the cross-client claim functions (ruling 53: engine_match_round, engine_fire_schedules, engine_claim_polls,
 // engine_claim, engine_due_alerts, signing_due_reminders, engine_claim_client_messages) and the read of the run's client's own row by its id
 // (tests/unit/admin-client-guard.test.ts pins this list).
+import type Anthropic from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Tables } from "@/lib/database.types";
 import type { CalendarProvider } from "@/lib/connectors/calendar";
@@ -40,7 +41,8 @@ const REMINDER_MS = 1_000; // the budget one reminder is given [A]: a tick claim
 // SmsSender in src/lib/connectors/sms.ts (Task 27). A sender given here (tests) replaces the client's own.
 export type { SmsSender } from "@/lib/connectors/sms";
 // Calendar given here (tests) replaces the client's own (Google Calendar, Task 22); a payments registry the client's default provider (Task 24)
-export type Providers = { email?: EmailSender; sms?: SmsSender; calendar?: CalendarProvider; payments?: PaymentRegistry };
+// An Anthropic client given here (tests: a fake) replaces the one made on Trifecta's key (Task 33).
+export type Providers = { email?: EmailSender; sms?: SmsSender; calendar?: CalendarProvider; payments?: PaymentRegistry; ai?: Anthropic };
 
 export type EngineDeps = {
   admin: SupabaseClient<Database>;
@@ -49,7 +51,7 @@ export type EngineDeps = {
   budgetMs?: number;
   providers?: Providers;
   post?: SafePost; // outbound webhooks: safePost (the SSRF guard, net.ts) unless a test passes its own
-  log?: Pick<Console, "error">;
+  log?: Pick<Console, "error"> & Partial<Pick<Console, "info">>; // info: an AI step's model, token counts and label (Task 33)
   // The daily "Workflow failing" alert (Task 21): the addresses of these members, read with the auth admin API in the engine route only
   // (ruling 53; never logged). Without it (the kick) no alert is sent in that tick.
   alertEmails?: (userIds: string[]) => Promise<string[]>;
