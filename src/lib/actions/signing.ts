@@ -524,7 +524,7 @@ export async function addPartnerStarterDocuments(input: { client_id: number }): 
     await requireClientAdmin(supabase, userId, data.client_id);
     const { data: program, error: programError } = await supabase.from("partner_programs").select("name").eq("client_id", data.client_id).maybeSingle();
     if (programError) throw dbFailure(programError, "read the partner program");
-    if (!program) throw fail(message("PT001"));
+    if (!program) throw fail(message("PD001"));
     const admin = createAdminSupabase();
     const ids: Partial<Record<DocumentKind, number>> = {};
     for (const kind of DOCUMENT_KINDS) {

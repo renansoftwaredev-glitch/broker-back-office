@@ -35,7 +35,7 @@ const CODES = [
   // partner referrals (Task 94b)
   "partner.claim_approved", "partner.claim_declined",
   // partner agreement and W-9 (Task 94c)
-  "partner.documents_set", "partner.document_sent", "partner.tin_saved",
+  "partner.documents_set", "partner.document_sent", "partner.tin_saved", "partner.commission_set",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

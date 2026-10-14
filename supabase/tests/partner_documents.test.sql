@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(54);
+select plan(69);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -85,7 +85,8 @@ grant select on fx to authenticated, service_role;
 
 select pg_temp.as((select m from fx));
 create temp table t as select pg_temp.tpl((select a from fx), 'Partner agreement', 'contract-1.pdf') as agree,
-                              pg_temp.tpl((select a from fx), 'W-9', 'contract-2.pdf') as w9;
+                              pg_temp.tpl((select a from fx), 'W-9', 'contract-2.pdf') as w9,
+                              pg_temp.tpl((select a from fx), 'Partner agreement, no commission', 'contract-1.pdf') as unpaid;
 reset role;
 select pg_temp.as((select m2 from fx));
 create temp table tc as select pg_temp.tpl((select c from fx), 'Their agreement', 'contract-1.pdf') as id;
@@ -98,21 +99,27 @@ grant execute on function pg_temp.exp() to authenticated;
 
 select is(
   (select array_agg(has_function_privilege(rl, f, 'execute') order by f, rl)
-   from unnest(array['public.partner_documents_save(bigint, bigint, bigint)',
-                     'public.partner_document_send(bigint, bigint, text, timestamp with time zone)']) f,
+   from unnest(array['public.partner_documents_save(bigint, bigint, bigint, bigint)',
+                     'public.partner_document_send(bigint, bigint, text, timestamp with time zone)',
+                     'public.partner_set_commission(bigint, bigint, boolean)']) f,
         unnest(array['anon', 'authenticated', 'service_role']) rl),
-  array[false, true, false, false, true, false], 'members choose the templates and send; anon and the service role cannot');
+  array[false, true, false, false, true, false, false, true, false], 'members choose the templates, send and set commission; anon and the service role cannot');
 select is(
   (select array_agg(has_function_privilege(rl, f, 'execute') order by f, rl)
    from unnest(array['public.partner_documents_read(text, bytea)',
                      'public.partner_tin_save(text, bytea, bigint, text, text, bytea, bytea, text)']) f,
         unnest(array['anon', 'authenticated', 'service_role']) rl),
   array[false, false, true, false, false, true], 'the partner side''s functions are the service role''s only');
-select is((select count(*) from pg_proc where proname in ('partner_documents_save', 'partner_document_send', 'partner_documents_read', 'partner_tin_save')),
-  4::bigint, 'one of each (no overloads)');
--- PostgREST answers a SQLSTATE of PT and three digits with that number as the HTTP status (PT004: status 4, which no client accepts)
-select is((select count(*) from pg_proc where proname in ('partner_documents_save', 'partner_document_send', 'partner_documents_read', 'partner_tin_save')
-           and prosrc ~ 'PT[0-9]{3}'), 0::bigint, 'none raises a PT code');
+select is((select count(*) from pg_proc where proname in ('partner_documents_save', 'partner_document_send', 'partner_documents_read', 'partner_tin_save',
+                                                         'partner_set_commission', 'partner_add', 'partner_document_state')),
+  7::bigint, 'one of each (no overloads)');
+-- EN211: PostgREST answers a SQLSTATE of PT and three digits with that number as the HTTP status (PT004: status 4, which no client accepts),
+-- so no function in the database raises one
+select is((select string_agg(p.oid::regprocedure::text, ', ') from pg_proc p
+           where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and p.prosrc ~ 'errcode = ''PT[0-9]{3}'''), null,
+  'no function raises a PT code');
+-- EN212b: a partner earns no commission until an owner or admin says so
+select is((select array_agg(earns_commission order by code) from partners), array[false, false, false], 'every partner starts on no commission');
 
 -- ---------------------------------------------------------------- the program's templates
 
@@ -127,10 +134,11 @@ select throws_ok($$select public.partner_documents_save((select a from fx), (sel
   'another client''s template is refused');
 select throws_ok($$select public.partner_document_send((select a from fx), (select p1 from fx), 'agreement', pg_temp.exp())$$, 'PD003', null,
   'nothing is sent before the templates are chosen');
-select lives_ok($$select public.partner_documents_save((select a from fx), (select agree from t), (select w9 from t))$$, 'an owner chooses both');
+select lives_ok($$select public.partner_documents_save((select a from fx), (select agree from t), (select w9 from t), (select unpaid from t))$$,
+  'an owner chooses all three');
 reset role;
-select is((select array[agreement_template_id, w9_template_id] from partner_programs where client_id = (select a from fx)),
-  (select array[agree, w9] from t), 'the program keeps them');
+select is((select array[agreement_template_id, w9_template_id, unpaid_agreement_template_id] from partner_programs where client_id = (select a from fx)),
+  (select array[agree, w9, unpaid] from t), 'the program keeps them');
 select is((select array[action, after ->> 'agreement_template_id'] from audit_log where action = 'partner.documents_set'),
   array['partner.documents_set', (select agree from t)::text], 'and the choice is audited');
 update signing_templates set archived_at = now() where id = (select id from tc);
@@ -139,7 +147,14 @@ update signing_templates set archived_at = now() where id = (select w9 from t);
 select throws_ok($$select public.partner_documents_save((select a from fx), (select agree from t), (select w9 from t))$$, '22023', null,
   'an archived template is refused');
 update signing_templates set archived_at = null where id = (select w9 from t);
+-- Earns commission (EN212, EN212b): owners and admins only, audited
+select pg_temp.as((select s from fx));
+select throws_ok($$select public.partner_set_commission((select a from fx), (select p1 from fx), true)$$, 'CR007', null, 'staff cannot change who earns commission');
+select pg_temp.as((select m from fx));
+select lives_ok($$select public.partner_set_commission((select a from fx), (select p1 from fx), true)$$, 'an owner says Lakeshore earns commission');
 reset role;
+select is((select array[action, before ->> 'earns_commission', after ->> 'earns_commission'] from audit_log where action = 'partner.commission_set'),
+  array['partner.commission_set', 'false', 'true'], 'the change is audited');
 
 -- ---------------------------------------------------------------- sending
 
@@ -171,7 +186,11 @@ select pg_temp.as((select m from fx));
 select throws_ok($$select public.partner_document_send((select a from fx), (select p1 from fx), 'agreement', pg_temp.exp())$$, 'PD004', null,
   'a second one waits until the first is signed or closed');
 select lives_ok($$select public.partner_document_send((select a from fx), (select p2 from fx), 'agreement', pg_temp.exp())$$, 'Meridian''s too');
+select throws_ok($$select public.partner_document_send((select a from fx), (select p2 from fx), 'w9', pg_temp.exp())$$, 'PD009', null,
+  'no W-9 goes to a partner who earns no commission');
 reset role;
+select is((select q.template_id from partners x join signing_requests q on q.id = x.agreement_request_id where x.id = (select p2 from fx)),
+  (select unpaid from t), 'a partner who earns no commission gets the agreement without the pay clause');
 select is((select array[k.first_name, k.email, (select count(*) from contacts where email_key = 'priya@example.com')::text] from partners x
            join contacts k on k.id = x.contact_id where x.id = (select p2 from fx)),
   array['Priya R', 'Priya@Example.com', '1'], 'an existing contact is used as it is, never changed or doubled');
@@ -188,6 +207,9 @@ select is((select (d -> 'agreement' ->> 'signer_id')::bigint from d1), (select i
 set local role service_role;
 select is((select public.partner_documents_read((select code from fx), pg_temp.h('s2')) ->> 'contact_id'),
   (select contact_id::text from partners where id = (select p2 from fx)), 'Priya reads only her own partner''s documents');
+select is((select array[d ->> 'earns_commission', coalesce(d -> 'w9' ->> 'state', 'no W-9'), d -> 'agreement' ->> 'state']
+           from (select public.partner_documents_read((select code from fx), pg_temp.h('s2')) as d) z),
+  array['false', 'no W-9', 'to_sign'], 'and, earning no commission, sees the agreement only');
 select is(public.partner_documents_read((select code2 from fx), pg_temp.h('s1')), null, 'another program''s address reads nothing');
 select is(public.partner_documents_read((select code from fx), pg_temp.h('s3')), null, 'nor does a paused partner''s session');
 select is(public.partner_documents_read((select code from fx), pg_temp.h('nope')), null, 'nor an unknown one');
@@ -279,6 +301,46 @@ select is((select public.partner_documents_read((select code from fx), pg_temp.h
 reset role;
 select pg_temp.as((select m from fx));
 select isnt(public.partner_document_send((select a from fx), (select p1 from fx), 'w9', pg_temp.exp()), (select id from r2), 'and a new one can be sent');
+reset role;
+
+-- ---------------------------------------------------------------- the sign-in email changes (review I2)
+
+-- Dana's W-9 waits for her; then staff make Sam the person who signs in for Lakeshore
+reset role;
+create temp table w as select w9_request_id as id from partners where id = (select p1 from fx);
+grant select on w to authenticated, service_role;
+select pg_temp.as((select m from fx));
+select public.partner_user_update((select a from fx), (select id from partner_users where email = 'dana@example.com'), 'Sam Ortiz', 'sam@example.com');
+reset role;
+insert into partner_sessions (id_hash, client_id, partner_user_id, expires_at)
+  select pg_temp.h('s4'), u.client_id, u.id, now() + interval '7 days' from partner_users u where u.email = 'sam@example.com';
+set local role service_role;
+create temp table d4 as select public.partner_documents_read((select code from fx), pg_temp.h('s4')) as d;
+select is((select array[d -> 'agreement' ->> 'state', d -> 'w9' ->> 'state', coalesce(d ->> 'tin', 'none')] from d4),
+  array['closed', 'closed', 'none'], 'Sam sees nothing of Dana''s to sign, and not her taxpayer ID');
+select is((select d -> 'w9' ->> 'signer_id' from d4), null, 'and gets no signer to open a link for');
+select is(public.partner_tin_save((select code from fx), pg_temp.h('s4'), (select id from k1), 'ssn', '4321', '\x0102', '\x03', 'v1'), 'none',
+  'nor can he save a taxpayer ID onto Dana''s contact');
+reset role;
+select pg_temp.as((select m from fx));
+create temp table r5 as select public.partner_document_send((select a from fx), (select p1 from fx), 'w9', pg_temp.exp()) as id;
+reset role;
+grant select on r5 to authenticated, service_role;
+select is((select array[k.email, x.email, k.source] from signing_signers x join contacts k on k.id = x.contact_id where x.request_id = (select id from r5)),
+  array['sam@example.com', 'sam@example.com', 'Partner'], 'a new W-9 goes to Sam''s own new contact, though Dana''s is still open');
+select is((select array[(contact_id <> (select id from k1))::text, (w9_request_id = (select id from r5))::text] from partners where id = (select p1 from fx)),
+  array['true', 'true'], 'the partner now points at Sam''s contact and his W-9');
+select is((select array[email, first_name] from contacts where id = (select id from k1)), array['dana@example.com', 'Dana'], 'Dana''s contact is left as it was');
+set local role service_role;
+select is((select public.partner_documents_read((select code from fx), pg_temp.h('s4')) -> 'w9' ->> 'state'), 'to_sign', 'Sam has his own W-9 to sign');
+reset role;
+
+-- Meridian is switched to earning commission: the W-9 step appears
+select pg_temp.as((select m from fx));
+select public.partner_set_commission((select a from fx), (select p2 from fx), true);
+reset role;
+set local role service_role;
+select is((select public.partner_documents_read((select code from fx), pg_temp.h('s2')) -> 'w9' ->> 'state'), 'not_sent', 'turning it on shows the W-9 step');
 reset role;
 
 select * from finish();

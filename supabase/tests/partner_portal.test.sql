@@ -57,8 +57,8 @@ select throws_ok($$select public.partner_program_save((select a from fx), 'Trife
 reset role;
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
-select throws_ok($$select public.partner_program_save((select h from fx), 'Northside partners', 'funding')$$, 'PT002', null, 'only a funding client runs a program (EN182)');
-select throws_ok($$select public.partner_add((select a from fx), 'Lakeshore', 'iso', 'Dana', 'dana@example.com')$$, 'PT001', null, 'partners need the program first');
+select throws_ok($$select public.partner_program_save((select h from fx), 'Northside partners', 'funding')$$, 'PD005', null, 'only a funding client runs a program (EN182)');
+select throws_ok($$select public.partner_add((select a from fx), 'Lakeshore', 'iso', 'Dana', 'dana@example.com')$$, 'PD001', null, 'partners need the program first');
 select lives_ok($$select public.partner_program_save((select a from fx), 'Trifecta Funding', 'funding')$$, 'the owner starts it');
 select throws_ok($$select public.partner_program_save((select a from fx), 'Trifecta Funding', 'credit_repair')$$, '23514', null, 'funding is the only type for now');
 reset role;
@@ -74,7 +74,7 @@ set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","a
 set local role authenticated;
 select lives_ok($$select public.partner_add((select a from fx), ' Lakeshore Capital ', 'iso', 'Dana Whitfield', ' Dana@Example.com ')$$, 'an admin adds a partner');
 select lives_ok($$select public.partner_add((select a from fx), 'Meridian Books', 'accountant', 'Priya Raman', 'priya@example.com')$$, 'and another');
-select throws_ok($$select public.partner_add((select a from fx), 'Copycat', 'other', 'Someone', 'DANA@example.com')$$, 'PT003', null,
+select throws_ok($$select public.partner_add((select a from fx), 'Copycat', 'other', 'Someone', 'DANA@example.com')$$, 'PD006', null,
   'one email signs in for one partner of the program');
 reset role;
 select is((select array_agg(code || ' ' || name || ' ' || status order by id) from partners where client_id = (select a from fx)),
@@ -168,7 +168,7 @@ select is(array[public.partner_sign_in_request((select code from px), 'priya@exa
                 public.partner_sign_in_request((select code from px), 'priya@example.com', '10.0.0.3', pg_temp.h('p4')) ->> 'result'],
   array['sent', 'sent', 'sent', 'none'], 'at most 3 live links per person; the fourth request makes none');
 select is((select count(*) from partner_login_links where partner_user_id = (select u2 from px)), 3::bigint, 'three stored');
-select throws_ok($$select public.partner_link_issue((select a from fx), (select u2 from px), pg_temp.h('p5'), (select m from fx))$$, 'PT005', null,
+select throws_ok($$select public.partner_link_issue((select a from fx), (select u2 from px), pg_temp.h('p5'), (select m from fx))$$, 'PD007', null,
   'staff cannot send a fourth either');
 
 -- 10 tries per address per 15 minutes
@@ -200,7 +200,7 @@ select is((select count(*) from partner_sessions where partner_user_id = (select
 select is((select action from audit_log order by id desc limit 1), 'partner.paused', 'audited');
 set local role service_role;
 select is(public.partner_sign_in_request((select code from px), 'dana@example.com', '10.0.0.4', pg_temp.h('t4')) ->> 'result', 'none', 'a paused partner''s email gets none');
-select throws_ok($$select public.partner_link_issue((select a from fx), (select u1 from px), pg_temp.h('t5'), (select m from fx))$$, 'PT004', null, 'and staff cannot send one');
+select throws_ok($$select public.partner_link_issue((select a from fx), (select u1 from px), pg_temp.h('t5'), (select m from fx))$$, 'PD002', null, 'and staff cannot send one');
 reset role;
 
 -- Priya signs in, then her email changes

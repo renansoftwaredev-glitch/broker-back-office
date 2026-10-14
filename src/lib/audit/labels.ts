@@ -60,6 +60,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "partner.documents_set": "Chose the partner documents",
   "partner.document_sent": "Sent a partner a document to sign",
   "partner.tin_saved": "Partner saved a taxpayer ID",
+  "partner.commission_set": "Changed whether a partner earns commission",
   "money.deal_fees.insert": "Made a fee line",
   "money.deal_fees.update": "Changed a fee",
   "money.commissions.update": "Changed a commission",

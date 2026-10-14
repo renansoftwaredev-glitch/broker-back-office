@@ -1373,14 +1373,14 @@ isOneToOne: false
                   ]
                 },"partner_programs": {
                   Row: {
-                    "agreement_template_id": number | null,"client_id": number,"code": string,"created_at": string,"id": number,"kind": string,"name": string,"pipeline_keys": (string)[],"updated_at": string,"w9_template_id": number | null
+                    "agreement_template_id": number | null,"client_id": number,"code": string,"created_at": string,"id": number,"kind": string,"name": string,"pipeline_keys": (string)[],"unpaid_agreement_template_id": number | null,"updated_at": string,"w9_template_id": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "agreement_template_id"?: number | null,"client_id": number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name": string,"pipeline_keys"?: (string)[],"updated_at"?: string,"w9_template_id"?: number | null
+                    "agreement_template_id"?: number | null,"client_id": number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name": string,"pipeline_keys"?: (string)[],"unpaid_agreement_template_id"?: number | null,"updated_at"?: string,"w9_template_id"?: number | null
                   }
                   Update: {
-                    "agreement_template_id"?: number | null,"client_id"?: number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name"?: string,"pipeline_keys"?: (string)[],"updated_at"?: string,"w9_template_id"?: number | null
+                    "agreement_template_id"?: number | null,"client_id"?: number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name"?: string,"pipeline_keys"?: (string)[],"unpaid_agreement_template_id"?: number | null,"updated_at"?: string,"w9_template_id"?: number | null
                   }
                   Relationships: [
                     {
@@ -1395,6 +1395,12 @@ isOneToOne: false
 isOneToOne: true
       referencedRelation: "clients"
       referencedColumns: ["id"]
+    },{
+      foreignKeyName: "partner_programs_unpaid_agreement_template_fkey"
+      columns: ["client_id","unpaid_agreement_template_id"]
+isOneToOne: false
+      referencedRelation: "signing_templates"
+      referencedColumns: ["client_id","id"]
     },{
       foreignKeyName: "partner_programs_w9_template_fkey"
       columns: ["client_id","w9_template_id"]
@@ -1465,14 +1471,14 @@ isOneToOne: false
                   ]
                 },"partners": {
                   Row: {
-                    "agreement_request_id": number | null,"client_id": number,"code": string,"contact_id": number | null,"created_at": string,"id": number,"kind": string,"name": string,"ref_code": string,"status": string,"updated_at": string,"w9_request_id": number | null
+                    "agreement_request_id": number | null,"client_id": number,"code": string,"contact_id": number | null,"created_at": string,"earns_commission": boolean,"id": number,"kind": string,"name": string,"ref_code": string,"status": string,"updated_at": string,"w9_request_id": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "agreement_request_id"?: number | null,"client_id": number,"code": string,"contact_id"?: number | null,"created_at"?: string,"id"?: never,"kind": string,"name": string,"ref_code"?: string,"status"?: string,"updated_at"?: string,"w9_request_id"?: number | null
+                    "agreement_request_id"?: number | null,"client_id": number,"code": string,"contact_id"?: number | null,"created_at"?: string,"earns_commission"?: boolean,"id"?: never,"kind": string,"name": string,"ref_code"?: string,"status"?: string,"updated_at"?: string,"w9_request_id"?: number | null
                   }
                   Update: {
-                    "agreement_request_id"?: number | null,"client_id"?: number,"code"?: string,"contact_id"?: number | null,"created_at"?: string,"id"?: never,"kind"?: string,"name"?: string,"ref_code"?: string,"status"?: string,"updated_at"?: string,"w9_request_id"?: number | null
+                    "agreement_request_id"?: number | null,"client_id"?: number,"code"?: string,"contact_id"?: number | null,"created_at"?: string,"earns_commission"?: boolean,"id"?: never,"kind"?: string,"name"?: string,"ref_code"?: string,"status"?: string,"updated_at"?: string,"w9_request_id"?: number | null
                   }
                   Relationships: [
                     {
@@ -3045,7 +3051,7 @@ isOneToOne: false
             }[]
                            },
 "partner_add":
-{ Args: { "p_client_id": number,"p_email": string,"p_kind": string,"p_name": string,"p_person_name": string }; Returns: Json
+{ Args: { "p_client_id": number,"p_earns_commission"?: boolean,"p_email": string,"p_kind": string,"p_name": string,"p_person_name": string }; Returns: Json
                            },
 "partner_claim_decide":
 { Args: { "p_approve": boolean,"p_client_id": number,"p_referral_id": number }; Returns: undefined
@@ -3057,7 +3063,7 @@ isOneToOne: false
 { Args: { "p_code": string,"p_session_hash": string }; Returns: Json
                            },
 "partner_documents_save":
-{ Args: { "p_agreement_template_id": number,"p_client_id": number,"p_w9_template_id": number }; Returns: undefined
+{ Args: { "p_agreement_template_id": number,"p_client_id": number,"p_unpaid_agreement_template_id"?: number,"p_w9_template_id": number }; Returns: undefined
                            },
 "partner_link_issue":
 { Args: { "p_actor": string,"p_client_id": number,"p_token_hash": string,"p_user_id": number }; Returns: Json
@@ -3085,6 +3091,9 @@ isOneToOne: false
                            },
 "partner_session_read":
 { Args: { "p_code": string,"p_session_hash": string }; Returns: Json
+                           },
+"partner_set_commission":
+{ Args: { "p_client_id": number,"p_earns": boolean,"p_partner_id": number }; Returns: undefined
                            },
 "partner_set_status":
 { Args: { "p_client_id": number,"p_partner_id": number,"p_status": string }; Returns: undefined
