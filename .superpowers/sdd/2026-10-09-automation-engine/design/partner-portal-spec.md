@@ -134,7 +134,7 @@ Inputs: review §6 "94b" and its acceptance (1)–(9), EN181, EN182, EN207, memo
 ### 9.1 Data
 
 - `partner_programs.pipeline_keys text[]` (default `{business_funding}`, at least one key). A referral's new deal goes to the first key's first stage. Partners only ever get a word for a deal in one of these pipelines (acceptance 6).
-- `partners.ref_code`: random 16 characters, unique, made by the database. The public referral link is `/partners/<program code>/r/<ref_code>`. Not a secret, but unguessable, so links cannot be enumerated.
+- `partners.ref_code`: 16 lower-case hex characters taken from a random (v4) UUID, unique, made by the database: about 60 random bits, since one of the 16 is the UUID's fixed version digit. The public referral link is `/partners/<program code>/r/<ref_code>`. Not a secret, but unguessable, so links cannot be enumerated.
 - `referrals` (staff read through `accessible_client_ids`; nobody writes directly; every write goes through a definer):
   `id, client_id, partner_id, partner_user_id (null for the link), source ('form','link'), contact_id, opportunity_id (unique per client: one partner per deal), first_name, last_name, business_name (as typed; the partner sees these, never the CRM's contact), purpose, notes (at most 1,000, reject_sensitive), outcome ('created','existing_contact','claim_approved','claim_declined'), consent_version, consent_sha256 (the exact text ticked), owner_consent_at, owner_ip, owner_user_agent (the owner's own consent: at submission on the link, at confirmation for a form referral), confirm_hash, confirm_expires_at (the owner's confirmation link, hash only, 14 days [A]), funded_at, decided_by, decided_at, created_at, updated_at`.
 
@@ -142,7 +142,7 @@ Inputs: review §6 "94b" and its acceptance (1)–(9), EN181, EN182, EN207, memo
 
 - **Business owners only, funding only (EN182).** Business name is required, plus a tick that the person owns or runs the business. No consumer or credit-repair choice.
 - **Partner form** (signed in): the partner ticks "This is a business, and the person I am referring owns or runs it." and "The owner asked me to refer them and agreed that <Program> may contact them by email and phone about funding for their business." **No consent row is written on the partner's word.** A new contact gets one transactional email asking the owner to confirm (link, then a button, like sign-in). Pressing it records the owner's own consent: `consents` rows **email and voice, purpose marketing, granted**, source `partner_referral`, evidence = version, text hash, time, address, browser. Until then staff may call by hand; nothing in the app grants marketing email.
-- **Referral link** (the owner fills in their own details): the owner ticks "I own or run this business, and I am asking about funding for the business." and "I agree that <Program> may contact me by email and phone about funding for my business." The same email and voice rows are written at once.
+- **Referral link** (the owner fills in their own details): the owner ticks "I own or run this business, and I am asking about funding for the business." and "I agree that <Program> may contact me by email and phone about funding for my business." **Double opt-in (EN210):** the contact and deal (or the claim) are made at once, but no consent row is written until the owner presses the button in the same confirmation email ("You asked <Program> about funding…"), as on the form. The thank-you page says to press the button in the email.
 - **Never sms.** No path writes an sms consent row; a funding client's marketing texts are refused by the send gate anyway (acceptance 2 is a send-gate test).
 - Consent text version `v2` (the old portal's was `v1`). The hash is of the exact text shown, program name included.
 
@@ -150,7 +150,7 @@ Inputs: review §6 "94b" and its acceptance (1)–(9), EN181, EN182, EN207, memo
 
 - The program's client is searched by email, then by phone (US numbers, stored `+1...`). **An existing contact is never changed** and gets no email: the referral is saved as `existing_contact` with no deal, the partner sees "Received", and staff get a claim (acceptance 3).
 - New: a company (business name), the contact (names, email, phone, company, source "Partner referral", tag `partner_referral`) and a deal (name = business name, `use_of_funds` = purpose) in the program pipeline's first stage. The partner's note, if any, is a note on the deal.
-- **Claims queue** (staff Partners page; owners and admins decide): "Give credit" links the contact's newest open deal in a program pipeline that no referral holds yet, else makes one, and writes the owner's consent rows if the owner gave consent on the link. "No credit" closes it. Both audited (`partner.claim_approved` / `partner.claim_declined`). The partner sees "Received" either way until a linked deal moves.
+- **Claims queue** (staff Partners page; owners and admins decide): "Give credit" links the contact's newest open deal in a program pipeline that no referral holds yet, else makes one. It writes **no consent** (review I1): staff decide credit, never consent, and an existing contact is never changed. The consent helper never grants a channel whose newest row is revoked (the missed-call guard). "No credit" closes it. Both audited (`partner.claim_approved` / `partner.claim_declined`). The partner sees "Received" either way until a linked deal moves.
 
 ### 9.4 Status words (partner side)
 
@@ -177,15 +177,16 @@ ponytail: the Approved keys are named in SQL for the funding pack; a per-stage w
 
 - New trigger **`referral.received`** ("A partner sends a referral", group Contacts): subject the deal, else the contact (a claim). `{{event.partner}}` (partner name) and `{{event.partner_code}}`; match key `source` (form or link).
 - Funding pack **v6** adds the template **"Partner referral received"** (installed off, like every template): "Notify the team" (assigned person, alert in the app; no contact data in the words) and "Create a task" ("Call the business owner {{event.partner}} referred") due in 1 hour.
+- **Every referral alerts the client's owners and admins in the app at once (EN209)**, outside any workflow (`notification_add`, key `referral:<id>:<person>`, so a retry adds nothing). The words name the partner and the business typed, never the owner's email or phone; the link goes to the deal, or to Partners for a claim. The Partners page says so, and that the template adds the call task when switched on.
 - The partner's **"Referral received"** email is sent by the portal itself through the client's own sender (after the answer), not by the workflow: the engine's email step writes to the run's contact (the business owner), never to a partner. It names the business the partner typed and says where to see its status. It never says whether the person was new or already known.
 
 ### 9.7 Screens
 
 Partner side (the portal header gains three links: Home, Refer a business, My referrals):
 - **Home**: "Refer a business" (primary), "Your referral link" with Copy, a line "This month: N sent, N funded", the 5 newest referrals with "See all referrals", and Your details.
-- **Refer a business** (`/refer`): Owner's first name, last name, Business name, Email, Phone, What are the funds for? (select), Notes (optional; "Do not include Social Security, card or account numbers."), the two ticks, "Send referral". Refused entries stay on the form with the reason by each field. After sending: My referrals with "Referral sent. We'll email the owner to confirm they want to hear from us."
+- **Refer a business** (`/refer`): Owner's first name, last name, Business name, Email, Phone, What are the funds for? (select), Notes (optional; "Do not include Social Security, card or account numbers."), the two ticks, "Send referral". Refused entries stay on the form with the reason by each field. After sending: My referrals with "Referral sent. If we need the owner to confirm, we'll email them." (true for a known contact too, so the partner never learns which)
 - **My referrals** (`/referrals`): search by name or business, 25 per page; date, owner (first name and last initial), business, status word. Empty state.
-- **Referral link page** (`/r/<ref_code>`, no sign-in): "<Partner> referred you to <Program>", the owner's own form, then "Thank you. <Program> will contact you soon." Never mentions AI, rates or approval odds.
+- **Referral link page** (`/r/<ref_code>`, no sign-in): "<Partner> referred you to <Program>", the owner's own form, then "Thank you. <Program> has your details. If you get an email from <Program>, press the button in it to confirm they may contact you." Never mentions AI, rates or approval odds.
 - **Owner confirmation** (`/confirm/<token>`): a button "Yes, contact me"; then a thank-you page.
 
 Staff side:

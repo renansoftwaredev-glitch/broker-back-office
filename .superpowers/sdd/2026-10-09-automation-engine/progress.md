@@ -1126,3 +1126,4 @@ Task 97: brief written (task-97-brief.md); lane 1 after 95-3's re-review.
 Task 95-3: re-review 1 Approved (task-95-3-re-review-1.md). Carry → Task 97 first commit: cut/copy of a whole line keeps its line break (filler rule only at the end of the field; e2e); approval-lane go_to to a step inside says "then stops"; the list's ready-made count excludes the agency-only template for non-agency clients.
 Task 95-3: complete — Task 95 (workflows redesign) complete.
 Task 97: implementer dispatched (lane 1).
+Task 94b: fix round 1 DONE 1a241bf6 (db, migration 20261014203040), 5007352f (screens). pgTAP 5148, unit 4980, int 525, typecheck/lint/build clean, types regenerated, e2e partners+design 43/43, demo:reset. Scoped re-review.

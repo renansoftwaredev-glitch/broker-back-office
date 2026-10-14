@@ -188,3 +188,79 @@ Design pass, one batched round: the copy-link spacing and wrapping were fixed, a
 - **`npm run seed:packs` on staging** (the funding pack moves to version 6). Existing funding clients get the template only when v6 is applied to them.
 - No environment changes and no cron jobs.
 - Partner and owner emails need the funding client's email connection until the platform sender exists (EN207).
+
+## Fix round 1 (review I1–I3, minors 4–8)
+
+**Status: DONE**
+
+| Commit | Subject |
+|---|---|
+| 1a241bf6 | fix(db): double opt-in on the referral link, no consent from a claim, opt-outs kept, owners and admins alerted (Task 94b review I1-I3, EN209, EN210) |
+| 5007352f | fix(engine): the referral link's owner confirms by email; staff see when no confirmation went; named claim buttons; theme color; plainer copy (Task 94b review I2, I3, minors 4-7) |
+
+**Migration `20261014203040_partner_referrals_review.sql`** re-creates, from the newest bodies (all in `20261014190601`), with grants restated:
+- `private.referral_consent`: never grants a channel whose newest consent row (any purpose) is revoked, the same guard as the missed-call consent.
+- `public.partner_referral_submit`:
+  - A new contact keeps the confirmation hash from either source, and the send gate is asked for both.
+  - A link referral writes no consent row by itself (EN210).
+  - Every referral calls `private.referral_alert`.
+  - The result now carries `source`.
+- `public.partner_claim_decide`: writes no consent rows (I1).
+- New:
+  - `referrals.confirm_sent_at`.
+  - `private.referral_alert`: `notification_add` for each owner and admin of the client's agency, keyed `referral:<id>:<user>`. The words name the partner and the business; the link goes to the deal, or to Partners for a claim.
+  - `public.partner_referral_confirm_sent`: service role only.
+
+**Per item**
+- **I1.** Give credit writes no consent rows. An existing contact's revoked email consent stays revoked after Give credit, and the helper itself skips a revoked channel. Both have pgTAP tests.
+- **I2 (EN210).** On the link, the owner gets the same server-issued, hash-only, one-use, 14-day confirmation email. Its subject is "Please confirm you want to hear from <Program>", and its body reads "You asked <Program> about funding for <business>, through a link from <partner>." Consent is written only on the button.
+  - The link's thank-you page says "If you get an email from <Program>, press the button in it…".
+  - A known contact still gets no email and gets a claim.
+  - Spec §9.2 is updated.
+- **I3 (EN209).** Every referral alerts the owners and admins in the app at once, outside any workflow. Staff and another agency get no alert, and a retry adds nothing. The words never carry the owner's email or phone (pgTAP).
+  - The Partners page now says: "Every referral alerts the owners and admins here in the app. To also give the team a call task due within the hour, switch on the Partner referral received workflow." The workflow name links to Workflows.
+  - Spec §9.3 and §9.6 are updated.
+- **Minor 4.** The server calls `partner_referral_confirm_sent` once the confirmation email went. The partner page reads one of:
+  - "Owner agreed to be contacted"
+  - "Waiting for the owner to confirm" (sent)
+  - "Confirmation email not sent" (no sender, gate refused, or the send failed)
+  - "Already a contact: no confirmation asked" (claims)
+- **Minor 5.** The claim buttons are now named "Give <partner> credit for <business>" and "No credit for <partner> on <business>".
+- **Minor 6.** The Approved word and the "Referred by" chip use `text-brand-strong` on `bg-brand-soft` instead of a hard-coded color. That is oklch 0.44 on 0.962 in the light theme and 0.82 on 0.28 in the dark theme, both far above 4.5:1.
+- **Minor 7.** "This updates as we work on each one." The after-send line is now "Referral sent. If we need the owner to confirm, we'll email them." (true for a known contact as well). The staff link line now reads "We email new ones a button to confirm they want to hear from you."
+- **Minor 8.** Spec §9.1 now says what the code does: 16 hex characters of a v4 UUID, about 60 random bits.
+
+**Tests (lane-2 stack)**
+| Gate | Result |
+|---|---|
+| `npm run test:db` | 104 files, 5148 tests, all passed. `partner_referrals.test.sql`: 78 |
+| Unit | 205 files, 4980 tests, all passed |
+| `npm run test:int` | 54 files, 525 tests, all passed (`partner-referrals`: 5) |
+| typecheck, lint | clean |
+| `npm run build` | compiled |
+| `gen:types` | regenerated for `confirm_sent_at` and `partner_referral_confirm_sent`, committed in 1a241bf6 |
+| e2e `partners.spec.ts` + `design.spec.ts` | 43/43, then `partners.spec.ts` 3/3 again after one copy change |
+| impeccable detector | `[]` |
+| `npm run demo:reset` | done |
+
+**Tests seen failing first.** With the new pgTAP file and the old functions:
+- Tests 26–29 failed: the link wrote consent at once, with no owner email and no confirmation hash.
+- Tests 31–33 failed: no alerts.
+- The run then stopped at `private.referral_alert(...) does not exist`.
+
+All passed after the migration. The integration and e2e expectations were changed together with the code.
+
+**Screenshots refreshed** in `design/built/94b/`. They now show:
+- the Partners page with the alert line;
+- the bell with 3 alerts;
+- the partner page's confirmation states;
+- the new copy.
+
+**Notes**
+- The confirmation email still goes only to a new contact. For an existing contact, a link referral writes no consent at all; staff see "Already a contact: no confirmation asked".
+- On the link, `owner_ip` is the submitter's address until the owner confirms; the confirm then replaces it with the confirmer's. The 5-per-address limit counts it, so a confirmed referral counts under the new address.
+- Carries 2, 9 and 10 go to Task 92 (EN210).
+
+**Release notes, added to the list above**
+- Migration `20261014203040_partner_referrals_review.sql`, after the two 94b migrations.
+- No pack change: funding stays at v6, and `seed:packs` is still needed once.
