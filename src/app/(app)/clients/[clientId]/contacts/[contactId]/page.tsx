@@ -15,6 +15,7 @@ import { ReadinessCard } from "@/components/funding/readiness-card";
 import { VaultPanel } from "@/components/funding/vault-panel";
 import { OpportunityForm, type StageGroup } from "@/components/opportunity-form";
 import { OwnerForm } from "@/components/owner-form";
+import { ReferredBy } from "@/components/partners/referred-by";
 import { RequestPaymentForm, SendMessageForm } from "@/components/request-payment";
 import { SendForSignatureForm } from "@/components/send-for-signature-form";
 import { SigningTable } from "@/components/signing-events";
@@ -146,6 +147,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
       <PageHeader
         back={{ href: `/clients/${clientId}/contacts`, label: "Contacts" }}
         title={name}
+        meta={vault ? <ReferredBy clientId={clientId} contactId={contactId} /> : undefined}
         actions={<DeleteContactButton clientId={clientId} contactId={contactId} name={name} />}
       />
 

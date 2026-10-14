@@ -3,7 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
 import { axe, type Credentials, hydrated, loginWithMfa } from "./helpers";
-import { clearPartnerSignInTries, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedEmailSender } from "./users";
+import { clearPartnerSignInTries, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedEmailSender, seedKnownContact, setDealValues } from "./users";
 
 // The partner portal (Task 94a; spec ledger design/partner-portal-spec.md): an owner starts the program on a funding client and adds a
 // partner; the partner opens the emailed link (a scanner's GET before them does not use it up), presses Sign in and sees the empty home;
@@ -14,6 +14,10 @@ const CLIENT = "E2E Partners";
 const DOMAIN = "e2e-partners.example.test";
 const PARTNER_EMAIL = "dana@lakeshore.example.com";
 const SHOTS_DIR = "docs/screenshots/partners"; // untracked: never staged
+const SHOTS_94B = "docs/screenshots/partners-94b"; // untracked: never staged
+const PRIYA = "priya@meridianbooks.example.com";
+const MARIA = "maria@gonzalezlandscaping.example.com";
+const KNOWN_EMAIL = "kim@ortegaplumbing.example.com";
 let owner: Credentials;
 let clientId = 0;
 let resend: ResendMock;
@@ -26,6 +30,11 @@ async function shot(page: Page, name: string) {
   mkdirSync(SHOTS_DIR, { recursive: true });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await page.screenshot({ path: `${SHOTS_DIR}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+}
+async function shot94b(page: Page, name: string) {
+  mkdirSync(SHOTS_94B, { recursive: true });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.screenshot({ path: `${SHOTS_94B}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
 const linkIn = (text: string) => /https?:\/\/\S+\/partners\/[a-z0-9]+\/sign-in\/[A-Za-z0-9_-]{43}/.exec(text)?.[0] ?? null;
 
@@ -193,5 +202,164 @@ test.describe.serial("partner portal", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lakeshore Capital");
     await fits(page, 390);
     await shot(page, "staff-partner-detail-390");
+  });
+
+  // Task 94b (spec §9): a partner refers a business on the form (a refusal keeps the entries), the owner confirms by the emailed button,
+  // a known contact becomes a claim staff decide, the partner's list stays in words and their own, and a business owner sends their own
+  // details on the partner's link. Every screen passes axe and fits 390 px; no page a partner or owner sees carries the deal value.
+  test("a partner refers businesses; the owner confirms; staff give credit for a known contact", async ({ page, browser }) => {
+    test.setTimeout(180_000);
+    await seedKnownContact(clientId, KNOWN_EMAIL);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/funding/partners`);
+    await hydrated(page);
+    const add = page.getByRole("region", { name: "Add a partner" });
+    await add.getByLabel("Partner name").fill("Meridian Books");
+    await add.getByLabel("Type").selectOption({ label: "Accountant or bookkeeper" });
+    await add.getByLabel("Person's name").fill("Priya Raman");
+    await add.getByLabel("Person's email").fill(PRIYA);
+    await add.getByRole("button", { name: "Add and send sign-in link" }).click();
+    await expect(add.getByRole("status")).toContainText("Partner added.");
+    const invite = account.emails.find((e) => e.to.includes(PRIYA))!;
+
+    // the partner, on a phone
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const phone = await context.newPage();
+    await phone.goto(linkIn(invite.text)!);
+    await phone.getByRole("button", { name: "Sign in" }).click();
+    await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Welcome, Priya");
+    const portal = phone.getByRole("navigation", { name: "Partner portal" });
+    await portal.getByRole("link", { name: "Refer a business" }).click();
+    await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Refer a business");
+    await hydrated(phone);
+    await axe(phone);
+    await fits(phone, 390);
+
+    // without the consent tick: refused, the entries kept, focus on the first field to fix
+    await phone.getByLabel("First name").fill("Maria");
+    await phone.getByLabel("Last name").fill("Gonzalez");
+    await phone.getByLabel("Business name").fill("Gonzalez Landscaping");
+    await phone.getByLabel("Email", { exact: true }).fill(MARIA);
+    await phone.getByLabel("Phone", { exact: true }).fill("(312) 555-0142");
+    await phone.getByLabel("What are the funds for?").selectOption("Equipment");
+    await phone.getByLabel("Notes (optional)").fill("Best after 3 PM");
+    await phone.getByLabel("This is a business, and the person I am referring owns or runs it.").check();
+    await phone.getByRole("button", { name: "Send referral" }).click();
+    await expect(phone.getByText("Tick this box to say they agreed to hear from us")).toBeVisible();
+    await expect(phone.getByLabel(/^The owner asked me to refer them/)).toBeFocused();
+    await expect(phone.getByLabel("Business name")).toHaveValue("Gonzalez Landscaping");
+    await expect(phone.getByLabel("Notes (optional)")).toHaveValue("Best after 3 PM");
+    await axe(phone);
+    await shot94b(phone, "partner-refer-refused-390");
+    await phone.getByLabel(/^The owner asked me to refer them/).check();
+    await phone.getByRole("button", { name: "Send referral" }).click();
+    await expect(phone.getByRole("heading", { level: 1 })).toHaveText("My referrals");
+    await expect(phone.getByRole("status")).toHaveText("Referral sent. We'll email the owner to confirm they want to hear from us.");
+    await expect(phone.getByRole("list", { name: "Referrals" })).toContainText("Gonzalez Landscaping");
+    await expect(phone.getByRole("list", { name: "Referrals" })).toContainText("Received");
+
+    // the same partner refers a business the client already knows: a claim, and still "Received"
+    await portal.getByRole("link", { name: "Refer a business" }).click();
+    await hydrated(phone);
+    await phone.getByLabel("First name").fill("Kim");
+    await phone.getByLabel("Last name").fill("Ortega");
+    await phone.getByLabel("Business name").fill("Ortega Plumbing");
+    await phone.getByLabel("Email", { exact: true }).fill(KNOWN_EMAIL);
+    await phone.getByLabel("Phone", { exact: true }).fill("(312) 555-0143");
+    await phone.getByLabel("What are the funds for?").selectOption("Payroll");
+    await phone.getByLabel("This is a business, and the person I am referring owns or runs it.").check();
+    await phone.getByLabel(/^The owner asked me to refer them/).check();
+    await phone.getByRole("button", { name: "Send referral" }).click();
+    await expect(phone.getByRole("list", { name: "Referrals" }).getByRole("listitem")).toHaveCount(2);
+    await expect(phone.getByRole("list", { name: "Referrals" }).getByRole("listitem").filter({ hasText: "Ortega Plumbing" })).toContainText("Received");
+
+    // acceptance 9: the deal value never reaches the partner's pages; acceptance 4: nothing in the address widens the list
+    await setDealValues(clientId, 7654321);
+    await phone.goto(`${new URL(phone.url()).pathname}?partner=1&partner_id=1&q=`);
+    await expect(phone.getByRole("list", { name: "Referrals" }).getByRole("listitem")).toHaveCount(2);
+    const html = await phone.content();
+    expect(html).not.toMatch(/76,543|7654321|76543\.21/);
+    expect(await phone.locator("main").innerText()).not.toMatch(/\$|%|\bfees?\b|\brates?\b|New Application/i);
+    await axe(phone);
+    await fits(phone, 390);
+    await shot94b(phone, "partner-referrals-390");
+    await phone.setViewportSize({ width: 1440, height: 900 });
+    await shot94b(phone, "partner-referrals-1440");
+    await portal.getByRole("link", { name: "Home" }).click();
+    await expect(phone.getByRole("region", { name: "Your referrals" })).toContainText("This month: 2 sent, 0 funded");
+    await axe(phone);
+    await shot94b(phone, "partner-home-1440");
+    await phone.setViewportSize({ width: 390, height: 844 });
+    await fits(phone, 390);
+    await shot94b(phone, "partner-home-390");
+    const refLink = (await phone.getByText(/\/partners\/[a-z0-9]+\/r\/[a-z0-9]{16}$/).innerText()).trim();
+    await portal.getByRole("link", { name: "Refer a business" }).click();
+    await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Refer a business");
+    await shot94b(phone, "partner-refer-390");
+    await phone.setViewportSize({ width: 1440, height: 900 });
+    await shot94b(phone, "partner-refer-1440");
+    await context.close();
+
+    // the owner confirms by the emailed button (a new contact only; the known one got no email)
+    expect(account.emails.filter((e) => e.to.includes(KNOWN_EMAIL))).toEqual([]);
+    const asked = account.emails.find((e) => e.to.includes(MARIA))!;
+    expect(asked.subject).toBe(`Please confirm: Meridian Books referred you to ${CLIENT}`);
+    const ownerContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const ownerPage = await ownerContext.newPage();
+    await ownerPage.goto(/https?:\/\/\S+\/partners\/[a-z0-9]+\/confirm\/[A-Za-z0-9_-]{43}/.exec(asked.text)![0]);
+    await expect(ownerPage.getByRole("heading", { level: 1 })).toHaveText(`Hear from ${CLIENT} about funding`);
+    await axe(ownerPage);
+    await fits(ownerPage, 390);
+    await shot94b(ownerPage, "owner-confirm-390");
+    await ownerPage.getByRole("button", { name: "Yes, contact me" }).click();
+    await expect(ownerPage.getByRole("heading", { level: 1 })).toHaveText("Thank you");
+
+    // a business owner sends their own details on the partner's link
+    await ownerPage.goto(refLink);
+    await expect(ownerPage.getByRole("heading", { level: 1 })).toHaveText(`Meridian Books referred you to ${CLIENT}`);
+    await hydrated(ownerPage);
+    await axe(ownerPage);
+    await fits(ownerPage, 390);
+    await shot94b(ownerPage, "referral-link-390");
+    await ownerPage.setViewportSize({ width: 1440, height: 900 });
+    await shot94b(ownerPage, "referral-link-1440");
+    await ownerPage.getByLabel("Your first name").fill("Tom");
+    await ownerPage.getByLabel("Your last name").fill("Brown");
+    await ownerPage.getByLabel("Business name").fill("Brightline Logistics");
+    await ownerPage.getByLabel("Email", { exact: true }).fill("tom@brightline.example.com");
+    await ownerPage.getByLabel("Phone", { exact: true }).fill("(312) 555-0144");
+    await ownerPage.getByLabel("What are the funds for?").selectOption("Vehicles");
+    await ownerPage.getByLabel("I own or run this business, and I am asking about funding for the business.").check();
+    await ownerPage.getByLabel(/^I agree that/).check();
+    await ownerPage.getByRole("button", { name: "Send my details" }).click();
+    await expect(ownerPage.getByRole("heading", { level: 1 })).toHaveText("Thank you");
+    expect(await ownerPage.content()).not.toMatch(/7654321|76,543/);
+    await ownerContext.close();
+
+    // staff: the claim, then the partner's referrals and the chip on the deal
+    await page.reload();
+    const claims = page.getByRole("region", { name: "Referrals to check" });
+    await expect(claims).toContainText("Ortega Plumbing");
+    await hydrated(page);
+    await axe(page);
+    await shot94b(page, "staff-partners-claims-1440");
+    await claims.getByRole("button", { name: "Give credit" }).click();
+    await expect(claims.getByRole("status")).toHaveText("Meridian Books gets credit for Ortega Plumbing.");
+    await expect(page.getByRole("heading", { name: "Referrals to check" })).toBeFocused();
+    await expect(claims).toContainText("Nothing to check.");
+    await page.getByRole("row").filter({ hasText: "Meridian Books" }).getByRole("link", { name: "Meridian Books" }).click();
+    const referrals = page.getByRole("list", { name: "Referrals from Meridian Books" });
+    await expect(referrals.getByRole("listitem")).toHaveCount(3);
+    await expect(referrals.getByRole("listitem").filter({ hasText: "Gonzalez Landscaping" })).toContainText("Owner agreed to be contacted");
+    await axe(page);
+    await shot94b(page, "staff-partner-referrals-1440");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fits(page, 390);
+    await shot94b(page, "staff-partner-referrals-390");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await referrals.getByRole("link", { name: "Gonzalez Landscaping" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Gonzalez Landscaping");
+    await expect(page.getByRole("link", { name: "Referred by Meridian Books" })).toBeVisible();
   });
 });

@@ -1569,3 +1569,13 @@ export async function seedEmailSender(clientId: number, resend: { key: string; f
 export async function clearPartnerSignInTries(): Promise<void> {
   must(await adminClient().from("partner_sign_in_tries").delete().gte("id", 0).select("id"), "clear the partner sign-in tries");
 }
+
+// Task 94b: a contact the client already has, for a partner to refer again (a claim).
+export async function seedKnownContact(clientId: number, email: string): Promise<number> {
+  return must(await adminClient().from("contacts").insert({ client_id: clientId, first_name: "Known", last_name: "Owner", email }).select("id").single(), "make a contact").id;
+}
+
+// Task 94b: every deal of the client gets this value, so a page can be checked for it (acceptance 9).
+export async function setDealValues(clientId: number, cents: number): Promise<void> {
+  must(await adminClient().from("opportunities").update({ value_cents: cents }).eq("client_id", clientId).select("id"), "set the deal values");
+}

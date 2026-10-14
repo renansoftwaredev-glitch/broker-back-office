@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { PageHeader } from "@/components/page-header";
+import { ReferredBy } from "@/components/partners/referred-by";
 import { ChecklistButton } from "@/components/checklist-button";
 import { ContactAppointments } from "@/components/contact-appointments";
 import { InvoiceList } from "@/components/invoice-list";
@@ -293,7 +294,11 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   // One column, two from 1280 px wide: the deal and its fields on the left, its tasks and history on the right.
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <PageHeader back={{ href: `/clients/${clientId}/pipelines?pipeline=${deal.pipeline_id}`, label: "Deals" }} title={deal.name} />
+      <PageHeader
+        back={{ href: `/clients/${clientId}/pipelines?pipeline=${deal.pipeline_id}`, label: "Deals" }}
+        title={deal.name}
+        meta={client.pack_key === "funding" ? <ReferredBy clientId={clientId} opportunityId={deal.id} /> : undefined}
+      />
 
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-6">

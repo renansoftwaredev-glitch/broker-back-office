@@ -134,3 +134,16 @@ export async function sendPartnerSignInLink(input: z.input<typeof linkSchema>): 
     return { ok: true, data: { email: await emailLink(supabase, data.client_id, data.user_id, userId, false) } };
   });
 }
+
+const claimSchema = z.object({ client_id: recordId(), id: recordId(), approve: z.boolean() });
+
+/** A referral of a contact the client already had (Task 94b; spec §9.3): give the partner credit (the contact's open deal in the program
+ *  pipeline, or a new one, becomes theirs) or none. Owners and admins; audited by the definer. */
+export async function decidePartnerClaim(input: z.input<typeof claimSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(claimSchema, input);
+    const { error } = await supabase.rpc("partner_claim_decide", { p_client_id: data.client_id, p_referral_id: data.id, p_approve: data.approve });
+    if (error) throw dbFailure(error, "decide the referral");
+    return { ok: true, data: { id: data.id } }; // data, never null: useSubmit reads null as a failure
+  });
+}

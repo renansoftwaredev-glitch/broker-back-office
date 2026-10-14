@@ -12,17 +12,17 @@ import { csrfFor, isProgramCode, partnerPath, SESSION_COOKIE } from "./auth";
 
 export const appOrigin = () => new URL(appUrl("/")).origin;
 
-/** The program at /partners/<code>, or null (malformed, unknown, or its client in Deleted). */
-export const programByCode = cache(async (code: string): Promise<{ name: string } | null> => {
+/** The program at /partners/<code> with its client's time zone, or null (malformed, unknown, or its client in Deleted). */
+export const programByCode = cache(async (code: string): Promise<{ name: string; timezone: string } | null> => {
   if (!isProgramCode(code)) return null;
   const { data, error } = await createAdminSupabase()
     .from("partner_programs")
-    .select("name, clients!inner(deleted_at)")
+    .select("name, clients!inner(deleted_at, timezone)")
     .eq("code", code)
     .is("clients.deleted_at", null)
     .maybeSingle();
   if (error) throw Object.assign(new Error("Could not read the partner program"), { code: error.code });
-  return data ? { name: data.name } : null;
+  return data ? { name: data.name, timezone: data.clients.timezone } : null; // the client's time zone: dates on the partner's pages
 });
 
 export type PartnerSession = { person: string; email: string; partner: string; partnerCode: string; program: string; csrf: string };
@@ -36,6 +36,9 @@ export const readSession = cache(async (code: string): Promise<PartnerSession | 
   const row = data as { person: string; email: string; partner: string; partner_code: string; program: string } | null;
   return row ? { person: row.person, email: row.email, partner: row.partner, partnerCode: row.partner_code, program: row.program, csrf: csrfFor(token) } : null;
 });
+
+/** The session cookie's token as sent (checked by the definer that reads with it), or "". */
+export const cookieToken = async (): Promise<string> => (await cookies()).get(SESSION_COOKIE)?.value ?? "";
 
 /** A 303 to a path of the portal (a path, so the browser resolves it on the app's own origin), optionally with a Set-Cookie. */
 export function seeOther(path: string, cookie?: string): Response {

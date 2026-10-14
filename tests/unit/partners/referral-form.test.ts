@@ -1,0 +1,78 @@
+import { expect, test } from "vitest";
+import { confirmWords, consentSha, consentTicks, parseReferral, PURPOSES } from "@/lib/partners/referral-form";
+
+// The referral form's checks (Task 94b; spec §9.2, §9.5): acceptance (1) and (8) on the app side, before the database checks again.
+const form = (fields: Record<string, string>) => {
+  const data = new FormData();
+  for (const [key, value] of Object.entries(fields)) data.set(key, value);
+  return data;
+};
+const good = {
+  first_name: " Maria ",
+  last_name: "Gonzalez",
+  business_name: "Gonzalez Landscaping LLC",
+  email: " Maria@Example.com ",
+  phone: "(312) 555-0101",
+  purpose: "Equipment",
+  notes: "Best after 3 PM",
+  owner_tick: "on",
+  consent_tick: "on",
+};
+
+test("a complete referral is checked and tidied: names trimmed, email lower-case, phone +1", () => {
+  const parsed = parseReferral(form(good), "form");
+  expect(parsed).toEqual({
+    ok: true,
+    data: { ...good, first_name: "Maria", email: "maria@example.com", phone: "+13125550101", notes: "Best after 3 PM" },
+  });
+});
+
+test("a missing business name, owner tick or consent is refused with the entries kept (acceptance 1)", () => {
+  const parsed = parseReferral(form({ ...good, business_name: "", owner_tick: "", consent_tick: "" }), "form");
+  expect(parsed.ok).toBe(false);
+  if (parsed.ok) return;
+  expect(parsed.state.fields).toEqual({
+    business_name: "Enter the business name",
+    owner_tick: "Tick this box to say the business is theirs",
+    consent_tick: "Tick this box to say they agreed to hear from us",
+  });
+  expect(parsed.state.values).toMatchObject({ first_name: " Maria ", email: " Maria@Example.com ", notes: "Best after 3 PM", owner_tick: "" });
+  expect(parsed.state.error).toBe("Some details need a fix. Look at the fields marked below.");
+});
+
+test("notes with an SSN or a card number are refused (acceptance 8); so are a foreign phone, markup in a name and an unknown purpose", () => {
+  const fields = (over: Record<string, string>) => {
+    const parsed = parseReferral(form({ ...good, ...over }), "form");
+    return parsed.ok ? {} : parsed.state.fields;
+  };
+  expect(fields({ notes: "SSN 123-45-6789" })).toEqual({ notes: "Take out the Social Security, card or account number. Never put one in the notes." });
+  expect(fields({ notes: "card 4111 1111 1111 1111" })).toHaveProperty("notes");
+  expect(fields({ phone: "+44 20 7946 0958" })).toEqual({ phone: "Enter a 10-digit US phone number" });
+  expect(fields({ phone: "555-01" })).toEqual({ phone: "Enter a 10-digit US phone number" });
+  expect(fields({ first_name: "<b>Maria</b>" })).toEqual({ first_name: "Use letters, numbers and punctuation only" });
+  expect(fields({ purpose: "Personal loan" })).toEqual({ purpose: "Choose what the funds are for" });
+  expect(fields({ notes: "x".repeat(1001) })).toEqual({ notes: "Use 1,000 characters or fewer" });
+});
+
+test("on the owner's own page the messages speak to the owner", () => {
+  const parsed = parseReferral(form({ ...good, first_name: "", owner_tick: "", consent_tick: "" }), "link");
+  expect(parsed.ok ? null : parsed.state.fields).toEqual({
+    first_name: "Enter your first name",
+    owner_tick: "Tick this box to say the business is yours",
+    consent_tick: "Tick this box to agree that we may contact you",
+  });
+});
+
+test("the ticks are our own words: business owners only, email and phone, never texts; the hash is of the exact words", () => {
+  const partner = consentTicks("Trifecta Funding", "form");
+  const owner = consentTicks("Trifecta Funding", "link");
+  for (const t of [partner, owner]) {
+    expect(`${t.owner} ${t.consent}`).toMatch(/business/);
+    expect(`${t.owner} ${t.consent}`).toMatch(/email and phone/);
+    expect(`${t.owner} ${t.consent}`).not.toMatch(/\btext|\bsms\b|credit repair|\bAI\b/i);
+  }
+  expect(consentSha(partner.owner, partner.consent)).toMatch(/^[0-9a-f]{64}$/);
+  expect(consentSha(partner.owner, partner.consent)).not.toBe(consentSha(owner.owner, owner.consent));
+  expect(confirmWords("Trifecta Funding", "Gonzalez Landscaping")).toBe("Yes, Trifecta Funding may contact me by email and phone about funding for Gonzalez Landscaping.");
+  expect(PURPOSES).not.toContain("Personal");
+});

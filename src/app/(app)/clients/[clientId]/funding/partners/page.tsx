@@ -3,12 +3,13 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Collapsible } from "@/components/collapsible";
 import { EmptyState } from "@/components/empty-state";
-import { AddPartnerForm, CopyAddress, ProgramForm } from "@/components/funding/partner-forms";
+import { AddPartnerForm, type Claim, ClaimsSection, CopyAddress, ProgramForm } from "@/components/funding/partner-forms";
 import { type PartnerRow, PartnersTable } from "@/components/funding/partner-list";
 import { PageHeader } from "@/components/page-header";
 import { buttonVariants } from "@/components/ui/button";
 import { appUrl } from "@/lib/app-url";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
+import { contactName } from "@/lib/contacts/phone";
 import { formatDateTime, plural } from "@/lib/format";
 import { partnerPath } from "@/lib/partners/auth";
 import { businessEmail } from "@/lib/signing/mail";
@@ -22,15 +23,24 @@ const INTRO = "People and firms who send you businesses to fund. They sign in to
 
 // The partner portal's staff side (Task 94a; spec §5, mockup mock-partners-list): a funding client's partner program and its partners.
 // Funding clients only (EN182); any other client gets a 404. Whoever reaches the client reads; owners and admins start the program, add,
-// edit and pause partners and send sign-in links. A missing email sender is said in words, since partners then get no links.
+// edit and pause partners and send sign-in links, and (Task 94b) decide referrals of contacts the client already had. A missing email
+// sender is said in words, since partners then get no links.
 export default async function PartnersPage({ params }: PageProps<"/clients/[clientId]/funding/partners">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
   const supabase = await createServerSupabase();
-  const [powers, program, partnerRows] = await Promise.all([
+  const [powers, program, partnerRows, claimRows] = await Promise.all([
     getClientPowers(client.id),
     supabase.from("partner_programs").select("code, name, kind").eq("client_id", client.id).maybeSingle(),
     supabase.from("partners").select("id, code, name, kind, status, partner_users(name, email, last_sign_in_at)").eq("client_id", client.id).order("name"),
+    // referrals of contacts the client already had, oldest first (Task 94b)
+    supabase
+      .from("referrals")
+      .select("id, created_at, first_name, last_name, business_name, partner_id, partners(name), contacts(id, first_name, last_name, email, phone)")
+      .eq("client_id", client.id)
+      .eq("outcome", "existing_contact")
+      .order("created_at")
+      .limit(100),
   ]);
   const current = row(program, "load the partner program");
 
@@ -59,6 +69,15 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
     return { ...p, person: person ? { name: person.name, email: person.email, lastSignIn } : null };
   });
   const active = partners.filter((p) => p.status === "active").length;
+  const claims: Claim[] = rows(claimRows, "load the referrals to check").map((r) => ({
+    id: r.id,
+    partner: r.partners.name,
+    partnerId: r.partner_id,
+    date: formatDateTime(r.created_at, client.timezone),
+    owner: `${r.first_name} ${r.last_name}`,
+    business: r.business_name,
+    contact: r.contacts ? { id: r.contacts.id, name: contactName(r.contacts) } : null,
+  }));
   const { sender } = await businessEmail(scopedDb(createAdminSupabase(), client.id));
 
   return (
@@ -89,6 +108,7 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
           </span>
         </p>
       )}
+      <ClaimsSection clientId={client.id} claims={claims} canDecide={powers.admin} />
       {partners.length > 0 ? (
         <PartnersTable clientId={client.id} partners={partners} />
       ) : (

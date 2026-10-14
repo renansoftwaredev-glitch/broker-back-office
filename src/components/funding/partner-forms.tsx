@@ -1,13 +1,14 @@
 "use client";
 
-import { CirclePause, CirclePlay, Copy, Send } from "lucide-react";
+import { CircleCheck, CirclePause, CirclePlay, CircleX, Copy, Send } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { useCloseCollapsible } from "@/components/collapsible";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { addPartner, type LinkOutcome, savePartnerProgram, sendPartnerSignInLink, setPartnerStatus, updatePartner, updatePartnerPerson } from "@/lib/actions/partners";
+import { addPartner, decidePartnerClaim, type LinkOutcome, savePartnerProgram, sendPartnerSignInLink, setPartnerStatus, updatePartner, updatePartnerPerson } from "@/lib/actions/partners";
 import { PARTNER_KINDS, PROGRAM_KINDS } from "@/lib/partners/auth";
 
 // The partner portal's staff forms (Task 94a; mockups mock-partners-list and mock-partner-detail). Each says what happened in a status
@@ -311,5 +312,80 @@ export function CopyAddress({ url }: { url: string }) {
         {copied}
       </p>
     </div>
+  );
+}
+
+export type Claim = { id: number; partner: string; partnerId: number; date: string; owner: string; business: string; contact: { id: number; name: string } | null };
+
+/** "Referrals to check" (Task 94b; spec §9.3): referrals of contacts the client already had. Owners and admins give the partner credit
+ *  (the contact's open deal in the program pipeline, or a new one, becomes the partner's) or none; the contact itself never changes. A
+ *  decided row leaves the list, focus goes to the heading and the status line says what happened. */
+export function ClaimsSection({ clientId, claims, canDecide }: { clientId: number; claims: Claim[]; canDecide: boolean }) {
+  const router = useRouter();
+  const { busy, error, submit } = useSubmit();
+  const [said, setSaid] = useState("");
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  async function decide(claim: Claim, approve: boolean) {
+    setSaid("");
+    if (!(await submit(() => decidePartnerClaim({ client_id: clientId, id: claim.id, approve })))) return;
+    setSaid(approve ? `${claim.partner} gets credit for ${claim.business}.` : `${claim.partner} gets no credit for ${claim.business}.`);
+    headingRef.current?.focus();
+    router.refresh();
+  }
+  return (
+    <section aria-labelledby="claims-heading" className="card flex flex-col">
+      <div className="flex flex-col gap-1 px-5 pt-5">
+        <h2 id="claims-heading" ref={headingRef} tabIndex={-1} className="section-title outline-none">
+          Referrals to check
+        </h2>
+        <p className="max-w-prose text-sm text-muted-foreground">
+          These businesses were already your contacts when a partner referred them. Nothing about the contact changed. Decide whether the partner gets credit.
+        </p>
+      </div>
+      <p role="status" className="min-h-5 px-5 pt-2 text-sm">
+        {said}
+      </p>
+      {error && (
+        <div className="px-5 pb-2">
+          <FormError id="claims-error" message={error} />
+        </div>
+      )}
+      {claims.length === 0 ? (
+        <p className="meta px-5 pb-5">Nothing to check.</p>
+      ) : (
+        <ul className="divide-y border-t">
+          {claims.map((claim) => (
+            <li key={claim.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 px-5 py-4">
+              <div className="flex min-w-0 flex-col gap-0.5 [overflow-wrap:anywhere]">
+                <span className="font-medium">{claim.business}</span>
+                <span className="meta">{`${claim.owner} · referred by `}<Link href={`/clients/${clientId}/funding/partners/${claim.partnerId}`} className="underline underline-offset-4 hover:no-underline">{claim.partner}</Link>{` · ${claim.date}`}</span>
+                {claim.contact && (
+                  <span className="meta">
+                    {"Matches "}
+                    <Link href={`/clients/${clientId}/contacts/${claim.contact.id}`} className="underline underline-offset-4 hover:no-underline">
+                      {claim.contact.name}
+                    </Link>
+                  </span>
+                )}
+              </div>
+              {canDecide ? (
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" disabled={busy} onClick={() => decide(claim, true)}>
+                    <CircleCheck aria-hidden="true" />
+                    Give credit
+                  </Button>
+                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => decide(claim, false)}>
+                    <CircleX aria-hidden="true" />
+                    No credit
+                  </Button>
+                </div>
+              ) : (
+                <span className="meta">An owner or admin decides.</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
