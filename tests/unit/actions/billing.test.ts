@@ -252,3 +252,20 @@ test("the Stripe customer and the billing contact: checked, blank clears, left o
   fake.fail("client_billing.upsert", { code: "23505", message: "duplicate" } as never);
   expect(await errorsFor({ stripe_customer_id: "cus_Taken" } as Partial<typeof form>)).toEqual({ stripe_customer_id: "Another client already has this Stripe customer" });
 });
+
+// Task 25 review I1: for a client linked to a Stripe customer, the billing status is Stripe's. The server decides from the stored row,
+// never from the input: a save (notes, the billing contact) never puts back the status the page loaded.
+test("a client linked to Stripe keeps Stripe's billing status: the save leaves it out whatever is posted", async () => {
+  fake.ok("client_billing.select", { stripe_customer_id: "cus_Linked1" });
+  expect(await saveClientBilling({ ...form, billing_status: "active" })).toEqual({ ok: true, data: { client_id: 7 } });
+  expect(fake.one("client_billing.upsert").payload).not.toHaveProperty("billing_status");
+  fake.calls = [];
+  const { billing_status: _left, ...noStatus } = form;
+  expect(await saveClientBilling(noStatus)).toEqual({ ok: true, data: { client_id: 7 } }); // the form sends none for a linked client
+  expect(fake.one("client_billing.upsert").payload).not.toHaveProperty("billing_status");
+  // not linked: the status is the owner's to set, as before
+  fake.calls = [];
+  fake.ok("client_billing.select", { stripe_customer_id: null });
+  await saveClientBilling({ ...form, billing_status: "paused" });
+  expect(fake.one("client_billing.upsert").payload).toMatchObject({ billing_status: "paused" });
+});

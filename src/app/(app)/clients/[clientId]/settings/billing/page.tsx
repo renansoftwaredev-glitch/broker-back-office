@@ -71,7 +71,9 @@ export default async function BillingSettingsPage({ params }: PageProps<"/client
           <p className="meta">What the plan, add-ons and AI add-on come to for the client&apos;s locations. A new price on Plans and prices never changes the monthly fee below.</p>
         </div>
       )}
-      <BillingForm clientId={client.id} values={values} deals={deals} contacts={contacts} aiAddon={isAiAddon(record?.ai_addon) ? record.ai_addon : null} />
+      <BillingForm clientId={client.id} values={values} deals={deals} contacts={contacts} aiAddon={isAiAddon(record?.ai_addon) ? record.ai_addon : null}
+        stripeLinked={Boolean(record?.stripe_customer_id)}
+      />
       <section aria-labelledby="ai-use" className="flex flex-col gap-3">
         <h2 id="ai-use" className="section-title">AI use this month</h2>
         <AiUse usage={entitlements.usage} />

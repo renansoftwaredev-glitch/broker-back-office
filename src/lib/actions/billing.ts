@@ -16,7 +16,8 @@ export type BillingInput = {
   started_on: string;
   went_live_on: string;
   term_ends_on: string;
-  billing_status: string;
+  // left out for a client linked to a Stripe customer, whose status is Stripe's (Task 25 review I1); ignored then if sent
+  billing_status?: string;
   notes: string;
   // the client's onboarding deal in the agency's alert client, by id ("" clears it; left out keeps it), engine Task 29
   onboarding_opportunity_id?: string;
@@ -79,7 +80,7 @@ const billingSchema = z
     started_on: anyDay,
     went_live_on: anyDay,
     term_ends_on: anyDay,
-    billing_status: z.enum(BILLING_STATUSES, { error: "Choose a billing status" }),
+    billing_status: z.enum(BILLING_STATUSES, { error: "Choose a billing status" }).optional(),
     notes,
     onboarding_opportunity_id: pickedId(DEAL),
     stripe_customer_id: z
@@ -114,6 +115,11 @@ export async function saveClientBilling(input: BillingInput): Promise<ActionResu
       if (contact && (alert === null || contact.data?.client_id !== alert)) errors.billing_contact_id = CONTACT;
       if (Object.keys(errors).length > 0) throw invalid(errors);
     }
+    // Task 25 review I1: a client linked to a Stripe customer has Stripe's billing status (billing_from_stripe); the stored row decides,
+    // never the input, so a save never puts back the status the page loaded
+    const { data: stored, error: storedError } = await supabase.from("client_billing").select("stripe_customer_id").eq("client_id", data.client_id).maybeSingle();
+    if (storedError) throw dbFailure(storedError, "read the billing record");
+    const statusFromStripe = Boolean(stored?.stripe_customer_id);
     const { data: saved, error } = await supabase
       .from("client_billing")
       .upsert(
@@ -125,7 +131,7 @@ export async function saveClientBilling(input: BillingInput): Promise<ActionResu
           started_on: data.started_on,
           went_live_on: data.went_live_on,
           term_ends_on: data.term_ends_on,
-          billing_status: data.billing_status,
+          ...(!statusFromStripe && data.billing_status !== undefined && { billing_status: data.billing_status }),
           notes: data.notes,
           ...(data.onboarding_opportunity_id !== undefined && { onboarding_opportunity_id: data.onboarding_opportunity_id }),
           ...(data.stripe_customer_id !== undefined && { stripe_customer_id: data.stripe_customer_id }),

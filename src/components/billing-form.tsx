@@ -16,18 +16,21 @@ const MONEY_HINT = "Dollars, for example 497 or 497.50";
 // `deals`: the open deals of the agency's own client for alerts, one of which is this client's onboarding deal (Task 29: it hears of the
 // client's A2P status); null when the agency has not chosen that client. `contacts`: that client's contacts, one of which is the person who
 // pays (Task 25: the failed-payment email goes to them); `aiAddon`: the AI add-on on the client's Stripe subscription, shown, never edited.
+// `stripeLinked`: the stored row has a Stripe customer, so the billing status is Stripe's: shown as text and never sent (review I1).
 export function BillingForm({
   clientId,
   values,
   deals,
   contacts,
   aiAddon = null,
+  stripeLinked = false,
 }: {
   clientId: number;
   values: Omit<BillingInput, "client_id">;
   deals?: { id: number; name: string }[] | null;
   contacts?: { id: number; name: string }[] | null;
   aiAddon?: AiAddon | null;
+  stripeLinked?: boolean;
 }) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
@@ -47,7 +50,7 @@ export function BillingForm({
         started_on: text("started_on"),
         went_live_on: text("went_live_on"),
         term_ends_on: text("term_ends_on"),
-        billing_status: text("billing_status"),
+        ...(!stripeLinked && { billing_status: text("billing_status") }),
         notes: text("notes"),
         ...(deals && { onboarding_opportunity_id: text("onboarding_opportunity_id") }),
         stripe_customer_id: text("stripe_customer_id"),
@@ -61,11 +64,17 @@ export function BillingForm({
 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} onChange={() => setSaved(false)} noValidate className="card flex max-w-xl flex-col gap-4 p-5">
-      <SelectField label="Billing status" id="billing_status" defaultValue={values.billing_status} error={fieldErrors.billing_status}>
-        {BILLING_STATUSES.map((value) => (
-          <option key={value} value={value}>{statusWord(value)}</option>
-        ))}
-      </SelectField>
+      {stripeLinked ? (
+        <p>
+          Billing status: {statusWord(values.billing_status ?? "active")} <span className="meta">(from the client&apos;s Stripe subscription)</span>
+        </p>
+      ) : (
+        <SelectField label="Billing status" id="billing_status" defaultValue={values.billing_status} error={fieldErrors.billing_status}>
+          {BILLING_STATUSES.map((value) => (
+            <option key={value} value={value}>{statusWord(value)}</option>
+          ))}
+        </SelectField>
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <TextField label="Monthly fee ($)" id="monthly_fee" inputMode="decimal" autoComplete="off" hint={MONEY_HINT} defaultValue={values.monthly_fee} error={fieldErrors.monthly_fee} />
         <TextField label="Setup fee ($)" id="setup_fee" inputMode="decimal" autoComplete="off" hint={MONEY_HINT} defaultValue={values.setup_fee} error={fieldErrors.setup_fee} />
