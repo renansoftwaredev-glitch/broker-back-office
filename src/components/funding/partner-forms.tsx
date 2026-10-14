@@ -207,23 +207,38 @@ export function SendLinkButton({ clientId, userId, email, paused }: { clientId: 
   );
 }
 
-/** Pause (after a confirm step) or resume a partner. */
+/** Pause (after a confirm step) or resume a partner. Focus never falls to the page (WCAG 2.4.3): Cancel, Escape and a finished change put
+ *  it on the Pause partner or Resume partner button that is shown next. */
 export function StatusButton({ clientId, partner }: { clientId: number; partner: { id: number; name: string; status: string } }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   const [asking, setAsking] = useState(false);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  // set before the next toggle button mounts; its ref takes focus once
+  const wantFocus = useRef(false);
+  const takeFocus = (button: HTMLButtonElement | null) => {
+    if (button && wantFocus.current) {
+      wantFocus.current = false;
+      button.focus();
+    }
+  };
   const paused = partner.status === "paused";
   async function change() {
     if (!(await submit(() => setPartnerStatus({ client_id: clientId, id: partner.id, status: paused ? "active" : "paused" })))) return;
-    setAsking(false);
+    wantFocus.current = true;
+    // pausing keeps the question up (disabled) until the refreshed page shows Resume, so focus moves straight there
+    if (paused) setAsking(false);
     router.refresh();
+  }
+  function cancel() {
+    wantFocus.current = true;
+    setAsking(false);
   }
   if (paused) {
     return (
       <div className="flex flex-col gap-2">
         <div>
-          <Button type="button" variant="outline" disabled={busy} onClick={change}>
+          <Button ref={takeFocus} type="button" variant="outline" disabled={busy} onClick={change}>
             <CirclePlay aria-hidden="true" />
             Resume partner
           </Button>
@@ -236,6 +251,7 @@ export function StatusButton({ clientId, partner }: { clientId: number; partner:
     return (
       <div>
         <Button
+          ref={takeFocus}
           type="button"
           variant="outline"
           onClick={() => {
@@ -250,13 +266,20 @@ export function StatusButton({ clientId, partner }: { clientId: number; partner:
     );
   }
   return (
-    <div role="group" aria-labelledby="pause-question" className="flex flex-col gap-2 rounded-lg border bg-card p-3">
+    <div
+      role="group"
+      aria-labelledby="pause-question"
+      className="flex flex-col gap-2 rounded-lg border bg-card p-3"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !busy) cancel();
+      }}
+    >
       <p id="pause-question" className="text-sm font-medium">{`Pause ${partner.name}? They are signed out and their sign-in links stop working.`}</p>
       <div className="flex flex-wrap gap-2">
         <Button ref={confirmRef} type="button" disabled={busy} onClick={change}>
           Pause
         </Button>
-        <Button type="button" variant="outline" disabled={busy} onClick={() => setAsking(false)}>
+        <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
           Cancel
         </Button>
       </div>

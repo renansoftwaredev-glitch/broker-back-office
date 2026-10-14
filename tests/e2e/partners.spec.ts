@@ -130,10 +130,17 @@ test.describe.serial("partner portal", () => {
     await hydrated(page);
     await axe(page);
     await shot(page, "staff-partner-detail-1440");
+    // focus never falls to the page (WCAG 2.4.3): Escape cancels back to Pause partner, and a finished pause lands on Resume partner
     await page.getByRole("button", { name: "Pause partner" }).click();
     await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Pause partner" })).toBeFocused();
+    await page.getByRole("button", { name: "Pause partner" }).click();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByRole("button", { name: "Pause partner" })).toBeFocused();
+    await page.getByRole("button", { name: "Pause partner" }).click();
     await page.getByRole("button", { name: "Pause", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Resume partner" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Resume partner" })).toBeFocused();
     await expect(page.getByRole("button", { name: "Send a sign-in link" })).toBeDisabled();
   });
 

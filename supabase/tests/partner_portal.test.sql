@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(64);
+select plan(66);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -206,6 +206,9 @@ reset role;
 -- Priya signs in, then her email changes
 set local role service_role;
 select ok(public.partner_sign_in_confirm((select code from px), pg_temp.h('p1'), pg_temp.h('sp')), 'another person signs in');
+select ok(public.partner_sign_in_confirm((select code from px), pg_temp.h('p2'), pg_temp.h('sp2')), 'and signs in again on another device');
+select is(array[public.partner_session_read((select code from px), pg_temp.h('sp')) is null, public.partner_session_read((select code from px), pg_temp.h('sp2')) is null],
+  array[true, false], 'signing in again ends the older session (one live session per person)');
 reset role;
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
