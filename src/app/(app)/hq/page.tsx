@@ -3,9 +3,12 @@ import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { StateDeadlines } from "@/components/funding/deadlines";
 import { HqErrors, HqHealth } from "@/components/hq-health";
+import { GettingStarted } from "@/components/getting-started";
 import { HqNumbers, HqTable } from "@/components/hq-panels";
+import { PageHeader } from "@/components/page-header";
 import { canManageBilling, getMemberRoles, rows } from "@/lib/data/load";
 import { deadlineLine, skippedLine } from "@/lib/funding/deadlines";
+import { loadAgencyChecklist } from "@/lib/home/load";
 import { loadHealth } from "@/lib/hq/health";
 import { loadHq } from "@/lib/hq/load";
 import { filterHq, parseShow } from "@/lib/hq/summary";
@@ -41,12 +44,16 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
   const show = !money && (requested === "renewals" || requested === "billed") ? null : requested;
   const shown = filterHq(clients, show, money);
   const count = clients.length;
+  // owners and admins: the agency's own Getting started, until its four steps are done (Task 96d)
+  const ready = await loadAgencyChecklist(roles, clients);
   return (
     <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="page-title">Agency HQ</h1>
-        <p className="meta">{count.toLocaleString("en-US")} active client{count === 1 ? "" : "s"}</p>
-      </div>
+      <PageHeader
+        title="Agency HQ"
+        intro="Every client at a glance: what needs you, and how each business is doing."
+        meta={`${count.toLocaleString("en-US")} active client${count === 1 ? "" : "s"}`}
+      />
+      {ready && !ready.complete && <GettingStarted title="Get the agency ready" checklist={ready} />}
       <HqNumbers tiles={tiles} money={money} />
       {health && <HqHealth problems={health.problems} />}
       {funding && <StateDeadlines lines={deadlines} skipped={skipped} />}
