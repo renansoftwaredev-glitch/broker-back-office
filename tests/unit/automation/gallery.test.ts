@@ -172,6 +172,7 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "document.signed": { params: {}, reads: "Starts when a document sent for signature is signed." },
   "document.declined": { params: {}, reads: "Starts when a signer declines to sign a document sent for signature." },
   "referral.received": { params: {}, reads: "Starts when a partner sends a referral." },
+  "partner.commission_earned": { params: {}, reads: "Starts when a partner earns a commission." },
   "payment.received": { params: {}, reads: "Starts when a payment is received." },
   "payment.failed": { params: {}, reads: "Starts when a payment fails." },
   "payment.refunded": { params: {}, reads: "Starts when a payment is refunded." },

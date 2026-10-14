@@ -691,6 +691,19 @@ const coreTriggers: TriggerSpec[] = [
     fields: [],
     describe: () => "A partner sends a referral",
   }),
+  // Task 94d: a partner's commission line is made, pending approval, when a fee from their referral is paid (the fee trigger, once per
+  // referral). The subject is the deal. {{event.partner}}, {{event.partner_code}}; never the amount (EN10: run history is read without the
+  // money grant).
+  defineTrigger({
+    kind: "partner.commission_earned",
+    connector: "core",
+    label: "Partner commission earned",
+    subjects: ["opportunity"],
+    params: z.strictObject({}),
+    vars: ["partner", "partner_code"],
+    fields: [],
+    describe: () => "A partner earns a commission",
+  }),
   defineTrigger({
     kind: "schedule",
     connector: "core",

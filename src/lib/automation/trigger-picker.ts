@@ -33,6 +33,7 @@ const PICKS: Record<string, Pick> = {
   "payment.received": { group: "Money", title: "A payment comes in", does: "From any payment provider this business connected", also: "paid card", top: true },
   "payment.failed": { group: "Money", title: "A payment fails", does: "A card is declined or a payment does not go through", also: "declined" },
   "payment.refunded": { group: "Money", title: "A payment is refunded", does: "Money goes back to the customer", also: "refund" },
+  "partner.commission_earned": { group: "Money", title: "A partner earns a commission", does: "A fee from a partner's referral is paid, so their commission waits for approval", also: "affiliate partner referral payout" },
   "invoice.sent": { group: "Money", title: "An invoice is sent", does: "An invoice goes out to a contact", also: "bill" },
   "invoice.viewed": { group: "Money", title: "An invoice is opened", does: "The customer opens an invoice for the first time", also: "bill viewed" },
   "invoice.paid": { group: "Money", title: "An invoice is paid", does: "An invoice is paid in full", also: "bill" },

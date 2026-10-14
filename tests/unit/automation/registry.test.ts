@@ -58,6 +58,8 @@ const CORE_TRIGGERS = {
   "document.declined": "Document declined",
   // Task 94b
   "referral.received": "Partner referral received",
+  // Task 94d
+  "partner.commission_earned": "Partner commission earned",
 };
 // Task 24: the payment seam (core steps that need the client's payment provider)
 const PAYMENT_ACTIONS = { "payment.create_link": "Create a payment link", "payment.refund": "Refund the payment" };
@@ -493,6 +495,7 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["document.signed", {}],
   ["document.declined", {}],
   ["referral.received", {}],
+  ["partner.commission_earned", {}],
   ["payment.received", {}],
   ["payment.failed", {}],
   ["payment.refunded", {}],
