@@ -1143,3 +1143,4 @@ Task 94c: re-review 1 Changes needed (task-94c-re-review-1.md): R1 app send chec
 Task 97: fix round 1 DONE (5768f9ca, efd360dd; task-97-fix-1-report.md; unit 4995, e2e 98/98). Scoped re-review dispatched.
 Task 94c: fix round 2 DONE (c391bb0a; task-94c-fix-2-report.md; int 534, unit 4995). Scoped re-review 2 dispatched.
 Task 97: re-review 1 Approved (task-97-re-review-1.md). Carry → Task 92: n1 (delete status line wording), n2. Task 97: complete.
+Ruling EN213: Task 33 uses the newest current Claude model ids found in its Verify first (plan named older ids), and prices only as verified figures with source and date, else labelled estimates — why: facts only, and the newest models — cost: none. Task 33: brief written; waits for the lane-2 partner merge (94a–94c) so the merge restamps fewer migrations.
