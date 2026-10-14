@@ -1,4 +1,4 @@
-import { AppLink } from "@/components/app-link";
+import { PageHeader } from "@/components/page-header";
 import { ContactForm } from "@/components/contact-form";
 import { getClient, parseId, rows } from "@/lib/data/load";
 import { toFieldDefs } from "@/lib/fields/form";
@@ -16,10 +16,7 @@ export default async function NewContactPage({ params }: PageProps<"/clients/[cl
   const fields = toFieldDefs(rows(defs, "load the custom fields"));
   return (
     <div className="flex flex-col gap-4">
-      <div>
-        <AppLink href={`/clients/${clientId}/contacts`} className="text-sm">Back to contacts</AppLink>
-        <h1 className="mt-2 page-title">Add contact</h1>
-      </div>
+      <PageHeader back={{ href: `/clients/${clientId}/contacts`, label: "Contacts" }} title="Add contact" />
       <ContactForm clientId={clientId} fields={fields} tagOptions={client.tag_options} />
     </div>
   );

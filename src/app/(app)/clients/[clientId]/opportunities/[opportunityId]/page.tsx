@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
+import { PageHeader } from "@/components/page-header";
 import { ChecklistButton } from "@/components/checklist-button";
 import { ContactAppointments } from "@/components/contact-appointments";
 import { InvoiceList } from "@/components/invoice-list";
@@ -292,10 +293,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   // One column, two from 1280 px wide: the deal and its fields on the left, its tasks and history on the right.
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <AppLink href={`/clients/${clientId}/pipelines?pipeline=${deal.pipeline_id}`} className="w-fit text-sm">Back to pipeline</AppLink>
-        <h1 className="page-title min-w-0 break-words">{deal.name}</h1>
-      </div>
+      <PageHeader back={{ href: `/clients/${clientId}/pipelines?pipeline=${deal.pipeline_id}`, label: "Deals" }} title={deal.name} />
 
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-6">

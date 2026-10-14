@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { AppLink } from "@/components/app-link";
+import { PageHeader } from "@/components/page-header";
 import { type EditorTemplate, SigningFieldEditor } from "@/components/signing-field-editor";
 import { getClientPowers, getUserId, parseId, row, signingContracts } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
@@ -53,8 +53,7 @@ export default async function TemplatePage({ params, searchParams }: PageProps<"
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-col gap-2">
-        <AppLink href={`/clients/${clientId}/documents/templates`} className="w-fit text-sm">Back to templates</AppLink>
-        <h1 className="page-title min-w-0 break-words">{template ? template.name : "New template"}</h1>
+        <PageHeader back={{ href: `/clients/${clientId}/documents/templates`, label: "Templates" }} title={template ? template.name : "New template"} />
         {saved && (
           <p role="status" className="text-sm font-medium">
             Saved the template. Send it from a contact or a deal, or from a workflow step.

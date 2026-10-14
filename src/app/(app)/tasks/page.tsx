@@ -3,6 +3,7 @@ import { AppLink } from "@/components/app-link";
 import { Collapsible } from "@/components/collapsible";
 import { DoneButton, TaskEditForm } from "@/components/contact-forms";
 import { EmptyState } from "@/components/empty-state";
+import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
 import { SelectField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -46,7 +47,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="page-title">My tasks</h1>
+      <PageHeader title="My tasks" intro="Your open tasks across every client, soonest due first." />
       <form aria-label="Filter tasks" action="/tasks" method="get" className="flex flex-wrap items-end gap-3">
         <SelectField label="Client" id="client" defaultValue={clientId ? String(clientId) : ""}>
           <option value="">All clients</option>

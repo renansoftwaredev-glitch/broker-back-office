@@ -130,3 +130,16 @@ test("the usage notice has one status line per metric that is near or at its cap
   expect(html({ ai_messages: { used: 1500, included: 1500 } })).toContain("Written replies and drafts: all 1,500 for this month are used. More come on the 1st, or sooner if the plan changes.");
   expect(html({ ai_messages: { used: 900, included: 0 } })).toBe(""); // no AI tier: nothing to warn about
 });
+
+test("every page shows the notice from 90% or at the cap; Home and Plan add the lines from 80% (Task 96e, decision 3)", () => {
+  const html = (band: "high" | "near", u: Parameters<typeof UsageNotice>[0]["usage"]) => renderToStaticMarkup(UsageNotice({ usage: u, band }) ?? null);
+  const near = { ai_messages: { used: 1200, included: 1500 } }; // 80%
+  const high = { ai_messages: { used: 1350, included: 1500 } }; // 90%
+  const full = { ai_voice_minutes: { used: 300, included: 300 } };
+  expect(html("high", near)).toBe("");
+  expect(html("near", near)).toContain("1,200 of 1,500");
+  expect(html("high", high)).toContain("1,350 of 1,500");
+  expect(html("near", high)).toBe("");
+  expect(html("high", full)).toContain("all 300");
+  expect(html("near", full)).toBe("");
+});

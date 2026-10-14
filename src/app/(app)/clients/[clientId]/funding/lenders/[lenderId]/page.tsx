@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
+import { PageHeader } from "@/components/page-header";
 import { Collapsible } from "@/components/collapsible";
 import { Details, Section } from "@/components/contact-sections";
 import { AgreementForm, type AgreementRow, AgreementTermsList } from "@/components/funding/agreement-form";
@@ -106,10 +107,7 @@ export default async function LenderPage({ params }: PageProps<"/clients/[client
   return (
     <div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-col gap-2">
-        <AppLink href={`/clients/${client.id}/funding/lenders`} className="w-fit text-sm">
-          Back to lenders
-        </AppLink>
-        <h1 className="page-title min-w-0 break-words">{lender.name}</h1>
+        <PageHeader back={{ href: `/clients/${client.id}/funding/lenders`, label: "Lenders" }} title={lender.name} />
         <p className="text-sm">
           <LenderStatusText status={status} hasActiveAgreement={hasActiveAgreement} joinHref={programs[0] ? programHref(client.id, programs[0].key) : null} />
         </p>

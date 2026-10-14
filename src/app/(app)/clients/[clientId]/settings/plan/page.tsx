@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { ClientPlanForm, OwnAccountForm } from "@/components/client-plan-form";
-import { AiUse } from "@/components/usage-notice";
+import { AiUse, UsageNotice } from "@/components/usage-notice";
 import { canManageBilling, getAgencyRole, getClient, getMemberRoles, parseId, row } from "@/lib/data/load";
 import { getEntitlements } from "@/lib/plans/entitlements";
 import { AI_TIERS, defaultFeeChoice, moduleReason, newClientNotice, offerSetup, planFeeCents } from "@/lib/plans/setup";
@@ -48,6 +48,8 @@ export default async function PlanSettingsPage({ params, searchParams }: PagePro
 
   return (
     <div className="flex flex-col gap-6">
+      {/* the allowance from 80% (Task 96e, decision 3; from 90% the client layout shows it on every page) */}
+      <UsageNotice usage={entitlements.usage} band="near" />
       {notice && <p role="status" className="card max-w-3xl p-4 text-sm font-medium">{notice}</p>}
       {unreadable && <p className="card max-w-3xl p-4 text-sm font-medium">{UNREADABLE_OFFER}</p>}
       {held.internal ? (

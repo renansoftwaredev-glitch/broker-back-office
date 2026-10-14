@@ -2,6 +2,7 @@ import { Kanban } from "lucide-react";
 import Link from "next/link";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
+import { PageHeader } from "@/components/page-header";
 import { PipelineBoard } from "@/components/pipeline-board";
 import { StatusBadge } from "@/components/status-badge";
 import { one, param, parseId, rows } from "@/lib/data/load";
@@ -12,7 +13,10 @@ import { positiveInt } from "@/lib/ids";
 import { ownerInitials } from "@/lib/pipelines/board";
 import { createServerSupabase } from "@/lib/supabase/server";
 
-export const metadata = { title: "Pipelines" };
+export const metadata = { title: "Deals" };
+
+// "Deals" on screen (Task 96g, direction §3.6); the address, the tables and the board's pipeline tabs keep their names.
+const INTRO = "Every job or sale in progress, by stage. Drag a deal or use its card to move it.";
 
 const DEAL_LIMIT = 500;
 const VIEWS = [
@@ -50,7 +54,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
   if (!pipeline) {
     return (
       <div className="flex flex-col gap-4">
-        <h1 className="page-title">Pipelines</h1>
+        <PageHeader title="Deals" intro={INTRO} />
         <p>This client has no pipelines yet. They come from its industry pack.</p>
       </div>
     );
@@ -71,7 +75,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="page-title">Pipelines</h1>
+      <PageHeader title="Deals" intro={INTRO} />
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b">
         <nav aria-label="Pipelines">
           <ul className="flex flex-wrap gap-x-5">

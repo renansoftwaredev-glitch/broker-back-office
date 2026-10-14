@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { AppLink } from "@/components/app-link";
 import { ClientList } from "@/components/client-list";
+import { PageHeader } from "@/components/page-header";
 import { buttonVariants } from "@/components/ui/button";
 import type { DeletedClient } from "@/lib/clients/trash";
 import { canManageBilling, getClients, getDeletedClients, getMemberRoles, param, rows } from "@/lib/data/load";
@@ -32,14 +33,17 @@ export default async function ClientsPage({ searchParams }: PageProps<"/clients"
   ];
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="page-title">Clients</h1>
-        {admin && (
-          <Link href="/clients/new" className={buttonVariants()}>
-            New client
-          </Link>
-        )}
-      </div>
+      <PageHeader
+        title="Clients"
+        intro="Every business this agency runs. Open one to work inside it."
+        actions={
+          admin && (
+            <Link href="/clients/new" className={buttonVariants()}>
+              New client
+            </Link>
+          )
+        }
+      />
       {owned.size > 0 && (
         <nav aria-label="Client views" className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
           {views.map(([href, words, current]) => (

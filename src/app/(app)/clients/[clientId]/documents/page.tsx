@@ -1,6 +1,7 @@
 import { FileSignature, SearchX } from "lucide-react";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
+import { PageHeader } from "@/components/page-header";
 import { SigningTable } from "@/components/signing-events";
 import { SelectField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -25,12 +26,12 @@ export default async function DocumentsPage({ params, searchParams }: PageProps<
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="page-title">Documents</h1>
-        <p className="meta">Documents sent for signature. Send one from a contact or a deal.</p>
-        {/* Task 85b */}
-        <AppLink href={`${base}/templates`} className="w-fit text-sm">Templates</AppLink>
-      </div>
+      <PageHeader
+        title="Documents"
+        intro="Documents sent for signature and the templates they come from. Send one from a contact or a deal."
+        // Task 85b
+        actions={<AppLink href={`${base}/templates`} className="text-sm">Templates</AppLink>}
+      />
       <form aria-label="Filter documents" action={base} method="get" className="flex flex-wrap items-end gap-3">
         <SelectField label="Status" id="status" defaultValue={filter}>
           {SIGNING_FILTERS.map(([value, words]) => (

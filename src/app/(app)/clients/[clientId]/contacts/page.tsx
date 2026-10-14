@@ -4,6 +4,7 @@ import { AppLink } from "@/components/app-link";
 import { ContactList } from "@/components/contact-list";
 import { ContactTable } from "@/components/contact-table";
 import { EmptyState } from "@/components/empty-state";
+import { PageHeader } from "@/components/page-header";
 import { SelectField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { searchContacts } from "@/lib/actions/contacts";
@@ -99,17 +100,20 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="page-title">Contacts</h1>
-        <div className="flex flex-wrap gap-2">
-          <Link href={`${base}/new`} className={buttonVariants()}>
-            Add contact
-          </Link>
-          <Link href={`${base}/import`} className={buttonVariants({ variant: "outline" })}>
-            Import CSV
-          </Link>
-        </div>
-      </div>
+      <PageHeader
+        title="Contacts"
+        intro="Everyone this business talks to: leads, customers and past customers."
+        actions={
+          <>
+            <Link href={`${base}/import`} className={buttonVariants({ variant: "outline" })}>
+              Import CSV
+            </Link>
+            <Link href={`${base}/new`} className={buttonVariants()}>
+              Add contact
+            </Link>
+          </>
+        }
+      />
 
       {segmentId && (tag || ownerParam) && <p role="status" className="text-sm">The tag and owner do not apply while a segment is chosen.</p>}
       {problem && <p role="alert" className="text-destructive">{problem}</p>}

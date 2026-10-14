@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
+import { PageHeader } from "@/components/page-header";
 import { ContactAppointments } from "@/components/contact-appointments";
 import { InvoiceList } from "@/components/invoice-list";
 import { isStatusOnly } from "@/lib/automation/content";
@@ -142,13 +143,11 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   // then the timeline, then the work on it (tasks, deals). The DOM order is the visual order and the focus order.
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <AppLink href={`/clients/${clientId}/contacts`} className="w-fit text-sm">Back to contacts</AppLink>
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <h1 className="page-title min-w-0 break-words">{name}</h1>
-          <DeleteContactButton clientId={clientId} contactId={contactId} name={name} />
-        </div>
-      </div>
+      <PageHeader
+        back={{ href: `/clients/${clientId}/contacts`, label: "Contacts" }}
+        title={name}
+        actions={<DeleteContactButton clientId={clientId} contactId={contactId} name={name} />}
+      />
 
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 min-[1400px]:grid-cols-[316px_minmax(0,1fr)_328px]">
         <div className="flex min-w-0 flex-col gap-6">

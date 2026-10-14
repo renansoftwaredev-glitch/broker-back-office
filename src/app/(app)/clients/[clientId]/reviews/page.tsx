@@ -1,6 +1,7 @@
 import { MessageSquareText } from "lucide-react";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
+import { PageHeader } from "@/components/page-header";
 import { AutoReplySwitch, ReviewList } from "@/components/review-list";
 import { locationNote } from "@/lib/connectors/google/spec";
 import { googleRatings, REVIEW_DAYS } from "@/lib/dashboard/summary";
@@ -47,15 +48,15 @@ export default async function ReviewsPage({ params }: PageProps<"/clients/[clien
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="page-title">Reviews</h1>
-        {chosen.length > 0 && (
-          <p className="meta">
-            New reviews (last {REVIEW_DAYS} days): {recent.count ?? 0} · {googleRatings(chosen.map((l) => ({ ...l, average_rating: l.average_rating === null ? null : Number(l.average_rating) }))).join(" · ")}
-          </p>
-        )}
-        <AppLink href={`/clients/${clientId}/settings/connections`} className="w-fit text-sm">Business Profile locations</AppLink>
-      </div>
+      <PageHeader
+        title="Reviews"
+        intro="What customers say about this business on Google, and the replies to them."
+        meta={
+          chosen.length > 0 &&
+          `New reviews (last ${REVIEW_DAYS} days): ${recent.count ?? 0} · ${googleRatings(chosen.map((l) => ({ ...l, average_rating: l.average_rating === null ? null : Number(l.average_rating) }))).join(" · ")}`
+        }
+        actions={<AppLink href={`/clients/${clientId}/settings/connections`} className="text-sm">Business Profile locations</AppLink>}
+      />
       {notes.length > 0 && (
         <ul role="status" className="card flex max-w-3xl flex-col gap-1 p-4 text-sm font-medium">
           {notes.map((note) => <li key={note}>{note}</li>)}

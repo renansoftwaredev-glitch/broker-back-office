@@ -1,4 +1,5 @@
 import { type Approval, ApprovalList } from "@/components/approval-card";
+import { PageHeader } from "@/components/page-header";
 import { ratingWords } from "@/lib/connectors/google/spec";
 import { contactName } from "@/lib/contacts/phone";
 import { getClient, parseId, rows } from "@/lib/data/load";
@@ -53,10 +54,11 @@ export default async function ApprovalsPage({ params }: PageProps<"/clients/[cli
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h1 className="page-title">Approvals</h1>
-        <p className="meta">Messages a workflow waits on before it sends them. {plural(approvals.length, "message")} waiting for you.</p>
-      </div>
+      <PageHeader
+        title="Approvals"
+        intro="Messages a workflow waits on before it sends them."
+        meta={`${plural(approvals.length, "message")} waiting for you.`}
+      />
       <ApprovalList approvals={approvals} />
     </div>
   );

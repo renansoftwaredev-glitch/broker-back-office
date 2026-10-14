@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
+import { PageHeader } from "@/components/page-header";
 import { Details, Section } from "@/components/contact-sections";
 import { InPersonButton, SendAgainButton, SignedCopyButton, VoidButton } from "@/components/signing-buttons";
 import { SigningEvents } from "@/components/signing-events";
@@ -76,10 +77,7 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <AppLink href={`/clients/${clientId}/documents`} className="w-fit text-sm">Back to documents</AppLink>
-        <h1 className="page-title min-w-0 break-words">{request.title}</h1>
-      </div>
+      <PageHeader back={{ href: `/clients/${clientId}/documents`, label: "Documents" }} title={request.title} />
 
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-6">

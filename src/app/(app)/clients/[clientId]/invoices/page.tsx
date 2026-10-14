@@ -1,6 +1,7 @@
 import { Receipt } from "lucide-react";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
+import { PageHeader } from "@/components/page-header";
 import { SelectField, TextField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { isStatusOnly } from "@/lib/automation/content";
@@ -15,7 +16,9 @@ import { FILTER_WORDS, filterQuery, INVOICE_FILTERS, invoiceStateWords, paymentS
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
 
-export const metadata = { title: "Invoices" };
+export const metadata = { title: "Payments" };
+
+const INTRO = "Invoices you sent, what is owed and what came in.";
 
 const PAGE_SIZE = 100;
 const TOTAL_WORDS = { draft: "Draft", due: "Due", overdue: "Overdue", received: "Received" } as const;
@@ -33,7 +36,7 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
   const page = (positiveInt(param(query.page)) ?? 1) - 1;
   const [client, powers] = await Promise.all([getClient(clientId), getClientPowers(clientId)]);
   const base = `/clients/${clientId}/invoices`;
-  const heading = <h1 className="page-title">Invoices</h1>;
+  const heading = <PageHeader title="Payments" intro={INTRO} />;
   if (isStatusOnly(client.pack_key) && !powers.money)
     return (
       <div className="flex flex-col gap-6">
@@ -55,12 +58,23 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {heading}
-        <a href={`${base}/export${filterQuery(filters)}`} className={buttonVariants({ variant: "outline" })} download>
-          Export CSV
-        </a>
-      </div>
+      <PageHeader
+        title="Payments"
+        intro={INTRO}
+        actions={
+          <>
+            {/* the payment provider and invoice defaults live in Settings, for owners and admins (direction §3.5) */}
+            {powers.admin && (
+              <AppLink href={`/clients/${clientId}/settings/payments`} className="text-sm">
+                Payment settings
+              </AppLink>
+            )}
+            <a href={`${base}/export${filterQuery(filters)}`} className={buttonVariants({ variant: "outline" })} download>
+              Export CSV
+            </a>
+          </>
+        }
+      />
 
       <section aria-labelledby="totals-title" className="flex flex-col gap-2">
         <h2 id="totals-title" className="section-title">

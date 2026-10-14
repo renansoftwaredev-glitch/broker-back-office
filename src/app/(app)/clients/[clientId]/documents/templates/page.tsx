@@ -1,5 +1,6 @@
 import { FileStack } from "lucide-react";
 import { AppLink } from "@/components/app-link";
+import { PageHeader } from "@/components/page-header";
 import { EmptyState } from "@/components/empty-state";
 import { ArchiveTemplateButton } from "@/components/signing-buttons";
 import { buttonVariants } from "@/components/ui/button";
@@ -25,11 +26,11 @@ export default async function TemplatesPage({ params }: PageProps<"/clients/[cli
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <AppLink href={`/clients/${clientId}/documents`} className="w-fit text-sm">Back to documents</AppLink>
-        <h1 className="page-title">Templates</h1>
-        <p className="meta">A template is a document with its signers and fields placed, ready to send from a contact, a deal or a workflow.</p>
-      </div>
+      <PageHeader
+        back={{ href: `/clients/${clientId}/documents`, label: "Documents" }}
+        title="Templates"
+        intro="A template is a document with its signers and fields placed, ready to send from a contact, a deal or a workflow."
+      />
       {powers.admin ? (
         <AppLink href={`${base}/new`} className={buttonVariants() + " w-fit"}>
           New template
