@@ -46,6 +46,10 @@ export const REASON_TEXT: Record<string, string> = {
   NO_CONTACT: "the run has no contact to send it to",
   NO_PHONE: "they have no phone number",
   NO_EMAIL: "they have no email address",
+  // a one-off message's outcome (Task 38, one-off.ts): never stored, said in the form
+  SEND_FAILED: "the message was not sent",
+  SEND_UNKNOWN: "it is not known whether the message was sent",
+  ALREADY_FAILED: "this message was not sent; open the form again to send a new one",
   MISSING_VALUE: "a value in the message is empty",
   UNKNOWN_PLACEHOLDER: "the message names a value that does not exist",
   CLIENT_COPY_CLAIM: "the message breaks the funding copy rules",
