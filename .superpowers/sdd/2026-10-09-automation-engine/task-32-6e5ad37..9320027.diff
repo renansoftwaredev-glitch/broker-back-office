@@ -1,0 +1,2202 @@
+9320027 test(design): Approvals is a route word of the app's links
+ffa0a08 test(engine): the approval step no longer stands in for a step that cannot run
+a9dec30 feat(workflows): approval step with edits, timeout that never sends, approvals page
+ccd4c35 feat(engine): the approval step waits for a person, sends only the approved text, and a timeout never sends
+e9962a7 feat(db): enrollment_approve and approvals_waiting for the approval step
+ .../(app)/clients/[clientId]/approvals/page.tsx    |  62 +++++++++
+ src/app/(app)/layout.tsx                           |  19 ++-
+ src/components/app-sidebar.tsx                     |  21 ++-
+ src/components/approval-card.tsx                   | 127 +++++++++++++++++
+ src/components/contact-automations.tsx             |   7 +-
+ src/lib/actions/approvals.ts                       |  38 +++++
+ src/lib/actions/common.ts                          |   5 +
+ src/lib/automation/definition.ts                   |  18 ++-
+ src/lib/automation/describe.ts                     |  15 +-
+ src/lib/automation/load.ts                         |  10 +-
+ src/lib/automation/publish-check.ts                |   4 +-
+ src/lib/automation/step.ts                         | 115 +++++++++++++--
+ src/lib/automation/test-run.ts                     |  10 +-
+ src/lib/database.types.ts                          |   8 ++
+ src/lib/shell.ts                                   |   4 +-
+ supabase/migrations/20261014121639_approvals.sql   | 148 ++++++++++++++++++++
+ supabase/tests/approvals.test.sql                  | 129 +++++++++++++++++
+ tests/e2e/approvals.spec.ts                        |  85 +++++++++++
+ tests/e2e/design.spec.ts                           |   6 +-
+ tests/e2e/users.ts                                 |  39 ++++++
+ tests/integration/approvals.test.ts                | 155 +++++++++++++++++++++
+ tests/integration/engine.test.ts                   |   7 +-
+ tests/unit/app-layout.test.ts                      |  22 ++-
+ tests/unit/automation/definition.test.ts           |   9 +-
+ tests/unit/automation/publish-check.test.ts        |  11 ++
+ tests/unit/automation/test-run.test.ts             |  14 ++
+ 26 files changed, 1043 insertions(+), 45 deletions(-)
+diff --git a/src/app/(app)/clients/[clientId]/approvals/page.tsx b/src/app/(app)/clients/[clientId]/approvals/page.tsx
+new file mode 100644
+index 0000000..78623b3
+--- /dev/null
++++ b/src/app/(app)/clients/[clientId]/approvals/page.tsx
+@@ -0,0 +1,62 @@
++import { type Approval, ApprovalList } from "@/components/approval-card";
++import { ratingWords } from "@/lib/connectors/google/spec";
++import { contactName } from "@/lib/contacts/phone";
++import { getClient, parseId, rows } from "@/lib/data/load";
++import { formatDateTime, plural } from "@/lib/format";
++import { createServerSupabase } from "@/lib/supabase/server";
++
++export const metadata = { title: "Approvals" };
++
++// Approvals (engine Task 32): the messages workflows of this client wait on that the viewer can decide (approvals_waiting: owners and
++// admins for an owner-or-admin step, the named person for one that names them), oldest first, each with its drafts to edit, "Approve and
++// send" and "Reject". A client in Deleted is out of reach, so its approvals never show.
++export default async function ApprovalsPage({ params }: PageProps<"/clients/[clientId]/approvals">) {
++  const clientId = parseId((await params).clientId);
++  const supabase = await createServerSupabase();
++  const [client, waiting] = await Promise.all([getClient(clientId), supabase.rpc("approvals_waiting", { p_client_id: clientId })]);
++  const list = rows(waiting, "load the approvals");
++  const ids = (pick: (a: (typeof list)[number]) => number | null) => [...new Set(list.flatMap((a) => (pick(a) === null ? [] : [pick(a)!])))];
++  const contactIds = ids((a) => a.contact_id);
++  const reviewIds = ids((a) => (a.subject_type === "review" ? a.subject_id : null));
++  const [workflows, contacts, reviews] = await Promise.all([
++    supabase.from("workflows").select("id, name").eq("client_id", clientId).in("id", ids((a) => a.workflow_id)),
++    supabase.from("contacts").select("id, first_name, last_name, email, phone").eq("client_id", clientId).in("id", contactIds),
++    supabase.from("reviews").select("id, rating, reviewed_at, comment").eq("client_id", clientId).in("id", reviewIds),
++  ]);
++  const names = new Map(rows(workflows, "load the workflows").map((w) => [w.id, w.name]));
++  const people = new Map(rows(contacts, "load the contacts").map((c) => [c.id, contactName(c)]));
++  const kept = new Map(rows(reviews, "load the reviews").map((r) => [r.id, r]));
++  const when = (iso: string) => formatDateTime(iso, client.timezone);
++
++  const approvals: Approval[] = list.map((a) => {
++    const drafts = a.drafts && typeof a.drafts === "object" && !Array.isArray(a.drafts) ? a.drafts : {};
++    const review = a.subject_type === "review" ? kept.get(a.subject_id) : undefined;
++    return {
++      key: `${a.enrollment_id}:${a.node_id}`,
++      enrollmentId: a.enrollment_id,
++      nodeId: a.node_id,
++      contact: a.contact_id === null ? null : { name: people.get(a.contact_id) ?? "A contact", href: `/clients/${clientId}/contacts/${a.contact_id}` },
++      workflow: names.get(a.workflow_id) ?? "A workflow",
++      // a review run (Task 31b) shows the review by its date and rating, never by the reviewer's name
++      review:
++        a.subject_type !== "review"
++          ? null
++          : review
++            ? { line: `Review from ${review.reviewed_at ? when(review.reviewed_at) : "a date not given"}, ${ratingWords(review.rating)}`, comment: review.comment, gone: false }
++            : { line: "A review", comment: null, gone: true },
++      since: a.since ? when(a.since) : null,
++      decideBy: when(a.timeout_at),
++      drafts: Object.entries(drafts).flatMap(([name, text]) => (typeof text === "string" ? [{ name, text }] : [])),
++    };
++  });
++
++  return (
++    <div className="flex flex-col gap-6">
++      <div className="flex flex-col gap-1">
++        <h1 className="page-title">Approvals</h1>
++        <p className="meta">Messages a workflow waits on before it sends them. {plural(approvals.length, "message")} waiting for you.</p>
++      </div>
++      <ApprovalList approvals={approvals} />
++    </div>
++  );
++}
+diff --git a/src/app/(app)/layout.tsx b/src/app/(app)/layout.tsx
+index 6859ec0..a60b34f 100644
+--- a/src/app/(app)/layout.tsx
++++ b/src/app/(app)/layout.tsx
+@@ -20,28 +20,37 @@ export default async function AppLayout({ children }: { children: React.ReactNod
+   // The sidebar must not take the page down: (app)/error.tsx sits below this layout and cannot catch what it throws. A failed read
+   // leaves the sidebar with no clients (the Agency links still work). Only the error code is logged: the message can carry row values.
+   // A failed roles read (getMemberRoles logs its code) leaves Plans and prices and Incidents out. `owner` shows the owners-only Incidents item.
+   const [clients, packs, roles] = await shell;
+   const offer = canManageBilling(roles);
+   const owner = roles.some((member) => member.role === "owner");
+   if (clients.error || packs.error) console.error("could not load the sidebar", { code: (clients.error ?? packs.error)?.code });
+   const listed = toSidebarClients(clients.error ? [] : (clients.data ?? []), packs.error ? [] : (packs.data ?? []));
+   // What each listed client's plan turns on, in one read. loadEntitlements logs a failed call's code and answers an empty map; a load that
+   // throws is caught here as the roles read is. Either way every client keeps only its core items, so a gated item is hidden, never shown.
+-  const entitlements = await loadEntitlements(supabase, listed.map((client) => client.id)).catch((error: unknown) => {
+-    console.error("could not load the plans of the listed clients", { code: error instanceof Error ? error.name : "UNKNOWN" });
+-    return new Map<number, Entitlements>();
+-  });
++  // and the approvals each client has waiting for this user (engine Task 32: the sidebar's count; null = every client they reach). A failed
++  // read shows no count, never a wrong one.
++  const [entitlements, waiting] = await Promise.all([
++    loadEntitlements(supabase, listed.map((client) => client.id)).catch((error: unknown) => {
++      console.error("could not load the plans of the listed clients", { code: error instanceof Error ? error.name : "UNKNOWN" });
++      return new Map<number, Entitlements>();
++    }),
++    supabase.rpc("approvals_waiting", { p_client_id: null as unknown as number }).select("client_id"),
++  ]);
++  if (waiting.error) console.error("could not count the approvals", { code: waiting.error.code });
++  const approvals = new Map<number, number>();
++  for (const { client_id } of waiting.data ?? []) approvals.set(client_id, (approvals.get(client_id) ?? 0) + 1);
+   // The sidebar and the top bar are client components, so their props reach the browser: they get the module part only, never `usage`.
+   const sidebarClients = listed.map((client) => {
+     const own = entitlements.get(client.id);
+-    return own ? { ...client, entitlements: { all: own.all, modules: own.modules } } : client;
++    const counted = { ...client, approvals: approvals.get(client.id) ?? 0 };
++    return own ? { ...counted, entitlements: { all: own.all, modules: own.modules } } : counted;
+   });
+ 
+   return (
+     <>
+       <a
+         href="#main"
+         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2"
+       >
+         Skip to content
+       </a>
+diff --git a/src/components/app-sidebar.tsx b/src/components/app-sidebar.tsx
+index d497bc3..54186f0 100644
+--- a/src/components/app-sidebar.tsx
++++ b/src/components/app-sidebar.tsx
+@@ -1,14 +1,14 @@
+ "use client";
+ 
+ import {
+-  BadgeCheck, Building2, ChartNoAxesCombined, Check, ChevronsUpDown, Compass, FilePenLine, Gauge, HandCoins, Landmark, LayoutDashboard, ListChecks, type LucideIcon, Package, Receipt, ScrollText, Settings, ShieldAlert, SquareKanban, Tags,
++  BadgeCheck, Building2, ChartNoAxesCombined, Check, ChevronsUpDown, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Landmark, LayoutDashboard, ListChecks, type LucideIcon, Package, Receipt, ScrollText, Settings, ShieldAlert, SquareKanban, Tags,
+   UserCog, Users, Workflow,
+ } from "lucide-react";
+ import Image from "next/image";
+ import Link from "next/link";
+ import { usePathname, useRouter } from "next/navigation";
+ import { useEffect, useId, useRef } from "react";
+ import { cn } from "cn";
+ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+ import type { ModuleKey } from "@/lib/proposals/modules";
+@@ -20,22 +20,23 @@ import { clientIdIn, clientNav, currentClient, monogram, type SidebarClient } fr
+ // `owner`: the user is an owner somewhere, so Incidents is there too (owners only, Funding Task 17).
+ export function AppSidebar({ clients, offer, owner }: { clients: SidebarClient[]; offer: boolean; owner: boolean }) {
+   return (
+     <aside className="sticky top-0 hidden h-dvh w-18 shrink-0 border-r border-sidebar-border bg-sidebar md:block xl:w-64">
+       <SidebarContent clients={clients} rail offer={offer} owner={owner} />
+     </aside>
+   );
+ }
+ 
+ type Current = "page" | "true" | undefined;
+-// `module`: the item shows only when the client's plan holds it (spec §8); an item without one is always shown.
+-type Item = { href: string; label: string; icon: LucideIcon; current: Current; module?: ModuleKey };
++// `module`: the item shows only when the client's plan holds it (spec §8); an item without one is always shown. `count`: a number waiting
++// there (Approvals, engine Task 32), shown when above zero and part of the link's name.
++type Item = { href: string; label: string; icon: LucideIcon; current: Current; module?: ModuleKey; count?: number };
+ 
+ // Client ids whose pages were opened before the layout's client list had them. The refresh is asked for once per id, however many
+ // sidebars (the rail and the sheet) are on the page and however often they render.
+ const refreshedFor = new Set<number>();
+ 
+ export function SidebarContent({ clients, rail, offer, owner }: { clients: SidebarClient[]; rail: boolean; offer: boolean; owner: boolean }) {
+   const pathname = usePathname();
+   const router = useRouter();
+   const root = useRef<HTMLDivElement>(null);
+   const id = clientIdIn(pathname);
+@@ -54,20 +55,22 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
+   const clientItems: Item[] =
+     id === undefined
+       ? []
+       : [
+           // a funding client's Funding HQ comes first (Funding Task 29, spec §9.3)
+           ...(client?.packKey === "funding" ? [{ href: `${base}/funding`, label: "Funding HQ", icon: ChartNoAxesCombined, current: mark(`${base}/funding`) }] : []),
+           { href: base, label: "Dashboard", icon: LayoutDashboard, current: mark(base) },
+           { href: `${base}/contacts`, label: "Contacts", icon: Users, current: mark(`${base}/contacts`, true) },
+           { href: `${base}/pipelines`, label: "Pipelines", icon: SquareKanban, current: mark(`${base}/pipelines`, true) },
+           { href: `${base}/workflows`, label: "Workflows", icon: Workflow, current: mark(`${base}/workflows`, true) },
++          // messages workflows wait on before they send them (engine Task 32), with how many wait for this user
++          { href: `${base}/approvals`, label: "Approvals", icon: CircleCheck, current: mark(`${base}/approvals`), count: client?.approvals ?? 0 },
+           // documents sent for signature (engine Task 84b)
+           { href: `${base}/documents`, label: "Documents", icon: FilePenLine, current: mark(`${base}/documents`, true) },
+           // the client's invoices, their totals and its payments (engine Task 34a)
+           { href: `${base}/invoices`, label: "Invoices", icon: Receipt, current: mark(`${base}/invoices`, true) },
+           // a funding client's lenders (Funding Task 21), program hub and broker profile (Task 22); not on credit-repair or any other pack,
+           // and only when the client's plan holds the lender hub (plans spec §9.4)
+           ...(client?.packKey === "funding"
+             ? [
+                 { href: `${base}/funding/lenders`, label: "Lenders", icon: HandCoins, current: mark(`${base}/funding/lenders`, true), module: "lender_hub" as const },
+                 { href: `${base}/funding/programs`, label: "Programs", icon: Compass, current: mark(`${base}/funding/programs`), module: "lender_hub" as const },
+@@ -214,39 +217,47 @@ function NavGroup({ label, items, rail }: { label: string; items: Item[]; rail:
+         {items.map((item) => (
+           <li key={item.href}>
+             <NavLink item={item} rail={rail} />
+           </li>
+         ))}
+       </ul>
+     </div>
+   );
+ }
+ 
+-function NavLink({ item: { href, label, icon: Icon, current }, rail }: { item: Item; rail: boolean }) {
++function NavLink({ item: { href, label, icon: Icon, current, count }, rail }: { item: Item; rail: boolean }) {
+   const className = cn(
+     "flex h-9 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors",
+     current
+       ? "bg-sidebar-accent text-sidebar-accent-foreground shadow-[inset_0_0_0_1px_var(--sidebar-border)]"
+       : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+     rail && "max-xl:justify-center max-xl:px-0",
+   );
+   const content = (
+     <>
+       <Icon aria-hidden="true" className={cn("size-[18px] shrink-0", current ? "text-sidebar-primary" : "text-sidebar-muted")} />
+       <span className={cn("truncate", rail && "max-xl:sr-only")}>{label}</span>
++      {!!count && (
++        <>
++          <span aria-hidden="true" className={cn("ml-auto rounded-full bg-sidebar-primary px-1.5 text-xs leading-5 font-semibold text-sidebar", rail && "max-xl:hidden")}>
++            {count}
++          </span>
++          <span className="sr-only"> ({count} waiting)</span>
++        </>
++      )}
+     </>
+   );
+   if (!rail)
+     return (
+       <Link href={href} aria-current={current} className={className}>
+         {content}
+       </Link>
+     );
+   return (
+     <Tooltip>
+       <TooltipTrigger render={<Link href={href} aria-current={current} className={className} />}>{content}</TooltipTrigger>
+       <TooltipContent side="right" className="xl:hidden">
+-        {label}
++        {count ? `${label} (${count} waiting)` : label}
+       </TooltipContent>
+     </Tooltip>
+   );
+ }
+diff --git a/src/components/approval-card.tsx b/src/components/approval-card.tsx
+new file mode 100644
+index 0000000..a773f51
+--- /dev/null
++++ b/src/components/approval-card.tsx
+@@ -0,0 +1,127 @@
++"use client";
++
++import { CircleCheck } from "lucide-react";
++import { useRouter } from "next/navigation";
++import { type FormEvent, useState } from "react";
++import { AppLink } from "@/components/app-link";
++import { EmptyState } from "@/components/empty-state";
++import { FormError, TextAreaField } from "@/components/text-field";
++import { Button } from "@/components/ui/button";
++import { useSubmit } from "@/components/use-submit";
++import { decideApproval } from "@/lib/actions/approvals";
++
++// The Approvals page's list (engine Task 32): each message a workflow waits on, with who it is for, the workflow, the review it answers
++// (a review run: its date and rating, never the reviewer's name), when it must be decided by, and its drafts in editable boxes. "Approve and
++// send" sends the text as it reads in the box (one click after an edit); "Reject" ends the run and sends nothing. The message about the
++// last decision lives in the list, so it outlives the card it was about (and the list itself, when it was the last one).
++
++export type Approval = {
++  key: string;
++  enrollmentId: number;
++  nodeId: string;
++  contact: { name: string; href: string } | null;
++  workflow: string;
++  review: { line: string; comment: string | null; gone: boolean } | null;
++  since: string | null;
++  decideBy: string;
++  drafts: { name: string; text: string }[];
++};
++
++export function ApprovalList({ approvals }: { approvals: Approval[] }) {
++  const [status, setStatus] = useState("");
++  return (
++    <section aria-labelledby="approvals-title" className="flex flex-col gap-4">
++      <h2 id="approvals-title" className="sr-only">Messages waiting</h2>
++      <p role="status" className="min-h-5 text-sm">{status}</p>
++      {approvals.length === 0 ? (
++        <EmptyState icon={CircleCheck} title="Nothing waiting for approval">
++          When a workflow has an approval step, the message waits here for you before it is sent.
++        </EmptyState>
++      ) : (
++        approvals.map((approval) => <ApprovalCard key={approval.key} approval={approval} onDone={setStatus} />)
++      )}
++    </section>
++  );
++}
++
++function ApprovalCard({ approval, onDone }: { approval: Approval; onDone: (status: string) => void }) {
++  const router = useRouter();
++  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
++  const id = `approval-${approval.enrollmentId}`;
++  const who = approval.contact?.name ?? "this review";
++
++  async function decide(approve: boolean, form: HTMLFormElement) {
++    onDone("");
++    const values = new FormData(form);
++    // only the drafts a person changed are edits
++    const edits = Object.fromEntries(
++      approval.drafts.flatMap((draft) => {
++        const text = String(values.get(`draft-${draft.name}`) ?? "");
++        return text.replace(/\r\n?/g, "\n") === draft.text ? [] : [[draft.name, text]];
++      }),
++    );
++    if (!(await submit(() => decideApproval({ enrollment_id: approval.enrollmentId, node_id: approval.nodeId, approve, edits: approve ? edits : {} })))) return;
++    onDone(approve ? `Approved: the message for ${who} goes out within a minute.` : `Rejected: nothing will be sent to ${who}.`);
++    router.refresh();
++  }
++
++  function onSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    void decide(true, event.currentTarget);
++  }
++
++  return (
++    <article aria-labelledby={`${id}-title`} className="card flex max-w-3xl flex-col gap-3 p-5">
++      <div className="flex flex-col gap-1">
++        <h3 id={`${id}-title`} className="section-title">
++          {approval.contact ? (
++            <>
++              Message for <AppLink href={approval.contact.href}>{approval.contact.name}</AppLink>
++            </>
++          ) : (
++            "Reply to a review"
++          )}
++        </h3>
++        <p className="meta">
++          Workflow: {approval.workflow}
++          {approval.since ? ` · Waiting since ${approval.since}` : ""} · Decide by {approval.decideBy}, or nothing is sent
++        </p>
++      </div>
++      {approval.review && (
++        <div className="max-w-prose border-l-2 pl-3">
++          <p className="font-medium">{approval.review.line}</p>
++          {approval.review.gone ? (
++            <p className="meta">This review is no longer kept (reviews are kept 30 days), so nothing will be posted.</p>
++          ) : approval.review.comment ? (
++            <p className="break-words whitespace-pre-line">{approval.review.comment}</p>
++          ) : (
++            <p className="meta">No words, a rating only.</p>
++          )}
++        </div>
++      )}
++      <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
++        {approval.drafts.length === 0 && <p className="meta">This step has no draft to edit. Approving lets the workflow go on.</p>}
++        {approval.drafts.map((draft) => (
++          <TextAreaField
++            key={draft.name}
++            id={`${id}-${draft.name}`}
++            name={`draft-${draft.name}`}
++            label={approval.drafts.length === 1 ? `Message for ${who}` : `Message for ${who}: ${draft.name.replaceAll("_", " ")}`}
++            defaultValue={draft.text}
++            maxLength={1_600}
++            rows={5}
++            error={fieldErrors[`edits.${draft.name}`] ?? null}
++            hint="Edit it if you like. What the box says is what is sent."
++          />
++        ))}
++        <div className="flex flex-wrap gap-2">
++          <Button type="submit" disabled={busy}>{busy ? "Saving…" : "Approve and send"}</Button>
++          <Button type="button" variant="outline" disabled={busy} onClick={(event) => void decide(false, event.currentTarget.form!)}>
++            Reject
++          </Button>
++        </div>
++        <FormError id={`${id}-error`} message={error} />
++      </form>
++    </article>
++  );
++}
+diff --git a/src/components/contact-automations.tsx b/src/components/contact-automations.tsx
+index dc49f10..67c9e05 100644
+--- a/src/components/contact-automations.tsx
++++ b/src/components/contact-automations.tsx
+@@ -3,21 +3,21 @@
+ import { type FormEvent, useState } from "react";
+ import { AppLink } from "@/components/app-link";
+ import { FormError, SelectField } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { markReplied, startManualRun } from "@/lib/actions/workflows";
+ 
+ // The contact page's "Automations" (engine Task 14): the contact's runs (workflow, status in words, step now, a link to the run's
+ // timeline) and "Start a workflow" for any member, offering the workflows that are on and start "from a contact". While a run is going,
+ // "Mark replied" (Task 23) sits beside them.
+ 
+-type Run = { id: number; workflow: string; status: string; step: string; href: string };
++type Run = { id: number; workflow: string; status: string; step: string; href: string; approval: string | null };
+ 
+ const OFFLINE = "Could not reach the server. Check your connection and try again.";
+ 
+ // Task 23: email replies land in the owner's inbox (the app sends email but cannot read replies), so a person marks a reply here. One click
+ // records it; the engine's next tick (within a minute) resumes runs waiting for a reply and ends the follow-ups that stop on one.
+ export function MarkReplied({ contactId }: { contactId: number }) {
+   const [busy, setBusy] = useState(false);
+   const [error, setError] = useState<string | null>(null);
+   const [notice, setNotice] = useState("");
+ 
+@@ -74,20 +74,25 @@ export function ContactAutomations({ contactId, runs, startable, open }: { conta
+         <p className="meta">Not in any workflow yet.</p>
+       ) : (
+         <ul aria-label="Workflow runs" className="flex flex-col divide-y text-sm">
+           {runs.map((run) => (
+             <li key={run.id} className="flex flex-col gap-0.5 py-2 [overflow-wrap:anywhere]">
+               <AppLink href={run.href} className="w-fit font-medium">
+                 {run.workflow}
+               </AppLink>
+               <span>{run.status}</span>
+               {run.step !== "—" && <span className="meta">{run.step}</span>}
++              {run.approval && (
++                <AppLink href={run.approval} className="w-fit">
++                  Waiting for approval: open Approvals
++                </AppLink>
++              )}
+             </li>
+           ))}
+         </ul>
+       )}
+       {open && <MarkReplied contactId={contactId} />}
+       {startable.length === 0 ? (
+         <p className="meta">No workflow can be started by hand. One can when it is on and starts from a contact.</p>
+       ) : (
+         <form method="post" aria-label="Start a workflow" noValidate onSubmit={start} className="flex flex-wrap items-end gap-3">
+           <div className="min-w-0 flex-1">
+diff --git a/src/lib/actions/approvals.ts b/src/lib/actions/approvals.ts
+new file mode 100644
+index 0000000..66fbb88
+--- /dev/null
++++ b/src/lib/actions/approvals.ts
+@@ -0,0 +1,38 @@
++"use server";
++
++import { z } from "zod";
++import { attempt, begin, dbFailure, recordId } from "./common";
++import type { ActionResult } from "./result";
++
++// The approval step (engine Task 32): a person approves or rejects a message a run waits on, with their own session. enrollment_approve
++// checks everything (who may decide, the drafts the step reviews, each edit's length, one decision per wait) and audits it; the engine's
++// next tick (within a minute) sends the approved text or ends the run.
++
++const MAX = 1_600;
++const schema = z.object({
++  enrollment_id: recordId("Choose a message"),
++  node_id: z.string().regex(/^n_[a-z0-9]{6,16}$/, "Choose a message"),
++  approve: z.boolean("Choose approve or reject"),
++  // the drafts a person changed, by name; a textarea sends CRLF line breaks, stored as LF
++  edits: z.record(
++    z.string().regex(/^[A-Za-z0-9_]{1,60}$/),
++    z
++      .string()
++      .transform((text) => text.replace(/\r\n?/g, "\n"))
++      .pipe(z.string().trim().min(1, "Write the message, or reject it").max(MAX, `Use ${MAX.toLocaleString("en-US")} characters or fewer`)),
++  ),
++});
++
++export async function decideApproval(input: { enrollment_id: number; node_id: string; approve: boolean; edits: Record<string, string> }): Promise<ActionResult<true>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(schema, input);
++    const { error } = await supabase.rpc("enrollment_approve", {
++      p_enrollment_id: data.enrollment_id,
++      p_node_id: data.node_id,
++      p_approve: data.approve,
++      p_edits: data.approve ? data.edits : {},
++    });
++    if (error) throw dbFailure(error, "save the decision");
++    return { ok: true, data: true }; // a truthy result: useSubmit reads null as a failure
++  });
++}
+diff --git a/src/lib/actions/common.ts b/src/lib/actions/common.ts
+index a59b9b6..b38d096 100644
+--- a/src/lib/actions/common.ts
++++ b/src/lib/actions/common.ts
+@@ -74,20 +74,25 @@ export const CODE_MESSAGES: Record<string, string> = {
+   WF003: "Publish the workflow before turning it on.",
+   WF004: "This workflow cannot be started by hand.",
+   // adding contacts in bulk (engine Task 77; WF006 is ruling EN76)
+   WF005: "Pick 10,000 contacts or fewer.",
+   WF006: "The last batch would start more than a year from now. Use bigger batches or a shorter gap.",
+   WF008: "No contacts match, so nothing was started.",
+   // a workflow in the trash: switching it on, publishing, restoring a version into its draft, moving its runs (Tasks 4, 78)
+   WF007: "This workflow is in Deleted. Restore it first.",
+   // deleting a workflow (engine Task 78; WF009 by ruling EN77)
+   WF009: "Turn the workflow off before deleting it.",
++  // deciding an approval (engine Task 32, enrollment_approve)
++  AP001: "This message is no longer waiting for approval. It was decided already, or its time ran out.",
++  AP002: "Only the person this step names can decide it.",
++  AP003: "Only the drafts this step reviews can be edited.",
++  AP004: "Each message needs some words, at most 1,600 characters, with no special characters.",
+   // connecting an outside account for a client of the demo agency (engine Task 20, oauth_state_create)
+   EN004: "A demo client never connects to an outside account.",
+   // a member recording email marketing consent after the contact unsubscribed by link (Task 21, carry 4)
+   EN005: "This contact unsubscribed with the link in an email. Only they can sign up again, for example through a form.",
+   // the send gate's block for a text to a contact with no phone number (engine Task 5)
+   NO_PHONE: "This contact has no phone number, so no text can go to them.",
+   // signing (Task 84a)
+   SG001: "This contact has no email address.",
+   SG002: "Choose a PDF saved as a contract for this client.",
+   SG003: "Tick the box to agree to sign electronically first.",
+diff --git a/src/lib/automation/definition.ts b/src/lib/automation/definition.ts
+index 17ffe57..4948ba7 100644
+--- a/src/lib/automation/definition.ts
++++ b/src/lib/automation/definition.ts
+@@ -272,62 +272,70 @@ const definitionSchema: z.ZodType<WorkflowDefinition> = z.strictObject({
+     .array(z.strictObject({ id: triggerId, kind: z.string(), params: z.unknown(), filter: segmentFilterSchema.optional() }))
+     .min(1, "A workflow needs a trigger")
+     .max(LIMITS.triggers, `A workflow can have at most ${LIMITS.triggers} triggers`),
+   settings: settingsSchema.prefault({}),
+   goals: z.array(z.strictObject({ on: z.string(), then: z.union([z.strictObject({ exit: z.literal(true) }), z.strictObject({ go_to: z.string() })]) })).default([]),
+   nodes: z.array(nodeSchema),
+ });
+ 
+ // ---- Tree helpers
+ 
+-type Entry = { node: WorkflowNode; depth: number; listPath: string; next: string | null };
++// `closed`: the node sits in an approval's timeout list (at any depth), whose end ends the run (Task 32).
++type Entry = { node: WorkflowNode; depth: number; listPath: string; next: string | null; closed: boolean };
+ 
+ // The lists a node holds, with their path under the node. Exported so the publish checks walk the same tree.
+ export const childLists = (node: WorkflowNode): [string, WorkflowNode[]][] => {
+   switch (node.type) {
+     case "action":
+       return node.on_fail?.mode === "path" ? [[".on_fail.nodes", node.on_fail.nodes]] : [];
+     case "wait":
+       return node.wait.kind === "event" || node.wait.kind === "conditions" ? [[".wait.on_timeout", node.wait.on_timeout]] : [];
+     case "if_else":
+       return [...node.branches.map((branch, i): [string, WorkflowNode[]] => [`.branches[${i}].nodes`, branch.nodes]), [".else", node.else]];
+     case "split":
+       return node.paths.map((path, i): [string, WorkflowNode[]] => [`.paths[${i}].nodes`, path.nodes]);
+     case "approval":
+       return [[".on_timeout", node.on_timeout]];
+     default:
+       return [];
+   }
+ };
+ 
+ // Document order. `next` is the node after this one in its list; at the end of a list it is the node after the list's parent, so a
+-// branch, an on_fail path or a timeout list rejoins the main line, and null ends the workflow.
+-const entries = (list: WorkflowNode[], listPath: string, depth: number, after: string | null, out: Entry[] = []): Entry[] => {
++// branch, an on_fail path or a wait's timeout list rejoins the main line, and null ends the workflow. An approval's timeout list never
++// rejoins (Task 32, ledger l.58): the steps after the approval are the ones it approves, so a timed-out run ends at that list's end.
++const entries = (list: WorkflowNode[], listPath: string, depth: number, after: string | null, closed = false, out: Entry[] = []): Entry[] => {
+   list.forEach((node, i) => {
+     const next = list[i + 1]?.id ?? after;
+-    out.push({ node, depth, listPath, next });
+-    for (const [suffix, children] of childLists(node)) entries(children, `${listPath}[${i}]${suffix}`, depth + 1, next, out);
++    out.push({ node, depth, listPath, next, closed });
++    for (const [suffix, children] of childLists(node)) {
++      const timedOut = node.type === "approval";
++      entries(children, `${listPath}[${i}]${suffix}`, depth + 1, timedOut ? null : next, closed || timedOut, out);
++    }
+   });
+   return out;
+ };
+ 
+ // `depth` is 0 for the top list and grows by one inside each branch, path or timeout list. `listPath` locates the list the node sits in,
+ // such as "nodes[2].branches[0].nodes" or "nodes[1].else".
+ export const walkNodes = (def: Pick<WorkflowDefinition, "nodes">): { node: WorkflowNode; depth: number; listPath: string }[] =>
+   entries(def.nodes, "nodes", 0, null).map(({ node, depth, listPath }) => ({ node, depth, listPath }));
+ 
+ export const findNode = (def: Pick<WorkflowDefinition, "nodes">, id: string): WorkflowNode | undefined => entries(def.nodes, "nodes", 0, null).find((entry) => entry.node.id === id)?.node;
+ 
+ export const firstNodeId = (def: Pick<WorkflowDefinition, "nodes">): string | null => def.nodes[0]?.id ?? null;
+ 
+ export const nextNodeId = (def: Pick<WorkflowDefinition, "nodes">, id: string): string | null => entries(def.nodes, "nodes", 0, null).find((entry) => entry.node.id === id)?.next ?? null;
+ 
++/** Whether the node sits in an approval's timeout list, at any depth (Task 32: those steps end the run and never go back). */
++export const inApprovalTimeout = (def: Pick<WorkflowDefinition, "nodes">, id: string): boolean => entries(def.nodes, "nodes", 0, null).find((entry) => entry.node.id === id)?.closed ?? false;
++
+ const ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+ const randomId = (prefix: string, random: () => number) => prefix + Array.from({ length: 10 }, () => ID_ALPHABET[Math.floor(random() * ID_ALPHABET.length) % ID_ALPHABET.length]).join("");
+ export const newNodeId = (random: () => number = Math.random): string => randomId("n_", random);
+ export const newTriggerId = (random: () => number = Math.random): string => randomId("t_", random);
+ /** A split path's id (EN72). */
+ export const newPathId = (random: () => number = Math.random): string => randomId("p_", random);
+ 
+ // ---- parseDefinition
+ 
+ const MAX_ERRORS = 50;
+diff --git a/src/lib/automation/describe.ts b/src/lib/automation/describe.ts
+index 6495a43..5119567 100644
+--- a/src/lib/automation/describe.ts
++++ b/src/lib/automation/describe.ts
+@@ -239,20 +239,30 @@ export const REASON_TEXT: Record<string, string> = {
+   CALENDAR_RATE_LIMIT: "Google Calendar asked to slow down",
+   CALENDAR_QUOTA_EXCEEDED: "the Google account reached Google Calendar's usage limit",
+   CALENDAR_SYNC_RESET: "Google Calendar asked for a fresh full read of the calendar",
+   CALENDAR_EXISTS: "the calendar event was already there",
+   CALENDAR_ANSWER_INVALID: "Google Calendar's answer could not be read",
+   CALENDAR_NETWORK: "it is not known whether Google Calendar added the event, so it is not added again",
+   CALENDAR_TIMEOUT: "Google Calendar did not answer in time",
+   // Google Business Profile reviews (Task 31)
+   REVIEW_CONSENT: "the client's owner has not let workflows post review replies (Reviews page), so nothing was posted",
+   NO_REVIEW: "there is no review to reply to: the run did not start from one, or it is no longer kept",
++  // the approval step (Task 32)
++  APPROVAL_WAIT: "waiting for an approval",
++  REJECTED: "the message was rejected, so nothing was sent",
++  APPROVAL_TIMEOUT: "nobody approved the message in time, so nothing was sent",
++  DRAFT_NOT_APPROVED: "the draft was not approved, so it was not sent",
++  // enrollment_approve's refusals (a person's decision, never a run's; CODE_MESSAGES has the sentences the Approvals page shows)
++  AP001: "the message is no longer waiting for approval",
++  AP002: "only the person the step names can decide it",
++  AP003: "only the drafts the step reviews can be edited",
++  AP004: "an edit must be 1 to 1,600 characters",
+   REVIEW_GONE: "the review is no longer kept (reviews are kept 30 days), so nothing was posted", // Task 31b: a run for a purged review
+   ALREADY_REPLIED: "the review already has a reply",
+   REPLY_INVALID: "the reply is empty or longer than Google takes",
+   GBP_WAITING_APPROVAL: "Google has not approved this app's Business Profile access yet",
+   GBP_FORBIDDEN: "Google refused: the connected Google account does not manage this location",
+   GBP_NOT_FOUND: "Google no longer has this review or location",
+   GBP_SCOPE_MISSING: "Google was connected without permission to manage the Business Profile: connect Business Profile again",
+   GBP_HTTP_401: "Google refused the Business Profile connection: connect Business Profile again",
+   GBP_HTTP_429: "Google asked to slow down",
+   GBP_REPLY_UNKNOWN: "it is not known whether Google posted the reply, so it is not posted again",
+@@ -296,20 +306,21 @@ export const REASON_TEXT: Record<string, string> = {
+   TOO_MANY_STEPS: "it has more than 100 steps",
+   TOO_MANY_GOALS: "it has more than 5 goals",
+   TOO_DEEP: "its steps sit too many levels deep",
+   ONE_SCHEDULE: "it has more than one schedule",
+   UNREACHABLE: "some steps can never run",
+   WAIT_TOO_LONG: "a wait is longer than its limit",
+   SEND_NEEDS_CONTACT: "a message needs a contact to send to",
+   CALL_TRIGGER_SMS: "texts cannot follow a call yet",
+   AI_NEEDS_APPROVAL: "a draft must be approved before it is sent",
+   APPROVAL_TIMEOUT_SENDS: "a timed-out approval never sends",
++  APPROVAL_TIMEOUT_JOINS: "a timed-out approval's steps go back to earlier steps",
+   UNKNOWN_FIELD: "a condition uses a field that does not exist",
+   UNKNOWN_TRIGGER: "a condition names a trigger the workflow no longer has",
+   CONDITION_EMPTY: "a condition has no value",
+   SPLIT_TOTAL: "a split's paths do not add up to 100%",
+   SPLIT_NEEDS_RECORD: "a split needs contacts or deals to share out, and this workflow runs for the whole business",
+   STEP_NEEDS_CONTACT: "this step works on a contact, and this workflow runs for the whole business",
+   STEP_NEEDS_DEAL: "this step changes a deal's field, and this workflow does not run for deals",
+ };
+ 
+ // A reason in words, codes the engine builds from parts included: DB_<state> or a bare SQLSTATE (EN43), <PROVIDER>_TIMEOUT,
+@@ -627,24 +638,26 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
+         const name = ctx.pathLabel(e.node_id, detail.path);
+         return name === undefined ? "Split: took a path that was removed since" : `Split: took «${name}»`;
+       }
+       const path = e.node_id && ctx.branchLabel ? `«${ctx.branchLabel(e.node_id, index)}»` : `path ${index + 1}`;
+       return detail.split === true ? `Split: took ${path}` : `Took ${path}`;
+     }
+     case "waiting": {
+       const when = atTime(detail.until, ctx.zone, e.created_at, ctx.zoneOf);
+       // a condition wait's line keeps the time it gives up
+       if (e.reason_code === "CONDITION_WAIT") return when ? `Waiting until its conditions are met, at most until ${when}` : "Waiting until its conditions are met";
++      if (e.reason_code === "APPROVAL_WAIT") return when ? `Waiting for an approval, at most until ${when}` : "Waiting for an approval";
+       return when ? `Waiting until ${when}` : "Waiting";
+     }
+     case "resumed":
+       if (e.reason_code === "WAIT_TIMEOUT") return "The time to wait ran out: went on";
++      if (e.reason_code === "APPROVAL_TIMEOUT") return "Nobody approved it in time: nothing was sent";
+       if (e.reason_code === "CONDITION_WAIT") return "Its conditions were met: went on";
+       return detail.event_id !== undefined ? "What it waited for happened: went on" : "Went on again";
+     case "goal":
+       return "Reached a goal";
+     case "paused":
+       return `Paused: ${reason}`;
+     case "failed":
+       return `Failed: ${reason}`;
+     case "completed":
+       return "Completed";
+@@ -656,17 +669,17 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
+       if (e.reason_code === "VISIT_STARTS_FIRST") return `Skipped: ${reason}`; // this step itself, not the next one
+       return e.reason_code ? `Skipped the next step: ${reason}` : "Step skipped by a person";
+     case "removed": {
+       if (e.reason_code !== "REMOVED_BY_WORKFLOW") return "Removed by a person";
+       const by = typeof detail.by_workflow === "number" ? ctx.workflowName?.(detail.by_workflow) : undefined;
+       return by ? `Removed by the workflow «${by}»` : "Removed by another workflow";
+     }
+     case "moved":
+       return "Moved to the newest version";
+     case "approved":
+-      return "Approved";
++      return typeof detail.edited === "number" && detail.edited > 0 ? "Approved with edits" : "Approved";
+     case "rejected":
+       return "Rejected";
+     default:
+       return "Something happened";
+   }
+ }
+diff --git a/src/lib/automation/load.ts b/src/lib/automation/load.ts
+index 19aa89a..ea0bcfe 100644
+--- a/src/lib/automation/load.ts
++++ b/src/lib/automation/load.ts
+@@ -94,20 +94,26 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
+     vars: {},
+   };
+   // the address email goes out from (Task 81's "From name" shows it): the Google account saved at connect time when Gmail sends (EN96),
+   // the From address on the client's verified domain when Resend sends (Task 58)
+   const fromConnection = ({ gmail: "google", resend: "resend" } as Record<string, string | undefined>)[sending?.email_provider ?? ""];
+   const fromAddress = fromConnection ? (connectionRows.find((c) => c.provider === fromConnection)?.account_ref ?? null) : null;
+   return { status, context, endpoints: hooks, demo: one(business.agencies)?.is_demo === true, fromAddress };
+ }
+ 
+ // A draft or a version as the list reads it; one that does not read (written outside the app) describes nothing.
++// A run's wait for a person's decision that is not decided yet (Task 32; the executor's wait, step.ts).
++const waitsForApproval = (wait: unknown): boolean => {
++  const w = (wait && typeof wait === "object" ? wait : {}) as Record<string, unknown>;
++  return w.event === "approval.decided" && !("fired" in w) && !("stop" in w);
++};
++
+ const draftOf = (raw: unknown): WorkflowDefinition | null => {
+   const parsed = parseDefinition(raw, "draft");
+   return parsed.ok ? parsed.def : null;
+ };
+ 
+ // The list: every workflow of the client not in the trash (with `deleted`, the trash too, for the list's Deleted view), by name, with its
+ // run counts and what it needs. A published workflow is described by its live version, the one runs start on; a workflow never published by
+ // its draft; a draft that differs from the live version is marked (EN54); both are read as drafts first, so they compare in one shape.
+ export async function loadWorkflows(clientId: number, { deleted = false }: { deleted?: boolean } = {}): Promise<WorkflowRow[]> {
+   const supabase = await createServerSupabase();
+@@ -582,21 +588,21 @@ export async function loadRunLog(clientId: number, workflowId: number, filters:
+   };
+ }
+ 
+ // A contact's runs, newest first (test runs left out), each with its workflow's name, status in words, step now and a link to its
+ // timeline; and the workflows a member may start for the contact by hand (on, with a "Started from a contact" trigger).
+ export async function loadContactRuns(clientId: number, contactId: number) {
+   const supabase = await createServerSupabase();
+   const [runResult, workflowRows, liveResult] = await Promise.all([
+     supabase
+       .from("enrollments")
+-      .select("id, workflow_id, version_id, status, node_id, error_code, next_run_at")
++      .select("id, workflow_id, version_id, status, node_id, error_code, next_run_at, wait")
+       .eq("client_id", clientId)
+       .eq("contact_id", contactId)
+       .eq("test", false)
+       .order("started_at", { ascending: false })
+       .order("id", { ascending: false })
+       .limit(20),
+     supabase.from("workflows").select("id, name, enabled, trigger_kinds, deleted_at").eq("client_id", clientId).order("name"),
+     // Task 23 fix round 1 (review M4): "Mark replied" while any run of theirs is going, the ones beyond the 20 listed too
+     supabase.from("enrollments").select("id", { count: "exact", head: true }).eq("client_id", clientId).eq("contact_id", contactId).eq("test", false).eq("status", "active"),
+   ]);
+@@ -610,16 +616,18 @@ export async function loadContactRuns(clientId: number, contactId: number) {
+   // a workflow in the trash (Task 78) has no run log until it is restored: its run points to the Deleted list
+   const trashed = new Set(workflows.filter((w) => w.deleted_at !== null).map((w) => w.id));
+   const now = Date.now();
+   return {
+     runs: runs.map((r) => ({
+       id: r.id,
+       workflow: names.has(r.workflow_id) ? `${names.get(r.workflow_id)}${trashed.has(r.workflow_id) ? " (deleted)" : ""}` : "A deleted workflow",
+       status: runStatus(r, now),
+       step: ["active", "paused", "failed"].includes(r.status) ? stepNames(r.version_id === null ? null : (defs.get(r.version_id) ?? null)).title(r.node_id) : "—",
+       href: trashed.has(r.workflow_id) ? `/clients/${clientId}/workflows?status=deleted` : `/clients/${clientId}/workflows/${r.workflow_id}/runs?run=${r.id}`,
++      // Task 32: a run waiting for someone to approve its message links to the Approvals page
++      approval: r.status === "active" && waitsForApproval(r.wait) ? `/clients/${clientId}/approvals` : null,
+     })),
+     startable: workflows.filter((w) => w.enabled && w.deleted_at === null && w.trigger_kinds.includes("manual")).map((w) => ({ id: w.id, name: w.name })),
+     // Task 23: "Mark replied" shows while any of their runs is still going
+     open: (liveResult.count ?? 0) > 0,
+   };
+ }
+diff --git a/src/lib/automation/publish-check.ts b/src/lib/automation/publish-check.ts
+index 85c253d..d066d25 100644
+--- a/src/lib/automation/publish-check.ts
++++ b/src/lib/automation/publish-check.ts
+@@ -1,19 +1,19 @@
+ // The publish checks (spec section 3): rules that look across the whole workflow, so they run when a version is made, on a definition
+ // parseDefinition(raw, "strict") has already accepted. They are never part of strict parsing: Task 9 parses every live step strictly,
+ // and a cross-reference rule there would fail running workflows when a name changes. Messages are plain words, shown inline in the builder.
+ // Task 75 adds SPLIT_TOTAL and SPLIT_NEEDS_RECORD; Task 13 added SEND_NEEDS_CONTACT, Task 73 UNKNOWN_FIELD, UNKNOWN_TRIGGER and CONDITION_EMPTY (Task 74: on
+ // condition waits too); Task 76 STEP_NEEDS_CONTACT, STEP_NEEDS_DEAL and, given the client's fields, CALC_AMOUNT_TYPE.
+ import { amountFieldType, CALC_OPS, type CalcOp, isCalcType } from "./calc";
+ import { actionSpec, triggerSpec } from "./catalog";
+ import { type Condition, type ConditionOp, knownField } from "./conditions";
+-import { childLists, GOAL_EVENTS, type PublishError, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
++import { childLists, GOAL_EVENTS, inApprovalTimeout, type PublishError, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
+ import { PLACEHOLDERS, placeholderFamily, placeholderKeys, strayBraces } from "./placeholders";
+ import { SUBJECT_TYPES, type SubjectType, textValue } from "./registry";
+ import { SPLIT_TOTAL_WORDS } from "./split";
+ 
+ const VALUE_OPS: ConditionOp[] = ["eq", "neq", "contains", "gte", "lte"];
+ 
+ // What publishing checks and running relies on: run.ts checks a version again before it runs a step, because an owner can publish through
+ // the RPC directly, which checks less (carry 8): goal and event-wait events that exist, go_to and goal targets that exist, triggers that fit
+ // the workflow's subject, a split's paths that add up to 100 (a version that does not would send its last path the rest, with no one the
+ // wiser), and a split only where there are contacts or deals to share out (a whole-business run would draw one path for everyone; EN74).
+@@ -106,20 +106,22 @@ export function publishErrors(def: WorkflowDefinition, fields?: { object: string
+   }
+ 
+   function check(node: WorkflowNode, scope: Scope) {
+     if (node.type === "wait") {
+       if (node.wait.kind === "duration" && node.wait.minutes > node.max_days * 24 * 60) add(node.id, "WAIT_TOO_LONG", `This wait is longer than its limit of ${node.max_days} days.`);
+       if (node.wait.kind === "event" && !GOAL_EVENTS.includes(node.wait.event)) add(node.id, "UNKNOWN_EVENT", `This step waits for "${node.wait.event}", which is not an event a workflow can wait for.`);
+       if (node.wait.kind === "conditions") checkConditions(node, node.wait.when.any.flatMap((set) => set.all));
+     } else if (node.type === "go_to") {
+       const target = order.get(node.target);
+       if (target === undefined || target >= (order.get(node.id) ?? 0)) add(node.id, "GOTO_TARGET", "Go back to an earlier step.");
++      // Task 32 (ledger l.58): going back from a timed-out approval would reach the steps it was to approve
++      else if (inApprovalTimeout(def, node.id) && !inApprovalTimeout(def, node.target)) add(node.id, "APPROVAL_TIMEOUT_JOINS", "A timed-out approval ends the run here: its steps cannot go back to earlier steps.");
+     } else if (node.type === "if_else") {
+       checkConditions(node, node.branches.flatMap((branch) => branch.when.any.flatMap((set) => set.all)));
+     } else if (node.type === "split") {
+       // a run for the whole business has no contact or deal to share out: every run would draw the same path (EN74)
+       if (def.settings.subject === "client") add(node.id, "SPLIT_NEEDS_RECORD", "A split shares out contacts or deals; this workflow runs for the whole business, so every run would take the same path.");
+       if (node.paths.reduce((sum, path) => sum + path.percent, 0) !== 100) add(node.id, "SPLIT_TOTAL", SPLIT_TOTAL_WORDS);
+     } else if (node.type === "approval") {
+       if (walkNodes({ nodes: node.on_timeout }).some((inner) => inner.node.type === "action" && actionSpec(inner.node.kind)?.sends)) add(node.id, "APPROVAL_TIMEOUT_SENDS", "A timed-out approval never sends.");
+     } else if (node.type === "action") {
+       const spec = actionSpec(node.kind);
+diff --git a/src/lib/automation/step.ts b/src/lib/automation/step.ts
+index 9b00ce1..1cf5497 100644
+--- a/src/lib/automation/step.ts
++++ b/src/lib/automation/step.ts
+@@ -1,41 +1,41 @@
+ // One step of one claimed run (spec 4.2–4.6). The run is leased (engine_claim, 120 s) and every write goes through Task 7's step
+ // functions with that lease, so once another executor holds the run nothing here changes it. Order:
+ //   1. (run.ts) the version is parsed strictly and checked; one that does not read fails closed.
+ //   2. The run's own marks: a reply that stops it, a person's Skip, a goal that fired.
+ //   3. The workflow's closed-day pause.
+-//   4. The node: waits, branches, splits, go_to, exit, approval (not built yet), actions. An internal action is one engine_apply. An outside one
++//   4. The node: waits, branches, splits, go_to, exit, approval (Task 32), actions. An internal action is one engine_apply. An outside one
+ //      is engine_begin, the provider call outside any transaction, then engine_finish; a lost outcome follows the step's delivery class
+ //      (a message is never sent twice). A message also passes the copy rules, its placeholders, the send gate and the content gate.
+ //   5. A failure follows the step's on_fail.
+ // Logs carry codes and ids only, never a message, an address or a provider's words. History lines the executor writes itself hold codes,
+ // ids, times and placeholder keys (the step functions mask what they are given).
+ import { appUrl } from "@/lib/app-url";
+ import { emailSenderFor } from "@/lib/connectors/email";
+ import { SCOPE_FAILURES } from "@/lib/connectors/google/spec";
+ import { smsSenderFor } from "@/lib/connectors/sms";
+ import { recordCarrierOptOut } from "@/lib/connectors/twilio/sms";
+ import type { Json, Tables, TablesUpdate } from "@/lib/database.types";
+ import { stripSensitive } from "@/lib/funding/sensitive";
+ import type { ScopedDb } from "@/lib/sync/scoped-db";
+ import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
+ import { actionSpec } from "./catalog";
+ import { appointmentOpen, invoiceOpen, loadAppointment, loadAppointmentById, loadFacts, loadInvoice, loadInvoiceById, matchesWhen, type RunAppointment } from "./conditions";
+ import { clientCopyProblem, contentCheck } from "./content";
+-import { findNode, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
++import { findNode, inApprovalTimeout, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
+ import { failureTitle } from "./describe";
+ import { buildEffect, type Effect, loadRecord } from "./effects";
+ import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, IDEMPOTENCY_SAFE_MS, ProviderError, retryDelayMs } from "./errors";
+ import { type ActionNode, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor } from "./executors";
+ import { linkToken } from "./links";
+ import { connectionProviders } from "./needs";
+-import { PLACEHOLDERS, type PlaceholderContext, placeholderKeys, renderText } from "./placeholders";
++import { PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKeys, renderText } from "./placeholders";
+ import type { ActionSpec, Delivery, SubjectType } from "./registry";
+ import type { SafePost } from "./net";
+ import type { Providers } from "./run";
+ import { splitPath, splitSeed } from "./split";
+ 
+ // The client facts a step reads, loaded once per client per tick (run.ts).
+ export type ClientFacts = {
+   name: string;
+   timezone: string;
+   bookingUrl: string | null;
+@@ -76,20 +76,21 @@ type StepRow = { id: number; status: string; error_code: string | null };
+ type GateDecision = { go: false; decision: "hold" | "block"; reason?: string; until?: string; fallback?: "email" | "task" | "none" };
+ type Begun = { applied: false } | { existing: string } | GateDecision | { go: true; step_run_id: number; message_id: number | null; first_sms: boolean; to: Json };
+ 
+ // The keys Task 4, Task 6 and this file keep in enrollments.wait.
+ // `appointment`: the appointment a record wait waits for (Task 22, re-review N1); `invoice`: the invoice one waits for (Task 24)
+ type RunWait = { node?: string; until?: string; event?: string; timeout_at?: string; conditions?: boolean; fired?: string; event_id?: number; stop?: string; skip?: boolean; appointment?: number;
+   invoice?: number;
+   // Task 58 (review C1): when the step's idempotency key first reached the provider on a try whose outcome is not known; engine_hold keeps
+   // the earliest until the step ends
+   key_first_at?: string;
++  since?: string; // Task 32: when the run began to wait for an approval
+ };
+ 
+ // ---------------------------------------------------------------- errors
+ 
+ // The code of a database error from a step function: DbError's own (M2), else read from a message in the "(database error X)" form.
+ function sqlState(error: unknown): string | undefined {
+   const code = error instanceof DbError ? error.code : error instanceof Error ? /\(database error (\w+)\)/.exec(error.message)?.[1] : undefined;
+   return code && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
+ }
+ 
+@@ -364,28 +365,30 @@ async function step(ctx: StepContext): Promise<void> {
+ 
+   // 4. the node
+   switch (node.type) {
+     case "wait":
+       return runWait(ctx, node, wait);
+     case "if_else":
+       return runBranch(ctx, node);
+     case "split":
+       return runSplit(ctx, node);
+     case "go_to": {
++      // Task 32 (ledger l.58): a timed-out approval's steps end the run; going back would reach the steps it was to approve
++      if (inApprovalTimeout(def, node.id) && !inApprovalTimeout(def, node.target)) return void (await stop(ctx, "exited", "APPROVAL_TIMEOUT"));
+       const count = num(objectOf(run.goto_counts)[node.id]) ?? 0;
+       if (count < node.max) return void (await apply(ctx, NONE, { node_id: node.target, goto: { node: node.id, count: count + 1 } }));
+       return void (await apply(ctx, NONE, { node_id: nextNodeId(def, node.id) }));
+     }
+     case "exit":
+       return void (await stop(ctx, "exited", null));
+     case "approval":
+-      return void (await stop(ctx, "failed", "NOT_BUILT")); // Task 32
++      return runApproval(ctx, node, wait);
+     case "action":
+       return runAction(ctx, node);
+   }
+ }
+ 
+ // ---------------------------------------------------------------- waits
+ 
+ type WaitNode = Extract<WorkflowNode, { type: "wait" }>;
+ 
+ // A wait sets itself on arrival (the run stays at the node with wait = {node, until} or {node, event, timeout_at}, due at that time) and
+@@ -596,20 +599,98 @@ async function runConditions(ctx: StepContext, node: WaitNode, w: Extract<WaitNo
+ async function passed(ctx: StepContext, node: WaitNode) {
+   const next = nextNodeId(ctx.def, node.id);
+   if (node.if_passed === "exit") return void (await stop(ctx, "exited", "WAIT_PASSED"));
+   if (node.if_passed === "skip" && next) {
+     line(ctx, "skipped", "WAIT_PASSED", { node_id: next });
+     return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, next) }));
+   }
+   await apply(ctx, NONE, { node_id: next });
+ }
+ 
++// ---------------------------------------------------------------- approvals
++
++// The approval step (Task 32, spec section 8). On arrival the run waits for a person's decision until timeout_hours from now, with a task
++// for the approver (the person the step names, else unassigned for the client's owners and admins). enrollment_approve decides: approved,
++// it writes the approved texts into vars and marks the wait decided, and the run goes on to the next step; rejected, it marks the wait to
++// stop (REJECTED, step 2 above). Nobody in time: a task says nothing was sent, then the step's own timeout steps, which end the run
++// (nextNodeId never takes them back to the main line); with none, the run ends (APPROVAL_TIMEOUT). A run for a review that is no longer kept
++// ends at once (REVIEW_GONE, Task 31b). The decision itself writes the history line and the audit row; texts never go into history.
++const APPROVAL = "approval.decided";
++type ApprovalNode = Extract<WorkflowNode, { type: "approval" }>;
++
++async function runApproval(ctx: StepContext, node: ApprovalNode, wait: RunWait) {
++  const { run } = ctx;
++  if (run.subject_type === "review") {
++    const { data, error } = await ctx.db.select("reviews", "id").eq("id", run.subject_id).maybeSingle();
++    if (error) throw new DbError("read the review", error.code);
++    if (!data) return void (await stop(ctx, "exited", "REVIEW_GONE"));
++  }
++  const armed = wait.node === node.id && wait.event === APPROVAL && typeof wait.timeout_at === "string";
++  if (armed && wait.fired === APPROVAL) return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
++  if (!armed) {
++    const timeout = iso(ctx.now + node.timeout_hours * 60 * MINUTE);
++    const next: Next = { node_id: node.id, next_run_at: timeout, wait: { node: node.id, event: APPROVAL, timeout_at: timeout, since: iso(ctx.now) } };
++    const task: Effect = { kind: "task_create", title: await approvalTitle(ctx), due_at: iso(ctx.now), engine_key: `approval:${run.id}:${run.visit_no}` };
++    const assignee = "user_id" in node.approver ? node.approver.user_id : null;
++    line(ctx, "waiting", "APPROVAL_WAIT", { until: timeout });
++    try {
++      await apply(ctx, assignee ? { ...task, assignee_user_id: assignee } : task, next);
++    } catch (error) {
++      // the person the step names no longer works on this client (EN001): the task is unassigned; only they could decide, so it times out
++      if (!assignee || sqlState(error) !== "EN001") throw error;
++      await apply(ctx, task, next);
++    }
++    return;
++  }
++  // woken before its time (a closed-day hold, a person's Retry): it waits on, for the same time
++  const timeout = wait.timeout_at!;
++  if ((ms(run.next_run_at) ?? Number.POSITIVE_INFINITY) < Date.parse(timeout)) {
++    return void (await apply(ctx, NONE, { node_id: node.id, next_run_at: timeout, wait: { node: node.id, event: APPROVAL, timeout_at: timeout, ...(wait.since && { since: wait.since }) } }));
++  }
++  // nobody decided in time: the approver's task is closed and a task says so; nothing is sent
++  const { error } = await ctx.db.update("tasks", { done_at: iso(ctx.now) }).like("engine_key", `approval:${run.id}:%`).is("done_at", null);
++  if (error) throw new DbError("close the approval task", error.code);
++  line(ctx, "resumed", "APPROVAL_TIMEOUT");
++  const first = node.on_timeout[0]?.id;
++  await apply(
++    ctx,
++    { kind: "task_create", title: "Approval timed out: nothing was sent", due_at: iso(ctx.now), engine_key: `approval-timeout:${run.id}:${run.visit_no}` },
++    first ? { node_id: first } : { node_id: node.id, wait: { stop: "APPROVAL_TIMEOUT" } },
++  );
++}
++
++// "Approve a message for Ana" (the brief's {{contact.first_name}}), or without a name when the run has none.
++async function approvalTitle(ctx: StepContext): Promise<string> {
++  if (ctx.run.contact_id === null) return "Approve a message";
++  const { data, error } = await ctx.db.select("contacts", "first_name").eq("id", ctx.run.contact_id).maybeSingle();
++  if (error) throw new DbError("read the contact", error.code);
++  const name = (data as { first_name: string | null } | null)?.first_name?.trim();
++  return name ? stripSensitive(`Approve a message for ${name}`).text.slice(0, 200) : "Approve a message";
++}
++
++// The drafts a run holds (vars.draft_<name>: Task 33's ai_draft, and an approver's edits) and the texts a person approved (vars.approved,
++// written by enrollment_approve). EN23: a customer-facing step sends a draft only when its text is exactly the one approved, so a draft
++// written again after its approval is never sent, whatever path the run took.
++function runDrafts(run: Pick<Tables<"enrollments">, "vars">): { drafts: Record<string, string>; approved: Record<string, string> } {
++  const vars = objectOf(run.vars);
++  const drafts: Record<string, string> = {};
++  for (const [key, value] of Object.entries(vars)) if (key.startsWith("draft_") && typeof value === "string") drafts[key.slice(6)] = value;
++  const approved: Record<string, string> = {};
++  for (const [key, value] of Object.entries(objectOf(vars.approved ?? null))) if (typeof value === "string") approved[key] = value;
++  return { drafts, approved };
++}
++const draftNames = (texts: string[]) =>
++  texts.flatMap(placeholderKeys).flatMap((key) => {
++    const family = placeholderFamily(key);
++    return family?.family === "draft" ? [family.name] : [];
++  });
++
+ // ---------------------------------------------------------------- branches
+ 
+ // The first branch whose conditions the run's records meet, else the else list (Task 73). The records are read once per visit; a read the
+ // database refuses follows EN43 like any step-function call. The line keeps the branch's index only, never a value it read (EN10).
+ async function runBranch(ctx: StepContext, node: Extract<WorkflowNode, { type: "if_else" }>) {
+   const facts = await loadFacts(ctx.db, { ...ctx.run, subject_type: ctx.run.subject_type as SubjectType }, ctx.now, ctx.client.timezone);
+   const index = node.branches.findIndex((branch) => matchesWhen(branch.when, facts));
+   const list = index >= 0 ? node.branches[index]!.nodes : node.else;
+   line(ctx, "branch", null, { branch: index >= 0 ? index : "else" });
+   await apply(ctx, NONE, { node_id: list[0]?.id ?? nextNodeId(ctx.def, node.id) });
+@@ -634,21 +715,21 @@ async function runSplit(ctx: StepContext, node: Extract<WorkflowNode, { type: "s
+ async function runAction(ctx: StepContext, node: ActionNode) {
+   const spec = actionSpec(node.kind)!; // strict parsing (run.ts) checked the kind and its params
+   const params = spec.params.parse(node.params) as Record<string, unknown>; // the parsed output, never the raw params
+   const step = { ...node, params };
+   if (spec.sends) {
+     const texts = { ...(spec.sends === "email" ? { subject: String(params.subject) } : {}), body: String(params.body) };
+     return sendMessage(ctx, step, spec, spec.sends, texts, emailTexts(params.email_fallback));
+   }
+   if (spec.delivery === "internal") return runInternal(ctx, step, spec, params);
+   const rendered = await renderFields(ctx, spec, params);
+-  if (!rendered.ok) return fail(ctx, step, spec, rendered.code, keyDetail(rendered.key));
++  if (!rendered.ok) return fail(ctx, step, spec, rendered.code, keyDetail(rendered.key), { task: rendered.code === "DRAFT_NOT_APPROVED" });
+   return runOutside(ctx, { ...step, params: rendered.values }, spec);
+ }
+ 
+ // send_sms's email fallback (Task 30): {subject, body}.
+ function emailTexts(value: unknown): Texts | null {
+   const v = value as { subject?: unknown; body?: unknown } | null | undefined;
+   return v && typeof v.subject === "string" && typeof v.body === "string" ? { subject: v.subject, body: v.body } : null;
+ }
+ 
+ // The run's contact's own public link (Task 21): /u/ unsubscribes them from marketing email, /r/ counts their click on the review link.
+@@ -684,53 +765,62 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
+   return {
+     client: { name: client.name, timezone: client.timezone, booking_url: client.bookingUrl, review_url: client.reviewUrl },
+     location: client.location,
+     contact,
+     opportunity,
+     // the run's appointment (Task 22), read only when a text names one of its values ({{appointment.when}})
+     appointment: keys.some((key) => key.startsWith("appointment.")) ? await loadAppointment(ctx.db, run, ctx.now) : null,
+     // the run's invoice (Task 24), read only when a text names one of its values ({{invoice.pay_link}})
+     invoice: keys.some((key) => key.startsWith("invoice.")) ? await loadInvoice(ctx.db, run) : null,
+     owner: null, // no member names are stored yet: {{owner.name}} is a missing value (EN42)
+-    drafts: {}, // Task 33
++    drafts: runDrafts(run).drafts, // Task 33's ai_draft, as approved and edited (Task 32)
+     event: vars,
+     vars,
+     links: {
+       review: run.contact_id !== null && client.reviewUrl && keys.includes("review.link") ? contactLink(ctx, "r") : null,
+       unsubscribe: run.contact_id !== null && keys.includes("unsubscribe.link") ? contactLink(ctx, "u") : null,
+     },
+   };
+ }
+ 
+ // payLink: the payment link the texts resolve to (Task 24 review M3: a status-only client's stored copy leaves it out), or null.
+-async function render(ctx: StepContext, texts: Record<string, string>): Promise<{ ok: true; values: Record<string, string>; payLink?: string | null } | { ok: false; code: string; key: string }> {
++// `approved`: the step reaches a customer or the public, so every draft it uses must be the text a person approved (EN23).
++async function render(
++  ctx: StepContext,
++  texts: Record<string, string>,
++  approved = false,
++): Promise<{ ok: true; values: Record<string, string>; payLink?: string | null } | { ok: false; code: string; key: string }> {
++  if (approved) {
++    const run = runDrafts(ctx.run);
++    if (draftNames(Object.values(texts)).some((name) => run.drafts[name] !== undefined && run.approved[name] !== run.drafts[name])) return { ok: false, code: "DRAFT_NOT_APPROVED", key: "" };
++  }
+   let placeholders: PlaceholderContext;
+   try {
+     placeholders = await placeholderContext(ctx, Object.values(texts).flatMap(placeholderKeys));
+   } catch (error) {
+     const code = linkFailure(error);
+     if (!code) throw error;
+     return { ok: false, code, key: "" };
+   }
+   const values: Record<string, string> = {};
+   for (const [field, text] of Object.entries(texts)) {
+     const rendered = renderText(text, placeholders);
+     if (!rendered.ok) return rendered;
+     values[field] = rendered.text;
+   }
+   return { ok: true, values, payLink: PLACEHOLDERS["invoice.pay_link"]!.resolve(placeholders) };
+ }
+ 
+ // The step's params with its text fields' placeholders filled in (an internal step's; an outside step's too, "Notify the team"'s message).
+ async function renderFields(ctx: StepContext, spec: ActionSpec, params: Record<string, unknown>) {
+   const texts = Object.fromEntries((spec.textFields ?? []).filter((field) => typeof params[field] === "string").map((field) => [field, params[field] as string]));
+-  const rendered = Object.keys(texts).length > 0 ? await render(ctx, texts) : { ok: true as const, values: {} };
++  const rendered = Object.keys(texts).length > 0 ? await render(ctx, texts, spec.delivery !== "internal") : { ok: true as const, values: {} };
+   return rendered.ok ? { ok: true as const, values: { ...params, ...rendered.values } } : rendered;
+ }
+ 
+ async function runInternal(ctx: StepContext, node: ActionNode, spec: ActionSpec, params: Record<string, unknown>) {
+   // "Remove from a workflow", this one (GoHighLevel's current workflow): the run ends here, as an End step would, saying why
+   if (node.kind === "workflow.remove" && params.from === "this") return void (await stop(ctx, "exited", "REMOVED_BY_STEP"));
+   const rendered = await renderFields(ctx, spec, params);
+   if (!rendered.ok) return fail(ctx, node, spec, rendered.code, keyDetail(rendered.key));
+   const { values } = rendered;
+   const loaded = await loadRecord(ctx.db, ctx.run, node.kind, values, { timezone: ctx.client.timezone, packKey: ctx.client.packKey });
+@@ -899,24 +989,27 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
+   // the connection behind that sender (Gmail is the client's Google connection): an auth failure marks it invalid and holds the step
+   // for it, so connecting it again wakes the step (engine_connection_restored(client, 'google'), Task 20)
+   const connection = connectionProviders([channel === "email" ? "email_provider" : "sms_provider"], ctx.client.settings)[0]!;
+   // the sender handed in (tests), else the one the client's sending settings name (connectors/email.ts: Gmail, Task 21)
+   const email = channel === "email" ? (ctx.providers.email ?? emailSenderFor(ctx.db, ctx.client.settings)) : null;
+   const sms = channel === "sms" ? (ctx.providers.sms ?? smsSenderFor(ctx.db, ctx.client.settings)) : null; // Twilio (Task 27)
+   if (!ctx.demo && (!provider || (channel === "email" ? !email : !sms))) return fail(ctx, node, spec, "CONNECTION_MISSING", {}, { channel });
+   // the from-name and reply-to: the step's own, else the workflow's (Task 81). The from-name shows in the inbox, so it passes the copy
+   // rules and the content gate with the subject and body (review M1); the address it sends from never changes (EN96).
+   const sender = channel === "email" ? senderDetails(ctx.def.settings.sender, node.params as Record<string, unknown>) : {};
+-  const authored = sender.fromName === undefined ? Object.values(texts) : [...Object.values(texts), sender.fromName];
++  // the drafts the texts use are authored text too, as a person approved and edited them (Task 32: approval never skips the copy rules)
++  const drafts = runDrafts(ctx.run).drafts;
++  const used = draftNames(Object.values(texts)).flatMap((name) => drafts[name] ?? []);
++  const authored = [...Object.values(texts), ...used, ...(sender.fromName === undefined ? [] : [sender.fromName])];
+   if (ctx.statusOnly && authored.some((text) => clientCopyProblem(text))) return fail(ctx, node, spec, "CLIENT_COPY_CLAIM", {}, { task: true, channel });
+-  const rendered = await render(ctx, texts);
+-  if (!rendered.ok) return fail(ctx, node, spec, rendered.code, keyDetail(rendered.key), { channel });
++  const rendered = await render(ctx, texts, true);
++  if (!rendered.ok) return fail(ctx, node, spec, rendered.code, keyDetail(rendered.key), { channel, task: rendered.code === "DRAFT_NOT_APPROVED" });
+   const out = { ...(rendered.values as Texts) };
+   const gate = { channel, purpose, firstSms: false, businessName: ctx.client.name };
+   for (const text of sender.fromName === undefined ? Object.values(out) : [...Object.values(out), sender.fromName]) {
+     const check = contentCheck(text, gate);
+     if (!check.ok) return fail(ctx, node, spec, check.code, {}, { task: true, channel });
+   }
+   if (channel === "sms" && out.body.length > SMS_MAX) return fail(ctx, node, spec, "TEXT_TOO_LONG", {}, { channel });
+   // Marketing email (Task 21, CH section 6): the footer line and the one-click unsubscribe pair (RFC 8058) on every one, our own rule; the
+   // stored copy reads [unsubscribe link] (EN95). Transactional email carries neither.
+   let headers: Record<string, string> | undefined;
+diff --git a/src/lib/automation/test-run.ts b/src/lib/automation/test-run.ts
+index 58934e2..979b07c 100644
+--- a/src/lib/automation/test-run.ts
++++ b/src/lib/automation/test-run.ts
+@@ -454,22 +454,28 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
+           steps.push({ nodeId: node.id, kind: "step_done", text: `Would go on: it went back ${node.max} times already.` });
+           next = nextNodeId(def, node.id);
+         }
+         break;
+       }
+       case "exit":
+         steps.push({ nodeId: node.id, kind: "exited", text: "The workflow would end here." });
+         next = false;
+         break;
+       case "approval":
+-        steps.push({ nodeId: node.id, kind: "failed", reason: "NOT_BUILT", text: "Approvals are not available yet: the run would stop here." });
+-        next = false;
++        // Task 32: a live run waits for a person; the test goes on as if the drafts were approved as written
++        steps.push({
++          nodeId: node.id,
++          kind: "waiting",
++          reason: "APPROVAL_WAIT",
++          text: `Would wait up to ${duration(node.timeout_hours * 60)} for ${"user_id" in node.approver ? "the person this step names" : "an owner or admin"} to approve. The test goes on as if approved.`,
++        });
++        next = nextNodeId(def, node.id);
+         break;
+       case "action":
+         next = await action(node);
+         break;
+     }
+     if (next === false) return steps;
+     nodeId = next;
+   }
+   steps.push({ nodeId: "", kind: "completed", text: "The run would end here." });
+   return steps;
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index 1d844fd..7ef6e7f 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -2306,20 +2306,25 @@ isOneToOne: false
+                            },
+ "agency_set_alert_client":
+ { Args: { "p_client_id": number }; Returns: undefined
+                            },
+ "app_error_record":
+ { Args: { "p_code": string,"p_digest": string,"p_kind": string,"p_name": string,"p_route": string,"p_source": string,"p_stack": string }; Returns: undefined
+                            },
+ "apply_pack":
+ { Args: { "p_client_id": number,"p_pack_key": string,"p_pack_version": number }; Returns: Json
+                            },
++"approvals_waiting":
++{ Args: { "p_client_id": number }; Returns: {
++              "client_id": number,"contact_id": number,"drafts": Json,"enrollment_id": number,"node_id": string,"reviews": Json,"since": string,"subject_id": number,"subject_type": string,"timeout_at": string,"workflow_id": number
++            }[]
++                           },
+ "authorization_revoke":
+ { Args: { "p_authorization_id": number,"p_note": string }; Returns: number
+                            },
+ "authorization_scope_keys":
+ { Args: { "p_kind": string }; Returns: (string)[]
+                            },
+ "authorization_scope_required":
+ { Args: { "p_kind": string }; Returns: (string)[]
+                            },
+ "billing_contact_pays":
+@@ -2637,20 +2642,23 @@ isOneToOne: false
+                            },
+ "engine_poll_done":
+ { Args: { "p_client_id": number,"p_connection_id": number,"p_cursor": string,"p_error_code": string,"p_lock": string,"p_next_poll_at": string }; Returns: boolean
+                            },
+ "engine_stop":
+ { Args: { "p_client_id": number,"p_detail": Json,"p_enrollment_id": number,"p_lock": string,"p_reason": string,"p_status": string }; Returns: boolean
+                            },
+ "engine_window_open_at":
+ { Args: { "p_at": string,"p_client_id": number,"p_window": Json,"p_zone": string }; Returns: string
+                            },
++"enrollment_approve":
++{ Args: { "p_approve": boolean,"p_edits": Json,"p_enrollment_id": number,"p_node_id": string }; Returns: undefined
++                           },
+ "enrollment_job_cancel":
+ { Args: { "p_job_id": number }; Returns: number
+                            },
+ "enrollment_job_create":
+ { Args: { "p_batch_size": number,"p_every_minutes": number,"p_selection": Json,"p_selection_label": string,"p_start_at": string,"p_workflow_id": number }; Returns: number
+                            },
+ "enrollment_job_preview":
+ { Args: { "p_selection": Json,"p_workflow_id": number }; Returns: {
+               "already_in": number,"filtered_out": number,"no_marketing_email": number,"no_marketing_sms": number,"reentry": string,"total": number
+             }[]
+diff --git a/src/lib/shell.ts b/src/lib/shell.ts
+index 4b5a3fe..015f122 100644
+--- a/src/lib/shell.ts
++++ b/src/lib/shell.ts
+@@ -1,19 +1,19 @@
+ import { type ModuleAccess, visibleNav } from "@/lib/plans/setup";
+ import type { ModuleKey } from "@/lib/proposals/modules";
+ import { cityOf } from "@/lib/time";
+ 
+ // What the app shell (sidebar, top bar) needs to know about a client. `pack` reads "HVAC pack v1"; `packKey` is the pack's key
+ // ("funding" shows the Lenders link). `demo`: the client's agency is the demo workspace (agencies.is_demo). `entitlements`: the
+ // modules the client's plan turns on (never its usage counts: these props reach the browser), filled by the (app) layout; absent when it
+-// could not be read, which leaves the core items only.
+-export type SidebarClient = { id: number; name: string; city: string; pack: string | null; packKey: string | null; demo: boolean; entitlements?: ModuleAccess };
++// could not be read, which leaves the core items only. `approvals`: the approvals waiting for this user in the client (engine Task 32).
++export type SidebarClient = { id: number; name: string; city: string; pack: string | null; packKey: string | null; demo: boolean; entitlements?: ModuleAccess; approvals?: number };
+ 
+ // `agencies` is the `agencies(is_demo)` embed of the client list read (src/lib/data/load.ts): an object, or a list in the generated types.
+ type ClientRow = {
+   id: number;
+   name: string;
+   timezone: string;
+   pack_key: string | null;
+   pack_version: number | null;
+   agencies?: { is_demo: boolean } | { is_demo: boolean }[] | null;
+ };
+diff --git a/supabase/migrations/20261014121639_approvals.sql b/supabase/migrations/20261014121639_approvals.sql
+new file mode 100644
+index 0000000..399b16b
+--- /dev/null
++++ b/supabase/migrations/20261014121639_approvals.sql
+@@ -0,0 +1,148 @@
++-- Automation engine Task 32: the approval step (spec section 8: "AI drafts, a human approves").
++-- The executor (src/lib/automation/step.ts) parks a run at an approval with wait = {node, event: "approval.decided", timeout_at, since} and a
++-- task for the approver. A person decides with enrollment_approve:
++--  * who: an owner or admin of the client for {"role": "owner_or_admin"} (staff get CR007), or the one person the step names, while they
++--    still reach the client; aal2; a client in Deleted is out of reach (client_ids_of), so its approvals are hidden and cannot be decided.
++--  * edits: only the drafts the step reviews, each 1 to 1,600 characters with no control characters but line breaks (AP003, AP004).
++--  * one decision per wait (AP001): approved, the drafts it reviews go into vars (draft_<name>) and vars.approved.<name> keeps the exact
++--    text approved, which the executor compares at send time (EN23); rejected, the run ends at its next claim (REJECTED). Either way the
++--    run is due now, an executor's lease is taken away (as a person's Retry does), the approver's task is done, a history line names the
++--    person, and the decision is audited (runs.approved, runs.rejected). Texts never go into history or the audit log.
++-- approvals_waiting lists the approvals the caller can decide (the Approvals page and the sidebar's count).
++-- No function is re-created here; send_gate and call_record are untouched.
++
++-- The approval step `p_node_id` of a version, or null.
++create function private.approval_node(p_version_id bigint, p_node_id text) returns jsonb
++language sql stable set search_path = ''
++as $$
++  select jsonb_path_query_first(v.definition, '$.** ? (@.type == "approval" && @.id == $id)', jsonb_build_object('id', p_node_id))
++  from public.workflow_versions v
++  where v.id = p_version_id;
++$$;
++
++-- A run waiting at its approval `p_node_id`, in time and not decided yet.
++create function private.approval_waiting(p_run public.enrollments, p_node_id text) returns boolean
++language sql stable set search_path = ''
++as $$
++  select p_run.status = 'active' and not p_run.test
++         and p_run.node_id = p_node_id
++         and p_run.wait ->> 'node' = p_node_id
++         and p_run.wait ->> 'event' = 'approval.decided'
++         and not (p_run.wait ? 'fired') and not (p_run.wait ? 'stop')
++         and coalesce((p_run.wait ->> 'timeout_at')::timestamptz > now(), false);
++$$;
++
++-- Whether the caller decides this approval: the named person, or an owner or admin of the client; aal2 and a client not in Deleted either way.
++create function private.approval_decider(p_client_id bigint, p_node jsonb) returns boolean
++language sql stable security definer set search_path = ''
++as $$
++  select private.has_client_access(p_client_id)
++         and case when p_node -> 'approver' ? 'user_id' then p_node #>> '{approver,user_id}' = (select auth.uid())::text
++                  else private.is_client_admin(p_client_id) end;
++$$;
++
++revoke execute on function private.approval_node(bigint, text) from public, anon, authenticated, service_role;
++revoke execute on function private.approval_waiting(public.enrollments, text) from public, anon, authenticated, service_role;
++revoke execute on function private.approval_decider(bigint, jsonb) from public, anon, authenticated, service_role;
++
++-- The approvals waiting for the caller, in one client or (null) in every client they reach.
++create function public.approvals_waiting(p_client_id bigint)
++returns table (enrollment_id bigint, client_id bigint, workflow_id bigint, node_id text, contact_id bigint, subject_type text, subject_id bigint,
++               reviews jsonb, drafts jsonb, since timestamptz, timeout_at timestamptz)
++language sql stable security definer set search_path = ''
++as $$
++  select e.id, e.client_id, e.workflow_id, e.node_id, e.contact_id, e.subject_type, e.subject_id,
++         n.node -> 'reviews',
++         coalesce((select jsonb_object_agg(k, e.vars -> ('draft_' || k))
++                   from jsonb_array_elements_text(n.node -> 'reviews') k
++                   where jsonb_typeof(e.vars -> ('draft_' || k)) = 'string'), '{}'),
++         (e.wait ->> 'since')::timestamptz, (e.wait ->> 'timeout_at')::timestamptz
++  from public.enrollments e
++  cross join lateral (select private.approval_node(e.version_id, e.node_id) as node) n
++  where e.client_id = any (array(select private.accessible_client_ids()))
++    and (p_client_id is null or e.client_id = p_client_id)
++    and e.wait ->> 'event' = 'approval.decided'
++    and private.approval_waiting(e, e.node_id)
++    and n.node is not null
++    and private.approval_decider(e.client_id, n.node)
++  order by e.id;
++$$;
++
++revoke execute on function public.approvals_waiting(bigint) from public, anon;
++grant execute on function public.approvals_waiting(bigint) to authenticated;
++
++-- The runs that wait for a decision, for approvals_waiting and the sidebar's count.
++create index enrollments_approval_idx on public.enrollments (client_id) where wait ->> 'event' = 'approval.decided' and status = 'active';
++
++create function public.enrollment_approve(p_enrollment_id bigint, p_node_id text, p_approve boolean, p_edits jsonb) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_client_id bigint;
++  r public.enrollments;
++  v_node jsonb;
++  v_edits jsonb := coalesce(p_edits, '{}');
++  v_key text;
++  v_value jsonb;
++  v_text text;
++  v_approved jsonb := '{}';
++  v_vars jsonb := '{}';
++begin
++  select e.client_id into v_client_id from public.enrollments e where e.id = p_enrollment_id;
++  perform private.require_client_access(v_client_id); -- null (no such run) is refused like a client out of reach
++  select * into r from public.enrollments e where e.id = p_enrollment_id and e.client_id = v_client_id for update;
++  v_node := private.approval_node(r.version_id, p_node_id);
++  if v_node is null or not private.approval_waiting(r, p_node_id) then
++    raise exception 'this message is no longer waiting for approval' using errcode = 'AP001';
++  end if;
++  if v_node -> 'approver' ? 'user_id' then
++    if v_node #>> '{approver,user_id}' is distinct from (select auth.uid())::text then
++      raise exception 'only the person this step names can decide it' using errcode = 'AP002';
++    end if;
++  else
++    perform private.require_client_admin(v_client_id);
++  end if;
++
++  if jsonb_typeof(v_edits) <> 'object' then
++    raise exception 'only the drafts this step reviews can be edited' using errcode = 'AP003';
++  end if;
++  for v_key, v_value in select x.key, x.value from jsonb_each(v_edits) x loop
++    if not (v_node -> 'reviews') ? v_key then
++      raise exception 'only the drafts this step reviews can be edited' using errcode = 'AP003';
++    end if;
++    if jsonb_typeof(v_value) <> 'string' or btrim(v_value #>> '{}') = '' or char_length(v_value #>> '{}') > 1600
++       or (v_value #>> '{}') ~ '[\x01-\x09\x0b-\x1f\x7f]' then
++      raise exception 'an edit must be 1 to 1,600 characters with no control characters' using errcode = 'AP004';
++    end if;
++  end loop;
++
++  if p_approve then
++    for v_key in select jsonb_array_elements_text(v_node -> 'reviews') loop
++      v_text := coalesce(v_edits ->> v_key, r.vars ->> ('draft_' || v_key));
++      if v_text is not null then
++        v_vars := v_vars || jsonb_build_object('draft_' || v_key, v_text);
++        v_approved := v_approved || jsonb_build_object(v_key, v_text);
++      end if;
++    end loop;
++    v_vars := v_vars || jsonb_build_object('approved', coalesce(r.vars -> 'approved', '{}') || v_approved);
++  end if;
++
++  update public.enrollments e
++  set vars = e.vars || v_vars,
++      wait = e.wait || case when p_approve then '{"fired": "approval.decided"}'::jsonb else '{"stop": "REJECTED"}'::jsonb end,
++      next_run_at = now(),
++      locked_until = null -- an executor that holds the run cannot write over the decision
++  where e.id = r.id;
++  update public.tasks t set done_at = now()
++  where t.client_id = v_client_id and t.engine_key like 'approval:' || r.id || ':%' and t.done_at is null;
++
++  perform private.engine_history(r.id, case when p_approve then 'approved' else 'rejected' end, null, (select auth.uid()),
++                                 jsonb_build_object('edited', (select count(*) from jsonb_object_keys(v_edits))));
++  perform private.audit(c.agency_id, c.id, case when p_approve then 'runs.approved' else 'runs.rejected' end, 'enrollment', r.id::text, null,
++                        jsonb_build_object('node_id', p_node_id, 'edited', (select count(*) from jsonb_object_keys(v_edits))), (select auth.uid()))
++  from public.clients c where c.id = v_client_id;
++end;
++$$;
++
++revoke execute on function public.enrollment_approve(bigint, text, boolean, jsonb) from public, anon;
++grant execute on function public.enrollment_approve(bigint, text, boolean, jsonb) to authenticated;
+diff --git a/supabase/tests/approvals.test.sql b/supabase/tests/approvals.test.sql
+new file mode 100644
+index 0000000..7e71e74
+--- /dev/null
++++ b/supabase/tests/approvals.test.sql
+@@ -0,0 +1,129 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(24);
++
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task 32: the approval step. A run waiting at an approval is decided with enrollment_approve: by an owner or admin of the client for an
++-- owner-or-admin approval, or by the person the step names; edits only on the drafts the step reviews, each at most 1,600 characters with
++-- no control characters; one decision per wait; audited. approvals_waiting lists what the caller can decide.
++-- Fixtures (superuser; rolled back at the end), clients back-dated one day (EF10): M owner, D admin, S staff assigned to A, all of
++-- agency 1; M2 owner of agency 2 (client C).
++insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'),
++  ('44444444-4444-4444-4444-444444444444'), ('55555555-5555-5555-5555-555555555555');
++insert into agencies (name) values ('agency-1'), ('agency-2');
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, v.r from agencies a
++  join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'), ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
++               ('agency-1', '55555555-5555-5555-5555-555555555555', 'admin'), ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r)
++    on v.n = a.name;
++insert into clients (agency_id, name, created_at)
++  select a.id, v.c, now() - interval '1 day' from agencies a join (values ('agency-1', 'A'), ('agency-2', 'C')) v (n, c) on v.n = a.name;
++insert into client_assignments (agency_id, client_id, user_id)
++  select c.agency_id, c.id, '44444444-4444-4444-4444-444444444444' from clients c where c.name = 'A';
++insert into contacts (client_id, first_name) select c.id, v.n from clients c join (values ('Ana'), ('Ben'), ('Cal'), ('Dee')) v (n) on true where c.name = 'A';
++
++-- one workflow of A whose version holds two approvals: n_appr0001 (owners and admins) and n_appr0002 (names S); both review "reply"
++insert into workflows (client_id, name, draft) select id, 'Replies', '{}' from clients where name = 'A';
++insert into workflow_versions (client_id, workflow_id, version, definition)
++select w.client_id, w.id, 1, jsonb_build_object(
++  'schema', 1, 'triggers', '[{"id": "t_manual01", "kind": "manual", "params": {}}]'::jsonb, 'settings', '{"subject": "contact"}'::jsonb, 'goals', '[]'::jsonb,
++  'nodes', '[{"id": "n_appr0001", "type": "approval", "approver": {"role": "owner_or_admin"}, "reviews": ["reply"], "timeout_hours": 72, "on_timeout": []},
++             {"id": "n_appr0002", "type": "approval", "approver": {"user_id": "44444444-4444-4444-4444-444444444444"}, "reviews": ["reply"], "timeout_hours": 72, "on_timeout": []}]'::jsonb)
++from workflows w where w.name = 'Replies';
++
++-- a run waiting at an approval, as the executor leaves it
++create function pg_temp.waiting(p_node text, p_contact text, p_timeout interval default interval '1 day') returns bigint language sql as $$
++  insert into enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, visit_no, next_run_at, wait, vars)
++  select w.client_id, w.id, v.id, k.id, 'contact', k.id, p_node, 4, now() + p_timeout,
++         jsonb_build_object('node', p_node, 'event', 'approval.decided', 'timeout_at', now() + p_timeout, 'since', now()),
++         '{"draft_reply": "Thanks for the kind words!"}'
++  from workflows w
++  join workflow_versions v on v.workflow_id = w.id
++  join contacts k on k.client_id = w.client_id
++  where w.name = 'Replies' and k.first_name = p_contact
++  returning id;
++$$;
++create temp table fx as
++select (select id from clients where name = 'A') as a, (select id from clients where name = 'C') as c,
++       pg_temp.waiting('n_appr0001', 'Ana') as r1, pg_temp.waiting('n_appr0002', 'Ben') as r2,
++       pg_temp.waiting('n_appr0001', 'Cal', interval '-1 minute') as r3, pg_temp.waiting('n_appr0001', 'Dee') as r4;
++grant select on fx to authenticated;
++insert into tasks (client_id, title, engine_key) select a, 'Approve a message for Ana', 'approval:' || r1 || ':3' from fx;
++
++create function pg_temp.as_user(p_id text, p_aal text default 'aal2') returns void language sql as $$
++  select set_config('request.jwt.claims', jsonb_build_object('sub', p_id, 'aal', p_aal)::text, true);
++$$;
++grant execute on function pg_temp.as_user(text, text) to authenticated;
++create function pg_temp.long_text() returns jsonb language sql as $$ select jsonb_build_object('reply', repeat('a', 1601)); $$;
++grant execute on function pg_temp.long_text() to authenticated;
++
++-- ---------------------------------------------------------------- who decides
++
++set local role authenticated;
++select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
++select throws_ok($$select enrollment_approve((select r1 from fx), 'n_appr0001', true, '{}')$$, 'CR007', null, 'staff cannot approve an owner-or-admin approval');
++select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
++select throws_ok($$select enrollment_approve((select r1 from fx), 'n_appr0001', true, '{}')$$, '42501', null, 'another agency cannot');
++select pg_temp.as_user('11111111-1111-1111-1111-111111111111', 'aal1');
++select throws_ok($$select enrollment_approve((select r1 from fx), 'n_appr0001', true, '{}')$$, '42501', null, 'a session without MFA cannot');
++select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
++select throws_ok($$select enrollment_approve((select r2 from fx), 'n_appr0002', true, '{}')$$, 'AP002', null, 'an owner cannot decide an approval that names someone else');
++
++-- ---------------------------------------------------------------- what an edit may be
++
++select throws_ok($$select enrollment_approve((select r1 from fx), 'n_appr0001', true, '{"subject": "Hi"}')$$, 'AP003', null, 'an edit outside the reviewed keys is refused');
++select throws_ok($$select enrollment_approve((select r1 from fx), 'n_appr0001', true, pg_temp.long_text())$$, 'AP004', null, 'an edit over 1,600 characters is refused');
++select throws_ok($$select enrollment_approve((select r1 from fx), 'n_appr0001', true, jsonb_build_object('reply', 'Hi' || chr(7)))$$, 'AP004', null, 'an edit with a control character is refused');
++select throws_ok($$select enrollment_approve((select r1 from fx), 'n_appr0001', true, '{"reply": "   "}')$$, 'AP004', null, 'an empty edit is refused');
++select throws_ok($$select enrollment_approve((select r1 from fx), 'n_appr0002', true, '{}')$$, 'AP001', null, 'a step the run is not waiting at is refused');
++select throws_ok($$select enrollment_approve((select r3 from fx), 'n_appr0001', true, '{}')$$, 'AP001', null, 'an approval whose time ran out is refused');
++
++-- ---------------------------------------------------------------- what the caller can decide
++
++select is((select array_agg(enrollment_id order by enrollment_id) from approvals_waiting((select a from fx))), array[(select r1 from fx), (select r4 from fx)],
++  'an owner sees the owner-or-admin approvals still in time, not one naming someone else');
++select is((select drafts ->> 'reply' from approvals_waiting(null) where enrollment_id = (select r1 from fx)), 'Thanks for the kind words!', 'with the draft to read');
++
++-- ---------------------------------------------------------------- an approval
++
++select lives_ok($$select enrollment_approve((select r1 from fx), 'n_appr0001', true, jsonb_build_object('reply', 'Thanks so much for the kind words!' || chr(10) || 'Ana'))$$,
++  'an owner approves with an edit');
++reset role;
++select is((select vars ->> 'draft_reply' from enrollments where id = (select r1 from fx)), 'Thanks so much for the kind words!' || chr(10) || 'Ana', 'the edit replaces the draft');
++select is((select vars #>> '{approved,reply}' from enrollments where id = (select r1 from fx)), 'Thanks so much for the kind words!' || chr(10) || 'Ana',
++  'and is recorded as the approved text');
++select is((select (wait ->> 'fired') || ':' || (next_run_at <= now()) || ':' || (locked_until is null) from enrollments where id = (select r1 from fx)), 'approval.decided:true:true',
++  'the run is due now, its wait marked decided');
++select is((select kind || ':' || actor_user_id || ':' || detail::text from enrollment_events where enrollment_id = (select r1 from fx)),
++  'approved:11111111-1111-1111-1111-111111111111:{"edited": 1}', 'the history names who approved, and keeps no text');
++select is((select count(*)::int from audit_log where action = 'runs.approved' and object_id = (select r1 from fx)::text and actor_user_id = '11111111-1111-1111-1111-111111111111'), 1,
++  'the approval is audited');
++select isnt((select done_at from tasks where engine_key = 'approval:' || (select r1 from fx) || ':3'), null, 'the approver''s task is done');
++set local role authenticated;
++select throws_ok($$select enrollment_approve((select r1 from fx), 'n_appr0001', false, '{}')$$, 'AP001', null, 'a second decision is refused');
++
++-- ---------------------------------------------------------------- the named approver
++
++select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
++select is((select array_agg(enrollment_id) from approvals_waiting(null)), array[(select r2 from fx)], 'staff see only the approval that names them');
++select lives_ok($$select enrollment_approve((select r2 from fx), 'n_appr0002', false, '{}')$$, 'a named approver can');
++reset role;
++select is((select (wait ->> 'stop') || ':' || coalesce(vars ->> 'approved', 'none') from enrollments where id = (select r2 from fx)), 'REJECTED:none',
++  'a rejection ends the run at its next step and approves nothing');
++
++-- ---------------------------------------------------------------- a client in Deleted
++
++update clients set deleted_at = now(), deleted_from_status = status where id = (select a from fx);
++set local role authenticated;
++select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
++select throws_ok($$select enrollment_approve((select r4 from fx), 'n_appr0001', true, '{}')$$, '42501', null, 'an approval of a client in Deleted cannot be decided');
++reset role;
++
++select * from finish();
++rollback;
+diff --git a/tests/e2e/approvals.spec.ts b/tests/e2e/approvals.spec.ts
+new file mode 100644
+index 0000000..54e0c1b
+--- /dev/null
++++ b/tests/e2e/approvals.spec.ts
+@@ -0,0 +1,85 @@
++import AxeBuilder from "@axe-core/playwright";
++import { expect, type Page, test } from "@playwright/test";
++import { type Credentials, hydrated, loginWithMfa } from "./helpers";
++import { addContact, createClientAsAdmin, createMember, deleteClientsNamed, deleteUserByEmail, enrollTotp, runWaitAndVars, seedApprovalWait } from "./users";
++
++// The approval step (engine Task 32). This spec's own owner and staff member (each with a TOTP factor of their own) join the suite's
++// single agency, with a client that has one run waiting for an owner's or admin's approval of an AI-drafted reply. The sidebar's
++// "Approvals" says one is waiting; the owner reads the draft, edits a word and approves it in one click; the count goes away. Staff, who
++// cannot decide an owner-or-admin approval, see nothing waiting.
++const ownerEmail = "e2e-approvals-owner@example.com";
++const staffEmail = "e2e-approvals-staff@example.com";
++const CLIENT = "E2E Approvals";
++const DRAFT = "Thanks for the kind words, Ana! We loved working on your furnace.";
++let owner: Credentials;
++let staff: Credentials;
++let clientId = 0;
++let runId = 0;
++
++async function axe(page: Page) {
++  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
++  expect(violations.map((v) => v.id)).toEqual([]);
++}
++
++async function open(page: Page, path: string) {
++  await page.goto(path);
++  await hydrated(page);
++}
++
++test.describe.serial("approvals", () => {
++  test.beforeAll(async () => {
++    await deleteClientsNamed(CLIENT); // left by an interrupted run
++    const made = await createMember(ownerEmail, { role: "owner" });
++    owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
++    clientId = await createClientAsAdmin(CLIENT);
++    const assigned = await createMember(staffEmail, { role: "staff", clientIds: [clientId] });
++    staff = { email: staffEmail, password: assigned.password, totpSecret: await enrollTotp(staffEmail, assigned.password) };
++    const ana = await addContact(clientId, "Ana", "Approves", "ana@example.test");
++    runId = await seedApprovalWait(clientId, ana, DRAFT);
++  });
++  test.afterAll(async () => {
++    await deleteClientsNamed(CLIENT);
++    await deleteUserByEmail(staffEmail);
++    await deleteUserByEmail(ownerEmail);
++  });
++
++  test("staff cannot decide an owner-or-admin approval, so nothing waits for them", async ({ page }) => {
++    await loginWithMfa(page, staff);
++    await open(page, `/clients/${clientId}/approvals`);
++    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Approvals", exact: true })).toBeVisible();
++    await expect(page.getByText("Nothing waiting for approval", { exact: true })).toBeVisible();
++  });
++
++  test("an owner approves a waiting message from the Approvals page", async ({ page }) => {
++    await loginWithMfa(page, owner);
++    await open(page, `/clients/${clientId}`);
++    const nav = page.getByRole("navigation", { name: "Main" });
++    // the sidebar count tells them something is waiting
++    await nav.getByRole("link", { name: "Approvals (1 waiting)" }).click();
++    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Approvals");
++    await hydrated(page);
++    const card = page.getByRole("article", { name: "Message for Ana Approves" });
++    await expect(card).toContainText("Workflow: Reply with approval");
++    const box = card.getByLabel("Message for Ana Approves");
++    await expect(box).toHaveValue(DRAFT);
++    await axe(page);
++    // one word edited, then one click
++    await box.fill(DRAFT.replace("loved", "enjoyed"));
++    await card.getByRole("button", { name: "Approve and send" }).click();
++    await expect(page.getByRole("status").filter({ hasText: "Approved" })).toHaveText("Approved: the message for Ana Approves goes out within a minute.");
++    await expect(page.getByText("Nothing waiting for approval", { exact: true })).toBeVisible();
++    await expect(nav.getByRole("link", { name: "Approvals", exact: true })).toBeVisible();
++    const { wait, vars } = await runWaitAndVars(runId);
++    expect(wait.fired).toBe("approval.decided");
++    expect(vars.approved).toEqual({ reply: DRAFT.replace("loved", "enjoyed") });
++  });
++
++  test("the Approvals page works at 375 px without sideways scroll", async ({ page }) => {
++    await page.setViewportSize({ width: 375, height: 812 });
++    await loginWithMfa(page, owner);
++    await open(page, `/clients/${clientId}/approvals`);
++    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Approvals");
++    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
++    await axe(page);
++  });
++});
+diff --git a/tests/e2e/design.spec.ts b/tests/e2e/design.spec.ts
+index 139c146..8d3a41a 100644
+--- a/tests/e2e/design.spec.ts
++++ b/tests/e2e/design.spec.ts
+@@ -74,21 +74,21 @@ test("a form error names the problem with an icon", async ({ page }) => {
+   await page.getByRole("button", { name: "Forgot password?" }).click();
+   const alert = page.getByRole("alert").first();
+   await expect(alert).toContainText("Enter your email address");
+   await expect(alert.locator("svg")).toHaveCount(1);
+   await expect(alert.locator("svg")).toHaveAttribute("aria-hidden", "true");
+   await expect(page.getByLabel("Email")).toHaveAttribute("aria-invalid", "true");
+ });
+ 
+ // The address of every link on a client page carries ids only: each path segment is a number or one of the app's route words, and each
+ // query key is one of the app's own. Returns what is wrong with `href`, or null. (A name, an email or a phone number cannot pass.)
+-const ROUTE_WORDS = new Set(["hq", "clients", "contacts", "pipelines", "workflows", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags", "agency", "offer", "team", "audit", "state-rules", "incidents", "documents", "invoices"]);
++const ROUTE_WORDS = new Set(["hq", "clients", "contacts", "pipelines", "workflows", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags", "agency", "offer", "team", "audit", "state-rules", "incidents", "documents", "invoices", "approvals"]);
+ const QUERY_KEYS = new Set(["view", "search", "segment", "tag", "page", "pipeline", "client"]);
+ function hrefProblem(href: string): string | null {
+   const [path = "", query, ...more] = href.split("?");
+   if (more.length > 0 || !path.startsWith("/")) return "not a path with at most one query";
+   for (const segment of path.split("/").slice(1).filter(Boolean)) {
+     if (!/^\d+$/.test(segment) && !ROUTE_WORDS.has(segment)) return `segment "${segment}" is neither a number nor a route word`;
+   }
+   for (const pair of query === undefined ? [] : query.split("&")) {
+     const [key = "", value = "", ...rest] = pair.split("=");
+     if (rest.length > 0 || !QUERY_KEYS.has(key)) return `query key "${key}" is not allowed`;
+@@ -430,25 +430,25 @@ test.describe.serial("design pass", () => {
+     await expect(kpis).toContainText("0 open deals");
+     await expect(kpis.getByRole("link", { name: /^New leads this week 0, / })).toBeVisible();
+     await expect(kpis).not.toContainText("NaN");
+     await expect(page.getByText("No tasks due today", { exact: true })).toBeVisible();
+     await deleteClientsNamed(bareName);
+   });
+ 
+   test("sidebar: one Main navigation, current page marked", async ({ page }) => {
+     await page.goto(`/clients/${clientA}/contacts`);
+     const nav = page.getByRole("navigation", { name: "Main" });
+-    for (const name of ["Dashboard", "Contacts", "Pipelines", "Workflows", "Documents", "Settings", "HQ", "All clients", "My tasks", "Industry packs"])
++    for (const name of ["Dashboard", "Contacts", "Pipelines", "Workflows", "Approvals", "Documents", "Settings", "HQ", "All clients", "My tasks", "Industry packs"])
+       await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
+     await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toHaveAttribute("aria-current", "page");
+     await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).not.toHaveAttribute("aria-current", /.*/);
+-    await expect(nav.getByRole("list", { name: "Workspace" }).getByRole("link")).toHaveCount(7); // Documents (engine Task 84b), Invoices (Task 34a)
++    await expect(nav.getByRole("list", { name: "Workspace" }).getByRole("link")).toHaveCount(8); // Documents (engine Task 84b), Invoices (Task 34a), Approvals (Task 32, EF41)
+     await expect(nav.getByRole("list", { name: "Agency" }).getByRole("link")).toHaveCount(9); // the member is an owner, so Plans and prices, Team, Audit log, State rules and Incidents are there too
+     await expect(page.getByRole("img", { name: "Trifecta home" })).toBeVisible();
+     await expect(page.getByRole("link", { name: "Trifecta home" })).toHaveAttribute("href", "/hq");
+     // the link to a section is "true" below it; the dashboard link is "page" on the dashboard itself, where the breadcrumb ends
+     await page.goto(`/clients/${clientA}/settings/locations`);
+     await expect(nav.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "true");
+     await page.goto(`/clients/${clientA}`);
+     await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).toHaveAttribute("aria-current", "page");
+     await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: clientAName })).toHaveAttribute("aria-current", "page");
+     // inside the ink sidebar the focus outline is the sidebar's brass; Shift+Tab then Tab makes it a keyboard focus (:focus-visible)
+diff --git a/tests/e2e/users.ts b/tests/e2e/users.ts
+index 8669670..d26ccac 100644
+--- a/tests/e2e/users.ts
++++ b/tests/e2e/users.ts
+@@ -1505,10 +1505,49 @@ export async function seedFeeDeal(clientId: number, baseCents: number): Promise<
+   const pipeline = must(await admin.from("pipelines").select("id").match({ client_id: clientId, key: "business_funding" }).single(), "find the business funding pipeline");
+   const stage = must(await admin.from("pipeline_stages").select("id").match({ pipeline_id: pipeline.id, key: "closing" }).single(), "find the Closing stage");
+   const contactId = await addContact(clientId, "Fern", "Fee", "fern.fee@example.test");
+   const deal = must(
+     await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, contact_id: contactId, name: "Fee deal" }).select("id").single(),
+     "make the deal",
+   );
+   must(await admin.from("deal_fees").insert({ client_id: clientId, opportunity_id: deal.id, base_cents: baseCents }).select("id").single(), "make the fee line");
+   return { dealId: deal.id, contactId };
+ }
++
++// Task 32: a workflow on for `clientId` whose first step waits for an owner's or admin's approval of the draft "reply", then emails it, and
++// the contact's run waiting there with `draft` written, as the engine leaves it. Returns the run's id. Removed with the client.
++export async function seedApprovalWait(clientId: number, contactId: number, draft: string): Promise<number> {
++  const admin = adminClient();
++  const definition = {
++    schema: 1,
++    triggers: [{ id: "t_manual01", kind: "manual", params: {} }],
++    settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
++    goals: [],
++    nodes: [
++      { id: "n_appr0001", type: "approval", approver: { role: "owner_or_admin" }, reviews: ["reply"], timeout_hours: 72, on_timeout: [] },
++      { id: "n_mail0001", type: "action", kind: "send_email", params: { subject: "Thanks", body: "{{draft.reply}}" }, purpose: "transactional" },
++    ],
++  };
++  const workflow = must(await admin.from("workflows").insert({ client_id: clientId, name: "Reply with approval", draft: definition, enabled: true }).select("id").single(), "make the workflow");
++  const version = must(await admin.from("workflow_versions").insert({ client_id: clientId, workflow_id: workflow.id, version: 1, definition }).select("id").single(), "publish it");
++  must(await admin.from("workflows").update({ current_version_id: version.id, trigger_kinds: ["manual"] }).eq("id", workflow.id).select("id"), "make the version live");
++  const timeout = new Date(Date.now() + 72 * 3_600_000).toISOString();
++  const run = {
++    client_id: clientId,
++    workflow_id: workflow.id,
++    version_id: version.id,
++    contact_id: contactId,
++    subject_type: "contact",
++    subject_id: contactId,
++    node_id: "n_appr0001",
++    next_run_at: timeout,
++    wait: { node: "n_appr0001", event: "approval.decided", timeout_at: timeout, since: new Date().toISOString() },
++    vars: { draft_reply: draft },
++  };
++  return must(await admin.from("enrollments").insert(run).select("id").single(), "add the run").id;
++}
++
++// A run's wait and vars (Task 32: what a decision wrote).
++export async function runWaitAndVars(runId: number): Promise<{ wait: Record<string, unknown>; vars: Record<string, unknown> }> {
++  const row = must(await adminClient().from("enrollments").select("wait, vars").eq("id", runId).single(), "read the run");
++  return { wait: row.wait as Record<string, unknown>, vars: row.vars as Record<string, unknown> };
++}
+diff --git a/tests/integration/approvals.test.ts b/tests/integration/approvals.test.ts
+new file mode 100644
+index 0000000..e4d5d48
+--- /dev/null
++++ b/tests/integration/approvals.test.ts
+@@ -0,0 +1,155 @@
++// The approval step (Task 32) end to end against the local Supabase: a run waits at an approval with a task for the approver, a person
++// decides with enrollment_approve (their own aal2 session), and the next tick sends the approved text, ends the run, or (when nobody
++// decided in time) makes an escalation task and never sends. Approval never skips a gate: an approved text still passes the copy rules,
++// and a draft written again after its approval is never sent (EN23).
++import { afterAll, afterEach, beforeAll, expect, test } from "vitest";
++import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "@/lib/automation/definition";
++import type { Json, TablesInsert } from "@/lib/database.types";
++import { Fixture, localAdmin, type Member, ok } from "./db";
++import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
++
++const admin = localAdmin();
++let fx: Fixture;
++let owner: Member;
++
++const created: WorkflowTrigger = { id: "t_created1", kind: "contact.created", params: {} };
++const flow = (nodes: WorkflowNode[]): WorkflowDefinition => ({
++  schema: 1,
++  triggers: [created],
++  settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
++  goals: [],
++  nodes,
++});
++const approval = (onTimeout: WorkflowNode[] = []): WorkflowNode => ({
++  id: "n_appr0001",
++  type: "approval",
++  approver: { role: "owner_or_admin" },
++  reviews: ["reply"],
++  timeout_hours: 72,
++  on_timeout: onTimeout,
++});
++const email = (id: string, body: string): WorkflowNode => ({ id, type: "action", kind: "send_email", params: { subject: "Thanks", body }, purpose: "transactional", on_fail: { mode: "continue" } });
++const tag = (id: string, value: string): WorkflowNode => ({ id, type: "action", kind: "add_tag", params: { tag: value } });
++const DRAFT = "Thanks for the kind words, Ana!";
++
++async function client(name: string, values: Partial<TablesInsert<"clients">> = {}) {
++  const c = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name, ...values }).select("id").single(), "make a client");
++  ok(await admin.from("messaging_settings").insert({ client_id: c.id, email_provider: "gmail" }).select("client_id"), "set the email provider");
++  return c;
++}
++
++// A run of `nodes` for Ana, parked at the approval with an AI draft in its vars (as Task 33's ai_draft step leaves it).
++async function waiting(name: string, nodes: WorkflowNode[], values: Partial<TablesInsert<"clients">> = {}) {
++  const c = await client(name, values);
++  const { workflowId } = await publishWorkflow(fx, c, flow(nodes));
++  ok(await admin.from("contacts").insert({ client_id: c.id, first_name: "Ana", email: "ana@example.test" }).select("id"), "make a contact");
++  await tick();
++  const run = ok(await admin.from("enrollments").select("*").eq("workflow_id", workflowId).single(), "read the run");
++  ok(await admin.from("enrollments").update({ vars: { ...(run.vars as Record<string, Json>), draft_reply: DRAFT } }).eq("id", run.id).select("id"), "write the draft");
++  return { c, runId: run.id };
++}
++const runOf = async (id: number) => ok(await admin.from("enrollments").select("*").eq("id", id).single(), "read the run");
++const tasksOf = async (clientId: number) => ok(await admin.from("tasks").select("title, done_at").eq("client_id", clientId).order("id"), "read the tasks");
++const history = async (runId: number) => ok(await admin.from("enrollment_events").select("kind, reason_code").eq("enrollment_id", runId).order("id"), "read the history");
++const decide = async (runId: number, approve: boolean, edits: Record<string, string> = {}) => {
++  const { error } = await owner.client.rpc("enrollment_approve", { p_enrollment_id: runId, p_node_id: "n_appr0001", p_approve: approve, p_edits: edits });
++  if (error) throw new Error(`could not decide: ${error.code}`);
++};
++// Nobody decided: the run is claimed at its time (the claim reads the database's clock).
++async function timeOut(runId: number) {
++  const past = new Date(Date.now() - 1_000).toISOString();
++  const { wait } = await runOf(runId);
++  ok(await admin.from("enrollments").update({ next_run_at: past, wait: { ...(wait as Record<string, Json>), timeout_at: past } }).eq("id", runId).select("id"), "time it out");
++}
++
++beforeAll(async () => {
++  fx = await Fixture.create(admin);
++  owner = await fx.owner();
++  for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) {
++    const { error } = await admin.rpc("engine_match_events", { p_limit: 50 });
++    if (error) throw new Error(`could not drain the event queue: ${error.code}`);
++  }
++});
++
++afterEach(async () => {
++  await fx.resetClients();
++});
++
++afterAll(async () => {
++  await fx?.cleanup();
++});
++
++test("a run waits at the approval with a task for the approver", async () => {
++  const { c, runId } = await waiting("Waits", [approval(), email("n_mail0001", "{{draft.reply}}")]);
++  const run = await runOf(runId);
++  expect([run.status, run.node_id, (run.wait as { event?: string }).event]).toEqual(["active", "n_appr0001", "approval.decided"]);
++  expect(Date.parse(run.next_run_at!) - Date.now()).toBeGreaterThan(71 * 3_600_000);
++  expect(await tasksOf(c.id)).toEqual([{ title: "Approve a message for Ana", done_at: null }]);
++  expect((await history(runId)).map((e) => `${e.kind}:${e.reason_code ?? ""}`)).toEqual(["started:", "step_done:", "waiting:APPROVAL_WAIT"]);
++});
++
++test("an approved draft is sent with the approver's edit", async () => {
++  const { c, runId } = await waiting("Approved", [approval(), email("n_mail0001", "{{draft.reply}}")]);
++  await decide(runId, true, { reply: "Thanks so much for the kind words, Ana!" });
++  const mail = fakeEmail();
++  await tick({ providers: { email: mail.sender } });
++  expect(mail.sent).toEqual([{ to: "ana@example.test", subject: "Thanks", body: "Thanks so much for the kind words, Ana!" }]);
++  expect((await runOf(runId)).status).toBe("completed");
++  expect((await tasksOf(c.id))[0]!.done_at).not.toBeNull(); // the approver's task is done
++});
++
++test("a rejected draft exits without sending", async () => {
++  const { c, runId } = await waiting("Rejected", [approval(), email("n_mail0001", "{{draft.reply}}")]);
++  await decide(runId, false);
++  const mail = fakeEmail();
++  await tick({ providers: { email: mail.sender } });
++  expect(mail.sent).toHaveLength(0);
++  const run = await runOf(runId);
++  expect([run.status, run.error_code]).toEqual(["exited", "REJECTED"]);
++  expect(await admin.from("messages").select("id").eq("client_id", c.id)).toMatchObject({ data: [] });
++});
++
++test("a timed-out approval never sends and makes an escalation task", async () => {
++  const { c, runId } = await waiting("Timed out", [approval(), email("n_mail0001", "{{draft.reply}}")]);
++  await timeOut(runId);
++  const mail = fakeEmail();
++  await tick({ providers: { email: mail.sender } });
++  await tick({ providers: { email: mail.sender } });
++  expect(mail.sent).toHaveLength(0);
++  const run = await runOf(runId);
++  expect([run.status, run.error_code]).toEqual(["exited", "APPROVAL_TIMEOUT"]);
++  expect((await tasksOf(c.id)).map((t) => t.title)).toEqual(["Approve a message for Ana", "Approval timed out: nothing was sent"]);
++});
++
++test("a timed-out approval's own steps end the run, never rejoining the send after it (ledger l.58)", async () => {
++  const { c, runId } = await waiting("Timeout steps", [approval([tag("n_tag00001", "no_answer")]), email("n_mail0001", "{{draft.reply}}")]);
++  await timeOut(runId);
++  const mail = fakeEmail();
++  await tick({ providers: { email: mail.sender } });
++  await tick({ providers: { email: mail.sender } });
++  expect(mail.sent).toHaveLength(0);
++  expect((await runOf(runId)).status).toBe("completed");
++  expect(ok(await admin.from("contacts").select("tags").eq("client_id", c.id).single(), "read the contact").tags).toEqual(["no_answer"]);
++});
++
++test("a draft written again after its approval is never sent (EN23)", async () => {
++  const { c, runId } = await waiting("Rewritten", [approval(), email("n_mail0001", "{{draft.reply}}")]);
++  await decide(runId, true);
++  const run = await runOf(runId);
++  ok(await admin.from("enrollments").update({ vars: { ...(run.vars as Record<string, Json>), draft_reply: "A newer draft nobody read" } }).eq("id", runId).select("id"), "rewrite the draft");
++  const mail = fakeEmail();
++  await tick({ providers: { email: mail.sender } });
++  expect(mail.sent).toHaveLength(0);
++  expect((await history(runId)).some((e) => e.kind === "step_failed" && e.reason_code === "DRAFT_NOT_APPROVED")).toBe(true);
++  expect((await tasksOf(c.id)).map((t) => t.title)).toContain("Email not sent: the draft was not approved, so it was not sent. Contact them another way.");
++});
++
++test("an approved edit for a funding client still passes the copy rules", async () => {
++  const { c, runId } = await waiting("Funding approval", [approval(), email("n_mail0001", "{{draft.reply}}")], { pack_key: "funding" });
++  await decide(runId, true, { reply: "Our AI reviewed your file." });
++  const mail = fakeEmail();
++  await tick({ providers: { email: mail.sender } });
++  expect(mail.sent).toHaveLength(0);
++  expect((await history(runId)).some((e) => e.kind === "step_failed" && e.reason_code === "CLIENT_COPY_CLAIM")).toBe(true);
++  expect(await admin.from("messages").select("id").eq("client_id", c.id)).toMatchObject({ data: [] });
++});
+diff --git a/tests/integration/engine.test.ts b/tests/integration/engine.test.ts
+index af1ed7b..c845a76 100644
+--- a/tests/integration/engine.test.ts
++++ b/tests/integration/engine.test.ts
+@@ -718,34 +718,33 @@ test("a date already passed skips the next step; a wait past its limit ends the
+   expect((await contactRow(contactId)).tags).toEqual(["after"]);
+   expect((await history((await runOf(passed.workflowId)).id)).find((e) => e.kind === "skipped")).toMatchObject({ reason_code: "WAIT_PASSED", detail: { node_id: "n_skip0001" } });
+   const ended = await runOf(far.workflowId);
+   expect([ended.status, ended.error_code]).toEqual(["exited", "WAIT_MAX"]);
+ });
+ 
+ test("steps the engine cannot run yet, or a version it cannot read, fail closed", async () => {
+   const c = await client("Not built");
+   // an invoice's due date with no invoice to read (Task 24; the appointment's start is read since Task 22) ends the run
+   const record = await publishWorkflow(fx, c, flow([created], [{ id: "n_wait01", type: "wait", wait: { kind: "record", field: "invoice.due_on", offset_minutes: -60 }, max_days: 90 }]));
+-  const approval = await publishWorkflow(fx, c, flow([created], [{ id: "n_ok000001", type: "approval", approver: { role: "owner_or_admin" }, reviews: [], timeout_hours: 24, on_timeout: [] }]));
+   const unknownGoal = await publishWorkflow(fx, c, flow([created], [tag("n_tag0001", "x")], { goals: [{ on: "not.an.event", then: { exit: true } }] }));
+   await contact(c.id);
+   await tick();
+-  for (const [{ workflowId }, status, code] of [[record, "exited", "NO_INVOICE"], [approval, "failed", "NOT_BUILT"], [unknownGoal, "failed", "INVALID_DEFINITION"]] as const) {
++  for (const [{ workflowId }, status, code] of [[record, "exited", "NO_INVOICE"], [unknownGoal, "failed", "INVALID_DEFINITION"]] as const) {
+     const run = await runOf(workflowId);
+     expect([run.status, run.error_code]).toEqual([status, code]);
+   }
+ });
+ 
+ test("a person's Skip moves the run past its step, with one skipped line", async () => {
+   const c = await client("Skip");
+-  // an approval step fails (not built yet, Task 32)
+-  const { workflowId } = await publishWorkflow(fx, c, flow([created], [{ id: "n_ok000001", type: "approval", approver: { role: "owner_or_admin" }, reviews: [], timeout_hours: 24, on_timeout: [] }, tag("n_tag0001", "after")]));
++  // an email with no sender chosen fails, and this one stops the run (the approval step stood in here until Task 32 built it)
++  const { workflowId } = await publishWorkflow(fx, c, flow([created], [email("n_mail01", "Hi", { on_fail: { mode: "stop" } }), tag("n_tag0001", "after")]));
+   const contactId = await contact(c.id);
+   await tick();
+   const failed = await runOf(workflowId);
+   expect(failed.status).toBe("failed");
+   expect(ok(await owner.client.rpc("enrollment_skip", { p_ids: [failed.id] }), "skip the step")).toBe(1);
+   await tick();
+   expect((await runOf(workflowId)).status).toBe("completed");
+   expect((await contactRow(contactId)).tags).toEqual(["after"]);
+   expect((await history(failed.id)).filter((e) => e.kind === "skipped")).toHaveLength(1); // the person's, written by Task 4 (EN27)
+ });
+diff --git a/tests/unit/app-layout.test.ts b/tests/unit/app-layout.test.ts
+index 1fcd12a..0d63c80 100644
+--- a/tests/unit/app-layout.test.ts
++++ b/tests/unit/app-layout.test.ts
+@@ -4,23 +4,25 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
+ const read = vi.hoisted(() => ({
+   clients: { data: null, error: { code: "XX000", message: 'permission denied for table "clients"' } } as { data: unknown[] | null; error: { code: string; message: string } | null },
+   packs: { data: [] as unknown[], error: null as { code: string; message: string } | null },
+   rolesFail: false,
+   role: "owner",
+   entitlements: new Map<number, unknown>(),
+   entitlementsFail: false,
+   asked: [] as number[][],
+   claims: { claims: { aal: "aal2", email: "me@example.com" } } as { claims: { aal: string; email: string } } | null,
+   claimsCalls: 0,
++  approvals: { data: [] as { client_id: number }[] | null, error: null as { code: string } | null },
+ }));
+ 
+-vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => ({}) }));
++// the one rpc the layout calls itself: the approvals waiting for the user (Task 32)
++vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => ({ rpc: () => ({ select: async () => read.approvals }) }) }));
+ vi.mock("@/lib/data/load", () => ({
+   getClaims: async () => {
+     read.claimsCalls++;
+     return read.claims;
+   },
+   getClients: async () => read.clients,
+   getPackNames: async () => read.packs,
+   getMemberRoles: async () => {
+     if (read.rolesFail) throw new Error("boom");
+     return [{ agency_id: 1, role: read.role }];
+@@ -53,20 +55,21 @@ function find(node: ReactNode, type: unknown): ReactElement<Record<string, unkno
+ beforeEach(() => {
+   read.clients = { data: null, error: { code: "XX000", message: 'permission denied for table "clients"' } };
+   read.packs = { data: [], error: null };
+   read.rolesFail = false;
+   read.role = "owner";
+   read.entitlements = new Map();
+   read.entitlementsFail = false;
+   read.asked = [];
+   read.claims = { claims: { aal: "aal2", email: "me@example.com" } };
+   read.claimsCalls = 0;
++  read.approvals = { data: [], error: null };
+ });
+ afterEach(() => vi.restoreAllMocks());
+ 
+ // Defense in depth behind the proxy: no session goes to /login, a password-only session to /mfa, and neither gets the shell. The claims
+ // are checked once per layout render (getClaims, which getUserId shares).
+ test("no session redirects to /login and a session without MFA to /mfa, before the shell renders", async () => {
+   read.claims = null;
+   await expect(AppLayout({ children: "page" })).rejects.toMatchObject({ digest: expect.stringContaining(";/login;") });
+   read.claims = { claims: { aal: "aal1", email: "me@example.com" } };
+   await expect(AppLayout({ children: "page" })).rejects.toMatchObject({ digest: expect.stringContaining(";/mfa;") });
+@@ -83,32 +86,45 @@ test("a failed clients read still renders the shell, with no clients, and logs o
+   expect(log).toHaveBeenCalledOnce();
+   expect(log).toHaveBeenCalledWith("could not load the sidebar", { code: "XX000" });
+   expect(JSON.stringify(log.mock.calls)).not.toContain("permission denied"); // the message can carry row values
+ });
+ 
+ test("a failed pack read keeps the clients and names their packs by key", async () => {
+   vi.spyOn(console, "error").mockImplementation(() => {});
+   read.clients = { data: [{ id: 3, name: "Acme", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, status: "active" }], error: null };
+   read.packs = { data: [], error: { code: "XX000", message: "boom" } };
+   const tree = await AppLayout({ children: "page" });
+-  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "hvac pack v1", packKey: "hvac", demo: false }]);
++  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "hvac pack v1", packKey: "hvac", demo: false, approvals: 0 }]);
+ });
+ 
+ test("with both reads working, nothing is logged and the clients come with their pack names", async () => {
+   const log = vi.spyOn(console, "error").mockImplementation(() => {});
+   read.clients = { data: [{ id: 3, name: "Acme", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, status: "active" }], error: null };
+   read.packs = { data: [{ key: "hvac", name: "HVAC" }], error: null };
+   const tree = await AppLayout({ children: "page" });
+-  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false }]);
++  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false, approvals: 0 }]);
+   expect(log).not.toHaveBeenCalled();
+ });
+ 
++// Task 32: the sidebar's "Approvals" count, per client, from one read; a failed read logs its code and shows no count
++test("each client carries the approvals waiting for the user, and a failed read shows none", async () => {
++  const client = { id: 3, name: "Acme", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, status: "active" };
++  read.clients = { data: [client, { ...client, id: 4, name: "Real Co" }], error: null };
++  read.approvals = { data: [{ client_id: 3 }, { client_id: 3 }], error: null };
++  const counts = async () => (find(await AppLayout({ children: "page" }), AppSidebar)?.props.clients as SidebarClient[]).map((c) => [c.id, c.approvals]);
++  expect(await counts()).toEqual([[3, 2], [4, 0]]);
++  const log = vi.spyOn(console, "error").mockImplementation(() => {});
++  read.approvals = { data: null, error: { code: "XX000" } };
++  expect(await counts()).toEqual([[3, 0], [4, 0]]);
++  expect(log).toHaveBeenCalledWith("could not count the approvals", { code: "XX000" });
++});
++
+ test("each client carries whether its agency is the demo workspace, to the sidebar and the top bar", async () => {
+   const client = { id: 3, name: "Acme (Demo)", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, status: "active" };
+   read.clients = { data: [{ ...client, agencies: { is_demo: true } }, { ...client, id: 4, name: "Real Co", agencies: { is_demo: false } }], error: null };
+   const tree = await AppLayout({ children: "page" });
+   const flags = (props: Record<string, unknown> | undefined) => (props?.clients as { id: number; demo: boolean }[]).map((c) => [c.id, c.demo]);
+   expect(flags(find(tree, AppSidebar)?.props)).toEqual([[3, true], [4, false]]);
+   expect(flags(find(tree, TopBar)?.props)).toEqual([[3, true], [4, false]]);
+ });
+ 
+ test("a failed roles read hides Plans and prices and still renders", async () => {
+diff --git a/tests/unit/automation/definition.test.ts b/tests/unit/automation/definition.test.ts
+index f1b5a2d..2d50c98 100644
+--- a/tests/unit/automation/definition.test.ts
++++ b/tests/unit/automation/definition.test.ts
+@@ -1,17 +1,18 @@
+ import { describe, expect, test } from "vitest";
+ import { actionSpec } from "@/lib/automation/catalog";
+ import {
+   fitSubject,
+   findNode,
+   firstNodeId,
+   GOAL_EVENTS,
++  inApprovalTimeout,
+   LIMITS,
+   newNodeId,
+   newPathId,
+   newTriggerId,
+   nextNodeId,
+   parseDefinition,
+   walkNodes,
+   type WorkflowDefinition,
+ } from "@/lib/automation/definition";
+ 
+@@ -552,25 +553,31 @@ describe("tree helpers", () => {
+     const next = (id: string) => nextNodeId(def, id);
+     expect(next("n_aone001")).toBe("n_if00001");
+     expect(next("n_if00001")).toBe("n_atwo001");
+     expect(next("n_xone001")).toBe("n_xtwo001");
+     expect(next("n_xtwo001")).toBe("n_atwo001");
+     expect(next("n_eone001")).toBe("n_atwo001");
+     expect(next("n_atwo001")).toBe("n_wait001");
+     expect(next("n_pone001")).toBe("n_ptwo001");
+     expect(next("n_ptwo001")).toBe("n_wait001");
+     expect(next("n_tone001")).toBe("n_appr001");
+-    expect(next("n_qone001")).toBe("n_last001");
+     expect(next("n_last001")).toBeNull();
+     expect(next("n_missing1")).toBeNull();
+   });
+ 
++  // Task 32 (ledger l.58): a timed-out approval's steps end the run, so a later send of an unapproved draft can never follow them
++  test("nextNodeId: an approval's timeout list never rejoins the main line", () => {
++    const def = tree();
++    expect(nextNodeId(def, "n_qone001")).toBeNull();
++    expect([inApprovalTimeout(def, "n_qone001"), inApprovalTimeout(def, "n_tone001"), inApprovalTimeout(def, "n_appr001")]).toEqual([true, false, false]);
++  });
++
+   test("nextNodeId: a branch at the end of a nested list climbs to the next node that exists", () => {
+     const r = parseDefinition(wf([ifElse("n_out0001", [branch([ifElse("n_in00001", [branch([{ id: "n_leaf001", type: "exit" }])])])])]), "draft");
+     if (!r.ok) throw new Error("fixture");
+     expect(nextNodeId(r.def, "n_leaf001")).toBeNull();
+     const r2 = parseDefinition(wf([ifElse("n_out0001", [branch([ifElse("n_in00001", [branch([{ id: "n_leaf001", type: "exit" }])])])]), { id: "n_after01", type: "exit" }]), "draft");
+     if (!r2.ok) throw new Error("fixture");
+     expect(nextNodeId(r2.def, "n_leaf001")).toBe("n_after01");
+   });
+ 
+   test("walkNodes lists every node in document order with its depth and list", () => {
+diff --git a/tests/unit/automation/publish-check.test.ts b/tests/unit/automation/publish-check.test.ts
+index e6cf64d..ab49da3 100644
+--- a/tests/unit/automation/publish-check.test.ts
++++ b/tests/unit/automation/publish-check.test.ts
+@@ -225,20 +225,28 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
+   ["UNKNOWN_PLACEHOLDER: broken braces in a task title", def([task("n_task001", "Call {{contact.first_name}")]), one("n_task001", "UNKNOWN_PLACEHOLDER")],
+   ["control: single braces are plain text", def([send("n_send001", "Call {us} at {{business.phone}} or {text}")]), []],
+   // APPROVAL_TIMEOUT_SENDS
+   ["APPROVAL_TIMEOUT_SENDS: a send in the timeout list", def([approval("n_appr001", ["reply"], [send("n_send001", "Sorry for the wait")])]), one("n_appr001", "APPROVAL_TIMEOUT_SENDS")],
+   ["APPROVAL_TIMEOUT_SENDS: a text in the timeout list", def([approval("n_appr001", ["reply"], [text("n_text001", "Sorry for the wait")])]), one("n_appr001", "APPROVAL_TIMEOUT_SENDS")],
+   [
+     "APPROVAL_TIMEOUT_SENDS: a send deeper in the timeout list, reported once for the approval",
+     def([approval("n_appr001", ["reply"], [ifElse("n_if00001", [[send("n_send001", "Sorry")], [text("n_text001", "Sorry")]])])]),
+     one("n_appr001", "APPROVAL_TIMEOUT_SENDS"),
+   ],
++  // APPROVAL_TIMEOUT_JOINS (Task 32): a timed-out approval's steps end the run; going back would reach the main line unapproved
++  ["APPROVAL_TIMEOUT_JOINS: a go_to in the timeout list", def([task("n_task001"), approval("n_appr001", [], [goTo("n_goto001", "n_task001")])]), one("n_goto001", "APPROVAL_TIMEOUT_JOINS")],
++  [
++    "APPROVAL_TIMEOUT_JOINS: a go_to deeper in the timeout list",
++    def([task("n_task001"), approval("n_appr001", [], [ifElse("n_if00001", [[goTo("n_goto001", "n_task001")]])])]),
++    one("n_goto001", "APPROVAL_TIMEOUT_JOINS"),
++  ],
++  ["control: a task in the timeout list", def([approval("n_appr001", [], [task("n_task001")]), task("n_task002")]), []],
+   // CALL_TRIGGER_SMS
+   ["CALL_TRIGGER_SMS: a text in a workflow a call starts", def([text("n_text001", "Thanks for calling")], { triggers: [trigger("t_call0001", "test.call")] }), one("n_text001", "CALL_TRIGGER_SMS")],
+   [
+     "CALL_TRIGGER_SMS: a call is one of several triggers",
+     def([text("n_text001", "Thanks")], { triggers: [trigger("t_new0001", "contact.created"), trigger("t_call0001", "test.call")] }),
+     one("n_text001", "CALL_TRIGGER_SMS"),
+   ],
+   // UNKNOWN_FIELD and UNKNOWN_TRIGGER (Task 73)
+   ["UNKNOWN_FIELD: a condition on a field that does not exist", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("deal.colour", "eq", "red"))]), one("n_if00001", "UNKNOWN_FIELD")],
+   ["UNKNOWN_FIELD: a record that does not exist", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("lead.score", "gte", 3))]), one("n_if00001", "UNKNOWN_FIELD")],
+@@ -366,20 +374,23 @@ describe("publishErrors", () => {
+ 
+   test("every code speaks in plain words", () => {
+     expect(messageOf(def([send("n_send001", "Hi {{contact.nickname}}")]), "UNKNOWN_PLACEHOLDER")).toBe("This step uses {{contact.nickname}}, which is not a known value.");
+     expect(messageOf(def([send("n_send001", "Hi {{ owner.nick }}")]), "UNKNOWN_PLACEHOLDER")).toBe("This step uses {{owner.nick}}, which is not a known value.");
+     expect(messageOf(def([send("n_send001", "Hi", { purpose: undefined })]), "PURPOSE_MISSING")).toBe("Choose whether this message is marketing or transactional.");
+     expect(messageOf(def([pause("n_wait001", 3 * 1440, 2)]), "WAIT_TOO_LONG")).toBe("This wait is longer than its limit of 2 days.");
+     expect(messageOf(def([goTo("n_goto001", "n_gone001")]), "GOTO_TARGET")).toBe("Go back to an earlier step.");
+     expect(messageOf(def([exit("n_exit001"), task("n_task001")]), "UNREACHABLE")).toBe("Nothing after this step can run.");
+     expect(messageOf(def([draft("n_draft01", "reply"), send("n_send001", "{{draft.reply}}")]), "AI_NEEDS_APPROVAL")).toBe("An AI draft must be approved before it is sent.");
+     expect(messageOf(def([approval("n_appr001", [], [send("n_send001", "Sorry")])]), "APPROVAL_TIMEOUT_SENDS")).toBe("A timed-out approval never sends.");
++    expect(messageOf(def([task("n_task001"), approval("n_appr001", [], [goTo("n_goto001", "n_task001")])]), "APPROVAL_TIMEOUT_JOINS")).toBe(
++      "A timed-out approval ends the run here: its steps cannot go back to earlier steps.",
++    );
+     expect(messageOf(def([text("n_text001", "Hi")], { triggers: [trigger("t_call0001", "test.call")] }), "CALL_TRIGGER_SMS")).toBe("Texts cannot follow a call trigger until counsel confirms it.");
+     expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("deal.colour", "eq", "red"))]), "UNKNOWN_FIELD")).toBe("This condition uses a field that does not exist.");
+     expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("run.trigger", "eq", "t_gone01"))]), "UNKNOWN_TRIGGER")).toBe("This condition names a trigger this workflow no longer has.");
+     expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("contact.tags", "contains", ""))]), "CONDITION_EMPTY")).toBe("Enter a value in every condition of this step.");
+     expect(messageOf(def([split("n_split01", [60, 30])]), "SPLIT_TOTAL")).toBe("The paths must add up to 100%.");
+   });
+ 
+   test("UNKNOWN_EVENT names the event, for a wait and for a goal", () => {
+     expect(messageOf(def([eventWait("n_wait001", "message.answered")]), "UNKNOWN_EVENT")).toContain('"message.answered"');
+     expect(messageOf(def([], { goals: [{ on: "payment.recieved", then: { exit: true } }] }), "UNKNOWN_EVENT")).toContain('"payment.recieved"');
+diff --git a/tests/unit/automation/test-run.test.ts b/tests/unit/automation/test-run.test.ts
+index 89d98cd..9bd4530 100644
+--- a/tests/unit/automation/test-run.test.ts
++++ b/tests/unit/automation/test-run.test.ts
+@@ -512,10 +512,24 @@ test("a passed visit leaves a hold as it was, and sending hours that open after
+   );
+   expect(after[0]).toMatchObject({ kind: "held", reason: "QUIET_HOURS" });
+ 
+   const window = { weekdays: [1, 2, 3, 4, 5], start: "09:00", end: "17:00" }; // opens Monday 14:00 UTC; the visit is Sunday 16:00 UTC
+   const steps = await simulateRun(
+     def([text("n_text0001", "See you soon", { content_class: "appointment" })], { send_window: window }),
+     lookups({ context: { ...context, appointment: { starts_at: "2026-10-11T16:00:00Z" } } }),
+   );
+   expect(steps[0]).toMatchObject({ kind: "skipped", reason: "VISIT_STARTS_FIRST", text: "Skipped: the visit starts before texts may go." });
+ });
++
++// Task 32: the test run says the run would wait for a person, then goes on as if approved
++test("an approval waits for a person in words, and the test goes on as if approved", async () => {
++  const flow = def([
++    { id: "n_appr0001", type: "approval", approver: { role: "owner_or_admin" }, reviews: [], timeout_hours: 72, on_timeout: [] },
++    task("n_after001", "After"),
++  ]);
++  const steps = await simulateRun(flow, lookups());
++  expect(steps.map((s) => [s.nodeId, s.kind, s.text])).toEqual([
++    ["n_appr0001", "waiting", "Would wait up to 3 days for an owner or admin to approve. The test goes on as if approved."],
++    ["n_after001", "step_done", 'Would create the task "After"'],
++    ["", "completed", "The run would end here."],
++  ]);
++});
