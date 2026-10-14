@@ -913,14 +913,14 @@ isOneToOne: true
                   ]
                 },"invoices": {
                   Row: {
-                    "amount_paid_cents": number,"client_id": number,"contact_id": number | null,"created_at": string,"created_by": string | null,"currency": string,"description": string | null,"due_on": string | null,"hosted_url": string | null,"id": number,"kind": string,"number": string | null,"opportunity_id": number | null,"paid_at": string | null,"provider": string,"provider_invoice_id": string | null,"sent_at": string | null,"status": string,"total_cents": number,"updated_at": string
+                    "amount_paid_cents": number,"client_id": number,"contact_id": number | null,"created_at": string,"created_by": string | null,"currency": string,"description": string | null,"due_on": string | null,"hosted_url": string | null,"id": number,"kind": string,"number": string | null,"opportunity_id": number | null,"paid_at": string | null,"provider": string,"provider_invoice_id": string | null,"provider_number": string | null,"sent_at": string | null,"status": string,"total_cents": number,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "amount_paid_cents"?: number,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"description"?: string | null,"due_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"kind"?: string,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"provider": string,"provider_invoice_id"?: string | null,"sent_at"?: string | null,"status": string,"total_cents": number,"updated_at"?: string
+                    "amount_paid_cents"?: number,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"description"?: string | null,"due_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"kind"?: string,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"provider": string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"sent_at"?: string | null,"status": string,"total_cents": number,"updated_at"?: string
                   }
                   Update: {
-                    "amount_paid_cents"?: number,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"description"?: string | null,"due_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"kind"?: string,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"provider"?: string,"provider_invoice_id"?: string | null,"sent_at"?: string | null,"status"?: string,"total_cents"?: number,"updated_at"?: string
+                    "amount_paid_cents"?: number,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"description"?: string | null,"due_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"kind"?: string,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"provider"?: string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"sent_at"?: string | null,"status"?: string,"total_cents"?: number,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -2541,6 +2541,9 @@ isOneToOne: false
               "contact_id": number,"created": boolean,"idx": number,"tags_dropped": number
             }[]
                            },
+"invoice_closed_by_provider":
+{ Args: { "p_client_id": number,"p_provider": string,"p_provider_invoice_id": string,"p_status": string }; Returns: boolean
+                           },
 "lender_criteria_sourced":
 { Args: { "p_sources": Json,"p_stated": Json }; Returns: boolean
                            },
@@ -2592,6 +2595,9 @@ isOneToOne: false
                            },
 "package_check":
 { Args: { "p_issuer"?: string,"p_lender_id": number,"p_opportunity_id": number,"p_product": string }; Returns: Json
+                           },
+"payment_disputed":
+{ Args: { "p_client_id": number,"p_provider": string,"p_provider_payment_id": string }; Returns: boolean
                            },
 "payment_record":
 { Args: { "p_client_id": number,"p_event": Json }; Returns: number
