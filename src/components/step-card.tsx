@@ -1135,6 +1135,7 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node) 
             <SelectField
               id={`${node.id}-class`}
               label="Message type"
+              hint={spec.sends === "sms" && !node.content_class ? "Texts to this client's customers need a message type." : undefined}
               value={node.content_class ?? ""}
               onChange={(event) => set({ content_class: (event.target.value || undefined) as keyof typeof CONTENT_WORDS | undefined })}
             >

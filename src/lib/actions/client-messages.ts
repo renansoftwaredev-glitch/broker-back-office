@@ -12,7 +12,7 @@ import type { ActionResult } from "./result";
 
 const schema = z.object({ opportunity_id: recordId("Choose a deal") });
 
-export async function sendStatusUpdate(input: { opportunity_id: number }): Promise<ActionResult<null>> {
+export async function sendStatusUpdate(input: { opportunity_id: number }): Promise<ActionResult<{ queued: boolean }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(schema, input);
     const { data: deal, error } = await supabase.from("opportunities").select("client_id, contact_id").eq("id", data.opportunity_id).maybeSingle();
@@ -29,6 +29,6 @@ export async function sendStatusUpdate(input: { opportunity_id: number }): Promi
       due_at: new Date().toISOString(),
       assignee_user_id: userId,
     });
-    return { ok: true, data: null };
+    return { ok: true, data: { queued: true } };
   });
 }

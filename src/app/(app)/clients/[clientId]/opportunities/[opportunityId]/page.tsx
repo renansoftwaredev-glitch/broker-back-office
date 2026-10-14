@@ -12,6 +12,7 @@ import { MarkFundedForm } from "@/components/funding/mark-funded-form";
 import { MoneySection } from "@/components/funding/money-section";
 import { OfferComparison } from "@/components/funding/offer-comparison";
 import { ReadinessCard } from "@/components/funding/readiness-card";
+import { StatusUpdateButton } from "@/components/funding/status-update-button";
 import { SubmissionsPanel } from "@/components/funding/submissions-panel";
 import { type TradelineRow, TradelinesPanel } from "@/components/funding/tradelines-panel";
 import { VaultPanel } from "@/components/funding/vault-panel";
@@ -482,6 +483,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           </Section>
 
           <Section id="history" title="History">
+            {/* engine Task 72 (EN11): a funding deal's contact gets F's status update from the engine; the message then shows below */}
+            {client.pack_key === "funding" && deal.contact_id !== null && <StatusUpdateButton opportunityId={id} />}
             <Timeline activities={historyRows} timeZone={client.timezone} stageNames={stageNames} messages={sentMessages} signings={signingTitles} clientId={clientId} />
           </Section>
         </div>

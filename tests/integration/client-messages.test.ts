@@ -98,7 +98,7 @@ test("a funding status update goes by text through GHL to a contact with a deal 
   const c = await fundingClient("Funding text");
   const { dealId } = await contactWithDeal(c);
   const email = fakeEmail();
-  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: null });
+  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: { queued: true } });
   expect(await tasksOf(c)).toEqual([]); // no task while it can go
 
   await tick({ providers: { email: email.sender } });
@@ -121,7 +121,7 @@ test("the same message to a contact without SMS consent goes by email", async ()
   const c = await fundingClient("Funding email");
   const { dealId } = await contactWithDeal(c, { consent: false });
   const email = fakeEmail();
-  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: null });
+  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: { queued: true } });
   await tick({ providers: { email: email.sender } });
   expect(ghl.sent).toEqual([]);
   expect(email.sent).toEqual([{ to: "ana.file@example.test", subject: "An update on your file", body: expect.stringContaining("Hi Ana,") }]);
@@ -168,7 +168,7 @@ test("a text due at 21:00 local waits for 09:00", async () => {
   const timezone = zone(false);
   const { dealId } = await contactWithDeal(c, { timezone });
   const email = fakeEmail();
-  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: null });
+  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: { queued: true } });
   await tick({ providers: { email: email.sender } });
   expect(ghl.sent).toEqual([]);
   expect(email.sent).toEqual([]); // held, not sent another way
@@ -185,7 +185,7 @@ test("a lost send is never re-sent", async () => {
   const c = await fundingClient("Funding lost");
   const { dealId } = await contactWithDeal(c);
   const email = fakeEmail();
-  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: null });
+  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: { queued: true } });
   ghl.fail.push({ match: /^POST \/conversations\/messages$/, status: "drop" });
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   await tick({ providers: { email: email.sender } });
@@ -201,7 +201,7 @@ test("a lost send is never re-sent", async () => {
 test("a contact named Claude gets the status update", async () => {
   const c = await fundingClient("Funding Claude");
   const { dealId } = await contactWithDeal(c, { firstName: "Claude" });
-  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: null });
+  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: { queued: true } });
   await tick({ providers: { email: fakeEmail().sender } });
   expect(ghl.sent).toHaveLength(1);
   expect(ghl.sent[0]!.message).toContain("Hi Claude,");
