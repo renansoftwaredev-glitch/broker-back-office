@@ -1,0 +1,1623 @@
+62c6b86 fix(engine): words for the one-off message outcomes
+f715435 fix(payments): index messages.sent_by; focus after Send it by email; plain words for a lost send
+485cadc feat(payments): text-to-pay through the send gate; one-off messages share the gate
+2032547 feat(payments): requestPayment and sendContactMessage through message_begin; team.replied joins the goal events
+112d73e feat(db): message_begin and message_finish, one-off messages through the send gate
+ .../[clientId]/contacts/[contactId]/page.tsx       |  10 +
+ src/components/request-payment.tsx                 | 157 +++++++++++++
+ src/components/step-card.tsx                       |   1 +
+ src/lib/actions/messages.ts                        |  31 +++
+ src/lib/actions/payments.ts                        |  85 +++++++
+ src/lib/actions/result.ts                          |   3 +-
+ src/lib/automation/definition.ts                   |   1 +
+ src/lib/automation/describe.ts                     |   4 +
+ src/lib/automation/gallery.ts                      |   1 +
+ src/lib/automation/one-off.ts                      | 246 +++++++++++++++++++++
+ src/lib/automation/test-run.ts                     |   2 +
+ src/lib/database.types.ts                          |  12 +-
+ .../migrations/20261014050227_one_off_messages.sql | 121 ++++++++++
+ .../20261014051422_one_off_messages_sent_by.sql    |   3 +
+ supabase/tests/one_off_messages.test.sql           | 136 ++++++++++++
+ tests/e2e/payments.spec.ts                         |  62 +++++-
+ tests/integration/payments-text-to-pay.test.ts     | 243 ++++++++++++++++++++
+ tests/unit/admin-client-guard.test.ts              |   3 +
+ tests/unit/automation/definition.test.ts           |   2 +-
+ 19 files changed, 1112 insertions(+), 11 deletions(-)
+diff --git a/src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx b/src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx
+index b3e7e25..c066881 100644
+--- a/src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx
++++ b/src/app/(app)/clients/[clientId]/contacts/[contactId]/page.tsx
+@@ -7,20 +7,21 @@ import { ContactAutomations } from "@/components/contact-automations";
+ import { ContactDnd } from "@/components/contact-dnd";
+ import { ConsentForm, NoteForm, TaskForm, TimezoneForm } from "@/components/contact-forms";
+ import { appointmentRows, Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
+ import { DeleteContactButton } from "@/components/delete-contact-button";
+ import { EditContact } from "@/components/edit-contact";
+ import { AuthorizationsGiven } from "@/components/funding/link-panel";
+ import { ReadinessCard } from "@/components/funding/readiness-card";
+ import { VaultPanel } from "@/components/funding/vault-panel";
+ import { OpportunityForm, type StageGroup } from "@/components/opportunity-form";
+ import { OwnerForm } from "@/components/owner-form";
++import { RequestPaymentForm, SendMessageForm } from "@/components/request-payment";
+ import { SendForSignatureForm } from "@/components/send-for-signature-form";
+ import { SigningTable } from "@/components/signing-events";
+ import { StatusBadge } from "@/components/status-badge";
+ import { loadContactRuns } from "@/lib/automation/load";
+ import { consentsInForce } from "@/lib/consents";
+ import { dndSwitches, emailUnsubscribed, textsNotes } from "@/lib/contacts/dnd";
+ import { getClient, getClientPowers, getUserId, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
+ import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
+ import { READINESS_WORDS } from "@/lib/funding/readiness";
+ import { loadReadiness } from "@/lib/data/readiness";
+@@ -248,20 +249,23 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
+             <Section id="authorizations" title="Authorizations given">
+               <AuthorizationsGiven
+                 grants={givenGrants(rows(authorizations, "load the authorizations")).map((grant) => ({ ...grant, given: formatDateTime(grant.captured_at, client.timezone) }))}
+               />
+             </Section>
+           )}
+         </div>
+ 
+         <div className="flex min-w-0 flex-col gap-6">
+           <Section id="timeline" title="Notes and timeline">
++            <Collapsible flat title="Send a message">
++              <SendMessageForm contactId={contactId} hasPhone={contact.phone !== null} />
++            </Collapsible>
+             <Collapsible flat title="Add note">
+               <NoteForm clientId={clientId} contactId={contactId} />
+             </Collapsible>
+             <Timeline activities={timeline} timeZone={client.timezone} stageNames={stageNames} dealNames={new Map(opportunityRows.map((o) => [o.id, o.name]))} messages={sentMessages} calls={callRows} signings={signingTitles} clientId={clientId} />
+             {timeline.length === TIMELINE_LIMIT && <p className="meta">Showing the latest {TIMELINE_LIMIT} entries.</p>}
+           </Section>
+         </div>
+ 
+         <div className="flex min-w-0 flex-col gap-6">
+           <Section id="tasks" title="Tasks">
+@@ -285,20 +289,26 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
+             <InvoiceList
+               clientId={clientId}
+               contactId={contactId}
+               opportunityId={null}
+               timeZone={client.timezone}
+               invoices={rows(invoices, "load the invoices")}
+               canSee={!isStatusOnly(client.pack_key) || clientPowers.money}
+               billingHold={client.pack_key === "credit-repair"}
+               admin={clientPowers.admin}
+             />
++            {/* Task 38: text-to-pay, for the members who see the client's invoices; none for credit repair while it is on hold (EN7) */}
++            {(!isStatusOnly(client.pack_key) || clientPowers.money) && client.pack_key !== "credit-repair" && (
++              <Collapsible flat title="Request a payment">
++                <RequestPaymentForm contactId={contactId} hasPhone={contact.phone !== null} />
++              </Collapsible>
++            )}
+           </Section>
+ 
+           <Section id="opportunities" title="Opportunities">
+             {opportunityRows.length === 0 ? (
+               <p className="meta">No opportunities for this contact.</p>
+             ) : (
+               // Tighter cells, with the text lined up on the card title; the tables scroll inside the card when the column is narrower than they are.
+               <div className="-mx-2 overflow-x-auto [&_.data-table_:is(th,td)]:px-2">
+                 <table className="data-table">
+                   <caption className="sr-only">Opportunities</caption>
+diff --git a/src/components/request-payment.tsx b/src/components/request-payment.tsx
+new file mode 100644
+index 0000000..4acdf69
+--- /dev/null
++++ b/src/components/request-payment.tsx
+@@ -0,0 +1,157 @@
++"use client";
++
++import { useRouter } from "next/navigation";
++import { type FormEvent, type RefObject, useRef, useState } from "react";
++import { FormError, TextAreaField, TextField } from "@/components/text-field";
++import { Button } from "@/components/ui/button";
++import { useSubmit } from "@/components/use-submit";
++import { sendContactMessage } from "@/lib/actions/messages";
++import { requestPayment } from "@/lib/actions/payments";
++import type { ActionResult } from "@/lib/actions/result";
++
++// One-off customer messages on the contact page (engine Task 38): "Request a payment" (amount, what it is for, text or email, Send) and
++// "Send a message" (text or email, a subject for email, the message, Send). Each form makes a request id when it opens, so a double click
++// sends once; a text the sending rules refuse says why, and when its email may go the form offers "Send it by email" in one click (the
++// same request, so the same payment link). The timeline shows each message once it is sent.
++
++type Channel = "sms" | "email";
++type Sent = { message_id: number; status: string };
++const SENT_WORDS: Record<string, string> = { sent: "Sent.", demo: "Demo: not sent.", sending: "Sending." };
++
++function useOneOff() {
++  const router = useRouter();
++  const form = useSubmit();
++  const request = useRef<string>(crypto.randomUUID());
++  const [offer, setOffer] = useState(false);
++  const [notice, setNotice] = useState("");
++  const status = useRef<HTMLParagraphElement>(null);
++  // one try; a refused text keeps its request id for "Send it by email", anything else starts a new one
++  async function send(run: (requestId: string) => Promise<ActionResult<Sent>>): Promise<boolean> {
++    setOffer(false);
++    setNotice("");
++    let emailInstead = false;
++    const sent = await form.submit(async () => {
++      const result = await run(request.current);
++      emailInstead = !result.ok && result.emailInstead === true;
++      return result;
++    });
++    if (!emailInstead) request.current = crypto.randomUUID();
++    setOffer(emailInstead);
++    if (!sent) return false;
++    setNotice(SENT_WORDS[sent.status] ?? "Sent.");
++    status.current?.focus(); // "Send it by email", if pressed, is gone: focus goes to what happened (WCAG 2.4.3)
++    router.refresh();
++    return true;
++  }
++  return { ...form, offer, notice, status, send };
++}
++
++function ChannelChoice({ name, channel, onChange }: { name: string; channel: Channel; onChange: (channel: Channel) => void }) {
++  return (
++    <fieldset className="flex min-w-0 flex-col gap-1">
++      <legend className="mb-1 text-sm font-medium">Send by</legend>
++      {(["sms", "email"] as const).map((value) => (
++        <label key={value} className="flex min-h-6 items-center gap-2 text-sm">
++          <input type="radio" name={name} value={value} className="size-4" checked={channel === value} onChange={() => onChange(value)} />
++          {value === "sms" ? "Text" : "Email"}
++        </label>
++      ))}
++    </fieldset>
++  );
++}
++
++type OutcomeProps = { id: string; error: string | null; fieldErrors: Record<string, string>; offer: boolean; notice: string; status: RefObject<HTMLParagraphElement | null>; busy: boolean; onEmail: () => void };
++function Outcome({ id, error, fieldErrors, offer, notice, status, busy, onEmail }: OutcomeProps) {
++  return (
++    <>
++      <FormError id={`${id}-error`} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
++      {offer && (
++        <Button type="button" variant="outline" className="w-fit" disabled={busy} onClick={onEmail}>
++          Send it by email
++        </Button>
++      )}
++      <p ref={status} role="status" tabIndex={-1} className="min-h-5 text-sm">
++        {notice}
++      </p>
++    </>
++  );
++}
++
++export function RequestPaymentForm({ contactId, hasPhone }: { contactId: number; hasPhone: boolean }) {
++  const { formRef, busy, error, fieldErrors, offer, notice, status, send } = useOneOff();
++  const [channel, setChannel] = useState<Channel>(hasPhone ? "sms" : "email");
++  async function go(form: HTMLFormElement, by: Channel) {
++    const data = new FormData(form);
++    const done = await send((request_id) =>
++      requestPayment({ contact_id: contactId, amount: String(data.get("pay-amount") ?? ""), description: String(data.get("pay-description") ?? ""), channel: by, request_id }),
++    );
++    if (done) form.reset();
++  }
++  function onSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    void go(event.currentTarget, channel);
++  }
++  return (
++    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
++      <TextField label="Amount" id="pay-amount" inputMode="decimal" autoComplete="off" error={fieldErrors.amount} />
++      <TextField label="What it is for" id="pay-description" autoComplete="off" maxLength={200} error={fieldErrors.description} />
++      <ChannelChoice name="pay-channel" channel={channel} onChange={setChannel} />
++      <Button type="submit" disabled={busy} className="w-fit">
++        Send
++      </Button>
++      <Outcome
++        id="pay"
++        error={error}
++        fieldErrors={fieldErrors}
++        offer={offer}
++        notice={notice}
++        status={status}
++        busy={busy}
++        onEmail={() => {
++          setChannel("email");
++          if (formRef.current) void go(formRef.current, "email");
++        }}
++      />
++    </form>
++  );
++}
++
++export function SendMessageForm({ contactId, hasPhone }: { contactId: number; hasPhone: boolean }) {
++  const { formRef, busy, error, fieldErrors, offer, notice, status, send } = useOneOff();
++  const [channel, setChannel] = useState<Channel>(hasPhone ? "sms" : "email");
++  async function go(form: HTMLFormElement, by: Channel) {
++    const data = new FormData(form);
++    // a text has no subject; the email the form offers after a refused text takes the message's first line as one
++    const body = String(data.get("msg-body") ?? "");
++    const subject = by === "email" ? String(data.get("msg-subject") ?? "").trim() || (body.trim().split("\n")[0] ?? "").slice(0, 200) : "";
++    const done = await send((request_id) => sendContactMessage({ contact_id: contactId, channel: by, subject, body, request_id }));
++    if (done) form.reset();
++  }
++  function onSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    void go(event.currentTarget, channel);
++  }
++  return (
++    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
++      <ChannelChoice name="msg-channel" channel={channel} onChange={setChannel} />
++      {channel === "email" && <TextField label="Subject" id="msg-subject" autoComplete="off" maxLength={200} error={fieldErrors.subject} />}
++      <TextAreaField label="Message" id="msg-body" maxLength={5000} hint="Placeholders such as {{contact.first_name}} are filled in." error={fieldErrors.body} />
++      <Button type="submit" disabled={busy} className="w-fit">
++        Send
++      </Button>
++      <Outcome
++        id="msg"
++        error={error}
++        fieldErrors={fieldErrors}
++        offer={offer}
++        notice={notice}
++        status={status}
++        busy={busy}
++        onEmail={() => {
++          setChannel("email");
++          if (formRef.current) void go(formRef.current, "email");
++        }}
++      />
++    </form>
++  );
++}
+diff --git a/src/components/step-card.tsx b/src/components/step-card.tsx
+index 62880cf..ef077fd 100644
+--- a/src/components/step-card.tsx
++++ b/src/components/step-card.tsx
+@@ -94,20 +94,21 @@ const EVENT_WORDS: Record<string, string> = {
+   "payment.received": "They pay",
+   "appointment.booked": "They book an appointment",
+   "link.clicked": "They click a link",
+   "review.received": "They leave a review",
+   "opportunity.stage_entered": "Their deal moves to a stage",
+   "appointment.confirmed": "Their appointment is confirmed",
+   "appointment.cancelled": "Their appointment is cancelled",
+   "appointment.reschedule_requested": "They ask for a new time",
+   "payment.disputed": "They dispute a payment",
+   "invoice.voided": "The invoice is voided",
++  "team.replied": "A team member answers them",
+ };
+ const ON_FAIL_WORDS: Record<OnFail["mode"], string> = { stop: "Stop the run", continue: "Go on to the next step", task: "Create a task", path: "Run these steps" };
+ const CONTENT_WORDS = { status: "Status update", document: "Document request", stip: "Stipulation request", appointment: "Appointment" } as const;
+ export const CONNECTOR_SUFFIX: Record<Exclude<ConnectorKey, "core">, string> = { webhooks: "(add a webhook first)", google: "(connect Google first)" };
+ 
+ // What the add menu offers: the registry's actions by group, then the steps that shape the flow.
+ const FLOW = [
+   ["wait", "Wait"],
+   ["if_else", "If/else"],
+   ["split", "Split"],
+diff --git a/src/lib/actions/messages.ts b/src/lib/actions/messages.ts
+new file mode 100644
+index 0000000..bf6c176
+--- /dev/null
++++ b/src/lib/actions/messages.ts
+@@ -0,0 +1,31 @@
++"use server";
++
++// "Send a message" on the contact page (engine Task 38, EN156): a text or an email to the contact now, through the send gate like a
++// workflow's. The member's own session reads the contact and its client first (row-level security, aal2); only then do message_begin, the
++// send and message_finish run with the service role, through scopedDb (ruling 53, EF13). request_id is the form's UUID: one message per
++// click, however often it is pressed.
++import { z } from "zod";
++import { oneOffAction, recipientOf } from "@/lib/automation/one-off";
++import { createAdminSupabase } from "@/lib/supabase/admin";
++import { scopedDb } from "@/lib/sync/scoped-db";
++import { attempt, begin, recordId } from "./common";
++import type { ActionResult } from "./result";
++
++const messageSchema = z
++  .object({
++    contact_id: recordId("Choose a contact"),
++    channel: z.enum(["sms", "email"], "Choose text or email"),
++    subject: z.string().trim().max(200, "Use 200 characters or fewer"),
++    body: z.string().trim().min(1, "Write the message").max(5000, "Use 5,000 characters or fewer"),
++    request_id: z.uuid("Open the form again"),
++  })
++  .refine((m) => m.channel !== "email" || m.subject.length > 0, { path: ["subject"], message: "Enter a subject" });
++
++/** A text or an email to the contact now. A refused text says why and may offer the email (emailInstead). */
++export async function sendContactMessage(input: { contact_id: number; channel: "sms" | "email"; subject: string; body: string; request_id: string }): Promise<ActionResult<{ message_id: number; status: string }>> {
++  return attempt(async () => {
++    const { data, supabase, userId } = await begin(messageSchema, input);
++    const to = await recipientOf(supabase, data.contact_id);
++    return oneOffAction(scopedDb(createAdminSupabase(), to.clientId), to, { channel: data.channel, subject: data.subject, body: data.body, requestId: data.request_id, userId });
++  });
++}
+diff --git a/src/lib/actions/payments.ts b/src/lib/actions/payments.ts
+index 87b55ce..2519e43 100644
+--- a/src/lib/actions/payments.ts
++++ b/src/lib/actions/payments.ts
+@@ -1,29 +1,31 @@
+ "use server";
+ 
+ // Invoices and payments by hand (engine Task 24). Every check runs with the member's own session first (row-level security, aal2, the
+ // money rule EN10); only then is an invoice written with the service role, through scopedDb (ruling 53, EF13): members write no invoice
+ // row themselves. Payments go through the database's own functions (payment_record_manual, payment_void_manual) in the member's name.
+ import { z } from "zod";
+ import { isStatusOnly } from "@/lib/automation/content";
+ import { DbError, ProviderError } from "@/lib/automation/errors";
++import { oneOffAction, recipientOf } from "@/lib/automation/one-off";
+ import { MAX_VALUE_CENTS, formatMoney, toCents } from "@/lib/money";
+ import { PAYMENT_PROVIDERS, PROVIDER_NAMES } from "@/lib/payments/capabilities";
+ import { paymentProvidersFor, paymentRegistry } from "@/lib/payments/provider";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, optionalDay, optionalText, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
+ import type { ActionResult } from "./result";
+ 
+ const CREDIT_REPAIR_HOLD = "Credit repair billing is not available yet."; // EN7
+ const NO_MONEY = "Only owners, admins and staff with the money permission can see and change this client's invoices.";
+ const NOT_CONNECTED = "The default payment provider is not connected. Choose one in Settings → Payments.";
++const NO_LINKS = "Connect a payment provider to send a payment link."; // EF35: Manual makes no link
+ 
+ // Dollars as typed ("1,250.50", "$500") to cents above zero.
+ const dollars = z
+   .string("Enter an amount")
+   .trim()
+   .transform((text, ctx) => {
+     const cents = toCents(text.replace(/^\$/, "").replaceAll(",", ""));
+     if (cents === null || cents <= 0 || cents > MAX_VALUE_CENTS) ctx.issues.push({ code: "custom", message: "Enter an amount like 500 or 500.50", input: text });
+     return cents ?? 0;
+   });
+@@ -146,20 +148,103 @@ async function hostInvoice(
+     if (code === "CONNECTION_MISSING") {
+       await db.delete("invoices").eq("id", id).eq("status", "draft"); // nothing was sent: the provider has no connection
+       throw fail(NOT_CONNECTED);
+     }
+     if (code === "STRIPE_DEAUTHORIZED" || code === "STRIPE_DISCONNECTING")
+       throw fail(`${name} access was removed. Connect it again on the Connections page, then select Make the invoice again with the same details.`);
+     throw fail(`${name} may have made this invoice, so it is kept as a draft. Select Make the invoice again with the same details to finish it.`);
+   }
+ }
+ 
++// ---------------------------------------------------------------- text-to-pay (Task 38)
++
++const requestSchema = z.object({
++  contact_id: recordId("Choose a contact"),
++  amount: dollars,
++  description: requiredText("Enter what it is for", 200),
++  channel: z.enum(["sms", "email"], "Choose text or email"),
++  request_id: z.uuid("Open the form again"),
++});
++
++/**
++ * "Request a payment": a link from the client's default provider for the amount, kept as the contact's payment-link invoice, sent now by
++ * text or email through the send gate (oneOffAction). request_id, the form's UUID, is the provider's idempotency key and the message's, so a
++ * double click (or "Send it by email" after a refused text) makes one link and one message. A credit-repair client is refused before any
++ * provider call (EN7); a funding client's needs the money power (EN10), and its stored copy leaves out the link and the amount; Manual
++ * makes no link (EF35).
++ */
++export async function requestPayment(input: { contact_id: number; amount: string; description: string; channel: "sms" | "email"; request_id: string }): Promise<ActionResult<{ message_id: number; status: string }>> {
++  return attempt(async () => {
++    const { data, supabase, userId } = await begin(requestSchema, input);
++    const to = await recipientOf(supabase, data.contact_id);
++    const pack = to.client.pack_key;
++    if (pack === "credit-repair") throw fail(CREDIT_REPAIR_HOLD);
++    const statusOnly = isStatusOnly(pack);
++    if (statusOnly) {
++      const { data: powers, error } = await supabase.rpc("client_powers", { p_client_id: to.clientId });
++      if (error) throw dbFailure(error, "check your access");
++      if (!powers?.[0]?.money) throw fail(NO_MONEY);
++    }
++    const db = scopedDb(createAdminSupabase(), to.clientId);
++    let provider;
++    try {
++      provider = await paymentRegistry.forClient(db, pack);
++    } catch (error) {
++      throw dbFailure({ code: error instanceof DbError ? error.code : undefined }, "read the payment settings");
++    }
++    if (provider?.key === "manual") throw fail(NO_LINKS);
++    if (!provider) throw fail(NOT_CONNECTED);
++    const name = [to.contact.first_name, to.contact.last_name].filter(Boolean).join(" ") || null;
++    let link: { providerInvoiceId: string; url: string };
++    try {
++      link = await provider.createLink({ clientId: to.clientId, db }, { amountCents: data.amount, description: data.description, contact: { email: to.contact.email, name } }, `pay-request:${to.clientId}:${data.request_id}`);
++    } catch (failure) {
++      const code = failure instanceof ProviderError ? failure.code : "UNEXPECTED";
++      console.error("text-to-pay: no link", { code, clientId: to.clientId });
++      if (code === "CONNECTION_MISSING") throw fail(NOT_CONNECTED);
++      if (code === "STRIPE_DEAUTHORIZED" || code === "STRIPE_DISCONNECTING") throw fail(`${PROVIDER_NAMES[provider.key]} access was removed. Connect it again on the Connections page.`);
++      throw fail(`${PROVIDER_NAMES[provider.key]} did not make the payment link. Please try again.`);
++    }
++    // the link is the contact's payment-link invoice (as the workflow step keeps it, EN160a): found again on a repeat, never doubled
++    const { data: kept, error: keptError } = await db.select("invoices", "id").eq("provider", provider.key).eq("provider_invoice_id", link.providerInvoiceId).maybeSingle();
++    if (keptError) throw dbFailure(keptError, "keep the payment link");
++    if (!kept) {
++      const { error } = await db.upsert(
++        "invoices",
++        { contact_id: data.contact_id, provider: provider.key, provider_invoice_id: link.providerInvoiceId, kind: "payment_link", status: "open", total_cents: data.amount, description: data.description, hosted_url: link.url, created_by: userId },
++        { onConflict: "client_id,provider,provider_invoice_id", ignoreDuplicates: true },
++      );
++      if (error) throw dbFailure(error, "keep the payment link");
++    }
++    const text =
++      data.channel === "sms"
++        ? `{{business.name}}: ${data.description}, {{event.amount}}. Pay here: {{invoice.pay_link}}`
++        : `Hello,
++
++Here is your payment link for ${data.description}: {{event.amount}}.
++
++Pay here: {{invoice.pay_link}}
++
++{{business.name}}`;
++    return oneOffAction(db, to, {
++      channel: data.channel,
++      subject: `Payment request: ${data.description}`,
++      body: text,
++      requestId: data.request_id,
++      userId,
++      values: { amount: formatMoney(data.amount), pay_link: link.url },
++      // EN10: staff without the money power read a funding client's messages, so the stored copy has neither the link nor the amount
++      masked: statusOnly ? { amount: "[amount]", pay_link: "[payment link]" } : undefined,
++    });
++  });
++}
++
+ // ---------------------------------------------------------------- payments
+ 
+ const paymentSchema = z.object({
+   invoice_id: recordId(),
+   amount: dollars,
+   method: z.enum(["cash", "check", "other"], "Choose cash, check or other"),
+   note: optionalText(500),
+ });
+ 
+ /** Cash, a check or another offline payment on an invoice, in the member's name, up to the amount due. */
+diff --git a/src/lib/actions/result.ts b/src/lib/actions/result.ts
+index 14bd779..19ddf35 100644
+--- a/src/lib/actions/result.ts
++++ b/src/lib/actions/result.ts
+@@ -1,15 +1,16 @@
+ // What every server action returns: data on success, a plain message on failure.
+ // fieldErrors maps an input path ("name", "location.phone") to a message for that field.
+ export type ActionResult<T> =
+   | { ok: true; data: T }
+-  | { ok: false; error: string; fieldErrors?: Record<string, string> };
++  // emailInstead: a refused text whose email may go now (Task 38); the form offers "Send it by email" in one click
++  | { ok: false; error: string; fieldErrors?: Record<string, string>; emailInstead?: boolean };
+ 
+ type Failure = Extract<ActionResult<never>, { ok: false }>;
+ 
+ // Thrown to end an action with a failure result; `attempt` (common.ts) turns it back into the return value. Kept here, with no imports,
+ // so a client-safe module (src/lib/funding/templates.ts) can throw one too.
+ export class ActionError extends Error {
+   constructor(readonly result: Failure) {
+     super(result.error);
+   }
+ }
+diff --git a/src/lib/automation/definition.ts b/src/lib/automation/definition.ts
+index eb09c7d..17ffe57 100644
+--- a/src/lib/automation/definition.ts
++++ b/src/lib/automation/definition.ts
+@@ -22,20 +22,21 @@ export const GOAL_EVENTS: readonly string[] = [
+   "appointment.booked",
+   "link.clicked",
+   "review.received",
+   "opportunity.stage_entered",
+   "appointment.confirmed", // Task 22
+   "appointment.cancelled", // Task 22: the reminders template's goal (Task 23)
+   "appointment.reschedule_requested", // Task 30: R to the reminder's text
+   "payment.disputed", // Task 24 (a provider's dispute; Stripe's webhook adds it, Task 26)
+   "invoice.voided", // Task 26: an invoice voided or marked uncollectible at the provider ends the chaser
+   "agency.payment_failed", // Task 25: the agency's dunning waits for a second failed payment
++  "team.replied", // Task 38: a member's one-off text or email to the contact (message_finish)
+ ];
+ 
+ export type OnFail = { mode: "stop" } | { mode: "continue" } | { mode: "task"; title?: string } | { mode: "path"; nodes: WorkflowNode[] };
+ 
+ type Wait =
+   | { kind: "duration"; minutes: number }
+   | { kind: "until"; at: string } // an instant: ISO 8601 date and time with its offset (EN19)
+   | { kind: "record"; field: "appointment.starts_at" | "invoice.due_on"; offset_minutes: number }
+   // on_timeout runs after timeout_minutes, else after max_days (EN18). ends_by (Task 23, EN116): the wait also ends by a time around the run's
+   // appointment, whichever comes first; at that end its on_timeout steps run only while the visit is still ahead.
+diff --git a/src/lib/automation/describe.ts b/src/lib/automation/describe.ts
+index 427657f..33c625b 100644
+--- a/src/lib/automation/describe.ts
++++ b/src/lib/automation/describe.ts
+@@ -39,20 +39,24 @@ export const REASON_TEXT: Record<string, string> = {
+   ZONE_NEEDED: "their time zone is unknown",
+   COUNSEL_HOLD: "messages for this client are paused",
+   TEXT_BACK_BLOCKED: "texts cannot follow a call yet",
+   SMS_PROVIDER_NOT_ALLOWED: "this client's texts go only through its GoHighLevel account",
+   SMS_CONTENT_CLASS: "only status texts can go to this client's customers",
+   SMS_NOT_A_CLIENT: "they have no deal, so they get no status texts",
+   GATE_ERROR: "the sending rules could not be checked",
+   NO_CONTACT: "the run has no contact to send it to",
+   NO_PHONE: "they have no phone number",
+   NO_EMAIL: "they have no email address",
++  // a one-off message's outcome (Task 38, one-off.ts): never stored, said in the form
++  SEND_FAILED: "the message was not sent",
++  SEND_UNKNOWN: "it is not known whether the message was sent",
++  ALREADY_FAILED: "this message was not sent; open the form again to send a new one",
+   MISSING_VALUE: "a value in the message is empty",
+   UNKNOWN_PLACEHOLDER: "the message names a value that does not exist",
+   CLIENT_COPY_CLAIM: "the message breaks the funding copy rules",
+   CARD_NUMBER: "the message holds a card or Social Security number",
+   REG_Z_TERM: "a marketing message cannot name payment terms",
+   REVENUE_PROMISE: "the message promises results",
+   TEXT_TOO_LONG: "the text is longer than 1,600 characters",
+   PURPOSE_MISSING: "the message is not marked marketing or transactional",
+   CONNECTION_MISSING: "nothing is connected to send this",
+   CONNECTION_INVALID: "the connection needs to be renewed",
+diff --git a/src/lib/automation/gallery.ts b/src/lib/automation/gallery.ts
+index 3bc6dba..8903fff 100644
+--- a/src/lib/automation/gallery.ts
++++ b/src/lib/automation/gallery.ts
+@@ -220,20 +220,21 @@ const EVENT_WORDS: Record<string, string> = {
+   "payment.received": "a payment",
+   "appointment.booked": "a booking",
+   "link.clicked": "a click on a link",
+   "review.received": "a review",
+   "opportunity.stage_entered": "the deal to move",
+   "appointment.confirmed": "the appointment to be confirmed",
+   "appointment.cancelled": "the appointment to be cancelled",
+   "appointment.reschedule_requested": "a request for a new time",
+   "payment.disputed": "a dispute",
+   "invoice.voided": "the invoice to be voided",
++  "team.replied": "a team member's answer",
+ };
+ 
+ /** A definition in sentences: each trigger's own sentence, and one line per step in order. A step with steps of its own says them in its
+  *  line: each path of an if/else is an "If <conditions>: …" line (then "Otherwise: …"), each path of a split a line of its own, and a wait's
+  *  "if it does not come" steps follow its sentence. `names` are the names for pipelines, stages, fields and workflows: the gallery always
+  *  passes those of the template's own pack, so a step that names a pipeline or a field reads by its name, never its key. */
+ export function describeDefinition(def: WorkflowDefinition, names: GalleryNames = {}): { triggers: string[]; steps: string[] } {
+   const when = conditionWords(def, names);
+   const order = walkNodes(def).map(({ node }) => node);
+   const noun = def.settings.subject === "opportunity" ? "deals" : "contacts";
+diff --git a/src/lib/automation/one-off.ts b/src/lib/automation/one-off.ts
+new file mode 100644
+index 0000000..fa420a9
+--- /dev/null
++++ b/src/lib/automation/one-off.ts
+@@ -0,0 +1,246 @@
++// One-off customer messages (engine Task 38): a member's "Send a message" and "Request a payment" on the contact page. The same order as a
++// workflow's send (step.ts sendMessage, EF7): the copy rules on the authored text (status-only clients), the placeholders, the content gate
++// on the rendered text, then message_begin (the contact's send lock and the send gate, with no run), the first text's name and STOP line,
++// the send to the address the gate checked, and message_finish (the timeline line and team.replied). The text sent is the one rendered
++// here, never messages.body (the stored copy is masked, and for a status-only client's payment request it leaves out the link and amount,
++// EN10). Reads go through the member's own session (row-level security, aal2); only message_begin, the send and message_finish use the
++// service role, through the scopedDb the caller gives.
++import "server-only";
++import { dbFailure, fail } from "@/lib/actions/common";
++import type { ActionResult } from "@/lib/actions/result";
++import { type EmailSender, emailSenderFor } from "@/lib/connectors/email";
++import { type SmsSender, smsSenderFor } from "@/lib/connectors/sms";
++import { recordCarrierOptOut } from "@/lib/connectors/twilio/sms";
++import type { Json, Tables } from "@/lib/database.types";
++import { formatDateTime } from "@/lib/format";
++import type { createServerSupabase } from "@/lib/supabase/server";
++import type { ScopedDb } from "@/lib/sync/scoped-db";
++import { clientCopyProblem, contentCheck, isStatusOnly } from "./content";
++import { reasonText } from "./describe";
++import { classify, DbError, ProviderError } from "./errors";
++import { connectionProviders } from "./needs";
++import { type PlaceholderContext, renderText } from "./placeholders";
++import { connectionFailed } from "./step";
++
++type Supabase = Awaited<ReturnType<typeof createServerSupabase>>;
++type Channel = "sms" | "email";
++
++const SMS_MAX = 1_600;
++// Texts the gate holds or blocks whose email may go now: the email has no quiet hours and its own consent rules
++const HOLD_EMAIL_OK = new Set(["QUIET_HOURS", "CAP_SMS", "CAP_MARKETING", "ZONE_NEEDED"]);
++
++/** The contact and its client as the member's own session reads them; null when the member does not reach the contact. */
++export type Recipient = {
++  clientId: number;
++  contactId: number;
++  client: { name: string; timezone: string; booking_url: string | null; review_url: string | null; pack_key: string | null; demo: boolean };
++  contact: { first_name: string | null; last_name: string | null; email: string | null };
++  location: { phone: string | null; address: string | null } | null;
++  settings: Tables<"messaging_settings"> | null;
++};
++
++export async function readRecipient(supabase: Supabase, contactId: number): Promise<Recipient | null> {
++  const { data: contact, error } = await supabase.from("contacts").select("client_id, first_name, last_name, email").eq("id", contactId).maybeSingle();
++  if (error) throw new DbError("read the contact", error.code);
++  if (!contact) return null;
++  const clientId = contact.client_id;
++  const [client, location, settings] = await Promise.all([
++    supabase.from("clients").select("name, timezone, booking_url, review_url, pack_key, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(),
++    supabase.from("locations").select("phone, address").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
++    supabase.from("messaging_settings").select("*").eq("client_id", clientId).maybeSingle(),
++  ]);
++  for (const [what, result] of [["the client", client], ["its location", location], ["its sending rules", settings]] as const) {
++    if (result.error) throw new DbError(`read ${what}`, result.error.code);
++  }
++  if (!client.data) return null;
++  const { agencies, ...rest } = client.data;
++  return {
++    clientId,
++    contactId,
++    client: { ...rest, demo: agencies?.is_demo === true },
++    contact: { first_name: contact.first_name?.trim() || null, last_name: contact.last_name?.trim() || null, email: contact.email?.trim() || null },
++    location: location.data ?? null,
++    settings: settings.data ?? null,
++  };
++}
++
++/** readRecipient for a server action: "Contact not found." when the member does not reach it, a database failure in words. */
++export async function recipientOf(supabase: Supabase, contactId: number): Promise<Recipient> {
++  let to: Recipient | null;
++  try {
++    to = await readRecipient(supabase, contactId);
++  } catch (error) {
++    throw dbFailure({ code: error instanceof DbError ? error.code : undefined }, "read the contact");
++  }
++  if (!to) throw fail("Contact not found.");
++  return to;
++}
++
++export type OneOff = {
++  channel: Channel;
++  subject: string; // email only
++  body: string; // authored: placeholders allowed, the same renderer as workflows
++  requestId: string;
++  userId: string;
++  // values the caller holds for this message only, read as {{event.<name>}} and {{invoice.pay_link}} (vars.pay_link); `masked` replaces
++  // them in the stored copy
++  values?: Record<string, string>;
++  masked?: Record<string, string>;
++  contentClass?: "status"; // a status-only client's text (gate 2a): a status message
++};
++
++/** sent: the sender took it (demo: a demo agency, nothing sent); a lost outcome is `unknown`. */
++export type OneOffResult =
++  | { ok: true; status: string; messageId: number }
++  | { ok: false; code: string; key?: string; until?: string; emailInstead: boolean };
++
++const refused = (code: string, extra: { key?: string; until?: string; emailInstead?: boolean } = {}): OneOffResult => ({ ok: false, code, emailInstead: false, ...extra });
++
++function context(to: Recipient, values: Record<string, string>): PlaceholderContext {
++  const { client } = to;
++  return {
++    client: { name: client.name, timezone: client.timezone, booking_url: client.booking_url, review_url: client.review_url },
++    location: to.location,
++    contact: to.contact,
++    opportunity: null,
++    appointment: null,
++    invoice: null,
++    owner: null,
++    drafts: {},
++    event: values,
++    vars: values,
++    links: { review: null, unsubscribe: null }, // a run's own links; a one-off message has none
++  };
++}
++
++// Subject and body filled in; the first failure is the answer.
++function render(texts: { subject: string; body: string }, ctx: PlaceholderContext) {
++  const out = { subject: "", body: "" };
++  for (const field of ["subject", "body"] as const) {
++    const rendered = renderText(texts[field], ctx);
++    if (!rendered.ok) return rendered;
++    out[field] = rendered.text;
++  }
++  return { ok: true as const, ...out };
++}
++
++/** One customer message now, or the reason it cannot go. `senders`: tests hand in their own. */
++export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, senders: { sms?: SmsSender | null; email?: EmailSender | null } = {}): Promise<OneOffResult> {
++  const { channel } = message;
++  const texts = { subject: channel === "email" ? message.subject : "", body: message.body };
++  const statusOnly = isStatusOnly(to.client.pack_key);
++  if (statusOnly && Object.values(texts).some((text) => clientCopyProblem(text))) return refused("CLIENT_COPY_CLAIM");
++  const values = message.values ?? {};
++  const out = render(texts, context(to, values));
++  if (!out.ok) return refused(out.code, { key: out.key });
++  const stored = message.masked ? render(texts, context(to, { ...values, ...message.masked })) : out;
++  if (!stored.ok) return refused(stored.code, { key: stored.key });
++  const gate = { channel, purpose: "transactional" as const, firstSms: false, businessName: to.client.name };
++  for (const text of [out.subject, out.body]) {
++    const check = contentCheck(text, gate);
++    if (!check.ok) return refused(check.code);
++  }
++  if (channel === "sms" && out.body.length > SMS_MAX) return refused("TEXT_TOO_LONG");
++
++  const { settings, client } = to;
++  const provider = (channel === "email" ? settings?.email_provider : settings?.sms_provider) ?? null;
++  const sms = channel === "sms" ? (senders.sms ?? smsSenderFor(db, settings)) : null;
++  const email = channel === "email" ? (senders.email ?? emailSenderFor(db, settings)) : null;
++  if (!client.demo && (!provider || (channel === "email" ? !email : !sms))) return refused("CONNECTION_MISSING", { emailInstead: channel === "sms" });
++
++  const send = {
++    channel,
++    purpose: "transactional",
++    ...(statusOnly && channel === "sms" && { content_class: message.contentClass ?? "status" }),
++    provider: provider ?? "demo",
++    subject: channel === "email" ? stored.subject : null,
++    body: stored.body,
++    request_id: message.requestId,
++    user_id: message.userId,
++  };
++  const { data, error } = await db.rpc("message_begin", { p_contact_id: to.contactId, p_send: send as Json });
++  if (error) throw new DbError("check the sending rules", error.code);
++  const begun = data as { go?: boolean; existing?: string; message_id?: number; first_sms?: boolean; to?: string; decision?: string; reason?: string; until?: string; fallback?: string };
++  if (begun.existing) return begun.existing === "failed" ? refused("ALREADY_FAILED") : { ok: true, status: begun.existing, messageId: begun.message_id! };
++  if (!begun.go) {
++    const reason = begun.reason ?? "GATE_ERROR";
++    const offer = channel === "sms" && (begun.decision === "hold" ? HOLD_EMAIL_OK.has(reason) : begun.fallback === "email");
++    return refused(reason, { until: begun.decision === "hold" ? begun.until : undefined, emailInstead: offer });
++  }
++  const messageId = begun.message_id!;
++
++  // the contact's first text gets the business name and the STOP line, in the sent text and the stored copy alike
++  let body = out.body;
++  if (channel === "sms" && begun.first_sms) {
++    const first = contentCheck(body, { ...gate, firstSms: true });
++    const keep = contentCheck(stored.body, { ...gate, firstSms: true });
++    if (first.ok) body = first.text;
++    if (keep.ok && keep.text !== stored.body) {
++      const { error: updateError } = await db.update("messages", { body: keep.text }).eq("id", messageId);
++      if (updateError) throw new DbError("record the text", updateError.code);
++    }
++  }
++  if (channel === "sms" && body.length > SMS_MAX) return finish(db, messageId, "failed", null, "TEXT_TOO_LONG");
++
++  let providerId: string;
++  try {
++    if (client.demo) providerId = "demo";
++    else if (email) providerId = (await email.send({ clientId: to.clientId, to: String(begun.to), subject: out.subject, body, idempotencyKey: `trifecta-message-${message.requestId}` })).providerId;
++    else providerId = (await sms!.send({ clientId: to.clientId, to: String(begun.to), body, messageId })).providerId;
++  } catch (failure) {
++    const code = failure instanceof ProviderError && /^[A-Z0-9_]{1,64}$/.test(failure.code) ? failure.code : "UNEXPECTED";
++    console.error("one-off message: the provider call failed", { code, clientId: to.clientId, messageId });
++    // the recipient opted out of texts at the carrier (Twilio's 21610): the number is suppressed, so the gate blocks it next time
++    if (code === "TWILIO_21610") await recordCarrierOptOut(db, to.contactId, String(begun.to)).catch(() => console.error("one-off message: an opt-out was not recorded", { clientId: to.clientId }));
++    const kind = classify(failure, "at_most_once");
++    if (kind === "auth") {
++      const { error: markError } = await connectionFailed(db, connectionProviders([channel === "email" ? "email_provider" : "sms_provider"], settings)[0]!, code);
++      if (markError) console.error("one-off message: the connection was not marked", { clientId: to.clientId });
++    }
++    // only a send that may have gone is unknown, and it is never sent again; anything else was refused, so nothing went
++    return finish(db, messageId, kind === "unknown" ? "unknown" : "failed", null, kind === "auth" ? "CONNECTION_INVALID" : code);
++  }
++  return finish(db, messageId, "sent", providerId, null);
++}
++
++async function finish(db: ScopedDb, messageId: number, status: "sent" | "failed" | "unknown", providerRef: string | null, code: string | null): Promise<OneOffResult> {
++  const { error } = await db.rpc("message_finish", { p_message_id: messageId, p_status: status, p_provider_ref: providerRef as string, p_error_code: code as string });
++  if (error) throw new DbError("record the message", error.code);
++  if (status === "sent") return { ok: true, status: providerRef === "demo" ? "demo" : "sent", messageId };
++  if (status === "unknown") return refused("SEND_UNKNOWN", { key: code ?? undefined });
++  return code === "CONNECTION_INVALID" || code === "TEXT_TOO_LONG" ? refused(code) : refused("SEND_FAILED", { key: code ?? undefined });
++}
++
++const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
++const MESSAGE_WORDS: Record<string, string> = {
++  CONNECTION_MISSING: "No account is connected to send this. An owner can connect one in Settings, Connections.",
++  CONNECTION_INVALID: "The account that sends this needs to be connected again. An owner can do it in Settings, Connections.",
++  ALREADY_FAILED: "This message was not sent. Close the form and open it again to send a new one.",
++};
++
++/** A refused one-off message in words, with the email offer for a text. */
++export function oneOffWords(result: Extract<OneOffResult, { ok: false }>, channel: Channel, timeZone: string): string {
++  const what = channel === "sms" ? "text" : "email";
++  let words: string;
++  if (result.code === "SEND_UNKNOWN") words = `It is not known whether the ${what} was sent (${reasonText(result.key)}). Ask the contact before you send it again.`;
++  else if (Object.hasOwn(MESSAGE_WORDS, result.code)) words = MESSAGE_WORDS[result.code]!;
++  else if (result.code === "NO_CONSENT") words = `This contact has not agreed to ${channel === "sms" ? "texts" : "email"}.`;
++  else if (result.until) words = `${capital(reasonText(result.code))}, so it cannot go now. It can go ${formatDateTime(result.until, timeZone)}.`;
++  else if (result.key && (result.code === "MISSING_VALUE" || result.code === "UNKNOWN_PLACEHOLDER")) words = `${capital(reasonText(result.code))}: {{${result.key}}}.`;
++  else if (result.code === "SEND_FAILED") words = `The ${what} was not sent: ${reasonText(result.key)}.`;
++  else words = `${capital(reasonText(result.code))}.`;
++  return result.emailInstead ? `${words} Send it by email instead?` : words;
++}
++
++/** sendOneOff as a server action's answer: the message's id and status, or the refusal in words (a database failure as dbFailure says). */
++export async function oneOffAction(db: ScopedDb, to: Recipient, message: OneOff): Promise<ActionResult<{ message_id: number; status: string }>> {
++  let result: OneOffResult;
++  try {
++    result = await sendOneOff(db, to, message);
++  } catch (error) {
++    if (error instanceof DbError) return dbFailure({ code: error.code }, "send the message").result;
++    throw error;
++  }
++  if (result.ok) return { ok: true, data: { message_id: result.messageId, status: result.status } };
++  return { ok: false, error: oneOffWords(result, message.channel, to.client.timezone), ...(result.emailInstead && { emailInstead: true }) };
++}
+diff --git a/src/lib/automation/test-run.ts b/src/lib/automation/test-run.ts
+index 850a74a..58934e2 100644
+--- a/src/lib/automation/test-run.ts
++++ b/src/lib/automation/test-run.ts
+@@ -62,33 +62,35 @@ const NO_EVENT: Record<string, string> = {
+   "payment.received": "No payment",
+   "appointment.booked": "No booking",
+   "link.clicked": "No click",
+   "review.received": "No review",
+   "opportunity.stage_entered": "The deal did not move",
+   "appointment.confirmed": "Not confirmed",
+   "appointment.cancelled": "Not cancelled",
+   "appointment.reschedule_requested": "No request for a new time",
+   "payment.disputed": "No dispute",
+   "invoice.voided": "Not voided",
++  "team.replied": "No answer from the team",
+ };
+ const EVENT_WORDS: Record<string, string> = {
+   "message.replied": "a reply",
+   "payment.received": "a payment",
+   "appointment.booked": "a booking",
+   "link.clicked": "a click",
+   "review.received": "a review",
+   "opportunity.stage_entered": "the deal to move",
+   "appointment.confirmed": "a confirmation",
+   "appointment.cancelled": "a cancellation",
+   "appointment.reschedule_requested": "a request for a new time",
+   "payment.disputed": "a dispute",
+   "invoice.voided": "the invoice to be voided",
++  "team.replied": "a team member's answer",
+ };
+ 
+ const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+ const iso = (ms: number) => new Date(ms).toISOString();
+ 
+ // "Tue 9:00 AM America/Chicago", with the date when it is more than 6 days after `from`.
+ function when(ms: number, zone: string, from: number): string {
+   let parts: Record<string, string>;
+   try {
+     parts = Object.fromEntries(
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index 3c73beb..76a4afa 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -1112,28 +1112,28 @@ isOneToOne: false
+                     {
+       foreignKeyName: "locations_client_id_fkey"
+       columns: ["client_id"]
+ isOneToOne: false
+       referencedRelation: "clients"
+       referencedColumns: ["id"]
+     }
+                   ]
+                 },"messages": {
+                   Row: {
+-                    "body": string | null,"channel": string,"client_id": number,"contact_id": number | null,"created_at": string,"direction": string,"enrollment_id": number | null,"error_code": string | null,"id": number,"kind": string | null,"provider": string | null,"provider_id": string | null,"purpose": string | null,"sent_at": string | null,"status": string,"step_run_id": number | null,"subject": string | null,"updated_at": string
++                    "body": string | null,"channel": string,"client_id": number,"contact_id": number | null,"created_at": string,"direction": string,"enrollment_id": number | null,"error_code": string | null,"id": number,"kind": string | null,"provider": string | null,"provider_id": string | null,"purpose": string | null,"request_id": string | null,"sent_at": string | null,"sent_by": string | null,"status": string,"step_run_id": number | null,"subject": string | null,"updated_at": string
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "body"?: string | null,"channel": string,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"direction": string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"sent_at"?: string | null,"status": string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
++                    "body"?: string | null,"channel": string,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"direction": string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status": string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
+                   }
+                   Update: {
+-                    "body"?: string | null,"channel"?: string,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"sent_at"?: string | null,"status"?: string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
++                    "body"?: string | null,"channel"?: string,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status"?: string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
+                   }
+                   Relationships: [
+                     {
+       foreignKeyName: "messages_client_id_contact_id_fkey"
+       columns: ["client_id","contact_id"]
+ isOneToOne: false
+       referencedRelation: "contacts"
+       referencedColumns: ["client_id","id"]
+     },{
+       foreignKeyName: "messages_client_id_fkey"
+@@ -2629,20 +2629,26 @@ isOneToOne: false
+ { Args: { "p_client_id": number,"p_kek_version": string,"p_mime": string,"p_request_id": number,"p_size": number,"p_token_hash": string,"p_wrapped_key": string }; Returns: {
+               "class": string,"id": number,"storage_path": string
+             }[]
+                            },
+ "link_document_complete":
+ { Args: { "p_client_id": number,"p_document_id": number,"p_token_hash": string }; Returns: undefined
+                            },
+ "link_offer_choice":
+ { Args: { "p_choice": string,"p_client_id": number,"p_offer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
+                            },
++"message_begin":
++{ Args: { "p_client_id": number,"p_contact_id": number,"p_send": Json }; Returns: Json
++                           },
++"message_finish":
++{ Args: { "p_client_id": number,"p_error_code": string,"p_message_id": number,"p_provider_ref": string,"p_status": string }; Returns: boolean
++                           },
+ "move_opportunity":
+ { Args: { "p_opportunity_id": number,"p_stage_id": number }; Returns: undefined
+                            },
+ "notification_add":
+ { Args: { "p_client_id": number,"p_engine_key": string,"p_link": string,"p_text": string,"p_user_id": string,"p_workflow_id"?: number }; Returns: undefined
+                            },
+ "number_calls_set":
+ { Args: { "p_actor": string,"p_before": Json,"p_client_id": number,"p_forward_to": (string)[],"p_greeting": string,"p_phone_number_id": number,"p_ring_seconds": number,"p_voice_on": boolean }; Returns: undefined
+                            },
+ "number_voice_before":
+diff --git a/supabase/migrations/20261014050227_one_off_messages.sql b/supabase/migrations/20261014050227_one_off_messages.sql
+new file mode 100644
+index 0000000..87d9b19
+--- /dev/null
++++ b/supabase/migrations/20261014050227_one_off_messages.sql
+@@ -0,0 +1,121 @@
++-- Automation engine Task 38: one-off customer messages (a member's "Send a message" and "Request a payment" on the contact page; later,
++-- Task 72's client messages). The same gate as a workflow's send, with no run (spec §5: every customer message passes the gate).
++--  * messages.request_id: the sender's idempotency key (a UUID the form makes when it opens), one message per client and key, so a double
++--    click sends once. messages.sent_by: the member who sent it (null for a message the engine sends on its own).
++--  * public.message_begin (service role): as engine_begin's customer branch (20261011050743_engine_steps_lease.sql): the contact's send
++--    lock, the contact's phone and email locked for share, private.send_gate as it is (workflow null), NO_EMAIL for an email with no
++--    address; then one messages row ('sending'). A request already made answers {existing, message_id} and writes nothing. A client in
++--    Deleted (EN100) or a contact of another client is refused (23503); a sender who does not reach the client is EN001.
++--  * public.message_finish (service role): as engine_finish's message part: the one-off message still sending gets its outcome; a sent
++--    one writes the contact's timeline line ({"message_id": n}) and, when a member sent it, team.replied for the contact (source db), so
++--    an event wait or a goal can wait for a team member's answer (Amendments B3). A reply from the owner's own mailbox is not seen
++--    (Gmail is send-only).
++
++alter table public.messages
++  add column request_id uuid,
++  add column sent_by uuid references auth.users on delete set null,
++  add constraint messages_client_id_request_id_key unique (client_id, request_id);
++comment on column public.messages.request_id is
++  'A one-off message''s idempotency key (Task 38): the sending form''s UUID. One message per client and key.';
++comment on column public.messages.sent_by is 'The member who sent this one-off message (Task 38); null for the engine''s own sends.';
++
++-- ---------------------------------------------------------------- begin
++
++create function public.message_begin(p_client_id bigint, p_contact_id bigint, p_send jsonb) returns jsonb
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_channel text := p_send ->> 'channel';
++  v_purpose text := p_send ->> 'purpose';
++  v_request uuid;
++  v_user uuid;
++  v_phone text;
++  v_email text;
++  v_gate jsonb;
++  v_found public.messages;
++  v_message bigint;
++begin
++  if p_send is null or jsonb_typeof(p_send) <> 'object' or v_channel is null or v_channel not in ('sms', 'email')
++     or v_purpose is null or v_purpose not in ('marketing', 'transactional') or p_send ->> 'body' is null
++     or p_send ->> 'request_id' is null then
++    raise exception 'p_send is not a customer message with a request id' using errcode = '22023';
++  end if;
++  v_request := (p_send ->> 'request_id')::uuid;
++  v_user := (p_send ->> 'user_id')::uuid;
++  if not exists (select 1 from public.clients c where c.id = p_client_id and c.deleted_at is null) then
++    raise exception 'The client was not found' using errcode = '23503';
++  end if;
++  if v_user is not null and p_client_id not in (select private.client_ids_of(v_user)) then
++    raise exception 'That person does not work on this client.' using errcode = 'EN001';
++  end if;
++
++  perform pg_advisory_xact_lock(hashtextextended('send:' || p_contact_id, 0));
++  select * into v_found from public.messages m where m.client_id = p_client_id and m.request_id = v_request;
++  if found then
++    return jsonb_build_object('existing', v_found.status, 'message_id', v_found.id);
++  end if;
++  -- locked for share to the end of this call: the address the gate checks is the one returned
++  select k.phone, k.email into v_phone, v_email from public.contacts k where k.id = p_contact_id and k.client_id = p_client_id for share;
++  if not found then
++    raise exception 'The contact was not found' using errcode = '23503';
++  end if;
++  v_gate := private.send_gate(p_client_id, p_contact_id, v_channel, v_purpose, null, p_send ->> 'kind', p_send ->> 'content_class',
++                              coalesce((p_send ->> 'send_anyway')::boolean, false), now());
++  -- the gate checks a text's number (NO_PHONE); an email needs an address too
++  if v_gate ->> 'decision' = 'send' and v_channel = 'email' and v_email is null then
++    v_gate := v_gate || '{"decision": "block", "reason": "NO_EMAIL", "fallback": "task"}';
++  end if;
++  if v_gate ->> 'decision' is distinct from 'send' then
++    return jsonb_build_object('go', false) || v_gate;
++  end if;
++
++  -- the redact_message trigger stores the masked copy (Task 5)
++  insert into public.messages (client_id, contact_id, channel, direction, purpose, kind, status, provider, subject, body, request_id, sent_by)
++  values (p_client_id, p_contact_id, v_channel, 'out', v_purpose, p_send ->> 'kind', 'sending', p_send ->> 'provider', p_send ->> 'subject',
++          p_send ->> 'body', v_request, v_user)
++  returning id into v_message;
++  return jsonb_build_object('go', true, 'message_id', v_message, 'first_sms', coalesce((v_gate ->> 'first_sms')::boolean, false),
++                            'to', to_jsonb(case when v_channel = 'sms' then v_phone else v_email end));
++end;
++$$;
++revoke execute on function public.message_begin(bigint, bigint, jsonb) from public, anon, authenticated, service_role;
++grant execute on function public.message_begin(bigint, bigint, jsonb) to service_role;
++
++-- ---------------------------------------------------------------- finish
++
++-- p_status: 'sent' (p_provider_ref 'demo' records a demo agency's message, which nothing sent), 'failed' or 'unknown' (a lost outcome,
++-- never sent again). p_error_code is a code. False: no one-off message of this client is still sending under that id.
++create function public.message_finish(p_client_id bigint, p_message_id bigint, p_status text, p_provider_ref text, p_error_code text)
++returns boolean
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_demo boolean := p_status = 'sent' and p_provider_ref = 'demo';
++  m public.messages;
++begin
++  if p_status is null or p_status not in ('sent', 'failed', 'unknown') or p_error_code !~ '^[A-Z0-9_]{1,64}$' then
++    raise exception 'p_status must be sent, failed or unknown, and p_error_code a code' using errcode = '22023';
++  end if;
++  update public.messages x
++  set status = case when v_demo then 'demo' else p_status end,
++      provider_id = case when v_demo then null else p_provider_ref end,
++      error_code = p_error_code,
++      sent_at = case when p_status = 'sent' then now() end
++  where x.client_id = p_client_id and x.id = p_message_id and x.status = 'sending' and x.enrollment_id is null and x.step_run_id is null
++  returning x.* into m;
++  if not found then
++    return false;
++  end if;
++  if p_status = 'sent' then
++    insert into public.activities (client_id, contact_id, type, body)
++    values (p_client_id, m.contact_id, m.channel, jsonb_build_object('message_id', m.id));
++    if m.sent_by is not null then
++      perform private.engine_emit(p_client_id, 'team.replied', 'contact', m.contact_id, m.contact_id,
++                                  jsonb_build_object('match', '{}'::jsonb, 'channel', m.channel));
++    end if;
++  end if;
++  return true;
++end;
++$$;
++revoke execute on function public.message_finish(bigint, bigint, text, text, text) from public, anon, authenticated, service_role;
++grant execute on function public.message_finish(bigint, bigint, text, text, text) to service_role;
+diff --git a/supabase/migrations/20261014051422_one_off_messages_sent_by.sql b/supabase/migrations/20261014051422_one_off_messages_sent_by.sql
+new file mode 100644
+index 0000000..1ed4e74
+--- /dev/null
++++ b/supabase/migrations/20261014051422_one_off_messages_sent_by.sql
+@@ -0,0 +1,3 @@
++-- Automation engine Task 38: messages.sent_by (20261014050227_one_off_messages.sql) is a foreign key to auth.users; deleting a user sets it
++-- null, which needs an index (every foreign key is covered by one). Only one-off messages carry it.
++create index messages_sent_by_idx on public.messages (sent_by) where sent_by is not null;
+diff --git a/supabase/tests/one_off_messages.test.sql b/supabase/tests/one_off_messages.test.sql
+new file mode 100644
+index 0000000..6c786a6
+--- /dev/null
++++ b/supabase/tests/one_off_messages.test.sql
+@@ -0,0 +1,136 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(26);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
++-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
++-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
++-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- One-off customer messages (engine Task 38): message_begin and message_finish, the gate without a run. Fixtures (superuser; rolled
++-- back at the end):
++-- M = owner of agency 1   O = outsider (no agency)
++-- Clients (agency 1, back-dated one day, EF10): A texts through Twilio, A2P approved; B (another client); X (in Deleted).
++-- Contacts of A: k (phone, email; transactional SMS granted), so (phone, email; transactional SMS revoked: opted out), ne (no email).
++-- Contact of B: bk.
++insert into auth.users (id) values
++  ('11111111-1111-1111-1111-111111111111'),
++  ('99999999-9999-9999-9999-999999999999');
++insert into agencies (name) values ('agency-1');
++insert into agency_members (agency_id, user_id, role)
++  select a.id, '11111111-1111-1111-1111-111111111111', 'owner' from agencies a;
++insert into clients (agency_id, name, timezone, created_at)
++  select a.id, v.n, 'America/Chicago', now() - interval '1 day' from agencies a, (values ('A'), ('B'), ('X')) v (n);
++update clients set deleted_at = now() where name = 'X';
++set local engine.bulk = on;
++insert into contacts (client_id, first_name, phone, email, timezone)
++  select c.id, v.f, v.p, v.e, 'America/Chicago' from clients c join (values
++    ('A', 'k', '+12125550123', 'k@example.test'),
++    ('A', 'so', '+12125550124', 'so@example.test'),
++    ('A', 'ne', '+12125550125', null),
++    ('B', 'bk', '+12125550126', 'bk@example.test'),
++    ('X', 'xk', '+12125550127', 'xk@example.test')) v (cn, f, p, e) on v.cn = c.name;
++set local engine.bulk = off;
++insert into consents (client_id, contact_id, channel, purpose, status, captured_at)
++  select client_id, id, 'sms', 'transactional', 'granted', now() - interval '2 days' from contacts
++  union all
++  select client_id, id, 'sms', 'transactional', 'revoked', now() - interval '1 day' from contacts where first_name = 'so';
++insert into messaging_settings (client_id, sms_provider, email_provider, a2p_status, a2p_provider)
++  select id, 'twilio', 'gmail', 'approved', 'twilio' from clients where name in ('A', 'X');
++
++create temp table fx as
++select (select id from clients where name = 'A') as a, (select id from clients where name = 'X') as x,
++       (select id from contacts where first_name = 'k') as k, (select id from contacts where first_name = 'so') as so,
++       (select id from contacts where first_name = 'ne') as ne, (select id from contacts where first_name = 'bk') as bk,
++       (select id from contacts where first_name = 'xk') as xk;
++grant select on fx to service_role;
++
++create function pg_temp.send(p_channel text, p_request text, p_extra jsonb default '{}') returns jsonb language sql as $$
++  select jsonb_build_object('channel', p_channel, 'purpose', 'transactional', 'subject', 'Hello', 'body', 'Your visit is confirmed.',
++                            'provider', 'gmail', 'request_id', p_request, 'user_id', '11111111-1111-1111-1111-111111111111') || p_extra
++$$;
++grant execute on function pg_temp.send(text, text, jsonb) to service_role;
++
++set local role service_role;
++
++-- ---------------------------------------------------------------- the gate
++
++select is(message_begin((select a from fx), (select so from fx), pg_temp.send('sms', 'aaaaaaaa-0000-4000-8000-000000000001')) - 'first_sms',
++          '{"go": false, "decision": "block", "reason": "OPTED_OUT", "fallback": "email"}'::jsonb,
++          'message_begin runs the gate and refuses a contact who opted out, offering email');
++select is(message_begin((select a from fx), (select ne from fx), pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000002')) ->> 'reason', 'NO_EMAIL',
++          'an email to a contact with no address is refused');
++select is((select count(*) from messages where client_id = (select a from fx)), 0::bigint, 'a refused message writes nothing');
++
++-- ---------------------------------------------------------------- a message, once per request
++
++create temp table kept as
++select message_begin((select a from fx), (select k from fx), pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000003')) as r;
++select is((select (r ->> 'go')::boolean from kept), true, 'an email the gate lets through begins');
++select is((select r -> 'to' from kept), '"k@example.test"'::jsonb, 'it goes to the address the gate checked');
++select is((select array[m.channel, m.direction, m.purpose, m.status, m.provider, m.subject, m.body, m.request_id::text, m.sent_by::text]
++           from messages m where m.id = (select (r ->> 'message_id')::bigint from kept)),
++          array['email', 'out', 'transactional', 'sending', 'gmail', 'Hello', 'Your visit is confirmed.', 'aaaaaaaa-0000-4000-8000-000000000003',
++                '11111111-1111-1111-1111-111111111111'],
++          'the message is recorded with its request and the member who sent it');
++select ok((select enrollment_id is null and step_run_id is null from messages where id = (select (r ->> 'message_id')::bigint from kept)),
++          'it belongs to no run');
++select is(message_begin((select a from fx), (select k from fx), pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000003')),
++          jsonb_build_object('existing', 'sending', 'message_id', (select (r ->> 'message_id')::bigint from kept)),
++          'the same request again (a double click) answers the first message');
++select is((select count(*) from messages where client_id = (select a from fx)), 1::bigint, 'and makes no second message');
++
++-- ---------------------------------------------------------------- finish
++
++select ok(message_finish((select a from fx), (select (r ->> 'message_id')::bigint from kept), 'sent', 'gm-1', null), 'a sent message is finished');
++select ok(not message_finish((select a from fx), (select (r ->> 'message_id')::bigint from kept), 'sent', 'gm-1', null), 'twice changes nothing');
++select is((select array[status, provider_id] from messages where id = (select (r ->> 'message_id')::bigint from kept)), array['sent', 'gm-1'],
++          'the message is sent with the provider''s id');
++select ok((select sent_at is not null from messages where id = (select (r ->> 'message_id')::bigint from kept)), 'with the time it was sent');
++reset role;
++select is((select array[type, body ->> 'message_id'] from activities where contact_id = (select k from fx)),
++          array['email', (select r ->> 'message_id' from kept)], 'the contact''s timeline shows it');
++select is((select count(*) from private.automation_events where kind = 'team.replied' and contact_id = (select k from fx) and source = 'db'),
++          1::bigint, 'a member''s message emits team.replied for the contact once');
++set local role service_role;
++
++create temp table lost as
++select message_begin((select a from fx), (select k from fx), pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000004')) as r;
++select ok(message_finish((select a from fx), (select (r ->> 'message_id')::bigint from lost), 'failed', null, 'GMAIL_REFUSED'), 'a refused send is finished');
++select is((select array[status, error_code] from messages where id = (select (r ->> 'message_id')::bigint from lost)), array['failed', 'GMAIL_REFUSED'],
++          'as failed, with its code');
++create temp table auto as
++select message_begin((select a from fx), (select k from fx), pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000005', '{"user_id": null}')) as r;
++select ok(message_finish((select a from fx), (select (r ->> 'message_id')::bigint from auto), 'sent', 'demo', null), 'a message sent by no member is finished');
++reset role;
++select is((select array[status] from messages where id = (select (r ->> 'message_id')::bigint from auto)), array['demo'], 'a demo send is recorded as demo');
++select is((select count(*) from private.automation_events where kind = 'team.replied'), 1::bigint,
++          'only a member''s message counts as a team reply, and a failed one never');
++set local role service_role;
++
++-- ---------------------------------------------------------------- refusals
++
++select throws_ok($$select message_finish((select a from fx), 1, 'done', null, null)$$, '22023', null, 'the status is sent, failed or unknown');
++select throws_ok($$select message_begin((select a from fx), (select bk from fx), pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000006'))$$, '23503', null,
++                 'a contact of another client is refused');
++select throws_ok($$select message_begin((select x from fx), (select xk from fx), pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000007'))$$, '23503', null,
++                 'a client in Deleted sends nothing');
++select throws_ok($$select message_begin((select a from fx), (select k from fx), pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000008', '{"purpose": "internal"}'))$$,
++                 '22023', null, 'a one-off message is for a customer, never a staff notice');
++select throws_ok($$select message_begin((select a from fx), (select k from fx), pg_temp.send('email', 'aaaaaaaa-0000-4000-8000-000000000009', '{"user_id": "99999999-9999-9999-9999-999999999999"}'))$$,
++                 'EN001', null, 'a person who does not work on the client cannot be its sender');
++reset role;
++
++select is((select array_agg(r order by r) from unnest(array['anon', 'authenticated', 'service_role']) r
++           where has_function_privilege(r, 'public.message_begin(bigint, bigint, jsonb)', 'execute')
++              or has_function_privilege(r, 'public.message_finish(bigint, bigint, text, text, text)', 'execute')), array['service_role'],
++  'only the server begins and finishes one-off messages');
++
++select * from finish();
++rollback;
+diff --git a/tests/e2e/payments.spec.ts b/tests/e2e/payments.spec.ts
+index c55b2df..3c946fe 100644
+--- a/tests/e2e/payments.spec.ts
++++ b/tests/e2e/payments.spec.ts
+@@ -1,19 +1,20 @@
+ import AxeBuilder from "@axe-core/playwright";
+ import { expect, type Page, test } from "@playwright/test";
+ import { startGoogleMock } from "../integration/mocks/google";
++import { type MockResendAccount, startResendMock } from "../integration/mocks/resend";
+ import { startStripeMock, type StripeMock } from "../integration/mocks/stripe";
+-import { GOOGLE_MOCK_PORT, GOOGLE_TEST_CLIENT, STRIPE_MOCK_PORT, STRIPE_TEST } from "./app-url";
++import { GOOGLE_MOCK_PORT, GOOGLE_TEST_CLIENT, RESEND_MOCK_PORT, STRIPE_MOCK_PORT, STRIPE_TEST } from "./app-url";
+ import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+ import {
+   connectGoogleWithToken, connectionOf, connectStripeAccount, createMember, createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, enrollTotp, paymentDefault,
+-  seedInvoicedDeals,
++  seedInvoicedDeals, seedSigningSender,
+ } from "./users";
+ 
+ // Invoices and payments by hand (engine Task 24). This spec's own owner and staff member (each with a TOTP factor of their own) join the
+ // suite's single agency, with an HVAC client whose contact has two deals and an open invoice on each. Staff record cash in two clicks after
+ // typing the amount ("Record a payment", "Save"), and the deal shows Paid and the timeline line without a reload; the owner sets the
+ // default provider (owners and admins only); a deal page lists that deal's invoices only (GHL row B21).
+ const ownerEmail = "e2e-payments-owner@example.com";
+ const staffEmail = "e2e-payments-staff@example.com";
+ const CLIENT = "E2E Payments";
+ const FUNDING = "E2E Payments Funding";
+@@ -139,34 +140,83 @@ test.describe.serial("payments", () => {
+     await open(page, `/clients/${clientId}/settings/payments`);
+     const provider = page.getByLabel("Default payment provider");
+     await expect(provider.locator("option")).toHaveText(["Manual (cash, check)", "Stripe"]);
+     await provider.selectOption({ label: "Stripe" });
+     await page.getByRole("button", { name: "Save", exact: true }).click();
+     await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+     expect(await paymentDefault(clientId)).toBe("stripe");
+ 
+     await open(page, `/clients/${clientId}/contacts/${seeded.contactId}`);
+     const invoices = page.getByRole("region", { name: "Invoices" });
+-    await invoices.locator("summary", { hasText: "New invoice" }).click();
+-    await invoices.getByLabel("What it is for").fill("Duct cleaning");
+-    await invoices.getByLabel("Amount", { exact: true }).fill("300");
+-    await invoices.getByRole("button", { name: "Make the invoice" }).click();
++    const newInvoice = invoices.locator("details", { has: page.locator("summary", { hasText: "New invoice" }) }); // "Request a payment" has the same labels
++    await newInvoice.locator("summary").click();
++    await newInvoice.getByLabel("What it is for").fill("Duct cleaning");
++    await newInvoice.getByLabel("Amount", { exact: true }).fill("300");
++    await newInvoice.getByRole("button", { name: "Make the invoice" }).click();
+     const pay = invoices.getByRole("link", { name: /^Pay link for INV-\d{4}/ });
+     await expect(pay).toBeVisible();
+     const made = [...stripe.invoices.values()].find((i) => i.account === ACCOUNT)!;
+     await expect(pay).toHaveAttribute("href", made.hosted_invoice_url!);
+     await expect(invoices).toContainText("Duct cleaning");
+     await expect(invoices).toContainText(`Stripe ${made.number}`);
+     expect(stripe.requests.filter((r) => r.method === "POST" && r.path.startsWith("/v1/")).every((r) => r.account === ACCOUNT)).toBe(true);
+     await axe(page);
+   });
+ 
++  // Task 38: "Request a payment" is three fields and Send; the email carries the client's own Stripe payment link, and the timeline shows it.
++  // "Send a message": a text the sending rules refuse (no SMS consent) says why and offers the email in one click. Email goes through the
++  // Resend mock (the app was started with RESEND_BASE_URL pointing at it).
++  test("staff request a payment by email from the contact page", async ({ page }) => {
++    const resend = await startResendMock({ port: RESEND_MOCK_PORT });
++    try {
++      const domain = "mail.e2e-payments.example.test";
++      const account: MockResendAccount = resend.addAccount();
++      account.domains.push({ id: "00000000-0000-4000-8000-000000000038", name: domain, status: "verified", records: [], dnsAdded: true, verifyCalls: 0 });
++      await seedSigningSender(clientId, seeded.contactId, "pia.payments@example.test", { key: account.key, from: `billing@${domain}` });
++      await loginWithMfa(page, staff);
++      await open(page, `/clients/${clientId}/contacts/${seeded.contactId}`);
++
++      const invoices = page.getByRole("region", { name: "Invoices" });
++      const request = invoices.locator("details", { has: page.locator("summary", { hasText: "Request a payment" }) });
++      await request.locator("summary").click();
++      await request.getByLabel("Amount", { exact: true }).fill("75");
++      await request.getByLabel("What it is for").fill("Duct sealing");
++      await expect(request.getByRole("radio", { name: "Email" })).toBeChecked(); // Pia has no phone number: email is chosen
++      await request.getByRole("button", { name: "Send", exact: true }).click();
++      await expect(request.getByRole("status")).toHaveText("Sent.");
++      const link = [...stripe.links.values()].find((l) => l.account === ACCOUNT)!;
++      expect(account.emails.at(-1)).toMatchObject({ to: ["pia.payments@example.test"], subject: "Payment request: Duct sealing" });
++      expect(account.emails.at(-1)!.text).toContain(link.url);
++      expect(account.emails.at(-1)!.text).toContain("$75.00");
++      const timeline = page.getByRole("region", { name: "Notes and timeline" });
++      await expect(timeline).toContainText("Payment request: Duct sealing · Sent");
++      await expect(invoices).toContainText("Duct sealing");
++      await axe(page);
++
++      // a text with no SMS consent: the reason, and the email in one click
++      const message = timeline.locator("details", { has: page.locator("summary", { hasText: "Send a message" }) });
++      await message.locator("summary").click();
++      await message.getByRole("radio", { name: "Text" }).check();
++      await message.getByLabel("Message").fill("Your duct sealing is booked for Friday.");
++      await message.getByRole("button", { name: "Send", exact: true }).click();
++      await expect(message.getByRole("alert")).toHaveText("This contact has not agreed to texts. Send it by email instead?");
++      await message.getByRole("button", { name: "Send it by email" }).click();
++      await expect(message.getByRole("status")).toHaveText("Sent.");
++      await expect(message.getByRole("status")).toBeFocused(); // the button is gone: focus is on what happened
++      expect(account.emails.at(-1)).toMatchObject({ to: ["pia.payments@example.test"], subject: "Your duct sealing is booked for Friday." });
++      await expect(timeline).toContainText("Your duct sealing is booked for Friday. · Sent");
++      await axe(page);
++    } finally {
++      await resend.close();
++    }
++  });
++
+   // EN3, A7: Stripe is never offered to a funding or credit-repair client, so there is nothing wrong to pick
+   test("a credit-repair or funding client's Connections page shows no Stripe card and its payment settings list no Stripe", async ({ page }) => {
+     const funding = await createPackClient(owner, FUNDING, "funding");
+     const credit = await createPackClient(owner, CREDIT, "credit-repair");
+     await loginWithMfa(page, owner);
+     for (const c of [funding, credit]) {
+       await open(page, `/clients/${c}/settings/connections`);
+       const cards = page.getByRole("list", { name: "Connections" });
+       await expect(cards.getByRole("heading", { name: "Google", exact: true })).toBeVisible();
+       await expect(cards.getByRole("heading", { name: "Stripe", exact: true })).toHaveCount(0);
+diff --git a/tests/integration/payments-text-to-pay.test.ts b/tests/integration/payments-text-to-pay.test.ts
+new file mode 100644
+index 0000000..684b1bf
+--- /dev/null
++++ b/tests/integration/payments-text-to-pay.test.ts
+@@ -0,0 +1,243 @@
++// Text-to-pay and one-off messages end to end against the local Supabase (engine Task 38): "Request a payment" and "Send a message" on the
++// contact page go through message_begin, the send gate and message_finish with no run. A text before A2P approval is refused in words and
++// offers email; after approval the text carries the link; a double click makes one link and one message; credit repair calls no provider
++// (EN7); Manual has no link to send (EF35); a member's message ends a wait for a team reply. Nothing leaves: fake senders and a fake
++// payment provider only.
++import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
++
++const session = vi.hoisted(() => ({ client: null as unknown }));
++const fakes = vi.hoisted(() => ({ sms: null as unknown, email: null as unknown, registry: null as unknown }));
++vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
++vi.mock("@/lib/connectors/sms", async (original) => ({ ...(await original<object>()), smsSenderFor: () => fakes.sms }));
++vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
++vi.mock("@/lib/payments/provider", async (original) => {
++  const real = await original<typeof import("@/lib/payments/provider")>();
++  return { ...real, paymentRegistry: { forClient: (...args: Parameters<typeof real.paymentRegistry.forClient>) => ((fakes.registry as typeof real.paymentRegistry | null) ?? real.paymentRegistry).forClient(...args) } };
++});
++
++import { randomUUID } from "node:crypto";
++import { sendContactMessage } from "@/lib/actions/messages";
++import { requestPayment } from "@/lib/actions/payments";
++import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
++import type { PaymentProvider, PaymentRegistry } from "@/lib/payments/provider";
++import { Fixture, localAdmin, type Member, ok } from "./db";
++import { fakeEmail, fakeSms, publishWorkflow, tick } from "./engine-fixture";
++
++const admin = localAdmin();
++const PHONE = "+12125550188";
++let fx: Fixture;
++let owner: Member;
++
++// A zone where it is now between 12:00 and 18:59, so quiet hours never hold a text
++const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
++function openZone(): string {
++  const hour = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
++  const zone = ZONES.find((z) => hour(z) >= 12 && hour(z) <= 18);
++  if (!zone) throw new Error("no zone is between 12:00 and 18:59 now");
++  return zone;
++}
++
++// A client that texts through Twilio (A2P as given) and emails through Gmail.
++async function client(name: string, { a2p = "approved", pack = null as string | null } = {}): Promise<number> {
++  const id = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name, pack_key: pack }).select("id").single(), "make a client").id;
++  ok(
++    await admin.from("messaging_settings").insert({ client_id: id, sms_provider: "twilio", a2p_status: a2p, a2p_provider: "twilio", email_provider: "gmail" }).select("client_id"),
++    "set the senders",
++  );
++  return id;
++}
++async function contact(clientId: number): Promise<number> {
++  const id = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", phone: PHONE, email: "ana.pay@example.test", timezone: openZone() }).select("id").single(), "make a contact").id;
++  ok(
++    await admin
++      .from("consents")
++      .insert({ client_id: clientId, contact_id: id, channel: "sms", purpose: "transactional", status: "granted", source: "form", captured_at: new Date(Date.now() - 60_000).toISOString() })
++      .select("id"),
++    "record consent",
++  );
++  return id;
++}
++
++// A provider that records each call's idempotency key and answers the same link for the same key.
++function fakePayments() {
++  const calls: string[] = [];
++  const links = new Map<string, string>();
++  const provider: PaymentProvider = {
++    key: "stripe",
++    async createLink(_ctx, _input, key) {
++      calls.push(key);
++      const id = links.get(key) ?? `plink_${randomUUID().slice(0, 8)}`;
++      links.set(key, id);
++      return { providerInvoiceId: id, url: `https://pay.example.test/${id}` };
++    },
++    async parseWebhook() {
++      return null;
++    },
++  };
++  const registry: PaymentRegistry = { forClient: async () => provider };
++  return { calls, registry };
++}
++
++const messagesOf = async (clientId: number) =>
++  ok(await admin.from("messages").select("channel, status, body, request_id, sent_by, enrollment_id").eq("client_id", clientId).order("id"), "read the messages");
++const linksOf = async (clientId: number) => ok(await admin.from("invoices").select("kind, status, total_cents, hosted_url, contact_id").eq("client_id", clientId), "read the links");
++const pay = (contactId: number, channel: "sms" | "email", request_id = randomUUID()) => requestPayment({ contact_id: contactId, amount: "125.50", description: "Furnace tune-up", channel, request_id });
++
++beforeAll(async () => {
++  fx = await Fixture.create(admin);
++  owner = await fx.owner();
++  session.client = owner.client;
++  for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) {
++    const { error } = await admin.rpc("engine_match_events", { p_limit: 50 });
++    if (error) throw new Error(`could not drain the event queue: ${error.code}`);
++  }
++});
++afterEach(async () => {
++  fakes.sms = fakes.email = fakes.registry = null;
++  await fx.resetClients();
++});
++afterAll(async () => {
++  await fx?.cleanup();
++});
++
++test("a text-to-pay before A2P approval is refused with the reason and offers email", async () => {
++  const c = await client("Pay before A2P", { a2p: "submitted" });
++  const k = await contact(c);
++  const [sms, email, payments] = [fakeSms(), fakeEmail(), fakePayments()];
++  Object.assign(fakes, { sms: sms.sender, email: email.sender, registry: payments.registry });
++  const request = randomUUID();
++
++  expect(await pay(k, "sms", request)).toEqual({ ok: false, error: "Texts wait for A2P approval. Send it by email instead?", emailInstead: true });
++  expect(sms.sent).toEqual([]);
++  expect(await messagesOf(c)).toEqual([]);
++
++  // one click on "Send it by email": the same request, so the same link
++  const sent = await pay(k, "email", request);
++  expect(sent).toMatchObject({ ok: true, data: { status: "sent" } });
++  expect(email.sent).toHaveLength(1);
++  expect(email.sent[0]!.to).toBe("ana.pay@example.test");
++  const [link] = await linksOf(c);
++  expect(link).toMatchObject({ kind: "payment_link", status: "open", total_cents: 12_550, contact_id: k });
++  expect(email.sent[0]!.body).toContain(link!.hosted_url!);
++  expect(email.sent[0]!.body).toContain("$125.50");
++  expect(new Set(payments.calls).size).toBe(1);
++  expect(await linksOf(c)).toHaveLength(1);
++});
++
++test("after approval the text goes with the link", async () => {
++  const c = await client("Pay by text");
++  const k = await contact(c);
++  const [sms, payments] = [fakeSms(), fakePayments()];
++  Object.assign(fakes, { sms: sms.sender, registry: payments.registry });
++
++  const sent = await pay(k, "sms");
++  expect(sent).toMatchObject({ ok: true, data: { status: "sent" } });
++  const [link] = await linksOf(c);
++  expect(sms.sent).toHaveLength(1);
++  expect(sms.sent[0]!.to).toBe(PHONE);
++  expect(sms.sent[0]!.body).toContain(link!.hosted_url!);
++  expect(sms.sent[0]!.body).toContain("Furnace tune-up");
++  expect(sms.sent[0]!.body).toMatch(/Reply STOP to opt out\.$/); // the contact's first text
++  const [message] = await messagesOf(c);
++  expect(message).toMatchObject({ channel: "sms", status: "sent", sent_by: owner.id, enrollment_id: null });
++  expect(message!.body).toBe(sms.sent[0]!.body);
++  const timeline = ok(await admin.from("activities").select("type, body").eq("contact_id", k), "read the timeline");
++  expect(timeline).toEqual([{ type: "sms", body: { message_id: expect.any(Number) } }]);
++});
++
++test("a double click makes one link and one message", async () => {
++  const c = await client("Pay twice");
++  const k = await contact(c);
++  const [email, payments] = [fakeEmail(), fakePayments()];
++  Object.assign(fakes, { email: email.sender, registry: payments.registry });
++  const request = randomUUID();
++
++  const [first, second] = await Promise.all([pay(k, "email", request), pay(k, "email", request)]);
++  expect(first.ok && second.ok).toBe(true);
++  expect(new Set(payments.calls).size).toBe(1); // one key: the provider makes one link
++  expect(await linksOf(c)).toHaveLength(1);
++  expect(await messagesOf(c)).toHaveLength(1);
++  expect(email.sent).toHaveLength(1);
++  expect(await pay(k, "email", request)).toMatchObject({ ok: true }); // a third press later: still the one message
++  expect(email.sent).toHaveLength(1);
++});
++
++test("a credit-repair client's text-to-pay is refused and calls no provider", async () => {
++  const c = await client("Credit repair pay", { pack: "credit-repair" });
++  const k = await contact(c);
++  const [sms, payments] = [fakeSms(), fakePayments()];
++  Object.assign(fakes, { sms: sms.sender, registry: payments.registry });
++
++  expect(await pay(k, "sms")).toEqual({ ok: false, error: "Credit repair billing is not available yet." });
++  expect(payments.calls).toEqual([]);
++  expect(sms.sent).toEqual([]);
++  expect(await linksOf(c)).toEqual([]);
++});
++
++test("with Manual as the default provider there is no link to send", async () => {
++  const c = await client("Manual pay");
++  const k = await contact(c);
++  const sms = fakeSms();
++  fakes.sms = sms.sender; // the real registry: no payment settings, so Manual
++
++  expect(await pay(k, "sms")).toEqual({ ok: false, error: "Connect a payment provider to send a payment link." });
++  expect(sms.sent).toEqual([]);
++  expect(await linksOf(c)).toEqual([]);
++});
++
++test("a one-off message from a member ends a wait for a team reply", async () => {
++  const c = await client("Team reply");
++  const k = await contact(c);
++  const tag = (id: string, value: string): WorkflowNode => ({ id, type: "action", kind: "add_tag", params: { tag: value } });
++  const def: WorkflowDefinition = {
++    schema: 1,
++    triggers: [{ id: "t_ask00001", kind: "contact.tag_added", params: { tag: "asked" } }],
++    settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
++    goals: [],
++    nodes: [{ id: "n_wait0001", type: "wait", wait: { kind: "event", event: "team.replied", on_timeout: [] }, max_days: 90 }, tag("n_tag00001", "answered")],
++  };
++  const { workflowId } = await publishWorkflow(fx, { id: c }, def);
++  ok(await admin.from("contacts").update({ tags: ["asked"] }).eq("id", k).select("id"), "tag the contact");
++  await tick();
++  expect(ok(await admin.from("enrollments").select("status").eq("workflow_id", workflowId).single(), "read the run").status).toBe("active");
++
++  const sms = fakeSms();
++  fakes.sms = sms.sender;
++  const sent = await sendContactMessage({ contact_id: k, channel: "sms", subject: "", body: "Hi {{contact.first_name}}, we are on our way.", request_id: randomUUID() });
++  expect(sent).toMatchObject({ ok: true, data: { status: "sent" } });
++  expect(sms.sent[0]!.body).toContain("Hi Ana, we are on our way.");
++
++  await tick();
++  await tick();
++  expect(ok(await admin.from("enrollments").select("status").eq("workflow_id", workflowId).single(), "read the run").status).toBe("completed");
++  expect(ok(await admin.from("contacts").select("tags").eq("id", k).single(), "read the contact").tags).toEqual(["asked", "answered"]);
++});
++
++test("a message naming AI to a funding client's customer is refused before anything is sent", async () => {
++  const c = await client("Funding words", { pack: "funding" });
++  const k = await contact(c);
++  const email = fakeEmail();
++  fakes.email = email.sender;
++
++  const refused = await sendContactMessage({ contact_id: k, channel: "email", subject: "Your file", body: "Our AI reviewed your file.", request_id: randomUUID() });
++  expect(refused).toEqual({ ok: false, error: "The message breaks the funding copy rules." });
++  expect(email.sent).toEqual([]);
++  expect(await messagesOf(c)).toEqual([]);
++});
++
++test("a funding client's payment request keeps neither the link nor the amount in the stored copy (EN10)", async () => {
++  const c = await client("Funding pay", { pack: "funding" });
++  const k = await contact(c);
++  const [email, payments] = [fakeEmail(), fakePayments()];
++  Object.assign(fakes, { email: email.sender, registry: payments.registry });
++
++  expect(await pay(k, "email")).toMatchObject({ ok: true, data: { status: "sent" } });
++  const [link] = await linksOf(c);
++  expect(email.sent[0]!.body).toContain(link!.hosted_url!);
++  expect(email.sent[0]!.body).toContain("$125.50");
++  const [message] = await messagesOf(c);
++  expect(message!.body).toContain("Pay here: [payment link]");
++  expect(message!.body).toContain("[amount]");
++  expect(message!.body).not.toContain(link!.hosted_url!);
++  expect(message!.body).not.toContain("125.50");
++});
+diff --git a/tests/unit/admin-client-guard.test.ts b/tests/unit/admin-client-guard.test.ts
+index f729faf..c4c1a3e 100644
+--- a/tests/unit/admin-client-guard.test.ts
++++ b/tests/unit/admin-client-guard.test.ts
+@@ -47,20 +47,23 @@ const ALLOWED = [
+   "src/lib/actions/proposals.ts",
+   // Task 85b (I25): a template's PDF for the field editor. The member's own session checks the owner or admin role and vault_open the
+   // fresh MFA and the reason, and logs the open; only then is the sealed file fetched from Storage with the service role
+   "src/app/(app)/clients/*/documents/templates/*/pdf/route.ts", // [clientId] and [templateId] read as glob classes, so *
+   // Task 24 (EF13): an invoice is written with the service role, through scopedDb, only after the member's own session read the client
+   // (row-level security, aal2) and, for a funding client, the money power; payments go through the database's functions in the member's name
+   "src/lib/actions/payments.ts",
+   // Task 31 (EF13): a review reply is posted with the client's Google token and saved with review_replied, through scopedDb, only after the
+   // member's own session read the review (row-level security) and requireClientAdmin passed
+   "src/lib/actions/reviews.ts",
++  // Task 38 (EF13): "Send a message" on the contact page. The member's own session reads the contact and its client (row-level security,
++  // aal2) first; only then do message_begin, the send and message_finish run with the service role, through scopedDb
++  "src/lib/actions/messages.ts",
+ ];
+ const ADMIN_MODULE = "src/lib/supabase/admin.ts";
+ 
+ // Service-role code in any form: an import of the admin module (static or dynamic, either quote, by alias, by relative path or as
+ // "./admin" next to it), its function's name, or the key's variable.
+ const SERVICE_ROLE = /supabase\/admin["']|["']\.\/admin(\.[cm]?[jt]s)?["']|createAdminSupabase|SUPABASE_SERVICE_ROLE_KEY/;
+ 
+ test("only the ruling 54 files reach the service-role client", () => {
+   const files = globSync("src/**/*.{ts,tsx,js,mjs}")
+     .map((f) => f.replaceAll("\\", "/"))
+diff --git a/tests/unit/automation/definition.test.ts b/tests/unit/automation/definition.test.ts
+index efe220e..f1b5a2d 100644
+--- a/tests/unit/automation/definition.test.ts
++++ b/tests/unit/automation/definition.test.ts
+@@ -438,21 +438,21 @@ describe("parseDefinition", () => {
+   });
+ 
+   test("goals name an event and then exit or go to a step", () => {
+     const goals = (g: unknown) => parseDefinition(wf([tag()], { goals: g }), "strict").ok;
+     expect(goals([{ on: "payment.received", then: { exit: true } }, { on: "message.replied", then: { go_to: "n_a00001" } }])).toBe(true);
+     expect(goals([{ on: "payment.received", then: { exit: false } }])).toBe(false);
+     expect(goals([{ on: "payment.received" }])).toBe(false);
+   });
+ 
+   test("a goal or event wait may name the goal events", () => {
+-    expect(GOAL_EVENTS).toEqual(["message.replied", "payment.received", "appointment.booked", "link.clicked", "review.received", "opportunity.stage_entered", "appointment.confirmed", "appointment.cancelled", "appointment.reschedule_requested", "payment.disputed", "invoice.voided", "agency.payment_failed"]);
++    expect(GOAL_EVENTS).toEqual(["message.replied", "payment.received", "appointment.booked", "link.clicked", "review.received", "opportunity.stage_entered", "appointment.confirmed", "appointment.cancelled", "appointment.reschedule_requested", "payment.disputed", "invoice.voided", "agency.payment_failed", "team.replied"]);
+   });
+ 
+   test("unknown keys, a wrong schema number and non-objects are refused", () => {
+     expect(parseDefinition(wf([], { schema: 2 }), "draft").ok).toBe(false);
+     expect(parseDefinition(wf([], { surprise: true }), "draft").ok).toBe(false);
+     expect(parseDefinition(wf([{ id: "n_exit01", type: "exit", surprise: 1 }]), "draft").ok).toBe(false);
+     for (const junk of [null, undefined, 7, "workflow", [], {}]) expect(parseDefinition(junk, "draft").ok).toBe(false);
+   });
+ 
+   test("a structure error names the step it sits in", () => {
