@@ -2813,6 +2813,11 @@ isOneToOne: false
 "package_check":
 { Args: { "p_issuer"?: string,"p_lender_id": number,"p_opportunity_id": number,"p_product": string }; Returns: Json
                            },
+"palette_search":
+{ Args: { "p_client_id"?: number,"p_q": string }; Returns: {
+              "client_id": number,"client_name": string,"deal_name": string,"email": string,"first_name": string,"id": number,"kind": string,"last_name": string,"phone": string,"pipeline_name": string,"stage_name": string,"value_cents": number
+            }[]
+                           },
 "payment_disputed":
 { Args: { "p_client_id": number,"p_provider": string,"p_provider_payment_id": string }; Returns: boolean
                            },
