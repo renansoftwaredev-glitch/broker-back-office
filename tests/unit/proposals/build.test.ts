@@ -330,7 +330,7 @@ test("with the inbox live, onboarding and Live by say that texting waits for car
   expect(c.guarantee!.refund).toMatch(/^If we miss either in a calendar month/);
 });
 
-test("blockers come in order: business name, links, figures, software, text-back", () => {
+test("blockers come in order: business name, links, figures, software (text-back wording is no blocker, Task 93)", () => {
   const podium: DraftTool = { catalog_id: "podium-core", name: "", plan: "", quantity: 1, monthly: null, modules: [] };
   const noReply = { ...offer, terms: { ...offer.terms, reply_email: "" } };
   const { blockers, figureErrors } = build({ offer: noReply, draft: { ...draft, prepared_for: { person: "", business: "  " }, figures: own({ inbound_calls_per_month: "lots" }), tools: [podium], note: "We text back every caller" } });
@@ -339,7 +339,6 @@ test("blockers come in order: business name, links, figures, software, text-back
     "Set the booking link and reply email on Plans and prices first.",
     "Fix the highlighted figures.",
     "Enter what they pay for Podium (Core): the catalog has no published price.",
-    TEXT_BACK_MESSAGE,
   ]);
   expect(figureErrors).toEqual({ inbound_calls_per_month: "Enter a number, 0 or more" });
 });
@@ -351,10 +350,10 @@ test("blockers: no industry, no prices and a missing booking link", () => {
   expect(build({ offer: { ...offer, terms: { ...offer.terms, booking_url: "" } } }).blockers).toEqual(["Set the booking link and reply email on Plans and prices first."]);
 });
 
-test("text-back anywhere in the content blocks the send, even in a tool typed by hand (F18)", () => {
+test("text-back in the content blocks nothing now (Task 93, EN179)", () => {
   const typed: DraftTool = { catalog_id: null, name: "TextBack Pro", plan: "", quantity: 1, monthly: "20", modules: [] };
-  expect(build({ draft: { ...draft, tools: [typed] } }).blockers).toEqual([TEXT_BACK_MESSAGE]);
-  expect(build({ draft: { ...draft, note: "We text the caller back" } }).blockers).toEqual([TEXT_BACK_MESSAGE]);
+  expect(build({ draft: { ...draft, tools: [typed] } }).blockers).not.toContain(TEXT_BACK_MESSAGE);
+  expect(build({ draft: { ...draft, note: "We text the caller back" } }).blockers).toEqual([]);
 });
 
 test("staff hours and gross margin that do not parse are highlighted", () => {
@@ -448,7 +447,7 @@ test("the snapshot holds the module statuses, pack version and catalog date, and
   expect(c.modules.map((m) => m.key)).toEqual([...MODULE_KEYS]);
   expect(c.modules[0]).toEqual({ key: "crm", name: "CRM and pipelines", status: "live", delivered_on: "trifecta", roadmap: "the core CRM" });
   expect(c.modules.find((m) => m.key === "inbox")).toEqual({ key: "inbox", name: "Conversations inbox and texting", status: "planned", delivered_on: null, roadmap: "the conversations inbox" });
-  expect([c.pack, c.catalog_checked]).toEqual([{ key: "hvac", name: "HVAC", version: 4 }, CATALOG_CHECKED]);
+  expect([c.pack, c.catalog_checked]).toEqual([{ key: "hvac", name: "HVAC", version: 5 }, CATALOG_CHECKED]);
   expect(JSON.stringify(c)).not.toMatch(/ai_scripts|evidence/);
   expect(build({ pack: { ...pack, extensions: { ai_scripts: ["Text back missed calls"] } } as RoiPack }).blockers).toEqual([]);
 });

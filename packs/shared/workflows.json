@@ -279,6 +279,20 @@
       "goals": [],
       "nodes": [
         {
+          "id": "n_sorry001",
+          "type": "action",
+          "kind": "send_sms",
+          "purpose": "transactional",
+          "params": {
+            "body": "Sorry we missed your call at {{business.name}}. How can we help?",
+            "email_fallback": {
+              "subject": "Sorry we missed your call",
+              "body": "Sorry we missed your call at {{business.name}}. Reply to this email and tell us how we can help, or call us at {{business.phone}}."
+            }
+          },
+          "on_fail": { "mode": "continue" }
+        },
+        {
           "id": "n_alert001",
           "type": "action",
           "kind": "internal_notice",

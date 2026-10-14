@@ -146,8 +146,8 @@ test("every real registry entry passes evidenceProblem, and the real delivery-st
 const INVISIBLE = ["\u00AD", "\u034F", "\u180E", "\u200B", "\u200C", "\u200D", "\u200E", "\u200F", "\u202A", "\u202B", "\u202C", "\u202D", "\u202E", "\u2060", "\u2061", "\u2062", "\u2063", "\u2064", "\uFE00", "\uFE0F", "\uFEFF"];
 const DASHES = ["\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015", "\u2212", "\u058A", "\u05BE", "\u2E3A", "\u2E3B", "\u301C", "\u30A0", "\uFE58", "\uFE63", "\uFF0D"];
 
-test("text-back is not cleared, and the pattern catches its spellings", () => {
-  expect(TEXT_BACK_CLEARED).toBe(false);
+test("text-back is cleared (Task 93, EN179), and the pattern still catches its spellings should it be held again", () => {
+  expect(TEXT_BACK_CLEARED).toBe(true);
   for (const s of [
     "text-back", "Text back", "texted back", "textback", "TEXT-BACK", "texts back", "texting back",
     "text_back", "text/back", "text.back", "text the caller back", "text the missed caller back", "text\nback",

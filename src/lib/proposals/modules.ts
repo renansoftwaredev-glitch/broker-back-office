@@ -68,12 +68,13 @@ for (const entry of Object.values(registry)) Object.freeze(entry);
 // A status changes only in the pull request that ships the module (spec §6), and that pull request edits this object by hand:
 // it is frozen, so nothing can change it at run time. A service delivered today on GoHighLevel (Decision 2) is
 // `status: "live"`, `delivered_on: "managed_stack"` and `evidence: "docs/offers/starter/delivery-stack.md#Tested: <what>"`, a heading
-// that records the internal test with one real client (see evidenceProblem). Text-back stays out (TEXT_BACK_CLEARED).
+// that records the internal test with one real client (see evidenceProblem). Text-back may be offered (TEXT_BACK_CLEARED).
 export const MODULES: ModuleRegistry = Object.freeze(registry);
 
-// Missed-call text-back appears nowhere until counsel confirms it (spec §6). Flip only with counsel's written answer.
-export const TEXT_BACK_CLEARED = false;
-export const TEXT_BACK_MESSAGE = "Missed-call text-back is on hold until counsel confirms it.";
+// Missed-call text-back is available (Task 93, Ruling EN179: Renan, "dont block anything due to lawyers stuff"; the question stays in the
+// lawyer packet). The switch stays so a proposal can be held again in one line if that answer ever says no.
+export const TEXT_BACK_CLEARED = true;
+export const TEXT_BACK_MESSAGE = "Missed-call text-back is on hold.";
 
 // Text is normalised before it is matched, so a lookalike cannot slip through: NFKC (non-breaking and fullwidth hyphens become
 // plain ones), then every default-ignorable code point is deleted (soft hyphen, combining grapheme joiner, Mongolian vowel

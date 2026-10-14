@@ -1,6 +1,6 @@
 {
   "key": "roofing",
-  "version": 4,
+  "version": 5,
   "name": "Roofing",
   "base": "job-estimate",
   "pipelines": [

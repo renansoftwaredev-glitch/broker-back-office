@@ -571,8 +571,8 @@ const coreTriggers: TriggerSpec[] = [
     describe: () => "A contact replies",
   }),
   // Task 83: a call to one of the client's Twilio numbers that nobody picked up (call_record, once per call, only with a contact; the voice
-  // route). A call trigger: gate 1 (TEXT_BACK_BLOCKED) and the publish check CALL_TRIGGER_SMS keep texts out of its workflows until counsel
-  // answers lawyer question 1. {{event.caller}}: the contact's first name, else the number. Twilio is a card, not a step connector (Task 27).
+  // route). A call trigger: gate 1 (TEXT_BACK_BLOCKED) and the publish check CALL_TRIGGER_SMS let only the missed-call reply text (a
+  // transactional text in a workflow that only this trigger starts; Task 93, EN179). {{event.caller}}: the contact's first name, else the number. Twilio is a card, not a step connector (Task 27).
   defineTrigger({
     kind: "call.missed",
     connector: "core",

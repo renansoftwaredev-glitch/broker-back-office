@@ -247,6 +247,18 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
     def([text("n_text001", "Thanks")], { triggers: [trigger("t_new0001", "contact.created"), trigger("t_call0001", "test.call")] }),
     one("n_text001", "CALL_TRIGGER_SMS"),
   ],
+  // Task 93 (EN179): the missed-call reply, a transactional text in a workflow that only Missed call starts, may be published
+  ["control: a transactional text in a workflow only a missed call starts", def([text("n_text001", "Sorry we missed your call")], { triggers: [trigger("t_miss0001", "call.missed")] }), []],
+  [
+    "CALL_TRIGGER_SMS: a marketing text after a missed call",
+    def([text("n_text001", "Sale today", { purpose: "marketing" })], { triggers: [trigger("t_miss0001", "call.missed")] }),
+    one("n_text001", "CALL_TRIGGER_SMS"),
+  ],
+  [
+    "CALL_TRIGGER_SMS: Missed call beside another trigger",
+    def([text("n_text001", "Thanks")], { triggers: [trigger("t_miss0001", "call.missed"), trigger("t_new0001", "contact.created")] }),
+    one("n_text001", "CALL_TRIGGER_SMS"),
+  ],
   // UNKNOWN_FIELD and UNKNOWN_TRIGGER (Task 73)
   ["UNKNOWN_FIELD: a condition on a field that does not exist", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("deal.colour", "eq", "red"))]), one("n_if00001", "UNKNOWN_FIELD")],
   ["UNKNOWN_FIELD: a record that does not exist", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("lead.score", "gte", 3))]), one("n_if00001", "UNKNOWN_FIELD")],
@@ -384,7 +396,7 @@ describe("publishErrors", () => {
     expect(messageOf(def([task("n_task001"), approval("n_appr001", [], [goTo("n_goto001", "n_task001")])]), "APPROVAL_TIMEOUT_JOINS")).toBe(
       "A timed-out approval ends the run here: its steps cannot go back to earlier steps.",
     );
-    expect(messageOf(def([text("n_text001", "Hi")], { triggers: [trigger("t_call0001", "test.call")] }), "CALL_TRIGGER_SMS")).toBe("Texts cannot follow a call trigger until counsel confirms it.");
+    expect(messageOf(def([text("n_text001", "Hi")], { triggers: [trigger("t_call0001", "test.call")] }), "CALL_TRIGGER_SMS")).toBe("After a call, only the missed-call reply can text: a transactional text in a workflow that only Missed call starts.");
     expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("deal.colour", "eq", "red"))]), "UNKNOWN_FIELD")).toBe("This condition uses a field that does not exist.");
     expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("run.trigger", "eq", "t_gone01"))]), "UNKNOWN_TRIGGER")).toBe("This condition names a trigger this workflow no longer has.");
     expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("contact.tags", "contains", ""))]), "CONDITION_EMPTY")).toBe("Enter a value in every condition of this step.");

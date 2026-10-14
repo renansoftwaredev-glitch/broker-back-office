@@ -39,13 +39,12 @@ test("an admin's save is refused by the database with the access message", async
   expect(await saveAgencyOffer({ agency_id: 1, ...form })).toEqual({ ok: false, error: "You do not have access to this client. Sign in again with MFA and retry." });
 });
 
-test("refuses text-back wording, bad amounts and lines that do not add up before any write", async () => {
+test("refuses bad amounts and lines that do not add up before any write; text-back wording is accepted (Task 93)", async () => {
   const short = plan("Growth", "1497", "2500", [{ title: "Text back every missed call", lines: [line("Every lead in one place", "1000")] }]);
-  // A bad amount is a field error; the checks across fields (the sum, the text-back wording) wait until every field reads.
+  // A bad amount is a field error; the checks across fields (the sum) wait until every field reads.
   expect(await errorsFor({ ...form, plans: { ...form.plans, starter: plan("Starter", "4.975", "497", form.plans.starter.groups), growth: short } }))
     .toEqual({ "plans.starter.monthly": "Enter an amount like 497 or 497.50" });
   expect(await errorsFor({ ...form, plans: { ...form.plans, growth: short } })).toEqual({
-    "plans.growth.groups.0.title": "Missed-call text-back is on hold until counsel confirms it.",
     "plans.growth.monthly": "The line prices add up to $1,000.00; the monthly fee is $1,497.00. Make them equal.",
   });
   expect(fake.all("agency_offer.upsert")).toHaveLength(0);

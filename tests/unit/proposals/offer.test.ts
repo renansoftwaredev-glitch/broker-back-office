@@ -89,34 +89,33 @@ test("an error lands on the typed row even when blank rows before it were droppe
   expect(issues(withGrowth([{ title: "", lines: [blank] }, { title: "A", lines: [blank, line("big", "100000000.01")] }], "0")))
     .toContain("plans.growth.groups.1.lines.1.monthly: Use an amount up to $100,000,000.00");
 });
-test("plan lines that mention text-back are refused while counsel has not confirmed", () => {
+// Task 93 (EN179): missed-call text-back is available, so a proposal may name it anywhere (TEXT_BACK_CLEARED)
+test("plan lines that mention text-back are accepted", () => {
   const r = offerFormSchema.safeParse(withGrowth([{ title: "Your new platform", lines: [line("Missed-call text back", "1497")] }]));
-  expect(r.success).toBe(false);
-  expect(r.error!.issues.map((i) => i.message)).toContain(TEXT_BACK_MESSAGE);
+  expect(r.error?.issues.map((i) => i.message) ?? []).not.toContain(TEXT_BACK_MESSAGE);
 });
 test.each([
   ["the plan name", { name: "Text-back plan" }, "plans.growth.name"],
   ["usage", { usage: "Unlimited text back" }, "plans.growth.usage"],
   ["term", { term: "Texted back within a minute" }, "plans.growth.term"],
-] as const)("text-back is refused in %s too (F18)", (_n, over, path) => {
+] as const)("text-back is accepted in %s too", (_n, over, path) => {
   const got = issues({ ...form, plans: { ...form.plans, growth: { ...form.plans.growth, ...over } } });
-  expect(got).toContainEqual(`${path}: ${TEXT_BACK_MESSAGE}`);
-  expect(got).toHaveLength(1);
+  expect(got).not.toContainEqual(`${path}: ${TEXT_BACK_MESSAGE}`);
+  expect(got).toEqual([]);
 });
-test("text-back is refused in a group title, a line's what and why, and a lookalike spelling", () => {
+test("text-back is accepted in a group title and a line's what and why", () => {
   const g = (over: object) => withGrowth([{ title: "Your new platform", lines: [{ ...line("Every lead in one place", "1497"), ...over }] }]);
-  expect(issues(withGrowth([{ title: "Text‑back", lines: form.plans.growth.groups[0]!.lines }]))).toContain(`plans.growth.groups.0.title: ${TEXT_BACK_MESSAGE}`);
-  expect(issues(g({ what: "We text the caller back" }))).toEqual([`plans.growth.groups.0.lines.0.what: ${TEXT_BACK_MESSAGE}`]);
-  expect(issues(g({ why: "Tex­t-back" }))).toEqual([`plans.growth.groups.0.lines.0.why: ${TEXT_BACK_MESSAGE}`]);
-  expect(issues(g({ title: "Context back" }))).toEqual([]); // no letter may come right before "text"
+  expect(issues(withGrowth([{ title: "Text‑back", lines: form.plans.growth.groups[0]!.lines }]))).not.toContain(`plans.growth.groups.0.title: ${TEXT_BACK_MESSAGE}`);
+  expect(issues(g({ what: "We text the caller back" }))).toEqual([]);
+  expect(issues(g({ why: "Tex­t-back" }))).toEqual([]);
 });
-test("approved answers: a blank pair is dropped, a half-filled one errors, text-back is refused", () => {
+test("approved answers: a blank pair is dropped, a half-filled one errors, text-back is accepted", () => {
   const r = offerFormSchema.safeParse({ ...form, faq: [{ question: "How long is setup?", answer: "Seven days." }, { question: "", answer: "" }] });
   expect(r.success && r.data.faq).toEqual([{ question: "How long is setup?", answer: "Seven days." }]);
   expect(issues({ ...form, faq: [{ question: "Is there a contract?", answer: "" }] })).toEqual(["faq.0.answer: Fill this in or clear the question"]);
   expect(issues({ ...form, faq: [{ question: "", answer: "No." }] })).toEqual(["faq.0.question: Fill this in or clear the question"]);
-  expect(issues({ ...form, faq: [{ question: "", answer: "" }, { question: "Do you text back?", answer: "Yes" }] })).toEqual([`faq.1.question: ${TEXT_BACK_MESSAGE}`]);
-  expect(issues({ ...form, faq: [{ question: "Is it good?", answer: "We text back at once" }] })).toEqual([`faq.0.answer: ${TEXT_BACK_MESSAGE}`]);
+  expect(issues({ ...form, faq: [{ question: "", answer: "" }, { question: "Do you text back?", answer: "Yes" }] })).toEqual([]);
+  expect(issues({ ...form, faq: [{ question: "Is it good?", answer: "We text back at once" }] })).toEqual([]);
 });
 
 test("the stored shape: limits that no form field can reach are still held", () => {
@@ -251,7 +250,7 @@ test("an AI tier's name is 1 to 40 characters and its includes follow a plan's r
   const tier = (over: Partial<OfferFormValues["ai"]["growth"]>) => ({ ...form, ai: { ...form.ai, unlimited: { ...form.ai.unlimited, ...over } } });
   expect(issues(tier({ name: " " }))).toEqual(["ai.unlimited.name: Name this tier"]);
   expect(issues(tier({ name: "x".repeat(41) }))).toEqual(["ai.unlimited.name: Use 40 characters or fewer"]);
-  expect(issues(tier({ name: "Text-back Pro" }))).toEqual([`ai.unlimited.name: ${TEXT_BACK_MESSAGE}`]); // a raw text leaf like a plan name (F18)
+  expect(issues(tier({ name: "Text-back Pro" }))).toEqual([]); // text-back is available (Task 93)
   expect(issues(tier({ includes: ["crm"] }))).toEqual(["ai.unlimited.includes: Core modules are always included"]);
   expect(issues(tier({ monthly: "-5" }))).toEqual(["ai.unlimited.monthly: Enter an amount like 497 or 497.50"]);
   expect(issues({ ...form, service_prices: { ...form.service_prices, connection: { monthly: "x", setup: "" } } })).toEqual(["service_prices.connection.monthly: Enter an amount like 497 or 497.50"]);

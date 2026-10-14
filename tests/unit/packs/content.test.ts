@@ -848,20 +848,22 @@ test("no-show rebook: an email with the booking link after an hour, another afte
   expect(task).toMatchObject({ params: { title: "Call to rebook" } });
 });
 
-// Task 83 (lawyer question 1 parked, so no text after a call): a missed call tells the assigned person in the app (else owners and admins)
-// and makes a call-back task, then waits 20 minutes, so a caller who rings again meanwhile starts nothing (one answer per 20 minutes).
-test("answer a missed call: an alert in the app and a call-back task, no text, at most once per caller every 20 minutes", () => {
+// Task 83, Task 93 (EN179): a missed call gets one transactional text back (the send path adds the STOP line; a block goes on to the
+// rest), tells the assigned person in the app (else owners and admins) and makes a call-back task, then waits 20 minutes, so a caller who
+// rings again meanwhile starts nothing (one answer per 20 minutes, GHL's advice).
+test("answer a missed call: one text back, an alert in the app and a call-back task, at most once per caller every 20 minutes", () => {
   const t = pack("hvac").workflows!.missed_call_text_back!;
   expect(t.name).toBe("Answer a missed call");
   const def = strict("missed_call_text_back");
   expect(def.triggers.map((x) => [x.kind, x.params])).toEqual([["call.missed", {}]]);
   expect(def.settings).toMatchObject({ subject: "contact", reentry: "after_end" });
-  expect(shape("missed_call_text_back")).toEqual(["0:internal_notice", "0:create_task", "0:wait"]);
-  const [alert, task, wait] = def.nodes;
+  expect(shape("missed_call_text_back")).toEqual(["0:send_sms", "0:internal_notice", "0:create_task", "0:wait"]);
+  const [text, alert, task, wait] = def.nodes;
+  expect(text).toMatchObject({ purpose: "transactional", on_fail: { mode: "continue" }, params: { body: "Sorry we missed your call at {{business.name}}. How can we help?" } });
   expect(alert).toMatchObject({ params: { to: "assigned", channels: ["in_app"], message: "Missed call from {{event.caller}}" } });
   expect(task).toMatchObject({ params: { title: "Call back {{event.caller}}" } });
   expect(wait).toMatchObject({ wait: { kind: "duration", minutes: 20 } });
-  expect(sendSteps(t.definition)).toEqual([]);
+  expect(sendSteps(t.definition).map((n) => n.id)).toEqual(["n_sorry001"]);
 });
 
 test("review request: a day after a deal is won, the review link; a reminder 3 days later; a click or a review ends it", () => {
@@ -1022,7 +1024,7 @@ test("no pack's never list asks the AI to take card numbers", () => {
 // Task 25's agency dunning makes ai-agency version 7 (version 6 as it was at 0071526).
 test("every pack carries Task 30's templates as version 4 or later, and every pack has the web_lead tag Speed to lead adds", () => {
   for (const p of packs) {
-    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 7 : 4);
+    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 8 : 5); // Task 93: the missed-call reply bumped every pack (EN64)
     expect(p.tags, p.key).toContain("web_lead");
   }
 });
@@ -1052,7 +1054,7 @@ test("every text in the shared templates has an email fallback with a subject an
       }
     }
   }
-  expect(texts).toBe(packs.length * 10); // Task 26: the invoice chaser's three
+  expect(texts).toBe(packs.length * 11); // Task 26: the invoice chaser's three; Task 93: the missed-call reply
 });
 
 // Task 26 (CW-1.2, EN141): an invoice past its due date (the hourly sweep) gets a text on days 1, 7 and 14, each with its email in its

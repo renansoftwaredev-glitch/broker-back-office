@@ -141,13 +141,11 @@ test("PG5b: a per-estimate switch shows an assumption-based estimate; nothing is
   expect(parse({ show_estimates: Object.fromEntries(Array.from({ length: 41 }, (_, i) => [`e_${i}`, true])) }).success).toBe(false);
 });
 
-test("text-back is refused in the note, the names and the tools while counsel has not confirmed", () => {
-  const message = "Missed-call text-back is on hold until counsel confirms it.";
-  expect(messages({ note: "We text back every caller." })).toEqual([`note: ${message}`]);
-  expect(messages({ note: "Context back in a week." })).toEqual([]);
-  expect(messages({ prepared_for: { person: "Pat", business: "Text-back Co" } })).toEqual([`prepared_for.business: ${message}`]);
-  expect(messages({ prepared_for: { person: "Texted back", business: "" } })).toEqual([`prepared_for.person: ${message}`]);
-  expect(messages({ tools: [tool({ name: "Text‑back app" }), tool({ plan: "text back" })] })).toEqual([`tools.0.name: ${message}`, `tools.1.plan: ${message}`]);
+// Task 93 (EN179): missed-call text-back is available, so a proposal may name it (TEXT_BACK_CLEARED)
+test("text-back is accepted in the note, the names and the tools", () => {
+  expect(messages({ note: "We text back every caller." })).toEqual([]);
+  expect(messages({ prepared_for: { person: "Pat", business: "Text-back Co" } })).toEqual([]);
+  expect(messages({ tools: [tool({ name: "Text‑back app" }), tool({ plan: "text back" })] })).toEqual([]);
 });
 test("no tool in the price catalog is refused by the text-back rule", () => {
   const rows = prices as { id: string; tool: string; plan: string }[];
