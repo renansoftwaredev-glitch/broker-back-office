@@ -1,0 +1,119 @@
+import { readdirSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { describe, expect, it } from "vitest";
+import { agencyMenu, clientFooter, clientMenu, currentOf, menuHome, REPLACED_WORDS, SETTINGS_GROUPS, settingsFor } from "@/lib/nav";
+
+const labels = (groups: ReturnType<typeof clientMenu>) => groups.flatMap((g) => g.items.map((i) => i.label));
+
+describe("clientMenu", () => {
+  it("holds only the client's jobs, grouped by job, in the order of the day", () => {
+    const groups = clientMenu(7, { funding: false });
+    expect(groups.map((g) => g.label)).toEqual([null, "Customers", "Automate", "Get paid"]);
+    expect(labels(groups)).toEqual(["Home", "Contacts", "Deals", "Reviews", "Workflows", "Approvals", "Payments", "Documents"]);
+    expect(clientFooter(7).map((i) => i.label)).toEqual(["Settings", "Agency HQ"]);
+  });
+  it("adds the funding group on a funding client, its hub items gated by the plan", () => {
+    const funding = clientMenu(7, { funding: true })[1]!; // right after Home (Funding Task 29, spec §9.3)
+    expect(funding.label).toBe("Funding");
+    expect(funding.items.map((i) => [i.label, i.module ?? null])).toEqual([
+      ["Funding HQ", null],
+      ["Lenders", "lender_hub"],
+      ["Programs", "lender_hub"],
+      ["Broker profile", "lender_hub"],
+    ]);
+  });
+  it("never carries an agency admin item", () => {
+    const all = [...labels(clientMenu(7, { funding: true })), ...clientFooter(7).map((i) => i.label)];
+    for (const admin of ["Plans and prices", "Team", "Audit log", "State rules", "Incidents", "Industry packs", "HQ"]) expect(all).not.toContain(admin);
+  });
+  it("keeps Workflows and its count on the same route", () => {
+    const workflows = clientMenu(7, { funding: false })[2]!.items[0]!;
+    expect(workflows).toMatchObject({ href: "/clients/7/workflows", count: "attention" });
+  });
+});
+
+describe("agencyMenu", () => {
+  it("shows the admin groups by role", () => {
+    expect(labels(agencyMenu({ offer: false, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Industry packs"]);
+    expect(labels(agencyMenu({ offer: true, owner: false }))).toEqual(["HQ", "Clients", "My tasks", "Plans and prices", "Team", "Industry packs", "Audit log", "State rules"]);
+    expect(agencyMenu({ offer: true, owner: true }).map((g) => g.label)).toEqual([null, "Run the agency", "Records and compliance"]);
+    expect(labels(agencyMenu({ offer: true, owner: true })).at(-1)).toBe("Incidents");
+  });
+});
+
+describe("words", () => {
+  it("uses no word the glossary replaced in any menu", () => {
+    const words = [
+      ...labels(clientMenu(1, { funding: true })),
+      ...clientFooter(1).map((i) => i.label),
+      ...labels(agencyMenu({ offer: true, owner: true })),
+      ...clientMenu(1, { funding: true }).flatMap((g) => (g.label ? [g.label] : [])),
+      ...agencyMenu({ offer: true, owner: true }).flatMap((g) => (g.label ? [g.label] : [])),
+    ];
+    for (const word of words) for (const replaced of REPLACED_WORDS) expect(word.split(/\s+/)).not.toContain(replaced);
+    expect(words).toContain("Deals");
+    expect(words).toContain("Payments");
+  });
+});
+
+describe("currentOf", () => {
+  const deals = clientMenu(3, { funding: false })[1]!.items[1]!;
+  it("marks the page itself, the pages below it and its other homes", () => {
+    expect(currentOf(deals, "/clients/3/pipelines")).toBe("page");
+    expect(currentOf(deals, "/clients/3/opportunities/9")).toBe("true");
+    expect(currentOf(deals, "/clients/3/opportunities/9/proposal")).toBe("true");
+    expect(currentOf(deals, "/clients/3/pipelinesx")).toBeUndefined();
+    expect(currentOf({ href: "/clients/3" }, "/clients/3/contacts")).toBeUndefined(); // Home is its own page only
+  });
+});
+
+// Every page under (app) has one menu home: an item, or the item of a page above it (build plan, acceptance test 2).
+describe("menuHome", () => {
+  const root = join(process.cwd(), "src", "app", "(app)");
+  const pages: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) walk(join(dir, entry.name));
+      else if (entry.name === "page.tsx") pages.push(relative(root, dir).split(sep).join("/"));
+    }
+  };
+  walk(root);
+  const clientItems = [...clientMenu(1, { funding: true }).flatMap((g) => g.items), ...clientFooter(1)];
+  const agencyItems = agencyMenu({ offer: true, owner: true }).flatMap((g) => g.items);
+
+  it("finds the pages", () => expect(pages.length).toBeGreaterThan(40));
+  it.each(pages)("/%s has a menu home", (page) => {
+    const path = `/${page}`.replace(/\[[^\]]+\]/g, (segment) => (segment === "[clientId]" ? "1" : "2"));
+    const home = /^\/clients\/1(\/|$)/.test(path) ? menuHome(path, clientItems) : menuHome(path, agencyItems);
+    expect(home, path).toBeDefined();
+  });
+  it("picks the most specific item", () => {
+    expect(menuHome("/clients/1/funding/lenders/4", clientItems)?.label).toBe("Lenders");
+    expect(menuHome("/clients/1/funding", clientItems)?.label).toBe("Funding HQ");
+    expect(menuHome("/clients/1/settings/tags", clientItems)?.label).toBe("Settings");
+    expect(menuHome("/alerts", agencyItems)?.label).toBe("HQ");
+  });
+});
+
+describe("settings", () => {
+  it("has the seven groups of the direction", () => {
+    expect(SETTINGS_GROUPS.map((g) => g.label)).toEqual(["Business", "Sales setup", "Messages and connections", "Payments", "Team and access", "Plan and billing", "Import and sync"]);
+  });
+  it("lists every settings route once", () => {
+    const slugs = SETTINGS_GROUPS.flatMap((g) => g.pages.map((p) => p.slug)).sort();
+    const routes = readdirSync(join(process.cwd(), "src", "app", "(app)", "clients", "[clientId]", "settings"), { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => e.name)
+      .sort();
+    expect(slugs).toEqual(routes);
+  });
+  it("leaves out owner-and-admin pages for staff, and other packs' pages", () => {
+    const staff = settingsFor({ admin: false, packKey: "hvac" }).flatMap((g) => g.pages.map((p) => p.slug));
+    expect(staff).toEqual(["locations", "closed-days", "pipelines", "fields", "tags", "connections", "ghl", "sync"]);
+    const admin = settingsFor({ admin: true, packKey: "hvac" }).flatMap((g) => g.pages.map((p) => p.slug));
+    expect(admin).toEqual(["locations", "closed-days", "pipelines", "fields", "tags", "connections", "payments", "access", "plan", "billing", "ghl", "sync"]);
+    const funding = settingsFor({ admin: true, packKey: "funding" }).flatMap((g) => g.pages.map((p) => p.slug));
+    expect(funding).toEqual(expect.arrayContaining(["registrations", "fees", "authorizations", "vault-log"]));
+    expect(settingsFor({ admin: true, packKey: "credit-repair" }).flatMap((g) => g.pages.map((p) => p.slug))).not.toContain("fees");
+  });
+});

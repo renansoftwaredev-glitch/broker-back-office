@@ -1,0 +1,116 @@
+import { agencyMenu, clientMenu, clientFooter, type NavItem, settingsFor } from "@/lib/nav";
+import { type ModuleAccess, visibleNav } from "@/lib/plans/setup";
+import type { SidebarClient } from "@/lib/shell";
+
+// The find-anything palette's index (Task 96c, direction §3.4): pages and settings from the menu, things to do, the client's workflows and
+// the clients themselves, matched here in the browser. Contacts and deals come from the database (palette_search, a POST). Client-safe.
+
+export const PALETTE_GROUPS = ["Contacts", "Deals", "Workflows", "Clients", "Pages and settings", "Do something"] as const;
+export type PaletteGroup = (typeof PALETTE_GROUPS)[number];
+export type PaletteIcon = "contact" | "deal" | "workflow" | "client" | "page" | "settings" | "plus" | "upload" | "message";
+export type PaletteEntry = { id: string; group: PaletteGroup; label: string; detail?: string; href: string; icon: PaletteIcon; keywords?: string };
+
+const MAX_QUERY = 100; // palette_search looks at the first 100 characters too
+
+/** The text typed: a leading "/" searches every client the member reaches instead of the current one. */
+export function parsePaletteQuery(raw: string): { all: boolean; q: string } {
+  const text = raw.trimStart();
+  const all = text.startsWith("/");
+  return { all, q: (all ? text.slice(1) : text).trim().slice(0, MAX_QUERY) };
+}
+
+// Other words people use for a page (glossary §3.6: the screen says one word, but a search should find the others).
+const OTHER_WORDS: Record<string, string> = {
+  Home: "dashboard start getting started",
+  Contacts: "people customers leads",
+  Deals: "pipeline pipelines opportunities opportunity board jobs sales",
+  Workflows: "automations automation follow-up",
+  Payments: "invoices invoice money paid owed transactions",
+  Documents: "signatures sign contracts",
+  Reviews: "google ratings",
+  Connections: "twilio texting sms text email resend google gmail calendar stripe authorize.net webhooks phone numbers a2p",
+  "My tasks": "to do todo",
+};
+
+type PageContext = { clientId: number | null; funding: boolean; admin: boolean; packKey: string | null; offer: boolean; owner: boolean; access?: ModuleAccess };
+
+const fromItem = (item: NavItem, detail: string): PaletteEntry => ({
+  id: `page:${item.href}`,
+  group: "Pages and settings",
+  label: item.label,
+  detail,
+  href: item.href,
+  icon: "page",
+  keywords: OTHER_WORDS[item.label],
+});
+
+/** Every page and setting the member can open from here, and the things to do. `access`: the client's plan (gated items need it). */
+export function pageEntries(ctx: PageContext): PaletteEntry[] {
+  const agency = agencyMenu({ offer: ctx.offer, owner: ctx.owner }).flatMap((g) => g.items.map((item) => fromItem(item, "Agency")));
+  if (ctx.clientId === null) {
+    return [...agency, ...(ctx.offer ? [{ id: "do:new-client", group: "Do something" as const, label: "New client", href: "/clients/new", icon: "plus" as const }] : [])];
+  }
+  const base = `/clients/${ctx.clientId}`;
+  const menu = clientMenu(ctx.clientId, { funding: ctx.funding }).flatMap((g) => visibleNav(g.items, ctx.access).map((item) => fromItem(item, g.label ?? "Page")));
+  const settings = settingsFor({ admin: ctx.admin, packKey: ctx.packKey }).flatMap((group) =>
+    group.pages.map(
+      (page): PaletteEntry => ({
+        id: `page:${base}/settings/${page.slug}`,
+        group: "Pages and settings",
+        label: page.label,
+        detail: `Settings · ${group.label}`,
+        href: `${base}/settings/${page.slug}`,
+        icon: "settings",
+        keywords: [page.does, OTHER_WORDS[page.label]].filter(Boolean).join(" "),
+      }),
+    ),
+  );
+  const actions: PaletteEntry[] = [
+    { id: "do:new-workflow", group: "Do something", label: "New workflow", detail: "Start from a ready-made workflow or build your own", href: `${base}/workflows/templates`, icon: "plus" },
+    { id: "do:add-contact", group: "Do something", label: "Add a contact", href: `${base}/contacts/new`, icon: "plus" },
+    { id: "do:import", group: "Do something", label: "Import contacts", detail: "From a spreadsheet (CSV)", href: `${base}/contacts/import`, icon: "upload" },
+    { id: "do:texting", group: "Do something", label: "Set up texting", detail: "Settings · Connections", href: `${base}/settings/connections`, icon: "message", keywords: "twilio sms connect" },
+  ];
+  const settingsHome = fromItem(clientFooter(ctx.clientId)[0]!, "Settings");
+  return [...menu, settingsHome, ...settings, ...agency, ...actions];
+}
+
+export const workflowEntries = (clientId: number, workflows: { id: number; name: string }[]): PaletteEntry[] =>
+  workflows.map((w) => ({ id: `workflow:${w.id}`, group: "Workflows", label: w.name, detail: "Workflow", href: `/clients/${clientId}/workflows/${w.id}`, icon: "workflow" }));
+
+export const clientEntries = (clients: SidebarClient[]): PaletteEntry[] =>
+  clients.map((c) => ({ id: `client:${c.id}`, group: "Clients", label: c.name, detail: [c.city, c.pack].filter(Boolean).join(" · "), href: `/clients/${c.id}`, icon: "client" }));
+
+// 0: the name starts with the text; 1: a word of the name does; 2: the name holds it; 3: the detail or another word for it does.
+function rank(entry: PaletteEntry, q: string): number | null {
+  const label = entry.label.toLocaleLowerCase("en-US");
+  if (label.startsWith(q)) return 0;
+  if (label.split(/[\s/·-]+/).some((word) => word.startsWith(q))) return 1;
+  if (label.includes(q)) return 2;
+  if (`${entry.detail ?? ""} ${entry.keywords ?? ""}`.toLocaleLowerCase("en-US").includes(q)) return 3;
+  return null;
+}
+
+/** The entries that match the text, best first. The things to do are always offered (those that match first), so "New workflow" is one
+ *  key away whatever was typed; with no text they are all there is. */
+export function filterEntries(entries: PaletteEntry[], text: string): PaletteEntry[] {
+  const q = text.trim().toLocaleLowerCase("en-US");
+  const actions = entries.filter((e) => e.group === "Do something");
+  if (!q) return actions;
+  const matched = entries
+    .flatMap((entry) => {
+      const r = rank(entry, q);
+      return r === null ? [] : [{ entry, r }];
+    })
+    .sort((a, b) => a.r - b.r)
+    .map(({ entry }) => entry);
+  return [...matched, ...actions.filter((a) => !matched.includes(a))];
+}
+
+/** The entries in the palette's group order, each group at most `max` long. */
+export function groupEntries(entries: PaletteEntry[], max = 6): { label: PaletteGroup; entries: PaletteEntry[] }[] {
+  return PALETTE_GROUPS.flatMap((label) => {
+    const mine = entries.filter((e) => e.group === label).slice(0, max);
+    return mine.length ? [{ label, entries: mine }] : [];
+  });
+}

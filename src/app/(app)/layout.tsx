@@ -29,14 +29,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // throws is caught here as the roles read is. Either way every client keeps only its core items, so a gated item is hidden, never shown.
   // and the approvals each client has waiting for this user (engine Task 32: the sidebar's count; null = every client they reach). A failed
   // read shows no count, never a wrong one.
-  const [entitlements, waiting] = await Promise.all([
+  // and the user's open tasks, for the top bar's My tasks (Task 96b; head only, a count)
+  const [entitlements, waiting, openTasks] = await Promise.all([
     loadEntitlements(supabase, listed.map((client) => client.id)).catch((error: unknown) => {
       console.error("could not load the plans of the listed clients", { code: error instanceof Error ? error.name : "UNKNOWN" });
       return new Map<number, Entitlements>();
     }),
     supabase.rpc("approvals_waiting", {}).select("client_id"),
+    supabase.from("tasks").select("id", { count: "exact", head: true }).eq("assignee_user_id", data.claims.sub).is("done_at", null),
   ]);
   if (waiting.error) console.error("could not count the approvals", { code: waiting.error.code });
+  if (openTasks.error) console.error("could not count the open tasks", { code: openTasks.error.code });
   const approvals = new Map<number, number>();
   for (const { client_id } of waiting.data ?? []) approvals.set(client_id, (approvals.get(client_id) ?? 0) + 1);
   // The sidebar and the top bar are client components, so their props reach the browser: they get the module part only, never `usage`.
@@ -57,7 +60,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <div className="flex flex-1">
         <AppSidebar clients={sidebarClients} offer={offer} owner={owner} />
         <div className="flex min-w-0 flex-1 flex-col">
-          <TopBar email={data.claims.email ?? "Account"} clients={sidebarClients} offer={offer} owner={owner} />
+          <TopBar email={data.claims.email ?? "Account"} clients={sidebarClients} offer={offer} owner={owner} tasks={openTasks.error ? null : (openTasks.count ?? 0)} />
           <main id="main" tabIndex={-1} className="flex-1 px-4 pt-7 pb-10 outline-none md:px-8">
             {children}
           </main>

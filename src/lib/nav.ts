@@ -1,0 +1,201 @@
+import {
+  BadgeCheck, Building2, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, House, Landmark, ListChecks, type LucideIcon, Package, Receipt, ScrollText,
+  Settings, ShieldAlert, SquareKanban, Star, Tags, UserCog, Users, Workflow,
+} from "lucide-react";
+import type { ModuleKey } from "@/lib/proposals/modules";
+
+// The app's menu, by job (Task 96, direction §3.1). The client switcher decides which tree shows: inside a client, that client's work (Home,
+// the funding pack's own group, Customers, Automate, Get paid) with Settings and Agency HQ pinned at the bottom; at agency level, the
+// agency's work and, by role, its admin. Routes keep their names ("pipelines", "invoices"); only the words on screen change (§3.6).
+// Plan gating stays clientNav's (`module`). Pure: the sidebar, the find-anything palette and the tests read the same lists.
+
+// `below`: the item is also the menu home of the pages under it (a contact's page under Contacts). `also`: other address prefixes it is the
+// home of (a deal's page under Deals). `count`: which waiting number the sidebar shows on it.
+export type NavItem = {
+  href: string;
+  label: string;
+  icon: LucideIcon;
+  below?: boolean;
+  also?: string[];
+  module?: ModuleKey;
+  count?: "approvals" | "attention";
+};
+export type NavGroup = { label: string | null; items: NavItem[] };
+
+/** One client's menu. `funding`: the client is on the funding pack (its own group; its hub items stay plan-gated). */
+export function clientMenu(clientId: number, { funding }: { funding: boolean }): NavGroup[] {
+  const base = `/clients/${clientId}`;
+  return [
+    { label: null, items: [{ href: base, label: "Home", icon: House }] },
+    // a funding client's own group comes first: it is that business's day (Funding Task 29, spec §9.3)
+    ...(funding
+      ? [
+          {
+            label: "Funding",
+            items: [
+              { href: `${base}/funding`, label: "Funding HQ", icon: ChartNoAxesCombined },
+              { href: `${base}/funding/lenders`, label: "Lenders", icon: HandCoins, below: true, module: "lender_hub" as const },
+              { href: `${base}/funding/programs`, label: "Programs", icon: Compass, below: true, module: "lender_hub" as const },
+              { href: `${base}/funding/profile`, label: "Broker profile", icon: BadgeCheck, below: true, module: "lender_hub" as const },
+            ],
+          },
+        ]
+      : []),
+    {
+      label: "Customers",
+      items: [
+        { href: `${base}/contacts`, label: "Contacts", icon: Users, below: true },
+        // "Deals" on screen; the board and its tables keep "pipelines" and "opportunities" (direction §3.1)
+        { href: `${base}/pipelines`, label: "Deals", icon: SquareKanban, below: true, also: [`${base}/opportunities`] },
+        { href: `${base}/reviews`, label: "Reviews", icon: Star, below: true },
+        // Conversations is reserved here and shows once roadmap #3 ships (decision 5: hidden until then)
+      ],
+    },
+    {
+      label: "Automate",
+      items: [
+        { href: `${base}/workflows`, label: "Workflows", icon: Workflow, below: true, count: "attention" },
+        // messages workflows wait on before they send them (engine Task 32)
+        { href: `${base}/approvals`, label: "Approvals", icon: CircleCheck, below: true, count: "approvals" },
+      ],
+    },
+    {
+      label: "Get paid",
+      items: [
+        { href: `${base}/invoices`, label: "Payments", icon: Receipt, below: true },
+        { href: `${base}/documents`, label: "Documents", icon: FilePenLine, below: true },
+      ],
+    },
+  ];
+}
+
+/** Pinned at the bottom of a client's menu. Agency HQ leaves the client. */
+export const clientFooter = (clientId: number): NavItem[] => [
+  { href: `/clients/${clientId}/settings`, label: "Settings", icon: Settings, below: true },
+  { href: "/hq", label: "Agency HQ", icon: Gauge },
+];
+
+/** The agency's menu. `offer`: an owner or admin somewhere (Plans and prices, Team, Records and compliance); `owner`: Incidents too. */
+export function agencyMenu({ offer, owner }: { offer: boolean; owner: boolean }): NavGroup[] {
+  return [
+    {
+      label: null,
+      items: [
+        { href: "/hq", label: "HQ", icon: Gauge, also: ["/alerts"] },
+        { href: "/clients", label: "Clients", icon: Building2, also: ["/clients/new"] },
+        { href: "/tasks", label: "My tasks", icon: ListChecks },
+      ],
+    },
+    {
+      label: "Run the agency",
+      items: [
+        ...(offer
+          ? [
+              { href: "/agency/offer", label: "Plans and prices", icon: Tags },
+              { href: "/agency/team", label: "Team", icon: UserCog },
+            ]
+          : []),
+        { href: "/packs", label: "Industry packs", icon: Package, below: true },
+      ],
+    },
+    ...(offer
+      ? [
+          {
+            label: "Records and compliance",
+            items: [
+              { href: "/agency/audit", label: "Audit log", icon: ScrollText },
+              { href: "/agency/state-rules", label: "State rules", icon: Landmark },
+              ...(owner ? [{ href: "/agency/incidents", label: "Incidents", icon: ShieldAlert }] : []),
+            ],
+          },
+        ]
+      : []),
+  ];
+}
+
+/** "page" on the item's own page; "true" on a page it is the menu home of; undefined elsewhere. */
+export function currentOf(item: Pick<NavItem, "href" | "below" | "also">, pathname: string): "page" | "true" | undefined {
+  if (pathname === item.href) return "page";
+  const under = (prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`);
+  if ((item.below && under(item.href)) || item.also?.some(under)) return "true";
+  return undefined;
+}
+
+/** The menu item a page belongs to (itself or its parent), or undefined when no item is. The most specific one wins (Lenders over Funding HQ). */
+export function menuHome(pathname: string, items: NavItem[]): NavItem | undefined {
+  const matches = items.filter((item) => currentOf(item, pathname) !== undefined);
+  return matches.sort((a, b) => b.href.length - a.href.length)[0];
+}
+
+// ---- Settings (Task 96f, direction §3.5): a home grouped by job instead of a row of 15 tabs. One list feeds the home, its sub-menu, the
+// palette and the route test. `admin`: owners and admins only (today's Access, Billing and Plan tabs); `packs`: only on those packs.
+
+export type SettingsPage = { slug: string; label: string; does: string; admin?: boolean; packs?: readonly string[]; money?: boolean };
+export type SettingsGroup = { label: string; pages: SettingsPage[] };
+
+const FUNDING_AND_CREDIT = ["funding", "credit-repair"] as const;
+
+export const SETTINGS_GROUPS: SettingsGroup[] = [
+  {
+    label: "Business",
+    pages: [
+      { slug: "locations", label: "Locations", does: "Each location's address, phone number and time zone." },
+      { slug: "closed-days", label: "Closed days", does: "Holidays and time off, once or every year." },
+      { slug: "registrations", label: "State registrations", does: "Where the business is registered, with renewal dates and bonds.", packs: FUNDING_AND_CREDIT },
+    ],
+  },
+  {
+    label: "Sales setup",
+    pages: [
+      { slug: "pipelines", label: "Pipelines", does: "The stages a deal moves through." },
+      { slug: "fields", label: "Fields", does: "Extra details kept on contacts and deals." },
+      { slug: "tags", label: "Tags", does: "The labels that sort contacts." },
+    ],
+  },
+  {
+    label: "Messages and connections",
+    pages: [
+      { slug: "connections", label: "Connections", does: "Texting, email, calendar, payments and webhooks, with phone numbers and texting registration." },
+    ],
+  },
+  {
+    label: "Payments",
+    pages: [
+      { slug: "payments", label: "Payment providers", does: "Which account takes payments, and what invoices say by default.", admin: true },
+      { slug: "fees", label: "Fees", does: "The fee a funded deal starts from.", admin: true, packs: ["funding"] },
+    ],
+  },
+  {
+    label: "Team and access",
+    pages: [
+      { slug: "access", label: "Access", does: "Who on the team reaches this client, and what they may see.", admin: true },
+      { slug: "authorizations", label: "Authorizations", does: "The authorization texts customers sign.", admin: true, packs: FUNDING_AND_CREDIT },
+      { slug: "vault-log", label: "Vault log", does: "Who opened stored identity documents, and why.", admin: true, packs: FUNDING_AND_CREDIT },
+    ],
+  },
+  {
+    label: "Plan and billing",
+    pages: [
+      { slug: "plan", label: "Plan", does: "The plan, add-ons and what is switched on now.", admin: true },
+      { slug: "billing", label: "Billing", does: "The monthly fee and this month's AI use.", admin: true },
+    ],
+  },
+  {
+    label: "Import and sync",
+    pages: [
+      { slug: "ghl", label: "GoHighLevel", does: "The GoHighLevel account this client's data comes from." },
+      { slug: "sync", label: "Sync", does: "Bring contacts, deals and tasks in from GoHighLevel." },
+    ],
+  },
+];
+
+/** The settings groups this member sees on this client: pages for other packs, and owner-and-admin pages for staff, are left out. */
+export function settingsFor({ admin, packKey }: { admin: boolean; packKey: string | null }): SettingsGroup[] {
+  return SETTINGS_GROUPS.map((group) => ({
+    label: group.label,
+    pages: group.pages.filter((page) => (!page.admin || admin) && (!page.packs || (packKey !== null && page.packs.includes(packKey)))),
+  })).filter((group) => group.pages.length > 0);
+}
+
+// ---- Words (Task 96g, direction §3.6): one word per thing on screen. The menu never uses a word the glossary replaced.
+export const REPLACED_WORDS = ["Dashboard", "Pipelines", "Opportunities", "Opportunity", "Invoices", "Trigger", "Template", "Templates", "All clients", "Workspace"] as const;

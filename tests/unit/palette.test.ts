@@ -1,0 +1,71 @@
+import { describe, expect, it } from "vitest";
+import { clientEntries, filterEntries, groupEntries, pageEntries, parsePaletteQuery, workflowEntries } from "@/lib/palette";
+
+describe("parsePaletteQuery", () => {
+  it("searches the current client, or every client when the text starts with /", () => {
+    expect(parsePaletteQuery("  mar ")).toEqual({ all: false, q: "mar" });
+    expect(parsePaletteQuery("/mar")).toEqual({ all: true, q: "mar" });
+    expect(parsePaletteQuery("/")).toEqual({ all: true, q: "" });
+    expect(parsePaletteQuery("x".repeat(300)).q).toHaveLength(100); // the database looks at 100 characters too
+  });
+});
+
+describe("pageEntries", () => {
+  const client = pageEntries({ clientId: 5, funding: false, admin: false, packKey: "hvac", offer: false, owner: false });
+  const labels = client.map((e) => e.label);
+  it("lists the client's pages, its settings and the things to do, from the menu", () => {
+    expect(labels).toEqual(expect.arrayContaining(["Home", "Contacts", "Deals", "Workflows", "Payments", "Settings", "Tags", "Connections", "New workflow", "Add a contact"]));
+    expect(client.find((e) => e.label === "Tags")).toMatchObject({ group: "Pages and settings", detail: "Settings · Sales setup", href: "/clients/5/settings/tags" });
+    expect(client.find((e) => e.label === "New workflow")).toMatchObject({ group: "Do something", href: "/clients/5/workflows/templates" });
+  });
+  it("leaves out what the member cannot open", () => {
+    expect(labels).not.toContain("Billing"); // owners and admins only
+    expect(labels).not.toContain("Plans and prices");
+    expect(pageEntries({ clientId: 5, funding: false, admin: true, packKey: "hvac", offer: true, owner: false }).map((e) => e.label)).toEqual(
+      expect.arrayContaining(["Billing", "Plans and prices", "Audit log"]),
+    );
+  });
+  it("lists the agency's pages at agency level", () => {
+    const agency = pageEntries({ clientId: null, funding: false, admin: false, packKey: null, offer: false, owner: false }).map((e) => e.label);
+    expect(agency).toEqual(expect.arrayContaining(["HQ", "Clients", "My tasks", "Industry packs"]));
+    expect(agency).not.toContain("Contacts");
+  });
+});
+
+describe("filterEntries", () => {
+  const entries = [
+    ...pageEntries({ clientId: 5, funding: false, admin: true, packKey: "hvac", offer: false, owner: false }),
+    ...workflowEntries(5, [{ id: 9, name: "Speed to lead" }, { id: 10, name: "Invoice chaser" }]),
+  ];
+  it("matches words in the name or the detail, names that start with the text first", () => {
+    expect(filterEntries(entries, "speed").filter((e) => e.group !== "Do something").map((e) => e.label)).toEqual(["Speed to lead"]);
+    expect(filterEntries(entries, "texting")[0]!.label).toBe("Set up texting");
+    expect(filterEntries(entries, "inv").map((e) => e.label)[0]).toBe("Invoice chaser");
+    expect(filterEntries(entries, "tags").map((e) => e.label)).toContain("Tags");
+  });
+  it("finds a page by another word for it", () => {
+    expect(filterEntries(entries, "invoices").map((e) => e.label)).toContain("Payments");
+    expect(filterEntries(entries, "pipeline").map((e) => e.label)).toContain("Deals");
+    expect(filterEntries(entries, "twilio").map((e) => e.label)).toContain("Connections");
+  });
+  it("shows the things to do with no text, and nothing else", () => {
+    expect(new Set(filterEntries(entries, "").map((e) => e.group))).toEqual(new Set(["Do something"]));
+  });
+  it("always offers the things to do, those that match first", () => {
+    const found = filterEntries(entries, "mar").filter((e) => e.group === "Do something").map((e) => e.label);
+    expect(found).toContain("New workflow");
+    expect(filterEntries(entries, "import").filter((e) => e.group === "Do something")[0]!.label).toBe("Import contacts");
+  });
+});
+
+describe("clientEntries and groupEntries", () => {
+  it("names each client for the all-clients search, and orders the groups", () => {
+    const clients = clientEntries([{ id: 3, name: "Northside Heating", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false }]);
+    expect(clients[0]).toMatchObject({ group: "Clients", label: "Northside Heating", detail: "Chicago · HVAC pack v1", href: "/clients/3" });
+    const groups = groupEntries([
+      { id: "a", group: "Do something", label: "New workflow", href: "/x", icon: "plus" },
+      { id: "b", group: "Contacts", label: "Marcus", href: "/y", icon: "contact" },
+    ]);
+    expect(groups.map((g) => g.label)).toEqual(["Contacts", "Do something"]);
+  });
+});

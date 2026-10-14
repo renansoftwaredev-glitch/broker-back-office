@@ -1,10 +1,11 @@
 "use client";
 
-import { Check, ChevronDown, Menu, Search, X } from "lucide-react";
+import { Check, ChevronDown, ListChecks, Menu, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { SidebarContent } from "@/components/app-sidebar";
+import { CommandPalette } from "@/components/command-palette";
 import { NotificationBell } from "@/components/notification-bell";
 import { SignOutButton } from "@/components/sign-out-button";
 import { StatusBadge } from "@/components/status-badge";
@@ -12,18 +13,38 @@ import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { setTheme } from "@/lib/actions/theme";
-import { clientIdIn, monogram, showDemoBadge, type SidebarClient } from "@/lib/shell";
+import { currentClient, monogram, showDemoBadge, type SidebarClient } from "@/lib/shell";
 
 // The neutral "Demo data" badge says in words that the page shows the demo workspace, so nobody takes the sample data for real
 // (showDemoBadge: the current client's agency on a client page; on HQ and the other agency pages, only when every listed client is demo).
-export function TopBar({ email, clients, offer, owner }: { email: string; clients: SidebarClient[]; offer: boolean; owner: boolean }) {
-  const demo = showDemoBadge(usePathname(), clients);
+// Everywhere: Find anything (the palette, Task 96c) and My tasks with the user's open tasks (`tasks`; null when they could not be counted).
+export function TopBar({ email, clients, offer, owner, tasks }: { email: string; clients: SidebarClient[]; offer: boolean; owner: boolean; tasks: number | null }) {
+  const pathname = usePathname();
+  const demo = showDemoBadge(pathname, clients);
   return (
-    <header className="flex h-16 shrink-0 items-center gap-3 border-b bg-card px-4 text-card-foreground md:px-8">
+    <header className="flex h-16 shrink-0 items-center gap-2 border-b bg-card px-4 text-card-foreground md:gap-3 md:px-8">
       <MobileNav clients={clients} offer={offer} owner={owner} />
-      <SearchEntry />
-      <div className="ml-auto flex shrink-0 items-center gap-2">
+      {/* Below 768 px the sidebar (and its switcher) is in the sheet: the bar names the client the page belongs to. */}
+      <span className="min-w-0 flex-1 truncate font-semibold md:hidden">{currentClient(pathname, clients)?.name}</span>
+      <CommandPalette clients={clients} offer={offer} owner={owner} />
+      <div className="ml-auto flex shrink-0 items-center gap-1 md:gap-2">
         {demo && <StatusBadge status="Demo data" />}
+        <Link
+          href="/tasks"
+          aria-current={pathname === "/tasks" ? "page" : undefined}
+          className="flex h-9 items-center gap-2 rounded-md px-2 text-sm font-medium transition-colors hover:bg-accent aria-[current=page]:bg-accent"
+        >
+          <ListChecks aria-hidden="true" className="size-4 shrink-0" />
+          <span className="max-lg:sr-only">My tasks</span>
+          {!!tasks && (
+            <>
+              <span aria-hidden="true" className="min-w-5 rounded-full bg-brand-soft px-1.5 text-center text-xs leading-5 font-semibold text-brand-strong tabular-nums">
+                {tasks}
+              </span>
+              <span className="sr-only"> ({tasks} open)</span>
+            </>
+          )}
+        </Link>
         <NotificationBell />
         <UserMenu email={email} />
       </div>
@@ -71,29 +92,6 @@ function MobileNav({ clients, offer, owner }: { clients: SidebarClient[]; offer:
         <SidebarContent clients={clients} rail={false} offer={offer} owner={owner} />
       </dialog>
     </>
-  );
-}
-
-// Client pages only (the address names the client, so this does not wait for the layout's client list). A link that looks like a search
-// field; the search itself is on the contacts page. Where that page's field is already on screen, the link moves focus to it instead.
-// Parity Task 27 replaces this with the Ctrl K trigger.
-function SearchEntry() {
-  const id = clientIdIn(usePathname());
-  if (id === undefined) return null;
-  return (
-    <Link
-      href={`/clients/${id}/contacts?search=1`}
-      onClick={(event) => {
-        const field = document.getElementById("q");
-        if (!field) return;
-        event.preventDefault();
-        field.focus();
-      }}
-      className="flex h-9 w-full max-w-[440px] min-w-0 items-center gap-2 rounded-md border border-input bg-background px-3 text-sm text-muted-foreground transition-colors hover:border-foreground/40"
-    >
-      <Search aria-hidden="true" className="size-4 shrink-0" />
-      <span className="truncate">Search contacts</span>
-    </Link>
   );
 }
 

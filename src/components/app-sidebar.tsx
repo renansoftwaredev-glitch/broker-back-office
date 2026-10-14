@@ -1,39 +1,64 @@
 "use client";
 
-import {
-  BadgeCheck, Building2, ChartNoAxesCombined, Check, ChevronsUpDown, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Landmark, LayoutDashboard, ListChecks, type LucideIcon, Package, Receipt, ScrollText, Settings, ShieldAlert, SquareKanban, Tags,
-  UserCog, Users, Workflow,
-} from "lucide-react";
+import { Building2, Check, ChevronsUpDown } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { cn } from "cn";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { ModuleKey } from "@/lib/proposals/modules";
+import { agencyMenu, clientFooter, clientMenu, currentOf, type NavItem } from "@/lib/nav";
 import { clientIdIn, clientNav, currentClient, monogram, type SidebarClient } from "@/lib/shell";
+import { askAttention } from "@/lib/shell-client";
 
 // The ink sidebar. `rail` is the always-present sidebar: it is an icon rail from 768 to 1279 px (labels stay for screen readers, a tooltip
 // names each icon) and full width from 1280 px. Without `rail` it is full width at any size (the sheet that opens below 768 px).
-// `offer`: the user is an owner or admin somewhere, so Plans and prices, Team, Audit log and State rules are in the Agency group.
+// The menu is split by job (Task 96, src/lib/nav.ts): the client switcher decides which tree shows. Inside a client, that client's work,
+// with Settings and Agency HQ pinned at the bottom; at agency level, the agency's work and, by role, its admin.
+// `offer`: the user is an owner or admin somewhere, so Plans and prices, Team, Audit log and State rules are there.
 // `owner`: the user is an owner somewhere, so Incidents is there too (owners only, Funding Task 17).
 export function AppSidebar({ clients, offer, owner }: { clients: SidebarClient[]; offer: boolean; owner: boolean }) {
   return (
-    <aside className="sticky top-0 hidden h-dvh w-18 shrink-0 border-r border-sidebar-border bg-sidebar md:block xl:w-64">
-      <SidebarContent clients={clients} rail offer={offer} owner={owner} />
+    // The column stretches to the page's full height (its ink reaches the bottom of a long page); the menu inside stays in view as the page
+    // scrolls.
+    <aside className="hidden w-18 shrink-0 self-stretch border-r border-sidebar-border bg-sidebar md:block xl:w-64">
+      <div className="sticky top-0 h-dvh">
+        <SidebarContent clients={clients} rail offer={offer} owner={owner} />
+      </div>
     </aside>
   );
 }
 
 type Current = "page" | "true" | undefined;
-// `module`: the item shows only when the client's plan holds it (spec §8); an item without one is always shown. `count`: a number waiting
-// there (Approvals, engine Task 32), shown when above zero and part of the link's name.
-type Item = { href: string; label: string; icon: LucideIcon; current: Current; module?: ModuleKey; count?: number };
+// A menu item as drawn. `count`: a number waiting there (approvals for this user, workflows needing attention), shown when above zero and
+// part of the link's name with `countWords`.
+type Item = { href: string; label: string; icon: NavItem["icon"]; current: Current; count?: number; countWords?: string };
 
 // Client ids whose pages were opened before the layout's client list had them. The refresh is asked for once per id, however many
 // sidebars (the rail and the sheet) are on the page and however often they render.
 const refreshedFor = new Set<number>();
+
+// The client's workflows needing attention, read once per client and page for both sidebars (the rail and the sheet are both mounted),
+// through POST /api/shell (a fetch: it never holds up a save). A failed read shows no count, never a wrong one.
+let attention: { key: string; count: Promise<number> } | null = null;
+function useAttention(id: number | undefined, pathname: string): number {
+  const [count, setCount] = useState<{ id: number; n: number } | null>(null);
+  useEffect(() => {
+    if (id === undefined) return;
+    const key = `${id} ${pathname}`;
+    if (attention?.key !== key) attention = { key, count: askAttention(id).catch(() => 0) };
+    let live = true;
+    attention.count.then(
+      (n) => live && setCount({ id, n }),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [id, pathname]);
+  return count && count.id === id ? count.n : 0;
+}
 
 export function SidebarContent({ clients, rail, offer, owner }: { clients: SidebarClient[]; rail: boolean; offer: boolean; owner: boolean }) {
   const pathname = usePathname();
@@ -41,6 +66,7 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
   const root = useRef<HTMLDivElement>(null);
   const id = clientIdIn(pathname);
   const client = currentClient(pathname, clients);
+  const attentionCount = useAttention(id, pathname);
   // The list comes from the (app) layout, which a client-side navigation does not render again, so a client created meanwhile is in the
   // address but not in the list. The pages are built from the address (they answer 404 for a client the user cannot see); the refresh
   // brings the list, and with it the name in the switcher.
@@ -49,65 +75,37 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
     refreshedFor.add(id);
     router.refresh();
   }, [id, client, router]);
-  // "page" on the page itself; "true" on a page below it (or, for a section, anywhere in it).
-  const mark = (href: string, below = false): Current => (pathname === href ? "page" : below && pathname.startsWith(`${href}/`) ? "true" : undefined);
-  const base = `/clients/${id}`;
-  const clientItems: Item[] =
+  const draw = (item: NavItem): Item => ({
+    href: item.href,
+    label: item.label,
+    icon: item.icon,
+    current: currentOf(item, pathname),
+    count: item.count === "approvals" ? (client?.approvals ?? 0) : item.count === "attention" ? attentionCount : 0,
+    countWords: item.count === "attention" ? "need attention" : "waiting",
+  });
+  // Inside a client: its groups, each with only what the client's plan holds (clientNav); a group left empty is not drawn.
+  const groups =
     id === undefined
-      ? []
-      : [
-          // a funding client's Funding HQ comes first (Funding Task 29, spec §9.3)
-          ...(client?.packKey === "funding" ? [{ href: `${base}/funding`, label: "Funding HQ", icon: ChartNoAxesCombined, current: mark(`${base}/funding`) }] : []),
-          { href: base, label: "Dashboard", icon: LayoutDashboard, current: mark(base) },
-          { href: `${base}/contacts`, label: "Contacts", icon: Users, current: mark(`${base}/contacts`, true) },
-          { href: `${base}/pipelines`, label: "Pipelines", icon: SquareKanban, current: mark(`${base}/pipelines`, true) },
-          { href: `${base}/workflows`, label: "Workflows", icon: Workflow, current: mark(`${base}/workflows`, true) },
-          // messages workflows wait on before they send them (engine Task 32), with how many wait for this user
-          { href: `${base}/approvals`, label: "Approvals", icon: CircleCheck, current: mark(`${base}/approvals`), count: client?.approvals ?? 0 },
-          // documents sent for signature (engine Task 84b)
-          { href: `${base}/documents`, label: "Documents", icon: FilePenLine, current: mark(`${base}/documents`, true) },
-          // the client's invoices, their totals and its payments (engine Task 34a)
-          { href: `${base}/invoices`, label: "Invoices", icon: Receipt, current: mark(`${base}/invoices`, true) },
-          // a funding client's lenders (Funding Task 21), program hub and broker profile (Task 22); not on credit-repair or any other pack,
-          // and only when the client's plan holds the lender hub (plans spec §9.4)
-          ...(client?.packKey === "funding"
-            ? [
-                { href: `${base}/funding/lenders`, label: "Lenders", icon: HandCoins, current: mark(`${base}/funding/lenders`, true), module: "lender_hub" as const },
-                { href: `${base}/funding/programs`, label: "Programs", icon: Compass, current: mark(`${base}/funding/programs`), module: "lender_hub" as const },
-                { href: `${base}/funding/profile`, label: "Broker profile", icon: BadgeCheck, current: mark(`${base}/funding/profile`), module: "lender_hub" as const },
-              ]
-            : []),
-          {
-            href: `${base}/settings/locations`,
-            label: "Settings",
-            icon: Settings,
-            current: pathname.startsWith(`${base}/settings/`) ? "true" : undefined,
-          },
-        ];
-  const workspace = clientNav(clientItems, client);
-  const agency: Item[] = [
-    { href: "/hq", label: "HQ", icon: Gauge, current: mark("/hq") },
-    { href: "/clients", label: "All clients", icon: Building2, current: mark("/clients") },
-    { href: "/tasks", label: "My tasks", icon: ListChecks, current: mark("/tasks") },
-    { href: "/packs", label: "Industry packs", icon: Package, current: mark("/packs", true) },
-    ...(offer
-      ? [
-          { href: "/agency/offer", label: "Plans and prices", icon: Tags, current: mark("/agency/offer") },
-          { href: "/agency/team", label: "Team", icon: UserCog, current: mark("/agency/team") },
-          { href: "/agency/audit", label: "Audit log", icon: ScrollText, current: mark("/agency/audit") },
-          { href: "/agency/state-rules", label: "State rules", icon: Landmark, current: mark("/agency/state-rules") },
-        ]
-      : []),
-    ...(owner ? [{ href: "/agency/incidents", label: "Incidents", icon: ShieldAlert, current: mark("/agency/incidents") }] : []),
-  ];
+      ? agencyMenu({ offer, owner }).map((g) => ({ label: g.label, items: g.items.map(draw) }))
+      : clientMenu(id, { funding: client?.packKey === "funding" })
+          .map((g) => ({ label: g.label, items: clientNav(g.items, client).map(draw) }))
+          .filter((g) => g.items.length > 0);
   return (
     <div ref={root} className="flex h-full min-h-0 flex-col gap-4 bg-sidebar px-3 py-4 text-sidebar-foreground [--ring:var(--sidebar-ring)]">
       <Logo rail={rail} />
       {/* In the sheet (a modal <dialog>, which sits above everything else) the menu has to open inside it to be seen. */}
       <ClientSwitcher clients={clients} current={client} rail={rail} menuContainer={rail ? undefined : root} />
       <nav aria-label="Main" className="-m-1 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-1">
-        {workspace.length > 0 && <NavGroup label="Workspace" items={workspace} rail={rail} />}
-        <NavGroup label="Agency" items={agency} rail={rail} />
+        {groups.map((group) => (
+          // the top group has no heading on screen; screen readers still hear a name for its list
+          <NavGroupList key={group.label ?? "top"} label={group.label ?? (id === undefined ? "Agency" : "Start")} quiet={group.label === null} items={group.items} rail={rail} />
+        ))}
+        {/* Pinned at the bottom of a client's menu: its Settings, and Agency HQ, which leaves the client. */}
+        {id !== undefined && (
+          <div className={cn("mt-auto border-t border-sidebar-border pt-3", rail && "max-xl:border-t-0 max-xl:pt-0")}>
+            <NavGroupList label="Settings and agency" quiet items={clientFooter(id).map(draw)} rail={rail} />
+          </div>
+        )}
       </nav>
     </div>
   );
@@ -206,11 +204,12 @@ function ClientSwitcher({
   );
 }
 
-function NavGroup({ label, items, rail }: { label: string; items: Item[]; rail: boolean }) {
+// A group of the menu: a list named by its heading. `quiet`: the heading is for screen readers only (the top group, the pinned items).
+function NavGroupList({ label, items, rail, quiet = false }: { label: string; items: Item[]; rail: boolean; quiet?: boolean }) {
   const id = useId();
   return (
     <div className={cn(rail && "max-xl:not-first:border-t max-xl:not-first:border-sidebar-border max-xl:not-first:pt-4")}>
-      <p id={id} className={cn("px-3 pb-1.5 text-xs font-medium tracking-wide text-sidebar-muted uppercase", rail && "max-xl:sr-only")}>
+      <p id={id} className={cn("px-3 pb-1.5 text-xs font-medium tracking-wide text-sidebar-muted uppercase", rail && "max-xl:sr-only", quiet && "sr-only")}>
         {label}
       </p>
       <ul aria-labelledby={id} className="flex flex-col gap-0.5">
@@ -224,7 +223,7 @@ function NavGroup({ label, items, rail }: { label: string; items: Item[]; rail: 
   );
 }
 
-function NavLink({ item: { href, label, icon: Icon, current, count }, rail }: { item: Item; rail: boolean }) {
+function NavLink({ item: { href, label, icon: Icon, current, count, countWords }, rail }: { item: Item; rail: boolean }) {
   const className = cn(
     "flex h-9 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors",
     current
@@ -241,7 +240,7 @@ function NavLink({ item: { href, label, icon: Icon, current, count }, rail }: { 
           <span aria-hidden="true" className={cn("ml-auto rounded-full bg-sidebar-primary px-1.5 text-xs leading-5 font-semibold text-sidebar", rail && "max-xl:hidden")}>
             {count}
           </span>
-          <span className="sr-only"> ({count} waiting)</span>
+          <span className="sr-only"> ({count} {countWords})</span>
         </>
       )}
     </>
@@ -256,7 +255,7 @@ function NavLink({ item: { href, label, icon: Icon, current, count }, rail }: { 
     <Tooltip>
       <TooltipTrigger render={<Link href={href} aria-current={current} className={className} />}>{content}</TooltipTrigger>
       <TooltipContent side="right" className="xl:hidden">
-        {count ? `${label} (${count} waiting)` : label}
+        {count ? `${label} (${count} ${countWords})` : label}
       </TooltipContent>
     </Tooltip>
   );

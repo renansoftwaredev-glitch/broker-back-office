@@ -12,10 +12,16 @@ const read = vi.hoisted(() => ({
   claims: { claims: { aal: "aal2", email: "me@example.com" } } as { claims: { aal: string; email: string } } | null,
   claimsCalls: 0,
   approvals: { data: [] as { client_id: number }[] | null, error: null as { code: string } | null },
+  tasks: { count: 0 as number | null, error: null as { code: string } | null },
 }));
 
-// the one rpc the layout calls itself: the approvals waiting for the user (Task 32)
-vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => ({ rpc: () => ({ select: async () => read.approvals }) }) }));
+// the reads the layout makes itself: the approvals waiting for the user (Task 32) and their open tasks (Task 96b, a head count)
+vi.mock("@/lib/supabase/server", () => ({
+  createServerSupabase: async () => ({
+    rpc: () => ({ select: async () => read.approvals }),
+    from: () => ({ select: () => ({ eq: () => ({ is: async () => read.tasks }) }) }),
+  }),
+}));
 vi.mock("@/lib/data/load", () => ({
   getClaims: async () => {
     read.claimsCalls++;
@@ -63,6 +69,7 @@ beforeEach(() => {
   read.claims = { claims: { aal: "aal2", email: "me@example.com" } };
   read.claimsCalls = 0;
   read.approvals = { data: [], error: null };
+  read.tasks = { count: 0, error: null };
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -196,4 +203,14 @@ test("a failed entitlements read leaves the sidebar with core client items only"
   expect(log).toHaveBeenCalledOnce();
   expect(log).toHaveBeenCalledWith("could not load the plans of the listed clients", { code: "Error" });
   expect(JSON.stringify(log.mock.calls)).not.toContain("boom");
+});
+
+test("the top bar gets the user's open tasks, and nothing when they cannot be counted", async () => {
+  read.clients = { data: [], error: null };
+  read.tasks = { count: 3, error: null };
+  expect(find(await AppLayout({ children: "page" }), TopBar)?.props.tasks).toBe(3);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  read.tasks = { count: null, error: { code: "XX000" } };
+  expect(find(await AppLayout({ children: "page" }), TopBar)?.props.tasks).toBeNull();
+  expect(log).toHaveBeenCalledWith("could not count the open tasks", { code: "XX000" });
 });
