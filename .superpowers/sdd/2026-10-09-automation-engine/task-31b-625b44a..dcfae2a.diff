@@ -1,0 +1,1625 @@
+dcfae2a feat(engine): each review gets its own run; the run log names the review, never the reviewer; a purged review's reply step ends skipped; one location's database failure no longer stops the others (Task 31b, EN183)
+1884acf feat(db): a review is a run's subject, so each review gets its own run; a Google disconnect removes the locations; the purge clears stale ratings (Task 31b, EN183)
+ .../workflows/[workflowId]/runs/page.tsx           |   5 +
+ src/components/workflow-builder.tsx                |   2 +-
+ src/lib/automation/describe.ts                     |  11 +-
+ src/lib/automation/executors.ts                    |  21 +-
+ src/lib/automation/load.ts                         |  29 +-
+ src/lib/automation/publish-check.ts                |   9 +-
+ src/lib/automation/registry.ts                     |   6 +-
+ src/lib/automation/split.ts                        |   2 +-
+ src/lib/connectors/google/gbp.ts                   |   5 +-
+ src/lib/connectors/google/spec.ts                  |  12 +-
+ .../migrations/20261014041844_review_subject.sql   | 462 +++++++++++++++++++++
+ supabase/tests/review_subject.test.sql             | 106 +++++
+ supabase/tests/reviews.test.sql                    |   6 +-
+ tests/integration/connectors-gbp.test.ts           | 129 +++++-
+ tests/unit/automation/describe.test.ts             |  10 +-
+ tests/unit/automation/load.test.ts                 |  19 +
+ tests/unit/automation/publish-check.test.ts        |  10 +
+ tests/unit/automation/registry.test.ts             |   8 +-
+ tests/unit/connectors/gbp.test.ts                  |   1 +
+ 19 files changed, 801 insertions(+), 52 deletions(-)
+diff --git a/src/app/(app)/clients/[clientId]/workflows/[workflowId]/runs/page.tsx b/src/app/(app)/clients/[clientId]/workflows/[workflowId]/runs/page.tsx
+index dd514db..6b5b7b8 100644
+--- a/src/app/(app)/clients/[clientId]/workflows/[workflowId]/runs/page.tsx
++++ b/src/app/(app)/clients/[clientId]/workflows/[workflowId]/runs/page.tsx
+@@ -67,20 +67,25 @@ export default async function RunLogPage({ params, searchParams }: PageProps<"/c
+                 </span>
+               )}
+             </h2>
+             <AppLink href={href({ run: null })} className="text-sm">
+               Close the timeline
+             </AppLink>
+           </div>
+           <p className="meta">
+             {data.timeline.run.status}. {data.timeline.run.reason}. Started {data.timeline.run.started}.
+           </p>
++          {data.timeline.reviewLink && (
++            <AppLink href={data.timeline.reviewLink} className="w-fit text-sm">
++              See the review on the Reviews page
++            </AppLink>
++          )}
+           {data.timeline.replyContact !== null && <MarkReplied contactId={data.timeline.replyContact} />}
+           {data.timeline.cut && <p className="meta">Showing the latest 300 lines.</p>}
+           {data.timeline.lines.length === 0 ? (
+             <p>Nothing has happened in this run yet.</p>
+           ) : (
+             <ol className="flex flex-col gap-2 text-sm">
+               {data.timeline.lines.map((line) => (
+                 <li key={line.id} className="grid gap-x-4 sm:grid-cols-[12rem_minmax(0,1fr)]">
+                   <span className="meta tabular-nums">{line.when}</span>
+                   <span className="[overflow-wrap:anywhere]">
+diff --git a/src/components/workflow-builder.tsx b/src/components/workflow-builder.tsx
+index d0ab0a9..ea1ecdb 100644
+--- a/src/components/workflow-builder.tsx
++++ b/src/components/workflow-builder.tsx
+@@ -19,21 +19,21 @@ import { stepLabel, WEEKDAYS, windowWords } from "@/lib/automation/describe";
+ import type { loadWorkflow } from "@/lib/automation/load";
+ import { type DescribeNames, describeNames, SUBJECT_TYPES } from "@/lib/automation/registry";
+ 
+ // The workflow builder (engine Task 13): the name, the triggers ("Starts when any of these happens"), the steps as a list of cards, the
+ // settings, publishing and the versions. Every change saves itself (useAutoSave); the status sits at the top right. Publishing is for
+ // owners and admins; its problems show as sentences on the cards they belong to, with a summary that takes focus.
+ 
+ type Data = Awaited<ReturnType<typeof loadWorkflow>>;
+ 
+ const OFFLINE = "Could not reach the server. Check your connection and try again.";
+-const SUBJECT_WORDS = { contact: "Contacts", opportunity: "Deals", invoice: "Invoices", appointment: "Appointments", client: "The whole business" } as const;
++const SUBJECT_WORDS = { contact: "Contacts", opportunity: "Deals", invoice: "Invoices", appointment: "Appointments", client: "The whole business", review: "Reviews" } as const;
+ const REENTRY_WORDS = { never: "Never", after_end: "After the last run ends", queue: "Queue one" } as const;
+ const triggerCardId = (id: string) => `trigger-${id}`;
+ 
+ export function WorkflowBuilder({ clientId, data }: { clientId: number; data: Data }) {
+   const [parsed] = useState(() => parseDefinition(data.workflow.draft, "draft"));
+   if (!parsed.ok)
+     return (
+       <div className="flex flex-col gap-4">
+         <h1 className="page-title [overflow-wrap:anywhere]">{data.workflow.name}</h1>
+         <p>This workflow&apos;s draft cannot be read. Restore a published version below to edit it again.</p>
+diff --git a/src/lib/automation/describe.ts b/src/lib/automation/describe.ts
+index deed656..427657f 100644
+--- a/src/lib/automation/describe.ts
++++ b/src/lib/automation/describe.ts
+@@ -1,20 +1,28 @@
+ // The run log in plain words (spec 9, like src/lib/sync/describe.ts): a sentence for every reason code the engine writes, one for every
+ // history line, why a run started, and the names of steps and triggers. Names are joined in when a page renders, never stored.
+ // No server imports: the run log (server), the builder's test panel (client) and the executor's task titles (step.ts) read it.
+ import { formatCount } from "@/lib/format";
+ import { actionSpec, triggerSpec } from "./catalog";
+ import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "./definition";
+ import { type ActionSpec, OPTION_WORDS } from "./registry";
+ 
++// A run for a review (Task 31b), as the run log names it: by the review's date (in the client's zone) and stars, never by the reviewer's
++// name. `review` is undefined once the review is gone (the 30-day purge, a Google disconnect).
++export function reviewSubject(review: { reviewed_at: string | null; rating: number | null } | undefined, zone: string): string {
++  if (!review) return "A review no longer kept (reviews are kept 30 days)";
++  const date = review.reviewed_at ? `from ${new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: zone }).format(new Date(review.reviewed_at))}` : "with no date";
++  return `Review ${date}, ${review.rating === null ? "no rating" : `${review.rating} of 5`}`;
++}
++
+ // A done step that did nothing, and why (the step's reason code).
+-const DONE_SKIPPED = new Set(["ALREADY_IN_CALENDAR", "DIGEST_EMPTY", "NO_EMAIL_SENDER", "ALREADY_REPLIED", "REVIEW_CONSENT"]);
++const DONE_SKIPPED = new Set(["ALREADY_IN_CALENDAR", "DIGEST_EMPTY", "NO_EMAIL_SENDER", "ALREADY_REPLIED", "REVIEW_CONSENT", "REVIEW_GONE"]);
+ 
+ // A "Turn Do not disturb off" step that removed a switch the contact set by opting out (Task 28b, EN128): which one, from its history.
+ export const DND_REMOVED: Readonly<Record<string, string>> = {
+   sms_stop: "it turned off the Do not disturb they set by texting stop",
+   carrier_opt_out: "it turned off the Do not disturb their phone carrier set when they opted out",
+ };
+ 
+ // Every reason code the engine can write, in the words a client reads after "Held:", "Blocked:" or "Failed:". No codes and no tool or AI
+ // names in them (describe.test.ts reads the engine's source for code literals and checks each has words here). Tasks append theirs.
+ export const REASON_TEXT: Record<string, string> = {
+@@ -226,20 +234,21 @@ export const REASON_TEXT: Record<string, string> = {
+   CALENDAR_RATE_LIMIT: "Google Calendar asked to slow down",
+   CALENDAR_QUOTA_EXCEEDED: "the Google account reached Google Calendar's usage limit",
+   CALENDAR_SYNC_RESET: "Google Calendar asked for a fresh full read of the calendar",
+   CALENDAR_EXISTS: "the calendar event was already there",
+   CALENDAR_ANSWER_INVALID: "Google Calendar's answer could not be read",
+   CALENDAR_NETWORK: "it is not known whether Google Calendar added the event, so it is not added again",
+   CALENDAR_TIMEOUT: "Google Calendar did not answer in time",
+   // Google Business Profile reviews (Task 31)
+   REVIEW_CONSENT: "the client's owner has not let workflows post review replies (Reviews page), so nothing was posted",
+   NO_REVIEW: "there is no review to reply to: the run did not start from one, or it is no longer kept",
++  REVIEW_GONE: "the review is no longer kept (reviews are kept 30 days), so nothing was posted", // Task 31b: a run for a purged review
+   ALREADY_REPLIED: "the review already has a reply",
+   REPLY_INVALID: "the reply is empty or longer than Google takes",
+   GBP_WAITING_APPROVAL: "Google has not approved this app's Business Profile access yet",
+   GBP_FORBIDDEN: "Google refused: the connected Google account does not manage this location",
+   GBP_NOT_FOUND: "Google no longer has this review or location",
+   GBP_SCOPE_MISSING: "Google was connected without permission to manage the Business Profile: connect Business Profile again",
+   GBP_HTTP_401: "Google refused the Business Profile connection: connect Business Profile again",
+   GBP_HTTP_429: "Google asked to slow down",
+   GBP_REPLY_UNKNOWN: "it is not known whether Google posted the reply, so it is not posted again",
+   GBP_ANSWER_INVALID: "Google's answer could not be read",
+diff --git a/src/lib/automation/executors.ts b/src/lib/automation/executors.ts
+index f37f6e1..0819316 100644
+--- a/src/lib/automation/executors.ts
++++ b/src/lib/automation/executors.ts
+@@ -227,42 +227,49 @@ const createEvent: Executor = async (ctx, _node, _key, step) => {
+     startsAt: appointment.starts_at,
+     endsAt: appointment.ends_at,
+     attendeeEmail,
+   });
+   return { status: "done", providerRef: providerId };
+ };
+ 
+ // ---------------------------------------------------------------- "Post a reply to the review" (Task 31)
+ 
+ // The review that started the run ({{event.review_id}}), answered with the step's words on Google. Only while the client's owner lets
+-// workflows post replies (EN171); with the switch off the step is skipped with REVIEW_CONSENT and the run goes on (fix round 1, I1 interim:
+-// a failed run would hold a "Review received" workflow, which runs for the business, until Task 31b). A review that already has a reply,
+-// here or on Google, is left as it is (ALREADY_REPLIED; Google's is stored, M5). At most once: postReply settles a lost answer itself; once
+-// Google took the reply, a failure to save it here is unknown, never posted again.
++// workflows post replies (EN171); with the switch off the step is skipped with REVIEW_CONSENT and the run goes on. The review is the run's
++// subject (Task 31b); a run from before that names it in {{event.review_id}}. A review purged since the run started (30 days, EN172) skips
++// the step (REVIEW_GONE). A review that already has a reply, here or on Google, is left as it is (ALREADY_REPLIED; Google's is stored, M5,
++// and a failure to store it is logged: nothing was posted). At most once: postReply settles a lost answer itself; once Google took the
++// reply, a failure to save it here is unknown, never posted again.
+ const gbpReply: Executor = async (ctx, node, _key, step) => {
+   step.connection = "google";
+   const { data: setting, error: settingError } = await ctx.db.select("review_settings", "auto_reply").maybeSingle();
+   if (settingError) throw new DbError("read the review reply switch", settingError.code);
+   if ((setting as { auto_reply: boolean } | null)?.auto_reply !== true) return { status: "done", code: "REVIEW_CONSENT" };
+   const vars = typeof ctx.run.vars === "object" && ctx.run.vars !== null && !Array.isArray(ctx.run.vars) ? ctx.run.vars : {};
+-  const id = Number(vars.review_id);
++  const id = ctx.run.subject_type === "review" ? ctx.run.subject_id : Number(vars.review_id);
+   if (!Number.isSafeInteger(id) || id <= 0) throw new ProviderError("NO_REVIEW", 400, false, null);
+   const { data, error } = await ctx.db.select("reviews", "id, review_ref, reply_text").eq("id", id).maybeSingle();
+   if (error) throw new DbError("read the review", error.code);
+   const review = data as { id: number; review_ref: string; reply_text: string | null } | null;
+-  if (!review) throw new ProviderError("NO_REVIEW", 400, false, null);
++  if (!review) {
++    if (ctx.run.subject_type === "review") return { status: "done", code: "REVIEW_GONE" };
++    throw new ProviderError("NO_REVIEW", 400, false, null);
++  }
+   if (review.reply_text) return { status: "done", code: "ALREADY_REPLIED" };
+   const text = (node.params as { text: string }).text.trim();
+   if (replyProblem(text)) throw new ProviderError("REPLY_INVALID", 400, false, null);
+   const outcome = await postReply(ctx.db, review.review_ref, text);
+   if (!outcome.posted) {
+-    await keepGoogleReply(ctx.db, review.id, outcome.existing);
++    await keepGoogleReply(ctx.db, review.id, outcome.existing).catch((failure: unknown) => {
++      if (!(failure instanceof DbError)) throw failure;
++      console.error("gbp: a reply already on Google could not be saved", { code: failure.code, clientId: ctx.run.client_id, reviewId: review.id });
++    });
+     return { status: "done", code: "ALREADY_REPLIED" };
+   }
+   step.sent = true;
+   const saved = await ctx.db.rpc("review_replied", { p_review_id: review.id, p_text: text, p_state: outcome.state as string, p_actor: null as unknown as string });
+   if (saved.error) throw new DbError("save the reply", saved.error.code);
+   return { status: "done", providerRef: review.review_ref };
+ };
+ 
+ // ---------------------------------------------------------------- "Send a document for signature" (Task 85b)
+ 
+diff --git a/src/lib/automation/load.ts b/src/lib/automation/load.ts
+index 467d725..21717be 100644
+--- a/src/lib/automation/load.ts
++++ b/src/lib/automation/load.ts
+@@ -4,21 +4,21 @@ import { contactName } from "@/lib/contacts/phone";
+ import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
+ import { getClient, getClientPowers, one, row, rows } from "@/lib/data/load";
+ import { getClientTeam } from "@/lib/data/team";
+ import { formatDateTime } from "@/lib/format";
+ import { CAPABILITIES, isPaymentProvider } from "@/lib/payments/capabilities";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ import { addDays, wallClockToIso } from "@/lib/time";
+ import { triggerSpec } from "./catalog";
+ import { isStatusOnly } from "./content";
+ import { parseDefinition, type WorkflowDefinition, walkNodes } from "./definition";
+-import { bulkState, describeEvent, FORMER_MEMBER, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary } from "./describe";
++import { bulkState, describeEvent, FORMER_MEMBER, reasonText, reviewSubject, runStatus, startReason, stepLabel, stepName, triggerSummary } from "./describe";
+ import { connectionProviders, emailReady, type NeedsStatus, placeholderGaps, type Sending, workflowNeeds } from "./needs";
+ import type { PlaceholderContext } from "./placeholders";
+ 
+ // What the Workflows list and the builder read, through row-level security: a member sees the workflows of the clients they reach.
+ // Decides what to show only; the database enforces who may publish and switch.
+ 
+ type Supabase = Awaited<ReturnType<typeof createServerSupabase>>;
+ // field_list: an outbound endpoint's allow-list (EN57); a step sends only the values ticked on it as well
+ type Endpoint = { id: number; name: string; direction: string; field_list: string[] };
+ 
+@@ -308,24 +308,26 @@ function stepNames(def: WorkflowDefinition | null) {
+       return node?.type === "split" ? node.paths.find((p) => p.id === pathId)?.label.trim() || undefined : undefined;
+     },
+     branch(id: string, index: number): string {
+       const node = list[find(id)];
+       return (node?.type === "if_else" ? node.branches[index]?.label.trim() : node?.type === "split" ? node.paths[index]?.label.trim() : "") || `Path ${index + 1}`;
+     },
+   };
+ }
+ 
+ const TIMELINE_LINES = 300;
+-const RUN_COLUMNS = "id, contact_id, status, node_id, version_id, trigger_id, started_by, job_id, test, next_run_at, error_code, started_at, updated_at";
++const RUN_COLUMNS = "id, contact_id, subject_type, subject_id, status, node_id, version_id, trigger_id, started_by, job_id, test, next_run_at, error_code, started_at, updated_at";
+ type RunRecord = {
+   id: number;
+   contact_id: number | null;
++  subject_type: string;
++  subject_id: number;
+   status: string;
+   node_id: string | null;
+   version_id: number | null;
+   trigger_id: string | null;
+   started_by: string | null;
+   job_id: number | null;
+   test: boolean;
+   next_run_at: string | null;
+   error_code: string | null;
+   started_at: string;
+@@ -419,55 +421,59 @@ export async function loadRunLog(clientId: number, workflowId: number, filters:
+           .order("created_at", { ascending: false })
+           .order("id", { ascending: false })
+           .limit(TIMELINE_LINES + 1),
+         "load the run's history",
+       )
+     : [];
+   const history = newest.slice(0, TIMELINE_LINES).reverse();
+ 
+   // the step results (steps view), newest first; test lines are left out, as in the cards' counts
+   let results: (EventRecord & { enrollment_id: number | null; version: number | null })[] = [];
+-  let resultRuns = new Map<number, number | null>();
++  let resultRuns = new Map<number, Pick<RunRecord, "contact_id" | "subject_type" | "subject_id">>();
+   if (filters.view === "steps") {
+     let query = supabase
+       .from("enrollment_events")
+       .select("id, enrollment_id, version, kind, reason_code, detail, node_id, created_at, test")
+       .eq("client_id", clientId)
+       .eq("workflow_id", workflowId)
+       .eq("test", false)
+       .in("kind", filters.result ? [STEP_RESULTS[filters.result]] : Object.values(STEP_RESULTS));
+     if (filters.step) query = query.eq("node_id", filters.step);
+     results = rows(await query.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(filters.size), "load the step results");
+     const runIds = [...new Set(results.flatMap((e) => (e.enrollment_id === null ? [] : [e.enrollment_id])))];
+     if (runIds.length) {
+-      const found = rows(await supabase.from("enrollments").select("id, contact_id").eq("client_id", clientId).in("id", runIds), "load the runs");
+-      resultRuns = new Map(found.map((r) => [r.id, r.contact_id]));
++      const found = rows(await supabase.from("enrollments").select("id, contact_id, subject_type, subject_id").eq("client_id", clientId).in("id", runIds), "load the runs");
++      resultRuns = new Map(found.map((r) => [r.id, r]));
+     }
+   }
+ 
+   await readDefs([...runs.map((r) => r.version_id), open?.version_id, workflow.current_version_id, ...results.map((e) => versionIdOf(e.version))]);
+ 
+   // the bulk adds (Task 77): the newest ones with their progress, and the list of every bulk add a shown run came from
+   const jobs = rows(jobRows, "load the bulk adds");
+   const statuses = await Promise.all(
+     jobs.map(async (job) => rows(await supabase.rpc("enrollment_job_status", { p_job_id: job.id }), "load a bulk add's progress")[0] ?? { pending: 0, started: 0, skipped: 0, next_at: null }),
+   );
+   const labels = new Map(jobs.map((job) => [job.id, job.selection_label]));
+   const otherJobs = [...new Set([...runs, open].flatMap((r) => (r?.job_id != null && !labels.has(r.job_id) ? [r.job_id] : [])))];
+   if (otherJobs.length) {
+     for (const job of rows(await supabase.from("enrollment_jobs").select("id, selection_label").eq("client_id", clientId).in("id", otherJobs), "load the bulk adds")) {
+       labels.set(job.id, job.selection_label);
+     }
+   }
+ 
+   // names and zones of the contacts, and the channel of the messages, the page shows
+-  const contactIds = [...new Set([...runs.map((r) => r.contact_id), open?.contact_id, ...resultRuns.values()].filter((id): id is number => typeof id === "number"))];
++  const contactIds = [...new Set([...runs.map((r) => r.contact_id), open?.contact_id, ...[...resultRuns.values()].map((r) => r.contact_id)].filter((id): id is number => typeof id === "number"))];
++  // the reviews the runs are for (Task 31b): date and stars only, never the reviewer's name; one purged since reads as no longer kept
++  const reviewIds = [...new Set([...runs, open, ...resultRuns.values()].flatMap((r) => (r?.subject_type === "review" ? [r.subject_id] : [])))];
++  const reviewRows = reviewIds.length ? rows(await supabase.from("reviews").select("id, reviewed_at, rating").eq("client_id", clientId).in("id", reviewIds), "load the reviews") : [];
++  const reviews = new Map(reviewRows.map((r) => [r.id, r]));
+   const contactRows = contactIds.length
+     ? rows(await supabase.from("contacts").select("id, first_name, last_name, email, phone, timezone").eq("client_id", clientId).in("id", contactIds), "load the contacts")
+     : [];
+   const contacts = new Map(contactRows.map((c) => [c.id, c]));
+   const messageIds = [...new Set([...history, ...results].flatMap((e) => {
+     const id = (e.detail as { message_id?: unknown } | null)?.message_id;
+     return typeof id === "number" ? [id] : [];
+   }))];
+   const messageRows = messageIds.length ? rows(await supabase.from("messages").select("id, channel, status").eq("client_id", clientId).in("id", messageIds), "load the messages") : [];
+   const messages = new Map(messageRows.map((m) => [m.id, m]));
+@@ -475,39 +481,42 @@ export async function loadRunLog(clientId: number, workflowId: number, filters:
+   const removerIds = [...new Set([...history, ...results].flatMap((e) => {
+     const id = (e.detail as { by_workflow?: unknown } | null)?.by_workflow;
+     return typeof id === "number" ? [id] : [];
+   }))];
+   const removers = removerIds.length ? rows(await supabase.from("workflows").select("id, name").eq("client_id", clientId).in("id", removerIds), "load the workflows") : [];
+   const workflowNames = new Map(removers.map((w) => [w.id, w.name]));
+   const nameOf = (id: number | null | undefined) => {
+     const contact = typeof id === "number" ? contacts.get(id) : undefined;
+     return contact ? contactName(contact) : id ? "A deleted contact" : "No contact";
+   };
++  // who or what a run is for: its review (Task 31b), else its contact
++  const subjectOf = (r: Pick<RunRecord, "contact_id" | "subject_type" | "subject_id"> | undefined) =>
++    r?.subject_type === "review" ? reviewSubject(reviews.get(r.subject_id), zone) : nameOf(r?.contact_id);
+   const describe = (e: EventRecord, def: WorkflowDefinition | null, contactId: number | null | undefined) => {
+     const detail = typeof e.detail === "object" && e.detail !== null && !Array.isArray(e.detail) ? { ...(e.detail as Record<string, unknown>) } : {};
+     const message = typeof detail.message_id === "number" ? messages.get(detail.message_id) : undefined;
+     if (message) Object.assign(detail, { channel: message.channel, demo: message.status === "demo" });
+     const names = stepNames(def);
+     // one zone per run: the contact's, else the client's (the zone a test run's own words used)
+     const contactZone = typeof contactId === "number" ? (contacts.get(contactId)?.timezone ?? null) : null;
+     return describeEvent(
+       { ...e, detail },
+       { stepLabel: names.name, branchLabel: names.branch, pathLabel: names.path, workflowName: (id) => workflowNames.get(id), zone: contactZone ?? zone, zoneOf: contactZone ? "contact" : "client" },
+     );
+   };
+ 
+   const now = Date.now();
+   const runRow = (r: RunRecord): RunRow => {
+     const def = defOf(r.version_id);
+     return {
+       id: r.id,
+-      contact: nameOf(r.contact_id),
++      contact: subjectOf(r),
+       // a test run is stored completed whatever it found; it never sent or changed anything
+       status: r.test ? "Test finished: nothing was sent" : runStatus(r, now),
+       reason: startReason(r, def, memberName, (id) => labels.get(id)),
+       step: ["active", "paused", "failed"].includes(r.status) ? stepNames(def).title(r.node_id) : "—",
+       nextAt: r.status === "active" && r.next_run_at ? when(r.next_run_at) : "—",
+       updated: when(r.updated_at),
+       started: when(r.started_at),
+       test: r.test,
+     };
+   };
+@@ -537,28 +546,30 @@ export async function loadRunLog(clientId: number, workflowId: number, filters:
+       };
+     }),
+     versions: versions.map((v) => v.version),
+     total,
+     runs: runs.map(runRow),
+     timeline: open
+       ? {
+           run: runRow(open),
+           // Task 23: "Mark replied" for the contact of a run still going (not a test run)
+           replyContact: open.status === "active" && !open.test ? open.contact_id : null,
++          // Task 31b: a review's run links to the Reviews page while the review is kept
++          reviewLink: open.subject_type === "review" && reviews.has(open.subject_id) ? `/clients/${clientId}/reviews` : null,
+           lines: history.map((e): LogLine => ({ id: e.id, when: when(e.created_at), text: describe(e, defOf(open.version_id), open.contact_id), by: e.actor_user_id ? memberName(e.actor_user_id) : null })),
+           cut: newest.length > TIMELINE_LINES,
+         }
+       : null,
+     results: results.map((e) => {
+       const def = defOf(versionIdOf(e.version));
+-      const contactId = e.enrollment_id === null ? null : resultRuns.get(e.enrollment_id);
+-      return { id: e.id, step: stepNames(def).title(e.node_id), result: describe(e, def, contactId), when: when(e.created_at), contact: nameOf(contactId), runId: e.enrollment_id };
++      const run = e.enrollment_id === null ? undefined : resultRuns.get(e.enrollment_id);
++      return { id: e.id, step: stepNames(def).title(e.node_id), result: describe(e, def, run?.contact_id), when: when(e.created_at), contact: subjectOf(run), runId: e.enrollment_id };
+     }),
+     stepOptions: current ? walkNodes(current).map(({ node }) => ({ id: node.id, label: currentNames.title(node.id) })) : [],
+     // the steps a found run may sit at, by the current version's names, else the draft's
+     labels: Object.fromEntries(
+       [...(draft ? walkNodes(draft) : []), ...(current ? walkNodes(current) : [])].map(({ node }) => {
+         const title = currentNames.title(node.id);
+         return [node.id, title === "A step no longer in the workflow" ? draftNames.title(node.id) : title];
+       }),
+     ) as Record<string, string>,
+     setAside: rows(setAsideRows, "load the events set aside").map((e) => ({
+diff --git a/src/lib/automation/publish-check.ts b/src/lib/automation/publish-check.ts
+index cf3fc7f..85c253d 100644
+--- a/src/lib/automation/publish-check.ts
++++ b/src/lib/automation/publish-check.ts
+@@ -12,21 +12,23 @@ import { SUBJECT_TYPES, type SubjectType, textValue } from "./registry";
+ import { SPLIT_TOTAL_WORDS } from "./split";
+ 
+ const VALUE_OPS: ConditionOp[] = ["eq", "neq", "contains", "gte", "lte"];
+ 
+ // What publishing checks and running relies on: run.ts checks a version again before it runs a step, because an owner can publish through
+ // the RPC directly, which checks less (carry 8): goal and event-wait events that exist, go_to and goal targets that exist, triggers that fit
+ // the workflow's subject, a split's paths that add up to 100 (a version that does not would send its last path the rest, with no one the
+ // wiser), and a split only where there are contacts or deals to share out (a whole-business run would draw one path for everyone; EN74).
+ export const RUN_CHECKS: ReadonlySet<string> = new Set(["UNKNOWN_EVENT", "GOTO_TARGET", "SUBJECT_MISMATCH", "SPLIT_TOTAL", "SPLIT_NEEDS_RECORD"]);
+ 
+-const SUBJECT_WORDS: Record<SubjectType, string> = { contact: "a contact", opportunity: "a deal", invoice: "an invoice", appointment: "an appointment", client: "the whole business" };
++const SUBJECT_WORDS: Record<SubjectType, string> = { contact: "a contact", opportunity: "a deal", invoice: "an invoice", appointment: "an appointment", client: "the whole business", review: "a review" };
++// A run for the whole business, or for a review (Task 31b), has no contact to send to or work on
++const NO_CONTACT: Partial<Record<SubjectType, string>> = { client: "the whole business", review: "reviews, which have no contact" };
+ const words = (subjects: SubjectType[]) => subjects.map((subject) => SUBJECT_WORDS[subject]).join(" or ");
+ 
+ // What every path to the next step has passed: the names of the drafts written, and of the drafts a person has approved.
+ type Scope = { drafts: ReadonlySet<string>; approved: ReadonlySet<string> };
+ 
+ const paramsOf = (node: Extract<WorkflowNode, { type: "action" }>): Record<string, unknown> => (typeof node.params === "object" && node.params !== null ? (node.params as Record<string, unknown>) : {});
+ 
+ // The name an ai_draft step writes (a draft is a step of kind ai_draft with params.name), as a list of zero or one.
+ function draftName(node: WorkflowNode): string[] {
+   if (node.type !== "action" || node.kind !== "ai_draft") return [];
+@@ -133,26 +135,27 @@ export function publishErrors(def: WorkflowDefinition, fields?: { object: string
+         const known =
+           Object.hasOwn(PLACEHOLDERS, key) ||
+           (family?.family === "draft" && scope.drafts.has(family.name)) ||
+           (family?.family === "event" && eventsKnown.has(family.name));
+         if (!known) add(node.id, "UNKNOWN_PLACEHOLDER", `This step uses {{${key}}}, which is not a known value.`);
+         else if (spec?.sends && family?.family === "draft" && !scope.approved.has(family.name)) unapproved.push(family.name);
+       }
+       if (unapproved.length) add(node.id, "AI_NEEDS_APPROVAL", "An AI draft must be approved before it is sent.");
+       if (spec?.sends && !node.purpose) add(node.id, "PURPOSE_MISSING", "Choose whether this message is marketing or transactional.");
+       // A run for the whole business has no contact, so a message there could only fail (EN42; Task 9 fails it with NO_CONTACT).
+-      if (spec?.sends && def.settings.subject === "client") add(node.id, "SEND_NEEDS_CONTACT", "A message needs a contact to send to, and this workflow runs for the whole business.");
++      const without = NO_CONTACT[def.settings.subject];
++      if (spec?.sends && without) add(node.id, "SEND_NEEDS_CONTACT", `A message needs a contact to send to, and this workflow runs for ${without}.`);
+       if (callTrigger && spec?.sends === "sms") add(node.id, "CALL_TRIGGER_SMS", "Texts cannot follow a call trigger until counsel confirms it.");
+       // Task 76: these steps work on the run's contact (a calculation on a deal's field, on the run's own deal), so in a workflow without
+       // one they could only fail (23514)
+       const needsContact = node.kind === "workflow.start" || node.kind === "contact.set_dnd" || (node.kind === "workflow.remove" && params.from !== "this") || (node.kind === "calc" && params.object !== "deal");
+-      if (needsContact && def.settings.subject === "client") add(node.id, "STEP_NEEDS_CONTACT", "This step works on a contact, and this workflow runs for the whole business.");
++      if (needsContact && without) add(node.id, "STEP_NEEDS_CONTACT", `This step works on a contact, and this workflow runs for ${without}.`);
+       if (node.kind === "calc" && params.object === "deal" && def.settings.subject !== "opportunity")
+         add(node.id, "STEP_NEEDS_DEAL", `This step changes a deal's field, so it works only in a workflow that runs for deals; this one runs for ${SUBJECT_WORDS[def.settings.subject]}.`);
+       if (node.kind === "calc" && fields) calcAmountError(node.id, params);
+     }
+   }
+ 
+   // A calculation whose amount comes from another field: that field must be the kind the calculation needs (calc.ts amountFieldType).
+   // Fields the client does not define are left to the run (FIELD_UNKNOWN).
+   function calcAmountError(nodeId: string, params: Record<string, unknown>) {
+     const amount = params.amount;
+diff --git a/src/lib/automation/registry.ts b/src/lib/automation/registry.ts
+index d9cf23d..132d7d5 100644
+--- a/src/lib/automation/registry.ts
++++ b/src/lib/automation/registry.ts
+@@ -2,22 +2,22 @@
+ import type { z } from "zod";
+ 
+ // Each connector task appends its key (its specs go in catalog.ts with one spread line).
+ export const CONNECTOR_KEYS = ["core", "webhooks", "google"] as const;
+ export type ConnectorKey = (typeof CONNECTOR_KEYS)[number];
+ 
+ // What happens when a step runs twice (spec 4.3): messages and calendar events are never re-sent, Stripe and payment creates carry an
+ // idempotency key, an outbound webhook is re-sent with the same webhook-id.
+ export type Delivery = "internal" | "at_most_once" | "idempotent_key" | "same_id_resend";
+ 
+-export const SUBJECT_TYPES = ["contact", "opportunity", "invoice", "appointment", "client"] as const;
+-// `client` is the subject of schedule workflows such as the digest.
++export const SUBJECT_TYPES = ["contact", "opportunity", "invoice", "appointment", "client", "review"] as const;
++// `client` is the subject of schedule workflows such as the digest; `review` of "Review received" (one run per review, Task 31b).
+ export type SubjectType = (typeof SUBJECT_TYPES)[number];
+ 
+ export type Needs = "email_provider" | "sms_provider" | "payment_provider" | "calendar_provider" | ConnectorKey;
+ 
+ // What a failed step does without a path of its own: the run stops, goes on, or a staff task is made. (A path needs steps, so it is never a default.)
+ export type OnFailMode = "stop" | "continue" | "task";
+ 
+ // The builder draws a step's form from `fields`, so a connector's action needs no UI code.
+ export type ParamField = {
+   key: string;
+@@ -144,21 +144,21 @@ export function textValue(params: unknown, field: string): string | undefined {
+ export type TriggerSpec = {
+   kind: string;
+   connector: ConnectorKey;
+   label: string;
+   subjects: SubjectType[];
+   params: z.ZodType;
+   // A call-event trigger (compliance gate 1).
+   call?: true;
+   // The values its events carry for {{event.<name>}}.
+   vars?: string[];
+-  // A limit people should know before they build on it, shown under the trigger in the builder (Task 31's one review at a time).
++  // What people should know before they build on it, shown under the trigger in the builder (Task 31: each review gets its own run).
+   help?: string;
+   fields: ParamField[];
+   // A sentence in plain words for the trigger card. Safe on any params, including a half-filled draft.
+   describe(params: unknown, names?: DescribeNames): string;
+ };
+ 
+ type Typed<S extends { params: z.ZodType; describe(params: unknown): string }, P> = Omit<S, "params" | "describe"> & {
+   params: z.ZodType<P>;
+   describe(params: P, names?: DescribeNames): string;
+ };
+diff --git a/src/lib/automation/split.ts b/src/lib/automation/split.ts
+index f9230a0..be02086 100644
+--- a/src/lib/automation/split.ts
++++ b/src/lib/automation/split.ts
+@@ -54,18 +54,18 @@ export function splitPath(percents: number[], seed: string): number {
+   const slot = slotOf(seed);
+   let total = 0;
+   for (let i = 0; i < percents.length; i++) {
+     total += percents[i]!;
+     if (slot < total) return i;
+   }
+   return Math.max(percents.length - 1, 0);
+ }
+ 
+ /** What a split shares out, by the run's subject_type: "contact", "deal", ... ("record" for anything it does not name). */
+-export const splitNoun = (subjectType: string): string => ({ contact: "contact", opportunity: "deal", invoice: "invoice", appointment: "appointment" })[subjectType as "contact"] ?? "record";
++export const splitNoun = (subjectType: string): string => ({ contact: "contact", opportunity: "deal", invoice: "invoice", appointment: "appointment", review: "review" })[subjectType as "contact"] ?? "record";
+ 
+ /** `count` paths sharing 100 as evenly as whole numbers allow; the first paths take the odd points: 3 paths are 34, 33, 33. */
+ export function equalShares(count: number): number[] {
+   const base = Math.floor(100 / count);
+   const extra = 100 - base * count;
+   return Array.from({ length: count }, (_, i) => base + (i < extra ? 1 : 0));
+ }
+diff --git a/src/lib/connectors/google/gbp.ts b/src/lib/connectors/google/gbp.ts
+index 42a5f34..b8f0d2d 100644
+--- a/src/lib/connectors/google/gbp.ts
++++ b/src/lib/connectors/google/gbp.ts
+@@ -231,39 +231,40 @@ export async function pollLocation(db: ScopedDb, location: Location, now: number
+       ...snapshot,
+       polled_at: new Date(now).toISOString(),
+       note_code: null,
+       next_poll_at: new Date(now + REVIEW_POLL_MS).toISOString(),
+     })
+     .eq("id", location.id);
+   if (error) throw new DbError("save the location's check", error.code);
+ }
+ 
+ // A failure that is the connection's, not the location's: the token (revoked, not connected, blocked) or the permission (Google refused the
+-// access token, or the connection lacks it). The connection's poll marks it (run.ts); every other failure is the location's note.
++// access token, or the connection lacks it). The connection's poll marks it (run.ts); every other failure is the location's note, a
++// database one too (DB_<code>, Task 31b), so one location's failure never keeps the others from being checked.
+ const CONNECTION_CODES = /^GOOGLE_|^GBP_SCOPE_MISSING$|^GBP_HTTP_401$/;
+ 
+ /** The due locations of a connection with the Business Profile permission, each on its own; see the header. */
+ export async function pollReviews({ db, connection, now, deadline }: PollContext): Promise<void> {
+   if (!connection.scopes?.includes(GOOGLE_SCOPES.gbp)) return;
+   const { data, error } = await db
+     .select("review_locations", "id, location_ref, poll_cursor, full_read_at")
+     .lte("next_poll_at", new Date(now).toISOString())
+     .order("next_poll_at")
+     .limit(LOCATIONS_PER_POLL);
+   if (error) throw new DbError("read the locations", error.code);
+   for (const location of (data ?? []) as Location[]) {
+     if (Date.now() >= deadline) break; // the next poll goes on
+     try {
+       await pollLocation(db, location, now, deadline);
+     } catch (failure) {
+       const code = codeOf(failure);
+-      if (failure instanceof DbError || CONNECTION_CODES.test(code)) throw failure;
++      if (CONNECTION_CODES.test(code)) throw failure;
+       const noted = /^[A-Z0-9_]{1,64}$/.test(code) ? code : "UNEXPECTED";
+       if (!Object.hasOwn(LOCATION_NOTES, noted)) console.error("gbp: a location's check failed", { code: noted, clientId: connection.client_id, locationId: location.id });
+       const { error: saveError } = await db.update("review_locations", { note_code: noted, next_poll_at: new Date(now + REVIEW_POLL_MS).toISOString() }).eq("id", location.id);
+       if (saveError) throw new DbError("save the location's note", saveError.code);
+     }
+   }
+ }
+ 
+ // ---------------------------------------------------------------- a reply
+ 
+diff --git a/src/lib/connectors/google/spec.ts b/src/lib/connectors/google/spec.ts
+index f7bcb03..fa4ca31 100644
+--- a/src/lib/connectors/google/spec.ts
++++ b/src/lib/connectors/google/spec.ts
+@@ -121,40 +121,44 @@ export const googleActions: ActionSpec[] = [
+     fields: [{ key: "text", label: "Reply", input: "textarea", help: "Posted on Google under the review, for everyone to see. Only while the owner lets workflows post replies (Reviews page)." }],
+     describe: () => "Post a reply to the review on Google",
+   }),
+ ];
+ // Task 31: a new review on one of the client's chosen Business Profile locations (reviews_record, once per review); {{event.review_id}}
+ export const googleTriggers: TriggerSpec[] = [
+   defineTrigger({
+     kind: "review.received",
+     connector: "google",
+     label: "Review received",
+-    subjects: ["client"],
++    // Task 31b (EN183): the review is the run's subject (subject_id = reviews.id), so each review gets its own run
++    subjects: ["review"],
+     params: z.strictObject({}),
+     vars: ["review_id"],
+-    // fix round 1 (I1 interim, EN183): until each review gets its own run (Task 31b)
+-    help: "One workflow handles one review at a time for the business: a review that comes in while this workflow is still running for an earlier one does not start it (the run log says so).",
++    help: "Each new review starts its own run, so reviews that come in together each get one.",
+     fields: [],
+     describe: () => "A new Google review comes in",
+   }),
+ ];
+ 
+ // A location's last check, in words (review_locations.note_code); a code with no entry reads as Google not answering.
+ export const LOCATION_NOTES: Readonly<Record<string, string>> = {
+   // 429 RESOURCE_EXHAUSTED or 403 SERVICE_DISABLED (task-31-verify.md row 41): not an error
+   GBP_WAITING_APPROVAL: "Waiting for Google's API approval",
+   GBP_FORBIDDEN: "Google refused access to this location. Check that the connected Google account still manages it.",
+   GBP_NOT_FOUND: "Google no longer finds this location. Choose the locations again.",
+   GBP_HTTP_429: "Google asked to slow down. It tries again within 30 minutes.",
+ };
+ export const locationNote = (code: string | null): string | null =>
+-  code === null ? null : (LOCATION_NOTES[code] ?? "Google did not answer the last check. It tries again within 30 minutes.");
++  code === null
++    ? null
++    : (LOCATION_NOTES[code] ??
++      // Task 31b: a database failure on one location (DB_<code>) is noted on it, and the others are still checked
++      (/^DB_/.test(code) ? "The last check's reviews could not be saved. It tries again within 30 minutes." : "Google did not answer the last check. It tries again within 30 minutes."));
+ 
+ /** A star rating in words: "5 of 5"; none: "No rating". */
+ export const ratingWords = (rating: number | null): string => (rating === null ? "No rating" : `${rating} of 5`);
+ 
+ // How a Google sign-in ended, from the callback's redirect (?connected=google or ?error=<kind>), in words for the Connections page. A
+ // value the callback never sends shows nothing.
+ const RETURN_ERRORS: Record<string, string> = {
+   state: "That Google sign-in expired or was already used, so nothing was saved. Select Connect Google to try again.",
+   denied: "Google was not connected: access was not allowed on Google's page, so nothing was saved. Select Connect Google to try again.",
+   no_refresh_token: "Google did not give lasting access, so nothing was saved. Select Connect Google again and allow access.",
+diff --git a/supabase/migrations/20261014041844_review_subject.sql b/supabase/migrations/20261014041844_review_subject.sql
+new file mode 100644
+index 0000000..6f01f20
+--- /dev/null
++++ b/supabase/migrations/20261014041844_review_subject.sql
+@@ -0,0 +1,462 @@
++-- Automation engine Task 31b (ruling EN183; Task 31 review I1 and M1, re-review 1's carries): each review gets its own run.
++--  * The engine's subject types gain `review` (SUBJECT_TYPES, src/lib/automation/registry.ts): the enrollments check, and workflow_publish
++--    (re-created from its newest body, 20261011185029_workflow_trash_guards.sql) lets a draft run for reviews.
++--  * engine_match_events (re-created from its newest body, 20261012191004_client_trash_runs.sql) checks that a review subject is a review of the
++--    event's client, as it does for a deal, an invoice or an appointment. Nothing else changes: the review goal (Task 23) still matches its
++--    runs by contact, as Task 31 built it.
++--  * reviews_record (re-created from its newest body, 20261014031601_reviews_fixes.sql) emits review.received with the review as its subject
++--    (subject_id = reviews.id), so a workflow keeps one live run per review and a second review in the same poll starts its own run.
++--  * M1: a Google disconnect deletes the client's review_locations (their reviews cascade), by a delete trigger on connections as Twilio's
++--    disconnect does (connection_disconnect is not re-created); the daily purge (re-created from 20261014031600_reviews.sql) also clears
++--    Google's rating snapshot where the location was not polled for 30 days.
++-- A run whose review was purged is left as it was: its reply step ends "skipped" (REVIEW_GONE) and the run log names the review as no longer
++-- kept, never by the reviewer's name. Grants restated; no overloads.
++
++-- ---------------------------------------------------------------- the subject type
++
++alter table public.enrollments drop constraint enrollments_subject_type_check;
++alter table public.enrollments add constraint enrollments_subject_type_check
++  check (subject_type in ('contact', 'opportunity', 'invoice', 'appointment', 'client', 'review'));
++
++-- ---------------------------------------------------------------- workflow_publish: a workflow may run for reviews
++
++create or replace function public.workflow_publish(p_workflow_id bigint, p_expected_updated_at timestamptz, p_needs text[]) returns int
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_client_id bigint;
++  v_w public.workflows;
++  v_ok boolean;
++  v_next timestamptz;
++  v_version int;
++  v_version_id bigint;
++begin
++  select w.client_id into v_client_id from public.workflows w where w.id = p_workflow_id;
++  perform private.require_client_admin(v_client_id); -- null (no such workflow) is refused like a client out of reach
++  select * into v_w from public.workflows w where w.id = p_workflow_id for update;
++  if v_w.deleted_at is not null then
++    raise exception 'restore this workflow first' using errcode = 'WF007';  -- Task 78: a workflow in the trash is not published
++  end if;
++  if v_w.updated_at is distinct from p_expected_updated_at then
++    raise exception 'the draft changed after it was checked' using errcode = 'WF001';
++  end if;
++
++  v_ok := jsonb_typeof(v_w.draft -> 'triggers') = 'array' and jsonb_typeof(v_w.draft -> 'nodes') = 'array'
++          and v_w.draft -> 'schema' = '1'::jsonb
++          and coalesce(v_w.draft #>> '{settings,subject}', 'contact') in ('contact', 'opportunity', 'invoice', 'appointment', 'client', 'review');
++  if v_ok then
++    select count(*) between 1 and 10
++           and count(distinct t ->> 'id') = count(*)
++           and count(*) filter (where t ->> 'kind' = 'schedule') <= 1
++           and bool_and(coalesce(jsonb_typeof(t) = 'object' and jsonb_typeof(t -> 'kind') = 'string' and t ->> 'id' ~ '^t_[a-z0-9]{6,16}$', false))
++    into v_ok
++    from jsonb_array_elements(v_w.draft -> 'triggers') t;
++  end if;
++  if v_ok then
++    begin
++      v_next := private.workflow_next_fire(v_w.draft, v_w.client_id, now());
++    exception when invalid_parameter_value then
++      v_ok := false;
++    end;
++  end if;
++  if not coalesce(v_ok, false) then
++    raise exception 'this draft cannot be published' using errcode = 'WF002';
++  end if;
++
++  select coalesce(max(v.version), 0) + 1 into v_version from public.workflow_versions v where v.workflow_id = p_workflow_id;
++  insert into public.workflow_versions (client_id, workflow_id, version, definition, needs, published_by)
++  values (v_w.client_id, p_workflow_id, v_version, v_w.draft, coalesce(p_needs, '{}'), (select auth.uid()))
++  returning id into v_version_id;
++  update public.workflows w
++  set current_version_id = v_version_id,
++      trigger_kinds = array(select t ->> 'kind' from jsonb_array_elements(v_w.draft -> 'triggers') t),
++      next_fire_at = v_next
++  where w.id = p_workflow_id;
++
++  perform private.audit(c.agency_id, c.id, 'workflow.published', 'workflow', p_workflow_id::text, null,
++                        jsonb_build_object('version', v_version), (select auth.uid()))
++  from public.clients c where c.id = v_w.client_id;
++  return v_version;
++end;
++$$;
++revoke execute on function public.workflow_publish(bigint, timestamptz, text[]) from public, anon;
++grant execute on function public.workflow_publish(bigint, timestamptz, text[]) to authenticated;
++
++-- ---------------------------------------------------------------- engine_match_events: a review subject is a review of the client
++
++create or replace function public.engine_match_events(p_limit int) returns setof bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  e private.automation_events;
++  w record;
++  v_candidate jsonb;
++  v_trigger jsonb;
++  v_contact bigint;
++  v_table text;
++  v_subject_ok boolean;
++  v_ids bigint[];
++  v_patches jsonb[];
++  v_urgent boolean[];
++  v_wakes boolean[];
++  v_ok boolean;
++  v_subject text;
++  v_subject_id bigint;
++  v_reentry text;
++  v_prev bigint;
++  v_run bigint;
++  v_started bigint[];
++  v_status text;
++  v_read int := 0;
++  v_kinds text[];
++begin
++  if p_limit is null or p_limit < 1 then
++    raise exception 'p_limit must be 1 or more' using errcode = '22023';
++  end if;
++  p_limit := least(p_limit, 50);
++  -- one matcher at a time: another tick matching right now has these events
++  if not pg_try_advisory_xact_lock(hashtext('engine_match')) then
++    return;
++  end if;
++
++  for e in
++    select a.* from private.automation_events a
++    where a.processed_at is null and (a.not_before is null or a.not_before <= now())
++    order by a.id
++    limit p_limit
++    for update skip locked
++  loop
++    v_read := v_read + 1;
++    v_started := '{}';
++    -- EN102: an event of a client in Deleted is set aside, never matched later (client_delete sets aside the ones already queued)
++    if exists (select 1 from public.clients c where c.id = e.client_id and c.deleted_at is not null) then
++      update private.automation_events a set processed_at = now(), error_code = 'CLIENT_DELETED' where a.id = e.id;
++      continue;
++    end if;
++    -- the trigger kinds this event can start (EN51): a delivery that made its contact also starts "Contact created"
++    v_kinds := array[e.kind] || case when e.kind in ('lead.received', 'webhook.received') and e.payload #> '{match,created}' = 'true'::jsonb
++                                     then array['contact.created'] else '{}'::text[] end;
++    begin
++      -- the event's contact, if it still exists, locked against a delete until this event is done; a deleted contact counts as none
++      v_contact := null;
++      if e.contact_id is not null then
++        select k.id into v_contact from public.contacts k where k.client_id = e.client_id and k.id = e.contact_id for key share;
++      end if;
++      -- the event's own deal, invoice, appointment or review must be of its client to be a run's subject (a table not made yet: no)
++      v_table := case e.subject_type when 'opportunity' then 'opportunities' when 'invoice' then 'invoices' when 'appointment' then 'appointments' when 'review' then 'reviews' end;
++      v_subject_ok := v_table is null;  -- a contact (locked above), the client, or no subject
++      if v_table is not null and to_regclass('public.' || v_table) is not null then
++        execute format('select exists (select 1 from public.%I x where x.client_id = $1 and x.id = $2)', v_table)
++          into v_subject_ok using e.client_id, e.subject_id;
++      end if;
++
++      -- 1. resume
++      select array_agg(x.id order by x.id), array_agg(x.patch order by x.id), array_agg(x.urgent order by x.id), array_agg(x.wake order by x.id)
++        into v_ids, v_patches, v_urgent, v_wakes
++      from (
++        select r.id,
++               case when r.wait ->> 'event' = e.kind or m.goal or m.stop
++                    then jsonb_build_object('fired', e.kind, 'event_id', e.id) || case when m.stop then '{"stop": "REPLIED"}'::jsonb else '{}'::jsonb end
++               end as patch,
++               m.goal or m.stop as urgent,
++               -- a condition wait (Task 74) re-checks on any event for its run: one waiting (wait.conditions), or one claimed at a condition
++               -- wait whose step has not set its wait yet (its arrival is reading the records right now)
++               coalesce(r.wait ? 'conditions'
++                        or (r.locked_until is not null
++                            and jsonb_path_exists(v.definition, '$.** ? (@.id == $n && @.wait.kind == "conditions")', jsonb_build_object('n', r.node_id))),
++                        false) as wake
++        from public.enrollments r
++        left join public.workflow_versions v on v.id = r.version_id
++        cross join lateral (
++          select coalesce(jsonb_path_exists(v.definition, '$.goals[*] ? (@.on == $k)', jsonb_build_object('k', e.kind)), false) as goal,
++                 e.kind = 'message.replied' and coalesce(v.definition #> '{settings,stop_on_reply}' = 'true'::jsonb, false) as stop) m
++        where r.client_id = e.client_id and r.status = 'active'
++          and (r.contact_id = v_contact or (r.subject_type = e.subject_type and r.subject_id = e.subject_id))
++      ) x
++      where x.patch is not null or x.wake;
++      if v_ids is not null then
++        perform 1 from public.workflows wf
++        where wf.id in (select r.workflow_id from public.enrollments r where r.id = any (v_ids))
++        order by wf.id
++        for key share;
++        -- late: read from the row as updated (after waiting for a step that held it), so only a run still leased is marked. A goal, a
++        -- stop or a condition wake (Task 74, carry 1) on a leased run is late: the step's own write (engine_advance, engine_hold) then
++        -- leaves the run due now instead of at the time the step chose, so its next claim sees the event within a tick
++        update public.enrollments r
++        set wait = r.wait || coalesce(u.patch, '{}'::jsonb)
++                   || case when ((u.patch is not null and u.urgent) or u.wake) and r.locked_until is not null then '{"late": true}'::jsonb
++                           else '{}'::jsonb end,
++            next_run_at = now()
++        from unnest(v_ids, v_patches, v_urgent, v_wakes) as u (id, patch, urgent, wake)
++        where r.id = u.id and r.status = 'active';
++      end if;
++
++      -- 2. start. The workflows are locked first (a switch or publish in progress is waited for), then read again with their current
++      -- version, so a publish committed meanwhile is seen and a switch-off starts nothing. Only a workflow switched on before the event
++      -- was made starts on it (EN39): an event from before the switch-on, or from while it was off, starts nothing.
++      perform 1 from public.workflows wf
++      where wf.client_id = e.client_id and wf.enabled and wf.deleted_at is null and wf.trigger_kinds && v_kinds
++        and e.created_at >= wf.enabled_at
++        -- a manual start, and a stale deal's catch-up for a workflow switched on later (match.workflow_id, Task 79 EN83), name their workflow
++        and ((e.kind <> 'manual' and not (e.kind = 'opportunity.stale' and e.payload #> '{match,workflow_id}' is not null))
++             or wf.id::text = e.payload #>> '{match,workflow_id}')
++      order by wf.id
++      for key share;
++      for w in
++        select wf.id, v.id as version_id, v.version, v.definition
++        from public.workflows wf
++        join public.workflow_versions v on v.id = wf.current_version_id
++        where wf.client_id = e.client_id and wf.enabled and wf.deleted_at is null and wf.trigger_kinds && v_kinds
++          and e.created_at >= wf.enabled_at
++          and ((e.kind <> 'manual' and not (e.kind = 'opportunity.stale' and e.payload #> '{match,workflow_id}' is not null))
++               or wf.id::text = e.payload #>> '{match,workflow_id}')
++        order by wf.id
++        for key share of wf
++      loop
++        v_trigger := null;
++        for v_candidate in
++          select t.value
++          from jsonb_array_elements(w.definition -> 'triggers') with ordinality as t (value, o)
++          where t.value ->> 'kind' = any (v_kinds) and coalesce(t.value -> 'params', '{}'::jsonb) <@ coalesce(e.payload -> 'match', '{}'::jsonb)
++          order by t.o
++        loop
++          if jsonb_typeof(v_candidate -> 'filter') = 'object' then
++            continue when v_contact is null;
++            begin
++              v_ok := public.engine_contact_matches(e.client_id, v_contact, v_candidate -> 'filter');
++            exception when invalid_parameter_value then
++              v_ok := false;  -- a filter that no longer reads (a field deleted since) passes nobody
++            end;
++            continue when not v_ok;
++          end if;
++          v_trigger := v_candidate;
++          exit;
++        end loop;
++        continue when v_trigger is null;
++
++        v_subject := coalesce(w.definition #>> '{settings,subject}', 'contact');
++        v_subject_id := case v_subject when 'contact' then v_contact
++                                       when 'client' then e.client_id
++                                       else case when e.subject_type = v_subject and v_subject_ok then e.subject_id end end;
++        continue when v_subject_id is null;
++
++        -- self-trigger: the run whose write made this event pauses (if it is still active); the workflow stays on. A run whose lease is
++        -- live may be mid-send, and a pause now would leave its send recorded but the run still at it, for a person's Retry to send again
++        -- (EN46): it is marked instead, and engine_claim pauses it once its step has ended; its history says the start was refused.
++        if e.caused_by_enrollment_id is not null
++           and exists (select 1 from public.enrollments r where r.id = e.caused_by_enrollment_id and r.workflow_id = w.id) then
++          update public.enrollments r
++          set status = case when r.locked_until > now() then r.status else 'paused' end,
++              error_code = case when r.locked_until > now() then r.error_code else 'SELF_TRIGGER' end,
++              pause_pending = case when r.locked_until > now() then 'SELF_TRIGGER' end
++          where r.id = e.caused_by_enrollment_id and r.status = 'active'
++          returning r.status into v_status;
++          perform private.engine_history(e.caused_by_enrollment_id, case when v_status = 'paused' then 'paused' else 'blocked' end, 'SELF_TRIGGER',
++                                         null, jsonb_build_object('event_id', e.id));
++          continue;
++        end if;
++
++        -- runs per (workflow, contact) in 24 hours [A]
++        if v_contact is not null
++           and (select count(*) from (select 1 from public.enrollments r
++                                      where r.client_id = e.client_id and r.contact_id = v_contact and r.workflow_id = w.id and not r.test
++                                        and r.started_at > now() - interval '24 hours'
++                                      limit 10) n) >= 10 then
++          insert into public.enrollment_events (client_id, workflow_id, version, kind, reason_code, detail)
++          values (e.client_id, w.id, w.version, 'blocked', 'RUNS_PER_DAY', jsonb_build_object('contact_id', v_contact, 'event_id', e.id));
++          continue;
++        end if;
++
++        -- re-entry: never (any earlier run), after_end (a live run: the unique index), queue (a live run keeps one pending start); a
++        -- refusal is written once per run
++        v_reentry := coalesce(w.definition #>> '{settings,reentry}', 'after_end');
++        if v_reentry = 'never' then
++          select max(r.id) into v_prev from public.enrollments r
++          where r.workflow_id = w.id and r.subject_type = v_subject and r.subject_id = v_subject_id and not r.test;
++          if v_prev is not null then
++            if not exists (select 1 from public.enrollment_events h
++                           where h.client_id = e.client_id and h.enrollment_id = v_prev and h.kind = 'blocked' and h.reason_code = 'REENTRY_NEVER') then
++              perform private.engine_history(v_prev, 'blocked', 'REENTRY_NEVER', null, jsonb_build_object('event_id', e.id));
++            end if;
++            continue;
++          end if;
++        end if;
++
++        -- a live run of the subject takes the place of the start (queue: it keeps one pending start). When that run ends between the
++        -- insert and the lookup (its own step completing it), the insert is tried again, at most 3 times, so the start is not lost.
++        for v_try in 1 .. 3 loop
++        insert into public.enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id, node_id, visit_no,
++                                        next_run_at, caused_by_event_id, trigger_id, started_by, job_id, vars)
++        values (e.client_id, w.id, w.version_id, case when v_subject <> 'client' then v_contact end, v_subject, v_subject_id,
++                w.definition #>> '{nodes,0,id}', 1, now(), e.id, v_trigger ->> 'id',
++                -- the member who started it (a manual start, a bulk add), if still a user
++                case when e.payload ->> 'actor' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
++                     then (select u.id from auth.users u where u.id = (e.payload ->> 'actor')::uuid) end,
++                case when e.payload ->> 'job_id' ~ '^[0-9]{1,18}$' then (e.payload ->> 'job_id')::bigint end,
++                -- ids and short values the event carries for {{event.<name>}}, masked on insert (redact_vars)
++                case when jsonb_typeof(e.payload -> 'vars') = 'object' then e.payload -> 'vars' else '{}'::jsonb end)
++        on conflict (workflow_id, subject_type, subject_id) where status in ('active', 'paused', 'failed') and not test do nothing
++        returning id into v_run;
++          exit when v_run is not null;
++          if v_reentry = 'queue' then
++            update public.enrollments r
++            set reentry_pending = true,
++                -- the queuing event's values, so its {{event.<name>}} placeholders render in the run it starts (the latest one wins)
++                reentry_vars = private.redact_json(case when jsonb_typeof(e.payload -> 'vars') = 'object' then e.payload -> 'vars' else '{}'::jsonb end),
++                -- and its trigger, so "workflow trigger is" reads the trigger whose event started that run (Task 73)
++                reentry_trigger_id = v_trigger ->> 'id'
++            where r.workflow_id = w.id and r.subject_type = v_subject and r.subject_id = v_subject_id
++              and r.status in ('active', 'paused', 'failed') and not r.test
++            returning r.id into v_prev;
++          else
++            select r.id into v_prev from public.enrollments r
++            where r.workflow_id = w.id and r.subject_type = v_subject and r.subject_id = v_subject_id
++              and r.status in ('active', 'paused', 'failed') and not r.test;
++            if v_prev is not null
++               and not exists (select 1 from public.enrollment_events h
++                               where h.client_id = e.client_id and h.enrollment_id = v_prev and h.kind = 'blocked' and h.reason_code = 'REENTRY_LIVE') then
++              perform private.engine_history(v_prev, 'blocked', 'REENTRY_LIVE', null, jsonb_build_object('event_id', e.id));
++            end if;
++          end if;
++          exit when v_prev is not null;
++        end loop;
++        continue when v_run is null;
++        perform private.engine_history(v_run, 'started', null, (select r.started_by from public.enrollments r where r.id = v_run), '{}');
++        v_started := v_started || v_run;
++      end loop;
++
++      -- 3. processed: the payload keeps only its match keys
++      update private.automation_events a
++      set processed_at = now(), payload = jsonb_build_object('match', coalesce(a.payload -> 'match', '{}'::jsonb))
++      where a.id = e.id;
++    exception when others then
++      -- a transient failure, or one a migration caused, stops the batch (the next tick retries); anything else sets this event aside
++      -- with its code, payload kept
++      if left(sqlstate, 2) in ('40', '53', '57', '58', '42', 'XX', '0A') or sqlstate = '55P03' then
++        raise;
++      end if;
++      v_started := '{}';
++      update private.automation_events a set processed_at = now(), error_code = sqlstate where a.id = e.id;
++      raise warning 'engine_match_events: event % of client % set aside (%)', e.id, e.client_id, sqlstate;
++    end;
++    return query select unnest(v_started);
++  end loop;
++  -- how many events this call read, for engine_match_round (a full batch means more may be waiting)
++  perform set_config('engine.match_read', v_read::text, true);
++end;
++$$;
++revoke execute on function public.engine_match_events(int) from public, anon, authenticated;
++grant execute on function public.engine_match_events(int) to service_role;
++
++
++-- ---------------------------------------------------------------- reviews_record: the review is the subject
++
++create or replace function public.reviews_record(p_client_id bigint, p_location_ref text, p_reviews jsonb, p_after timestamptz) returns integer
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  x jsonb;
++  v_id bigint;
++  v_new boolean;
++  v_at timestamptz;
++  v_name text;
++  v_anonymous boolean;
++  v_contacts bigint[];
++  v_owner uuid;
++  v_title text;
++  v_user uuid;
++  v_emitted integer := 0;
++  v_added integer;
++begin
++  if jsonb_typeof(p_reviews) is distinct from 'array' or jsonb_array_length(p_reviews) > 50 then
++    raise exception 'a page of at most 50 reviews' using errcode = '22023';
++  end if;
++  if not exists (select 1 from public.review_locations l where l.client_id = p_client_id and l.location_ref = p_location_ref) then
++    raise exception 'location not found' using errcode = 'P0002';
++  end if;
++  for x in select value from jsonb_array_elements(p_reviews) loop
++    v_name := nullif(btrim(x ->> 'reviewer_name'), '');
++    v_anonymous := coalesce((x ->> 'anonymous')::boolean, false);
++    v_at := (x ->> 'reviewed_at')::timestamptz;
++    insert into public.reviews as r (client_id, location_ref, review_ref, rating, reviewer_name, anonymous, comment, reviewed_at, review_updated_at,
++                                     reply_text, replied_at, reply_state, fetched_at)
++    values (p_client_id, p_location_ref, x ->> 'ref', (x ->> 'rating')::int, v_name, v_anonymous, x ->> 'comment', v_at,
++            (x ->> 'updated_at')::timestamptz, x ->> 'reply_text', (x ->> 'replied_at')::timestamptz, x ->> 'reply_state', now())
++    on conflict (client_id, review_ref) do update set
++      rating = excluded.rating, reviewer_name = excluded.reviewer_name, anonymous = excluded.anonymous, comment = excluded.comment,
++      reviewed_at = excluded.reviewed_at, review_updated_at = excluded.review_updated_at, reply_text = excluded.reply_text,
++      replied_at = excluded.replied_at, reply_state = excluded.reply_state, fetched_at = now()
++    returning r.id, (r.xmax = 0) into v_id, v_new;
++    continue when not v_new or p_after is null or v_at is null or v_at <= p_after;
++
++    -- the contacts of the live runs waiting for a review whose full name is the reviewer's (never an anonymous one)
++    v_contacts := '{}';
++    if v_name is not null and not v_anonymous then
++      select coalesce(array_agg(distinct k.id), '{}') into v_contacts
++      from public.enrollments e
++      join public.workflow_versions w on w.id = e.version_id
++      join public.contacts k on k.client_id = e.client_id and k.id = e.contact_id
++      where e.client_id = p_client_id and e.status = 'active' and not e.test
++        and (jsonb_path_exists(w.definition, '$.goals[*] ? (@.on == "review.received")') or e.wait ->> 'event' = 'review.received')
++        and lower(regexp_replace(btrim(concat_ws(' ', btrim(k.first_name), btrim(k.last_name))), '\s+', ' ', 'g'))
++            = lower(regexp_replace(v_name, '\s+', ' ', 'g'));
++    end if;
++
++    insert into private.automation_events (client_id, kind, source, external_id, subject_type, subject_id, contact_id, payload)
++    values (p_client_id, 'review.received', 'google', 'review:' || (x ->> 'ref'), 'review', v_id,
++            case when cardinality(v_contacts) = 1 then v_contacts[1] end,
++            jsonb_build_object('match', '{}'::jsonb, 'vars', jsonb_build_object('review_id', v_id)))
++    on conflict (client_id, source, external_id) do nothing;
++    get diagnostics v_added = row_count;
++    v_emitted := v_emitted + v_added;
++
++    -- two or more fit: no run ends; the owner gets one task and each owner and admin an alert
++    if cardinality(v_contacts) > 1 then
++      v_title := 'Who left this review? The reviewer''s name matches ' || cardinality(v_contacts) || ' customers';
++      select m.user_id into v_owner
++      from public.agency_members m join public.clients c on c.agency_id = m.agency_id
++      where c.id = p_client_id and m.role = 'owner'
++      order by m.user_id limit 1;
++      insert into public.tasks (client_id, title, due_at, assignee_user_id, engine_key)
++      values (p_client_id, v_title, now(), v_owner, 'review_match:' || v_id)
++      on conflict (client_id, engine_key) do nothing;
++      for v_user in select u from public.engine_owners_and_admins(p_client_id) u loop
++        perform public.notification_add(p_client_id, v_user, v_title, '/clients/' || p_client_id || '/reviews', 'review_match:' || v_id || ':' || v_user);
++      end loop;
++    end if;
++  end loop;
++  return v_emitted;
++end;
++$$;
++revoke execute on function public.reviews_record(bigint, text, jsonb, timestamptz) from public, anon, authenticated;
++grant execute on function public.reviews_record(bigint, text, jsonb, timestamptz) to service_role;
++
++-- ---------------------------------------------------------------- the daily purge (EN172; M1)
++
++-- As in 20261014031600_reviews.sql, plus: Google's average rating and review count are cleared where the location was not polled for 30
++-- days (a disconnect, or a location Google keeps refusing), so no stale Google numbers show past 30 days.
++create or replace function private.reviews_purge() returns void
++language sql set search_path = ''
++as $$
++  delete from public.reviews r where r.fetched_at < now() - interval '30 days';
++  update public.review_locations l set average_rating = null, total_reviews = null
++  where l.polled_at < now() - interval '30 days' and (l.average_rating is not null or l.total_reviews is not null);
++$$;
++revoke execute on function private.reviews_purge() from public, anon, authenticated, service_role;
++
++-- ---------------------------------------------------------------- a Google disconnect (M1)
++
++-- The client's Business Profile locations go with its Google connection, and their reviews with them (on delete cascade). The switch
++-- "Let workflows post review replies" stays: it is the owner's choice, not Google's content.
++create function private.google_disconnected() returns trigger
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  delete from public.review_locations l where l.client_id = old.client_id;
++  return old;
++end;
++$$;
++revoke execute on function private.google_disconnected() from public, anon, authenticated, service_role;
++
++create trigger google_disconnected after delete on public.connections
++  for each row when (old.provider = 'google') execute function private.google_disconnected();
+diff --git a/supabase/tests/review_subject.test.sql b/supabase/tests/review_subject.test.sql
+new file mode 100644
+index 0000000..99d96e4
+--- /dev/null
++++ b/supabase/tests/review_subject.test.sql
+@@ -0,0 +1,106 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(16);
++
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task 31b (EN183): each review gets its own run. "Review received" names the review as its subject (subject_type review, subject_id
++-- reviews.id), the matcher starts one run per review, a workflow publishes for reviews, a Google disconnect removes the client's locations
++-- (their reviews go with them, M1), and the daily purge clears a location snapshot not refreshed in 30 days; a run whose review was purged
++-- stays as it was (the step and the run log say the review is no longer kept).
++-- Fixtures (superuser; rolled back at the end), clients back-dated one day (EF10): M = owner, D = admin of agency 1; clients A and B.
++insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('55555555-5555-5555-5555-555555555555');
++insert into agencies (name) values ('agency-1');
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, v.r from agencies a
++  join (values ('11111111-1111-1111-1111-111111111111', 'owner'), ('55555555-5555-5555-5555-555555555555', 'admin')) v (u, r) on true;
++insert into clients (agency_id, name, created_at) select a.id, v.c, now() - interval '1 day' from agencies a join (values ('A'), ('B')) v (c) on true;
++insert into review_locations (client_id, location_ref, title) select id, 'accounts/1/locations/' || id, 'Main St' from clients;
++insert into connections (client_id, provider, status, account_ref) select id, 'google', 'connected', 'owner@example.test' from clients;
++insert into connections (client_id, provider, status) select id, 'resend', 'pending' from clients where name = 'A';
++
++create temp table fx as
++select (select id from clients where name = 'A') as a, (select id from clients where name = 'B') as b,
++       (select 'accounts/1/locations/' || id from clients where name = 'A') as loc;
++grant select on fx to authenticated, service_role;
++
++create function pg_temp.def(p_subject text) returns jsonb language sql as $$
++  select jsonb_build_object('schema', 1, 'triggers', '[{"id": "t_review01", "kind": "review.received", "params": {}}]'::jsonb,
++                            'settings', jsonb_build_object('subject', p_subject, 'reentry', 'after_end'), 'goals', '[]'::jsonb,
++                            'nodes', '[{"id": "n_wait0001", "type": "wait", "wait": {"kind": "duration", "minutes": 1440}, "max_days": 2}]'::jsonb);
++$$;
++create function pg_temp.rev(p_id text, p_at timestamptz) returns jsonb language sql as $$
++  select jsonb_build_object('ref', (select loc from fx) || '/reviews/' || p_id, 'rating', 4, 'reviewer_name', 'Zoe Park', 'anonymous', false,
++                            'comment', 'Great work', 'reviewed_at', p_at, 'updated_at', p_at);
++$$;
++
++-- ---------------------------------------------------------------- the subject type
++
++insert into workflows (client_id, name, draft) select a, 'Each review', pg_temp.def('review') from fx;
++insert into workflows (client_id, name, draft) select a, 'Odd subject', pg_temp.def('thing') from fx;
++set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
++set local role authenticated;
++select is(workflow_publish((select id from workflows where name = 'Each review'), (select updated_at from workflows where name = 'Each review'), '{}'), 1,
++  'a workflow for reviews publishes');
++select throws_ok($$select workflow_publish((select id from workflows where name = 'Odd subject'), (select updated_at from workflows where name = 'Odd subject'), '{}')$$,
++  'WF002', null, 'a subject the engine does not know is still refused');
++select lives_ok($$select workflow_set_enabled((select id from workflows where name = 'Each review'), true)$$, 'and is switched on');
++reset role;
++select throws_ok($$insert into enrollments (client_id, workflow_id, subject_type, subject_id, test) select a, (select id from workflows where name = 'Each review'), 'thing', 1, true from fx$$,
++  '23514', null, 'a run''s subject is still one of the known kinds');
++
++-- ---------------------------------------------------------------- one run per review
++
++select is(public.reviews_record((select a from fx), (select loc from fx), jsonb_build_array(pg_temp.rev('r1', now() - interval '2 hours'), pg_temp.rev('r2', now() - interval '1 hour')),
++                                now() - interval '1 day'), 2, 'two new reviews in one poll emit two events');
++select is((select array_agg(e.subject_type || ':' || (e.subject_id = r.id) order by e.id) from private.automation_events e join reviews r on 'review:' || r.review_ref = e.external_id
++           where e.kind = 'review.received'),
++  array['review:true', 'review:true'], 'each event names its own review as the subject');
++select is((select count(*)::int from public.engine_match_events(50)), 2, 'the matcher starts two runs');
++select is((select array_agg(e.subject_type || ':' || (e.subject_id = r.id)::text || ':' || coalesce(e.contact_id::text, 'none') order by e.id)
++           from enrollments e join reviews r on r.id = e.subject_id
++           where e.workflow_id = (select id from workflows where name = 'Each review') and e.status = 'active'),
++  array['review:true:none', 'review:true:none'], 'one live run for each review, with no contact');
++select is((select count(*)::int from enrollment_events where kind = 'blocked' and reason_code = 'REENTRY_LIVE'), 0, 'neither review is refused');
++
++-- a run that failed holds only its own review
++update enrollments set status = 'failed', error_code = 'GBP_FORBIDDEN' where subject_id = (select id from reviews where review_ref like '%/r1');
++select is(public.reviews_record((select a from fx), (select loc from fx), jsonb_build_array(pg_temp.rev('r3', now() - interval '1 minute')), now() - interval '1 day'), 1, 'a third review');
++select is((select count(*)::int from public.engine_match_events(50)), 1, 'starts its own run while another review''s run has failed');
++
++-- an event that names a review of another client, or none, starts nothing
++select public.engine_event_add((select a from fx), 'review.received', 'google', 'review:elsewhere', 'review',
++                               (select max(id) + 1000 from reviews), null, '{"match": {}}');
++select is((select count(*)::int from public.engine_match_events(50)), 0, 'a review that is not the client''s is no subject');
++
++-- ---------------------------------------------------------------- the purge (EN172, M1)
++
++update review_locations set average_rating = 4.5, total_reviews = 12, polled_at = now() - interval '31 days' where client_id = (select a from fx);
++update review_locations set average_rating = 4.0, total_reviews = 3, polled_at = now() - interval '1 day' where client_id = (select b from fx);
++update reviews set fetched_at = now() - interval '31 days' where review_ref like '%/r2';
++select private.reviews_purge();
++select is((select array_agg(coalesce(average_rating::text, 'none') || '/' || coalesce(total_reviews::text, 'none') order by client_id) from review_locations),
++  array['none/none', '4.0/3'], 'a snapshot Google has not refreshed in 30 days is cleared; a recent one stays');
++select is((select array_agg(e.status order by e.id) from enrollments e where e.workflow_id = (select id from workflows where name = 'Each review') and e.subject_id not in (select id from reviews)),
++  array['active'], 'the run of a purged review is left as it was (its step and the run log say the review is no longer kept)');
++
++-- ---------------------------------------------------------------- a Google disconnect (M1)
++
++set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
++set local role authenticated;
++select connection_disconnect((select a from fx), 'resend');
++reset role;
++select is((select count(*)::int from review_locations where client_id = (select a from fx)), 1, 'another provider''s disconnect keeps the locations');
++set local role authenticated;
++select connection_disconnect((select a from fx), 'google');
++reset role;
++select is((select array_agg(client_id order by client_id) from (select client_id from review_locations union all select client_id from reviews) x),
++  array[(select b from fx)], 'a Google disconnect removes that client''s locations and their reviews, and no other client''s');
++
++select * from finish();
++rollback;
+diff --git a/supabase/tests/reviews.test.sql b/supabase/tests/reviews.test.sql
+index adc29aa..44c6be2 100644
+--- a/supabase/tests/reviews.test.sql
++++ b/supabase/tests/reviews.test.sql
+@@ -71,24 +71,24 @@ $$;
+ -- ---------------------------------------------------------------- reviews_record
+ 
+ set local role service_role;
+ select is(pg_temp.rec(jsonb_build_array(pg_temp.rev('r1', 'Ann Lee', now() - interval '2 days')), null), 0, 'the first read stores what Google has and starts nothing');
+ select is(pg_temp.rec(jsonb_build_array(pg_temp.rev('r2', 'Zoe Park', now() - interval '1 hour')), now() - interval '1 day'), 1,
+   'a review written after the cursor emits once');
+ select is(pg_temp.rec(jsonb_build_array(pg_temp.rev('r2', 'Zoe Park', now() - interval '1 hour')), now() - interval '1 day'), 0,
+   'the same review again emits nothing');
+ reset role;
+ select is((select count(*) from reviews), 2::bigint, 'each review is stored once');
+-select is((select array[e.source, e.subject_type, (e.subject_id = (select a from fx))::text, coalesce(e.contact_id::text, 'none'), e.payload::text]
++select is((select array[e.source, e.subject_type, (e.subject_id = (select id from reviews where review_ref like '%/r2'))::text, coalesce(e.contact_id::text, 'none'), e.payload::text]
+            from pg_temp.events() e),
+-  array['google', 'client', 'true', 'none', jsonb_build_object('vars', jsonb_build_object('review_id', (select id from reviews where review_ref like '%/r2')), 'match', '{}'::jsonb)::text],
+-  'review.received is the client''s, keyed on the review, with the review''s id for {{event.review_id}}; a name that fits nobody has no contact');
++  array['google', 'review', 'true', 'none', jsonb_build_object('vars', jsonb_build_object('review_id', (select id from reviews where review_ref like '%/r2')), 'match', '{}'::jsonb)::text],
++  'review.received is the review''s own (Task 31b: one run per review), keyed on the review, with the review''s id for {{event.review_id}}; a name that fits nobody has no contact');
+ select is((select array[rating::text, reviewer_name, comment] from reviews where review_ref like '%/r2'), array['5', 'Zoe Park', 'Great work'], 'its rating, name and words');
+ update reviews set fetched_at = now() - interval '3 days', comment = 'old' where review_ref like '%/r1';
+ set local role service_role;
+ select is(pg_temp.rec(jsonb_build_array(pg_temp.rev('r1', 'Ann Lee', now() - interval '2 days') || '{"comment": "Edited", "reply_text": "Thanks", "reply_state": "APPROVED"}'),
+                       now() - interval '1 day'), 0, 'an edited review that was written before the cursor emits nothing');
+ reset role;
+ select is((select array[comment, reply_text, reply_state, (fetched_at > now() - interval '1 minute')::text] from reviews where review_ref like '%/r1'),
+   array['Edited', 'Thanks', 'APPROVED', 'true'], 'it is refreshed from Google, its reply included, and counts as fetched now');
+ 
+ set local role service_role;
+diff --git a/tests/integration/connectors-gbp.test.ts b/tests/integration/connectors-gbp.test.ts
+index 24a1f02..c24aa65 100644
+--- a/tests/integration/connectors-gbp.test.ts
++++ b/tests/integration/connectors-gbp.test.ts
+@@ -15,21 +15,21 @@ vi.mock("next/navigation", () => ({
+     session.redirectedTo = url;
+     throw new Error("NEXT_REDIRECT");
+   },
+ }));
+ 
+ import { GET as googleCallback } from "@/app/api/oauth/google/callback/route";
+ import { findGbpLocations, saveGbpLocations, startGoogleConnect } from "@/lib/actions/connections";
+ import { replyToReview, setReviewAutoReply } from "@/lib/actions/reviews";
+ import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
+ import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
+-import { Fixture, localAdmin, type Member, ok } from "./db";
++import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+ import { publishWorkflow, tick } from "./engine-fixture";
+ import { type GbpMock, googleError, startGbpMock } from "./mocks/gbp";
+ 
+ const admin = localAdmin();
+ const CLIENT_ID = "integration-gbp-client";
+ const CLIENT_SECRET = "integration-gbp-secret";
+ const LOCATION = "accounts/101/locations/201";
+ const HOUR = 3_600_000;
+ let fx: Fixture;
+ let owner: Member;
+@@ -71,25 +71,26 @@ const locationOf = async (clientId: number) =>
+   );
+ const connectionOf = async (clientId: number) => ok(await admin.from("connections").select("status, scopes, last_error_code").eq("client_id", clientId).eq("provider", "google").single(), "read the connection");
+ const reviewsOf = async (clientId: number) =>
+   ok(await admin.from("reviews").select("id, review_ref, rating, reviewer_name, comment, reply_text, reply_state").eq("client_id", clientId).order("id"), "read the reviews");
+ // The client's Google poll and its location are due now; one engine tick runs it (and matches, starts and steps whatever it queued).
+ async function poll(clientId: number) {
+   ok(await admin.from("connections").update({ next_poll_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", clientId).select("id"), "make the poll due");
+   ok(await admin.from("review_locations").update({ next_poll_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", clientId).select("id"), "make the location due");
+   await tick();
+ }
+-const runsOf = async (workflowId: number) => ok(await admin.from("enrollments").select("id, status, error_code, contact_id, vars").eq("workflow_id", workflowId).order("id"), "read the runs");
++const runsOf = async (workflowId: number) =>
++  ok(await admin.from("enrollments").select("id, status, error_code, contact_id, vars, subject_type, subject_id").eq("workflow_id", workflowId).order("id"), "read the runs");
+ const flow = (def: Partial<WorkflowDefinition> & { nodes: WorkflowNode[] }): WorkflowDefinition => ({
+   schema: 1,
+   triggers: [{ id: "t_review01", kind: "review.received", params: {} }],
+-  settings: { subject: "client", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
++  settings: { subject: "review", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+   goals: [],
+   ...def,
+ });
+ const wait: WorkflowNode = { id: "n_wait0001", type: "wait", wait: { kind: "duration", minutes: 1440 }, max_days: 2 };
+ // A review request waiting a day for each new contact, ended by a review (its goal), as the pack's template is
+ async function reviewRequest(clientId: number) {
+   return (
+     await publishWorkflow(
+       fx,
+       { id: clientId },
+@@ -328,36 +329,140 @@ test("a workflow posts a reply only while the owner allows it (EN171)", async ()
+   as(admin2);
+   expect(await setReviewAutoReply({ client_id: c, on: false })).toEqual({ ok: false, error: "Only the owner can change this." });
+   gbp.put(LOCATION, "w2", { name: "Eve Moss" });
+   await poll(c);
+   await tick();
+   expect((await runsOf(workflowId)).map((r) => r.status)).toEqual(["completed", "completed"]);
+   expect(gbp.replies).toEqual([{ review: `${LOCATION}/reviews/w2`, body: { comment: "Thank you for the review." } }]);
+   expect((await reviewsOf(c)).find((r) => r.review_ref.endsWith("/w2"))).toMatchObject({ reply_text: "Thank you for the review.", reply_state: "PENDING" });
+ });
+ 
+-// I1 (EN183): until Task 31b gives each review its own run, a "Review received" workflow runs for the business, one review at a time. With
+-// the default re-entry (after_end), a review that comes while a run is going starts nothing: the run log says so (REENTRY_LIVE).
+-test("two reviews in one poll start one run of a Review received workflow; the second is refused while it runs (until per-review runs)", async () => {
++// Task 31b (EN183, review I1): each review is the subject of its own run, so two reviews in one poll start two runs and each gets its reply.
++const replyStep: WorkflowNode = { id: "n_reply001", type: "action", kind: "gbp.reply", params: { text: "Thank you for the review." } };
++const stepsOf = async (runId: number) => ok(await admin.from("step_runs").select("status, error_code").eq("enrollment_id", runId).order("id"), "read the steps");
++async function allowReplies(clientId: number) {
++  as(owner);
++  expect(await setReviewAutoReply({ client_id: clientId, on: true })).toEqual({ ok: true, data: { on: true } });
++}
++// The run's day of waiting passes, as in client-trash.test.ts
++async function waitPasses(runId: number) {
++  const past = new Date(Date.now() - 1_000).toISOString();
++  const { wait: waiting } = ok(await admin.from("enrollments").select("wait").eq("id", runId).single(), "read the wait");
++  const moved = { ...(waiting as Record<string, unknown>), ...("until" in (waiting as object) ? { until: past } : {}) };
++  ok(await admin.from("enrollments").update({ next_run_at: past, wait: moved as never }).eq("id", runId).select("id"), "make the run due");
++}
++// A database refusal (one trigger on public.reviews) for the length of `body`; one statement per superuserExec call (db.ts)
++async function refusing(name: string, when: string, body: () => Promise<unknown>) {
++  superuserExec(`create function public.${name}() returns trigger language plpgsql as $f$ begin raise exception 'test refusal'; end $f$`);
++  superuserExec(`create trigger ${name} before insert or update on public.reviews for each row when (${when}) execute function public.${name}()`);
++  try {
++    await body();
++  } finally {
++    superuserExec(`drop trigger ${name} on public.reviews`);
++    superuserExec(`drop function public.${name}()`);
++  }
++}
++
++test("two reviews in one poll start two runs of a Review received workflow, and each review gets its reply", async () => {
+   const c = await reviewsClient("Two at once");
+-  const { workflowId } = await publishWorkflow(fx, { id: c }, flow({ nodes: [wait] }));
++  await allowReplies(c);
++  const { workflowId } = await publishWorkflow(fx, { id: c }, flow({ nodes: [replyStep] }));
+   await poll(c);
+   gbp.put(LOCATION, "t1", { name: "Dana Fox" });
+   gbp.put(LOCATION, "t2", { name: "Eve Moss", at: Date.now() + 1_000 });
+   await poll(c);
++  await tick();
+   expect(fx.automationEvents({ id: c }, "review.received")).toBe(2);
++  const ids = new Map((await reviewsOf(c)).map((r) => [r.review_ref.split("/").at(-1), r.id]));
+   const runs = await runsOf(workflowId);
+-  expect(runs).toHaveLength(1);
+-  const newest = (await reviewsOf(c)).find((r) => r.reviewer_name === "Eve Moss")!; // Google lists the newest first
+-  expect(runs[0]).toMatchObject({ status: "active", vars: { review_id: newest.id } });
+-  const blocked = ok(await admin.from("enrollment_events").select("kind, reason_code").eq("workflow_id", workflowId).eq("kind", "blocked"), "read the run log");
+-  expect(blocked).toEqual([{ kind: "blocked", reason_code: "REENTRY_LIVE" }]);
++  expect(runs.map((r) => `${r.status} ${r.subject_type} ${r.subject_id}`).sort()).toEqual([`completed review ${ids.get("t1")}`, `completed review ${ids.get("t2")}`].sort());
++  expect(gbp.replies.map((r) => r.review).sort()).toEqual([`${LOCATION}/reviews/t1`, `${LOCATION}/reviews/t2`]);
++  expect((await reviewsOf(c)).map((r) => r.reply_text)).toEqual(["Thank you for the review.", "Thank you for the review."]);
++  expect(ok(await admin.from("enrollment_events").select("id").eq("workflow_id", workflowId).eq("kind", "blocked"), "read the run log")).toEqual([]);
++});
++
++test("a failed run for one review does not hold the next review", async () => {
++  const c = await reviewsClient("Failed first");
++  const { workflowId } = await publishWorkflow(fx, { id: c }, flow({ nodes: [wait] }));
++  await poll(c);
++  gbp.put(LOCATION, "f1", { name: "Dana Fox" });
++  await poll(c);
++  const [first] = await runsOf(workflowId);
++  ok(await admin.from("enrollments").update({ status: "failed", error_code: "GBP_FORBIDDEN" }).eq("id", first!.id).select("id"), "fail the first run");
++  gbp.put(LOCATION, "f2", { name: "Eve Moss" });
++  await poll(c);
++  const f2 = (await reviewsOf(c)).find((r) => r.review_ref.endsWith("/f2"))!;
++  expect((await runsOf(workflowId)).map((r) => [r.status, r.subject_id])).toEqual([
++    ["failed", first!.subject_id],
++    ["active", f2.id],
++  ]);
++});
++
++test("a run whose review was purged after 30 days ends with a plain reason, and posts nothing", async () => {
++  const c = await reviewsClient("Purged");
++  await allowReplies(c);
++  const { workflowId } = await publishWorkflow(fx, { id: c }, flow({ nodes: [wait, replyStep] }));
++  await poll(c);
++  gbp.put(LOCATION, "p1", { name: "Dana Fox" });
++  await poll(c);
++  const [run] = await runsOf(workflowId);
++  expect(run).toMatchObject({ status: "active", subject_type: "review" });
++  // the review is purged (EN172) while the run waits its day; then the day passes
++  superuserExec(`update public.reviews set fetched_at = now() - interval '31 days' where client_id = ${c}`);
++  superuserExec("select private.reviews_purge()");
++  expect(await reviewsOf(c)).toEqual([]);
++  await waitPasses(run!.id);
++  await tick();
++  expect((await runsOf(workflowId))[0]).toMatchObject({ status: "completed", error_code: null });
++  expect((await stepsOf(run!.id)).at(-1)).toEqual({ status: "done", error_code: "REVIEW_GONE" });
++  expect(gbp.replies).toEqual([]);
++});
++
++test("a reply already on Google that cannot be saved here still ends the step as already replied, never unknown", async () => {
++  const c = await reviewsClient("Kept reply");
++  await allowReplies(c);
++  const { workflowId } = await publishWorkflow(fx, { id: c }, flow({ nodes: [wait, replyStep] }));
++  await poll(c);
++  gbp.put(LOCATION, "k1", { name: "Dana Fox" });
++  await poll(c);
++  const [run] = await runsOf(workflowId);
++  // the business answered on Google before the step ran; saving that reply here fails
++  gbp.reviews.get(LOCATION)!.find((r) => r.reviewId === "k1")!.reviewReply = { comment: "Thanks from the team", updateTime: new Date().toISOString(), reviewReplyState: "APPROVED" };
++  await waitPasses(run!.id);
++  await refusing(`refuse_kept_${c}`, `new.client_id = ${c} and new.reply_text is not null`, () => tick());
++  expect((await runsOf(workflowId))[0]).toMatchObject({ status: "completed" });
++  expect((await stepsOf(run!.id)).at(-1)).toEqual({ status: "done", error_code: "ALREADY_REPLIED" });
++  expect(gbp.replies).toEqual([]);
++  expect(logged).toContainEqual(["gbp: a reply already on Google could not be saved", { code: "P0001", clientId: c, reviewId: run!.subject_id }]);
++});
++
++test("one location's database failure is noted on it, and the other locations are still checked", async () => {
++  const c = await reviewsClient("Two places");
++  const OTHER = "accounts/101/locations/202";
++  gbp.accounts = [{ name: "accounts/101", locations: [{ name: "locations/201", title: "Main St Plumbing" }, { name: "locations/202", title: "Oak Ave Plumbing" }] }];
++  as(owner);
++  expect(await saveGbpLocations({ client_id: c, refs: [OTHER, LOCATION] })).toEqual({ ok: true, data: { saved: 2 } });
++  gbp.put(OTHER, "o1", { name: "Dana Fox" });
++  gbp.put(LOCATION, "m1", { name: "Eve Moss" });
++  // the failing location comes first in the poll's order
++  ok(await admin.from("connections").update({ next_poll_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", c).select("id"), "make the poll due");
++  ok(await admin.from("review_locations").update({ next_poll_at: new Date(Date.now() - 60_000).toISOString() }).eq("client_id", c).eq("location_ref", OTHER).select("id"), "due first");
++  ok(await admin.from("review_locations").update({ next_poll_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", c).eq("location_ref", LOCATION).select("id"), "due second");
++  await refusing(`refuse_place_${c}`, `new.client_id = ${c} and new.location_ref = '${OTHER}'`, () => tick());
++  const places = ok(await admin.from("review_locations").select("location_ref, note_code, polled_at, next_poll_at").eq("client_id", c), "read the locations");
++  const failed = places.find((l) => l.location_ref === OTHER)!;
++  expect(failed).toMatchObject({ note_code: "DB_P0001", polled_at: null });
++  expect(Date.parse(failed.next_poll_at)).toBeGreaterThan(Date.now() + 29 * 60_000); // moved on: it no longer comes first every poll
++  expect(places.find((l) => l.location_ref === LOCATION)).toMatchObject({ note_code: null, polled_at: expect.any(String) });
++  expect((await reviewsOf(c)).map((r) => r.review_ref)).toEqual([`${LOCATION}/reviews/m1`]);
++  expect(await connectionOf(c)).toMatchObject({ status: "connected", last_error_code: null });
++  expect(logged).toContainEqual(["gbp: a location's check failed", { code: "DB_P0001", clientId: c, locationId: expect.any(Number) }]);
+ });
+ 
+ // M6: the daily full re-read counts as done only when it reached the end of Google's list
+ test("a full re-read cut short by its page limit is done again on the next poll", async () => {
+   const c = await reviewsClient("Many");
+   for (let i = 0; i < 501; i++) gbp.put(LOCATION, `m${i}`, { name: "A Customer", at: Date.now() - (i + 1) * 60_000 });
+   await poll(c);
+   expect(gbp.lists).toHaveLength(10); // 10 pages of 50: one review left unread
+   expect(await locationOf(c)).toMatchObject({ full_read_at: null, poll_cursor: expect.any(String) });
+   gbp.reviews.set(LOCATION, gbp.reviews.get(LOCATION)!.slice(0, 3));
+diff --git a/tests/unit/automation/describe.test.ts b/tests/unit/automation/describe.test.ts
+index f4166ac..f288544 100644
+--- a/tests/unit/automation/describe.test.ts
++++ b/tests/unit/automation/describe.test.ts
+@@ -1,15 +1,15 @@
+ import { readdirSync, readFileSync } from "node:fs";
+ import { describe, expect, test } from "vitest";
+ import type { WorkflowDefinition } from "@/lib/automation/definition";
+ import {
+-  atTime, bulkPreviewSentence, bulkState, deliveryWords, describeEvent, duration, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary, windowWords,
++  atTime, bulkPreviewSentence, reviewSubject, bulkState, deliveryWords, describeEvent, duration, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary, windowWords,
+ } from "@/lib/automation/describe";
+ 
+ const ctx: LogContext = { stepLabel: (id) => (id === "n_mail01" ? "Thanks for your request" : "Call them"), zone: "America/Chicago" };
+ const event = (e: Partial<LogEvent>): LogEvent => ({ kind: "step_done", reason_code: null, detail: {}, node_id: "n_mail01", created_at: "2026-10-11T15:00:00Z", test: false, ...e });
+ 
+ test("every reason code has a sentence with no codes in it", () => {
+   for (const [code, text] of Object.entries(REASON_TEXT)) {
+     expect(text, code).not.toMatch(/[A-Z_]{3,}/);
+     expect(text, code).not.toMatch(/\b(?:AI|Claude|Anthropic|Twilio|Zapier)\b/); // plain client words, no tool or AI names
+   }
+@@ -351,20 +351,28 @@ test("a step's name is its author's words: an email's subject, a text's first wo
+ test("a webhook's last delivery in words, in the client's zone; status 0 is no answer (Task 15)", () => {
+   const at = "2026-10-09T14:02:00Z"; // 9:02 AM in Chicago
+   expect(deliveryWords(at, 200, "America/Chicago")).toBe("Delivered Oct 9, 9:02 AM (answer 200)");
+   expect(deliveryWords(at, 204, "America/Chicago")).toBe("Delivered Oct 9, 9:02 AM (answer 204)");
+   expect(deliveryWords(at, 503, "America/Chicago")).toBe("Failed Oct 9, 9:02 AM (answer 503)");
+   expect(deliveryWords(at, 401, "America/Chicago")).toBe("Failed Oct 9, 9:02 AM (answer 401)");
+   expect(deliveryWords(at, 0, "America/Chicago")).toBe("Failed Oct 9, 9:02 AM (no answer)");
+   expect(deliveryWords(null, null, "America/Chicago")).toBe("No delivery yet");
+ });
+ 
++// Task 31b: a run for a review names the review by its date and stars, never by the reviewer's name; a purged one says it is gone
++test("a review run is named by the review's date and rating, and a purged review's step reads as skipped", () => {
++  expect(reviewSubject({ reviewed_at: "2026-10-14T03:30:00Z", rating: 4 }, "America/Chicago")).toBe("Review from Oct 13, 2026, 4 of 5");
++  expect(reviewSubject({ reviewed_at: null, rating: null }, "UTC")).toBe("Review with no date, no rating");
++  expect(reviewSubject(undefined, "UTC")).toBe("A review no longer kept (reviews are kept 30 days)");
++  expect(describeEvent(event({ kind: "step_done", reason_code: "REVIEW_GONE" }), ctx)).toBe("Skipped: the review is no longer kept (reviews are kept 30 days), so nothing was posted");
++});
++
+ test("a calendar step for a booking the calendar brought in reads as skipped, in words (Task 22 review I2)", () => {
+   expect(describeEvent(event({ kind: "step_done", reason_code: "ALREADY_IN_CALENDAR" }), ctx)).toBe("Skipped: the appointment came from the calendar, so it is there already");
+   expect(describeEvent(event({ kind: "step_failed", reason_code: "APPOINTMENT_CLOSED" }), ctx)).toMatch(/^Failed: the appointment was cancelled or is already over/);
+ });
+ 
+ // Task 81 review M3: the days read Monday first, as the builder shows them, so a weekend run is one range
+ test("sending hours read Monday first, three days in a row as a range", () => {
+   const w = (weekdays: number[]) => windowWords({ weekdays, start: "09:00", end: "17:00" });
+   expect(w([1, 2, 3, 4, 5])).toBe("Mon–Fri 9:00 AM–5:00 PM");
+   expect(w([5, 6, 0])).toBe("Fri–Sun 9:00 AM–5:00 PM");
+diff --git a/tests/unit/automation/load.test.ts b/tests/unit/automation/load.test.ts
+index c149bb8..fa90e35 100644
+--- a/tests/unit/automation/load.test.ts
++++ b/tests/unit/automation/load.test.ts
+@@ -126,20 +126,39 @@ test("loadWorkflows reads the trash only for the Deleted view, with the folder,
+ test("a cancelled bulk add that still has contacts waiting can be cancelled again", async () => {
+   fake.ok("workflows.select", { id: 5, name: "Review request", draft: live, enabled: true, enabled_at: null, current_version_id: 11, trigger_kinds: ["manual"] });
+   fake.ok("rpc.workflow_set_aside_events", []);
+   fake.ok("enrollments.select", []);
+   fake.ok("enrollment_jobs.select", [{ id: 3, selection_label: "Last year", total: 5, created_at: "2026-10-10T10:00:00Z", cancelled_at: "2026-10-10T11:00:00Z", cancelled_contacts: 2 }]);
+   fake.ok("rpc.enrollment_job_status", [{ pending: 1, started: 2, skipped: 0, next_at: null }]);
+   const { bulk } = await loadRunLog(7, 5, parseRunFilters({}));
+   expect(bulk).toEqual([expect.objectContaining({ id: 3, waiting: 1, state: "Cancelled: 2 not added", canCancel: true })]);
+ });
+ 
++// Task 31b: a run for a review is named by the review's date and stars (never the reviewer's name), with a link to the Reviews page while
++// the review is kept; a purged review reads as no longer kept
++test("the run log names a review's run by the review, and a purged one as no longer kept", async () => {
++  const run = (id: number, subject_id: number) => ({
++    id, contact_id: null, subject_type: "review", subject_id, status: "active", node_id: "n_email001", version_id: 11, trigger_id: "t_review01", started_by: null,
++    job_id: null, test: false, next_run_at: null, error_code: null, started_at: "2026-10-14T15:00:00Z", updated_at: "2026-10-14T15:00:00Z",
++  });
++  fake.ok("workflows.select", { id: 5, name: "Thank reviewers", draft: live, enabled: true, enabled_at: null, current_version_id: 11, trigger_kinds: ["review.received"] });
++  fake.ok("rpc.workflow_set_aside_events", []);
++  fake.ok("enrollment_jobs.select", []);
++  fake.okOnce("enrollments.select", [run(2, 41), run(1, 40)]);
++  fake.okOnce("enrollments.select", run(2, 41));
++  fake.ok("enrollment_events.select", []);
++  fake.ok("reviews.select", [{ id: 41, reviewed_at: "2026-10-14T03:30:00Z", rating: 5 }]);
++  const data = await loadRunLog(7, 5, parseRunFilters({ run: "2" }));
++  expect(data.runs.map((r) => r.contact)).toEqual(["Review from Oct 13, 2026, 5 of 5", "A review no longer kept (reviews are kept 30 days)"]);
++  expect(data.timeline).toMatchObject({ run: { contact: "Review from Oct 13, 2026, 5 of 5" }, reviewLink: "/clients/7/reviews", replyContact: null });
++});
++
+ // Task 78: a contact's run of a workflow in the trash says so and points to the Deleted list (its run log opens once it is restored).
+ test("a contact's run of a deleted workflow is named as deleted and links to the Deleted list", async () => {
+   fake.ok("enrollments.select", [
+     { id: 30, workflow_id: 4, version_id: null, status: "exited", error_code: "WORKFLOW_DELETED", node_id: null, next_run_at: null },
+     { id: 31, workflow_id: 5, version_id: null, status: "completed", error_code: null, node_id: null, next_run_at: null },
+   ]);
+   fake.ok("workflows.select", [
+     { id: 4, name: "Old promo", enabled: false, trigger_kinds: ["manual"], deleted_at: "2026-10-09T15:00:00Z" },
+     { id: 5, name: "Kept", enabled: true, trigger_kinds: ["manual"], deleted_at: null },
+   ]);
+diff --git a/tests/unit/automation/publish-check.test.ts b/tests/unit/automation/publish-check.test.ts
+index d704a5b..e6cf64d 100644
+--- a/tests/unit/automation/publish-check.test.ts
++++ b/tests/unit/automation/publish-check.test.ts
+@@ -603,20 +603,30 @@ describe("publishErrors", () => {
+     const business = def([send("n_send001", "Hi"), ifElse("n_if00001", [[text("n_text001", "Hi")]]), task("n_task001")], daily);
+     expect(parseDefinition(business, "strict").ok).toBe(true);
+     expect(codes(business)).toEqual([
+       { nodeId: "n_send001", code: "SEND_NEEDS_CONTACT" },
+       { nodeId: "n_text001", code: "SEND_NEEDS_CONTACT" },
+     ]);
+     expect(messageOf(business, "SEND_NEEDS_CONTACT")).toBe("A message needs a contact to send to, and this workflow runs for the whole business.");
+     expect(codes(def([send("n_send001", "Hi")], { triggers: [trigger("t_done0001", "task.completed")], settings: settings("opportunity") }))).toEqual([]);
+   });
+ 
++  test("a workflow for reviews has no contact to message either (Task 31b)", () => {
++    const reviews = def([send("n_send001", "Hi")], { triggers: [trigger("t_review01", "review.received")], settings: settings("review") });
++    expect(codes(reviews)).toEqual([{ nodeId: "n_send001", code: "SEND_NEEDS_CONTACT" }]);
++    expect(messageOf(reviews, "SEND_NEEDS_CONTACT")).toBe("A message needs a contact to send to, and this workflow runs for reviews, which have no contact.");
++    expect(codes(def([send("n_send001", "Hi")], { triggers: [trigger("t_review01", "review.received")], settings: settings("client") }))).toEqual([
++      { nodeId: "t_review01", code: "SUBJECT_MISMATCH" },
++      { nodeId: "n_send001", code: "SEND_NEEDS_CONTACT" },
++    ]);
++  });
++
+   test("steps inside an on_fail path and an event wait's timeout list are checked", () => {
+     const withPath = send("n_send002", "Hi", { on_fail: { mode: "path", nodes: [send("n_send001", "Hi {{nope}}")] } });
+     expect(codes(def([withPath]))).toEqual(one("n_send001", "UNKNOWN_PLACEHOLDER"));
+     expect(codes(def([eventWait("n_wait001", "message.replied", [send("n_send001", "Hi", { purpose: undefined })])]))).toEqual(one("n_send001", "PURPOSE_MISSING"));
+   });
+ });
+ 
+ // Task 76 fix round 1 (M1, M2): steps that work on a contact or on the run's deal, and a calculation whose amount comes from a field
+ describe("other workflows and calculations", () => {
+   const daily = { triggers: [trigger("t_sched001", "schedule", { daily_at: "07:00" })], settings: settings("client") };
+diff --git a/tests/unit/automation/registry.test.ts b/tests/unit/automation/registry.test.ts
+index 0166317..f5349f7 100644
+--- a/tests/unit/automation/registry.test.ts
++++ b/tests/unit/automation/registry.test.ts
+@@ -128,25 +128,23 @@ test("records change only our own data (internal delivery) and every spec names
+     if (!spec.sends && spec.connector === "core")
+       expect(spec.delivery).toBe(["internal_notice", "digest.send", "signing.send"].includes(spec.kind) ? "at_most_once" : spec.group === "Payments" ? "idempotent_key" : "internal");
+   }
+   // an outbound webhook goes again with its same webhook-id, so the receiver can drop a repeat
+   expect(actionSpec("webhook.send")).toMatchObject({ connector: "webhooks", group: "Hand-off", delivery: "same_id_resend", defaultOnFail: "stop" });
+   expect(actionSpec("webhook.send")?.sends).toBeUndefined();
+   // a calendar event is never added twice (spec 4.3), and it needs a calendar (Task 22)
+   expect(actionSpec("calendar.create_event")).toMatchObject({ connector: "google", group: "Calendar", delivery: "at_most_once", needs: "calendar_provider", defaultOnFail: "stop" });
+   // a review reply is posted at most once, from the review that started the run (Task 31)
+   expect(actionSpec("gbp.reply")).toMatchObject({ connector: "google", delivery: "at_most_once", textFields: ["text"], defaultOnFail: "stop" });
+-  expect(triggerSpec("review.received")).toMatchObject({ connector: "google", subjects: ["client"], vars: ["review_id"] });
+-  // fix round 1 (I1 interim, EN183): the builder says plainly that one workflow handles one review at a time, until per-review runs (Task 31b)
+-  expect(triggerSpec("review.received")?.help).toBe(
+-    "One workflow handles one review at a time for the business: a review that comes in while this workflow is still running for an earlier one does not start it (the run log says so).",
+-  );
++  // Task 31b (EN183): the review is the run's subject, so each review gets its own run, and the builder says so
++  expect(triggerSpec("review.received")).toMatchObject({ connector: "google", subjects: ["review"], vars: ["review_id"] });
++  expect(triggerSpec("review.received")?.help).toBe("Each new review starts its own run, so reviews that come in together each get one.");
+   expect(TRIGGERS.filter((spec) => spec.help).map((spec) => spec.kind)).toEqual(["review.received"]);
+   for (const spec of TRIGGERS) {
+     expect(CONNECTOR_KEYS).toContain(spec.connector);
+     expect(spec.subjects.length).toBeGreaterThan(0);
+     // the one call trigger (Task 83) is pinned below (EN32b)
+     if (spec.kind !== "call.missed") expect(spec.call).toBeUndefined();
+   }
+ });
+ 
+ test("a field of a step form is named once, and a text field is one the form shows", () => {
+diff --git a/tests/unit/connectors/gbp.test.ts b/tests/unit/connectors/gbp.test.ts
+index 3c688c8..d2904ac 100644
+--- a/tests/unit/connectors/gbp.test.ts
++++ b/tests/unit/connectors/gbp.test.ts
+@@ -93,12 +93,13 @@ describe("replyProblem (row 20: 4,096 bytes)", () => {
+     expect(replyProblem("é".repeat(2048))).toBeNull();
+     expect(replyProblem("é".repeat(2049))).toMatch(/4,096 bytes/);
+   });
+ });
+ 
+ test("the words a member reads", () => {
+   expect(ratingWords(5)).toBe("5 of 5");
+   expect(ratingWords(null)).toBe("No rating");
+   expect(locationNote("GBP_WAITING_APPROVAL")).toBe("Waiting for Google's API approval");
+   expect(locationNote("GBP_HTTP_500")).toBe("Google did not answer the last check. It tries again within 30 minutes.");
++  expect(locationNote("DB_P0001")).toBe("The last check's reviews could not be saved. It tries again within 30 minutes."); // Task 31b
+   expect(locationNote(null)).toBeNull();
+ });
