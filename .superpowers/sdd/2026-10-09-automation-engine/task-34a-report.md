@@ -110,3 +110,40 @@ Checkout `C:\Users\Renan\Desktop\AI CRM Platform Automations`, branch feat/autom
 
 ## Final message
 DONE_WITH_CONCERNS. Commits aafeebf, 527bda9, 4bd5c0f, 2ffb3c9, 8fadde6, 86fba10. Tests (after db reset + seed:packs + demo:seed): pgTAP 4764/94, unit 4726/189, integration 477/48, typecheck/lint clean, build OK, gen:types no diff; whole e2e 316: 311 passed, 1 failed (signing.spec.ts:93, its own 30 s TOTP wait inside a 30 s timeout; not this task), 4 not run (same serial block), signing.spec alone 6/6; demo:reset done. Concerns: the /i/ page reads invoice_view with the service role (ruling 52's anon list unchanged; a ruling 54 line added for src/app/(public)/i/**); hosting at Stripe moved from "Make the invoice" to the first Send (new invoices are drafts); a fee stays paid if its payment is later removed; a snapshot-recorded invoice.paid is keyed <invoice id>:paid; under Manual the chaser now sends without any pay link ({{invoice.link}} to /i/ would fix it); the item 0 pgTAP case passes on the old code too (the overrun is not deterministic).
+
+## Fix round 1 (review I1, M1–M5, M7)
+
+**Status: DONE.** Ruling EN191. Commit 8928538 fix(payments): a voided fee invoice is billed again and never twice; void says the real state; Copy link label; export cap note; Mark as sent; a voided invoice's page shows only that (Task 34a review I1, M1-M5, M7). send_gate and call_record untouched; no committed migration edited.
+
+### Fixes
+- **I1** (`supabase/migrations/20261014082621_invoices_run_fixes.sql`, made with `npx supabase migration new`; bodies from their newest versions in 20261014070602, grants restated, same signatures):
+  - `invoices.deal_fee_id` (composite FK to deal_fees, set null, indexed; backfilled from `deal_fees.invoice_id`) names the fee an invoice bills.
+  - `public.fee_invoice`: a fee is invoiced again only when its own linked invoice is void; a fee with a reference typed in another tool and no invoice here is refused whatever its status ("This fee has an invoice reference from another tool. Clear it under Change the fee line first."); a void fee is refused ("This fee is void."); the new invoice gets `deal_fee_id`.
+  - **Removing a fee's draft is refused (the choice):** `public.invoice_remove_draft` raises "This draft bills a fee. Void it instead; the fee can then be invoiced again." The app refuses it before any provider call. Reason: the fee line keeps a true record (no dead reference), and Void already leads to re-invoicing.
+  - "Make a copy" of a fee's invoice goes through `fee_invoice`, so the copy bills the same fee and its payment marks the fee paid; it is refused while the fee's invoice is still live (no double billing).
+  - "Invoice this fee" shows for a fee to invoice with no typed reference, or an invoiced fee whose invoice is void (the deal page reads the linked invoice's status).
+- **M1:** `voidInvoice` reads `invoice_void`'s answer; when it did not void, it re-reads and says the real state (a payment on it, or paid or closed).
+- **M2:** the button's accessible name is "Copy link to <number>".
+- **M3:** an export cut at 9,990 rows ends with the line "The export stopped at 9,990 invoices. Choose dates to export the rest."
+- **M4:** the new migration's header records that `redact_text`'s body in 20261014070602 came from 20261013144804_signing.sql (the comment there named 20261012201958).
+- **M5:** `markInvoiceSent` and "Mark as sent": a Manual draft (no provider call started) opens with `sent_at` set (invoice.sent) and its link made, with no message. Owners and admins (requireClientAdmin, then the money check).
+- **M7:** `public.invoice_view` answers a voided invoice with only `{status: "void", business: {name}}` and records nothing; the /i/ page shows the business name as its heading and "This invoice was voided." only.
+- **e2e carry:** `signing.spec.ts` MFA test has `test.setTimeout(90_000)`.
+
+### Tests
+- New pgTAP `supabase/tests/invoices_run_fixes.test.sql` (14): seen failing first (14/14, the column missing), then passing. It covers re-invoicing only after void, the typed-reference refusals (status invoiced and to invoice), the refused fee-draft removal, void → invoice again → pay → fee paid, one live invoice per fee, and the voided page's keys.
+- Unit +4 (void's real state, the fee copy and the refused removal, Mark as sent, the voided page reader); integration +1 ("a voided fee invoice is billed again and its payment marks the fee paid; double billing is refused", with Mark as sent sending no message); e2e: invoices.spec's copy test now marks as sent, copies the link (clipboard), voids and opens the voided page; its fee test voids the fee invoice and invoices the fee again. The unit and integration additions were written after the code.
+
+### Gate (each run once)
+- `npm run test:db`: **95 files, 4778 tests, PASS**.
+- Unit: **189 files, 4731 tests, PASS**.
+- Integration: **48 files, 478 tests, PASS**.
+- typecheck clean; lint clean; build OK (30/30 pages); `gen:types` no diff.
+- e2e invoices + payments + funding-money + funding-hq + signing: **31 passed**; lenders + submissions + business-credit + document-link + authorizations + vault + client-messages (the funding deal page's fee read changed): **39 passed**. The whole suite was not re-run this round (no shared helper or layout changed).
+- `npm run demo:reset`: done. The database was not reset this round (the migration was applied with `supabase migration up`).
+
+### Not this round (EN191)
+M6 (refund matching for post-disconnect payments → 34b), concern 3 (a fee "unpaid" path → a later ruling), concern 4 (`{{invoice.link}}` → 34b).
+
+### Final message (fix round 1)
+DONE. Commit 8928538. Tests: pgTAP 4778/95, unit 4731/189, integration 478/48, typecheck/lint clean, build OK, gen:types no diff, e2e invoices+payments+funding-money+funding-hq+signing 31/31 and the other funding specs 39/39, demo:reset done. Choice: removing a fee's draft is refused ("Void it instead"); a copy of a fee invoice is made by fee_invoice and stays the fee's. Concerns: the whole e2e suite was not re-run this round; the new unit and integration tests were written after the code (the pgTAP file was seen failing first).
