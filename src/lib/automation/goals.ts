@@ -21,6 +21,12 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     when: "When a call is missed",
     rest: ", tell your team at once, create a call-back task, then text the caller back.",
   },
+  partner_referral_received: {
+    goal: "Win new leads",
+    title: "Call every partner referral within the hour",
+    when: "When a partner sends a referral",
+    rest: ", alert your team in the app and give them a call task due in an hour.",
+  },
   appointment_reminders: {
     goal: "Keep appointments",
     title: "Cut no-shows",

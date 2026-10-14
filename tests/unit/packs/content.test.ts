@@ -779,7 +779,8 @@ test("every base pack inherits the shared templates; ai-agency adds its two chec
   expect(Object.keys(shared)).toEqual(SHARED_KEYS);
   for (const p of packs) expect(Object.keys(p.workflows ?? {}), p.key).toEqual(expect.arrayContaining(Object.keys(shared)));
   expect(Object.keys(pack("ai-agency").workflows!).sort()).toEqual([...SHARED_KEYS, "agency_a2p_status", "agency_contract_signed", "agency_dunning", "agency_onboarding_checklists", "agency_sales_checklists"].sort());
-  for (const p of packs.filter((x) => x.key !== "ai-agency")) expect(Object.keys(p.workflows!), p.key).toEqual(JOB_ESTIMATE(p.key) ? [...SHARED_KEYS, "payment_link_on_complete"] : SHARED_KEYS);
+  for (const p of packs.filter((x) => x.key !== "ai-agency" && x.key !== "funding")) expect(Object.keys(p.workflows!), p.key).toEqual(JOB_ESTIMATE(p.key) ? [...SHARED_KEYS, "payment_link_on_complete"] : SHARED_KEYS);
+  expect(Object.keys(pack("funding").workflows!)).toEqual([...SHARED_KEYS, "partner_referral_received"]); // Task 94b
   expect(packs.filter((p) => p.workflows?.payment_link_on_complete).map((p) => p.key).sort()).toEqual(["hvac", "job-estimate", "plumbing", "roofing"]);
 });
 
@@ -1022,10 +1023,11 @@ test("no pack's never list asks the AI to take card numbers", () => {
 // Task 23's templates are version 3 of every pack (version 2 as it was at 5b60c12). Task 29's agency A2P step and the "Suspended" A2P
 // status make ai-agency version 4 (version 3 as it was at f98e486). Task 30's text-first templates are version 4 of every pack and 5 of
 // ai-agency (the earlier ones as they were at fc293a4). Task 84b's contract step makes ai-agency version 6 (version 5 as it was at fd5d56a).
-// Task 25's agency dunning makes ai-agency version 7 (version 6 as it was at 0071526).
+// Task 25's agency dunning makes ai-agency version 7 (version 6 as it was at 0071526). Task 94b's partner referral template makes funding
+// version 6 (version 5 as it was at 27e7d3ff).
 test("every pack carries Task 30's templates as version 4 or later, and every pack has the web_lead tag Speed to lead adds", () => {
   for (const p of packs) {
-    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 8 : 5); // Task 93: the missed-call reply bumped every pack (EN64)
+    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 8 : p.key === "funding" ? 6 : 5); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64)
     expect(p.tags, p.key).toContain("web_lead");
   }
 });
@@ -1144,4 +1146,22 @@ test("roofing's payment link starts at its final inspection, every other job-est
   const stageOf = (key: string) => (pack(key).workflows!.payment_link_on_complete!.definition as { triggers: { params: { stage_key?: string } }[] }).triggers[0]!.params.stage_key;
   expect(stageOf("roofing")).toBe("final_inspection");
   for (const key of ["job-estimate", "hvac", "plumbing"]) expect(stageOf(key), key).toBe("completed");
+});
+
+// Task 94b (spec §9.6): a partner's referral tells the team in the app and leaves a call-back task due in an hour. Installed off, as every
+// template. The words name the partner, never the business owner (no contact data in an alert), and nothing is sent to the owner.
+test("the funding pack's partner referral template alerts the team and leaves a task due in an hour, and sends the owner nothing", () => {
+  const t = pack("funding").workflows!.partner_referral_received!;
+  expect(t.name).toBe("Partner referral received");
+  const parsed = parseDefinition(t.definition, "strict");
+  if (!parsed.ok) throw new Error("does not parse");
+  expect(parsed.def.triggers.map((x) => x.kind)).toEqual(["referral.received"]);
+  expect(parsed.def.settings.subject).toBe("contact"); // a claim's subject is the contact, a new referral's the deal: both reach the contact
+  const steps = walkNodes(parsed.def).map(({ node }) => node);
+  expect(steps.map((n) => (n.type === "action" ? [n.kind, n.params] : n.type))).toEqual([
+    ["internal_notice", { to: "assigned", channels: ["in_app"], message: "{{event.partner}} sent a new referral. Call the business owner within an hour." }],
+    ["create_task", { title: "Call the business owner {{event.partner}} referred", due_in_hours: 1 }],
+  ]);
+  expect(sendSteps(t.definition)).toEqual([]);
+  expect(t.needs).toEqual([]);
 });

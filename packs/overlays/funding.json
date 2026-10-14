@@ -1,6 +1,6 @@
 {
   "key": "funding",
-  "version": 5,
+  "version": 6,
   "name": "Funding brokerage",
   "base": "b2b",
   "internal": true,
@@ -255,5 +255,51 @@
       { "key": "lender_matching_hours", "section": "time", "period": "month", "module": "lender_hub", "need": "Checking lenders by hand for every deal", "why": "Vendor claim: 30+ minutes per deal", "why_source": "Heron Data (vendor)", "why_url": "https://www.herondata.io/brokers/lender-matching", "why_basis": "V", "why_research_basis": "V", "formula": "deals_matched_per_month * hours_matching_one_deal * share_of_matching_time_saved" },
       { "key": "reply_logging_hours", "section": "time", "period": "month", "module": "lender_hub", "need": "Logging lender replies by hand", "why": "Vendor claim: 2-5 minutes per reply", "why_source": "Heron Data (vendor)", "why_url": "https://www.herondata.io/brokers/decision-intake", "why_basis": "V", "why_research_basis": "V", "formula": "lender_replies_per_month * minutes_logging_one_reply / 60 * share_of_reply_time_saved" }
     ]
+  },
+  "workflows": {
+    "partner_referral_received": {
+      "name": "Partner referral received",
+      "definition": {
+        "schema": 1,
+        "triggers": [
+          {
+            "id": "t_refer001",
+            "kind": "referral.received",
+            "params": {}
+          }
+        ],
+        "settings": {
+          "subject": "contact",
+          "reentry": "after_end",
+          "stop_on_reply": false,
+          "pause_on_closed_days": false
+        },
+        "goals": [],
+        "nodes": [
+          {
+            "id": "n_refalert",
+            "type": "action",
+            "kind": "internal_notice",
+            "params": {
+              "to": "assigned",
+              "channels": ["in_app"],
+              "message": "{{event.partner}} sent a new referral. Call the business owner within an hour."
+            }
+          },
+          {
+            "id": "n_refcall1",
+            "type": "action",
+            "kind": "create_task",
+            "params": {
+              "title": "Call the business owner {{event.partner}} referred",
+              "due_in_hours": 1
+            },
+            "on_fail": {
+              "mode": "task"
+            }
+          }
+        ]
+      }
+    }
   }
 }

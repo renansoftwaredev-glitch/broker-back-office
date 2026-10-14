@@ -29,6 +29,8 @@ test("a search matches the title, the sentence, the group and the words people u
   expect(kinds("Money")).toContain("invoice.overdue");
   expect(kinds("  ")).toHaveLength(picks.length);
   expect(kinds("zzz")).toEqual([]);
+  expect(kinds("partner referral")).toEqual(["referral.received"]); // Task 94b
+  expect(kinds("affiliate")).toEqual(["referral.received"]);
 });
 
 test("a workflow started from a trigger is named after it, and a schedule starts at 9:00 every day", () => {
@@ -36,6 +38,7 @@ test("a workflow started from a trigger is named after it, and a schedule starts
   expect(triggerWorkflowName("message.replied")).toBe("When they reply");
   expect(triggerWorkflowName("schedule")).toBe("On a schedule");
   expect(triggerWorkflowName("manual")).toBe("Started by hand");
+  expect(triggerWorkflowName("referral.received")).toBe("When a partner sends a referral");
   expect(triggerWorkflowName("nothing.here")).toBe("New workflow");
   expect(newTriggerParams("schedule")).toEqual({ daily_at: "09:00" });
   expect(newTriggerParams("lead.received")).toEqual({});

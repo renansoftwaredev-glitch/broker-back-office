@@ -64,6 +64,7 @@ test("a shared template appears once, under For every business", () => {
     ["AI agency", "Contract signed: deal won"],
     ["AI agency", "Onboarding stage checklists"],
     ["AI agency", "Sales stage checklists"],
+    ["Funding brokerage", "Partner referral received"], // Task 94b
     ["Job / estimate business", "Payment link when a job is done"],
   ]);
 });
@@ -169,6 +170,7 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "document.viewed": { params: {}, reads: "Starts when the signer opens a document sent for signature." },
   "document.signed": { params: {}, reads: "Starts when a document sent for signature is signed." },
   "document.declined": { params: {}, reads: "Starts when a signer declines to sign a document sent for signature." },
+  "referral.received": { params: {}, reads: "Starts when a partner sends a referral." },
   "payment.received": { params: {}, reads: "Starts when a payment is received." },
   "payment.failed": { params: {}, reads: "Starts when a payment fails." },
   "payment.refunded": { params: {}, reads: "Starts when a payment is refunded." },

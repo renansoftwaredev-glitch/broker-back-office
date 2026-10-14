@@ -605,6 +605,18 @@ const coreTriggers: TriggerSpec[] = [
   documentTrigger("document.signed", "Document signed", "A document sent for signature is signed"),
   // Task 85a: a signer declined (signing_decline, once per request)
   documentTrigger("document.declined", "Document declined", "A signer declines to sign a document sent for signature"),
+  // Task 94b: a partner's referral from the partner portal's form or the partner's link (partner_referral_submit, once per referral). The
+  // subject is the new deal, else the existing contact (a claim). {{event.partner}}: the partner's name; {{event.partner_code}}: P-0001.
+  defineTrigger({
+    kind: "referral.received",
+    connector: "core",
+    label: "Partner referral received",
+    subjects: ["contact", "opportunity"],
+    params: z.strictObject({}),
+    vars: ["partner", "partner_code"],
+    fields: [],
+    describe: () => "A partner sends a referral",
+  }),
   defineTrigger({
     kind: "schedule",
     connector: "core",

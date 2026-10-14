@@ -1,6 +1,6 @@
 import {
   Bell, CalendarCheck, CalendarClock, CalendarPlus, CalendarX, Calculator, CircleCheck, CircleDollarSign, CircleStop, Clock, CreditCard, FileCheck, FileClock, FilePen, FileText,
-  FileX, GitBranch, Hand, Kanban, Link, ListChecks, type LucideIcon, Mail, MessageSquare, MessageSquareReply, Newspaper, PhoneMissed, Receipt, ReceiptText, Redo2,
+  FileX, GitBranch, Hand, Handshake, Kanban, Link, ListChecks, type LucideIcon, Mail, MessageSquare, MessageSquareReply, Newspaper, PhoneMissed, Receipt, ReceiptText, Redo2,
   RotateCcw, ShieldCheck, Split, Star, StickyNote, Tag, Tags, Timer, Undo2, UserCheck, UserPlus, UserRoundPlus, Webhook, Workflow, Zap,
   Hourglass, PencilLine, Plug, Send, Users,
 } from "lucide-react";
@@ -28,6 +28,7 @@ const TRIGGERS: Record<string, LucideIcon> = {
   "document.viewed": FileClock,
   "document.signed": FileCheck,
   "document.declined": FileX,
+  "referral.received": Handshake,
   "payment.received": CircleDollarSign,
   "payment.failed": CreditCard,
   "payment.refunded": RotateCcw,
