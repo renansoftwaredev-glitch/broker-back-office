@@ -78,10 +78,10 @@ select is(pg_temp.rec(jsonb_build_array(pg_temp.rev('r2', 'Zoe Park', now() - in
   'the same review again emits nothing');
 reset role;
 select is((select count(*) from reviews), 2::bigint, 'each review is stored once');
-select is((select array[e.source, e.subject_type, (e.subject_id = (select a from fx))::text, coalesce(e.contact_id::text, 'none'), e.payload::text]
+select is((select array[e.source, e.subject_type, (e.subject_id = (select id from reviews where review_ref like '%/r2'))::text, coalesce(e.contact_id::text, 'none'), e.payload::text]
            from pg_temp.events() e),
-  array['google', 'client', 'true', 'none', jsonb_build_object('vars', jsonb_build_object('review_id', (select id from reviews where review_ref like '%/r2')), 'match', '{}'::jsonb)::text],
-  'review.received is the client''s, keyed on the review, with the review''s id for {{event.review_id}}; a name that fits nobody has no contact');
+  array['google', 'review', 'true', 'none', jsonb_build_object('vars', jsonb_build_object('review_id', (select id from reviews where review_ref like '%/r2')), 'match', '{}'::jsonb)::text],
+  'review.received is the review''s own (Task 31b: one run per review), keyed on the review, with the review''s id for {{event.review_id}}; a name that fits nobody has no contact');
 select is((select array[rating::text, reviewer_name, comment] from reviews where review_ref like '%/r2'), array['5', 'Zoe Park', 'Great work'], 'its rating, name and words');
 update reviews set fetched_at = now() - interval '3 days', comment = 'old' where review_ref like '%/r1';
 set local role service_role;
