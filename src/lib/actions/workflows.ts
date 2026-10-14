@@ -4,13 +4,15 @@ import { z } from "zod";
 import type { Json } from "@/lib/database.types";
 import { loadFacts } from "@/lib/automation/conditions";
 import { isStatusOnly } from "@/lib/automation/content";
-import { DEFINITION_MAX_BYTES, newTriggerId, parseDefinition, type PublishError, type WorkflowDefinition, walkNodes } from "@/lib/automation/definition";
+import { DEFINITION_MAX_BYTES, fitSubject, newTriggerId, parseDefinition, type PublishError, type WorkflowDefinition, walkNodes } from "@/lib/automation/definition";
 import { runStatus } from "@/lib/automation/describe";
+import { listTriggers } from "@/lib/automation/catalog";
 import { DbError } from "@/lib/automation/errors";
 import { galleryFor, galleryFrom, latestPacks, WORKFLOW_KEY } from "@/lib/automation/gallery";
 import { clientFacts } from "@/lib/automation/load";
 import { connectionProviders, neededConnectors } from "@/lib/automation/needs";
 import { publishErrors } from "@/lib/automation/publish-check";
+import { newTriggerParams, triggerWorkflowName } from "@/lib/automation/trigger-picker";
 import { describeNames } from "@/lib/automation/registry";
 import { type GateDecision, simulateRun, type TestStep } from "@/lib/automation/test-run";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
@@ -81,17 +83,24 @@ async function adminOf(supabase: Supabase, userId: string, id: number) {
   return row;
 }
 
-export async function createWorkflow(input: { client_id: number; name: string }): Promise<ActionResult<{ id: number }>> {
+// Task 95d: "Build your own" sends the trigger that starts it (one of the catalog's; old callers send none and get "Started from a contact")
+// and may leave the name out: it is then the trigger's sentence ("When a new lead arrives"), renamed in the builder. Who it runs for follows
+// the trigger (fitSubject: an invoice trigger runs for invoices, a schedule for the whole business).
+const triggerKinds = listTriggers().map((t) => t.kind) as [string, ...string[]];
+const triggerKind = z.enum(triggerKinds, "Choose what starts the workflow");
+
+export async function createWorkflow(input: { client_id: number; name?: string; trigger_kind?: string }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(z.object({ client_id: recordId("Choose a client"), name }), input);
-    const draft: WorkflowDefinition = {
+    const { data, supabase } = await begin(z.object({ client_id: recordId("Choose a client"), name: name.optional(), trigger_kind: triggerKind.default("manual") }), input);
+    const draft: WorkflowDefinition = fitSubject({
       schema: 1,
-      triggers: [{ id: newTriggerId(), kind: "manual", params: {} }],
+      triggers: [{ id: newTriggerId(), kind: data.trigger_kind, params: newTriggerParams(data.trigger_kind) }],
       settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
       goals: [],
       nodes: [],
-    };
-    const { data: rows, error } = await supabase.from("workflows").insert({ client_id: data.client_id, name: data.name, draft: draft as unknown as NonNullable<Json> }).select("id");
+    });
+    const named = data.name ?? triggerWorkflowName(data.trigger_kind);
+    const { data: rows, error } = await supabase.from("workflows").insert({ client_id: data.client_id, name: named, draft: draft as unknown as NonNullable<Json> }).select("id");
     return writtenId(rows, error, "create the workflow", "Client not found.");
   });
 }

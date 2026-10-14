@@ -56,6 +56,31 @@ test("creating a workflow makes a draft with one manual trigger and no steps", a
   expect(await createWorkflow({ client_id: 7, name: "  " })).toMatchObject({ ok: false, fieldErrors: { name: "Enter a name" } });
 });
 
+// Task 95d: "Build your own" starts from what starts it. The trigger is one of the catalog's; the name, when none is typed, is the trigger's
+// sentence; who it runs for follows the trigger (fitSubject). Old callers that send a name only still get the manual trigger.
+test("creating a workflow with a chosen trigger starts it from that trigger, named after it", async () => {
+  fake.ok("workflows.insert", [{ id: 13 }]);
+  expect(await createWorkflow({ client_id: 7, trigger_kind: "lead.received" })).toEqual({ ok: true, data: { id: 13 } });
+  expect(fake.one("workflows.insert").payload).toMatchObject({
+    name: "When a new lead arrives",
+    draft: { triggers: [{ id: expect.stringMatching(/^t_[a-z0-9]{10}$/), kind: "lead.received", params: {} }], settings: { subject: "contact" }, nodes: [] },
+  });
+  fake.reset();
+  fake.ok("workflows.insert", [{ id: 14 }]);
+  await createWorkflow({ client_id: 7, trigger_kind: "invoice.overdue", name: "Chase invoices" });
+  expect(fake.one("workflows.insert").payload).toMatchObject({ name: "Chase invoices", draft: { triggers: [{ kind: "invoice.overdue" }], settings: { subject: "invoice" } } });
+  fake.reset();
+  fake.ok("workflows.insert", [{ id: 15 }]);
+  await createWorkflow({ client_id: 7, trigger_kind: "schedule" });
+  const scheduled = fake.one("workflows.insert").payload as { draft: unknown };
+  expect(scheduled).toMatchObject({ name: "On a schedule", draft: { triggers: [{ kind: "schedule", params: { daily_at: "09:00" } }], settings: { subject: "client" } } });
+  expect(parseDefinition(scheduled.draft, "draft").ok).toBe(true);
+  // a kind the catalog does not have is refused before any write
+  fake.reset();
+  expect(await createWorkflow({ client_id: 7, trigger_kind: "contact.deleted" })).toMatchObject({ ok: false });
+  expect(fake.all("workflows.insert")).toHaveLength(0);
+});
+
 test("saving a draft checks structure only and guards on updated_at", async () => {
   fake.ok("workflows.update", [{ updated_at: NEXT }]);
   // a step with nothing filled in yet is a draft that saves

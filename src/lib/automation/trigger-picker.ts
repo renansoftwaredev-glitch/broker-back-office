@@ -1,0 +1,80 @@
+// "What starts it" in plain words (Task 95, direction §2.2): every trigger of the catalog with a title, one sentence saying where it comes
+// from, and the group of the job it belongs to. The start page's "Build your own" list reads it, and the builder's trigger picker will
+// (Task 95i). No server imports. A trigger added to the catalog needs an entry here (tests/unit/automation/trigger-picker.test.ts).
+import { listTriggers } from "./catalog";
+
+export const TRIGGER_GROUPS = ["Contacts", "Deals", "Calls and messages", "Appointments", "Documents", "Money", "Reviews and connected apps", "Time and by hand"] as const;
+export type TriggerGroup = (typeof TRIGGER_GROUPS)[number];
+
+type Pick = { group: TriggerGroup; title: string; does: string; also?: string };
+
+// `also`: words people search with that the title and sentence do not say ("sms", "form").
+const PICKS: Record<string, Pick> = {
+  "lead.received": { group: "Contacts", title: "A new lead arrives", does: "From a web form, an ad or a lead source sent to this business's lead webhook", also: "form ad web" },
+  "contact.created": { group: "Contacts", title: "A contact is added", does: "Any way a contact gets in: by hand, an import or a new lead", also: "new person customer" },
+  "contact.tag_added": { group: "Contacts", title: "A tag is added", does: "For example, tagged “maintenance plan”", also: "label" },
+  "contact.tag_removed": { group: "Contacts", title: "A tag is removed", does: "A tag comes off a contact", also: "label" },
+  "task.completed": { group: "Contacts", title: "A task is done", does: "Someone on the team marks a task as done", also: "to-do complete" },
+  "opportunity.stage_entered": { group: "Deals", title: "A deal moves to a stage", does: "For example, moved to Won or Estimate sent", also: "pipeline opportunity won lost" },
+  "opportunity.stale": { group: "Deals", title: "A deal has not moved", does: "It sat in one stage for a number of days", also: "pipeline opportunity stuck stale" },
+  "message.replied": { group: "Calls and messages", title: "They reply", does: "A text or email reply comes in", also: "sms answer response" },
+  "call.missed": { group: "Calls and messages", title: "A call is missed", does: "Nobody picked up one of your numbers", also: "phone" },
+  "appointment.booked": { group: "Appointments", title: "An appointment is booked", does: "A new appointment is set for a contact", also: "calendar booking visit" },
+  "appointment.changed": { group: "Appointments", title: "An appointment moves", does: "Its date or time changes", also: "calendar reschedule" },
+  "appointment.no_show": { group: "Appointments", title: "Someone does not show up", does: "An appointment is marked as a no-show", also: "calendar missed" },
+  "appointment.completed": { group: "Appointments", title: "An appointment is done", does: "An appointment is marked as completed", also: "calendar visit finished" },
+  "document.sent": { group: "Documents", title: "A document is sent to sign", does: "A document goes out for signature", also: "contract signature e-sign" },
+  "document.viewed": { group: "Documents", title: "A document is opened", does: "The signer opens a document sent for signature", also: "contract viewed" },
+  "document.signed": { group: "Documents", title: "A document is signed", does: "A document sent for signature is signed", also: "contract signature e-sign" },
+  "document.declined": { group: "Documents", title: "A document is declined", does: "A signer declines to sign", also: "contract refused" },
+  "payment.received": { group: "Money", title: "A payment comes in", does: "From any payment provider this business connected", also: "paid card" },
+  "payment.failed": { group: "Money", title: "A payment fails", does: "A card is declined or a payment does not go through", also: "declined" },
+  "payment.refunded": { group: "Money", title: "A payment is refunded", does: "Money goes back to the customer", also: "refund" },
+  "invoice.sent": { group: "Money", title: "An invoice is sent", does: "An invoice goes out to a contact", also: "bill" },
+  "invoice.viewed": { group: "Money", title: "An invoice is opened", does: "The customer opens an invoice for the first time", also: "bill viewed" },
+  "invoice.paid": { group: "Money", title: "An invoice is paid", does: "An invoice is paid in full", also: "bill" },
+  "invoice.overdue": { group: "Money", title: "An invoice is past due", does: "Checked every hour", also: "bill late overdue" },
+  "invoice.voided": { group: "Money", title: "An invoice is voided", does: "Here or at the payment provider", also: "bill cancelled" },
+  "agency.payment_failed": { group: "Money", title: "A client's payment to you fails", does: "A client's subscription payment to the agency does not go through", also: "agency subscription" },
+  "review.received": { group: "Reviews and connected apps", title: "A new review comes in", does: "A new Google review for this business", also: "google rating" },
+  "webhook.received": { group: "Reviews and connected apps", title: "A webhook comes in", does: "Another app sends data to one of this business's webhooks", also: "api integration" },
+  "a2p.status_changed": { group: "Reviews and connected apps", title: "Texting registration changes", does: "The texting registration is approved, refused or changes status", also: "a2p sms 10dlc" },
+  schedule: { group: "Time and by hand", title: "On a schedule", does: "Every day, or one day a month, at a set time", also: "daily monthly time recurring" },
+  manual: { group: "Time and by hand", title: "You start it", does: "From a contact page, or for a list of contacts", also: "manual by hand" },
+};
+
+export type TriggerPick = Pick & { kind: string };
+
+/** Every trigger of the catalog with its words, by group in TRIGGER_GROUPS's order, then in the order above. A trigger with no entry is left
+ *  out (the unit test makes sure there is none). */
+export function triggerPicks(): TriggerPick[] {
+  const known = new Set(listTriggers().map((t) => t.kind));
+  const order = Object.keys(PICKS);
+  return order
+    .filter((kind) => known.has(kind))
+    .map((kind) => ({ kind, ...PICKS[kind]! }))
+    .sort((a, b) => TRIGGER_GROUPS.indexOf(a.group) - TRIGGER_GROUPS.indexOf(b.group) || order.indexOf(a.kind) - order.indexOf(b.kind));
+}
+
+export const triggerPick = (kind: string): TriggerPick | undefined => (Object.hasOwn(PICKS, kind) ? { kind, ...PICKS[kind]! } : undefined);
+
+/** The picks whose title, sentence, group or search words hold every word typed (in any order, any case). */
+export function searchTriggerPicks(picks: TriggerPick[], term: string): TriggerPick[] {
+  const words = term.toLocaleLowerCase("en-US").split(/\s+/).filter(Boolean);
+  if (!words.length) return picks;
+  return picks.filter((pick) => {
+    const text = `${pick.title} ${pick.does} ${pick.group} ${pick.also ?? ""}`.toLocaleLowerCase("en-US");
+    return words.every((word) => text.includes(word));
+  });
+}
+
+/** A new workflow's name when none is typed: "When a new lead arrives"; a trigger that is not a clause keeps its title ("On a schedule"). */
+export function triggerWorkflowName(kind: string): string {
+  if (kind === "schedule") return "On a schedule";
+  if (kind === "manual") return "Started by hand";
+  const title = triggerPick(kind)?.title;
+  return title ? `When ${/^[A-Z](?![A-Z])/.test(title) ? title.charAt(0).toLowerCase() + title.slice(1) : title}` : "New workflow";
+}
+
+/** The params a new trigger of `kind` starts with: a schedule runs every day at 9:00 until it is changed; any other starts empty. */
+export const newTriggerParams = (kind: string): Record<string, unknown> => (kind === "schedule" ? { daily_at: "09:00" } : {});
