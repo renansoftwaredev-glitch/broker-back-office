@@ -131,11 +131,13 @@ afterAll(async () => {
 const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
 const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
 // a zone where texts may go now (the quiet window is 09:00-20:00, Sundays from 12:00)
-const openZone = () => {
-  const zone = ZONES.find((z) => hourIn(z) >= 12 && hourIn(z) <= 18);
-  if (!zone) throw new Error("no zone is between 12:00 and 18:59 now");
+const zoneWhere = (from: number, to: number) => {
+  const zone = ZONES.find((z) => hourIn(z) >= from && hourIn(z) <= to);
+  if (!zone) throw new Error(`no zone is between ${from}:00 and ${to}:59 now`);
   return zone;
 };
+const openZone = () => zoneWhere(12, 18);
+const nightZone = () => zoneWhere(0, 6); // inside the quiet window, so a text waits
 
 const missedCount = async (clientId: number) => fx.missedCalls(clientId);
 
@@ -485,7 +487,7 @@ test("disconnecting Twilio puts each number's calls back as they were", async ()
 
 // The missed-call template switched on for a client that texts (A2P approved), and a missed call from CALLER, whose new contact is put in
 // a zone where texts may go now (the caller's area code would pick New York, which may be in its quiet hours while the test runs).
-async function textBackClient(name: string) {
+async function textBackClient(name: string, zone = openZone) {
   const c = await callingClient(name);
   ok(await admin.from("messaging_settings").update({ a2p_status: "approved", a2p_provider: "twilio" }).eq("client_id", c.clientId).select("client_id"), "approve A2P");
   const hvac = loadAllPacks().find((p) => p.key === "hvac")!;
@@ -493,20 +495,21 @@ async function textBackClient(name: string) {
   const missed = async () => {
     const sid = callSid();
     await voice("in", callFields(c.account, c.number, sid), c.account.token);
-    ok(await admin.from("contacts").update({ timezone: openZone() }).eq("client_id", c.clientId).eq("phone", CALLER).select("id"), "set the zone");
+    ok(await admin.from("contacts").update({ timezone: zone() }).eq("client_id", c.clientId).eq("phone", CALLER).select("id"), "set the zone");
     await voice("status", callFields(c.account, c.number, sid, { CallStatus: "completed", CallDuration: "3" }), c.account.token);
   };
   const texts = () => twilio.requests.filter((r) => r.account === c.account.sid && /Messages\.json$/.test(r.path));
   return { ...c, workflowId, missed, texts };
 }
 
-test("a missed call gets one text back through Twilio, with the STOP line, then the alert and the call-back task; a second missed call within 20 minutes gets none", async () => {
+test("a missed call gets the alert and the call-back task, then one text back through Twilio with one STOP line; a second missed call within 20 minutes gets none", async () => {
   const c = await textBackClient("Text back");
   await c.missed();
   for (let i = 0; i < 3; i++) await tick();
   expect(c.texts()).toHaveLength(1);
   const sent = ok(await admin.from("messages").select("channel, purpose, status, body").eq("client_id", c.clientId), "read the messages");
-  expect(sent).toEqual([{ channel: "sms", purpose: "transactional", status: expect.any(String), body: expect.stringMatching(/^Sorry we missed your call at .+\. How can we help\?[\s\S]*STOP/) }]);
+  expect(sent).toEqual([{ channel: "sms", purpose: "transactional", status: expect.any(String), body: expect.stringMatching(/^Sorry we missed your call at .+\. How can we help\? Reply STOP to opt out\.$/) }]);
+  expect(sent[0]!.body?.match(/Reply STOP/g)).toHaveLength(1); // the template's own line; the send path does not add a second (review M2)
   expect(ok(await admin.from("consents").select("source, status").eq("client_id", c.clientId), "read the consents")).toEqual([{ source: "missed_call", status: "granted" }]);
   expect(ok(await admin.from("tasks").select("title").eq("client_id", c.clientId), "read the tasks")).toEqual([{ title: `Call back ${CALLER}` }]);
 
@@ -514,6 +517,17 @@ test("a missed call gets one text back through Twilio, with the STOP line, then 
   for (let i = 0; i < 2; i++) await tick();
   expect(c.texts()).toHaveLength(1);
   expect(ok(await admin.from("enrollments").select("id").eq("workflow_id", c.workflowId), "read the runs")).toHaveLength(1);
+});
+
+test("a missed call in quiet hours gives the alert and the call-back task at once, and the text waits (review I1)", async () => {
+  const c = await textBackClient("Text back quiet", nightZone);
+  await c.missed();
+  for (let i = 0; i < 3; i++) await tick();
+  expect(ok(await admin.from("notifications").select("text").eq("client_id", c.clientId), "read the alerts")).toEqual([{ text: `Missed call from ${CALLER}` }]);
+  expect(ok(await admin.from("tasks").select("title").eq("client_id", c.clientId), "read the tasks")).toEqual([{ title: `Call back ${CALLER}` }]);
+  expect(c.texts()).toEqual([]);
+  const run = ok(await admin.from("enrollments").select("status, node_id, error_code").eq("workflow_id", c.workflowId), "read the run");
+  expect(run).toEqual([{ status: "active", node_id: "n_sorry001", error_code: "QUIET_HOURS" }]);
 });
 
 test("a caller who texted STOP gets no text back, and still gets the alert and the call-back task", async () => {

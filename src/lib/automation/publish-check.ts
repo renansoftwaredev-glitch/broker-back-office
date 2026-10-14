@@ -78,8 +78,13 @@ export function publishErrors(def: WorkflowDefinition, fields?: { object: string
   const order = new Map(walkNodes(def).map(({ node }, index) => [node.id, index]));
   const triggerIds = new Set(def.triggers.map((trigger) => trigger.id));
   const callTrigger = def.triggers.some((trigger) => triggerSpec(trigger.kind)?.call);
-  // Task 93 (EN179): the missed-call reply. Only Missed call starts it, so its transactional texts may follow (the send gate's gate 1 agrees)
+  // Task 93 (EN179): the missed-call reply. Only Missed call starts it, so a transactional text may follow (the send gate's gate 1 agrees):
+  // one text, before any wait (EN197), so a caller gets one answer, at once
   const missedCallOnly = def.triggers.length > 0 && def.triggers.every((trigger) => trigger.kind === "call.missed");
+  const walked = walkNodes(def).map(({ node }) => node);
+  const firstText = walked.find((node) => node.type === "action" && actionSpec(node.kind)?.sends === "sms");
+  const firstWait = walked.findIndex((node) => node.type === "wait");
+  const replyId = firstText && (firstWait === -1 || walked.indexOf(firstText) < firstWait) ? firstText.id : null;
   // {{event.<name>}} is known only when every trigger carries it, because any one of them may start the run. A kind that is not registered carries nothing.
   const carried = def.triggers.map((trigger) => triggerSpec(trigger.kind)?.vars ?? []);
   const eventsKnown = new Set((carried[0] ?? []).filter((name) => carried.every((vars) => vars.includes(name))));
@@ -148,8 +153,14 @@ export function publishErrors(def: WorkflowDefinition, fields?: { object: string
       // A run for the whole business has no contact, so a message there could only fail (EN42; Task 9 fails it with NO_CONTACT).
       const without = NO_CONTACT[def.settings.subject];
       if (spec?.sends && without) add(node.id, "SEND_NEEDS_CONTACT", `A message needs a contact to send to, and this workflow runs for ${without}.`);
-      if (callTrigger && spec?.sends === "sms" && !(missedCallOnly && node.purpose === "transactional"))
-        add(node.id, "CALL_TRIGGER_SMS", "After a call, only the missed-call reply can text: a transactional text in a workflow that only Missed call starts.");
+      if (callTrigger && spec?.sends === "sms" && !(missedCallOnly && node.purpose === "transactional" && node.id === replyId))
+        add(
+          node.id,
+          "CALL_TRIGGER_SMS",
+          missedCallOnly && node.purpose === "transactional"
+            ? "A workflow started by Missed call sends one text, before any wait: this one sends another or sends it after a wait."
+            : "After a call, only the missed-call reply can text: a transactional text in a workflow that only Missed call starts.",
+        );
       // Task 76: these steps work on the run's contact (a calculation on a deal's field, on the run's own deal), so in a workflow without
       // one they could only fail (23514)
       const needsContact = node.kind === "workflow.start" || node.kind === "contact.set_dnd" || (node.kind === "workflow.remove" && params.from !== "this") || (node.kind === "calc" && params.object !== "deal");

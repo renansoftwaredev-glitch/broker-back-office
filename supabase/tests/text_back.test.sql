@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(21);
+select plan(22);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -119,6 +119,18 @@ set local role service_role;
 select pg_temp.missed((select a from fx), (select j from fx), 'CA3');
 reset role;
 select is(pg_temp.missed_consents((select j from fx)), 0::bigint, 'a caller whose latest SMS consent is revoked gets no consent row');
+
+-- review M1: a later marketing grant does not undo a revoked transactional consent
+insert into contacts (client_id, first_name, phone, timezone) select a, 'Max', '+13125550114', 'America/Chicago' from fx;
+insert into consents (client_id, contact_id, channel, purpose, status, source, captured_at)
+  select a, k.id, 'sms', v.p, v.s, 'form', now() - v.ago
+  from fx, contacts k, (values ('transactional', 'revoked', interval '2 days'), ('marketing', 'granted', interval '1 day')) v (p, s, ago)
+  where k.first_name = 'Max';
+set local role service_role;
+select pg_temp.missed((select a from fx), (select id from contacts where first_name = 'Max'), 'CA5');
+reset role;
+select is(pg_temp.missed_consents((select id from contacts where first_name = 'Max')), 0::bigint,
+  'a caller whose latest transactional SMS consent is revoked gets no consent row, even after a later marketing grant');
 
 -- a funding client: texts are status updates only (gate 2a), a missed call's reply is not one
 update messaging_settings set sms_provider = 'ghl', a2p_provider = 'ghl' where client_id = (select f from fx);

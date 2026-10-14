@@ -259,6 +259,18 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
     def([text("n_text001", "Thanks")], { triggers: [trigger("t_miss0001", "call.missed"), trigger("t_new0001", "contact.created")] }),
     one("n_text001", "CALL_TRIGGER_SMS"),
   ],
+  // EN197 (review M3): the missed-call reply is one text, before any wait
+  [
+    "CALL_TRIGGER_SMS: a second text after a missed call",
+    def([task("n_task001"), text("n_text001", "Sorry"), text("n_text002", "Still there?")], { triggers: [trigger("t_miss0001", "call.missed")] }),
+    one("n_text002", "CALL_TRIGGER_SMS"),
+  ],
+  [
+    "CALL_TRIGGER_SMS: the missed-call reply after a wait",
+    def([pause("n_wait0001", 20), text("n_text001", "Sorry")], { triggers: [trigger("t_miss0001", "call.missed")] }),
+    one("n_text001", "CALL_TRIGGER_SMS"),
+  ],
+  ["control: the missed-call reply, then a wait", def([text("n_text001", "Sorry"), pause("n_wait0001", 20)], { triggers: [trigger("t_miss0001", "call.missed")] }), []],
   // UNKNOWN_FIELD and UNKNOWN_TRIGGER (Task 73)
   ["UNKNOWN_FIELD: a condition on a field that does not exist", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("deal.colour", "eq", "red"))]), one("n_if00001", "UNKNOWN_FIELD")],
   ["UNKNOWN_FIELD: a record that does not exist", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("lead.score", "gte", 3))]), one("n_if00001", "UNKNOWN_FIELD")],
@@ -401,6 +413,13 @@ describe("publishErrors", () => {
     expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("run.trigger", "eq", "t_gone01"))]), "UNKNOWN_TRIGGER")).toBe("This condition names a trigger this workflow no longer has.");
     expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("contact.tags", "contains", ""))]), "CONDITION_EMPTY")).toBe("Enter a value in every condition of this step.");
     expect(messageOf(def([split("n_split01", [60, 30])]), "SPLIT_TOTAL")).toBe("The paths must add up to 100%.");
+  });
+
+  test("a missed-call workflow's second text, or one after a wait, says why in words (EN197)", () => {
+    const calls = { triggers: [trigger("t_miss0001", "call.missed")] };
+    expect(messageOf(def([text("n_text001", "A"), text("n_text002", "B")], calls), "CALL_TRIGGER_SMS")).toBe(
+      "A workflow started by Missed call sends one text, before any wait: this one sends another or sends it after a wait.",
+    );
   });
 
   test("UNKNOWN_EVENT names the event, for a wait and for a goal", () => {
