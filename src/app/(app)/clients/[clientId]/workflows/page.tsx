@@ -4,10 +4,12 @@ import { PageHeader } from "@/components/page-header";
 import { TemplateGallery } from "@/components/template-gallery";
 import { TriggerPicker } from "@/components/trigger-picker";
 import { buttonVariants } from "@/components/ui/button";
+import type { FolderPlace } from "@/components/workflow-folders";
 import { ListFilters, WorkflowList } from "@/components/workflow-list";
 import { triggerSpec } from "@/lib/automation/catalog";
+import { buildFolderTree, subtreeIds } from "@/lib/automation/folders";
 import { filterWorkflows, type ListParams, type ListStatus, parseListParams } from "@/lib/automation/list-filter";
-import { countNotAdded, isAgencyOwnClient, loadReadyMade, loadWorkflows } from "@/lib/automation/load";
+import { countNotAdded, isAgencyOwnClient, loadFolders, loadReadyMade, loadWorkflows } from "@/lib/automation/load";
 import { needsLines, problemLines, type ProblemRow } from "@/lib/automation/problems";
 import { getClientPowers, parseId, row, rows as resultRows } from "@/lib/data/load";
 import { formatCount } from "@/lib/format";
@@ -22,30 +24,45 @@ export const metadata = { title: "Workflows" };
 // never contact data), so a bookmark is a saved view; the trash only in the Deleted view.
 // Task 95b (direction §2.1): a header with one sentence of purpose and New workflow (pinned to the bottom on a phone), views with how many
 // each opens, and under the list a way to the ready-made workflows the client has not added.
+// Task 97: folders beside the list. ?folder= is a folder's id (its subfolders' workflows too, unless sub=0) or "none"; the views, their
+// counts and the search work inside it. New workflow from inside a folder saves into it.
 export default async function WorkflowsPage({ params, searchParams }: PageProps<"/clients/[clientId]/workflows">) {
   const clientId = parseId((await params).clientId);
   const asked = parseListParams(await searchParams);
   const supabase = await createServerSupabase();
-  const [all, powers, settings, problems, readyMade] = await Promise.all([
+  const [all, powers, settings, problems, readyMade, folderRows] = await Promise.all([
     loadWorkflows(clientId, { deleted: asked.status === "deleted" }),
     getClientPowers(clientId),
     supabase.from("messaging_settings").select("paused_reason").eq("client_id", clientId).maybeSingle(),
     supabase.rpc("workflow_problems", { p_client_id: clientId }),
     countNotAdded(clientId),
+    loadFolders(clientId),
   ]);
   const live = all.filter((w) => w.deleted === null);
   // a client with no workflow yet gets the start page in place of the list (Task 95m)
+  // (or empty folders: then the list and its folders show)
   const startHere =
-    live.length === 0 && asked.status !== "deleted" ? { ready: await loadReadyMade(clientId), agencyOwn: await isAgencyOwnClient(supabase, clientId) } : null;
-  const folders = [...new Set(live.flatMap((w) => (w.folder === null ? [] : [w.folder])))].sort((a, b) => a.localeCompare(b, "en"));
+    live.length === 0 && folderRows.length === 0 && asked.status !== "deleted"
+      ? { ready: await loadReadyMade(clientId), agencyOwn: await isAgencyOwnClient(supabase, clientId) }
+      : null;
   const label = (kind: string) => triggerSpec(kind)?.label ?? "A trigger";
   const kinds = [...new Set(live.flatMap((w) => w.kinds))].sort((a, b) => label(a).localeCompare(label(b), "en"));
-  // a folder or trigger no workflow has is dropped too, never echoed back
-  const { folder, trigger, ...rest } = asked;
-  const filters: ListParams = { ...rest, ...(folder && folders.includes(folder) ? { folder } : {}), ...(trigger && kinds.includes(trigger) ? { trigger } : {}) };
-  const shown = filterWorkflows(all, filters);
-  // each view's count is the list that view opens with the same search and selects; Deleted's is not loaded unless it is open
-  const count = (status: ListStatus | undefined) => filterWorkflows(all, { ...filters, status }).length;
+  // workflows per folder, outside the trash; a folder the client does not have, or a trigger no workflow has, is dropped, never echoed back
+  const counted = new Map<number | null, number>();
+  for (const w of live) counted.set(w.folderId, (counted.get(w.folderId) ?? 0) + 1);
+  const tree = buildFolderTree(folderRows, counted);
+  const { folder, trigger, sub, ...rest } = asked;
+  const node = folder && folder !== "none" ? tree.byId.get(Number(folder)) : undefined;
+  const place: FolderPlace = folder === "none" ? { kind: "none" } : node ? { kind: "folder", id: node.id } : { kind: "all" };
+  const filters: ListParams = {
+    ...rest,
+    ...(place.kind === "none" ? { folder: "none" } : node ? { folder: String(node.id), ...(sub === false ? { sub } : {}) } : {}),
+    ...(trigger && kinds.includes(trigger) ? { trigger } : {}),
+  };
+  const scope = place.kind === "none" ? new Set([null]) : node ? new Set(sub === false ? [node.id] : subtreeIds(node)) : undefined;
+  const shown = filterWorkflows(all, filters, scope);
+  // each view's count is the list that view opens with the same search, selects and folder; Deleted's is not loaded unless it is open
+  const count = (status: ListStatus | undefined) => filterWorkflows(all, { ...filters, status }, scope).length;
   const views: { status?: ListStatus; words: string; count: number | null }[] = [
     { words: "All", count: count(undefined) },
     { status: "on", words: "On", count: count("on") },
@@ -71,7 +88,7 @@ export default async function WorkflowsPage({ params, searchParams }: PageProps<
         intro="Workflows do your follow-up on their own: texts, emails, tasks and reminders that run when something happens."
         actions={
           <Link
-            href={`${base}/new`}
+            href={`${base}/new${node ? `?folder=${node.id}` : ""}`}
             data-pinned-bar
             className={`${buttonVariants()} max-md:fixed max-md:inset-x-4 max-md:bottom-4 max-md:z-20 max-md:h-12 max-md:shadow-md`}
           >
@@ -85,7 +102,7 @@ export default async function WorkflowsPage({ params, searchParams }: PageProps<
         rows={shown}
         total={live.length}
         deleted={filters.status === "deleted"}
-        folders={folders}
+        folders={startHere ? null : { records: folderRows, counts: [...counted], place, base, params: filters }}
         canManage={powers.admin}
         pausedReason={row(settings, "load the sending settings")?.paused_reason ?? null}
         problems={[...problemLines(problemRows, live, clientId), ...needsLines(live, clientId)]}
@@ -113,7 +130,15 @@ export default async function WorkflowsPage({ params, searchParams }: PageProps<
         }
         more={more}
         // nothing to filter yet: no views, search or trigger select above the start page (95-3 review m9)
-        filters={startHere ? null : <ListFilters base={base} filters={filters} views={views} folders={folders} triggers={kinds.map((kind) => ({ kind, label: label(kind) }))} />}
+        filters={startHere ? null : (
+            <ListFilters
+              base={base}
+              filters={filters}
+              views={views}
+              triggers={kinds.map((kind) => ({ kind, label: label(kind) }))}
+              folder={node ? { name: node.name, subfolders: node.children.length > 0 } : null}
+            />
+          )}
       />
     </div>
   );

@@ -11,7 +11,7 @@ import { CODE_MESSAGES, dbFailure } from "@/lib/actions/common";
 import { parseDefinition } from "@/lib/automation/definition";
 import { splitPath, splitSeed } from "@/lib/automation/split";
 import {
-  addTemplate, cancelBulkAdd, createDraftWorkflow, createWorkflow, deleteWorkflow, duplicateWorkflow, findContactRuns, moveRunsToCurrent, moveToFolder, previewBulkAdd, publishWorkflow, removeRuns, restoreWorkflow,
+  addTemplate, cancelBulkAdd, createDraftWorkflow, createFolder, createWorkflow, deleteFolder, deleteWorkflow, duplicateWorkflow, findContactRuns, moveFolder, moveRunsToCurrent, moveToFolder, previewBulkAdd, renameFolder, publishWorkflow, removeRuns, restoreWorkflow,
   restoreWorkflowVersion, retryRuns, runWorkflowTest, saveWorkflowDraft, setWorkflowEnabled, skipRuns, startBulkAdd, startManualRun, markReplied,
 } from "@/lib/actions/workflows";
 import { loadAllPacks } from "@/lib/packs/load";
@@ -477,7 +477,7 @@ function member(role = "owner") {
   fake.ok("agency_members.select", { role });
 }
 const ready = draftOf([task("Call them")]);
-type Inserted = { client_id: number; name: string; draft: unknown; folder?: string | null };
+type Inserted = { client_id: number; name: string; draft: unknown; folder_id?: number | null };
 
 test("createDraftWorkflow creates the workflow switched off and unpublished", async () => {
   member();
@@ -524,8 +524,8 @@ test("createDraftWorkflow refuses staff, a bad name or client, and a draft too l
   expect(await createDraftWorkflow({ client_id: 7, name: "x", draft: ready })).toMatchObject({ ok: false });
 });
 
-function source(draft: unknown, name = "Lead follow-up", folder: string | null = "Sales") {
-  fake.ok("workflows.select", { id: 5, client_id: 7, name, draft, folder, updated_at: BASE, clients: { pack_key: "hvac" } });
+function source(draft: unknown, name = "Lead follow-up", folder_id: number | null = 40) {
+  fake.ok("workflows.select", { id: 5, client_id: 7, name, draft, folder_id, updated_at: BASE, clients: { pack_key: "hvac" } });
 }
 
 test("Duplicate makes a copy named as one, off and unpublished, for the source's client", async () => {
@@ -541,10 +541,10 @@ test("Duplicate makes a copy named as one, off and unpublished, for the source's
   const payload = fake.one("workflows.insert").payload as Inserted;
   // the client is the source row's; only the name, the client, the draft and the folder are written: no key, no enabled_at, no versions, no
   // runs. The copy lands in the original's folder, as GoHighLevel's does (EN79).
-  expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "folder", "name"]);
+  expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "folder_id", "name"]);
   expect(payload.client_id).toBe(7);
   expect(payload.name).toBe("Lead follow-up (copy)");
-  expect(payload.folder).toBe("Sales");
+  expect(payload.folder_id).toBe(40);
   // the stored draft is exactly the schema's reading of the original: nothing added, nothing dropped, defaults filled in
   const parsed = parseDefinition(original, "draft");
   expect(parsed.ok).toBe(true);
@@ -591,7 +591,7 @@ test("Duplicate copies a draft with an unfinished step, and the copy cannot be p
   const payload = fake.one("workflows.insert").payload as Inserted;
   expect(payload.name).toBe("Lead follow-up (copy)");
   expect(payload.draft).toMatchObject({ nodes: unfinished.nodes }); // both unfinished steps came across, as they were
-  expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "folder", "name"]);
+  expect(Object.keys(payload).sort()).toEqual(["client_id", "draft", "folder_id", "name"]);
 
   // the copy, as the database now holds it, is refused by the publish checks: nothing is published
   fake.reset();
@@ -921,26 +921,117 @@ test("restoring a version into a deleted workflow's draft says to restore the wo
   expect(fake.all("workflows.select")).toEqual([]); // nothing read after the refusal
 });
 
-test("moving a workflow to a folder writes the folder and nothing else; row-level security decides who may", async () => {
-  fake.ok("workflows.update", [{ id: 5 }]);
-  expect(await moveToFolder({ id: 5, folder: "  Sales " })).toEqual({ ok: true, data: { id: 5 } });
+// Task 97: workflows move by folder id, one or many at once; folders are records owners and admins manage
+test("moving workflows to a folder writes the folder and nothing else; row-level security decides who may", async () => {
+  fake.ok("workflows.update", [{ id: 5 }, { id: 6 }]);
+  expect(await moveToFolder({ ids: [5, 6], folder_id: 40 })).toEqual({ ok: true, data: { count: 2 } });
   const call = fake.one("workflows.update");
-  expect(call.payload).toEqual({ folder: "Sales" });
-  expect(call.filters).toEqual(expect.arrayContaining([["eq", "id", 5], ["is", "deleted_at", null]]));
+  expect(call.payload).toEqual({ folder_id: 40 });
+  expect(call.filters).toEqual(expect.arrayContaining([["in", "id", [5, 6]], ["is", "deleted_at", null]]));
   expect(fake.calls.map((c) => c.key)).toEqual(["workflows.update"]); // no admin check: whoever may edit the workflow may move it
   // out of its folder
   fake.reset();
   fake.ok("workflows.update", [{ id: 5 }]);
-  expect(await moveToFolder({ id: 5, folder: null })).toEqual({ ok: true, data: { id: 5 } });
-  expect(fake.one("workflows.update").payload).toEqual({ folder: null });
-  // a name of 1 to 60 characters (an emoji is one)
-  expect(await moveToFolder({ id: 5, folder: "  " })).toMatchObject({ ok: false, fieldErrors: { folder: "Enter a folder name" } });
-  expect(await moveToFolder({ id: 5, folder: "x".repeat(61) })).toMatchObject({ ok: false, fieldErrors: { folder: "Use 60 characters or fewer" } });
-  expect(await moveToFolder({ id: 5, folder: "😀".repeat(60) })).toMatchObject({ ok: true });
-  // a workflow in the trash, or one the member cannot edit, is not found
+  expect(await moveToFolder({ ids: [5], folder_id: null })).toEqual({ ok: true, data: { count: 1 } });
+  expect(fake.one("workflows.update").payload).toEqual({ folder_id: null });
+  // ids are checked, and a list repeats no id
+  expect(await moveToFolder({ ids: [], folder_id: 40 })).toMatchObject({ ok: false });
+  expect(await moveToFolder({ ids: [0], folder_id: 40 })).toMatchObject({ ok: false });
+  expect(await moveToFolder({ ids: Array.from({ length: 501 }, (_, i) => i + 1), folder_id: 40 })).toMatchObject({ ok: false });
+  fake.reset();
+  fake.ok("workflows.update", [{ id: 5 }]);
+  await moveToFolder({ ids: [5, 5], folder_id: 40 });
+  expect(fake.one("workflows.update").filters).toContainEqual(["in", "id", [5]]);
+  // none moved (in the trash, or not the member's to edit): not found; a folder of another client or gone, in words
   fake.reset();
   fake.ok("workflows.update", []);
-  expect(await moveToFolder({ id: 5, folder: "Sales" })).toEqual({ ok: false, error: "Workflow not found." });
+  expect(await moveToFolder({ ids: [5], folder_id: 40 })).toEqual({ ok: false, error: "Workflow not found." });
+  fake.fail("workflows.update", failure("23503"));
+  expect(await moveToFolder({ ids: [5], folder_id: 99 })).toEqual({ ok: false, error: "That folder is not there any more. Reload the page." });
+});
+
+test("owners and admins create, rename and move folders; a taken name and a fourth level are said in words", async () => {
+  member();
+  fake.ok("workflow_folders.insert", [{ id: 41 }]);
+  expect(await createFolder({ client_id: 7, name: "  Facebook ads ", parent_id: 40 })).toEqual({ ok: true, data: { id: 41 } });
+  expect(fake.one("workflow_folders.insert").payload).toEqual({ client_id: 7, name: "Facebook ads", parent_id: 40 });
+  expect(await createFolder({ client_id: 7, name: " ", parent_id: null })).toMatchObject({ ok: false, fieldErrors: { name: "Enter a folder name" } });
+  expect(await createFolder({ client_id: 7, name: "x".repeat(61), parent_id: null })).toMatchObject({ ok: false, fieldErrors: { name: "Use 60 characters or fewer" } });
+  expect(await createFolder({ client_id: 7, name: "😀".repeat(60), parent_id: null })).toMatchObject({ ok: true });
+  fake.fail("workflow_folders.insert", failure("23505"));
+  expect(await createFolder({ client_id: 7, name: "Leads", parent_id: null })).toEqual({
+    ok: false,
+    error: "A folder with this name is already there. Choose another name.",
+    fieldErrors: { name: "A folder with this name is already there. Choose another name." },
+  });
+  fake.fail("workflow_folders.insert", failure("WF010"));
+  expect(await createFolder({ client_id: 7, name: "Deep", parent_id: 43 })).toEqual({ ok: false, error: "Folders go 3 levels deep at most. Choose a folder higher up." });
+
+  // rename and move read the folder's client first, then check the role
+  fake.reset();
+  fake.ok("workflow_folders.select", { client_id: 7 });
+  member("admin");
+  fake.ok("workflow_folders.update", [{ id: 41 }]);
+  expect(await renameFolder({ id: 41, name: " Ads " })).toEqual({ ok: true, data: { id: 41 } });
+  expect(fake.one("workflow_folders.update").payload).toEqual({ name: "Ads" });
+  expect(fake.one("clients.select").filters).toContainEqual(["eq", "id", 7]);
+  fake.fail("workflow_folders.update", failure("23505"));
+  expect(await renameFolder({ id: 41, name: "Leads" })).toMatchObject({ ok: false, fieldErrors: { name: "A folder with this name is already there. Choose another name." } });
+  fake.reset();
+  fake.ok("workflow_folders.select", { client_id: 7 });
+  member();
+  fake.ok("workflow_folders.update", [{ id: 41 }]);
+  expect(await moveFolder({ id: 41, parent_id: null })).toEqual({ ok: true, data: { id: 41 } });
+  expect(fake.one("workflow_folders.update").payload).toEqual({ parent_id: null });
+  fake.fail("workflow_folders.update", failure("WF011"));
+  expect(await moveFolder({ id: 41, parent_id: 42 })).toEqual({ ok: false, error: "A folder cannot go inside itself or one of its own subfolders." });
+  fake.fail("workflow_folders.update", failure("23505"));
+  expect(await moveFolder({ id: 41, parent_id: 42 })).toEqual({ ok: false, error: "A folder with this name is already there. Rename one of them first." });
+  fake.reset();
+  fake.ok("workflow_folders.select", null);
+  expect(await renameFolder({ id: 41, name: "Ads" })).toEqual({ ok: false, error: "That folder is not there any more. Reload the page." });
+
+  // staff are refused before anything is written
+  fake.reset();
+  member("staff");
+  expect(await createFolder({ client_id: 7, name: "Mine", parent_id: null })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  fake.ok("workflow_folders.select", { client_id: 7 });
+  expect(await renameFolder({ id: 41, name: "Mine" })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  expect(await moveFolder({ id: 41, parent_id: null })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  expect(fake.calls.filter((c) => c.key.endsWith(".insert") || c.key.endsWith(".update"))).toEqual([]);
+});
+
+test("deleting a folder asks the database, which moves its contents up one level; no workflow is deleted", async () => {
+  fake.ok("rpc.workflow_folder_delete", null);
+  expect(await deleteFolder({ id: 41 })).toEqual({ ok: true, data: null });
+  expect(fake.one("rpc.workflow_folder_delete").payload).toEqual({ p_folder_id: 41 });
+  expect(fake.calls.filter((c) => c.key.startsWith("workflows."))).toEqual([]);
+  fake.fail("rpc.workflow_folder_delete", failure("CR007"));
+  expect(await deleteFolder({ id: 41 })).toEqual({ ok: false, error: CODE_MESSAGES.CR007 });
+  fake.fail("rpc.workflow_folder_delete", failure("23505"));
+  expect(await deleteFolder({ id: 41 })).toEqual({ ok: false, error: "A subfolder has the same name as a folder one level up. Rename one of them first." });
+  expect(await deleteFolder({ id: 0 })).toMatchObject({ ok: false });
+});
+
+// Task 97: the start page saves a new workflow in the folder it came from; Duplicate keeps the original's (above)
+test("a new workflow or an added template can go straight into a folder", async () => {
+  fake.ok("workflows.insert", [{ id: 12 }]);
+  await createWorkflow({ client_id: 7, trigger_kind: "lead.received", folder_id: 40 });
+  expect(fake.one("workflows.insert").payload).toMatchObject({ folder_id: 40 });
+  fake.reset();
+  fake.ok("workflows.insert", [{ id: 12 }]);
+  await createWorkflow({ client_id: 7, trigger_kind: "lead.received" });
+  expect(Object.keys(fake.one("workflows.insert").payload as object)).not.toContain("folder_id");
+  fake.reset();
+  templateReads("hvac");
+  fake.ok("workflows.insert", [{ id: 31 }]);
+  expect(await addTemplate({ client_id: 7, template_key: "speed_to_lead", folder_id: 40 })).toMatchObject({ ok: true });
+  expect(fake.one("workflows.insert").payload).toMatchObject({ key: "speed_to_lead", folder_id: 40 });
+  fake.reset();
+  templateReads("hvac");
+  fake.fail("workflows.insert", failure("23503"));
+  expect(await addTemplate({ client_id: 7, template_key: "speed_to_lead", folder_id: 99 })).toEqual({ ok: false, error: "That folder is not there any more. Reload the page." });
+  expect(await createWorkflow({ client_id: 7, folder_id: 0 })).toMatchObject({ ok: false });
 });
 
 test("Retry and Skip refuse the runs of a deleted workflow in words; Remove still ends them (EN78)", async () => {

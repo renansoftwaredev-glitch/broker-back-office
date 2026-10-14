@@ -13,6 +13,7 @@ import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition, walkNodes } from "./definition";
 import { bulkState, describeEvent, FORMER_MEMBER, reasonText, reviewSubject, runStatus, startReason, stepLabel, stepName } from "./describe";
 import { agencyOnly, agencyOnlyKeys, type GalleryTemplate, galleryFor, latestPacks, packTemplateKeys, recordNeeds, startsWords, whenWords } from "./gallery";
+import type { FolderRecord } from "./folders";
 import { GOALS, type Goal, templateGoal } from "./goals";
 import { connectionProviders, emailReady, type NeedsStatus, placeholderGaps, type Sending, workflowHints, workflowNeeds } from "./needs";
 import type { PlaceholderContext } from "./placeholders";
@@ -41,7 +42,7 @@ export type WorkflowRow = {
   hints: string[]; // said under Ready; they stop nothing (workflowHints)
   // the draft differs from the live version (EN54)
   unpublished: boolean;
-  folder: string | null;
+  folderId: number | null; // Task 97
   // in the trash: "Deleted Oct 9 · removed for good Jan 7" (Task 78)
   deleted: string | null;
 };
@@ -121,7 +122,7 @@ const draftOf = (raw: unknown): WorkflowDefinition | null => {
 // its draft; a draft that differs from the live version is marked (EN54); both are read as drafts first, so they compare in one shape.
 export async function loadWorkflows(clientId: number, { deleted = false }: { deleted?: boolean } = {}): Promise<WorkflowRow[]> {
   const supabase = await createServerSupabase();
-  const query = supabase.from("workflows").select("id, name, enabled, draft, current_version_id, folder, deleted_at").eq("client_id", clientId);
+  const query = supabase.from("workflows").select("id, name, enabled, draft, current_version_id, folder_id, deleted_at").eq("client_id", clientId);
   const [client, workflowRows, countRows, facts, pipelineRows, stageRows] = await Promise.all([
     getClient(clientId),
     (deleted ? query : query.is("deleted_at", null)).order("name").order("id"),
@@ -162,10 +163,16 @@ export async function loadWorkflows(clientId: number, { deleted = false }: { del
       hints: def ? workflowHints(def, { ...facts.status, gaps: [] }) : [],
       // both read the same way first, so only a real change counts (defaults filled in, keys in one order)
       unpublished: !!live && JSON.stringify(draftOf(live.definition)) !== JSON.stringify(draftOf(w.draft)),
-      folder: w.folder ?? null,
+      folderId: w.folder_id,
       deleted: w.deleted_at ? deletedWords(w.deleted_at, client.timezone) : null,
     };
   });
+}
+
+/** The client's workflow folders (Task 97), through row-level security: every member reads them. */
+export async function loadFolders(clientId: number): Promise<FolderRecord[]> {
+  const supabase = await createServerSupabase();
+  return rows(await supabase.from("workflow_folders").select("id, parent_id, name, position").eq("client_id", clientId), "load the folders");
 }
 
 /** Where the client stands with a template: not added, added (its workflow), or its workflow is in Deleted (it keeps its key for 90 days). */

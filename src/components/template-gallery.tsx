@@ -22,7 +22,8 @@ import { formatCount } from "@/lib/format";
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
 const STRIP_MAX = 5; // step icons on a card's strip; more are counted ("+3")
 
-export function TemplateGallery({ clientId, heading, own, other }: { clientId: number; heading: string; own: ReadyMade[]; other: ReadyMade[] }) {
+// Task 97: `folder` is where "Use this" saves the workflow (null: no folder).
+export function TemplateGallery({ clientId, heading, own, other, folder = null }: { clientId: number; heading: string; own: ReadyMade[]; other: ReadyMade[]; folder?: number | null }) {
   const headingId = useId();
   const [goal, setGoal] = useState<Goal | null>(null);
   const goals = GOALS.filter((g) => [...own, ...other].some((card) => card.goal === g));
@@ -46,7 +47,7 @@ export function TemplateGallery({ clientId, heading, own, other }: { clientId: n
         </div>
       )}
       {shown(own).length ? (
-        <Cards clientId={clientId} cards={shown(own)} />
+        <Cards clientId={clientId} cards={shown(own)} folder={folder} />
       ) : (
         <p className="meta">No ready-made workflow matches. Build your own from what starts it.</p>
       )}
@@ -56,7 +57,7 @@ export function TemplateGallery({ clientId, heading, own, other }: { clientId: n
             From other industries ({formatCount(shown(other).length)})
           </summary>
           <div className="mt-3">
-            <Cards clientId={clientId} cards={shown(other)} />
+            <Cards clientId={clientId} cards={shown(other)} folder={folder} />
           </div>
         </details>
       )}
@@ -64,10 +65,10 @@ export function TemplateGallery({ clientId, heading, own, other }: { clientId: n
   );
 }
 
-function Cards({ clientId, cards }: { clientId: number; cards: ReadyMade[] }) {
+function Cards({ clientId, cards, folder }: { clientId: number; cards: ReadyMade[]; folder: number | null }) {
   return (
     <ul className="grid min-w-0 gap-4 md:grid-cols-2">
-      {cards.map((card) => <GoalCard key={card.key} clientId={clientId} card={card} />)}
+      {cards.map((card) => <GoalCard key={card.key} clientId={clientId} card={card} folder={folder} />)}
     </ul>
   );
 }
@@ -115,7 +116,7 @@ function StateChip({ card }: { card: ReadyMade }) {
 
 // Use this (or Add a copy) in one click, as a form sent by POST: it lands switched off, as a draft, and opens with "Added as a draft". A
 // refusal is said on the card, in its live region, and focus stays on the button (it stays focusable while it works).
-function GoalCard({ clientId, card }: { clientId: number; card: ReadyMade }) {
+function GoalCard({ clientId, card, folder }: { clientId: number; card: ReadyMade; folder: number | null }) {
   const router = useRouter();
   const ids = useId();
   const [open, setOpen] = useState(false);
@@ -125,7 +126,7 @@ function GoalCard({ clientId, card }: { clientId: number; card: ReadyMade }) {
   async function add() {
     setBusy(true);
     setRefusal(null);
-    const result = await addTemplate({ client_id: clientId, template_key: card.key }).catch(() => ({ ok: false as const, error: UNREACHABLE }));
+    const result = await addTemplate({ client_id: clientId, template_key: card.key, folder_id: folder }).catch(() => ({ ok: false as const, error: UNREACHABLE }));
     if (result.ok) return router.push(`/clients/${clientId}/workflows/${result.data.id}?added=1`); // leaving: the card stays busy
     setBusy(false);
     setRefusal(`${card.title} was not added: ${result.error}`);

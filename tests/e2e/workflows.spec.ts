@@ -109,7 +109,7 @@ test.describe.serial("workflows", () => {
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Speed to lead/ }) });
     await expect(row.getByRole("rowheader")).toHaveText("Speed to leadWhen a new lead arrives · 6 steps");
     await expect(row.getByRole("switch", { name: "Speed to lead is off" })).not.toBeChecked();
-    await expect(row.getByRole("cell").first()).toHaveText("OffVersion 1");
+    await expect(row.getByRole("cell").nth(1)).toHaveText("OffVersion 1");
     // a new client has no email sender chosen yet (EN55), no texting (its texts go by email until then, Task 30), no webhook and no
     // business phone: the setup chip says how many, and opens the list (Task 95b)
     await row.getByRole("button", { name: "5 to set up for Speed to lead" }).click();
@@ -259,21 +259,21 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Lead follow-up/ }) });
     await expect(row.getByRole("rowheader")).toHaveText("Lead follow-upWhen you start it from a contact · 2 steps");
-    await expect(row.getByRole("cell").first()).toHaveText("OffVersion 2Changes not published");
+    await expect(row.getByRole("cell").nth(1)).toHaveText("OffVersion 2Changes not published");
     await row.getByRole("link", { name: "Lead follow-up" }).click();
     await hydrated(page);
     await publishIt(page);
     await expect(page.getByText("Published version 3")).toBeVisible();
     await backToList(page);
     await expect(row.getByRole("rowheader")).toHaveText('Lead follow-upWhen you start it from a contact, or the tag "vip" is added to a contact · 2 steps');
-    await expect(row.getByRole("cell")).toHaveText(["OffVersion 3", "Not run yet", "Ready", "", ""]);
+    await expect(row.getByRole("cell")).toHaveText(["Select Lead follow-up", "OffVersion 3", "Not run yet", "Ready", "", ""]);
   });
 
   test("staff cannot see the switch or publish", async ({ page }) => {
     await loginWithMfa(page, staff);
     await open(page, `/clients/${clientId}/workflows`);
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Lead follow-up/ }) });
-    await expect(row.getByRole("cell").first()).toHaveText("OffVersion 3");
+    await expect(row.getByRole("cell").nth(1)).toHaveText("OffVersion 3");
     await expect(page.getByRole("switch")).toHaveCount(0);
     await expect(page.getByRole("columnheader", { name: "On or off" })).toHaveCount(0);
     await row.getByRole("button", { name: "Actions for Lead follow-up" }).click();
@@ -323,7 +323,7 @@ test.describe.serial("workflows", () => {
     const draft = page.getByRole("switch", { name: "Staff draft is off" });
     await expect(draft).toBeDisabled();
     await expect(draft).toHaveAccessibleDescription("Publish to switch it on");
-    await expect(page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Staff draft/ }) }).getByRole("cell").first()).toHaveText("DraftNot published");
+    await expect(page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Staff draft/ }) }).getByRole("cell").nth(1)).toHaveText("DraftNot published");
   });
 
   test("the list counts runs and names the workflows with failed runs", async ({ page }) => {
@@ -334,9 +334,9 @@ test.describe.serial("workflows", () => {
       "1 workflow has failed runs: Lead follow-up. Retry, skip or remove them in the run log.",
     );
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Lead follow-up/ }) });
-    await expect(row.getByRole("cell").nth(1)).toContainText("1 active · 1 waiting · 1 failed");
+    await expect(row.getByRole("cell").nth(2)).toContainText("1 active · 1 waiting · 1 failed");
     await expect(row.getByRole("link", { name: "1 failed runs of Lead follow-up" })).toHaveAttribute("href", `/clients/${clientId}/workflows/${workflowId}/runs?status=failed`);
-    await expect(row.getByRole("cell").nth(1)).toContainText(/Last run [A-Z][a-z]{2} \d{1,2}, \d{4}/);
+    await expect(row.getByRole("cell").nth(2)).toContainText(/Last run [A-Z][a-z]{2} \d{1,2}, \d{4}/);
   });
 
   test("an owner restores an older version, edits it, publishes, and moves the running contacts to it", async ({ page }) => {
@@ -663,8 +663,8 @@ test.describe.serial("workflows", () => {
     await backToList(page);
     const copy = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Lead follow-up \(copy\)/ }) });
     await expect(copy.getByRole("switch", { name: "Lead follow-up (copy) is off" })).not.toBeChecked();
-    await expect(copy.getByRole("cell").first()).toHaveText("DraftNot published");
-    await expect(copy.getByRole("cell").nth(1)).toHaveText("Not run yet"); // no run came across
+    await expect(copy.getByRole("cell").nth(1)).toHaveText("DraftNot published");
+    await expect(copy.getByRole("cell").nth(2)).toHaveText("Not run yet"); // no run came across
   });
 
   // Task 68: "Assign an owner" takes turns by shares, set on the card itself: tick two people and type 2 beside one of them.
@@ -1390,15 +1390,14 @@ test.describe.serial("workflows", () => {
     await axe(page);
   });
 
-  // Task 78: an owner finds a workflow by typing part of its name, files it in a folder (a new one from the row's menu, then an existing one
-  // in two clicks) and filters by it. The filters live in the address, which a bookmark keeps: names, statuses, folders and trigger kinds
-  // only, and anything else is dropped. "Needs attention" says its rule in words, and its count is the list it opens.
+  // Task 78: an owner finds a workflow by typing part of its name and filters by view. The filters live in the address, which a bookmark
+  // keeps: names, statuses, folders and trigger kinds only, and anything else is dropped. "Needs attention" says its rule in words, and its count is the list it opens.
   const workflowsTable = (page: Page) => page.getByRole("table", { name: "Workflows" });
   // the connection drops for server actions only (fix round 1, M3): every POST that carries a Next action is aborted
   const offline = (route: Route) => (route.request().method() === "POST" && route.request().headers()["next-action"] ? route.abort() : route.fallback());
   const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
   const workflowNames = (page: Page) => workflowsTable(page).locator("tbody th[scope=row] a");
-  test("an owner moves a workflow into a folder and filters by it; the URL holds filters only", async ({ page }) => {
+  test("an owner finds a workflow by name and filters by view; the URL holds filters only", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);
     const find = page.getByRole("search", { name: "Find workflows" });
@@ -1406,40 +1405,25 @@ test.describe.serial("workflows", () => {
     await find.getByLabel("Search workflows").fill("review ask");
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows\\?q=review\\+ask$`));
     await expect(workflowNames(page)).toHaveText(["Review ask"]);
+    await find.getByLabel("Search workflows").fill("");
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows$`));
 
-    // a new folder from the row's menu
-    await page.getByRole("button", { name: "Actions for Review ask" }).click();
-    await page.getByRole("menuitem", { name: "New folder…" }).click();
-    const dialog = page.getByRole("dialog", { name: "Move Review ask to a new folder" });
-    await dialog.getByLabel("Folder name").fill("Sales");
-    await dialog.getByRole("button", { name: "Move", exact: true }).click();
-    await expect(page.getByText("Moved Review ask to Sales.", { exact: true })).toBeVisible();
-
-    // another workflow joins it in two clicks, by keyboard too
-    await open(page, `/clients/${clientId}/workflows`);
-    await page.getByRole("button", { name: "Actions for Not by hand" }).focus();
-    await page.keyboard.press("Enter");
-    await page.getByRole("menuitem", { name: "Sales" }).click();
-    await expect(page.getByText("Moved Not by hand to Sales.", { exact: true })).toBeVisible();
-    await expect(workflowsTable(page).locator("th[scope=rowgroup]")).toHaveText(["No folder", "Sales"]);
-
-    // filtered by folder (applies on change) and the Off view: the address holds the filters and nothing else
-    await find.getByLabel("Folder").selectOption("Sales");
-    await expect(page).toHaveURL(/\?folder=Sales$/);
+    // the Off view: the address holds the filters and nothing else, and a bookmark of it is a saved view
     await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: /^Off \d+$/ }).click();
-    await expect(workflowNames(page)).toHaveText(["Not by hand"]);
+    await expect(page).toHaveURL(/\?status=off$/);
+    await expect(workflowNames(page).filter({ hasText: "Not by hand" })).toHaveCount(1);
     const url = new URL(page.url());
-    expect([...url.searchParams.entries()]).toEqual([["status", "off"], ["folder", "Sales"]]);
-    // a bookmark of it is a saved view
     await open(page, url.pathname + url.search);
-    await expect(workflowNames(page)).toHaveText(["Not by hand"]);
+    await expect(workflowNames(page).filter({ hasText: "Not by hand" })).toHaveCount(1);
 
-    // keys and values that are not the list's own are dropped, never echoed
+    // keys and values that are not the list's own are dropped, never echoed: a made-up status, a folder that is not this client's
     await open(page, `/clients/${clientId}/workflows?status=wendy&folder=Nowhere&contact=31`);
-    await expect(find.getByLabel("Folder")).toHaveValue("");
     await expect(page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: /^All \d+$/ })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("heading", { name: "All workflows", level: 2 })).toBeVisible();
     await expect(workflowNames(page)).not.toHaveCount(0);
     expect(await page.locator("main").innerText()).not.toMatch(/wendy|Nowhere/);
+    await open(page, `/clients/${clientId}/workflows?folder=999999`);
+    await expect(page.getByRole("heading", { name: "All workflows", level: 2 })).toBeVisible();
 
     // Needs attention: the rule in words, and its count is the list it opens
     const views = page.getByRole("navigation", { name: "Workflow views" });
@@ -1461,6 +1445,207 @@ test.describe.serial("workflows", () => {
     await axe(page);
   });
 
+  // Task 97 (EN206): folders as records beside the list. An owner makes a folder and one inside it, renames it, and moves workflows in
+  // three ways: "Move to…" from a row's menu by keyboard alone, the ticked rows' bar (with a folder made from the dialog), and a drag onto
+  // the tree. Inside a folder the breadcrumbs say where, the views and search work there, and its subfolders are in unless switched off.
+  const folderTree = (page: Page) => page.getByRole("tree", { name: "Folders" });
+  const treeItem = (page: Page, name: string) => folderTree(page).getByRole("treeitem", { name: new RegExp(`^${name}\\b`) });
+  const said = (page: Page, text: string) => expect(page.getByText(text, { exact: true })).toBeFocused();
+  test("an owner makes folders, nests one, and moves workflows in by keyboard, the bulk bar and a drag", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    await expect(treeItem(page, "All workflows")).toHaveAttribute("aria-current", "page");
+    await expect(treeItem(page, "Not in a folder")).toBeVisible();
+
+    // a new, empty folder from the tree; it opens
+    await folderTree(page).locator("..").getByRole("button", { name: "New folder" }).click();
+    const make = page.getByRole("dialog", { name: "New folder" });
+    await make.getByLabel("Folder name").fill("Leads");
+    await expect(make.getByLabel("Put it in")).toHaveValue("top");
+    await make.getByRole("button", { name: "Make folder" }).click();
+    await said(page, "Made the folder Leads.");
+    await expect(page).toHaveURL(/\?folder=\d+$/);
+    const leadsUrl = page.url();
+    await expect(page.getByRole("heading", { name: "Leads", level: 2 })).toBeVisible();
+    await expect(page.getByText("Nothing in Leads yet.", { exact: true })).toBeVisible();
+    // a name already there, whatever the case, is refused in words on the field
+    await page.getByRole("button", { name: "Folder actions for Leads" }).click();
+    await page.getByRole("menuitem", { name: "New folder inside" }).click();
+    await expect(make.getByLabel("Put it in")).toHaveValue(/^\d+$/);
+    await make.getByLabel("Put it in").selectOption("top");
+    await make.getByLabel("Folder name").fill("leads");
+    await make.getByRole("button", { name: "Make folder" }).click();
+    await expect(make.getByText("A folder with this name is already there. Choose another name.")).toBeVisible();
+    // then a subfolder, inside Leads
+    await make.getByLabel("Put it in").selectOption({ label: "Leads" });
+    await make.getByLabel("Folder name").fill("Facebook ads");
+    await make.getByRole("button", { name: "Make folder" }).click();
+    await said(page, "Made the folder Facebook ads in Leads.");
+    const path = page.getByRole("navigation", { name: "Folder path" });
+    await expect(path.getByRole("listitem")).toHaveText(["Workflows", "Leads", "Facebook ads"]);
+    await expect(path.getByText("Facebook ads")).toHaveAttribute("aria-current", "page");
+    // renamed from its menu
+    await page.getByRole("button", { name: "Folder actions for Facebook ads" }).click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    const rename = page.getByRole("dialog", { name: "Rename Facebook ads" });
+    await rename.getByLabel("Folder name").fill("Facebook");
+    await rename.getByRole("button", { name: "Rename" }).click();
+    await said(page, "Renamed the folder to Facebook.");
+    await expect(page.getByRole("heading", { name: "Facebook", level: 2 })).toBeVisible();
+
+    // "Move to…" from a row's menu, by keyboard alone: the radios move with the arrows
+    await treeItem(page, "All workflows").click();
+    await expect(page.getByRole("heading", { name: "All workflows", level: 2 })).toBeVisible();
+    await page.getByRole("button", { name: "Actions for Review ask" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("menuitem", { name: "Move to…" })).toBeVisible();
+    await page.keyboard.press("End"); // Move to… is the last item: Review ask is on, so it has no Delete
+    await expect(page.getByRole("menuitem", { name: "Move to…" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    const move = page.getByRole("dialog", { name: "Move Review ask to…" });
+    await expect(move.getByRole("radio", { name: "Not in a folder" })).toBeDisabled(); // it is there now
+    await move.getByRole("radio", { name: "Leads", exact: true }).focus();
+    await page.keyboard.press("Space");
+    await page.keyboard.press("ArrowDown");
+    await expect(move.getByRole("radio", { name: /^Facebook/ })).toBeChecked();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Tab");
+    await expect(move.getByRole("button", { name: "Move here" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await said(page, "Moved Review ask to Leads › Facebook.");
+    await expect(move).toBeHidden();
+    const reviewRow = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Review ask/ }) });
+    await expect(reviewRow.getByRole("rowheader")).toContainText("In Facebook");
+    await expect(treeItem(page, "Leads")).toHaveAccessibleName(/^Leads ?1 workflow$/);
+
+    // the bulk bar: tick two, Move to…, make a folder in Leads from the dialog, and move them there
+    await expect(page.getByText("Tick workflows to move them, or drag them onto a folder.")).toBeVisible();
+    await page.getByRole("checkbox", { name: "Select Not by hand" }).check();
+    await page.getByRole("checkbox", { name: "Select Daily summary" }).check();
+    const bar = page.getByRole("group", { name: "Selected workflows" });
+    await expect(bar).toContainText("2 selected");
+    await bar.getByRole("button", { name: "Move to…" }).click();
+    const bulk = page.getByRole("dialog", { name: "Move 2 workflows to…" });
+    await bulk.getByRole("radio", { name: "Leads", exact: true }).check();
+    await bulk.getByRole("button", { name: "New folder here" }).click();
+    await expect(bulk.getByLabel("New folder in Leads")).toBeFocused();
+    await bulk.getByLabel("New folder in Leads").fill("Website form");
+    await bulk.getByRole("button", { name: "Make folder" }).click();
+    await expect(bulk.getByRole("radio", { name: /^Website form/ })).toBeChecked();
+    await axe(page);
+    await bulk.getByRole("button", { name: "Move here" }).click();
+    await said(page, "Moved 2 workflows to Leads › Website form.");
+
+    // a drag onto the tree: a mouse shortcut for Move to…
+    const speed = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Speed to lead/ }) });
+    await speed.dragTo(treeItem(page, "Leads"));
+    await said(page, "Moved Speed to lead to Leads.");
+    await expect(treeItem(page, "Leads")).toHaveAccessibleName(/^Leads ?4 workflows$/);
+
+    // inside Leads: its own workflow and its subfolders' (each saying where it is); without subfolders, its own only
+    await page.goto(leadsUrl);
+    await hydrated(page);
+    await expect(workflowNames(page)).toHaveText(["Daily summary", "Not by hand", "Review ask", "Speed to lead"]);
+    await expect(page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: /^All \d+$/ })).toHaveText("All 4");
+    await page.getByRole("checkbox", { name: "Include subfolders" }).uncheck();
+    await expect(page).toHaveURL(/\?folder=\d+&sub=0$/);
+    await expect(workflowNames(page)).toHaveText(["Speed to lead"]);
+    await expect(page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: /^All \d+$/ })).toHaveText("All 1");
+    await page.getByRole("checkbox", { name: "Include subfolders" }).check();
+    // the search works inside the folder, and says so
+    await page.getByLabel("Search workflows").fill("not by");
+    await expect(page.getByLabel("Search workflows")).toHaveAttribute("placeholder", "Search in Leads");
+    await expect(workflowNames(page)).toHaveText(["Not by hand"]);
+    await expect(page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Not by hand/ }) }).getByRole("rowheader")).toContainText("In Website form");
+
+    // the tree by keys: Home, End, ↑ ↓, ← to the parent
+    await treeItem(page, "Leads").focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(treeItem(page, "Facebook")).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(treeItem(page, "Leads")).toBeFocused();
+    await page.keyboard.press("ArrowLeft"); // Leads closes
+    await expect(treeItem(page, "Leads")).toHaveAttribute("aria-expanded", "false");
+    await expect(treeItem(page, "Facebook")).toHaveCount(0);
+    await page.keyboard.press("ArrowRight");
+    await expect(treeItem(page, "Facebook")).toBeVisible();
+    await page.keyboard.press("Home");
+    await expect(treeItem(page, "All workflows")).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(treeItem(page, "Website form")).toBeFocused();
+    await axe(page);
+  });
+
+  // Task 97: deleting a folder that holds things moves them up one level (never deletes a workflow); a new workflow made from inside a
+  // folder lands in it; on a phone a "Folder" select stands in for the tree; staff see the folders and move workflows, but manage no folder.
+  test("a folder with contents deletes by moving them up; the start page saves into a folder; the phone select; staff", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    await treeItem(page, "Leads").click();
+    await expect(page.getByRole("heading", { name: "Leads", level: 2 })).toBeVisible();
+    await page.getByRole("button", { name: "Folder actions for Leads" }).click();
+    await page.getByRole("menuitem", { name: "Delete folder" }).click();
+    const question = page.getByRole("dialog", { name: "Delete the folder Leads?" });
+    await expect(question).toContainText("Leads holds 4 workflows and 2 subfolders.");
+    await expect(question).toContainText("No workflow is deleted.");
+    await question.getByRole("button", { name: "Move them up and delete the folder" }).click();
+    await said(page, "Deleted the folder Leads. Its workflows and subfolders moved up to the top.");
+    await expect(page.getByRole("heading", { name: "All workflows", level: 2 })).toBeVisible();
+    await expect(treeItem(page, "Leads")).toHaveCount(0);
+    await expect(treeItem(page, "Facebook")).toHaveAttribute("aria-level", "1");
+    await expect(treeItem(page, "Website form")).toHaveAttribute("aria-level", "1");
+    await expect(workflowNames(page).filter({ hasText: "Speed to lead" })).toHaveCount(1); // out of any folder now, not deleted
+
+    // from inside a folder, New workflow saves into it ("Save it in" says so and can change it)
+    await treeItem(page, "Website form").click();
+    await expect(page.getByRole("heading", { name: "Website form", level: 2 })).toBeVisible();
+    await page.getByRole("main").getByRole("link", { name: "New workflow" }).first().click();
+    await expect(page).toHaveURL(/\/workflows\/new\?folder=\d+$/);
+    await hydrated(page);
+    await expect(page.getByLabel("Save it in")).toHaveValue(/^\d+$/);
+    await expect(page.getByLabel("Save it in").locator("option:checked")).toHaveText("Website form");
+    await page.getByRole("button", { name: "You start it" }).click();
+    await expect(page).toHaveURL(/\/workflows\/\d+\?start=1$/);
+    await hydrated(page);
+    await open(page, `/clients/${clientId}/workflows`);
+    await treeItem(page, "Website form").click();
+    await expect(page.getByRole("heading", { name: "Website form", level: 2 })).toBeVisible();
+    await expect(workflowNames(page)).toHaveText(["Daily summary", "Not by hand", "Started by hand"]);
+
+    // a phone: no tree, a Folder select at the top, the folder's menu beside it
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(folderTree(page)).toBeHidden();
+    const select = page.getByLabel("Folder", { exact: true });
+    await expect(select.locator("option:checked")).toHaveText("Website form (3)");
+    await select.selectOption({ label: "Facebook (1)" });
+    await expect(page.getByRole("heading", { name: "Facebook", level: 2 })).toBeVisible();
+    await expect(workflowNames(page)).toHaveText(["Review ask"]);
+    await expect(page.getByRole("button", { name: "Folder actions for Facebook" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(page);
+
+    // staff: the folders and Move to…, no folder of their own to make, rename or delete
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.context().clearCookies();
+    await loginWithMfa(page, staff);
+    await open(page, `/clients/${clientId}/workflows`);
+    await expect(treeItem(page, "Facebook")).toBeVisible();
+    await expect(folderTree(page).locator("..").getByRole("button", { name: "New folder" })).toHaveCount(0);
+    await treeItem(page, "Facebook").click();
+    await expect(page.getByRole("button", { name: /^Folder actions/ })).toHaveCount(0);
+    await page.getByRole("button", { name: "Actions for Review ask" }).click();
+    await page.getByRole("menuitem", { name: "Move to…" }).click();
+    const move = page.getByRole("dialog", { name: "Move Review ask to…" });
+    await expect(move.getByRole("button", { name: "New folder here" })).toHaveCount(0);
+    await move.getByRole("radio", { name: "Not in a folder" }).check();
+    await move.getByRole("button", { name: "Move here" }).click();
+    await said(page, "Took Review ask out of its folder.");
+    await expect(page.getByText("Nothing in Facebook yet.", { exact: true })).toBeVisible();
+  });
+
   // Task 78 (EN78): only an Off workflow can be deleted, with one confirmation that says who is still in it; it waits under Deleted for 90 days
   // and comes back with one click, Off, with its version and its history (the runs the delete ended say why).
   test("an owner deletes an off workflow and restores it from Deleted", async ({ page }) => {
@@ -1473,7 +1658,7 @@ test.describe.serial("workflows", () => {
     // a workflow that is on cannot be deleted from its menu
     await page.getByRole("button", { name: "Actions for Review ask" }).click();
     const menu = page.getByRole("menu");
-    await expect(menu.getByRole("menuitem")).toHaveText(["Run log", "Duplicate", "No folder", "New folder…"]); // it is in Sales already, and on: no Delete
+    await expect(menu.getByRole("menuitem")).toHaveText(["Run log", "Duplicate", "Move to…"]); // it is on: no Delete
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Actions for Review ask" })).toBeFocused();
@@ -1517,7 +1702,7 @@ test.describe.serial("workflows", () => {
     await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: /^All \d+$/ }).click();
     const back = workflowsTable(page).getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Old promo/ }) });
     await expect(back.getByRole("switch", { name: "Old promo is off" })).not.toBeChecked();
-    await expect(back.getByRole("cell").first()).toHaveText("OffVersion 1");
+    await expect(back.getByRole("cell").nth(1)).toHaveText("OffVersion 1");
     // its history: the two runs the delete ended say why
     await open(page, `/clients/${clientId}/workflows/${promoId}/runs`);
     await expect(page.getByRole("cell", { name: "Ended: the workflow was deleted" })).toHaveCount(2);
@@ -1597,7 +1782,7 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Speed to lead/ }) });
     await expect(row.getByRole("switch", { name: "Speed to lead is off" })).toBeDisabled();
-    await expect(row.getByRole("cell").first()).toHaveText("DraftNot published");
+    await expect(row.getByRole("cell").nth(1)).toHaveText("DraftNot published");
     await row.getByRole("button", { name: "5 to set up for Speed to lead" }).click();
     await expect(page.getByRole("list", { name: "What Speed to lead still needs" }).getByRole("listitem")).toHaveText([
       "Choose an email sender in the sending settings",

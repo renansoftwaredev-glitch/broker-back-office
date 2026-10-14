@@ -62,7 +62,7 @@ function refusal(errors: PublishError[]) {
 const paramsOf = (params: unknown): Record<string, unknown> => (typeof params === "object" && params !== null ? (params as Record<string, unknown>) : {});
 
 async function readWorkflow(supabase: Supabase, id: number) {
-  const { data, error } = await supabase.from("workflows").select("id, client_id, name, draft, folder, updated_at, clients(pack_key)").eq("id", id).is("deleted_at", null).maybeSingle();
+  const { data, error } = await supabase.from("workflows").select("id, client_id, name, draft, folder_id, updated_at, clients(pack_key)").eq("id", id).is("deleted_at", null).maybeSingle();
   if (error) throw dbFailure(error, "load the workflow");
   if (!data) throw fail(NOT_FOUND);
   return data;
@@ -87,11 +87,22 @@ async function adminOf(supabase: Supabase, userId: string, id: number) {
 // and may leave the name out: it is then the trigger's sentence ("When a new lead arrives"), renamed in the builder. Who it runs for follows
 // the trigger (fitSubject: an invoice trigger runs for invoices, a schedule for the whole business).
 const triggerKinds = listTriggers().map((t) => t.kind) as [string, ...string[]];
+
+// Task 97: the folder a workflow goes in (null: no folder). A folder of another client or one that has gone is refused by the database
+// (the composite foreign key, 23503) and said in words.
+const FOLDER_GONE = "That folder is not there any more. Reload the page.";
+const folderId = recordId("Choose a folder");
+const inFolder = folderId.nullable();
+const withFolder = (folder_id: number | null | undefined) => (folder_id === undefined ? {} : { folder_id });
+const folderGone = (error: { code?: string }) => error.code === "23503";
 const triggerKind = z.enum(triggerKinds, "Choose what starts the workflow");
 
-export async function createWorkflow(input: { client_id: number; name?: string; trigger_kind?: string }): Promise<ActionResult<{ id: number }>> {
+export async function createWorkflow(input: { client_id: number; name?: string; trigger_kind?: string; folder_id?: number | null }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(z.object({ client_id: recordId("Choose a client"), name: name.optional(), trigger_kind: triggerKind.default("manual") }), input);
+    const { data, supabase } = await begin(
+      z.object({ client_id: recordId("Choose a client"), name: name.optional(), trigger_kind: triggerKind.default("manual"), folder_id: inFolder.optional() }),
+      input,
+    );
     const draft: WorkflowDefinition = fitSubject({
       schema: 1,
       triggers: [{ id: newTriggerId(), kind: data.trigger_kind, params: newTriggerParams(data.trigger_kind) }],
@@ -100,7 +111,11 @@ export async function createWorkflow(input: { client_id: number; name?: string; 
       nodes: [],
     });
     const named = data.name ?? triggerWorkflowName(data.trigger_kind);
-    const { data: rows, error } = await supabase.from("workflows").insert({ client_id: data.client_id, name: named, draft: draft as unknown as NonNullable<Json> }).select("id");
+    const { data: rows, error } = await supabase
+      .from("workflows")
+      .insert({ client_id: data.client_id, name: named, draft: draft as unknown as NonNullable<Json>, ...withFolder(data.folder_id) })
+      .select("id");
+    if (error && folderGone(error)) throw fail(FOLDER_GONE);
     return writtenId(rows, error, "create the workflow", "Client not found.");
   });
 }
@@ -121,7 +136,7 @@ const copyName = (original: string) => `${original.trim().slice(0, NAME_MAX - CO
 async function insertDraft(
   mode: "draft" | "strict",
   supabase: Supabase,
-  data: z.output<typeof draftInput> & { folder?: string | null; key?: string },
+  data: z.output<typeof draftInput> & { folder_id?: number | null; key?: string },
 ): Promise<ActionResult<{ id: number; name: string }>> {
   const parsed = parseDefinition(data.draft, mode);
   if (!parsed.ok) {
@@ -136,12 +151,13 @@ async function insertDraft(
       client_id: data.client_id,
       name: data.name,
       draft: parsed.def as unknown as NonNullable<Json>,
-      ...(data.folder === undefined ? {} : { folder: data.folder }),
+      ...withFolder(data.folder_id),
       ...(data.key === undefined ? {} : { key: data.key }),
     })
     .select("id");
   // workflows_client_id_key_key, the one unique key a member's insert can meet
   if (error?.code === "23505" && data.key !== undefined) return insertDraft(mode, supabase, { ...data, key: undefined, name: copyName(data.name) });
+  if (error && folderGone(error)) throw fail(FOLDER_GONE);
   if (error) throw writeFailure(error, "create the workflow");
   const { data: made } = writtenId(rows, null, "create the workflow", "Client not found.");
   return { ok: true, data: { id: made.id, name: data.name } };
@@ -169,7 +185,7 @@ export async function duplicateWorkflow(input: { id: number }): Promise<ActionRe
     const { data, supabase, userId } = await begin(z.object({ id: workflowId }), input);
     const source = await readWorkflow(supabase, data.id);
     await requireClientAdmin(supabase, userId, source.client_id);
-    return idAlone(await insertDraft("draft", supabase, { client_id: source.client_id, name: copyName(source.name), draft: source.draft, folder: source.folder }));
+    return idAlone(await insertDraft("draft", supabase, { client_id: source.client_id, name: copyName(source.name), draft: source.draft, folder_id: source.folder_id }));
   });
 }
 
@@ -183,9 +199,13 @@ const UNKNOWN_TEMPLATE = "That template is not available. Reload the page to see
 // the template's key, so the list and a pack applied later know it. When the client already has a workflow with that key, in Deleted too
 // (a deleted workflow keeps its key for 90 days, Task 78), it lands as "<name> (copy)" with no key. The funding and credit repair packs'
 // templates are for their own clients only (EN82). The data names the workflow made, so the page can say which.
-export async function addTemplate(input: { client_id: number; template_key: string }): Promise<ActionResult<{ id: number; name: string }>> {
+// Task 97: `folder_id` puts it straight into a folder (the start page's "Save in").
+export async function addTemplate(input: { client_id: number; template_key: string; folder_id?: number | null }): Promise<ActionResult<{ id: number; name: string }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(z.object({ client_id: recordId("Choose a client"), template_key: z.string(UNKNOWN_TEMPLATE) }), input);
+    const { data, supabase } = await begin(
+      z.object({ client_id: recordId("Choose a client"), template_key: z.string(UNKNOWN_TEMPLATE), folder_id: inFolder.optional() }),
+      input,
+    );
     // a key no template can have is refused before anything is read (cleanup round 1, M2)
     if (!WORKFLOW_KEY.test(data.template_key)) throw fail(UNKNOWN_TEMPLATE);
     const { data: client, error } = await supabase.from("clients").select("pack_key").eq("id", data.client_id).maybeSingle();
@@ -210,6 +230,7 @@ export async function addTemplate(input: { client_id: number; template_key: stri
       name: fresh ? template.name : copyName(template.name),
       draft: template.definition,
       ...(fresh ? { key: template.key } : {}),
+      ...withFolder(data.folder_id),
     });
   });
 }
@@ -347,20 +368,90 @@ export async function restoreWorkflow(input: { id: number }): Promise<ActionResu
   });
 }
 
-const FOLDER_MAX = 60; // workflows.folder's check, in characters (an emoji is one)
+// ---------------------------------------------------------------- folders (Task 97, ruling EN206)
+
+const FOLDER_MAX = 60; // workflow_folders.name's check, in characters (an emoji is one)
+const MOVE_MAX = 500; // workflows moved at once
 const folderName = z
   .string()
   .trim()
   .min(1, "Enter a folder name")
   .refine((folder) => Array.from(folder).length <= FOLDER_MAX, `Use ${FOLDER_MAX} characters or fewer`);
+const NAME_TAKEN = "A folder with this name is already there. Choose another name.";
 
-// Whoever may edit the workflow (row-level security decides): the folder and nothing else, so no version is made, the draft and its
-// stamp stay, and the builder's next save is not refused. null takes it out of its folder. One level of folders.
-export async function moveToFolder(input: { id: number; folder: string | null }): Promise<ActionResult<{ id: number }>> {
+// Whoever may edit the workflows (row-level security decides) moves one or many: the folder and nothing else, so no version is made, the
+// draft and its stamp stay, and the builder's next save is not refused. null takes them out of any folder. The count is how many moved
+// (one in the trash, or not the member's to edit, does not).
+export async function moveToFolder(input: { ids: number[]; folder_id: number | null }): Promise<ActionResult<{ count: number }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(z.object({ id: workflowId, folder: folderName.nullable() }), input);
-    const { data: rows, error } = await supabase.from("workflows").update({ folder: data.folder }).eq("id", data.id).is("deleted_at", null).select("id");
-    return writtenId(rows, error, "move the workflow", NOT_FOUND);
+    const { data, supabase } = await begin(z.object({ ids: z.array(workflowId).min(1, "Choose a workflow").max(MOVE_MAX), folder_id: inFolder }), input);
+    const { data: rows, error } = await supabase
+      .from("workflows")
+      .update({ folder_id: data.folder_id })
+      .in("id", [...new Set(data.ids)])
+      .is("deleted_at", null)
+      .select("id");
+    if (error && folderGone(error)) throw fail(FOLDER_GONE);
+    if (error) throw dbFailure(error, "move the workflows");
+    if (!rows?.length) throw fail(NOT_FOUND);
+    return { ok: true, data: { count: rows.length } };
+  });
+}
+
+// The folder's client, read through row-level security, then the caller must own or administer it.
+async function folderAdmin(supabase: Supabase, userId: string, id: number) {
+  const { data, error } = await supabase.from("workflow_folders").select("client_id").eq("id", id).maybeSingle();
+  if (error) throw dbFailure(error, "load the folder");
+  if (!data) throw fail(FOLDER_GONE);
+  await requireClientAdmin(supabase, userId, data.client_id);
+}
+
+// A write to a folder: a name taken among its new siblings (23505) and the database's level rules (WF010, WF011) in words.
+function folderWrite(rows: { id: number }[] | null, error: { code?: string; message?: string } | null, what: string, taken: "field" | "move"): ActionResult<{ id: number }> {
+  if (error?.code === "23505" && taken === "field") return { ok: false, error: NAME_TAKEN, fieldErrors: { name: NAME_TAKEN } };
+  if (error?.code === "23505") throw fail("A folder with this name is already there. Rename one of them first.");
+  if (error && folderGone(error)) throw fail(FOLDER_GONE);
+  return writtenId(rows, error, what, FOLDER_GONE);
+}
+
+// Owners and admins: a new folder, empty, at the top or inside another (3 levels at most).
+export async function createFolder(input: { client_id: number; name: string; parent_id: number | null }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(z.object({ client_id: recordId("Choose a client"), name: folderName, parent_id: inFolder }), input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const { data: rows, error } = await supabase.from("workflow_folders").insert({ client_id: data.client_id, name: data.name, parent_id: data.parent_id }).select("id");
+    return folderWrite(rows, error, "create the folder", "field");
+  });
+}
+
+// Owners and admins.
+export async function renameFolder(input: { id: number; name: string }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(z.object({ id: folderId, name: folderName }), input);
+    await folderAdmin(supabase, userId, data.id);
+    const { data: rows, error } = await supabase.from("workflow_folders").update({ name: data.name }).eq("id", data.id).select("id");
+    return folderWrite(rows, error, "rename the folder", "field");
+  });
+}
+
+// Owners and admins: into another folder, or to the top (null). Never inside itself or one of its own subfolders, never past 3 levels.
+export async function moveFolder(input: { id: number; parent_id: number | null }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(z.object({ id: folderId, parent_id: inFolder }), input);
+    await folderAdmin(supabase, userId, data.id);
+    const { data: rows, error } = await supabase.from("workflow_folders").update({ parent_id: data.parent_id }).eq("id", data.id).select("id");
+    return folderWrite(rows, error, "move the folder", "move");
+  });
+}
+
+// Owners and admins (the database checks the role). The folder's workflows and subfolders move up one level first; no workflow is deleted.
+export async function deleteFolder(input: { id: number }): Promise<ActionResult<null>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ id: folderId }), input);
+    const { error } = await supabase.rpc("workflow_folder_delete", { p_folder_id: data.id });
+    if (error?.code === "23505") throw fail("A subfolder has the same name as a folder one level up. Rename one of them first.");
+    if (error) throw dbFailure(error, "delete the folder");
+    return { ok: true, data: null };
   });
 }
 

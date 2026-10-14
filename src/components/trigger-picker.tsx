@@ -15,7 +15,8 @@ import { searchTriggerPicks, TRIGGER_GROUPS, triggerPicks } from "@/lib/automati
 
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
 
-export function TriggerPicker({ clientId, agencyOwn = false }: { clientId: number; agencyOwn?: boolean }) {
+// Task 97: `folder` is where the new workflow is saved (null: no folder).
+export function TriggerPicker({ clientId, agencyOwn = false, folder = null }: { clientId: number; agencyOwn?: boolean; folder?: number | null }) {
   const router = useRouter();
   const ids = useId();
   const [term, setTerm] = useState("");
@@ -31,7 +32,7 @@ export function TriggerPicker({ clientId, agencyOwn = false }: { clientId: numbe
     if (busy) return;
     setBusy(true);
     setSaid(`Creating a workflow that starts when: ${title}…`);
-    const result = await createWorkflow({ client_id: clientId, trigger_kind: kind }).catch(() => ({ ok: false as const, error: UNREACHABLE }));
+    const result = await createWorkflow({ client_id: clientId, trigger_kind: kind, folder_id: folder }).catch(() => ({ ok: false as const, error: UNREACHABLE }));
     if (result.ok) return router.push(`/clients/${clientId}/workflows/${result.data.id}?start=1`); // leaving: the list stays busy
     setBusy(false);
     setSaid(`The workflow was not created: ${result.error}`);

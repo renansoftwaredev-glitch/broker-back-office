@@ -1,21 +1,27 @@
 "use client";
 
-import { CircleAlert, CircleCheck, CirclePause, EllipsisVertical, LayoutTemplate, Search, Workflow } from "lucide-react";
+import { ChevronRight, CircleAlert, CircleCheck, CirclePause, EllipsisVertical, Folder, FolderInput, FolderOpen, LayoutTemplate, Search, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type ComponentProps, type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
-import { FormError, TextField } from "@/components/text-field";
+import { FormError } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip, chipClass } from "@/components/ui/chip";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuLinkItem, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLinkItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  FolderMenu, FolderNameDialog, type FolderPlace, FolderSelect, FolderTreeNav, MoveDialog, placeWords, type Target, unreachable, WORKFLOWS_DRAG,
+} from "@/components/workflow-folders";
 import { TriggerIcon } from "@/components/workflow-icons";
-import { deleteWorkflow, duplicateWorkflow, moveToFolder, restoreWorkflow, setWorkflowEnabled } from "@/lib/actions/workflows";
-import type { ListParams } from "@/lib/automation/list-filter";
+import { deleteFolder, deleteWorkflow, duplicateWorkflow, moveFolder, moveToFolder, restoreWorkflow, setWorkflowEnabled } from "@/lib/actions/workflows";
+import {
+  buildFolderTree, canAddFolder, canMoveFolder, type FolderRecord, type FolderTree, folderPath, folderSummary,
+} from "@/lib/automation/folders";
+import { type ListParams, listHref } from "@/lib/automation/list-filter";
 import type { WorkflowRow } from "@/lib/automation/load";
 import type { ProblemLine } from "@/lib/automation/problems";
 import { formatCount } from "@/lib/format";
@@ -25,11 +31,8 @@ import { formatCount } from "@/lib/format";
 // the switch (owners and admins; staff see the chip only) and a menu. Under 768 px a row stacks (globals.css, .wf-table). A new workflow
 // starts on its own page (/workflows/new). Switching on asks once, because a live workflow sends real messages; a draft never published has
 // no switch to press, and says so.
-// Task 78: the rows sit under their folder's heading ("No folder" first); each row's menu moves it to a folder (whoever may edit it) and,
-// for owners and admins on a workflow that is off, deletes it after one question. The Deleted view lists the trash with Restore.
-
-const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
-const unreachable = () => ({ ok: false as const, error: UNREACHABLE });
+// Task 78: owners and admins delete a workflow that is off after one question; the Deleted view lists the trash with Restore.
+// Task 97: folders beside the list (workflow-folders.tsx); the list shows the folder chosen, and every member moves workflows into folders.
 
 // A modal <dialog> that asks before something that matters: it traps focus, closes on Escape and hands focus back to what opened it
 // (or, with `onClose`, to where the caller says).
@@ -77,11 +80,15 @@ type Say = (text: string, error?: boolean, focus?: boolean) => void;
 
 // `pausedReason`: the client's workflows are paused (Settings → Connections, Task 15; GHL row O16), and why.
 // `problems`: every reason Agency HQ's "Workflow failing" counts for this client, each with where to act (EN61; problemLines).
-// Task 78: `rows` are the ones the filters keep, `total` how many workflows the client has outside the trash, `deleted` the Deleted view,
-// `folders` the client's folder names (the menu's choices) and `filters` the views, search and selects the page renders above the list.
+// Task 78: `rows` are the ones the filters keep, `total` how many workflows the client has outside the trash, `deleted` the Deleted view
+// and `filters` the views, search and selects the page renders above the list.
 // Task 95b: `more` is the sentence under the list that leads to the start page (how many ready-made workflows the client has not added).
+// Task 97: `folders` the client's folders, how many workflows each holds (outside the trash), where the list is, and its address (null
+// while the start page stands in for the list).
+export type ListFolders = { records: FolderRecord[]; counts: [number | null, number][]; place: FolderPlace; base: string; params: ListParams };
+
 export function WorkflowList({
-  clientId, rows, canManage, pausedReason = null, problems = [], total = rows.length, deleted = false, folders = [], filters = null, more = null, empty = null,
+  clientId, rows, canManage, pausedReason = null, problems = [], total = rows.length, deleted = false, folders = null, filters = null, more = null, empty = null,
 }: {
   clientId: number;
   rows: WorkflowRow[];
@@ -90,11 +97,12 @@ export function WorkflowList({
   problems?: ProblemLine[];
   total?: number;
   deleted?: boolean;
-  folders?: string[];
+  folders?: ListFolders | null;
   filters?: ReactNode;
   more?: string | null;
   empty?: ReactNode; // what a client with no workflow sees in place of the list (the start page, Task 95m)
 }) {
+  const router = useRouter();
   // one place where what happened is said (a refusal in red), kept while the rows below change
   const noticeRef = useRef<HTMLParagraphElement>(null);
   const [notice, setNotice] = useState({ text: "", error: true, focus: 0 });
@@ -102,6 +110,138 @@ export function WorkflowList({
   useEffect(() => {
     if (notice.focus) noticeRef.current?.focus();
   }, [notice.focus]);
+
+  // ---- folders (Task 97)
+  const records = folders?.records;
+  const counts = folders?.counts;
+  const tree = useMemo(() => buildFolderTree(records ?? [], new Map(counts ?? [])), [records, counts]);
+  const place: FolderPlace = folders?.place ?? { kind: "all" };
+  const node = place.kind === "folder" ? tree.byId.get(place.id) : undefined;
+  const hrefOf = (to: FolderPlace) =>
+    folders ? listHref(folders.base, { ...folders.params, folder: to.kind === "all" ? undefined : to.kind === "none" ? "none" : String(to.id), sub: undefined }) : "";
+  const countOf = (key: number | null) => counts?.find(([id]) => id === key)?.[1] ?? 0;
+  const allCount = (counts ?? []).reduce((sum, [, n]) => sum + n, 0);
+  const nameDialog = useRef<HTMLDialogElement>(null);
+  const moveDialog = useRef<HTMLDialogElement>(null);
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLElement | null>(null); // what a folder dialog gives focus back to when it closes without a change
+  const settled = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [nameMode, setNameMode] = useState<ComponentProps<typeof FolderNameDialog>["mode"]>(null);
+  const [moving, setMoving] = useState<ComponentProps<typeof MoveDialog>["subject"]>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const open = (ref: RefObject<HTMLDialogElement | null>) => {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    settled.current = false;
+    ref.current?.showModal();
+  };
+  const closed = () => {
+    if (settled.current) settled.current = false;
+    else if (opener.current?.isConnected) opener.current.focus();
+  };
+  const finish = (ref: RefObject<HTMLDialogElement | null>) => {
+    settled.current = true;
+    ref.current?.close();
+  };
+  const where = (target: Target) => (target === null ? null : placeWords(tree, target));
+  const nameOf = (id: number) => rows.find((row) => row.id === id)?.name;
+
+  // Workflows into a folder (null: out of any): from the dialog, a drop or a row. Says what moved; focus goes to that sentence, since the
+  // rows may leave this folder. The refusal comes back to the dialog that asked, or is said here after a drop. `done` closes the dialog
+  // first, so its own focus return does not take focus from the sentence.
+  async function moveWorkflows(ids: number[], target: Target, done?: () => void): Promise<string | null> {
+    setBusy(true);
+    say("");
+    const result = await moveToFolder({ ids, folder_id: target }).catch(unreachable);
+    setBusy(false);
+    if (!result.ok) return result.error;
+    const one = ids.length === 1 ? nameOf(ids[0]!) : undefined;
+    const what = one ?? `${formatCount(result.data.count)} ${result.data.count === 1 ? "workflow" : "workflows"}`;
+    const to = where(target);
+    const left = ids.length - result.data.count;
+    done?.();
+    say(
+      `${to === null ? `Took ${what} out of ${one || result.data.count === 1 ? "its folder" : "their folders"}.` : `Moved ${what} to ${to}.`}${left > 0 ? ` ${formatCount(left)} could not be moved: they were deleted or are not yours to edit.` : ""}`,
+      false,
+      true,
+    );
+    router.refresh();
+    return null;
+  }
+
+  async function moveFolderTo(id: number, target: Target, done?: () => void): Promise<string | null> {
+    const moved = tree.byId.get(id);
+    if (!moved) return null;
+    setBusy(true);
+    say("");
+    const result = await moveFolder({ id, parent_id: target }).catch(unreachable);
+    setBusy(false);
+    if (!result.ok) return result.error;
+    done?.();
+    say(target === null ? `Moved the folder ${moved.name} to the top.` : `Moved the folder ${moved.name} into ${where(target)}.`, false, true);
+    router.refresh();
+    return null;
+  }
+
+  const openMove = (ids: number[], title: string, from: Target | undefined) => {
+    setMoving({ kind: "workflows", ids, title, from });
+    open(moveDialog);
+  };
+  // owners and admins manage folders (the folder's menu and the tree's New folder)
+  const manage = !!folders && canManage;
+  function newFolder() {
+    setNameMode({ kind: "new", parent: node && canAddFolder(tree, node.id) ? node.id : null });
+    open(nameDialog);
+  }
+  function renameHere() {
+    if (!node) return;
+    setNameMode({ kind: "rename", node });
+    open(nameDialog);
+  }
+  function moveHere() {
+    if (!node) return;
+    setMoving({ kind: "folder", node, canGo: (target) => canMoveFolder(tree, node, target) });
+    open(moveDialog);
+  }
+  function deleteHere() {
+    setDeleteError(null);
+    open(deleteDialog);
+  }
+
+  const list = (
+    <div className="flex min-w-0 flex-col gap-2">
+      <p ref={noticeRef} tabIndex={-1} aria-live="polite" className={`text-sm [overflow-wrap:anywhere] ${notice.error ? "text-destructive" : ""}`}>
+        {notice.text}
+      </p>
+      {deleted ? (
+        <DeletedTable rows={rows} canManage={canManage} say={say} />
+      ) : total === 0 && empty ? (
+        empty
+      ) : total === 0 && !folders?.records.length ? (
+        <EmptyState icon={Workflow} title="Nothing runs on its own yet. Pick what should.">
+          Start from a ready-made workflow, or build your own from what starts it. Press New workflow.
+        </EmptyState>
+      ) : rows.length === 0 && folders && place.kind !== "all" && !folders.params.q && !folders.params.status && !folders.params.trigger ? (
+        <EmptyState icon={FolderOpen} title={node ? `Nothing in ${node.name} yet.` : "Every workflow is in a folder."}>
+          {node ? "Tick workflows in another folder and press Move to…, or drag them onto this folder." : "Workflows you take out of their folders show here."}
+        </EmptyState>
+      ) : rows.length === 0 ? (
+        <p className="meta">No workflows match. Change the search or the filters above.</p>
+      ) : (
+        <WorkflowTable
+          clientId={clientId}
+          rows={rows}
+          canManage={canManage}
+          say={say}
+          tree={tree}
+          place={place}
+          busy={busy}
+          onMove={openMove}
+        />
+      )}
+    </div>
+  );
+
   return (
     <div className="flex min-w-0 flex-col gap-5">
       {pausedReason !== null && (
@@ -129,36 +269,176 @@ export function WorkflowList({
           </ul>
         </section>
       )}
-      {filters}
-      <div className="flex flex-col gap-2">
-        <p ref={noticeRef} tabIndex={-1} aria-live="polite" className={`text-sm [overflow-wrap:anywhere] ${notice.error ? "text-destructive" : ""}`}>
-          {notice.text}
-        </p>
-        {deleted ? (
-          <DeletedTable rows={rows} canManage={canManage} say={say} />
-        ) : total === 0 && empty ? (
-          empty
-        ) : total === 0 ? (
-          <EmptyState icon={Workflow} title="Nothing runs on its own yet. Pick what should.">
-            Start from a ready-made workflow, or build your own from what starts it. Press New workflow.
-          </EmptyState>
-        ) : rows.length === 0 ? (
-          <p className="meta">No workflows match. Change the search or the filters above.</p>
-        ) : (
-          <WorkflowTable clientId={clientId} rows={rows} canManage={canManage} folders={folders} say={say} />
-        )}
-      </div>
+      {folders ? (
+        <div className="grid min-w-0 items-start gap-7 xl:grid-cols-[15rem_minmax(0,1fr)]">
+          <FolderTreeNav
+            tree={tree}
+            place={place}
+            all={allCount}
+            none={countOf(null)}
+            hrefOf={hrefOf}
+            canManage={canManage}
+            busy={busy}
+            onDropWorkflows={(ids, target) =>
+              void moveWorkflows(ids, target).then((refused) => {
+                if (refused) say(`Nothing was moved: ${refused}`);
+              })
+            }
+            onDropFolder={(id, target) =>
+              void moveFolderTo(id, target).then((refused) => {
+                if (refused) say(`The folder was not moved: ${refused}`);
+              })
+            }
+            onNewFolder={newFolder}
+          />
+          <section aria-labelledby="folder-here" className="flex min-w-0 flex-col gap-4">
+            <div className="flex items-end gap-2 xl:hidden">
+              <FolderSelect tree={tree} place={place} all={allCount} none={countOf(null)} hrefOf={hrefOf} />
+              {manage && <FolderMenu place={place} tree={tree} busy={busy} label="icon" onNew={newFolder} onRename={renameHere} onMove={moveHere} onDelete={deleteHere} />}
+            </div>
+            <div className="flex flex-col gap-1">
+              {place.kind !== "all" && (
+                <nav aria-label="Folder path">
+                  <ol className="flex flex-wrap items-center gap-1 text-[0.8125rem] text-muted-foreground">
+                    <li>
+                      <Link href={hrefOf({ kind: "all" })} className="underline decoration-border underline-offset-4 hover:text-foreground hover:decoration-current">
+                        Workflows
+                      </Link>
+                    </li>
+                    {(node ? folderPath(tree, node.id) : []).map((step) => (
+                      <li key={step.id} className="flex items-center gap-1">
+                        <ChevronRight aria-hidden="true" className="size-3.5" />
+                        {step.id === node?.id ? (
+                          <span aria-current="page" className="font-medium text-foreground [overflow-wrap:anywhere]">{step.name}</span>
+                        ) : (
+                          <Link href={hrefOf({ kind: "folder", id: step.id })} className="underline decoration-border underline-offset-4 [overflow-wrap:anywhere] hover:text-foreground hover:decoration-current">
+                            {step.name}
+                          </Link>
+                        )}
+                      </li>
+                    ))}
+                    {place.kind === "none" && (
+                      <li className="flex items-center gap-1">
+                        <ChevronRight aria-hidden="true" className="size-3.5" />
+                        <span aria-current="page" className="font-medium text-foreground">Not in a folder</span>
+                      </li>
+                    )}
+                  </ol>
+                </nav>
+              )}
+              <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+                <div className="min-w-0">
+                  <h2 id="folder-here" className="font-heading text-[1.375rem] leading-7 font-medium [overflow-wrap:anywhere]">
+                    {node ? node.name : place.kind === "none" ? "Not in a folder" : "All workflows"}
+                  </h2>
+                  <p className="meta">
+                    {node
+                      ? folderSummary(node)
+                      : `${formatCount(place.kind === "none" ? countOf(null) : allCount)} ${(place.kind === "none" ? countOf(null) : allCount) === 1 ? "workflow" : "workflows"}`}
+                  </p>
+                </div>
+                {manage && (
+                  <div className="max-xl:hidden">
+                    <FolderMenu place={place} tree={tree} busy={busy} label="words" onNew={newFolder} onRename={renameHere} onMove={moveHere} onDelete={deleteHere} />
+                  </div>
+                )}
+              </div>
+            </div>
+            {filters}
+            {list}
+          </section>
+        </div>
+      ) : (
+        <>
+          {filters}
+          {list}
+        </>
+      )}
       {more && !deleted && total > 0 && (
         <section aria-labelledby="more-title" className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-lg border border-dashed border-flow-line bg-card px-5 py-4">
           <div className="min-w-0">
             <h2 id="more-title" className="font-semibold">Need another one?</h2>
             <p className="meta">{more}</p>
           </div>
-          <Link href={`/clients/${clientId}/workflows/new`} className={buttonVariants({ variant: "outline" })}>
+          <Link href={`/clients/${clientId}/workflows/new${place.kind === "folder" ? `?folder=${place.id}` : ""}`} className={buttonVariants({ variant: "outline" })}>
             <LayoutTemplate aria-hidden="true" />
             Browse ready-made workflows
           </Link>
         </section>
+      )}
+      {folders && (
+        <>
+          <MoveDialog
+            dialogRef={moveDialog}
+            clientId={clientId}
+            tree={tree}
+            subject={moving}
+            canManage={canManage}
+            onClose={closed}
+            onMove={async (target) => {
+              if (!moving) return null;
+              const done = () => finish(moveDialog);
+              return moving.kind === "workflows" ? moveWorkflows(moving.ids, target, done) : moveFolderTo(moving.node.id, target, done);
+            }}
+          />
+          {canManage && (
+            <FolderNameDialog
+              dialogRef={nameDialog}
+              clientId={clientId}
+              tree={tree}
+              mode={nameMode}
+              onClose={closed}
+              onDone={(words, id) => {
+                finish(nameDialog);
+                say(words, false, true);
+                // a new folder opens; a renamed one stays open
+                if (nameMode?.kind === "new") router.push(hrefOf({ kind: "folder", id }));
+                else router.refresh();
+              }}
+            />
+          )}
+          {canManage && node && (
+            <ConfirmDialog
+              dialogRef={deleteDialog}
+              title={`Delete the folder ${node.name}?`}
+              confirmLabel={node.total > 0 || node.children.length > 0 ? "Move them up and delete the folder" : "Delete folder"}
+              busy={busy}
+              error={deleteError}
+              onClose={closed}
+              onConfirm={async () => {
+                setBusy(true);
+                setDeleteError(null);
+                const result = await deleteFolder({ id: node.id }).catch(unreachable);
+                setBusy(false);
+                if (!result.ok) return setDeleteError(result.error);
+                finish(deleteDialog);
+                const up: FolderPlace = node.parent_id === null ? { kind: "all" } : { kind: "folder", id: node.parent_id };
+                say(
+                  node.total > 0 || node.children.length > 0
+                    ? `Deleted the folder ${node.name}. Its workflows and subfolders moved up to ${node.parent_id === null ? "the top" : where(node.parent_id)}.`
+                    : `Deleted the folder ${node.name}.`,
+                  false,
+                  true,
+                );
+                router.push(hrefOf(up));
+              }}
+            >
+              {node.total > 0 || node.children.length > 0 ? (
+                <>
+                  <p>
+                    {node.name} holds {folderSummary(node).replace(" · ", " and ")}.
+                  </p>
+                  <p className="mt-2">
+                    Its workflows and subfolders move up one level, to{" "}
+                    <b>{node.parent_id === null ? "Not in a folder and the top of the folder list" : where(node.parent_id)}</b>. No workflow is deleted.
+                  </p>
+                </>
+              ) : (
+                <p>It is empty.</p>
+              )}
+            </ConfirmDialog>
+          )}
+        </>
       )}
     </div>
   );
@@ -167,27 +447,21 @@ export function WorkflowList({
 // The views (All, On, Off, Drafts, Needs attention, Deleted, each with how many it opens), a search that applies as you type and the folder
 // and trigger selects that apply on change. All of it lives in the address (names, statuses, folder names and trigger kinds only, never
 // contact data, Task 78), so a bookmark is a saved view. Without script the form still works: Enter sends it.
+// Task 97: inside a folder the search says so, and "Include subfolders" (on by default) shows its subfolders' workflows too.
 export function ListFilters({
-  base, filters, views, folders, triggers,
+  base, filters, views, triggers, folder = null,
 }: {
   base: string;
   filters: ListParams;
   views: { status?: ListParams["status"]; words: string; count: number | null }[];
-  folders: string[];
   triggers: { kind: string; label: string }[];
+  folder?: { name: string; subfolders: boolean } | null;
 }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const href = (next: ListParams) => {
-    const search = new URLSearchParams();
-    for (const key of ["q", "status", "folder", "trigger"] as const) {
-      const value = next[key];
-      if (value) search.set(key, value);
-    }
-    return search.size ? `${base}?${search}` : base;
-  };
+  const href = (next: ListParams) => listHref(base, next);
   const apply = (wait: number) => {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => {
@@ -195,7 +469,10 @@ export function ListFilters({
       if (!form) return;
       const data = new FormData(form);
       const read = (key: string) => String(data.get(key) ?? "").trim() || undefined;
-      router.replace(href({ q: read("q"), status: filters.status, folder: read("folder"), trigger: read("trigger") }), { scroll: false });
+      const sub = form.elements.namedItem("sub");
+      router.replace(href({ q: read("q"), status: filters.status, folder: filters.folder, trigger: read("trigger"), sub: sub instanceof HTMLInputElement && !sub.checked ? false : undefined }), {
+        scroll: false,
+      });
     }, wait);
   };
   const select = "h-9 min-w-0 flex-1 rounded-md border border-input bg-card px-2 text-sm md:flex-none";
@@ -232,6 +509,7 @@ export function ListFilters({
           }}
         >
           {filters.status && <input type="hidden" name="status" value={filters.status} />}
+          {filters.folder && <input type="hidden" name="folder" value={filters.folder} />}
           <div className="relative min-w-0 basis-full md:w-64 md:basis-auto">
             <label htmlFor="q" className="sr-only">Search workflows</label>
             <Search aria-hidden="true" className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
@@ -241,39 +519,28 @@ export function ListFilters({
               type="search"
               autoComplete="off"
               maxLength={80}
-              placeholder="Search workflows"
+              placeholder={folder ? `Search in ${folder.name}` : "Search workflows"}
               defaultValue={filters.q ?? ""}
               onChange={() => apply(300)}
               className="h-9 w-full rounded-md border border-input bg-card pr-3 pl-8 text-sm placeholder:text-muted-foreground"
             />
           </div>
-          {folders.length > 0 && (
-            <>
-              <label htmlFor="folder" className="sr-only">Folder</label>
-              <select id="folder" name="folder" defaultValue={filters.folder ?? ""} onChange={() => apply(0)} className={select}>
-                <option value="">All folders</option>
-                {folders.map((name) => <option key={name} value={name}>{name}</option>)}
-              </select>
-            </>
-          )}
           <label htmlFor="trigger" className="sr-only">Trigger</label>
           <select id="trigger" name="trigger" defaultValue={filters.trigger ?? ""} onChange={() => apply(0)} className={select}>
             <option value="">Any trigger</option>
             {triggers.map(({ kind, label }) => <option key={kind} value={kind}>{label}</option>)}
           </select>
+          {folder?.subfolders && (
+            <label className="flex h-9 basis-full items-center gap-2 text-[0.8125rem] md:basis-auto">
+              <input type="checkbox" name="sub" value="1" defaultChecked={filters.sub !== false} onChange={() => apply(0)} className="size-4 accent-primary" />
+              Include subfolders
+            </label>
+          )}
         </form>
       </div>
       {filters.status === "attention" && <p className="meta">Needs attention: failed runs, or something it needs while on.</p>}
     </div>
   );
-}
-
-// The rows by folder: "No folder" first, then the folders by name.
-function byFolder(rows: WorkflowRow[]) {
-  const groups = new Map<string | null, WorkflowRow[]>([[null, []]]);
-  for (const name of [...new Set(rows.flatMap((row) => (row.folder === null ? [] : [row.folder])))].sort((a, b) => a.localeCompare(b, "en"))) groups.set(name, []);
-  for (const row of rows) groups.get(row.folder)!.push(row);
-  return [...groups].filter(([, list]) => list.length > 0);
 }
 
 // The status in words: On, Off (published, switched off) or Draft (never published), and the version under it.
@@ -324,7 +591,7 @@ function SetupCell({ row, draftNoteId }: { row: WorkflowRow; draftNoteId: string
 
 function RunsCell({ clientId, row }: { clientId: number; row: WorkflowRow }) {
   const now = [row.active > 0 && `${formatCount(row.active)} active`, row.waiting > 0 && `${formatCount(row.waiting)} waiting`].filter(Boolean).join(" · ");
-  if (!row.lastRun && !now && !row.failed) return <span className="text-muted-foreground">Not run yet</span>;
+  if (!row.lastRun && !now && !row.failed) return <span className="whitespace-nowrap text-muted-foreground">Not run yet</span>;
   return (
     <div className="flex flex-col">
       {(now || row.failed > 0) && (
@@ -345,29 +612,48 @@ function RunsCell({ clientId, row }: { clientId: number; row: WorkflowRow }) {
 
 // The table's roles are explicit: under 768 px its rows become a grid, and some browsers drop table roles when display changes (95-1 M6).
 // Owners and admins switch a workflow off at once and on after one question. A refusal says why, in the question for on and above the table
-// for off. They also copy one ("Duplicate", Task 18): the copy is off and unpublished, in the same folder, and opens. Every member files a
-// workflow in a folder from its menu; owners and admins delete one that is off from there too. After a refusal, focus is back on that row's
-// menu button; after a move or a delete (the row moves or goes), on the sentence that says so.
-function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: number; rows: WorkflowRow[]; canManage: boolean; folders: string[]; say: Say }) {
+// for off. They also copy one ("Duplicate", Task 18): the copy is off and unpublished, in the same folder, and opens. Owners and admins
+// delete one that is off from its menu. After a refusal, focus is back on that row's menu button; after a delete (the row goes), on the
+// sentence that says so.
+// Task 97: every member ticks workflows (or every row shown, in the header) and moves them with "Move to…" in the bar that shows once one
+// is ticked (its row is kept, so the table never moves under the pointer, as the run log's), or one from its menu. On a wide screen a row,
+// or the ticked set it belongs to, drags onto a folder in the tree. A row in a subfolder of the one shown (or in any folder, under All
+// workflows) says which.
+function WorkflowTable({
+  clientId, rows, canManage, say, tree, place, busy: moving, onMove,
+}: {
+  clientId: number;
+  rows: WorkflowRow[];
+  canManage: boolean;
+  say: Say;
+  tree: FolderTree;
+  place: FolderPlace;
+  busy: boolean;
+  onMove: (ids: number[], title: string, from: Target | undefined) => void;
+}) {
   const router = useRouter();
   const ids = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const deleteDialog = useRef<HTMLDialogElement>(null);
-  const folderDialog = useRef<HTMLDialogElement>(null);
   const menus = useRef(new Map<number, HTMLElement>());
+  const tickAll = useRef<HTMLInputElement | null>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
   const settled = useRef(false); // a dialog closes after its action went through: focus goes to the sentence, not back to the menu
   const [asking, setAsking] = useState<WorkflowRow | null>(null);
-  const [target, setTarget] = useState<WorkflowRow | null>(null); // the row a Delete or New folder question is about
+  const [target, setTarget] = useState<WorkflowRow | null>(null); // the row a Delete question is about
   // a switch the server has not confirmed yet, shown until fresh rows arrive: new rows always win (Task 13 carry)
   const [switched, setSwitched] = useState<Record<number, boolean>>({});
+  const [selected, setSelected] = useState<Set<number>>(new Set());
   const [shownRows, setShownRows] = useState(rows);
   if (rows !== shownRows) {
     setShownRows(rows);
     setSwitched({});
+    // fresh rows: ticks of rows that are still here stay (a move elsewhere takes them away)
+    setSelected((current) => new Set(rows.filter((row) => current.has(row.id)).map((row) => row.id)));
   }
-  const [busy, setBusy] = useState(false);
+  const [busyHere, setBusy] = useState(false);
+  const busy = busyHere || moving;
   const [error, setError] = useState<string | null>(null);
-  const [folderError, setFolderError] = useState<string | null>(null);
   const isOn = (row: WorkflowRow) => switched[row.id] ?? row.enabled;
   const focusMenu = (row: WorkflowRow | null) => row && menus.current.get(row.id)?.focus();
   // a dialog's close: back to the row's menu button (Cancel, Escape, a refusal), unless its action went through
@@ -380,9 +666,24 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
     settled.current = true;
     ref.current.close();
   };
-  const grouped = rows.some((row) => row.folder !== null);
   const inUse = (row: WorkflowRow) => row.active + row.failed; // what Delete ends (EN78): live runs that are not paused
-  const columns = canManage ? 6 : 5;
+  const all = rows.length > 0 && rows.every((row) => selected.has(row.id));
+  const some = selected.size > 0 && !all;
+  const toggle = (id: number) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  // the folder they all share (the dialog marks it "Now here"); undefined when they are in different ones
+  const sharedFolder = (list: WorkflowRow[]): Target | undefined => (list.every((row) => row.folderId === list[0]?.folderId) ? (list[0]?.folderId ?? null) : undefined);
+  const moveSelected = () => {
+    const list = rows.filter((row) => selected.has(row.id));
+    onMove(list.map((row) => row.id), list.length === 1 ? list[0]!.name : `${formatCount(list.length)} workflows`, sharedFolder(list));
+  };
+  // where a row is when it is not right in the folder shown: its own folder's name
+  const shownFolder = place.kind === "folder" ? place.id : null;
+  const elsewhere = (row: WorkflowRow) => (row.folderId !== null && row.folderId !== shownFolder ? tree.byId.get(row.folderId)?.name : undefined);
 
   async function turn(row: WorkflowRow, enabled: boolean) {
     setBusy(true);
@@ -410,23 +711,6 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
     focusMenu(row);
   }
 
-  async function move(row: WorkflowRow, folder: string | null) {
-    setBusy(true);
-    setFolderError(null);
-    say("");
-    const result = await moveToFolder({ id: row.id, folder }).catch(unreachable);
-    setBusy(false);
-    if (!result.ok && "fieldErrors" in result && result.fieldErrors?.folder) return setFolderError(result.fieldErrors.folder); // a name to fix
-    if (!result.ok) {
-      folderDialog.current?.close();
-      say(`${row.name} was not moved: ${result.error}`);
-      return focusMenu(row);
-    }
-    closeSettled(folderDialog);
-    say(folder === null ? `Took ${row.name} out of its folder.` : `Moved ${row.name} to ${folder}.`, false, true);
-    router.refresh();
-  }
-
   async function remove(row: WorkflowRow) {
     setBusy(true);
     say("");
@@ -443,26 +727,51 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
 
   function ask(ref: RefObject<HTMLDialogElement | null>, row: WorkflowRow) {
     setTarget(row);
-    setFolderError(null);
     ref.current?.showModal();
   }
 
   const rowOf = (row: WorkflowRow) => {
     const draftNoteId = `${ids}-draft-${row.id}`;
+    const inside = elsewhere(row);
     return (
-      <tr key={row.id} role="row">
+      <tr
+        key={row.id}
+        role="row"
+        data-ticked={selected.has(row.id) ? "" : undefined}
+        // a shortcut for a mouse: the row, or every ticked row when it is one of them, drags onto a folder in the tree (Move to… does the same)
+        draggable={!busy}
+        onDragStart={(event) => {
+          if ((event.target as HTMLElement).closest?.("button, input, [role=switch]")) return event.preventDefault();
+          const moved = selected.has(row.id) ? rows.filter((r) => selected.has(r.id)).map((r) => r.id) : [row.id];
+          event.dataTransfer.setData(WORKFLOWS_DRAG, JSON.stringify(moved));
+          event.dataTransfer.setData("text/plain", moved.length === 1 ? row.name : `${moved.length} workflows`);
+          event.dataTransfer.effectAllowed = "move";
+        }}
+      >
+        <td role="cell" className="wf-pick">
+          <label className="flex size-6 items-center justify-center">
+            <input type="checkbox" className="size-4 accent-primary" checked={selected.has(row.id)} onChange={() => toggle(row.id)} />
+            <span className="sr-only">Select {row.name}</span>
+          </label>
+        </td>
         <th scope="row" role="rowheader" className="wf-main min-w-0">
           <div className="flex min-w-0 items-center gap-3">
             <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
               <TriggerIcon kind={row.kinds[0]} className="size-[1.125rem]" />
             </span>
             <div className="flex min-w-0 flex-col">
-              <Link href={`/clients/${clientId}/workflows/${row.id}`} className="w-fit rounded-sm text-[0.9375rem] leading-5 font-semibold underline-offset-4 hover:underline [overflow-wrap:anywhere]">
+              <Link href={`/clients/${clientId}/workflows/${row.id}`} draggable={false} className="w-fit rounded-sm text-[0.9375rem] leading-5 font-semibold underline-offset-4 hover:underline [overflow-wrap:anywhere]">
                 {row.name}
               </Link>
               <span className="meta [overflow-wrap:anywhere]">
                 {row.starts} · {row.steps === 1 ? "1 step" : `${formatCount(row.steps)} steps`}
               </span>
+              {inside && (
+                <span className="mt-0.5 inline-flex items-center gap-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                  <Folder aria-hidden="true" className="size-3.5 shrink-0" />
+                  In {inside}
+                </span>
+              )}
             </div>
           </div>
         </th>
@@ -513,22 +822,8 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
                     Duplicate
                   </DropdownMenuItem>
                 )}
-              </DropdownMenuGroup>
-              <DropdownMenuSeparator />
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>Move to folder</DropdownMenuLabel>
-                {folders.filter((folder) => folder !== row.folder).map((folder) => (
-                  <DropdownMenuItem key={folder} disabled={busy} className="[overflow-wrap:anywhere]" onClick={() => void move(row, folder)}>
-                    {folder}
-                  </DropdownMenuItem>
-                ))}
-                {row.folder !== null && (
-                  <DropdownMenuItem disabled={busy} onClick={() => void move(row, null)}>
-                    No folder
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem disabled={busy} onClick={() => ask(folderDialog, row)}>
-                  New folder…
+                <DropdownMenuItem disabled={busy} onClick={() => onMove([row.id], row.name, row.folderId)}>
+                  Move to…
                 </DropdownMenuItem>
               </DropdownMenuGroup>
               {canManage && !isOn(row) && (
@@ -548,12 +843,58 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
 
   return (
     <>
+      {/* the bar shows once a workflow is ticked; its row is kept, so the table never moves under the pointer (as the run log's) */}
+      {selected.size === 0 ? (
+        <p className="meta flex min-h-12 items-center rounded-lg border border-dashed px-3 py-2">
+          <span className="xl:hidden">Tick workflows to move them to a folder.</span>
+          <span className="max-xl:hidden">Tick workflows to move them, or drag them onto a folder.</span>
+        </p>
+      ) : (
+        <div role="group" aria-label="Selected workflows" className="flex min-h-12 flex-wrap items-center gap-2 rounded-lg border bg-surface-2 px-3 py-2">
+          <span className="text-sm font-medium whitespace-nowrap tabular-nums">{formatCount(selected.size)} selected</span>
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={moveSelected}>
+            <FolderInput aria-hidden="true" />
+            Move to…
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="ml-auto"
+            onClick={() => {
+              setSelected(new Set());
+              // the button goes with the bar: focus goes to the tick for every row (on a phone, which hides it, the first row's)
+              requestAnimationFrame(() => {
+                const every = tickAll.current;
+                (every?.offsetParent ? every : tableRef.current?.querySelector<HTMLInputElement>("tbody input[type=checkbox]"))?.focus();
+              });
+            }}
+          >
+            Clear the selection
+          </Button>
+        </div>
+      )}
       {/* relative: the screen-reader text in a cell stays inside the card instead of widening the page */}
       <div className="card relative overflow-x-auto max-md:overflow-x-visible">
-        <table role="table" className="data-table wf-table">
+        <table ref={tableRef} role="table" className="data-table wf-table">
           <caption className="sr-only">Workflows</caption>
           <thead role="rowgroup">
             <tr role="row">
+              <th scope="col" role="columnheader" className="wf-pick">
+                <label className="flex size-6 items-center justify-center">
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-primary"
+                    checked={all}
+                    ref={(el) => {
+                      tickAll.current = el;
+                      if (el) el.indeterminate = some;
+                    }}
+                    onChange={() => setSelected(all ? new Set() : new Set(rows.map((row) => row.id)))}
+                  />
+                  <span className="sr-only">Select every workflow shown</span>
+                </label>
+              </th>
               <th scope="col" role="columnheader">Workflow</th>
               <th scope="col" role="columnheader">Status</th>
               <th scope="col" role="columnheader">Runs</th>
@@ -564,18 +905,7 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
               </th>
             </tr>
           </thead>
-          {byFolder(rows).map(([folder, list]) => (
-            <tbody key={folder ?? ""} role="rowgroup">
-              {grouped && (
-                <tr role="row" className="wf-group">
-                  <th scope="rowgroup" role="rowheader" colSpan={columns} className="bg-muted/50 text-left font-semibold [overflow-wrap:anywhere]">
-                    {folder ?? "No folder"}
-                  </th>
-                </tr>
-              )}
-              {list.map(rowOf)}
-            </tbody>
-          ))}
+          <tbody role="rowgroup">{rows.map(rowOf)}</tbody>
         </table>
       </div>
       {canManage && (
@@ -608,51 +938,7 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
           </p>
         </ConfirmDialog>
       )}
-      <NewFolderDialog dialogRef={folderDialog} row={target} busy={busy} error={folderError} onClose={afterDialog} onMove={(row, name) => void move(row, name)} />
     </>
-  );
-}
-
-// "New folder" from a row's menu: its name, then Move. One level of folders, 1 to 60 characters.
-function NewFolderDialog({
-  dialogRef, row, busy, error, onClose, onMove,
-}: {
-  dialogRef: RefObject<HTMLDialogElement | null>;
-  row: WorkflowRow | null;
-  busy: boolean;
-  error: string | null;
-  onClose: () => void;
-  onMove: (row: WorkflowRow, name: string) => void;
-}) {
-  const titleId = useId();
-  return (
-    <dialog
-      ref={dialogRef}
-      aria-labelledby={titleId}
-      onClose={onClose}
-      className="m-auto w-full max-w-md rounded-lg border bg-popover p-6 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
-    >
-      <form
-        key={row?.id ?? 0}
-        method="post"
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (row) onMove(row, String(new FormData(event.currentTarget).get("folder-name") ?? ""));
-        }}
-      >
-        <h2 id={titleId} className="section-title [overflow-wrap:anywhere]">Move {row?.name ?? ""} to a new folder</h2>
-        <div className="mt-3">
-          <TextField id="folder-name" label="Folder name" autoComplete="off" error={error} />
-        </div>
-        <div className="mt-4 flex justify-end gap-2">
-          <Button type="button" variant="outline" disabled={busy} onClick={() => dialogRef.current?.close()}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={busy}>Move</Button>
-        </div>
-      </form>
-    </dialog>
   );
 }
 

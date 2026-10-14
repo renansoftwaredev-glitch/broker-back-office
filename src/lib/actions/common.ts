@@ -81,6 +81,9 @@ export const CODE_MESSAGES: Record<string, string> = {
   WF007: "This workflow is in Deleted. Restore it first.",
   // deleting a workflow (engine Task 78; WF009 by ruling EN77)
   WF009: "Turn the workflow off before deleting it.",
+  // workflow folders (Task 97)
+  WF010: "Folders go 3 levels deep at most. Choose a folder higher up.",
+  WF011: "A folder cannot go inside itself or one of its own subfolders.",
   // deciding an approval (engine Task 32, enrollment_approve)
   AP001: "This message is no longer waiting for approval. It was decided already, or its time ran out.",
   AP002: "Only the person this step names can decide it.",
