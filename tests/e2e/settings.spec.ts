@@ -340,7 +340,9 @@ test.describe.serial("client settings and packs", () => {
     await expect(page.getByText(PACK_HELP.page)).toBeVisible();
     await expect(page.getByText("Based on: B2B services and coaching")).toBeVisible();
     await expect(page.getByText(new RegExp(`^Version ${pack.version} · Published [A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4}$`))).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Versions" })).toHaveCount(0); // one version: no switcher
+    // one version: no switcher; with several in the database (Task 25 review M7), the switcher marks this version as the one shown
+    const versions = page.getByRole("navigation", { name: "Versions" });
+    if ((await versions.count()) > 0) await expect(versions.locator('[aria-current="page"]')).toHaveText(`Version ${pack.version}`);
     await expect(page.getByText("ai-agency", { exact: true })).toHaveCount(0); // no key row
 
     // The summary: each count links to its section.

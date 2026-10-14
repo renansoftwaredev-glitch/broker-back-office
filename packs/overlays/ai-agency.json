@@ -215,7 +215,7 @@
             "purpose": "transactional",
             "params": {
               "subject": "Your payment did not go through",
-              "body": "Hi {{contact.first_name}}, your latest payment to {{business.name}} did not go through. You can pay the invoice and update your card here: {{invoice.pay_link}}\n\nIf you have a question, reply to this email."
+              "body": "Hi {{contact.first_name}}, your latest payment to {{business.name}} did not go through. You can pay the invoice here: {{invoice.pay_link}}\n\nIf you have a question, reply to this email."
             },
             "on_fail": { "mode": "task" }
           },

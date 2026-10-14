@@ -973,10 +973,11 @@ test("agency_dunning emails the failed invoice's pay link, then makes a call tas
   expect(parsed.def.settings).toMatchObject({ subject: "contact", reentry: "after_end" });
   expect(parsed.def.nodes).toMatchObject([
     { type: "action", kind: "stripe.invoice_pay_link" },
-    { type: "action", kind: "send_email", purpose: "transactional", params: { subject: "Your payment did not go through", body: expect.stringContaining("{{invoice.pay_link}}") } },
+    { type: "action", kind: "send_email", purpose: "transactional", params: { subject: "Your payment did not go through", body: expect.stringContaining("You can pay the invoice here: {{invoice.pay_link}}") } },
     { type: "wait", wait: { kind: "event", event: "agency.payment_failed", timeout_minutes: 10 * 1_440, on_timeout: [{ type: "exit" }] } },
     { type: "action", kind: "create_task", params: { title: "Second failed payment: call them" } },
-  ]);
+  ]);  // review M1: facts only; the invoice page lets them pay it, and nothing here says their card is saved
+  expect(JSON.stringify(t.definition)).not.toMatch(/card/i);
 });
 
 // Carry 3 (FR80, F rules 11–12, EN42): a template's customer copy names no AI or tool and promises nothing, a status-only client gets no

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(33);
+select plan(37);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -155,6 +155,30 @@ select stripe_event_done('evt_2');
 reset role;
 select is((select array_agg(event_id order by event_id) from private.stripe_events where event_id in ('evt_1', 'evt_2', 'evt_old')), array['evt_1', 'evt_2'],
   'ids older than 30 days go');
+
+-- ---------------------------------------------------------------- review M2: a new or cleared customer clears what Stripe wrote
+
+update client_billing set stripe_subscription_id = 'sub_A1', ai_addon = 'unlimited', billing_status = 'active' where client_id = (select a from fx);
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+update client_billing set stripe_customer_id = 'cus_A2' where client_id = (select a from fx);
+reset role;
+select is(pg_temp.billing((select a from fx)), 'active|-|-', 'linking another customer clears the old subscription and AI add-on');
+set local role service_role;
+select billing_from_stripe('cus_A2', 'sub_A2', 'canceled', null, null, null);
+reset role;
+select is(pg_temp.billing((select a from fx)), 'canceled|-|sub_A2', '... so the new customer''s first event is written, even a canceled one');
+update client_billing set ai_addon = 'growth' where client_id = (select a from fx);
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+update client_billing set stripe_customer_id = null where client_id = (select a from fx);
+reset role;
+select is(pg_temp.billing((select a from fx)), 'canceled|-|-', 'clearing the customer clears them too');
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+select throws_ok($$update client_billing set stripe_customer_id = 'cus_A3', ai_addon = 'unlimited' where client_id = (select a from fx)$$, '42501', null,
+  'a member still cannot set the add-on along with a new customer');
+reset role;
 
 select * from finish();
 rollback;
