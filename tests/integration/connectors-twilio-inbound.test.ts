@@ -11,7 +11,7 @@ import { POST as inboundRoute } from "@/app/api/hooks/twilio/inbound/route";
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { Fixture, localAdmin, type Member, ok, webhookFailures } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -324,6 +324,8 @@ test("a bad signature is refused", async () => {
   expect(await messages(c.clientId)).toEqual([]);
   expect(fx.suppressions(c.clientId, PHONE)).toEqual([]);
   expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toEqual([]);
+  // Task 89 (review I2): only the signed refusal counts; the unsigned post and the other AccountSid do not
+  expect(await webhookFailures("twilio", String(c.clientId), 1)).toBe(1);
 });
 
 test("a text signed with another client's token is refused", async () => {

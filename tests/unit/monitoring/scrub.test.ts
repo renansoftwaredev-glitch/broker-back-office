@@ -16,6 +16,7 @@ function thrown(): Error {
     "    at render (https://app.example.test/_next/static/chunks/app.js?dpl=abc:3:9)",
     "load@https://app.example.test/clients/123/contacts/456:7:1",
     "    at ann@example.test",
+    "  at least one more line of the message: ann's line",
     "  more message text that is not a frame",
   ].join("\n");
   return Object.assign(error, { code: "PGRST116", digest: "2747361948" });
@@ -47,8 +48,7 @@ describe("scrubStack", () => {
       "at /d/[token]",
       "at render (/_next/static/chunks/app.js)",
       "load@/clients/[id]/contacts/[id]:7:1",
-      "at [email]",
-    ]);
+    ]); // review M7: a line that only starts with "at" (a message line, an address) has no frame shape and is dropped
   });
 
   test("bounded: at most 20 frames of 300 characters", () => {

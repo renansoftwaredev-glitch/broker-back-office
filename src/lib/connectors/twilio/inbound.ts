@@ -14,13 +14,14 @@ export const inboundUrl = () => appUrl("/api/hooks/twilio/inbound");
 
 const MESSAGE_SID = /^(SM|MM)[0-9a-f]{32}$/;
 
-/** "refused": the signature is not this client's (or it has no token to check with); "ignored": signed, but not a text we can read. */
+/** "forged": a signature that does not match this client's Auth Token; "refused": no signature, or no token to check with; "ignored":
+ *  signed, but not a text we can read. Only "forged" counts toward the health check's webhook problem (Task 89, review I2). */
 export async function receiveTwilioText(
   db: ScopedDb,
   params: Record<string, string>,
   signature: string | null,
   client: { id: number; name: string; deleted: boolean },
-): Promise<InboundOutcome | "refused" | "ignored"> {
+): Promise<InboundOutcome | "forged" | "refused" | "ignored"> {
   let token: string;
   try {
     token = (await twilioCredentials(db, { connected: false })).auth.authToken; // an invalid connection still receives
@@ -28,7 +29,7 @@ export async function receiveTwilioText(
     if (error instanceof ProviderError && error.code === "TWILIO_NOT_CONNECTED") return "refused";
     throw error;
   }
-  if (!twilioSignatureMatches(token, inboundUrl(), params, signature)) return "refused";
+  if (!twilioSignatureMatches(token, inboundUrl(), params, signature)) return signature ? "forged" : "refused";
   if (!params.From || !MESSAGE_SID.test(params.MessageSid ?? "")) return "ignored";
   return handleInboundSms(db, { provider: "twilio", from: params.From, body: params.Body ?? "", providerId: params.MessageSid!, optOutType: params.OptOutType ?? null, receivedAt: new Date().toISOString() }, client);
 }

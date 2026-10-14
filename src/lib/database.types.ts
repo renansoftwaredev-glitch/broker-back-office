@@ -3073,7 +3073,7 @@ isOneToOne: false
             }[]
                            },
 "webhook_outcome":
-{ Args: { "p_provider": string,"p_status": number }; Returns: undefined
+{ Args: { "p_account": string,"p_provider": string,"p_refused": boolean }; Returns: undefined
                            },
 "workflow_delete":
 { Args: { "p_workflow_id": number }; Returns: undefined

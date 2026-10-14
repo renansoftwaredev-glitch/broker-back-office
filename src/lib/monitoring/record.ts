@@ -31,9 +31,9 @@ export async function recordAppError(report: ErrorReport): Promise<void> {
   }
 }
 
-export async function recordWebhookOutcome(provider: WebhookProvider, status: number): Promise<void> {
+export async function recordWebhookOutcome(provider: WebhookProvider, account: string, refused: boolean): Promise<void> {
   try {
-    const { error } = await createAdminSupabase().rpc("webhook_outcome", { p_provider: provider, p_status: status });
+    const { error } = await createAdminSupabase().rpc("webhook_outcome", { p_provider: provider, p_account: account, p_refused: refused });
     if (error) console.error("webhook outcome not recorded", { provider, code: error.code });
   } catch (error) {
     console.error("webhook outcome not recorded", { provider, code: failureCode(error) });

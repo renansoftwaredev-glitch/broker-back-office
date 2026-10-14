@@ -16,7 +16,7 @@ import { attachTwilioNumbers, connectTwilio, disconnectProvider, saveNumberCalls
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
 import { loadAllPacks } from "@/lib/packs/load";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { Fixture, localAdmin, type Member, ok, webhookFailures } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockAccount, type MockNumber, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -334,6 +334,7 @@ test("a voice webhook signed with another client's token is refused", async () =
   expect((await voice("in", callFields(account, number, sid, { AccountSid: other.sid }), account.token)).status).toBe(403);
   expect(await callOf(sid)).toBeNull();
   expect(ok(await admin.from("contacts").select("id").eq("client_id", clientId), "contacts")).toEqual([]);
+  expect(await webhookFailures("twilio", String(clientId), 1)).toBe(1); // Task 89 (review I2): the signed refusal only
 });
 
 test("a call to a number Trifecta does not manage is refused", async () => {

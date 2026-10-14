@@ -37,12 +37,22 @@ const text = (value: unknown, max = 320) => (typeof value === "string" && value.
  * included) or a time more than 5 minutes off [A]; 400 for a body that is not an event; else 200, whatever the event did. `nowSec` is the
  * clock (EN140: injectable).
  */
-export async function receiveResendEvent(db: ScopedDb, endpointId: number, headers: Headers, raw: string, nowSec: number): Promise<200 | 400 | 401> {
+export async function receiveResendEvent(
+  db: ScopedDb,
+  endpointId: number,
+  headers: Headers,
+  raw: string,
+  nowSec: number,
+  // Task 89 (review I2): told whether a signed, timely delivery matched the endpoint's own secret; not called for an unsigned or stale one
+  onCheck?: (matched: boolean) => void,
+): Promise<200 | 400 | 401> {
   const { data: secret, error } = await db.rpc("connection_secret_read", { p_name: `conn_hook_${endpointId}` });
   if (error) throw new DbError("read the webhook's secret", error.code);
   if (!secret) return 401;
   const verified = verifyStandardWebhook(secret, headers, raw, nowSec);
+  if (!verified.ok && verified.code === "BAD_SIGNATURE") onCheck?.(false);
   if (!verified.ok) return 401;
+  onCheck?.(true);
 
   let event: unknown;
   try {

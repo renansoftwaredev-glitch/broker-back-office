@@ -362,7 +362,8 @@ Vercel → the project → **Settings** → **Environment Variables** → **Prod
 | `STRIPE_CONNECT_WEBHOOK_SECRET` | Set with Stripe Connect | The signing secret of the connected-accounts webhook | Stripe → **Webhooks** → the `/api/hooks/stripe/connect` destination |
 | `GHL_BASE_URL`, `GOOGLE_BASE_URL`, `TWILIO_BASE_URL`, `RESEND_BASE_URL`, `STRIPE_BASE_URL`, `A2P_SITE_BASE_URL` | **Never in production** | Test-only: they point a connector at a mock | The tests set them. In production the app **refuses** to start that connector while one is set (anything but the vendor's own address): the step fails with "a test-only setting is on in production", and Vercel's log names the variable at start (Task 89) |
 | `NODE_ENV`, `NEXT_RUNTIME`, `VERCEL_ENV` | Never set by hand | Set by Next and Vercel; the app reads them to know it is in production | — |
-| `PORT`, `MAILPIT_URL`, `GHL_MOCK_PORT`, `GOOGLE_MOCK_PORT`, `TWILIO_MOCK_PORT`, `RESEND_MOCK_PORT`, `STRIPE_MOCK_PORT`, `VAULT_KEK_V2` | **Never in production** | The local stack and the test runs only | — |
+| `PORT`, `MAILPIT_URL`, `GHL_MOCK_PORT`, `GOOGLE_MOCK_PORT`, `TWILIO_MOCK_PORT`, `RESEND_MOCK_PORT`, `STRIPE_MOCK_PORT` | **Never in production** | The local stack and the test runs only | — |
+| `VAULT_KEK_V2` | Not read by the app yet | The vault's next key-encryption key: only the tests use it today. Rotating the vault's key will need it in production, set by the task that builds the rotation | — |
 
 Make a random value in PowerShell (32 bytes in base64; for hex use `-join ($b | ForEach-Object { $_.ToString("x2") })` instead of the last line):
 
@@ -430,7 +431,7 @@ Done once per mode (test, then live) and checked at each release that touches th
 - **Resend** (each client's own account; Task 58): the app adds the domain and the webhook in the client's Resend account when the client connects; the client adds the DNS records the card lists. Nothing in a Trifecta dashboard.
 - **Google** (one Google Cloud project for the app; Tasks 20, 30, 31, `task-31-report.md` "Release notes"): **APIs & Services** → enable the Gmail API and the Google Calendar API (and, after Google approves Business Profile access, the Business Profile APIs). **OAuth consent screen**: the live domain, privacy policy and terms, scopes `gmail.send`, `calendar.events`, `openid`, `email` (and `business.manage` once approved). **Credentials** → OAuth client (Web) with the redirect `https://<app>/api/oauth/google/callback`. While the app is in Testing at most 100 test users can connect and their sign-ins expire after 7 days; production needs Google's verification.
 
-When a webhook's signing secret is changed in a dashboard, copy it into Vercel and redeploy at once: until then every delivery is refused (403 from Twilio, 401 from Resend, 400 from Stripe) and the health check (h) raises "webhooks failed 5 times in a row".
+When a signature check keeps failing, the health check (h) raises "… failed their signature check 5 times in a row" for that account only, with its own fix: **Stripe**: a signing secret changed in Stripe's dashboard was not copied into Vercel (copy it, redeploy; if Stripe's dashboard shows its deliveries succeeding, the refused posts did not come from Stripe); **Twilio**: the client's Auth Token was changed in Twilio (connect again on the client's Twilio card); **Resend**: connect again on the client's Resend card (the app manages that secret). Posts without a signature, or naming an account the app does not hold, are never counted, so nobody can raise the alert from outside.
 
 ### (e) Rollback: a database copy before each push, and the previous deploy
 
@@ -456,13 +457,17 @@ $db = "<the connection string, with the password>"
 psql --single-transaction --variable ON_ERROR_STOP=1 --file "$dir\roles.sql" --file "$dir\schema.sql" --command "SET session_replication_role = replica" --file "$dir\data.sql" --dbname $db
 ```
 
-Then point Vercel at the new project (step (a), the three Supabase variables), set the Vault secrets of section 3 again, and redeploy. Files in Storage (the vault bucket) are not in the copy.
+Then point Vercel at the new project (step (a), the three Supabase variables), set the Vault secrets of section 3 again, and redeploy. Files in Storage (the vault bucket) are not in the copy. Then check the restored database before anyone uses it:
+
+1. In a folder linked to the new project: `npx supabase migration list` shows every migration applied (a time under Remote), the same list as before the copy.
+2. Step (b): every job is listed once, `active`, and runs (the copy carries the jobs in its schema; a missing one means the restore stopped early: stop and ask).
+3. Step (c): `npm run seed:packs` says `0 new pack(s)` (the copy carried the packs) or adds the missing ones.
 
 **The app: back to the previous deploy.** Vercel → the project → **Deployments** → the deployment before the release (Production, Ready) → **⋯** → **Instant Rollback** → confirm. Production serves it within a minute; check `curl.exe -i -X POST https://<app>/api/engine` answers `401`. While rolled back, new pushes to `main` do not go live: when the fix is on `main`, open its deployment → **⋯** → **Promote**. An app rollback leaves the database as it is; the order in section 9 (database first) keeps the older app working on the newer schema, so a database restore is needed only when data went wrong.
 
 ### (f) Module statuses for the proposal
 
-`src/lib/proposals/modules.ts` says which Trifecta modules a proposal may price and count as replaced: only `live` ones. In the release pull request, for each module the release makes usable for clients, change its entry from `status: "planned", delivered_on: null, evidence: null` to `status: "live", delivered_on: "trifecta", evidence: "<a file that delivers it>"` (for example `automations` with `src/lib/automation/run.ts` when the engine ships). `npm test` checks that the evidence file exists. Leave every other module `planned`; a planned module shows as "coming" and is never priced. Renan confirms the list in the release pull request.
+`src/lib/proposals/modules.ts` says which Trifecta modules a proposal may price and count as replaced: only `live` ones. In the release pull request, for each module the release makes usable for clients, change its entry from `status: "planned", delivered_on: null, evidence: null` to `status: "live", delivered_on: "trifecta", evidence: "<a file that delivers it>"` (for example `automations` with `src/lib/automation/run.ts` when the engine ships). `npm test` checks that the evidence file exists, and `tests/unit/proposals/modules.test.ts` pins some entries (for example `automations` as planned): update the module's pinned line in that test in the same pull request. Leave every other module `planned`; a planned module shows as "coming" and is never priced. Renan confirms the list in the release pull request.
 
 ### (g) Two build lanes and migration order (EN170)
 
@@ -477,6 +482,6 @@ Migrations apply in the order of their time stamps, and a hosted database refuse
 
 - **Agency HQ** (owners only) shows **Health**: every problem the 15-minute check finds, in words with what to do: a scheduled job that failed or is late (b), a provider's webhooks failing 5 times in a row (d), the engine behind (section 9). A problem clears by itself once the check stops finding it.
 - **Errors** on the same page: the latest errors of the server and the browser, with no personal data (where, the kind, a code, how many times). One that keeps coming back needs a fix.
-- **Team alert**: each new problem sends one alert to the agency's owners in the app, on the agency's alert client. Choose that client once: open the agency's own client → **Settings** → **Connections** → **Use this client's email for agency alerts**. Without it the problems still show on Agency HQ, with no alert.
+- **Team alert**: each new problem sends one alert to each of the agency's owners in the app, on the agency's alert client. A problem that clears and comes back within 6 hours shows on Agency HQ again without a new alert. Choose that client once: open the agency's own client → **Settings** → **Connections** → **Use this client's email for agency alerts**. Without it the problems still show on Agency HQ, with no alert.
 - After each release, open Agency HQ: Health says "No problems found", or each problem's "What to do" is done.
-- If the Vercel plan offers Firewall rate limiting, add a rule on `/api/errors` (for example 60 requests a minute per IP), as for the webhooks in section 6.
+- Anyone can post a browser error report (public link pages report too), so the browser part of Errors can be filled with made-up rows (at most 1,000; the server's own errors are counted apart and never crowded out). A page full of odd browser rows means `/api/errors` is being flooded: the Vercel Firewall rule on `/api/errors` (for example 60 requests a minute per IP) is the guard; add it when the plan offers it.

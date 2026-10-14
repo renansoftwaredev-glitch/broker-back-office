@@ -1,7 +1,7 @@
 import { DbError } from "@/lib/automation/errors";
 import { kickEngine } from "@/lib/automation/kick";
 import { receiveTwilioText } from "@/lib/connectors/twilio/inbound";
-import { watched } from "@/lib/monitoring/webhooks";
+import { noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -42,7 +42,9 @@ async function receive(request: Request) {
 
     const client = { id: found.client_id, name: found.clients.name, deleted: found.clients.deleted_at != null };
     const outcome = await receiveTwilioText(scopedDb(admin, found.client_id), params, request.headers.get("x-twilio-signature"), client);
-    if (outcome === "refused") return refused();
+    // Task 89 (review I2): a signature that does not match this client's Auth Token counts; an accepted text clears the streak
+    if (outcome !== "refused") noteWebhook("twilio", String(found.client_id), outcome === "forged"); // unsigned or no token: neither
+    if (outcome === "refused" || outcome === "forged") return refused();
     if (outcome === "reply") kickEngine(); // a reply resumes or stops runs within the minute
     return twiml();
   } catch (error) {
@@ -51,7 +53,7 @@ async function receive(request: Request) {
   }
 }
 
-// Its answers count toward the health check's "webhooks failing" problem (Task 89).
+// A delivery that fails inside the app counts toward the health check's "webhooks failing" problem (Task 89); refusals are reported above.
 export const POST = watched("twilio", receive);
 
 export function GET() {

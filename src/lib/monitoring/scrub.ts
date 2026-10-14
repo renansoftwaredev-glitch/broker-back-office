@@ -37,7 +37,8 @@ export function scrubStack(stack: unknown): string | null {
   const frames = stack
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => /^at\s/.test(line) || /^\S*@\S+:\d+:\d+$/.test(line))
+    // a frame's shape only (review M7): "at …:line:col" with or without the closing bracket, or "fn@url:line:col"
+    .filter((line) => /^at\s.*:\d+:\d+\)?$/.test(line) || /^\S*@\S+:\d+:\d+$/.test(line))
     .slice(0, MAX_FRAMES)
     .map((line) =>
       pathScrub(line.replace(/https?:\/\/[^/\s)]+/g, "").replace(/[?#][^\s)]*/g, ""))

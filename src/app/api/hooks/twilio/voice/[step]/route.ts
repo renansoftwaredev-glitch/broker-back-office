@@ -5,7 +5,7 @@ import { twilioCredentials } from "@/lib/connectors/twilio/client";
 import { twilioSignatureMatches } from "@/lib/connectors/twilio/signature";
 import { defaultGreeting, FALLBACK_WORDS, HANG_UP, NOT_TAKING_CALLS, sayOnly, twiml, VOICE_STEPS, type VoiceStep, voiceAnswer, voicemailTwiml, voiceStepUrl, voiceUrls } from "@/lib/connectors/twilio/voice";
 import type { Json } from "@/lib/database.types";
-import { watched } from "@/lib/monitoring/webhooks";
+import { noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -96,7 +96,13 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
       if (failure instanceof ProviderError && failure.code === "TWILIO_NOT_CONNECTED") return refused();
       throw failure;
     }
-    if (!twilioSignatureMatches(token, voiceStepUrl(step), params, request.headers.get("x-twilio-signature"))) return refused();
+    const signature = request.headers.get("x-twilio-signature");
+    if (!twilioSignatureMatches(token, voiceStepUrl(step), params, signature)) {
+      // the client's own account, and a signature that does not match its Auth Token (Task 89, review I2); unsigned posts do not count
+      if (signature) noteWebhook("twilio", String(owner.client_id), true);
+      return refused();
+    }
+    noteWebhook("twilio", String(owner.client_id), false);
     if (!CALL.test(callSid)) return xml(step === "in" || step === "after" ? HANG_UP : twiml(""));
 
     const call = { provider: "twilio", provider_call_id: callSid, direction: "in", ...(number && { phone_number_id: number.id }) };
@@ -143,7 +149,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
   }
 }
 
-// Its answers count toward the health check's "webhooks failing" problem (Task 89).
+// A delivery that fails inside the app counts toward the health check's "webhooks failing" problem (Task 89); refusals are reported above.
 export const POST = watched("twilio", receive);
 
 export function GET() {

@@ -39,6 +39,19 @@ export function superuserExec(sql: string): void {
   runLocal(sql);
 }
 
+// Task 89 (review I2): a provider account's run of refused webhook deliveries (private.webhook_health). The routes write it after their
+// answer, so this waits (at most 5 seconds) for `want` when it is given. Provider and account are the test's own literals.
+export async function webhookFailures(provider: string, account: string, want?: number): Promise<number> {
+  const read = () =>
+    (superuserQuery(`select coalesce((select failures_in_row from private.webhook_health where provider = '${provider}' and account = '${account}'), 0) as n`)[0] as { n: number }).n;
+  let n = read();
+  for (let i = 0; i < 50 && want !== undefined && n !== want; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    n = read();
+  }
+  return n;
+}
+
 // Deletes the authorizations of the clients `c` that `where` picks, with the link requests that point at them (in the same statement,
 // so the foreign key is checked once both are gone). Also used by the e2e cleanup (tests/e2e/helpers.ts).
 export const deleteAuthorizationsSql = (where: string) => `with c as (select c.id from public.clients c where ${where}),

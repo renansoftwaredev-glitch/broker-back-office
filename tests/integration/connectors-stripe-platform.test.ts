@@ -7,7 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import Stripe from "stripe";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { Fixture, localAdmin, type Member, ok, webhookFailures } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type MockInvoice, startStripeMock, type StripeMock } from "./mocks/stripe";
 import { draft, offer } from "../fixtures/proposal";
@@ -98,6 +98,7 @@ test("a bad signature is refused with 400 and nothing written", async () => {
   ok(await admin.from("client_billing").insert({ client_id: clientB, stripe_customer_id: "cus_Bsig" }).select("client_id"), "link B's customer");
   const sub = subscription("cus_Bsig", "past_due");
   const before = stripe.requests.length;
+  const streak = await webhookFailures("stripe", "platform");
   const e = event("customer.subscription.updated", { id: sub, object: "subscription", status: "past_due" });
   expect((await deliver(e, `whsec_${randomBytes(16).toString("hex")}`)).status).toBe(400); // another secret
   expect((await post(JSON.stringify(e), {})).status).toBe(400); // no signature
@@ -107,6 +108,8 @@ test("a bad signature is refused with 400 and nothing written", async () => {
   // carry 3: over 1 MB is refused before it is read
   expect((await post(JSON.stringify({ ...e, pad: "x".repeat(1_048_577) }), { "stripe-signature": header })).status).toBe(413);
   expect(stripe.requests.length).toBe(before); // nothing re-fetched
+  // Task 89 (review I2): the wrong secret and the changed body count toward the health check; the unsigned post and the large body do not
+  expect(await webhookFailures("stripe", "platform", streak + 2)).toBe(streak + 2);
   expect(await billing(clientB)).toMatchObject({ billing_status: "active", stripe_subscription_id: null });
   const { data: seen } = await admin.rpc("stripe_event_seen", { p_event_id: e.id });
   expect(seen).toBe(false);

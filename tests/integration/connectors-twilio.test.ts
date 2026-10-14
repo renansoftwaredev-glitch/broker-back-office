@@ -22,7 +22,7 @@ import {
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
 import type { TablesInsert } from "@/lib/database.types";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { Fixture, localAdmin, type Member, ok, webhookFailures } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -338,6 +338,10 @@ test("a status callback with a bad signature is refused", async () => {
   // signed over another message's address
   expect((await callback(message.id, fields, account.token, `m=${message.id}`, `${APP}/api/hooks/twilio/status?m=${message.id + 1}`)).status).toBe(403);
   expect((await messageOf(clientId)).status).toBe("sent");
+  // Task 89 (review I2): the two signed refusals count toward the health check; the unsigned post does not
+  expect(await webhookFailures("twilio", String(clientId), 2)).toBe(2);
+  expect((await callback(message.id, fields, account.token)).status).toBe(200);
+  expect(await webhookFailures("twilio", String(clientId), 0)).toBe(0); // a real delivery clears the streak
 });
 
 test("a callback signed with another client's token is refused", async () => {
@@ -347,6 +351,7 @@ test("a callback signed with another client's token is refused", async () => {
   const forged = fieldsFor(second.account, first.message.provider_id!, "delivered", { AccountSid: first.account.sid });
   expect((await callback(first.message.id, forged, second.account.token)).status).toBe(403);
   expect((await messageOf(first.clientId)).status).toBe("sent");
+  expect(await webhookFailures("twilio", String(first.clientId), 1)).toBe(1); // the first client's account, signed wrongly (Task 89)
 });
 
 test("a callback whose AccountSid is not the message's client's account is refused", async () => {
@@ -356,6 +361,7 @@ test("a callback whose AccountSid is not the message's client's account is refus
   expect((await callback(first.message.id, fields, other.token)).status).toBe(403);
   expect((await callback(first.message.id, fields, first.account.token)).status).toBe(403);
   expect((await messageOf(first.clientId)).status).toBe("sent");
+  expect(await webhookFailures("twilio", String(first.clientId))).toBe(0); // anyone can send another AccountSid: never counted (Task 89)
 });
 
 test("a callback whose MessageSid does not match the message changes nothing", async () => {

@@ -3,7 +3,7 @@ import { DbError } from "@/lib/automation/errors";
 import { stripeClient } from "@/lib/connectors/stripe/client";
 import { STRIPE_ACCOUNT } from "@/lib/connectors/stripe/connect";
 import { readEvent } from "@/lib/connectors/resend/webhook";
-import { watched } from "@/lib/monitoring/webhooks";
+import { noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { connectEffects, PAID_EVENTS, snapshotPayments } from "@/lib/payments/providers/stripe";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -47,8 +47,10 @@ async function receive(request: Request) {
     try {
       event = stripe.webhooks.constructEvent(raw, signature, secret);
     } catch {
+      noteWebhook("stripe", "connect", true); // signed, and the signature does not match this endpoint's secret (Task 89, review I2)
       return reply(400);
     }
+    noteWebhook("stripe", "connect", false);
     eventId = event.id;
     if (!/^evt_[A-Za-z0-9]{1,250}$/.test(event.id)) return reply(400);
     if (event.livemode !== liveKey(key)) return reply(200);
@@ -90,7 +92,7 @@ async function receive(request: Request) {
   }
 }
 
-// Its answers count toward the health check's "webhooks failing" problem (Task 89).
+// A delivery that fails inside the app counts toward the health check's "webhooks failing" problem (Task 89); refusals are reported above.
 export const POST = watched("stripe", receive);
 
 async function apply(db: ReturnType<typeof scopedDb>, stripe: Stripe, event: Stripe.Event, account: string, connection: { status: string; updated_at: string }) {

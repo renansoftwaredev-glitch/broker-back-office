@@ -14,7 +14,7 @@ import { checkResendDomain, connectResend, disconnectProvider, setEmailProvider 
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import type { TablesInsert } from "@/lib/database.types";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { Fixture, localAdmin, type Member, ok, webhookFailures } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockResendAccount, type ResendMock, startResendMock } from "./mocks/resend";
 
@@ -345,6 +345,8 @@ test("a bad webhook signature is refused", async () => {
   const unsigned = await resendRoute(new Request(`${APP}/api/hooks/resend/${publicId}`, { method: "POST", body: JSON.stringify(delivered) }), { params: Promise.resolve({ publicId }) });
   expect(unsigned.status).toBe(401);
   expect((await messagesOf(clientId))[0]!.status).toBe("sent");
+  // Task 89 (review I2): the wrong secret counts toward the health check; the stale and the unsigned posts do not
+  expect(await webhookFailures("resend", String(clientId), 1)).toBe(1);
   // a body over 64 KB is never read whole; an unknown address is not found
   const big = JSON.stringify({ ...delivered, pad: "x".repeat(70_000) });
   expect((await postEvent(publicId, secretOf(account), null, { raw: big })).status).toBe(413);

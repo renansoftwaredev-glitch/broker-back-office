@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(55);
+select plan(64);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -17,7 +17,7 @@ end $$;
 -- webhook_outcome, and the health check (failed or late pg_cron jobs, a provider's webhooks failing in a row, the engine behind), one
 -- open problem per key, one team alert when it opens, resolved when it clears.
 -- Fixtures (superuser; rolled back at the end), clients back-dated one day (EF10):
--- M = owner of agency 1 (alert client A)   D = admin of agency 1   S = staff of agency 1, assigned to A   M2 = owner of agency 2 (no alert client)
+-- M, M3 = owners of agency 1 (alert client A)   D = admin of agency 1   S = staff of agency 1, assigned to A   M2 = owner of agency 2 (no alert client)
 -- pg_cron's run history is emptied inside this transaction, so only the runs below count.
 delete from cron.job_run_details;
 delete from public.app_errors;
@@ -27,11 +27,13 @@ insert into auth.users (id) values
   ('11111111-1111-1111-1111-111111111111'),
   ('22222222-2222-2222-2222-222222222222'),
   ('33333333-3333-3333-3333-333333333333'),
-  ('44444444-4444-4444-4444-444444444444');
+  ('44444444-4444-4444-4444-444444444444'),
+  ('55555555-5555-5555-5555-555555555555');
 insert into agencies (name) values ('agency-1'), ('agency-2');
 insert into agency_members (agency_id, user_id, role)
   select a.id, v.u::uuid, v.r from agencies a
   join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner'),
+               ('agency-1', '55555555-5555-5555-5555-555555555555', 'owner'),
                ('agency-1', '33333333-3333-3333-3333-333333333333', 'admin'),
                ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff'),
                ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner')) v (n, u, r) on v.n = a.name;
@@ -43,12 +45,13 @@ update agencies set alert_client_id = (select id from clients where name = 'A') 
 
 create temp table fx as
 select (select id from clients where name = 'A') as a,
-       '11111111-1111-1111-1111-111111111111'::uuid as m, '22222222-2222-2222-2222-222222222222'::uuid as m2;
+       '11111111-1111-1111-1111-111111111111'::uuid as m, '22222222-2222-2222-2222-222222222222'::uuid as m2,
+       '55555555-5555-5555-5555-555555555555'::uuid as m3;
 grant select on fx to authenticated, service_role;
 
 -- the health alerts M has in A
-create function pg_temp.health_alerts() returns bigint language sql as $$
-  select count(*) from public.notifications where user_id = (select m from fx) and engine_key like 'health:%';
+create function pg_temp.health_alerts(p_user uuid default '11111111-1111-1111-1111-111111111111') returns bigint language sql as $$
+  select count(*) from public.notifications where user_id = p_user and engine_key like 'health:%';
 $$;
 -- a finished run of a job, `ago` before now
 create function pg_temp.ran(p_job text, p_status text, p_ago interval) returns void language sql as $$
@@ -93,7 +96,7 @@ set local role authenticated;
 set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select throws_ok($$select public.app_error_record('server', 'render', '/', 'Error', null, null, null)$$, '42501', null,
   'a member cannot record an error');
-select throws_ok($$select public.webhook_outcome('twilio', 500)$$, '42501', null, 'a member cannot record a webhook outcome');
+select throws_ok($$select public.webhook_outcome('twilio', '1', true)$$, '42501', null, 'a member cannot record a webhook outcome');
 select is((select count(*) from app_errors), 0::bigint, 'staff read no errors');
 select is((select count(*) from health_problems), 0::bigint, 'staff read no health problems');
 set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
@@ -136,23 +139,25 @@ select ok(exists (select 1 from app_errors where route = '/clients/[id]/contacts
 
 -- ---------------------------------------------------------------- webhook outcomes
 
+-- Review I2: a route reports a refusal only once it knows the provider account and a real signature check against that account's
+-- secret failed; each account has its own streak; an accepted delivery clears its account's streak and the provider's "app" streak
+-- (5xx inside the app), never another account's.
 set local role service_role;
-select public.webhook_outcome('twilio', s) from unnest(array[500, 403, 401, 502, 503]) s;
+select public.webhook_outcome('twilio', (select a from fx)::text, true) from generate_series(1, 5);
+select public.webhook_outcome('twilio', '999', false); -- another client's good delivery
+select public.webhook_outcome('stripe', 'app', true);
+select throws_ok($$select public.webhook_outcome('gmail', 'app', true)$$, '22023', null, 'an unknown provider is refused');
+select throws_ok($$select public.webhook_outcome('twilio', 'not an account!', true)$$, '22023', null, 'an account that is not plain is refused');
 reset role;
-select is((select failures_in_row from private.webhook_health where provider = 'twilio'), 5, '5xx and 401/403 answers count in a row');
+select is((select failures_in_row from private.webhook_health where provider = 'twilio' and account = (select a from fx)::text), 5,
+  'five refusals for one client count in a row');
+select ok(not exists (select 1 from private.webhook_health where provider = 'twilio' and account = '999' and failures_in_row > 0),
+  'another client''s good delivery leaves that client''s streak alone');
 set local role service_role;
-select public.webhook_outcome('stripe', 404);
-select throws_ok($$select public.webhook_outcome('gmail', 500)$$, '22023', null, 'an unknown provider is refused');
+select public.webhook_outcome('stripe', 'platform', false);
 reset role;
-select ok(not exists (select 1 from private.webhook_health where provider = 'stripe'), 'another 4xx is not a failure');
--- Stripe's routes answer 400 to a missing or wrong signature (Stripe's convention), so for Stripe a 400 is a refusal: a wrong
--- STRIPE_WEBHOOK_SECRET must raise the alert like Twilio's 403 and Resend's 401 (security review S2)
-set local role service_role;
-select public.webhook_outcome('stripe', 400);
-select public.webhook_outcome('resend', 400);
-reset role;
-select is((select failures_in_row from private.webhook_health where provider = 'stripe'), 1, 'a Stripe 400 (signature refused) counts');
-select ok(not exists (select 1 from private.webhook_health where provider = 'resend' and failures_in_row > 0), 'a Resend 400 (a bad payload after the signature) does not');
+select is((select failures_in_row from private.webhook_health where provider = 'stripe' and account = 'app'), 0,
+  'an accepted delivery clears the provider''s app failures');
 delete from private.webhook_health where provider = 'stripe';
 
 -- ---------------------------------------------------------------- the health check
@@ -163,9 +168,13 @@ select ok(not exists (select 1 from pg_proc p where p.proname = 'health_check' a
 -- a job that failed its last run, the webhook problem above, nothing else (no run history at all: nothing is late yet)
 select pg_temp.ran('stale-deal-sweep', 'failed', interval '5 minutes');
 select is(private.health_check(), 2, 'two problems: the failed job and the failing webhooks');
-select is((select array_agg(key order by key) from health_problems where resolved_at is null), array['cron_failed:stale-deal-sweep', 'webhook_failing:twilio'],
-  'one open problem each');
-select is(pg_temp.health_alerts(), 2::bigint, 'one team alert each for the owner of the agency with an alert client');
+select is((select array_agg(key order by key) from health_problems where resolved_at is null),
+  array['cron_failed:stale-deal-sweep', 'webhook_failing:twilio.' || (select a from fx)], 'one open problem each');
+select is(pg_temp.health_alerts(), 2::bigint, 'one team alert each for an owner of the agency with an alert client');
+select is(pg_temp.health_alerts((select m3 from fx)), 2::bigint, 'and the same for its second owner (review I1)');
+select ok((select words from health_problems where key like 'webhook_failing:%') = 'Twilio webhooks for A failed their signature check 5 times in a row.'
+          and (select todo from health_problems where key like 'webhook_failing:%') like '%Twilio card%Auth Token%',
+  'a Twilio refusal names the client and sends the owner to its Twilio card, not to Vercel');
 select ok((select bool_and(text like 'Health problem: %Open Agency HQ for what to do.' and link is null) from notifications where engine_key like 'health:%'),
   'the alert says what it is and where to look');
 select ok(not exists (select 1 from notifications where user_id = (select m2 from fx)), 'an agency without an alert client gets no alert');
@@ -173,20 +182,45 @@ select ok(not exists (select 1 from notifications where user_id = (select m2 fro
 select is(private.health_check(), 2, 'the next check finds the same two');
 select is((select count(*) from health_problems), 2::bigint, 'still one row each (deduped)');
 select is(pg_temp.health_alerts(), 2::bigint, 'no second alert while the problem stays open');
+select is(pg_temp.health_alerts((select m3 from fx)), 2::bigint, 'for either owner');
 
 -- the job succeeds, a delivery goes through: both clear
 select pg_temp.ran('stale-deal-sweep', 'succeeded', interval '1 minute');
 set local role service_role;
-select public.webhook_outcome('twilio', 200);
+select public.webhook_outcome('twilio', (select a from fx)::text, false);
 reset role;
 select is(private.health_check(), 0, 'nothing open once the job succeeded and a delivery went through');
 select is((select count(*) from health_problems where resolved_at is null), 0::bigint, 'both problems are resolved');
 
--- it fails again: a new problem and a new alert
+-- it fails again within 6 hours of clearing: open again on HQ, no new alert (review I2's cooldown [A]); after 6 hours, a new alert
 select pg_temp.ran('stale-deal-sweep', 'failed', interval '10 seconds');
 select private.health_check();
+select ok(exists (select 1 from health_problems where key = 'cron_failed:stale-deal-sweep' and resolved_at is null), 'the problem is open again');
+select is((select sum(repeats) from notifications where user_id = (select m from fx) and engine_key like 'health:%'), 2::bigint,
+  'no alert again within 6 hours of the same problem clearing');
+select pg_temp.ran('stale-deal-sweep', 'succeeded', interval '5 seconds');
+select private.health_check();
+update health_problems set resolved_at = now() - interval '7 hours', opened_at = now() - interval '8 hours' where key = 'cron_failed:stale-deal-sweep';
+select pg_temp.ran('stale-deal-sweep', 'failed', interval '1 second');
+select private.health_check();
 select is((select sum(repeats) from notifications where user_id = (select m from fx) and engine_key like 'health:%'), 3::bigint,
-  'a problem that comes back alerts again (within 10 minutes the same alert counts it and is unread again)');
+  'more than 6 hours after it cleared, it alerts again');
+
+-- each provider's own words and what to do (review I2)
+insert into private.webhook_health (provider, account, failures_in_row)
+  values ('resend', (select a from fx)::text, 5), ('stripe', 'connect', 6), ('twilio', 'app', 5);
+select private.health_check();
+select is((select words from health_problems where key = 'webhook_failing:resend.' || (select a from fx) and resolved_at is null),
+  'Resend webhooks for A failed their signature check 5 times in a row.', 'Resend names the client');
+select ok((select todo from health_problems where key = 'webhook_failing:resend.' || (select a from fx) and resolved_at is null) like '%Resend card%secret itself%',
+  'Resend: connect again on the card; the app manages the secret');
+select ok((select words like 'Stripe webhooks for connected accounts%6 times%' and todo like '%STRIPE_CONNECT_WEBHOOK_SECRET%did not come from Stripe%'
+           from health_problems where key = 'webhook_failing:stripe.connect' and resolved_at is null),
+  'Stripe: the Vercel secret, and the refusals may not be Stripe''s');
+select ok((select words = 'Twilio webhooks failed inside the app 5 times in a row.' and todo like 'Read Errors below%'
+           from health_problems where key = 'webhook_failing:twilio.app' and resolved_at is null),
+  'a failure inside the app points at Errors');
+delete from private.webhook_health;
 
 -- late: an hourly job that last ran 3 hours ago; a job with no run is late only once the check has watched for twice its schedule
 select pg_temp.ran('signing-expire', 'succeeded', interval '3 hours');

@@ -2,7 +2,7 @@ import { DbError } from "@/lib/automation/errors";
 import { stripeClient } from "@/lib/connectors/stripe/client";
 import { applyPlatformEvent } from "@/lib/connectors/stripe/platform";
 import { readEvent } from "@/lib/connectors/resend/webhook";
-import { watched } from "@/lib/monitoring/webhooks";
+import { noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { failureCode } from "@/lib/sync/worker";
 
@@ -31,8 +31,10 @@ async function receive(request: Request) {
     try {
       event = stripe.webhooks.constructEvent(raw, signature, secret);
     } catch {
+      noteWebhook("stripe", "platform", true); // signed, and the signature does not match this endpoint's secret (Task 89, review I2)
       return reply(400);
     }
+    noteWebhook("stripe", "platform", false);
     eventId = event.id;
     if (!/^evt_[A-Za-z0-9]{1,250}$/.test(event.id)) return reply(400);
     const admin = createAdminSupabase();
@@ -49,7 +51,7 @@ async function receive(request: Request) {
   }
 }
 
-// Its answers count toward the health check's "webhooks failing" problem (Task 89).
+// A delivery that fails inside the app counts toward the health check's "webhooks failing" problem (Task 89); refusals are reported above.
 export const POST = watched("stripe", receive);
 
 export function GET() {

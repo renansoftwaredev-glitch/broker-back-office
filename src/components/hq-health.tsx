@@ -9,7 +9,9 @@ const when = (iso: string) => formatDateTime(iso, "UTC");
 export function HqHealth({ problems }: { problems: HealthProblemRow[] }) {
   return (
     <section aria-labelledby="health-heading" id="health" className="flex flex-col gap-3">
-      <h2 id="health-heading" className="section-title">Health</h2>
+      <h2 id="health-heading" className="section-title">
+        Health
+      </h2>
       {problems.length === 0 ? (
         <p className="meta flex items-center gap-2">
           <CheckCircle2 aria-hidden="true" className="size-4" />
@@ -27,23 +29,27 @@ export function HqHealth({ problems }: { problems: HealthProblemRow[] }) {
                 <span className="font-medium">What to do: </span>
                 {problem.todo}
               </p>
-              <p className="meta">Found {when(problem.opened_at)}; still there at {when(problem.seen_at)}.</p>
+              <p className="meta">
+                Found {when(problem.opened_at)}; still there at {when(problem.seen_at)}.
+              </p>
             </li>
           ))}
         </ul>
       )}
     </section>
-);
+  );
 }
 
 export function HqErrors({ errors }: { errors: AppErrorRow[] }) {
   return (
-      <section aria-labelledby="errors-heading" id="errors" className="flex flex-col gap-3">
+    <section aria-labelledby="errors-heading" id="errors" className="flex flex-col gap-3">
       <div>
-        <h2 id="errors-heading" className="section-title">Errors</h2>
+        <h2 id="errors-heading" className="section-title">
+          Errors
+        </h2>
         <p className="meta">
-          The latest errors the app hit, without any personal data. One that keeps coming back needs a fix: send its page, kind and code to
-          whoever maintains the app. Kept 30 days.
+          The latest errors the app hit, without any personal data. One that keeps coming back needs a fix: send its page, kind and code to whoever
+          maintains the app. Kept 30 days.
         </p>
       </div>
       {errors.length === 0 ? (
@@ -58,14 +64,18 @@ export function HqErrors({ errors }: { errors: AppErrorRow[] }) {
                 <th scope="col">Page or address</th>
                 <th scope="col">Where</th>
                 <th scope="col">Kind and code</th>
-                <th scope="col" className="num">Times</th>
+                <th scope="col" className="num">
+                  Times
+                </th>
               </tr>
             </thead>
             <tbody>
               {errors.map((error) => (
                 <tr key={error.id}>
                   <td>{when(error.last_at)}</td>
-                  <th scope="row" className="font-mono text-xs font-normal break-all">{error.route}</th>
+                  <th scope="row" className="font-mono text-xs font-normal break-all">
+                    {error.route}
+                  </th>
                   <td>{error.source === "browser" ? "In the browser" : "On the server"}</td>
                   <td>
                     {error.name}
@@ -75,9 +85,9 @@ export function HqErrors({ errors }: { errors: AppErrorRow[] }) {
                 </tr>
               ))}
             </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }

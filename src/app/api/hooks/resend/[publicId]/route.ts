@@ -1,6 +1,6 @@
 import { DbError } from "@/lib/automation/errors";
 import { readEvent, receiveResendEvent } from "@/lib/connectors/resend/webhook";
-import { watched } from "@/lib/monitoring/webhooks";
+import { noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -30,14 +30,16 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/resen
     // a client in Deleted, or an endpoint switched off (as /api/hooks/in/ does, review M4): nothing is written
     if (data.clients?.deleted_at != null || !data.enabled) return reply(200);
     clientId = data.client_id;
-    return reply(await receiveResendEvent(scopedDb(admin, data.client_id), data.id, request.headers, raw, Math.floor(Date.now() / 1000)));
+    // Task 89 (review I2): a signed delivery that does not match this endpoint's secret counts toward "webhooks failing"; a match clears it
+    const onCheck = (matched: boolean) => noteWebhook("resend", String(data.client_id), !matched);
+    return reply(await receiveResendEvent(scopedDb(admin, data.client_id), data.id, request.headers, raw, Math.floor(Date.now() / 1000), onCheck));
   } catch (error) {
     console.error("resend event failed", { code: failureCode(error), clientId });
     return reply(500); // Resend tries again (row 31)
   }
 }
 
-// Its answers count toward the health check's "webhooks failing" problem (Task 89).
+// A delivery that fails inside the app counts toward the health check's "webhooks failing" problem (Task 89); refusals are reported above.
 export const POST = watched("resend", receive);
 
 export function GET() {

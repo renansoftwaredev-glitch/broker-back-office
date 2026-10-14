@@ -5,14 +5,16 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { POST as reportError } from "@/app/api/errors/route";
 import { onRequestError } from "@/instrumentation";
-import { watched } from "@/lib/monitoring/webhooks";
-import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
+import { POST as stripePlatform } from "@/app/api/hooks/stripe/platform/route";
+import { noteWebhook, watched } from "@/lib/monitoring/webhooks";
+import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailures } from "./db";
 
 const admin = localAdmin();
 const stamp = randomUUID().slice(0, 8);
 const JOB = `it-health-${stamp}`;
 let fx: Fixture;
 let owner: Member;
+let secondOwner: Member;
 let alertClient: number;
 
 const healthCheck = () => superuserQuery("select private.health_check() as open");
@@ -20,8 +22,8 @@ const jobRun = (status: "failed" | "succeeded") =>
   superuserExec(`insert into cron.job_run_details (jobid, runid, job_pid, database, username, command, status, return_message, start_time, end_time)
     select j.jobid, 900000000000 + (select count(*) from cron.job_run_details), 1, 'postgres', 'postgres', j.command, '${status}', 'test', now(), now()
     from cron.job j where j.jobname = '${JOB}'`);
-const healthAlerts = async () =>
-  ok(await owner.client.from("notifications").select("text, repeats, link").eq("client_id", alertClient).like("engine_key", "health:%"), "read the alerts").filter((a) =>
+const healthAlerts = async (member: Member = owner) =>
+  ok(await member.client.from("notifications").select("text, repeats, link").eq("client_id", alertClient).like("engine_key", "health:%"), "read the alerts").filter((a) =>
     a.text.includes(JOB),
   );
 
@@ -29,6 +31,7 @@ beforeAll(async () => {
   fx = await Fixture.create(admin);
   alertClient = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Alerts ${stamp}`, timezone: "America/Chicago" }).select("id").single(), "make a client").id;
   owner = await fx.member("owner");
+  secondOwner = await fx.member("owner"); // review I1: every owner gets the alert
   ok(await admin.from("agencies").update({ alert_client_id: alertClient }).eq("id", fx.agencyId).select("id"), "choose the alert client");
   // a schedule the check cannot read (1 January): checked for failures only, never late
   superuserExec(`select cron.schedule('${JOB}', '0 0 1 1 *', 'select 1')`);
@@ -49,6 +52,7 @@ test("an injected cron failure raises one alert, kept open without a second aler
   expect(await healthAlerts()).toEqual([
     { text: `Health problem: The scheduled job ${JOB} failed the last time it ran. Open Agency HQ for what to do.`, repeats: 1, link: null },
   ]);
+  expect(await healthAlerts(secondOwner)).toHaveLength(1); // review I1
   // the owner reads it on Agency HQ, with what to do
   const open = ok(await owner.client.from("health_problems").select("words, todo, resolved_at").eq("key", `cron_failed:${JOB}`), "read the problem");
   expect(open).toHaveLength(1);
@@ -63,26 +67,42 @@ test("an injected cron failure raises one alert, kept open without a second aler
   expect(await healthAlerts()).toHaveLength(1);
 });
 
-test("a provider's webhook answers: 5 failures in a row make a health problem, one success clears it", async () => {
-  const failing = watched("resend", async () => new Response(null, { status: 500 }));
-  const fine = watched("resend", async () => new Response(null, { status: 200 }));
-  const failures = () => (superuserQuery("select coalesce((select failures_in_row from private.webhook_health where provider = 'resend'), 0) as n")[0] as { n: number }).n;
-  const settle = async (want: number) => {
-    for (let i = 0; i < 50 && failures() !== want; i++) await new Promise((resolve) => setTimeout(resolve, 100)); // the write follows the answer
-    return failures();
-  };
-  await fine();
-  expect(await settle(0)).toBe(0);
-  for (let i = 0; i < 5; i++) {
-    expect((await failing()).status).toBe(500);
-    expect(await settle(i + 1)).toBe(i + 1);
+test("Stripe: anonymous posts raise nothing; five real refusals raise one problem with Stripe's own what-to-do, one alert per owner", async () => {
+  const key = "webhook_failing:stripe.platform";
+  superuserExec("delete from private.webhook_health where provider = 'stripe'");
+  superuserExec(`delete from public.health_problems where key = '${key}'`);
+  vi.stubEnv("STRIPE_WEBHOOK_SECRET", `whsec_${stamp}`);
+  vi.stubEnv("STRIPE_SECRET_KEY", "rk_test_release_safety");
+  try {
+    const post = (headers: Record<string, string>) =>
+      stripePlatform(new Request("http://localhost:3200/api/hooks/stripe/platform", { method: "POST", headers, body: JSON.stringify({ id: "evt_x" }) }));
+    for (let i = 0; i < 5; i++) expect((await post({})).status).toBe(400); // unsigned: anyone can send it
+    expect(await webhookFailures("stripe", "platform")).toBe(0);
+    for (let i = 0; i < 5; i++) expect((await post({ "stripe-signature": `t=${Math.floor(Date.now() / 1000)},v1=${"0".repeat(64)}` })).status).toBe(400);
+    expect(await webhookFailures("stripe", "platform", 5)).toBe(5);
+    healthCheck();
+    const problem = ok(await owner.client.from("health_problems").select("words, todo").eq("key", key).is("resolved_at", null), "read the problem");
+    expect(problem).toEqual([{ words: "Stripe webhooks for Trifecta's own account failed their signature check 5 times in a row.", todo: expect.stringMatching(/STRIPE_WEBHOOK_SECRET.*did not come from Stripe/) }]);
+    for (const member of [owner, secondOwner]) {
+      const alerts = ok(await member.client.from("notifications").select("text").eq("client_id", alertClient).like("text", "%Stripe webhooks%"), "read the alerts");
+      expect(alerts).toHaveLength(1);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    superuserExec("delete from private.webhook_health where provider = 'stripe'");
+    superuserExec(`delete from public.health_problems where key = '${key}'`);
   }
-  healthCheck();
-  expect(superuserQuery("select count(*)::int as n from public.health_problems where key = 'webhook_failing:resend' and resolved_at is null")).toEqual([{ n: 1 }]);
-  await fine();
-  expect(await settle(0)).toBe(0);
-  healthCheck();
-  expect(superuserQuery("select count(*)::int as n from public.health_problems where key = 'webhook_failing:resend' and resolved_at is null")).toEqual([{ n: 0 }]);
+});
+
+test("a delivery that fails inside the app counts under the provider's app account; 503 not set up does not; an accepted one clears it", async () => {
+  superuserExec("delete from private.webhook_health where provider = 'resend' and account = 'app'");
+  await watched("resend", async () => new Response(null, { status: 503 }))();
+  expect(await webhookFailures("resend", "app")).toBe(0);
+  await watched("resend", async () => new Response(null, { status: 500 }))();
+  await expect(watched("resend", async () => Promise.reject(new Error("boom")))()).rejects.toThrow("boom");
+  expect(await webhookFailures("resend", "app", 2)).toBe(2);
+  noteWebhook("resend", "424242", false); // any client's accepted delivery: the app works again
+  expect(await webhookFailures("resend", "app", 0)).toBe(0);
 });
 
 test("a browser's error report is stored without personal data, and refused from another site", async () => {
@@ -108,7 +128,7 @@ test("a browser's error report is stored without personal data, and refused from
   expect((await post("http://localhost:3200", body)).status).toBe(204);
   expect((await post("http://localhost:3200", body)).status).toBe(204);
   const stored = ok(await admin.from("app_errors").select("source, kind, route, name, code, stack, count").like("route", `/it-${stamp}%`), "read the error");
-  expect(stored).toEqual([{ source: "browser", kind: "browser", route: `/it-${stamp}/[id]`, name: "TypeError", code: null, stack: "at f (/d/[token]:1:2)\nat [email]", count: 2 }]);
+  expect(stored).toEqual([{ source: "browser", kind: "browser", route: `/it-${stamp}/[id]`, name: "TypeError", code: null, stack: "at f (/d/[token]:1:2)", count: 2 }]);
   expect((await post("http://localhost:3200", "not a report")).status).toBe(204);
 });
 

@@ -1,7 +1,7 @@
 import { DbError } from "@/lib/automation/errors";
 import { twilioSignatureMatches } from "@/lib/connectors/twilio/signature";
 import { applyTwilioStatus, statusCallbackUrl } from "@/lib/connectors/twilio/sms";
-import { watched } from "@/lib/monitoring/webhooks";
+import { noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -47,7 +47,13 @@ async function receive(request: Request) {
     if (!account || account !== params.AccountSid || !secretName) return refused();
     const secret = await db.rpc("connection_secret_read", { p_name: secretName });
     if (secret.error) throw new DbError("read the Twilio token", secret.error.code);
-    if (!twilioSignatureMatches(secret.data ?? "", statusCallbackUrl(messageId), params, request.headers.get("x-twilio-signature"))) return refused();
+    const signature = request.headers.get("x-twilio-signature");
+    if (!twilioSignatureMatches(secret.data ?? "", statusCallbackUrl(messageId), params, signature)) {
+      // the client's own account, and a signature that does not match its Auth Token (Task 89, review I2); unsigned posts do not count
+      if (signature && secret.data) noteWebhook("twilio", String(found.client_id), true);
+      return refused();
+    }
+    noteWebhook("twilio", String(found.client_id), false);
 
     const message = await db.select("messages", "id, status, contact_id, provider_id").eq("id", messageId).maybeSingle();
     if (message.error) throw new DbError("read the message", message.error.code);
@@ -66,7 +72,7 @@ async function receive(request: Request) {
   }
 }
 
-// Its answers count toward the health check's "webhooks failing" problem (Task 89).
+// A delivery that fails inside the app counts toward the health check's "webhooks failing" problem (Task 89); refusals are reported above.
 export const POST = watched("twilio", receive);
 
 export function GET() {
