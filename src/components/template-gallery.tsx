@@ -14,9 +14,9 @@ import type { ReadyMade } from "@/lib/automation/load";
 import { formatCount } from "@/lib/format";
 
 // The start page's ready-made workflows (engine Task 80's gallery, laid out again by goal in Task 95c, direction §2.2): the client's pack's
-// templates as cards, filtered by goal. Each card has a step strip, a chip (In use, Ready to use, or what is left to set up), the result as
+// templates as cards, filtered by goal. Each card has a step strip, a chip (Added · On or Off, Ready to use, or what is left to set up), the result as
 // its title, a sentence led by its "When …" part, a preview of its steps in sentences, and Use this, which adds it switched off, as a draft
-// (any member, EN81), and opens it. A template the client has says In use and opens it; one whose workflow is in Deleted says so, links
+// (any member, EN81), and opens it. A template the client has says Added (On or Off) and opens it; one whose workflow is in Deleted says so, links
 // there (owners and admins restore it) and offers a copy. Other packs' templates sit under their own disclosure.
 
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
@@ -94,11 +94,12 @@ function StepStrip({ card }: { card: ReadyMade }) {
 }
 
 function StateChip({ card }: { card: ReadyMade }) {
+  // added, and whether its workflow is on: "In use" for one that is off was not true (95-1 review M2)
   if (card.state.kind === "added")
     return (
-      <Chip tone="success">
+      <Chip tone={card.state.enabled ? "success" : "neutral"}>
         <Check aria-hidden="true" />
-        In use
+        Added · {card.state.enabled ? "On" : "Off"}
       </Chip>
     );
   if (card.state.kind === "deleted") return <Chip tone="neutral">In Deleted</Chip>;

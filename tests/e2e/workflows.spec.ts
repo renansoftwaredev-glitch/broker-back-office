@@ -1219,7 +1219,7 @@ test.describe.serial("workflows", () => {
   // ---- the start page (engine Task 80's gallery, Task 95c)
 
   // Any member starts a workflow from a ready-made one for the client's industry, by goal, or builds their own from what starts it. A
-  // ready-made one lands Off, as a draft, and opens with "Added as a draft". One the client has says In use; one in Deleted says so and
+  // ready-made one lands Off, as a draft, and opens with "Added as a draft". One the client has says Added · On or Off; one in Deleted says so and
   // offers a copy.
   let galleryId = 0;
   const startPage = (page: Page, id: number) => open(page, `/clients/${id}/workflows/new`);
@@ -1319,12 +1319,12 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("group", { name: /^Trigger/ })).toHaveCount(1);
   });
 
-  test("a ready-made workflow the client already has says In use and opens it", async ({ page }) => {
+  test("a ready-made workflow the client already has says Added · Off and opens it", async ({ page }) => {
     // staff reach the start page too, and see what the HVAC pack installed
     await loginWithMfa(page, staff);
     await startPage(page, clientId);
     const speed = goalCard(page, SPEED);
-    await expect(speed.getByText("In use", { exact: true })).toBeVisible();
+    await expect(speed.getByText("Added · Off", { exact: true })).toBeVisible(); // the pack installs its workflows off
     await expect(speed.getByRole("button", { name: /^Use this/ })).toHaveCount(0);
     await expect(speed.getByRole("link", { name: `Open it: ${SPEED}` })).toHaveAttribute("href", new RegExp(`^/clients/${clientId}/workflows/\\d+$`));
     // other industries' templates are open to every client (EN82 keeps funding's and credit repair's to their own): staff add one in one click

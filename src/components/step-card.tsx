@@ -1396,18 +1396,19 @@ type WaitNode = Extract<Node, { type: "wait" }>;
 export const waitTimeout = (node: WaitNode): number =>
   ("timeout_minutes" in node.wait ? node.wait.timeout_minutes : undefined) ?? node.max_days * 1_440;
 
-// Sets the timeout that applies (saved as timeout_minutes, which the engine reads first). The wait's hard limit (max_days) grows to cover it,
-// up to the 365-day cap, so the draft stays valid; it never shrinks.
-export const withWaitTimeout = (node: WaitNode, minutes: number): WaitNode =>
-  node.wait.kind !== "event" && node.wait.kind !== "conditions"
-    ? node
-    : { ...node, wait: { ...node.wait, timeout_minutes: minutes }, max_days: Math.min(LIMITS.waitMaxDays, Math.max(node.max_days, Math.ceil(minutes / 1_440))) };
+// Sets the timeout that applies (saved as timeout_minutes, which the engine reads first), at most the 365-day cap. The wait's hard limit
+// (max_days) grows to cover it, so the draft stays valid; it never shrinks.
+export const withWaitTimeout = (node: WaitNode, minutes: number): WaitNode => {
+  if (node.wait.kind !== "event" && node.wait.kind !== "conditions") return node;
+  const capped = Math.min(minutes, LIMITS.waitMaxDays * 1_440);
+  return { ...node, wait: { ...node.wait, timeout_minutes: capped }, max_days: Math.min(LIMITS.waitMaxDays, Math.max(node.max_days, Math.ceil(capped / 1_440))) };
+};
 
 // "Stop waiting after": one amount in minutes, hours or days, for the timeout in effect.
 function TimeoutField({ node, label, update }: { node: WaitNode; label: string; update: (change: (node: Node) => Node) => void }) {
   const minutes = waitTimeout(node);
   const [unit, setUnit] = useState<(typeof UNITS)[number]>(() => [...UNITS].reverse().find(([, size]) => minutes % size === 0) ?? UNITS[0]);
-  const set = (next: number) => update((n) => (n.type === "wait" ? withWaitTimeout(n, Math.min(next, LIMITS.waitMaxDays * 1_440)) : n));
+  const set = (next: number) => update((n) => (n.type === "wait" ? withWaitTimeout(n, next) : n));
   return (
     <div className="flex flex-wrap items-end gap-2">
       <NumberField

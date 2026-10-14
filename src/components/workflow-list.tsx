@@ -340,6 +340,7 @@ function RunsCell({ clientId, row }: { clientId: number; row: WorkflowRow }) {
   );
 }
 
+// The table's roles are explicit: under 768 px its rows become a grid, and some browsers drop table roles when display changes (95-1 M6).
 // Owners and admins switch a workflow off at once and on after one question. A refusal says why, in the question for on and above the table
 // for off. They also copy one ("Duplicate", Task 18): the copy is off and unpublished, in the same folder, and opens. Every member files a
 // workflow in a folder from its menu; owners and admins delete one that is off from there too. After a refusal, focus is back on that row's
@@ -446,8 +447,8 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
   const rowOf = (row: WorkflowRow) => {
     const draftNoteId = `${ids}-draft-${row.id}`;
     return (
-      <tr key={row.id}>
-        <th scope="row" className="wf-main min-w-0">
+      <tr key={row.id} role="row">
+        <th scope="row" role="rowheader" className="wf-main min-w-0">
           <div className="flex min-w-0 items-center gap-3">
             <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
               <TriggerIcon kind={row.kinds[0]} className="size-[1.125rem]" />
@@ -462,17 +463,17 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
             </div>
           </div>
         </th>
-        <td className="wf-status">
+        <td role="cell" className="wf-status">
           <StatusCell row={row} on={isOn(row)} />
         </td>
-        <td className="wf-runs">
+        <td role="cell" className="wf-runs">
           <RunsCell clientId={clientId} row={row} />
         </td>
-        <td className="wf-setup">
+        <td role="cell" className="wf-setup">
           <SetupCell row={row} draftNoteId={draftNoteId} />
         </td>
         {canManage && (
-          <td className="wf-switch">
+          <td role="cell" className="wf-switch">
             <Switch
               name={row.name}
               on={isOn(row)}
@@ -488,7 +489,7 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
             />
           </td>
         )}
-        <td className="wf-menu">
+        <td role="cell" className="wf-menu">
           <DropdownMenu>
             <DropdownMenuTrigger
               ref={(el: HTMLElement | null) => {
@@ -546,25 +547,25 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
     <>
       {/* relative: the screen-reader text in a cell stays inside the card instead of widening the page */}
       <div className="card relative overflow-x-auto max-md:overflow-x-visible">
-        <table className="data-table wf-table">
+        <table role="table" className="data-table wf-table">
           <caption className="sr-only">Workflows</caption>
-          <thead>
-            <tr>
-              <th scope="col">Workflow</th>
-              <th scope="col">Status</th>
-              <th scope="col">Runs</th>
-              <th scope="col">Setup</th>
-              {canManage && <th scope="col">On or off</th>}
-              <th scope="col">
+          <thead role="rowgroup">
+            <tr role="row">
+              <th scope="col" role="columnheader">Workflow</th>
+              <th scope="col" role="columnheader">Status</th>
+              <th scope="col" role="columnheader">Runs</th>
+              <th scope="col" role="columnheader">Setup</th>
+              {canManage && <th scope="col" role="columnheader">On or off</th>}
+              <th scope="col" role="columnheader">
                 <span className="sr-only">Actions</span>
               </th>
             </tr>
           </thead>
           {byFolder(rows).map(([folder, list]) => (
-            <tbody key={folder ?? ""}>
+            <tbody key={folder ?? ""} role="rowgroup">
               {grouped && (
-                <tr className="wf-group">
-                  <th scope="rowgroup" colSpan={columns} className="bg-muted/50 text-left font-semibold [overflow-wrap:anywhere]">
+                <tr role="row" className="wf-group">
+                  <th scope="rowgroup" role="rowheader" colSpan={columns} className="bg-muted/50 text-left font-semibold [overflow-wrap:anywhere]">
                     {folder ?? "No folder"}
                   </th>
                 </tr>

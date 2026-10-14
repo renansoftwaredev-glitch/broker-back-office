@@ -4,7 +4,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { ListFilters, WorkflowList } from "@/components/workflow-list";
 import { triggerSpec } from "@/lib/automation/catalog";
 import { filterWorkflows, type ListParams, type ListStatus, parseListParams } from "@/lib/automation/list-filter";
-import { loadReadyMade, loadWorkflows } from "@/lib/automation/load";
+import { countNotAdded, loadWorkflows } from "@/lib/automation/load";
 import { problemLines, type ProblemRow } from "@/lib/automation/problems";
 import { getClientPowers, parseId, row, rows as resultRows } from "@/lib/data/load";
 import { formatCount } from "@/lib/format";
@@ -28,7 +28,7 @@ export default async function WorkflowsPage({ params, searchParams }: PageProps<
     getClientPowers(clientId),
     supabase.from("messaging_settings").select("paused_reason").eq("client_id", clientId).maybeSingle(),
     supabase.rpc("workflow_problems", { p_client_id: clientId }),
-    loadReadyMade(clientId),
+    countNotAdded(clientId),
   ]);
   const live = all.filter((w) => w.deleted === null);
   const folders = [...new Set(live.flatMap((w) => (w.folder === null ? [] : [w.folder])))].sort((a, b) => a.localeCompare(b, "en"));
@@ -48,8 +48,9 @@ export default async function WorkflowsPage({ params, searchParams }: PageProps<
     { status: "attention", words: "Needs attention", count: count("attention") },
     { status: "deleted", words: "Deleted", count: filters.status === "deleted" ? shown.length : null },
   ];
-  const notAdded = readyMade.own.filter((card) => card.state.kind === "new").length;
-  const industry = readyMade.packName ? `for ${readyMade.packName} businesses` : "for this business";
+  // a count-only read (95-1 M3); with no count, the sentence goes without one
+  const notAdded = readyMade?.notAdded ?? 0;
+  const industry = readyMade ? `for ${readyMade.packName} businesses` : "for this business";
   const more = notAdded
     ? `${formatCount(notAdded)} more ready-made ${notAdded === 1 ? "workflow" : "workflows"} ${industry}, or build your own in plain steps.`
     : `Ready-made workflows ${industry}, or build your own in plain steps.`;
@@ -68,6 +69,7 @@ export default async function WorkflowsPage({ params, searchParams }: PageProps<
         </div>
         <Link
           href={`${base}/new`}
+          data-pinned-bar
           className={`${buttonVariants()} max-md:fixed max-md:inset-x-4 max-md:bottom-4 max-md:z-20 max-md:h-12 max-md:shadow-md`}
         >
           <Plus aria-hidden="true" />

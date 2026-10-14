@@ -90,5 +90,8 @@ test("a wait's stop-waiting time is the timeout in effect, and editing it saves 
   const long = withWaitTimeout(conditions, 10 * 1_440 + 1);
   expect(long).toMatchObject({ wait: { timeout_minutes: 10 * 1_440 + 1 }, max_days: 11 });
   expect(parseDefinition({ schema: 1, triggers: [{ id: "t_trig0001", kind: "manual", params: {} }], goals: [], nodes: [long] }, "draft")).toMatchObject({ ok: true });
-  expect(withWaitTimeout(speed, 999_999)).toMatchObject({ max_days: 365 }); // never past the 365-day cap
+  // never past the 365-day cap: the minutes are capped too, so the wait stays valid (95-1 review M8)
+  const capped = withWaitTimeout(speed, 999_999);
+  expect(capped).toMatchObject({ wait: { timeout_minutes: 365 * 1_440 }, max_days: 365 });
+  expect(parseDefinition({ schema: 1, triggers: [{ id: "t_trig0001", kind: "manual", params: {} }], goals: [], nodes: [capped] }, "draft")).toMatchObject({ ok: true });
 });

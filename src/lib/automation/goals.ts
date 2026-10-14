@@ -19,7 +19,7 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Win new leads",
     title: "Never lose a missed call",
     when: "When a call is missed",
-    rest: ", tell your team at once and create a call-back task.",
+    rest: ", tell your team at once, create a call-back task, then text the caller back.",
   },
   appointment_reminders: {
     goal: "Keep appointments",

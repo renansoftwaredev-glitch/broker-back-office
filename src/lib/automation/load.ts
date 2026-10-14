@@ -12,7 +12,7 @@ import { triggerSpec } from "./catalog";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition, walkNodes } from "./definition";
 import { bulkState, describeEvent, FORMER_MEMBER, reasonText, reviewSubject, runStatus, startReason, stepLabel, stepName } from "./describe";
-import { type GalleryTemplate, galleryFor, latestPacks, recordNeeds, startsWords, whenWords } from "./gallery";
+import { type GalleryTemplate, galleryFor, latestPacks, packTemplateKeys, recordNeeds, startsWords, whenWords } from "./gallery";
 import { GOALS, type Goal, templateGoal } from "./goals";
 import { connectionProviders, emailReady, type NeedsStatus, placeholderGaps, type Sending, workflowHints, workflowNeeds } from "./needs";
 import type { PlaceholderContext } from "./placeholders";
@@ -169,7 +169,7 @@ export async function loadWorkflows(clientId: number, { deleted = false }: { del
 }
 
 /** Where the client stands with a template: not added, added (its workflow), or its workflow is in Deleted (it keeps its key for 90 days). */
-export type CardState = { kind: "new" } | { kind: "added"; id: number } | { kind: "deleted" };
+export type CardState = { kind: "new" } | { kind: "added"; id: number; enabled: boolean } | { kind: "deleted" };
 
 /** One ready-made workflow on the start page (Task 95c): its goal and words (goals.ts; else its name and "Starts when …"), its step strip
  *  (the first trigger's kind, then each top-level step's icon token), the preview's sentences, what it needs for this client, and whether the
@@ -203,7 +203,7 @@ export async function loadReadyMade(clientId: number): Promise<{ packName: strin
     supabase.from("pipeline_stages").select("pipeline_id, key").eq("client_id", clientId),
     supabase.from("field_definitions").select("object, key").eq("client_id", clientId),
     // the client's workflows made from a template, in Deleted too: a deleted workflow keeps its key for 90 days (Task 78)
-    supabase.from("workflows").select("id, key, deleted_at").eq("client_id", clientId).not("key", "is", null),
+    supabase.from("workflows").select("id, key, enabled, deleted_at").eq("client_id", clientId).not("key", "is", null),
   ]);
   const packs = latestPacks(rows(packRows, "load the templates"));
   const stages = rows(stageRows, "load the stages");
@@ -214,7 +214,7 @@ export async function loadReadyMade(clientId: number): Promise<{ packName: strin
   const keyed = new Map(rows(keyedRows, "load the workflows").map((w) => [w.key, w]));
   const stateOf = (key: string): CardState => {
     const found = keyed.get(key);
-    return !found ? { kind: "new" } : found.deleted_at ? { kind: "deleted" } : { kind: "added", id: found.id };
+    return !found ? { kind: "new" } : found.deleted_at ? { kind: "deleted" } : { kind: "added", id: found.id, enabled: found.enabled };
   };
   const card = (t: GalleryTemplate): ReadyMade => {
     const words = templateGoal(t.key);
@@ -242,6 +242,28 @@ export async function loadReadyMade(clientId: number): Promise<{ packName: strin
     own: templates.filter(mine).map(card).sort((a, b) => rank(a) - rank(b)),
     other: templates.filter((t) => !mine(t)).map(card),
   };
+}
+
+/** The list's "n more ready-made workflows" (95-1 review M3): the templates of the newest version of the client's pack (picked in SQL, one
+ *  row) that the client has no workflow for (one in Deleted counts as had). Null when it cannot be counted (no pack, or a read failed): the
+ *  list then says its sentence without a number, and never fails for it. */
+export async function countNotAdded(clientId: number): Promise<{ packName: string; notAdded: number } | null> {
+  try {
+    const client = await getClient(clientId);
+    if (!client.pack_key) return null;
+    const supabase = await createServerSupabase();
+    const [packRow, keyedRows] = await Promise.all([
+      supabase.from("packs").select("key, name, definition").eq("key", client.pack_key).order("version", { ascending: false }).limit(1).maybeSingle(),
+      supabase.from("workflows").select("key").eq("client_id", clientId).not("key", "is", null),
+    ]);
+    const pack = row(packRow, "load the client's pack");
+    if (!pack) return null;
+    const had = new Set(rows(keyedRows, "load the workflows").map((w) => w.key));
+    return { packName: pack.name, notAdded: packTemplateKeys(pack).filter((key) => !had.has(key)).length };
+  } catch (error) {
+    console.error("could not count the ready-made workflows", { code: error instanceof Error ? error.name : typeof error });
+    return null;
+  }
 }
 
 export type StepCounts = Record<string, { reached: number; held: number; failed: number }>;

@@ -224,6 +224,12 @@
   html:has(.data-table) {
     scroll-padding-top: 2.5rem;
   }
+  /* A button pinned to the bottom of a phone screen (New workflow, the builder's Test and Publish): focus scrolls clear of it (95-1 M10). */
+  @media (width < 48rem) {
+    html:has([data-pinned-bar]) {
+      scroll-padding-bottom: 5rem;
+    }
+  }
 }
 
 /* Titles are Petrona; labels, controls, table cells and numbers stay Geist. */

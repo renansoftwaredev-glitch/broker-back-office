@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 import { listTriggers, triggerSpec } from "@/lib/automation/catalog";
 import { parseDefinition, walkNodes } from "@/lib/automation/definition";
 import {
-  describeDefinition, EVERY_BUSINESS, galleryFor, galleryFrom, type GalleryPack, latestPacks, recordNeeds, startsWords, stepCountWords, whenWords,
+  describeDefinition, EVERY_BUSINESS, galleryFor, galleryFrom, type GalleryPack, latestPacks, packTemplateKeys, recordNeeds, startsWords, stepCountWords, whenWords,
 } from "@/lib/automation/gallery";
 import { publishErrors } from "@/lib/automation/publish-check";
 import { TOOL_WORDS } from "@/lib/funding/claims";
@@ -366,4 +366,11 @@ test("a list row reads its triggers as one When sentence", () => {
   expect(whenWords(["Every day at 7:00 AM", "A contact replies"])).toBe("Every day at 7:00 AM, or a contact replies");
   expect(whenWords(["The A2P texting registration changes status."])).toBe("When the A2P texting registration changes status");
   expect(whenWords([])).toBe("Nothing starts it yet");
+});
+
+// 95-1 review M3: the list counts the ready-made workflows not added from one pack row, by key, without building every card
+test("packTemplateKeys lists a pack's template keys, leaving out empty and unreadable ones", () => {
+  const definition = { workflows: { speed_to_lead: { name: "Speed to lead", definition: {} }, gone: null, review_ask: { name: "Review ask", definition: {} } } };
+  expect(packTemplateKeys({ key: "hvac", name: "HVAC", definition })).toEqual(["speed_to_lead", "review_ask"]);
+  expect(packTemplateKeys({ key: "hvac", name: "HVAC", definition: "not a pack" })).toEqual([]);
 });

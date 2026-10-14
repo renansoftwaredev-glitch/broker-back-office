@@ -54,6 +54,13 @@ const isBase = (pack: ReadPack) => pack.archetype === pack.key;
 export const WORKFLOW_KEY = /^[a-z][a-z0-9_]{0,39}$/;
 const byName = (a: { name: string; key: string }, b: { name: string; key: string }) => a.name.localeCompare(b.name, "en") || a.key.localeCompare(b.key, "en");
 
+/** The keys of the templates a pack holds (one stored as null or unreadable is left out): what the list counts as "not added yet" without
+ *  building every card (95-1 review M3). */
+export const packTemplateKeys = (pack: GalleryPack): string[] => {
+  const read = readPack(pack);
+  return Object.keys(read.workflows).filter((key) => hasTemplate(read, key));
+};
+
 /** Each pack's newest version, from the packs table's rows (packs can have several versions, EN64). */
 export function latestPacks<T extends GalleryPack & { version: number }>(rows: T[]): T[] {
   const latest = new Map<string, T>();

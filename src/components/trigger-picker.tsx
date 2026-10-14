@@ -22,7 +22,9 @@ export function TriggerPicker({ clientId }: { clientId: number }) {
   const all = useMemo(() => triggerPicks(), []);
   const found = searchTriggerPicks(all, term);
 
+  // the buttons stay focusable while one is being created (aria-disabled, not disabled), so a refusal finds focus where it was (95-1 M7)
   async function start(kind: string, title: string) {
+    if (busy) return;
     setBusy(true);
     setSaid(`Creating a workflow that starts when: ${title}…`);
     const result = await createWorkflow({ client_id: clientId, trigger_kind: kind }).catch(() => ({ ok: false as const, error: UNREACHABLE }));
@@ -68,11 +70,11 @@ export function TriggerPicker({ clientId }: { clientId: number }) {
                   <li key={pick.kind}>
                     <button
                       type="button"
-                      disabled={busy}
+                      aria-disabled={busy || undefined}
                       aria-labelledby={`${ids}-${pick.kind}`}
                       aria-describedby={`${ids}-${pick.kind}-does`}
                       onClick={() => void start(pick.kind, pick.title)}
-                      className="flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent disabled:opacity-60"
+                      className="flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent aria-disabled:opacity-60"
                     >
                       <TriggerIcon kind={pick.kind} className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                       <span className="flex min-w-0 flex-col">
