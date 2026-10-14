@@ -1857,20 +1857,6 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
-                },"state_deadlines": {
-                  Row: {
-                    "applies_to": string | null,"due_on": string | null,"every_year": string | null,"if_registered": boolean,"kind": string,"source_url": string,"state": string,"state_name": string,"what": string
-                  }
-                  ComputedFields: never
-                  Insert: {
-                    "applies_to"?: string | null,"due_on"?: string | null,"every_year"?: string | null,"if_registered"?: boolean,"kind": string,"source_url": string,"state": string,"state_name": string,"what": string
-                  }
-                  Update: {
-                    "applies_to"?: string | null,"due_on"?: string | null,"every_year"?: string | null,"if_registered"?: boolean,"kind"?: string,"source_url"?: string,"state"?: string,"state_name"?: string,"what"?: string
-                  }
-                  Relationships: [
-                    
-                  ]
                 },"state_rules": {
                   Row: {
                     "agency_id": number,"broker_registration": boolean,"created_at": string,"disclosure_by": string | null,"id": number,"last_verified_on": string,"law": string,"max_amount_cents": number | null,"max_inclusive": boolean | null,"notes": string | null,"products": (string)[],"retention_years": number | null,"source_url": string,"state": string,"updated_at": string

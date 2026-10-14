@@ -34,7 +34,9 @@ afterAll(async () => {
 });
 
 test("the database holds exactly the deadlines of state-rules.json", async () => {
-  const stored = ok(await admin.from("state_deadlines").select("*").order("state"), "read the deadlines");
+  const stored = superuserQuery(
+    "select state, state_name, kind, what, due_on::text as due_on, every_year, if_registered, applies_to, source_url from private.state_deadlines order by state",
+  );
   const expected = STATE_DEADLINES.map((d) => ({ ...d, state_name: stateName(d.state) })).sort((a, b) => a.state.localeCompare(b.state));
   expect(stored).toEqual(expected);
 });

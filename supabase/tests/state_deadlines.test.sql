@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(29);
+select plan(30);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -59,8 +59,8 @@ $$;
 
 -- ---------------------------------------------------------------- the reference rows and the job
 
-select is((select count(*) from state_deadlines), 5::bigint, 'five dated duties, as in state-rules.json');
-select is((select due_on from state_deadlines where state = 'TX'), '2026-12-31'::date, 'Texas: register by 2026-12-31');
+select is((select count(*) from private.state_deadlines), 5::bigint, 'five dated duties, as in state-rules.json');
+select is((select due_on from private.state_deadlines where state = 'TX'), '2026-12-31'::date, 'Texas: register by 2026-12-31');
 select is((select schedule from cron.job where jobname = 'state-deadlines'), '7 * * * *', 'the deadline job runs hourly');
 
 -- ---------------------------------------------------------------- the list, until done
@@ -71,6 +71,7 @@ select is(pg_temp.due((select a from fx), '2026-10-14'), array['TX 2026-12-31', 
 select is((select what || ' | ' || source_url from state_deadlines_due((select a from fx), '2026-10-14') where state = 'TX'),
   'register your business with the state | https://occc.texas.gov/industry/regulated-lenders/commercial-sales-based-finance/',
   'each line has its words and its official source');
+select throws_ok($$select * from private.state_deadlines$$, '42501', null, 'the reference rows are read only through state_deadlines_due');
 select is((select count(*) from state_deadlines_due(null, '2026-10-14')), 4::bigint, 'an owner sees the lines of every funding client of the agency');
 select is(pg_temp.due((select p from fx), '2026-10-14'), '{}'::text[], 'a client with no funding pack owes none');
 select is(pg_temp.due((select c from fx), '2026-10-14'), '{}'::text[], 'another agency''s client is not listed');
