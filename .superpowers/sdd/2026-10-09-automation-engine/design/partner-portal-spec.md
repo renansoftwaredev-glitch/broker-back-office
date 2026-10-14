@@ -193,3 +193,40 @@ Staff side:
 - Partners page: "Referrals to check" (claims) above the table, each with partner, date, the typed names and business, the matched contact (link), Give credit / No credit (owners and admins).
 - Partner page: the partner's referral link with Copy, and their referrals (business linking to the deal or contact, owner, how it came in, date, the deal's real stage or the claim's state, and whether the owner agreed to be contacted). Staff see the stage name; only partners are limited to the five words. (As built.)
 - Contact and deal pages: a "Referred by <partner>" chip linking to the partner.
+
+---
+
+## 10. Task 94c: agreement and W-9 (written before 94c code, 2026-10-14)
+
+Inputs: review §6 "94c" and its acceptance (1)–(4), EN181, EN182, the e-sign (Tasks 84a–85b) and the vault (Funding Tasks 7, 8). Mode: Operate. Mockups: `mocks/partners/mock-partner-documents-*.png`, `mock-partner-documents-done-*.png`, `mock-staff-partner-documents-*.png` (source `mock-src/partners-94c.mjs`).
+
+### 10.1 Data
+- `partner_programs.agreement_template_id`, `w9_template_id`: the client's own signing templates (composite keys, set null when a template is deleted). Owners and admins choose them under "Partner agreement and W-9" on Partners, or press **"Add the starter documents"**, which makes both from Trifecta's starter PDFs (clearly marked "Template — have your lawyer review").
+- `partners.contact_id`: the e-sign signer. Each partner's sign-in person becomes a contact of the client (found by email, else made with source "Partner" and tag `partner`; an existing contact is never changed).
+- `partners.agreement_request_id`, `w9_request_id`: the newest signing request of each. Status is read from the request and its signer, never stored twice.
+- The **taxpayer ID** (TIN) is a vault value (`vault_values` kind `ssn` or `ein`) on the partner's contact: sealed by the server under the vault's own context (client, contact, kind), the last 4 kept for staff, the access log row written. It is never a signing field, an event var, a message, an audit value, a timeline entry, a URL or an error text.
+
+### 10.2 Functions
+- `partner_documents_save(client, agreement template, w9 template)`: owners and admins; each a live template of this client or none; audited `partner.documents_set`.
+- `partner_document_send(client, partner, kind, expires)`: owners and admins, MFA; partner active (PD002); the program's template for the kind (PD003 when none); a request still open is refused (PD004: use Send again on it). (PD, not PT: PostgREST answers a SQLSTATE PT and three digits with that number as the HTTP status.); makes or finds the contact, then `signing_create_from_template` (unchanged, called as is); records the request; audited `partner.document_sent`. The server then issues the signer's link and emails it, as every send.
+- `partner_documents_read(code, session)` (service role): the session's own partner only: each document's state for the partner (`not_sent`, `to_sign`, `signed`, `closed`) and date, whether a TIN is on file and its kind (never digits), plus the ids the server needs.
+- `partner_tin_save(code, session, contact, kind, last4, sealed, wrapped key, kek version)` (service role): only once the W-9 was sent; refuses when a TIN is already on file (`on_file`: a partner never replaces it; staff with the vault power replace it on the contact, FR20); writes the value, its secret and an `upload` access-log row (no user: the portal), and audits `partner.tin_saved` with the kind only.
+
+### 10.3 Screens
+- **Partner "Documents"** (`/partners/<code>/documents`, a fourth portal link): the agreement and the W-9, each with its word ("Not sent yet", "Ready to sign", "Signed <date>", "Closed: ask <program> to send a new one").
+  - "Sign the agreement" / "Sign the W-9" post to `/documents/<kind>/sign` (Origin and CSRF), which issues a fresh signer link (the emailed one stops working, EN152) and opens it (`/s/<token>`).
+  - W-9 step 1 "Your taxpayer ID": SSN or EIN (radio), the 9 digits, "Save taxpayer ID". Stored-encrypted note. A refused number is never shown back; the field is empty again. Step 2 waits for step 1.
+  - Home shows a line "Documents to sign: N" with a link while any is waiting.
+- **Staff partner page, "Documents" card**: per document the state in words (Not sent, Sent, Opened, Signed, Declined, Expired, Voided, Paper copy asked) with its date and a link to the request page (signed copies open there from the vault); "Send the agreement" / "Send the W-9" for owners and admins when none is sent, "Send a new one" when the last one is closed (declined, voided, expired, paper asked). "Taxpayer ID: EIN •••• 6789" with Reveal (the vault's own dialog: a reason and a fresh code, logged) for those with the vault power.
+- **Partners page, "Partner agreement and W-9"** (a collapsible beside Program settings): two selects (Partner agreement, W-9) and "Add the starter documents".
+
+### 10.4 Lawyer packet
+- The starter partner agreement (placeholder text).
+- The substitute W-9: the TIN is collected in a separate encrypted form, not printed on the signed certification; is that an acceptable substitute Form W-9, and must the certification wording match the IRS form word for word?
+
+### 10.5 Fix round 1 (task-94c-review.md; EN211, EN212, EN212b)
+- **Codes (EN211):** no partner function raises PT and three digits (PostgREST answers those with that number as the HTTP status). PD001 no program, PD002 paused, PD003 no template chosen, PD004 still waiting to be signed, PD005 not a funding client, PD006 email already used, PD007 3 live links, PD008 the program's pipeline is missing, PD009 no W-9 for a partner who earns no commission.
+- **The person signed in (I2):** a document is the partner's only when its signer's email is the session's email, and the taxpayer ID only when the contact's email is; otherwise it reads "Closed: ask … to send a new one". A send after the sign-in email changed goes to the contact of the new email (found or made). The staff card names the email each request went to.
+- **Earns commission (EN212, EN212b):** `partners.earns_commission`, No to start (Add partner form, existing partners). No: the agreement goes from the program's "Partner agreement (no commission)" template (starter: no pay clause), and no W-9 or taxpayer ID is shown, saved or sent. Owners and admins change it on the partner page ("Change commission"; audited `partner.commission_set`); Yes shows the W-9 step.
+- **Portal links at 390 px (I1):** four equal columns, icon over a short word (Home, Refer, Referrals, Documents), the full name as the accessible name; from 640 px the row of links as before.
+- **Staff wording (minor 1):** the taxpayer ID row says "On file", without a source.
