@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(27);
+select plan(28);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -81,6 +81,8 @@ set local role authenticated;
 select ok(client_message_queue((select f from fx), (select fk from fx), (select fd from fx), 'status_update', 'status', '{}',
                                'Send the client: An update on your file', now(), '44444444-4444-4444-4444-444444444444') is not null,
           'staff on the client can queue');
+select throws_ok($$select client_message_queue((select f from fx), (select fk from fx), (select fd from fx), 'status_update', 'status', '{}', 't', now(), null)$$,
+                 '23505', null, 'one status update waits per deal (review m5)');
 select is((select count(*) from client_messages), 1::bigint, 'staff read their client''s messages only');
 select throws_ok($$select client_message_queue((select f from fx), (select fk from fx), null, 'status_update', 'status', '{}', 't', now(),
                                                 '77777777-7777-7777-7777-777777777777')$$,

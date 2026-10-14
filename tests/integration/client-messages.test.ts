@@ -193,8 +193,9 @@ test("a lost send is never re-sent", async () => {
   log.mockRestore();
   expect(ghl.calls.filter((call) => call.method === "POST" && call.path === "/conversations/messages")).toHaveLength(1);
   expect(email.sent).toEqual([]);
-  expect((await messagesOf(c)).map((m) => [m.channel, m.status])).toEqual([["sms", "unknown"]]);
-  expect(await queuedOf(c)).toEqual([expect.objectContaining({ status: "sent", reason_code: "SEND_UNKNOWN" })]);
+  const [lost] = await messagesOf(c);
+  expect([lost!.channel, lost!.status]).toEqual(["sms", "unknown"]);
+  expect(await queuedOf(c)).toEqual([expect.objectContaining({ status: "sent", reason_code: "SEND_UNKNOWN", message_id: lost!.id })]); // review m2
   expect(await tasksOf(c)).toEqual([]);
 });
 
@@ -214,4 +215,14 @@ test("a status update is for funding deals with a contact", async () => {
   session.client = owner.client;
   expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: false, error: "Status updates are for deals of clients on the funding pack." });
   expect(await queuedOf(c.id)).toEqual([]);
+});
+
+test("a second status update while one waits is refused in words (review m5)", async () => {
+  const c = await fundingClient("Funding twice");
+  const { dealId } = await contactWithDeal(c, { timezone: zone(false) }); // quiet hours: the first one waits
+  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: { queued: true } });
+  await tick({ providers: { email: fakeEmail().sender } });
+  expect((await queuedOf(c))[0]).toMatchObject({ status: "queued", reason_code: "QUIET_HOURS" });
+  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: false, error: "A status update is already waiting to go." });
+  expect(await queuedOf(c)).toHaveLength(1);
 });

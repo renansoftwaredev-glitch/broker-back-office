@@ -124,3 +124,26 @@ test("a queue the database refuses is the action's failure, logged by code and m
   expect(log).toHaveBeenCalledWith("could not queue the client message", { code: "XX000", message: "boom" });
   log.mockRestore();
 });
+
+// Review m3 (FR80, carry 4): an offer never goes by text, even if its template stops needing the link.
+test("offer_ready never calls client_message_queue", async () => {
+  const offer = CLIENT_TEMPLATES.offer_ready as { body: string };
+  const body = offer.body;
+  offer.body = "Hi {first_name}, {business} has an offer for you to review.";
+  try {
+    const fake = new FakeSupabase();
+    await queueClientMessage(fake.client() as never, { ...queued, template: "offer_ready", values: {} });
+    expect(fake.calls.map((c) => c.key)).toEqual(["tasks.insert"]);
+  } finally {
+    offer.body = body;
+  }
+});
+
+test("a second status update while one waits says so (m5)", async () => {
+  const fake = new FakeSupabase();
+  fake.fail("rpc.client_message_queue", { code: "23505", message: "duplicate key" });
+  expect(await asAction(() => queueClientMessage(fake.client() as never, { ...queued, template: "status_update", values: {} }))).toEqual({
+    ok: false,
+    error: "A status update is already waiting to go.",
+  });
+});

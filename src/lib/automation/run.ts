@@ -212,7 +212,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
         const code = failureCode(error);
         log.error("engine: a client message stopped", { code, ...ids });
         if (row.attempts < CLIENT_MESSAGE_TRIES) continue;
-        const gave = await db.rpc("client_message_done", { p_id: row.id, p_lock: row.locked_until!, p_status: "task", p_message_id: null as never, p_reason: code });
+        const gave = await db.rpc("client_message_done", { p_id: row.id, p_lock: row.locked_until!, p_status: "task", p_message_id: null as never, p_reason: /^[A-Z0-9_]{1,64}$/.test(code) ? code : "UNEXPECTED" }); // review m1: reason_code's check (DB_unknown fails it)
         if (gave.error) log.error("engine: a client message could not be given to staff", { code: `DB_${gave.error.code}`, ...ids });
       }
     }

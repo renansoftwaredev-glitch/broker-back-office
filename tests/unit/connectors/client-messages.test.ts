@@ -1,0 +1,70 @@
+// sendClientMessage (engine Task 72) with the one-off send faked: what it hands the send and what outcome it records (review m2, m4).
+import { beforeEach, expect, test, vi } from "vitest";
+
+const sent = vi.hoisted(() => ({ calls: [] as Record<string, unknown>[], answers: [] as unknown[] }));
+vi.mock("@/lib/automation/one-off", () => ({
+  sendOneOff: async (_db: unknown, _to: unknown, message: Record<string, unknown>) => {
+    sent.calls.push(message);
+    return sent.answers.shift();
+  },
+}));
+
+import { sendClientMessage } from "@/lib/connectors/client-messages";
+import type { Tables } from "@/lib/database.types";
+
+const LOCK = "2026-10-14T06:00:00.123456+00:00";
+const row = (change: Partial<Tables<"client_messages">> = {}): Tables<"client_messages"> => ({
+  id: 9, client_id: 7, contact_id: 3, opportunity_id: 4, template: "status_update", content_class: "status", values: {}, fallback_title: "Send the client: An update on your file",
+  assignee_user_id: null, due_at: LOCK, status: "queued", locked_until: LOCK, attempts: 1, message_id: null, task_id: null, reason_code: null,
+  created_at: LOCK, updated_at: LOCK, ...change,
+});
+
+// the scoped client: the contact read, and each client_message_done call recorded
+function fakeDb() {
+  const done: Record<string, unknown>[] = [];
+  const db = {
+    select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { first_name: "Ana", last_name: null, email: "ana@example.test", phone: "+12125550100" }, error: null }) }) }),
+    rpc: async (_name: string, args: Record<string, unknown>) => (done.push(args), { data: true, error: null }),
+  };
+  return { db: db as never, done };
+}
+const client = { name: "Trifecta Funding", timezone: "America/Chicago", bookingUrl: null, reviewUrl: null, packKey: "funding", location: null, settings: null, demo: false };
+
+beforeEach(() => {
+  sent.calls = [];
+  sent.answers = [];
+});
+
+test("the message type comes from the template, never from the row (m4)", async () => {
+  const { db, done } = fakeDb();
+  sent.answers.push({ ok: true, status: "sent", messageId: 21 });
+  expect(await sendClientMessage({ db, providers: {}, client }, row({ content_class: "appointment" }))).toBe("sent");
+  expect(sent.calls[0]).toMatchObject({ channel: "sms", contentClass: "status", rendered: true, sendAnyway: false, userId: null });
+  expect(done).toEqual([{ p_id: 9, p_lock: LOCK, p_status: "sent", p_message_id: 21, p_reason: null, p_until: undefined }]);
+});
+
+test("a value written into the row is claims-checked, except the business and first name the records fill (m4)", async () => {
+  const { db, done } = fakeDb();
+  expect(await sendClientMessage({ db, providers: {}, client }, row({ template: "appointment_reminder", content_class: "appointment", values: { when: "with our AI assistant" } }))).toBe("task");
+  expect(sent.calls).toEqual([]);
+  expect(done).toEqual([expect.objectContaining({ p_status: "task", p_reason: "CLIENT_COPY_CLAIM" })]);
+
+  const named = fakeDb();
+  sent.answers.push({ ok: true, status: "sent", messageId: 22 });
+  expect(await sendClientMessage({ db: named.db, providers: {}, client }, row({ values: { business: "Claude Capital", first_name: "Claude" } }))).toBe("sent");
+});
+
+test("a send already begun by an earlier try is recorded as unknown, with its message (m2)", async () => {
+  const { db, done } = fakeDb();
+  sent.answers.push({ ok: true, status: "sending", messageId: 23 });
+  expect(await sendClientMessage({ db, providers: {}, client }, row())).toBe("sent");
+  expect(done).toEqual([expect.objectContaining({ p_status: "sent", p_message_id: 23, p_reason: "SEND_UNKNOWN" })]);
+});
+
+test("a lost outcome keeps the message's id (m2)", async () => {
+  const { db, done } = fakeDb();
+  sent.answers.push({ ok: false, code: "SEND_UNKNOWN", key: "GHL_TIMEOUT", messageId: 24, emailInstead: false });
+  expect(await sendClientMessage({ db, providers: {}, client }, row())).toBe("sent");
+  expect(sent.calls).toHaveLength(1); // no email after it
+  expect(done).toEqual([expect.objectContaining({ p_status: "sent", p_message_id: 24, p_reason: "SEND_UNKNOWN" })]);
+});

@@ -13,6 +13,7 @@ export function StatusUpdateButton({ opportunityId }: { opportunityId: number })
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   const [result, setResult] = useState<string | null>(null);
+  const hint = `status-update-hint-${opportunityId}`; // review m7: the hint is the button's description
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -24,9 +25,9 @@ export function StatusUpdateButton({ opportunityId }: { opportunityId: number })
 
   return (
     <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2">
-      <p className="meta">Sends &ldquo;An update on your file&rdquo; to the deal&rsquo;s contact: a text, or an email when a text cannot go.</p>
+      <p id={hint} className="meta">Sends &ldquo;An update on your file&rdquo; to the deal&rsquo;s contact: a text, or an email when a text cannot go.</p>
       <div>
-        <Button type="submit" variant="secondary" disabled={busy}>Send a status update</Button>
+        <Button type="submit" variant="secondary" disabled={busy} aria-describedby={hint}>Send a status update</Button>
       </div>
       <p role="status" className="text-sm">{result}</p>
       <FormError id="status-update-error" message={error} />

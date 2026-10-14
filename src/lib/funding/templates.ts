@@ -91,7 +91,8 @@ export async function queueClientMessage(
   if (problem) throw fail(problem);
   const template = CLIENT_TEMPLATES[input.template];
   const subject = fill(template.subject, input.values);
-  if (input.contact_id !== null && !template.body.includes("{link}")) {
+  // an offer is never texted (FR80, engine Task 72 review m3): it stays the staff task even if its template stops needing the link
+  if (input.contact_id !== null && !template.body.includes("{link}") && input.template !== "offer_ready") {
     const values = Object.fromEntries(Object.entries(input.values).filter(([name]) => name !== "link"));
     const { error } = await supabase.rpc("client_message_queue", {
       p_client_id: input.client_id,
@@ -104,6 +105,8 @@ export async function queueClientMessage(
       p_due_at: input.due_at,
       p_assignee: input.assignee_user_id,
     });
+    // the one unique rule on queued messages: one status update waits per deal (review m5)
+    if (error?.code === "23505") throw fail("A status update is already waiting to go.");
     if (error) {
       console.error("could not queue the client message", { code: error.code, message: error.message });
       throw fail("Could not queue the message. Please try again.");

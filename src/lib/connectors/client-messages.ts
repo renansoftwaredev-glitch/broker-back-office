@@ -12,8 +12,12 @@ import { DbError } from "@/lib/automation/errors";
 import type { Providers } from "@/lib/automation/run";
 import type { ClientFacts } from "@/lib/automation/step";
 import type { Tables } from "@/lib/database.types";
+import { claimProblems } from "@/lib/funding/claims";
 import { CLIENT_TEMPLATES, messageProblems, renderTemplate, type TemplateKey } from "@/lib/funding/templates";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
+
+// the values the send fills from the records, whatever the row holds
+const RECORD_FILLED = new Set(["business", "first_name"]);
 
 export type ClientMessageOutcome = "sent" | "held" | "task";
 type Row = Tables<"client_messages">;
@@ -52,7 +56,10 @@ export async function sendClientMessage(
   if (!Object.hasOwn(CLIENT_TEMPLATES, row.template)) return done("task", null, "UNKNOWN_TEMPLATE");
   const template = row.template as TemplateKey;
   const values = strings(row.values);
-  if (messageProblems(template, values).length > 0) return done("task", null, "CLIENT_COPY_CLAIM");
+  // review m4: every value in the row is checked too (a member can call client_message_queue directly), except the two the records fill
+  // below; still never the rendered text (EF7)
+  const typed = Object.entries(values).flatMap(([name, value]) => (RECORD_FILLED.has(name) ? [] : [value]));
+  if (messageProblems(template, values).length > 0 || typed.some((value) => claimProblems(value).length > 0)) return done("task", null, "CLIENT_COPY_CLAIM");
 
   const { data: contact, error } = await db.select("contacts", "first_name, last_name, email, phone").eq("id", row.contact_id).maybeSingle();
   if (error) throw new DbError("read the contact", error.code);
@@ -79,14 +86,15 @@ export async function sendClientMessage(
     body: text.body,
     requestId: requestId(row, channel),
     userId: null,
-    contentClass: row.content_class as OneOff["contentClass"],
+    contentClass: CLIENT_TEMPLATES[template].content_class, // review m4: the template says what the message is, never the row
     rendered: true,
     sendAnyway: false, // the engine's send waits for a closed day to end
   });
   // the outcome of one try, or null when the next way should be tried
   const outcome = (result: OneOffResult, last: boolean): Promise<ClientMessageOutcome> | null => {
-    if (result.ok) return done("sent", result.messageId, null);
-    if (result.code === "SEND_UNKNOWN") return done("sent", null, "SEND_UNKNOWN"); // it may have gone: never sent again
+    // a send an earlier try began and never finished (still "sending") may or may not have gone (review m2)
+    if (result.ok) return done("sent", result.messageId, result.status === "sending" ? "SEND_UNKNOWN" : null);
+    if (result.code === "SEND_UNKNOWN") return done("sent", result.messageId ?? null, "SEND_UNKNOWN"); // it may have gone: never sent again
     // a text whose contact's zone is unknown would be held a day at a time for good: the email goes instead
     if (result.until && result.code !== "ZONE_NEEDED") return done("held", null, result.code, result.until);
     return last ? done("task", null, result.code) : null;

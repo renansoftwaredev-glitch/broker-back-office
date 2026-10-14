@@ -97,9 +97,9 @@ export type OneOff = {
 /** sent: the sender took it (demo: a demo agency, nothing sent); a lost outcome is `unknown`. */
 export type OneOffResult =
   | { ok: true; status: string; messageId: number }
-  | { ok: false; code: string; key?: string; until?: string; emailInstead: boolean };
+  | { ok: false; code: string; key?: string; until?: string; emailInstead: boolean; messageId?: number }; // messageId: a lost outcome's message (Task 72 review m2)
 
-const refused = (code: string, extra: { key?: string; until?: string; emailInstead?: boolean } = {}): Extract<OneOffResult, { ok: false }> => ({ ok: false, code, emailInstead: false, ...extra });
+const refused = (code: string, extra: { key?: string; until?: string; emailInstead?: boolean; messageId?: number } = {}): Extract<OneOffResult, { ok: false }> => ({ ok: false, code, emailInstead: false, ...extra });
 
 function context(to: Recipient, values: Record<string, string>): PlaceholderContext {
   const { client } = to;
@@ -187,7 +187,7 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
   if (error) throw new DbError("check the sending rules", error.code);
   const begun = data as { go?: boolean; existing?: string; message_id?: number; first_sms?: boolean; to?: string; decision?: string; reason?: string; until?: string; fallback?: string };
   if (begun.existing === "failed") return refused("ALREADY_FAILED");
-  if (begun.existing === "unknown") return refused("SEND_UNKNOWN"); // review M3: a lost send is never "Sent."
+  if (begun.existing === "unknown") return refused("SEND_UNKNOWN", { messageId: begun.message_id }); // review M3: a lost send is never "Sent."
   if (begun.existing) return { ok: true, status: begun.existing, messageId: begun.message_id! };
   if (!begun.go) {
     const reason = begun.reason ?? "GATE_ERROR";
@@ -234,7 +234,7 @@ async function finish(db: ScopedDb, messageId: number, status: "sent" | "failed"
   const { error } = await db.rpc("message_finish", { p_message_id: messageId, p_status: status, p_provider_ref: providerRef as string, p_error_code: code as string });
   if (error) throw new DbError("record the message", error.code);
   if (status === "sent") return { ok: true, status: providerRef === "demo" ? "demo" : "sent", messageId };
-  if (status === "unknown") return refused("SEND_UNKNOWN", { key: code ?? undefined });
+  if (status === "unknown") return refused("SEND_UNKNOWN", { key: code ?? undefined, messageId });
   return code === "CONNECTION_INVALID" || code === "TEXT_TOO_LONG" ? refused(code) : refused("SEND_FAILED", { key: code ?? undefined });
 }
 
