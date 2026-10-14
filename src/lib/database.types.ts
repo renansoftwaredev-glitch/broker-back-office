@@ -1373,22 +1373,34 @@ isOneToOne: false
                   ]
                 },"partner_programs": {
                   Row: {
-                    "client_id": number,"code": string,"created_at": string,"id": number,"kind": string,"name": string,"pipeline_keys": (string)[],"updated_at": string
+                    "agreement_template_id": number | null,"client_id": number,"code": string,"created_at": string,"id": number,"kind": string,"name": string,"pipeline_keys": (string)[],"updated_at": string,"w9_template_id": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name": string,"pipeline_keys"?: (string)[],"updated_at"?: string
+                    "agreement_template_id"?: number | null,"client_id": number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name": string,"pipeline_keys"?: (string)[],"updated_at"?: string,"w9_template_id"?: number | null
                   }
                   Update: {
-                    "client_id"?: number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name"?: string,"pipeline_keys"?: (string)[],"updated_at"?: string
+                    "agreement_template_id"?: number | null,"client_id"?: number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name"?: string,"pipeline_keys"?: (string)[],"updated_at"?: string,"w9_template_id"?: number | null
                   }
                   Relationships: [
                     {
+      foreignKeyName: "partner_programs_agreement_template_fkey"
+      columns: ["client_id","agreement_template_id"]
+isOneToOne: false
+      referencedRelation: "signing_templates"
+      referencedColumns: ["client_id","id"]
+    },{
       foreignKeyName: "partner_programs_client_id_fkey"
       columns: ["client_id"]
 isOneToOne: true
       referencedRelation: "clients"
       referencedColumns: ["id"]
+    },{
+      foreignKeyName: "partner_programs_w9_template_fkey"
+      columns: ["client_id","w9_template_id"]
+isOneToOne: false
+      referencedRelation: "signing_templates"
+      referencedColumns: ["client_id","id"]
     }
                   ]
                 },"partner_sessions": {
@@ -1453,22 +1465,40 @@ isOneToOne: false
                   ]
                 },"partners": {
                   Row: {
-                    "client_id": number,"code": string,"created_at": string,"id": number,"kind": string,"name": string,"ref_code": string,"status": string,"updated_at": string
+                    "agreement_request_id": number | null,"client_id": number,"code": string,"contact_id": number | null,"created_at": string,"id": number,"kind": string,"name": string,"ref_code": string,"status": string,"updated_at": string,"w9_request_id": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"code": string,"created_at"?: string,"id"?: never,"kind": string,"name": string,"ref_code"?: string,"status"?: string,"updated_at"?: string
+                    "agreement_request_id"?: number | null,"client_id": number,"code": string,"contact_id"?: number | null,"created_at"?: string,"id"?: never,"kind": string,"name": string,"ref_code"?: string,"status"?: string,"updated_at"?: string,"w9_request_id"?: number | null
                   }
                   Update: {
-                    "client_id"?: number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name"?: string,"ref_code"?: string,"status"?: string,"updated_at"?: string
+                    "agreement_request_id"?: number | null,"client_id"?: number,"code"?: string,"contact_id"?: number | null,"created_at"?: string,"id"?: never,"kind"?: string,"name"?: string,"ref_code"?: string,"status"?: string,"updated_at"?: string,"w9_request_id"?: number | null
                   }
                   Relationships: [
                     {
+      foreignKeyName: "partners_agreement_request_fkey"
+      columns: ["client_id","agreement_request_id"]
+isOneToOne: false
+      referencedRelation: "signing_requests"
+      referencedColumns: ["client_id","id"]
+    },{
       foreignKeyName: "partners_client_id_fkey"
       columns: ["client_id"]
 isOneToOne: false
       referencedRelation: "clients"
       referencedColumns: ["id"]
+    },{
+      foreignKeyName: "partners_contact_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "partners_w9_request_fkey"
+      columns: ["client_id","w9_request_id"]
+isOneToOne: false
+      referencedRelation: "signing_requests"
+      referencedColumns: ["client_id","id"]
     }
                   ]
                 },"payment_settings": {
@@ -3020,6 +3050,15 @@ isOneToOne: false
 "partner_claim_decide":
 { Args: { "p_approve": boolean,"p_client_id": number,"p_referral_id": number }; Returns: undefined
                            },
+"partner_document_send":
+{ Args: { "p_client_id": number,"p_expires_at": string,"p_kind": string,"p_partner_id": number }; Returns: number
+                           },
+"partner_documents_read":
+{ Args: { "p_code": string,"p_session_hash": string }; Returns: Json
+                           },
+"partner_documents_save":
+{ Args: { "p_agreement_template_id": number,"p_client_id": number,"p_w9_template_id": number }; Returns: undefined
+                           },
 "partner_link_issue":
 { Args: { "p_actor": string,"p_client_id": number,"p_token_hash": string,"p_user_id": number }; Returns: Json
                            },
@@ -3058,6 +3097,9 @@ isOneToOne: false
                            },
 "partner_sign_out":
 { Args: { "p_code": string,"p_session_hash": string }; Returns: undefined
+                           },
+"partner_tin_save":
+{ Args: { "p_ciphertext": string,"p_code": string,"p_contact_id": number,"p_kek_version": string,"p_kind": string,"p_last4": string,"p_session_hash": string,"p_wrapped_key": string }; Returns: string
                            },
 "partner_update":
 { Args: { "p_client_id": number,"p_kind": string,"p_name": string,"p_partner_id": number }; Returns: undefined

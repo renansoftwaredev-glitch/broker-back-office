@@ -56,6 +56,10 @@ export const AUDIT_LABELS: Record<string, string> = {
   "partner.link_sent": "Sent a partner a sign-in link",
   "partner.claim_approved": "Gave a partner credit for a referral",
   "partner.claim_declined": "Gave a partner no credit for a referral",
+  // partner agreement and W-9 (Task 94c): the taxpayer ID's kind only, never a digit
+  "partner.documents_set": "Chose the partner documents",
+  "partner.document_sent": "Sent a partner a document to sign",
+  "partner.tin_saved": "Partner saved a taxpayer ID",
   "money.deal_fees.insert": "Made a fee line",
   "money.deal_fees.update": "Changed a fee",
   "money.commissions.update": "Changed a commission",
