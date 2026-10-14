@@ -12,3 +12,4 @@
 **Tests:** pgTAP (deadline view returns the due rule until a record marks it done; alert keys dedupe per user); unit (rule parsing from state-rules.json; no rule without a source URL); integration (alerts at 60/30/7 days with a fixed clock); e2e (HQ shows the Texas line for a funding agency and "Mark as done" clears it; /manifest.webmanifest served with icons).
 
 **Usability acceptance:** plain words ("Texas: register your business with the state by Dec 31, 2026"), the official link opens in a new tab and says so.
+- Also: fix tests/integration/payments-authorizenet.test.ts:238 token-tamper guard (endsWith('A') ? 'B' : 'A'), a 1-in-16 flake.
