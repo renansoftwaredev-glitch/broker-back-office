@@ -212,8 +212,10 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("switch")).toHaveCount(0);
     await expect(page.getByRole("columnheader", { name: "On or off" })).toHaveCount(0);
     await row.getByRole("button", { name: "Actions for Lead follow-up" }).click();
+    await expect(page.getByRole("menuitem", { name: "Run log" })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Duplicate" })).toHaveCount(0); // copying is for owners and admins too (Task 18)
     await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
 
     // staff build drafts: a wait and a task after the trigger, saved with no Save button
     await newWorkflow(page, "Staff draft");
