@@ -109,3 +109,59 @@ OAuth stays for existing **Standard** accounts (verify row 1): it is the only do
 
 ## Final message
 DONE_WITH_CONCERNS. Commits f17e73c, 14feec4, 76ab3b2, 1abe659, 8d8e09a. Tests: pgTAP 4585/88, unit 4665/184, integration 429/44, typecheck/lint clean, build OK, gen:types no diff; E3 whole e2e 307: 288 passed, 3 failed (two count updates for the new card and templates, one Task 86 locator collision in funding-money), 16 not run; after fixes connections+workflows+payments passed and funding-money 8/8 (whole suite not re-run end to end); demo:reset done. Concerns: apply_pack's version needs omit the payment connection; the chaser fails into a task on invoices with no pay link; payment_link_on_complete needs a delivery/completed stage (not in roofing); stripe_in_use and account changes leave the other account authorized at Stripe; e2e app now uses a Stripe mock key. Release notes for Renan's Connect setup are in this report.
+
+## Fix round 1 (review I1, M1–M6)
+
+**Status: DONE** (Ruling EN184; M7 and M8 carried as ruled, not touched)
+
+**Commits:**
+- 019fccc fix(db): a Stripe connection of a client moved onto funding or credit repair can still be marked stopped and removed (M6)
+- e5f586b fix(stripe): a refused re-fetch is retried unless the account is gone; an unclear hosted invoice is kept and finished, never sent by Stripe; the replaced account is let go; a late deauthorization is skipped; roofing's payment link starts at its final inspection (I1, M1–M5)
+
+**Fixes:**
+- **I1** (`src/lib/payments/providers/stripe.ts`, the Connect route): `connectEffects(stripe, event, account, stopped)` returns "nothing to do" only for 403 `account_invalid`, 404 `resource_missing`, or a 401/403 when the client's connection is already not `connected`. Every other re-fetch error goes through `stripeFailure`: the route answers 500, the event is not marked done, and Stripe sends it again. The route now reads the connection's `status` and `updated_at`.
+  - Test: "a paid session whose re-fetch is refused for a permission answers 500 and is recorded when Stripe sends it again". It covers a 403 `permission_error`: 500, `stripe_event_seen` false, no payment, then a redelivery records it. A 401 also gives 500.
+- **M1** (`src/lib/actions/payments.ts`, provider): only `CONNECTION_MISSING`, which is raised before any Stripe call, removes the draft. Any other failure keeps the draft row with its keys (`invoice:<client>:<id>`). The words are: "Stripe may have made this invoice, so it is kept as a draft. Select Make the invoice again with the same details to finish it." For a removed access the words say to connect again first.
+  - The next "Make the invoice" with the same contact, deal, amount, description and due date reuses a draft under 23 hours old [A]. Stripe then answers the same objects, so one invoice exists.
+  - `auto_advance: false` is set on create, so Stripe never finalizes or emails the invoice by itself.
+  - Tests:
+    - "an invoice whose finalize answer is lost is kept as a draft, and the next try finishes the same Stripe invoice". The mock finalizes, then answers 500 twice: the SDK try and its one retry.
+    - "a database error after Stripe finished keeps the draft, and the next try opens it with the one Stripe invoice". A temporary trigger refuses the row's open write.
+  - Both assert one Stripe invoice. The mock gained `failOn` (path-targeted answers, or `lose`: done, then answered 500).
+- **M2** (`packs/overlays/roofing.json`): roofing gets its own `payment_link_on_complete`, keyed on `delivery/final_inspection` (roofing's delivery pipeline has no `completed`). The rest is as the base: it moves to `delivery/invoiced`, which roofing has.
+  - New content test: "every template's trigger stage and move-to stage exist in its pack's pipelines" (merged pipelines; it failed on roofing first).
+  - A second new test pins roofing at `final_inspection` and the other job-estimate packs at `completed`.
+  - No pack version bump, as before; the local database was reset and re-seeded.
+- **M3** (integration): "a Connect event is applied once, only when paid, and never across modes".
+  - A live-mode event for a connected client's account is dropped before any read.
+  - An `unpaid` session records nothing.
+  - `checkout.session.async_payment_succeeded` records it.
+  - The same event id delivered twice is applied once, with no second re-fetch.
+  - The old livemode line, which never reached that branch, was replaced. It passed on its first run, since the behaviour was already built; it is a coverage test.
+- **M4** (callback): before the upsert, the callback reads the client's stored `account_ref`. If a different account replaced it, `deauthorizeStripe(old)` runs as a best effort; a failure is logged as a code.
+  - Test: "connecting a different Stripe account deauthorizes the one it replaces". Connecting the same account again sends no deauthorize.
+- **M5** (route): `account.application.deauthorized` is skipped when the connection's `updated_at`, in whole seconds, is later than `event.created`.
+  - Test: "a deauthorized event older than the connection's last save is skipped".
+- **M6** (`20261014034156_stripe_connection_stop.sql`, made with `npx supabase migration new`): `private.refuse_stripe_connection` is re-created from its only body (20261014020655), grants restated. An UPDATE that keeps provider, client and account and sets status `invalid` goes through; PY001 still refuses an insert or a reconnect.
+  - pgTAP `connection_disconnect.test.sql`, plan 14 → 18: a client moved onto funding after connecting can be marked `STRIPE_DISCONNECTING` (this failed first), cannot be set `connected` again (PY001), and is disconnected by the owner, leaving no row.
+
+**TDD:**
+- Seen failing first: the M6 pgTAP case (15 of 18), and the I1, M1 (both), M4 and M5 integration tests (5 failed of 18 before the code). The M2 stage test failed on roofing.
+- One test bug of mine was fixed: `superuserExec` runs one statement per call.
+
+**Tests (exact):**
+- Local `npx supabase db reset` + `npm run seed:packs` (13 packs) + `npm run demo:seed` after the roofing change.
+- test:db: **88 files, 4589 tests, PASS**.
+- Unit: **184 files, 4667 tests pass**.
+- Integration (NODE_OPTIONS 4096): **44 files, 435 tests pass**. connectors-stripe-connect has 18.
+- typecheck clean, lint clean, build OK, gen:types no diff.
+- E2E connections + payments + workflows + funding-money: **64/64 passed** (5.7 min).
+- `npm run demo:reset`: done.
+
+**Notes:**
+- Migration 20261014034156 is newer than 20261014020655; lane 2's re-stamped Task 31 migrations (EN183) may need ordering against it at the cherry-pick.
+- A draft that is never finished stays a draft, with its INV- number (marked `ponytail:`); removing it fits Task 34's invoice tools.
+- After 23 hours a retry makes a new row with new keys. Stripe's keys last 24 hours (verify row 39).
+
+## Final message (fix round 1)
+DONE. Commits 019fccc, e5f586b. Tests: pgTAP 4589/88, unit 4667/184, integration 435/44, typecheck/lint clean, build OK, gen:types no diff, e2e connections+payments+workflows+funding-money 64/64, demo:reset done. Concerns: new migration 20261014034156 must be ordered against lane 2's re-stamped Task 31 migrations at the cherry-pick; a hosted-invoice draft never finished stays a draft (removal fits Task 34); M7 and M8 carried as ruled.
