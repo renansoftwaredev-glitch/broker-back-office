@@ -56,6 +56,8 @@ export const PERMANENT_CODES = new Set([
   // any other 403 (the account does not manage the location). Neither is the connection's, so neither is "auth".
   "GBP_WAITING_APPROVAL",
   "GBP_FORBIDDEN",
+  // Task 89: a test-only base-URL override is set in production; nothing is sent until it is removed and the app redeployed
+  "TEST_OVERRIDE_IN_PRODUCTION",
 ]);
 
 // [A] spec 4.5 and 5. Full jitter below each rung; the whole ladder stays inside RETRY_TOTAL_MS.

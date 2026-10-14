@@ -5,6 +5,7 @@
 import "server-only";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { providerFetch } from "@/lib/connectors/http";
+import { testBase } from "@/lib/connectors/test-override";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 
 export type TwilioAuth = { accountSid: string; authToken: string };
@@ -12,7 +13,7 @@ export type TwilioAuth = { accountSid: string; authToken: string };
 const HOSTS = { api: "https://api.twilio.com", messaging: "https://messaging.twilio.com", pricing: "https://pricing.twilio.com", trusthub: "https://trusthub.twilio.com" } as const;
 
 export function twilioUrl(host: keyof typeof HOSTS, path: string): string {
-  const base = process.env.TWILIO_BASE_URL?.trim().replace(/\/+$/, "");
+  const base = testBase("TWILIO_BASE_URL"); // refused in production (Task 89)
   return `${base || HOSTS[host]}${path}`;
 }
 

@@ -4,6 +4,7 @@
 import "server-only";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { providerFetch } from "@/lib/connectors/http";
+import { testBase } from "@/lib/connectors/test-override";
 import { checkEmailParts } from "@/lib/connectors/google/gmail";
 import { createThrottle, type Throttle } from "@/lib/ghl/throttle";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
@@ -11,7 +12,7 @@ import type { EmailSender } from "../email";
 
 const RESEND = "https://api.resend.com";
 // The API's address: RESEND_BASE_URL in tests (a mock; it carries no credential), else Resend's. Read at call time.
-export const resendUrl = (path: string) => `${process.env.RESEND_BASE_URL || RESEND}${path}`;
+export const resendUrl = (path: string) => `${testBase("RESEND_BASE_URL") || RESEND}${path}`; // refused in production (Task 89)
 
 // Resend's errors by their name, not the status alone (rows 5, 22, 42). 429 has three kinds: slow down (retry-after), and the Free plan's
 // daily quota (resets at midnight UTC) and the monthly quota, which wait for the day or the month. A key used again with another body

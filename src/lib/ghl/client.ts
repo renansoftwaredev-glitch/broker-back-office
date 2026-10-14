@@ -20,6 +20,7 @@
 //
 // Endpoints and fields were checked against https://marketplace.gohighlevel.com/docs/ghl/... (October 2026).
 
+import { testBase } from "@/lib/connectors/test-override";
 import { createThrottle, defaultSleep, type Throttle } from "./throttle";
 import {
   GHL_API_VERSION,
@@ -90,8 +91,8 @@ export function createGhlClient(opts: {
   const { token, locationId } = opts;
   // A header value cannot hold line breaks or spaces; fetch would refuse it with an error that quotes the value.
   if (!/^[\x21-\x7e]+$/.test(token)) throw new Error("The GHL token is empty or has characters that cannot be sent");
-  // `||`, not `??`: an empty GHL_BASE_URL line in .env.local means "not set".
-  const baseUrl = (opts.baseUrl || process.env.GHL_BASE_URL || GHL_DEFAULT_BASE_URL).replace(/\/+$/, "");
+  // `||`, not `??`: an empty GHL_BASE_URL line in .env.local means "not set". Refused in production (testBase, Task 89).
+  const baseUrl = (opts.baseUrl || testBase("GHL_BASE_URL") || GHL_DEFAULT_BASE_URL).replace(/\/+$/, "");
   const fetchFn = opts.fetchFn ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const sleep = opts.sleep ?? defaultSleep;
   const throttle = opts.throttle ?? createThrottle({ sleep });

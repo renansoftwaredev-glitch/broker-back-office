@@ -4,6 +4,7 @@
 import "server-only";
 import Stripe from "stripe";
 import { ProviderError } from "@/lib/automation/errors";
+import { testBase } from "@/lib/connectors/test-override";
 import { STRIPE_API_VERSION } from "./spec";
 
 export const stripeConfigured = (): boolean => Boolean(process.env.STRIPE_SECRET_KEY);
@@ -14,7 +15,7 @@ let made: { key: string; base: string; client: Stripe } | null = null;
 export function stripeClient(): Stripe {
   const key = process.env.STRIPE_SECRET_KEY;
   if (!key) throw new ProviderError("STRIPE_NOT_SET_UP", null, false, null);
-  const base = process.env.STRIPE_BASE_URL ?? "";
+  const base = testBase("STRIPE_BASE_URL") ?? ""; // refused in production (Task 89)
   if (made?.key === key && made.base === base) return made.client;
   let at: { host: string; port: number; protocol: "http" | "https" } | Record<string, never> = {};
   if (base) {

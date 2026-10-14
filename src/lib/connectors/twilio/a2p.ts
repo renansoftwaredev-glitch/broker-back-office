@@ -5,6 +5,7 @@
 import "server-only";
 import { ProviderError } from "@/lib/automation/errors";
 import { safeGet } from "@/lib/automation/net";
+import { testBase } from "@/lib/connectors/test-override";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import {
   A2P_STATUS_LABELS,
@@ -41,7 +42,7 @@ export function pageText(html: string): string {
 // safeGet in production (Task 12's address guard, GET, 64 KB, no redirects). A2P_SITE_BASE_URL, read at call time, sends the read to a
 // test server's /__site?url=<address> instead (the mock): it carries nothing secret and is unset in production, as TWILIO_BASE_URL is.
 async function get(url: string): Promise<{ status: number; location: string | null; text: string }> {
-  const base = process.env.A2P_SITE_BASE_URL?.trim().replace(/\/+$/, "");
+  const base = testBase("A2P_SITE_BASE_URL"); // refused in production (Task 89)
   if (!base) return safeGet(url);
   const response = await fetch(`${base}/__site?url=${encodeURIComponent(url)}`, { redirect: "manual", signal: AbortSignal.timeout(10_000) });
   const text = new TextDecoder().decode((await response.arrayBuffer()).slice(0, MAX_BYTES));

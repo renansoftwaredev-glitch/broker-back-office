@@ -1,0 +1,62 @@
+// Test-only base-URL overrides (engine Task 89, EN178; carries ledger l.695 M5, l.761 M1). Each connector reads its override here, at call
+// time. Outside production it points the connector at a mock (the tests and the e2e run). In production (NODE_ENV or Vercel's VERCEL_ENV
+// says so) an override that is not the vendor's own address makes that connector refuse to start: TEST_OVERRIDE_IN_PRODUCTION (a
+// permanent failure) and one plain logged line naming the variable, never its value. The mock is never used silently. The vendor's own
+// address (exact origin) reads as unset. Pure apart from the log: no server-only import, so the unit tests and instrumentation can load it.
+import { ProviderError } from "@/lib/automation/errors";
+
+export const TEST_OVERRIDES = {
+  GHL_BASE_URL: { vendor: "GoHighLevel", origins: ["https://services.leadconnectorhq.com"] },
+  GOOGLE_BASE_URL: {
+    vendor: "Google",
+    origins: [
+      "https://accounts.google.com",
+      "https://oauth2.googleapis.com",
+      "https://www.googleapis.com",
+      "https://gmail.googleapis.com",
+      "https://mybusiness.googleapis.com",
+      "https://mybusinessaccountmanagement.googleapis.com",
+      "https://mybusinessbusinessinformation.googleapis.com",
+    ],
+  },
+  TWILIO_BASE_URL: {
+    vendor: "Twilio",
+    origins: ["https://api.twilio.com", "https://messaging.twilio.com", "https://pricing.twilio.com", "https://trusthub.twilio.com"],
+  },
+  RESEND_BASE_URL: { vendor: "Resend", origins: ["https://api.resend.com"] },
+  STRIPE_BASE_URL: { vendor: "Stripe", origins: ["https://api.stripe.com"] },
+  // the A2P website read goes through the address guard (safeGet) in production; there is no vendor address to point it at
+  A2P_SITE_BASE_URL: { vendor: "A2P website review", origins: [] },
+} as const satisfies Record<string, { vendor: string; origins: readonly string[] }>;
+export type OverrideName = keyof typeof TEST_OVERRIDES;
+
+export const isProduction = (): boolean => process.env.NODE_ENV === "production" || process.env.VERCEL_ENV === "production";
+
+const originOf = (value: string): string | null => (URL.canParse(value) ? new URL(value).origin : null);
+
+// The vendor's own address only when the whole value is that origin (a path after it is not the vendor's root either).
+const isVendor = (name: OverrideName, base: string): boolean =>
+  (TEST_OVERRIDES[name].origins as readonly string[]).includes(originOf(base) ?? "") && originOf(base) === base;
+
+const words = (name: OverrideName) =>
+  `${name} is a test-only setting and is set in production, so the ${TEST_OVERRIDES[name].vendor} connector will not start. ` +
+  "Remove it in Vercel (Settings, Environment Variables, Production) and redeploy (docs/go-live.md section 11).";
+
+/** The override for this connector (trimmed, no trailing slash), or null for the vendor's own address. Throws in production (above). */
+export function testBase(name: OverrideName): string | null {
+  const base = process.env[name]?.trim().replace(/\/+$/, "");
+  if (!base) return null;
+  if (!isProduction()) return base;
+  if (isVendor(name, base)) return null;
+  console.error(words(name)); // on every refused call: it only happens in a misconfigured production, where it must be seen
+  throw new ProviderError("TEST_OVERRIDE_IN_PRODUCTION", null, false, null);
+}
+
+/** Every override set in production that a connector would refuse, in words (logged once when the server starts: instrumentation.ts). */
+export function overrideProblems(): string[] {
+  if (!isProduction()) return [];
+  return (Object.keys(TEST_OVERRIDES) as OverrideName[]).flatMap((name) => {
+    const base = process.env[name]?.trim().replace(/\/+$/, "");
+    return base && !isVendor(name, base) ? [words(name)] : [];
+  });
+}

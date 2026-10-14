@@ -3,6 +3,7 @@ import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { providerFetch } from "@/lib/connectors/http";
+import { testBase } from "@/lib/connectors/test-override";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 
 // Google sign-in for a client's own Google account (engine Task 20), as https://developers.google.com/identity/protocols/oauth2/web-server
@@ -17,7 +18,7 @@ export const GOOGLE_CALLBACK_PATH = "/api/oauth/google/callback";
 
 // GOOGLE_BASE_URL (tests and the e2e run only): every Google address on that one host, with Google's own paths after it.
 export function googleUrl(origin: string, path: string): string {
-  const base = process.env.GOOGLE_BASE_URL?.trim().replace(/\/+$/, "");
+  const base = testBase("GOOGLE_BASE_URL"); // refused in production (Task 89)
   return `${base || origin}${path}`;
 }
 
