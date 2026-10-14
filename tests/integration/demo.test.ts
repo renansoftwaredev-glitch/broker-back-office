@@ -187,6 +187,7 @@ const EXECUTOR_SAMPLES: Record<string, (clientId: number) => Promise<Record<stri
   "signing.send": async () => ({ template_id: 1, expires_in_days: 30, remind_every_days: 3 }), // Task 85b: no request is made for a demo client
   "payment.create_link": async () => ({ amount: { cents: 12_550 }, description: "Tune-up" }), // Task 24: no link is made for a demo client
   "payment.refund": async () => ({}), // Task 24: nor a refund
+  "stripe.invoice_pay_link": async () => ({}), // Task 25: no Stripe call for a demo client
 };
 
 // Task 21 (EN85): a demo client set up to send through Gmail (a Google connection with the Gmail permission and an account, Gmail chosen as
