@@ -26,6 +26,7 @@ import {
 import { FROM_NAME, listTriggers, REPLY_TO, triggerSpec } from "@/lib/automation/catalog";
 import { fitSubject, newTriggerId, parseDefinition, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, type WorkflowTrigger, walkNodes } from "@/lib/automation/definition";
 import { stepLabel, WEEKDAYS, windowWords } from "@/lib/automation/describe";
+import { placeholderGaps, workflowNeeds } from "@/lib/automation/needs";
 import { sameDefinition, testOverlay } from "@/lib/automation/flow";
 import { AGENCY_ONLY, choiceOf, oftenNext, STEP_GROUPS, stepPicks } from "@/lib/automation/step-picker";
 import { newTriggerParams, TRIGGER_GROUPS, triggerPicks } from "@/lib/automation/trigger-picker";
@@ -243,7 +244,12 @@ function Editor({ clientId, data, initial, added, started }: { clientId: number;
   const setTriggers = (change: (triggers: WorkflowTrigger[]) => WorkflowTrigger[]) => setDef((current) => fitSubject({ ...current, triggers: change(current.triggers) }, current));
   const setSettings = (patch: Partial<WorkflowDefinition["settings"]>) => setDef((current) => ({ ...current, settings: { ...current.settings, ...patch } }));
 
-  async function publish() {
+  // what publishing changes nothing about but the owner should know first (the list's needs, for the draft as it is now)
+  const missing = useMemo(
+    () => workflowNeeds(def, { ...data.needs.status, connected: new Set(data.needs.status.connected), gaps: placeholderGaps(def, data.needs.context) }),
+    [def, data.needs],
+  );
+  async function publish(): Promise<number | null> {
     setPublishing(true);
     setSummary(null);
     setPublished("");
@@ -255,10 +261,11 @@ function Editor({ clientId, data, initial, added, started }: { clientId: number;
       setErrors({});
       setPublished(`Published version ${result.data.version}`);
       router.refresh();
-      return;
+      return result.data.version;
     }
     setErrors(result.fieldErrors ?? {});
     setSummary(result.error);
+    return null;
   }
 
   const steps = walkNodes(def);
@@ -453,6 +460,8 @@ function Editor({ clientId, data, initial, added, started }: { clientId: number;
           fixes={fixes}
           onFixes={() => summaryRef.current?.focus()}
           onPublish={publish}
+          missing={missing}
+          setPublished={setPublished}
           onTest={() => {
             setView({ kind: "test" });
             focusPanel.current = true;
@@ -589,7 +598,8 @@ function Editor({ clientId, data, initial, added, started }: { clientId: number;
 // actions. Test and Publish move to a bar pinned to the bottom of a phone screen. Owners and admins see Publish and the switch; staff edit
 // the draft and test it. The switch of a workflow never published cannot be pressed, and says why.
 function BuilderHeader({
-  headRef, clientId, data, name, setName, changed, status, statusError, canRetry, retry, saved, publishing, published, fixes, onFixes, onPublish, onTest, onBulk, enqueue, tab, tabHref,
+  headRef, clientId, data, name, setName, changed, status, statusError, canRetry, retry, saved, publishing, published, fixes, onFixes, onPublish, missing, setPublished, onTest, onBulk, enqueue,
+  tab, tabHref,
 }: {
   headRef: RefObject<HTMLDivElement | null>;
   clientId: number;
@@ -606,7 +616,9 @@ function BuilderHeader({
   published: string;
   fixes: number;
   onFixes: () => void;
-  onPublish: () => void;
+  onPublish: () => Promise<number | null>;
+  missing: string[];
+  setPublished: (words: string) => void;
   onTest: () => void;
   onBulk: () => void;
   enqueue: <R>(task: () => Promise<R>) => Promise<R>;
@@ -628,13 +640,16 @@ function BuilderHeader({
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const turnOn = useRef<HTMLDialogElement>(null);
+  const publishDialog = useRef<HTMLDialogElement>(null);
+  const publishTitle = useId();
   const remove = useRef<HTMLDialogElement>(null);
   const renameButton = useRef<HTMLButtonElement>(null);
   const draft = workflow.currentVersion === null;
   const title = name.trim() || "Untitled workflow";
   const chip = statusOf(workflow.currentVersion, on, changed);
 
-  async function turn(enabled: boolean) {
+  // null once it is switched; else what stopped it
+  async function turn(enabled: boolean): Promise<string | null> {
     setBusy(true);
     setError(null);
     setSaid("");
@@ -643,11 +658,11 @@ function BuilderHeader({
     if (!result.ok) {
       if (enabled) setError(result.error);
       else setSaid(`It is still on: ${result.error}`);
-      return false;
+      return result.error;
     }
     setOn(enabled);
     router.refresh();
-    return true;
+    return null;
   }
   async function copy() {
     setBusy(true);
@@ -669,6 +684,16 @@ function BuilderHeader({
     setRenaming(false);
     requestAnimationFrame(() => renameButton.current?.focus());
   };
+  const nextVersion = (data.versions[0]?.version ?? 0) + 1;
+  // the dialog closes at once; a refusal shows on the cards and in the summary, as before (publish), and a switch that could not go on says why
+  async function publishAnd(switchOn: boolean) {
+    publishDialog.current?.close();
+    const version = await onPublish();
+    if (version === null || !switchOn) return;
+    const refused = await turn(true);
+    if (refused === null) setPublished(`Published version ${version} and switched it on`);
+    else setSaid(`Published version ${version}, but it was not switched on: ${refused}`);
+  }
 
   return (
     <div ref={headRef} data-builder-head className="sticky top-0 z-20 -mx-4 border-b bg-card px-4 pt-3 md:-mx-8 md:px-8">
@@ -744,7 +769,7 @@ function BuilderHeader({
               Test with a contact
             </Button>
             {canManage && (
-              <Button type="button" disabled={!saved || publishing} onClick={onPublish}>
+              <Button type="button" disabled={!saved || publishing} onClick={() => publishDialog.current?.showModal()}>
                 Publish
               </Button>
             )}
@@ -827,6 +852,55 @@ function BuilderHeader({
           ),
         )}
       </nav>
+      {/* Task 95k: publishing asks once, says what is still to set up, and for a workflow that is off offers to switch it on with it */}
+      {canManage && (
+        <dialog
+          ref={publishDialog}
+          aria-labelledby={publishTitle}
+          className="m-auto w-full max-w-md rounded-lg border bg-popover p-6 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
+        >
+          <h2 id={publishTitle} className="section-title">
+            Publish version {nextVersion}?
+          </h2>
+          <div className="mt-2 flex flex-col gap-3 text-sm">
+            <p>
+              {on
+                ? "New runs use it at once. Contacts already in it stay on their version until you move them (Versions)."
+                : "It becomes the version that runs. Nothing is sent until the workflow is switched on."}
+            </p>
+            {missing.length > 0 && (
+              <div className="flex flex-col gap-1.5 rounded-md border border-warning/30 bg-warning-soft px-3 py-2.5">
+                <p className="font-medium text-warning">Still to set up</p>
+                <ul aria-label="Still to set up" className="flex list-disc flex-col gap-0.5 pl-5">
+                  {missing.map((need) => (
+                    <li key={need}>{need}</li>
+                  ))}
+                </ul>
+                <p className="text-muted-foreground">You can publish now. Until then those steps wait, or go another way as each line says.</p>
+              </div>
+            )}
+          </div>
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" disabled={publishing || busy} onClick={() => publishDialog.current?.close()}>
+              Cancel
+            </Button>
+            {on ? (
+              <Button type="button" disabled={publishing || busy} onClick={() => void publishAnd(false)}>
+                Publish
+              </Button>
+            ) : (
+              <>
+                <Button type="button" variant="outline" disabled={publishing || busy} onClick={() => void publishAnd(false)}>
+                  Publish only
+                </Button>
+                <Button type="button" disabled={publishing || busy} onClick={() => void publishAnd(true)}>
+                  Publish and switch on
+                </Button>
+              </>
+            )}
+          </div>
+        </dialog>
+      )}
       {canManage && (
         <ConfirmDialog
           dialogRef={turnOn}
@@ -835,7 +909,7 @@ function BuilderHeader({
           busy={busy}
           error={error}
           onConfirm={async () => {
-            if (await turn(true)) turnOn.current?.close();
+            if ((await turn(true)) === null) turnOn.current?.close();
           }}
         >
           <p>It will send real messages to customers who match.</p>

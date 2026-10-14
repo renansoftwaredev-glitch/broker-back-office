@@ -24,6 +24,16 @@ let voicemailPath = "";
 const card = (page: Page) =>
   page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Twilio texting", exact: true }) });
 
+// Task 95k: Publish asks once ("Publish version n?"); a workflow that is off offers "Publish only" and "Publish and switch on", one that
+// is on just "Publish".
+async function publishIt(page: Page, how: "Publish only" | "Publish and switch on" = "Publish only") {
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: /^Publish version \d+\?$/ });
+  await expect(dialog).toBeVisible();
+  const choice = dialog.getByRole("button", { name: how, exact: true });
+  await ((await choice.count()) ? choice : dialog.getByRole("button", { name: "Publish", exact: true })).click();
+}
+
 test.describe.serial("calls", () => {
   test.beforeAll(async () => {
     await deleteClientsNamed(CLIENT); // left by an interrupted run
@@ -109,7 +119,7 @@ test.describe.serial("calls", () => {
     await hydrated(page);
     await page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Answer a missed call/ }) }).getByRole("link", { name: "Answer a missed call" }).click();
     await hydrated(page);
-    await page.getByRole("button", { name: "Publish" }).click();
+    await publishIt(page);
     await expect(page.getByText(/^Published version \d+$/)).toBeVisible(); // the pack installed version 1 already; this publish is the next
     await expect(page.getByText(/only the missed-call reply can text/)).toHaveCount(0);
     await page.goto(`/clients/${clientId}/workflows`);

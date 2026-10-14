@@ -373,6 +373,9 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     olderRuns,
     client: { name: client.name, timezone: client.timezone, statusOnly: isStatusOnly(client.pack_key), agencyOwn },
     options,
+    // what the workflow still needs, worked out in the builder as the draft changes (workflowNeeds, as the list reads it): the publish
+    // dialog lists it (Task 95k)
+    needs: { status: { ...facts.status, connected: [...facts.status.connected] }, context: facts.context },
     // "Add contacts" (Task 77): the client's saved lists, and whether the live workflow takes contacts by hand (on, with a "Started from
     // a contact" trigger, which only a contact workflow can publish); the database checks both again
     bulk: { lists: rows(listRows, "load the saved lists"), startable: workflow.enabled && workflow.trigger_kinds.includes("manual") },

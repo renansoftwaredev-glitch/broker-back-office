@@ -72,6 +72,16 @@ async function newWorkflow(page: Page, name: string) {
   await saved(page);
 }
 
+// Task 95k: Publish asks once ("Publish version n?"); a workflow that is off offers "Publish only" and "Publish and switch on", one that
+// is on just "Publish".
+async function publishIt(page: Page, how: "Publish only" | "Publish and switch on" = "Publish only") {
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: /^Publish version \d+\?$/ });
+  await expect(dialog).toBeVisible();
+  const choice = dialog.getByRole("button", { name: how, exact: true });
+  await ((await choice.count()) ? choice : dialog.getByRole("button", { name: "Publish", exact: true })).click();
+}
+
 // 1.5 s after the last edit, plus the save itself (the first save of a fresh dev server compiles the action first)
 const saved = (page: Page) => expect(page.getByRole("status")).toHaveText("Saved", { timeout: 15_000 });
 
@@ -197,7 +207,7 @@ test.describe.serial("workflows", () => {
     await task.getByLabel("Task", { exact: true }).fill("");
     await task.getByRole("button", { name: "Close the panel" }).click();
     await saved(page);
-    await page.getByRole("button", { name: "Publish" }).click();
+    await publishIt(page);
     // Task 95e: the header counts what to fix, the summary takes focus and links to the card, the card says it (acceptance 8)
     await expect(page.getByRole("button", { name: "1 thing to fix" })).toBeVisible();
     const summary = page.getByRole("alert").filter({ hasText: "Fix 1 step before publishing." });
@@ -213,7 +223,7 @@ test.describe.serial("workflows", () => {
     await fixing.getByLabel("Task", { exact: true }).fill("Call them");
     await expect(card(page, "Step 2: Create a task")).not.toHaveAccessibleDescription(/Enter a title/); // the card's message goes once it is edited
     await saved(page);
-    await page.getByRole("button", { name: "Publish" }).click();
+    await publishIt(page);
     await expect(page.getByText("Published version 1")).toBeVisible();
     await expect(page.getByText("Off, version 1", { exact: true })).toBeVisible(); // published and not switched on (acceptance 7)
     await builderTab(page, "Versions");
@@ -223,7 +233,7 @@ test.describe.serial("workflows", () => {
     await page.getByLabel("Stop when they reply").check();
     await expect(page.getByText("Off, with changes not published", { exact: true })).toBeVisible();
     await saved(page);
-    await page.getByRole("button", { name: "Publish" }).click();
+    await publishIt(page);
     await expect(page.getByText("Published version 2")).toBeVisible();
     await expect(page.getByText("Off, version 2", { exact: true })).toBeVisible();
   });
@@ -247,7 +257,7 @@ test.describe.serial("workflows", () => {
     await expect(row.getByRole("cell").first()).toHaveText("OffVersion 2Changes not published");
     await row.getByRole("link", { name: "Lead follow-up" }).click();
     await hydrated(page);
-    await page.getByRole("button", { name: "Publish" }).click();
+    await publishIt(page);
     await expect(page.getByText("Published version 3")).toBeVisible();
     await backToList(page);
     await expect(row.getByRole("rowheader")).toHaveText('Lead follow-upWhen you start it from a contact, or the tag "vip" is added to a contact · 2 steps');
@@ -337,7 +347,7 @@ test.describe.serial("workflows", () => {
     await builderTab(page, "Settings");
     await page.getByLabel("Pause on closed days").check();
     await saved(page);
-    await page.getByRole("button", { name: "Publish" }).click();
+    await publishIt(page);
     await expect(page.getByText("Published version 4")).toBeVisible();
     await builderTab(page, "Versions");
     // the two runs seeded on version 3 sit at a step version 4 still has
@@ -441,7 +451,7 @@ test.describe.serial("workflows", () => {
     await second.getByLabel("Starts when").selectOption({ label: "Tag added" });
     await second.getByLabel("Only this tag (optional)").fill("vip");
     await saved(page);
-    await page.getByRole("button", { name: "Publish" }).click();
+    await publishIt(page);
     await expect(page.getByText("Published version 5")).toBeVisible();
 
     // pick Wendy by part of her name; the words typed stay out of the address. Test with a contact opens in the side panel (Task 95e).
@@ -670,7 +680,7 @@ test.describe.serial("workflows", () => {
     await expect(people.getByLabel(`Share for ${staffEmail}`)).toHaveValue("1");
     await expect(people.getByRole("checkbox", { name: "Only people with no owner yet" })).toBeChecked();
     // the step is complete as it is: the workflow publishes
-    await page.getByRole("button", { name: "Publish" }).click();
+    await publishIt(page);
     await expect(page.getByText("Published version 1")).toBeVisible();
     await axe(page);
   });
@@ -721,7 +731,7 @@ test.describe.serial("workflows", () => {
     await expect(page.getByText("Takes this path when: Deal value is at least $5,000.00", { exact: true })).toBeVisible();
     await saved(page);
     // the conditions pass the publish checks
-    await page.getByRole("button", { name: "Publish" }).click();
+    await publishIt(page);
     await expect(page.getByText("Published version 1")).toBeVisible();
     // the editor fits a phone without sideways scroll, and passes axe
     await page.setViewportSize({ width: 375, height: 812 });
@@ -802,7 +812,7 @@ test.describe.serial("workflows", () => {
     await first.getByLabel("Days of the month").fill("15, 1");
     await expect(page.getByText("Waits until the next 1st or 15th of the month at 9:00 AM (business's time zone).", { exact: true })).toBeVisible();
     await saved(page);
-    await page.getByRole("button", { name: "Publish" }).click();
+    await publishIt(page);
     await expect(page.getByText("Published version 1")).toBeVisible();
     await page.setViewportSize({ width: 375, height: 812 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -933,7 +943,7 @@ test.describe.serial("workflows", () => {
     await expect(panel.getByRole("alert").filter({ hasText: "The paths must add up to 100%." })).toBeVisible();
     await expect(panel.getByLabel("Percent for Long email")).toHaveAttribute("aria-invalid", "true");
     await saved(page);
-    await page.getByRole("button", { name: "Publish" }).click();
+    await publishIt(page);
     await expect(page.getByText("Fix 1 step before publishing.")).toBeVisible();
     await expect(panel.getByText("The paths must add up to 100%.", { exact: true })).toHaveCount(1); // said once, not twice
     await expect(panel.getByLabel("Percent for Long email")).toHaveAttribute("aria-invalid", "true");
@@ -952,7 +962,7 @@ test.describe.serial("workflows", () => {
     await pickStep(page, "Create a task");
     await page.getByRole("complementary", { name: "Step 2: Create a task" }).getByLabel("Task", { exact: true }).fill("Follow up on the short email");
     await saved(page);
-    await page.getByRole("button", { name: "Publish" }).click();
+    await publishIt(page);
     await expect(page.getByText("Published version 1")).toBeVisible();
     const splitStep = ((await card(page, "Step 1: Split").getAttribute("id")) ?? "").replace(/^step-/, ""); // the step's id
 
@@ -1042,7 +1052,7 @@ test.describe.serial("workflows", () => {
     await addStep(page, "first", "Split the traffic");
     await runsFor("The whole business");
     await saved(page);
-    await page.getByRole("button", { name: "Publish" }).click();
+    await publishIt(page);
     await page.getByRole("alert").getByRole("link", { name: "Step 1: Split" }).click();
     await expect(card(page, "Step 1: Split")).toHaveAccessibleDescription(/A split shares out contacts or deals; this workflow runs for the whole business, so every run would take the same path\.$/);
   });
@@ -1219,7 +1229,7 @@ test.describe.serial("workflows", () => {
     await panel.getByLabel("How many months").fill("6");
     await expect(card(page, "Step 1: Calculate a value")).toHaveAccessibleDescription(/^Add 6 months to Last service/);
     await saved(page);
-    await page.getByRole("button", { name: "Publish" }).click();
+    await publishIt(page);
     await expect(page.getByText("Published version 1")).toBeVisible();
 
     await page.reload();
@@ -1624,6 +1634,175 @@ test.describe.serial("workflows", () => {
     await expect(speed.getByRole("button", { name: /^Use this/ })).toHaveCount(0);
     await speed.getByRole("button", { name: `Add a copy: ${SPEED}` }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Speed to lead (copy)");
+  });
+
+  // Acceptance 3 (95-2 review m6): the mockup's example built by keyboard alone (focus moves by keys; no pointer click): Send a text with a
+  // value put in by Personalize, then Wait up to 1 day for a reply, then in "No reply after 1 day" Send an email and Create a task. Each
+  // card is "Step n: …", the lanes are labelled groups and focus lands on each added card. Then acceptance 9 (a test drawn on the flow,
+  // nothing sent, a Test entry in the run log) and acceptance 7 (Publish and switch on → "On, version 1").
+  test("the mockup's example is built by keyboard, tested on the flow, and published with the switch on", async ({ page }) => {
+    test.setTimeout(120_000);
+    const marcus = await addContact(clientId, "Marcus", "Lindqvist", "marcus@example.test");
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    await newWorkflow(page, "New lead follow-up");
+    const keys = async (...pressed: string[]) => {
+      for (const key of pressed) await page.keyboard.press(key);
+    };
+    // Tab until `target` has focus (a guard against an endless loop)
+    const tabTo = async (target: ReturnType<Page["getByRole"]>, back = false) => {
+      for (let i = 0; i < 40 && !(await target.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press(back ? "Shift+Tab" : "Tab");
+      await expect(target).toBeFocused();
+    };
+    const plus = (name: string) => page.getByRole("button", { name, exact: true });
+    const search = page.getByRole("combobox", { name: "Search steps to add" });
+
+    // 1. Send a text: the picker is open on the first "+"; Shift+Tab back to it from the name, Enter, type, Enter
+    await tabTo(plus("Add a step at the start"), true);
+    await keys("Enter");
+    await expect(search).toBeFocused();
+    await page.keyboard.type("text");
+    await keys("Enter");
+    const text = card(page, "Step 1: Send text");
+    await expect(text).toBeFocused();
+    await keys("Enter"); // the card opens its fields; focus goes to the panel's heading
+    const textPanel = page.getByRole("complementary", { name: "Step 1: Send text" });
+    const message = textPanel.getByRole("textbox", { name: "Message", exact: true });
+    await tabTo(message);
+    await page.keyboard.type("Hi ");
+    await tabTo(textPanel.getByRole("button", { name: /^Personalize.*Message$/ }));
+    await keys("Enter");
+    const first = page.getByRole("menuitem", { name: "Contact first name" });
+    for (let i = 0; i < 20 && !(await first.evaluate((el) => el === document.activeElement).catch(() => false)); i++) await keys("ArrowDown");
+    await keys("Enter");
+    await expect(message).toBeFocused();
+    await page.keyboard.type(", thanks for reaching out to us.");
+    await expect(message).toHaveAttribute("data-value", "Hi {{contact.first_name}}, thanks for reaching out to us.");
+    await expect(message.locator(".value-chip")).toHaveText("First name");
+    await tabTo(textPanel.getByRole("radio", { name: /^About something they asked for/ }));
+    await keys("Space");
+    await expect(textPanel.getByRole("radio", { name: /^About something they asked for/ })).toBeChecked();
+
+    // 2. Wait up to 1 day for a reply
+    await tabTo(plus("Add a step after Send text"), true);
+    await keys("Enter");
+    await expect(search).toBeFocused();
+    await page.keyboard.type("wait");
+    await expect(search).toHaveValue("wait");
+    await keys("Enter");
+    const wait = card(page, "Step 2: Wait");
+    await expect(wait).toBeFocused();
+    await keys("Enter");
+    const waitPanel = page.getByRole("complementary", { name: "Step 2: Wait" });
+    await waitPanel.getByLabel("Wait", { exact: true }).focus();
+    await waitPanel.getByLabel("Wait", { exact: true }).selectOption("event");
+    await waitPanel.getByLabel("Until", { exact: true }).selectOption("message.replied");
+    await waitPanel.getByLabel("Stop waiting after").fill("1");
+    await waitPanel.getByLabel("Unit", { exact: true }).selectOption("days");
+    const noReply = page.getByRole("group", { name: "No reply after 1 day, 0 steps" });
+    await expect(noReply).toBeVisible();
+    await expect(page.getByRole("group", { name: "They replied, goes on to the next step" })).toBeVisible();
+
+    // 3. In "No reply after 1 day": Send an email, then Create a task
+    await tabTo(plus("Add a step in No reply after 1 day"), true);
+    await keys("Enter");
+    await expect(search).toBeFocused();
+    await page.keyboard.type("email");
+    await expect(search).toHaveValue("email");
+    await keys("Enter");
+    const mail = card(page, "Step 3: Send email");
+    await expect(mail).toBeFocused();
+    await keys("Enter");
+    const mailPanel = page.getByRole("complementary", { name: "Step 3: Send email" });
+    await tabTo(mailPanel.getByLabel("Subject"));
+    await page.keyboard.type("Still need help?");
+    await tabTo(mailPanel.getByRole("textbox", { name: "Message", exact: true }));
+    await page.keyboard.type("Still need help with your heating? Reply here.");
+    await tabTo(mailPanel.getByRole("radio", { name: /^About something they asked for/ }));
+    await keys("Space");
+    await expect(mailPanel.getByRole("radio", { name: /^About something they asked for/ })).toBeChecked();
+    await tabTo(plus("Add a step after Send email in No reply after 1 day"), true);
+    await keys("Enter");
+    await expect(search).toBeFocused();
+    await page.keyboard.type("task");
+    await expect(search).toHaveValue("task");
+    await keys("Enter");
+    const task = card(page, "Step 4: Create a task");
+    await expect(task).toBeFocused();
+    await keys("Enter");
+    const taskPanel = page.getByRole("complementary", { name: "Step 4: Create a task" });
+    await tabTo(taskPanel.getByLabel("Task", { exact: true }));
+    await page.keyboard.type("Call {{contact.first_name}}: no reply after a day");
+    await expect(page.getByRole("group", { name: "No reply after 1 day, 2 steps" })).toBeVisible();
+    await saved(page);
+    expect(await cardNames(page)).toEqual(["Trigger 1: Started from a contact", "Step 1: Send text", "Step 2: Wait", "Step 3: Send email", "Step 4: Create a task"]);
+    // the task's title shows whole on its card (95-2 review m8), its value as a chip
+    await expect(task).toContainText("Call First name: no reply after a day");
+
+    // acceptance 9: a test with a contact is drawn on the flow; nothing is sent; the test is in the run log, marked Test
+    await tabTo(page.getByRole("button", { name: "Test with a contact" }), true);
+    await keys("Enter");
+    const testPanel = page.getByRole("complementary", { name: "Test with a contact" });
+    await testPanel.getByLabel("Contact", { exact: true }).fill("Marcus");
+    await keys("Enter");
+    await expect(testPanel.getByRole("radio", { name: /^Marcus Lindqvist/ })).toBeChecked();
+    await tabTo(testPanel.getByRole("button", { name: "Run test" }));
+    await keys("Enter");
+    await expect(testPanel.getByText("Nothing was sent or changed.")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Test result" })).toContainText("Test with Marcus Lindqvist.");
+    await expect(text).toHaveAccessibleDescription(/Would (send: Hi Marcus, thanks for reaching out to us\.|fail: |not send: )/);
+    await expect(wait).toHaveAccessibleDescription(/Would wait for a reply until /);
+    await expect(page.getByRole("group", { name: "No reply after 1 day, 2 steps" })).toContainText("Takes the No reply after 1 day lane");
+    await expect(page.getByRole("group", { name: "They replied, goes on to the next step" })).not.toContainText("Takes the");
+    await axe(page);
+    const runLink = page.getByRole("region", { name: "Test result" }).getByRole("link", { name: "Open in run log" });
+    await expect(runLink).toHaveAttribute("href", new RegExp(`^/clients/${clientId}/workflows/\\d+/runs\\?run=\\d+#timeline$`));
+    expect(page.url()).not.toContain("Marcus");
+
+    // acceptance 7: the publish dialog lists what is still to set up and switches it on with the publish
+    await tabTo(page.getByRole("button", { name: "Publish", exact: true }), true);
+    await keys("Enter");
+    const dialog = page.getByRole("dialog", { name: "Publish version 1?" });
+    await expect(dialog.getByRole("list", { name: "Still to set up" }).getByRole("listitem").first()).toBeVisible();
+    await axe(page);
+    await tabTo(dialog.getByRole("button", { name: "Publish and switch on" }));
+    await keys("Enter");
+    await expect(page.getByText("Published version 1 and switched it on")).toBeVisible();
+    await expect(page.getByText("On, version 1", { exact: true })).toBeVisible();
+    await expect(page.getByRole("switch", { name: "New lead follow-up is on" })).toBeChecked();
+
+    // the run log has the test, marked Test, and nothing was sent to Marcus
+    await runLink.click();
+    const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /Marcus Lindqvist/ }) });
+    await expect(row.getByRole("rowheader")).toHaveText("Marcus LindqvistTest");
+    await expect(page.getByRole("region", { name: /^Timeline: Marcus Lindqvist/ })).toBeVisible();
+    await open(page, `/clients/${clientId}/contacts/${marcus}`);
+    await expect(page.getByRole("region", { name: "Automations" })).toContainText("Not in any workflow yet.");
+    // switched off again, so the engine's tick at the end of this file has nothing of it to run
+    await open(page, `/clients/${clientId}/workflows`);
+    await page.getByRole("switch", { name: "New lead follow-up is on" }).click();
+    await expect(page.getByRole("switch", { name: "New lead follow-up is off" })).not.toBeChecked();
+  });
+
+  // 95-2 review m6: the builder's tabs follow the browser's back and forward buttons (?tab=)
+  test("back and forward move between the builder's tabs", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows/${workflowId}`);
+    await builderTab(page, "Settings");
+    await expect(page).toHaveURL(/\?tab=settings$/);
+    await expect(page.getByLabel("Who it runs for")).toBeVisible();
+    await builderTab(page, "Versions");
+    await expect(page).toHaveURL(/\?tab=versions$/);
+    await expect(page.getByRole("heading", { name: "Versions", level: 2 })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\?tab=settings$/);
+    await expect(page.getByLabel("Who it runs for")).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`/workflows/${workflowId}$`));
+    await expect(page.getByRole("list", { name: "Steps", exact: true })).toBeVisible();
+    await page.goForward();
+    await expect(page).toHaveURL(/\?tab=settings$/);
+    await expect(page.getByLabel("Who it runs for")).toBeVisible();
   });
 
   test("the start page works at 375 px and passes axe, and the old gallery address leads to it", async ({ page }) => {
