@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(53);
+select plan(54);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -110,6 +110,9 @@ select is(
   array[false, false, true, false, false, true], 'the partner side''s functions are the service role''s only');
 select is((select count(*) from pg_proc where proname in ('partner_documents_save', 'partner_document_send', 'partner_documents_read', 'partner_tin_save')),
   4::bigint, 'one of each (no overloads)');
+-- PostgREST answers a SQLSTATE of PT and three digits with that number as the HTTP status (PT004: status 4, which no client accepts)
+select is((select count(*) from pg_proc where proname in ('partner_documents_save', 'partner_document_send', 'partner_documents_read', 'partner_tin_save')
+           and prosrc ~ 'PT[0-9]{3}'), 0::bigint, 'none raises a PT code');
 
 -- ---------------------------------------------------------------- the program's templates
 
@@ -122,7 +125,7 @@ select throws_ok($$select public.partner_documents_save((select a from fx), (sel
 select pg_temp.as((select m from fx));
 select throws_ok($$select public.partner_documents_save((select a from fx), (select id from tc), null)$$, '22023', null,
   'another client''s template is refused');
-select throws_ok($$select public.partner_document_send((select a from fx), (select p1 from fx), 'agreement', pg_temp.exp())$$, 'PT007', null,
+select throws_ok($$select public.partner_document_send((select a from fx), (select p1 from fx), 'agreement', pg_temp.exp())$$, 'PD003', null,
   'nothing is sent before the templates are chosen');
 select lives_ok($$select public.partner_documents_save((select a from fx), (select agree from t), (select w9 from t))$$, 'an owner chooses both');
 reset role;
@@ -147,7 +150,7 @@ select pg_temp.as((select m from fx), 'aal1');
 select throws_ok($$select public.partner_document_send((select a from fx), (select p1 from fx), 'agreement', pg_temp.exp())$$, '42501', null,
   'not without MFA');
 select pg_temp.as((select m from fx));
-select throws_ok($$select public.partner_document_send((select a from fx), (select p3 from fx), 'agreement', pg_temp.exp())$$, 'PT004', null,
+select throws_ok($$select public.partner_document_send((select a from fx), (select p3 from fx), 'agreement', pg_temp.exp())$$, 'PD002', null,
   'a paused partner gets nothing');
 select throws_ok($$select public.partner_document_send((select a from fx), (select p1 from fx), 'contract', pg_temp.exp())$$, '22023', null,
   'only the agreement or the W-9');
@@ -165,7 +168,7 @@ select is((select agreement_request_id from partners where id = (select p1 from 
 select is((select array[action, after ->> 'kind', after ->> 'request_id'] from audit_log where action = 'partner.document_sent'),
   array['partner.document_sent', 'agreement', (select id from r1)::text], 'the send is audited');
 select pg_temp.as((select m from fx));
-select throws_ok($$select public.partner_document_send((select a from fx), (select p1 from fx), 'agreement', pg_temp.exp())$$, 'PT008', null,
+select throws_ok($$select public.partner_document_send((select a from fx), (select p1 from fx), 'agreement', pg_temp.exp())$$, 'PD004', null,
   'a second one waits until the first is signed or closed');
 select lives_ok($$select public.partner_document_send((select a from fx), (select p2 from fx), 'agreement', pg_temp.exp())$$, 'Meridian''s too');
 reset role;
