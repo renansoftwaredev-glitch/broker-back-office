@@ -84,3 +84,38 @@ Status: DONE_WITH_CONCERNS
 - Task 33: its ai_draft writes vars.draft_<name>; a rewrite after approval is refused at send (DRAFT_NOT_APPROVED) with no extra work. The
   review_reply template's gbp.reply is an outside step, so the same check covers it.
 - No engine kick after a decision; the cron tick sends within a minute (the page says so).
+
+## Fix round 1 (review I1, M2, M5–M7)
+
+Status: DONE. Commit: ca3954e "feat(workflows): an approval names the wait it decides; timed-out approvals go to the owner with alerts" (not pushed).
+
+- I1: new migration `20261014130224_approvals_since.sql` drops `enrollment_approve(bigint, text, boolean, jsonb)` and re-creates it from its
+  newest body (20261014121639) as `enrollment_approve(p_enrollment_id bigint, p_node_id text, p_since timestamptz, p_approve boolean, p_edits jsonb)`:
+  AP001 when `(wait->>'since')::timestamptz is distinct from p_since`. `edited` in the history line and audit row now counts only the drafts
+  whose text differs from the run's draft. Grants restated (authenticated); no overload left. `since` (raw ISO) goes from approvals_waiting
+  through `Approval.since`, the card and `decideApproval` (zod `z.iso.datetime({ offset: true })`); "Waiting since" shows `waitingSince`.
+  The card now sends every draft it shows, so the approved text is exactly what was on screen. Types regenerated.
+  **Deviation against the brief:** the brief's signature `enrollment_approve(p_enrollment_id, p_node_id, p_approve, p_edits)` gained `p_since`
+  (third parameter), per ruling EN199.
+- M2: on timeout the escalation task "Approval timed out: nothing was sent" is assigned to the client's owner (new service-role definer
+  `public.engine_client_owner(p_client_id)`: the agency's earliest owner, none for a client in Deleted; unassigned when none), and every
+  owner and admin (`engine_owners_and_admins`) gets an in-app alert through `notification_add` (key `approval-timeout:<run>:<visit>:<user>`,
+  link to the run log).
+- M5: pgTAP "a named approver who left the client cannot" (42501).
+- M6: `approvals_waiting` dropped and re-created from its newest body with `p_client_id bigint default null`; the layout calls it with `{}`
+  (cast removed). Grants restated.
+- M7: `loadContactRuns` reads `approvals_waiting(clientId)` (only when a run waits for an approval) and shows "Waiting for approval: open
+  Approvals" only on runs the viewer can decide.
+- Not this round (per EN199): M1, M4 (Task 92), M3 (Task 33).
+
+Tests (seen failing first: pgTAP approvals 10+ failing against the old 4-parameter function before the migration):
+- pgTAP approvals.test.sql 27/27 (new: earlier visit refused AP001, named approver who left 42501, engine_client_owner names the owner;
+  staff list now includes both runs naming them). Full `npm run test:db`: 100 files, 4956 tests, PASS.
+- Unit `npm test`: 195 files, 4805 passed.
+- Integration approvals.test.ts: 8/8 (new: a page left open from an earlier wait decides nothing; the timed-out test now checks the
+  owner's task and the one alert).
+- typecheck clean; lint clean; build compiled; gen:types no diff after the commit.
+- E2E approvals.spec.ts 3/3 (now also: staff see no "open Approvals" link on the contact page, the owner does). Run apart from unit.
+- `npm run demo:reset`: done. No db reset (migration applied with `supabase migration up --local`).
+- Not re-run: the full integration suite and the workflows/design/contacts e2e specs (no shared engine code beyond step.ts's timeout path and
+  load.ts's contact runs, both covered by the approvals tests).
