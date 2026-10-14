@@ -6,7 +6,7 @@ import { startStripeMock, type StripeMock } from "../integration/mocks/stripe";
 import { GOOGLE_MOCK_PORT, GOOGLE_TEST_CLIENT, RESEND_MOCK_PORT, STRIPE_MOCK_PORT, STRIPE_TEST } from "./app-url";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
-  connectGoogleWithToken, connectionOf, connectStripeAccount, createMember, createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, enrollTotp, paymentDefault,
+  addContact, connectGoogleWithToken, connectionOf, connectStripeAccount, createMember, createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, enrollTotp, paymentDefault,
   seedInvoicedDeals, seedSigningSender,
 } from "./users";
 
@@ -223,6 +223,11 @@ test.describe.serial("payments", () => {
       await open(page, `/clients/${c}/settings/payments`);
       await expect(page.getByLabel("Default payment provider").locator("option")).toHaveText(["Manual (cash, check)"]);
     }
+    // review M5: the contact's message form says texts are status updates only
+    await open(page, `/clients/${funding}/contacts/${await addContact(funding, "Fay", "Funding")}`);
+    const message = page.getByRole("region", { name: "Notes and timeline" }).locator("details", { has: page.locator("summary", { hasText: "Send a message" }) });
+    await message.locator("summary").click();
+    await expect(message).toContainText("Texts to this client's contacts are status updates only. Send offers by email.");
   });
 
   // EN28 16: one button and a confirm; the card then says in one sentence what to check at Google

@@ -94,7 +94,7 @@ export type OneOffResult =
   | { ok: true; status: string; messageId: number }
   | { ok: false; code: string; key?: string; until?: string; emailInstead: boolean };
 
-const refused = (code: string, extra: { key?: string; until?: string; emailInstead?: boolean } = {}): OneOffResult => ({ ok: false, code, emailInstead: false, ...extra });
+const refused = (code: string, extra: { key?: string; until?: string; emailInstead?: boolean } = {}): Extract<OneOffResult, { ok: false }> => ({ ok: false, code, emailInstead: false, ...extra });
 
 function context(to: Recipient, values: Record<string, string>): PlaceholderContext {
   const { client } = to;
@@ -124,8 +124,11 @@ function render(texts: { subject: string; body: string }, ctx: PlaceholderContex
   return { ok: true as const, ...out };
 }
 
-/** One customer message now, or the reason it cannot go. `senders`: tests hand in their own. */
-export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, senders: { sms?: SmsSender | null; email?: EmailSender | null } = {}): Promise<OneOffResult> {
+type Senders = { sms?: SmsSender | null; email?: EmailSender | null };
+
+// Everything decided before the database is asked (review M1: requestPayment runs it with a stand-in link before it makes a real one): the
+// copy rules, the placeholders, the content gate, the length and a connected sender.
+function prepare(db: ScopedDb, to: Recipient, message: OneOff, senders: Senders) {
   const { channel } = message;
   const texts = { subject: channel === "email" ? message.subject : "", body: message.body };
   const statusOnly = isStatusOnly(to.client.pack_key);
@@ -147,6 +150,22 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
   const sms = channel === "sms" ? (senders.sms ?? smsSenderFor(db, settings)) : null;
   const email = channel === "email" ? (senders.email ?? emailSenderFor(db, settings)) : null;
   if (!client.demo && (!provider || (channel === "email" ? !email : !sms))) return refused("CONNECTION_MISSING", { emailInstead: channel === "sms" });
+  return { ok: true as const, out, stored, gate, provider, sms, email, statusOnly };
+}
+
+/** The refusal a message would meet before the send gate, in an action's words, or null (review M1). */
+export function oneOffProblem(db: ScopedDb, to: Recipient, message: OneOff): Extract<ActionResult<never>, { ok: false }> | null {
+  const ready = prepare(db, to, message, {});
+  return ready.ok ? null : answer(ready, message.channel, to.client.timezone);
+}
+
+/** One customer message now, or the reason it cannot go. `senders`: tests hand in their own. */
+export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, senders: Senders = {}): Promise<OneOffResult> {
+  const { channel } = message;
+  const ready = prepare(db, to, message, senders);
+  if (!ready.ok) return ready;
+  const { out, stored, gate, provider, sms, email, statusOnly } = ready;
+  const { client, settings } = to;
 
   const send = {
     channel,
@@ -157,11 +176,14 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     body: stored.body,
     request_id: message.requestId,
     user_id: message.userId,
+    send_anyway: true, // review M7 (EN187): a member's own send is not held by a closed day; quiet hours, consent and caps still apply
   };
   const { data, error } = await db.rpc("message_begin", { p_contact_id: to.contactId, p_send: send as Json });
   if (error) throw new DbError("check the sending rules", error.code);
   const begun = data as { go?: boolean; existing?: string; message_id?: number; first_sms?: boolean; to?: string; decision?: string; reason?: string; until?: string; fallback?: string };
-  if (begun.existing) return begun.existing === "failed" ? refused("ALREADY_FAILED") : { ok: true, status: begun.existing, messageId: begun.message_id! };
+  if (begun.existing === "failed") return refused("ALREADY_FAILED");
+  if (begun.existing === "unknown") return refused("SEND_UNKNOWN"); // review M3: a lost send is never "Sent."
+  if (begun.existing) return { ok: true, status: begun.existing, messageId: begun.message_id! };
   if (!begun.go) {
     const reason = begun.reason ?? "GATE_ERROR";
     const offer = channel === "sms" && (begun.decision === "hold" ? HOLD_EMAIL_OK.has(reason) : begun.fallback === "email");
@@ -222,7 +244,7 @@ const MESSAGE_WORDS: Record<string, string> = {
 export function oneOffWords(result: Extract<OneOffResult, { ok: false }>, channel: Channel, timeZone: string): string {
   const what = channel === "sms" ? "text" : "email";
   let words: string;
-  if (result.code === "SEND_UNKNOWN") words = `It is not known whether the ${what} was sent (${reasonText(result.key)}). Ask the contact before you send it again.`;
+  if (result.code === "SEND_UNKNOWN") words = `It is not known whether the ${what} was sent${result.key ? ` (${reasonText(result.key)})` : ""}. Ask the contact before you send it again.`;
   else if (Object.hasOwn(MESSAGE_WORDS, result.code)) words = MESSAGE_WORDS[result.code]!;
   else if (result.code === "NO_CONSENT") words = `This contact has not agreed to ${channel === "sms" ? "texts" : "email"}.`;
   else if (result.until) words = `${capital(reasonText(result.code))}, so it cannot go now. It can go ${formatDateTime(result.until, timeZone)}.`;
@@ -242,5 +264,8 @@ export async function oneOffAction(db: ScopedDb, to: Recipient, message: OneOff)
     throw error;
   }
   if (result.ok) return { ok: true, data: { message_id: result.messageId, status: result.status } };
-  return { ok: false, error: oneOffWords(result, message.channel, to.client.timezone), ...(result.emailInstead && { emailInstead: true }) };
+  return answer(result, message.channel, to.client.timezone);
 }
+
+const answer = (result: Extract<OneOffResult, { ok: false }>, channel: Channel, timeZone: string) =>
+  ({ ok: false as const, error: oneOffWords(result, channel, timeZone), ...(result.emailInstead && { emailInstead: true }) });

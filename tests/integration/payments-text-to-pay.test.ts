@@ -46,8 +46,16 @@ async function client(name: string, { a2p = "approved", pack = null as string | 
   );
   return id;
 }
-async function contact(clientId: number): Promise<number> {
-  const id = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", phone: PHONE, email: "ana.pay@example.test", timezone: openZone() }).select("id").single(), "make a contact").id;
+// A zone where it is now before 08:00 or from 21:00, so quiet hours hold a text
+function quietZone(): string {
+  const hour = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
+  const zone = ZONES.find((z) => hour(z) < 8 || hour(z) >= 21);
+  if (!zone) throw new Error("no zone is in quiet hours now");
+  return zone;
+}
+
+async function contact(clientId: number, timezone = openZone()): Promise<number> {
+  const id = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", phone: PHONE, email: "ana.pay@example.test", timezone }).select("id").single(), "make a contact").id;
   ok(
     await admin
       .from("consents")
@@ -240,4 +248,56 @@ test("a funding client's payment request keeps neither the link nor the amount i
   expect(message!.body).toContain("[amount]");
   expect(message!.body).not.toContain(link!.hosted_url!);
   expect(message!.body).not.toContain("125.50");
+});
+
+// Fix round 1 (review M1, M3, M7; ruling EN187)
+
+test("a payment request refused for its words makes no payment link (M1)", async () => {
+  const c = await client("Pay words");
+  const k = await contact(c);
+  const [email, payments] = [fakeEmail(), fakePayments()];
+  Object.assign(fakes, { email: email.sender, registry: payments.registry });
+
+  const promise = await requestPayment({ contact_id: k, amount: "100", description: "Tune-up, guaranteed revenue for you", channel: "email", request_id: randomUUID() });
+  expect(promise).toEqual({ ok: false, error: "The message promises results." });
+  const braces = await requestPayment({ contact_id: k, amount: "100", description: "Tune-up {{", channel: "email", request_id: randomUUID() });
+  expect(braces).toMatchObject({ ok: false });
+  expect(payments.calls).toEqual([]);
+  expect(await linksOf(c)).toEqual([]);
+  expect(email.sent).toEqual([]);
+});
+
+test("a repeated request whose first send was lost says it is not known, never Sent (M3)", async () => {
+  const c = await client("Lost send");
+  const k = await contact(c);
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  const request = randomUUID();
+  ok(
+    await admin.from("messages").insert({ client_id: c, contact_id: k, channel: "email", direction: "out", purpose: "transactional", status: "unknown", provider: "gmail", request_id: request }).select("id"),
+    "a message whose outcome was lost",
+  );
+  const again = await sendContactMessage({ contact_id: k, channel: "email", subject: "Hello", body: "See you Friday.", request_id: request });
+  expect(again).toEqual({ ok: false, error: "It is not known whether the email was sent. Ask the contact before you send it again." });
+  expect(email.sent).toEqual([]);
+});
+
+test("a member's message goes on a closed day, and quiet hours still hold a text (M7)", async () => {
+  const c = await client("Closed today");
+  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  ok(await admin.from("client_closed_days").insert({ client_id: c, label: "Closed", starts_on: day(-1), ends_on: day(1) }).select("id"), "close the client");
+  const open = await contact(c);
+  const [sms, email] = [fakeSms(), fakeEmail()];
+  Object.assign(fakes, { sms: sms.sender, email: email.sender });
+
+  expect(await sendContactMessage({ contact_id: open, channel: "email", subject: "Hello", body: "See you Friday.", request_id: randomUUID() })).toMatchObject({ ok: true, data: { status: "sent" } });
+  expect(await sendContactMessage({ contact_id: open, channel: "sms", subject: "", body: "See you Friday.", request_id: randomUUID() })).toMatchObject({ ok: true, data: { status: "sent" } });
+  expect(email.sent).toHaveLength(1);
+  expect(sms.sent).toHaveLength(1);
+
+  ok(await admin.from("contacts").update({ timezone: quietZone() }).eq("id", open).select("id"), "move the contact to a zone in quiet hours");
+  const held = await sendContactMessage({ contact_id: open, channel: "sms", subject: "", body: "See you Friday.", request_id: randomUUID() });
+  expect(held).toMatchObject({ ok: false, emailInstead: true });
+  expect((held as { error: string }).error).toMatch(/^Quiet hours, so it cannot go now\. It can go .+\. Send it by email instead\?$/);
+  expect(sms.sent).toHaveLength(1);
 });

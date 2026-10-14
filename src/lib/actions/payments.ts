@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { isStatusOnly } from "@/lib/automation/content";
 import { DbError, ProviderError } from "@/lib/automation/errors";
-import { oneOffAction, recipientOf } from "@/lib/automation/one-off";
+import { oneOffAction, oneOffProblem, recipientOf } from "@/lib/automation/one-off";
 import { MAX_VALUE_CENTS, formatMoney, toCents } from "@/lib/money";
 import { PAYMENT_PROVIDERS, PROVIDER_NAMES } from "@/lib/payments/capabilities";
 import { paymentProvidersFor, paymentRegistry } from "@/lib/payments/provider";
@@ -19,6 +19,7 @@ const CREDIT_REPAIR_HOLD = "Credit repair billing is not available yet."; // EN7
 const NO_MONEY = "Only owners, admins and staff with the money permission can see and change this client's invoices.";
 const NOT_CONNECTED = "The default payment provider is not connected. Choose one in Settings → Payments.";
 const NO_LINKS = "Connect a payment provider to send a payment link."; // EF35: Manual makes no link
+const STAND_IN_LINK = `https://pay.example.test/${"x".repeat(60)}`; // [A] longer than a provider's hosted link (Stripe's is about 45 characters)
 
 // Dollars as typed ("1,250.50", "$500") to cents above zero.
 const dollars = z
@@ -193,6 +194,29 @@ export async function requestPayment(input: { contact_id: number; amount: string
     }
     if (provider?.key === "manual") throw fail(NO_LINKS);
     if (!provider) throw fail(NOT_CONNECTED);
+    const text =
+      data.channel === "sms"
+        ? `{{business.name}}: ${data.description}, {{event.amount}}. Pay here: {{invoice.pay_link}}`
+        : `Hello,
+
+Here is your payment link for ${data.description}: {{event.amount}}.
+
+Pay here: {{invoice.pay_link}}
+
+{{business.name}}`;
+    const message = {
+      channel: data.channel,
+      subject: `Payment request: ${data.description}`,
+      body: text,
+      requestId: data.request_id,
+      userId,
+      // EN10: staff without the money power read a funding client's messages, so the stored copy has neither the link nor the amount
+      masked: statusOnly ? { amount: "[amount]", pay_link: "[payment link]" } : undefined,
+    };
+    // review M1: the copy rules, placeholders, content gate, length and sender first, with a stand-in link as long as a real one, so a
+    // message refused for its words makes no live link
+    const problem = oneOffProblem(db, to, { ...message, values: { amount: formatMoney(data.amount), pay_link: STAND_IN_LINK } });
+    if (problem) return problem;
     const name = [to.contact.first_name, to.contact.last_name].filter(Boolean).join(" ") || null;
     let link: { providerInvoiceId: string; url: string };
     try {
@@ -215,26 +239,7 @@ export async function requestPayment(input: { contact_id: number; amount: string
       );
       if (error) throw dbFailure(error, "keep the payment link");
     }
-    const text =
-      data.channel === "sms"
-        ? `{{business.name}}: ${data.description}, {{event.amount}}. Pay here: {{invoice.pay_link}}`
-        : `Hello,
-
-Here is your payment link for ${data.description}: {{event.amount}}.
-
-Pay here: {{invoice.pay_link}}
-
-{{business.name}}`;
-    return oneOffAction(db, to, {
-      channel: data.channel,
-      subject: `Payment request: ${data.description}`,
-      body: text,
-      requestId: data.request_id,
-      userId,
-      values: { amount: formatMoney(data.amount), pay_link: link.url },
-      // EN10: staff without the money power read a funding client's messages, so the stored copy has neither the link nor the amount
-      masked: statusOnly ? { amount: "[amount]", pay_link: "[payment link]" } : undefined,
-    });
+    return oneOffAction(db, to, { ...message, values: { amount: formatMoney(data.amount), pay_link: link.url } });
   });
 }
 

@@ -257,7 +257,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
         <div className="flex min-w-0 flex-col gap-6">
           <Section id="timeline" title="Notes and timeline">
             <Collapsible flat title="Send a message">
-              <SendMessageForm contactId={contactId} hasPhone={contact.phone !== null} />
+              <SendMessageForm contactId={contactId} hasPhone={contact.phone !== null} statusOnly={isStatusOnly(client.pack_key)} />
             </Collapsible>
             <Collapsible flat title="Add note">
               <NoteForm clientId={clientId} contactId={contactId} />
@@ -299,7 +299,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             {/* Task 38: text-to-pay, for the members who see the client's invoices; none for credit repair while it is on hold (EN7) */}
             {(!isStatusOnly(client.pack_key) || clientPowers.money) && client.pack_key !== "credit-repair" && (
               <Collapsible flat title="Request a payment">
-                <RequestPaymentForm contactId={contactId} hasPhone={contact.phone !== null} />
+                <RequestPaymentForm contactId={contactId} hasPhone={contact.phone !== null} statusOnly={isStatusOnly(client.pack_key)} />
               </Collapsible>
             )}
           </Section>
