@@ -12,7 +12,7 @@ vi.mock("@/lib/supabase/admin", async () => {
   return { createAdminSupabase: () => fake.client() };
 });
 
-import { createInvoice, recordPayment, setDefaultProvider, voidManualPayment } from "@/lib/actions/payments";
+import { copyInvoice, createInvoice, editInvoice, invoiceFee, recordPayment, removeDraftInvoice, saveInvoiceSettings, setDefaultProvider, voidInvoice, voidManualPayment } from "@/lib/actions/payments";
 import { ADMIN_ONLY } from "@/lib/actions/common";
 import { fake, failure } from "./fake-supabase";
 
@@ -22,18 +22,22 @@ const invoice = { client_id: 7, contact_id: 5, opportunity_id: 21, description: 
 beforeEach(() => {
   fake.reset();
   fake.user = { id: M };
-  fake.ok("clients.select", { pack_key: "hvac", agency_id: 1 });
+  fake.ok("clients.select", { pack_key: "hvac", agency_id: 1, timezone: "America/Chicago" });
   fake.ok("rpc.client_powers", [{ admin: true, money: true, vault: true }]);
   fake.ok("payment_settings.select", null); // no row yet: Manual
   fake.ok("connections.select", []);
   fake.ok("invoices.insert", { id: 31 });
 });
 
-test("an invoice with the Manual default is a record with no link, written after the member's own checks", async () => {
+test("a new invoice is a draft on the default provider with the client's title and terms, written after the member's own checks", async () => {
+  fake.ok("payment_settings.select", { invoice_due_days: 14, invoice_title: "Bill", invoice_terms: "Pay by check." });
   expect(await createInvoice(invoice)).toEqual({ ok: true, data: { id: 31 } });
   const insert = fake.one("invoices.insert");
   expect(insert.payload).toEqual([
-    { contact_id: 5, opportunity_id: 21, provider: "manual", status: "open", kind: "invoice", total_cents: 125050, due_on: "2026-11-01", description: "Furnace repair", created_by: M, client_id: 7 },
+    {
+      contact_id: 5, opportunity_id: 21, provider: "manual", status: "draft", kind: "invoice", total_cents: 125050, due_on: "2026-11-01", description: "Furnace repair",
+      title: "Bill", terms: "Pay by check.", created_by: M, client_id: 7,
+    },
   ]);
   // the client was read with the member's session first (row-level security: no access, no invoice)
   expect(fake.calls.findIndex((c) => c.key === "clients.select")).toBeLessThan(fake.calls.findIndex((c) => c.key === "invoices.insert"));
@@ -46,7 +50,7 @@ test("needs a description and an amount above zero; the due date is optional", a
 });
 
 test("a credit-repair client is refused before any provider call (EN7)", async () => {
-  fake.ok("clients.select", { pack_key: "credit-repair", agency_id: 1 });
+  fake.ok("clients.select", { pack_key: "credit-repair", agency_id: 1, timezone: "America/Chicago" });
   expect(await createInvoice(invoice)).toEqual({ ok: false, error: "Credit repair billing is not available yet." });
   expect(fake.all("invoices.insert")).toHaveLength(0);
   expect(fake.all("payment_settings.select")).toHaveLength(0);
@@ -125,4 +129,87 @@ test("the first save makes the row; staff are refused before anything is written
   fake.ok("agency_members.select", { role: "staff" });
   expect(await setDefaultProvider({ client_id: 7, provider: "manual" })).toEqual({ ok: false, error: ADMIN_ONLY });
   expect(fake.all("payment_settings.update")).toHaveLength(0);
+});
+
+// ---------------------------------------------------------------- Task 34a: edit, copy, void, remove, the fee, the settings
+
+const draft = {
+  id: 31, client_id: 7, contact_id: 5, opportunity_id: 21, number: "INV-0004", kind: "invoice", status: "draft", provider: "manual", provider_invoice_id: null,
+  provider_tried_at: null, total_cents: 125050, amount_paid_cents: 0, description: "Furnace repair", due_on: "2026-11-01", title: "Invoice", terms: null, hosted_url: null, sent_at: null,
+};
+
+test("a draft is changed while no provider has it; anything else is refused in words", async () => {
+  fake.ok("invoices.select", draft);
+  fake.ok("invoices.update", [{ id: 31 }]);
+  const change = { invoice_id: 31, description: "Furnace repair and filter", amount: "1,300", due_on: "2026-11-15", title: "Invoice", terms: "Net 15" };
+  expect(await editInvoice(change)).toEqual({ ok: true, data: { id: 31 } });
+  expect(fake.one("invoices.update").payload).toEqual({ description: "Furnace repair and filter", total_cents: 130000, due_on: "2026-11-15", title: "Invoice", terms: "Net 15" });
+  fake.ok("invoices.select", { ...draft, status: "open" });
+  expect(await editInvoice(change)).toEqual({ ok: false, error: "Only a draft can be changed. Copy this invoice to make a new draft." });
+  fake.ok("invoices.select", { ...draft, provider: "stripe", provider_tried_at: "2026-10-14T10:00:00Z" });
+  expect(await editInvoice(change)).toMatchObject({ ok: false, error: expect.stringContaining("Stripe may already have this invoice") });
+  fake.ok("invoices.select", null); // not readable: another client's, or a funding client's for staff without the money power (EN10)
+  expect(await editInvoice(change)).toEqual({ ok: false, error: "Invoice not found." });
+  expect(fake.all("invoices.update")).toHaveLength(1);
+});
+
+test("a copy is a new draft with the same line, due the default days from today", async () => {
+  fake.ok("invoices.select", { ...draft, status: "paid", amount_paid_cents: 125050 });
+  fake.ok("invoices.insert", { id: 32, number: "INV-0005" });
+  expect(await copyInvoice({ invoice_id: 31 })).toEqual({ ok: true, data: { id: 32, number: "INV-0005" } });
+  expect(fake.one("invoices.insert").payload).toMatchObject([{ status: "draft", total_cents: 125050, description: "Furnace repair", contact_id: 5, opportunity_id: 21 }]);
+});
+
+test("void: an unpaid invoice through invoice_void; one with a payment is refused", async () => {
+  fake.ok("invoices.select", { ...draft, status: "open" });
+  fake.ok("rpc.invoice_void", true);
+  expect(await voidInvoice({ invoice_id: 31 })).toEqual({ ok: true, data: { id: 31 } });
+  expect(fake.one("rpc.invoice_void").payload).toEqual({ p_invoice_id: 31, p_actor: M, p_client_id: 7 });
+  fake.ok("invoices.select", { ...draft, status: "partially_paid", amount_paid_cents: 100 });
+  expect(await voidInvoice({ invoice_id: 31 })).toMatchObject({ ok: false, error: expect.stringContaining("has a payment") });
+  expect(fake.all("rpc.invoice_void")).toHaveLength(1);
+});
+
+test("removing a draft is for owners and admins (Task 26 N2)", async () => {
+  fake.ok("invoices.select", draft);
+  fake.ok("agency_members.select", { role: "staff" });
+  expect(await removeDraftInvoice({ invoice_id: 31 })).toEqual({ ok: false, error: ADMIN_ONLY });
+  fake.ok("agency_members.select", { role: "owner" });
+  fake.ok("rpc.invoice_remove_draft", true);
+  expect(await removeDraftInvoice({ invoice_id: 31 })).toEqual({ ok: true, data: { id: 31 } });
+  fake.ok("invoices.select", { ...draft, status: "open" });
+  expect(await removeDraftInvoice({ invoice_id: 31 })).toEqual({ ok: false, error: "Only a draft can be removed. Void an invoice that was sent." });
+  expect(fake.all("rpc.invoice_remove_draft")).toHaveLength(1);
+});
+
+test("Invoice this fee: fee_invoice in the member's name; its own refusals in its words, nothing else from the database", async () => {
+  fake.ok("deal_fees.select", { client_id: 7 });
+  fake.ok("clients.select", { pack_key: "funding", agency_id: 1, timezone: "America/Chicago" });
+  fake.ok("rpc.fee_invoice", 44);
+  expect(await invoiceFee({ fee_id: 3 })).toEqual({ ok: true, data: { id: 44 } });
+  expect(fake.one("rpc.fee_invoice").payload).toEqual({ p_fee_id: 3, p_due_on: null });
+  fake.fail("rpc.fee_invoice", { code: "22023", message: "This fee is already invoiced." });
+  expect(await invoiceFee({ fee_id: 3 })).toEqual({ ok: false, error: "This fee is already invoiced." });
+  fake.fail("rpc.fee_invoice", { code: "22023", message: "some database text" });
+  expect(await invoiceFee({ fee_id: 3 })).toEqual({ ok: false, error: "Could not invoice the fee. Please try again." });
+  fake.fail("rpc.fee_invoice", failure("42501"));
+  expect(await invoiceFee({ fee_id: 3 })).toMatchObject({ ok: false, error: expect.stringContaining("access") });
+});
+
+test("the invoice settings: a prefix of capitals, digits and dashes (typed in any case), whole due days, https logos", async () => {
+  fake.ok("agency_members.select", { role: "admin" });
+  fake.ok("payment_settings.update", [{ client_id: 7 }]);
+  const settings = {
+    client_id: 7, invoice_prefix: "acme-", invoice_due_days: "14", invoice_title: "Invoice", invoice_terms: "", business_name: "Acme Air", business_address: "", business_phone: "", logo_url: "",
+  };
+  expect(await saveInvoiceSettings(settings)).toEqual({ ok: true, data: { id: 7 } });
+  expect(fake.one("payment_settings.update").payload).toEqual({
+    invoice_prefix: "ACME-", invoice_due_days: 14, invoice_title: "Invoice", invoice_terms: null, business_name: "Acme Air", business_address: null, business_phone: null, logo_url: null,
+  });
+  expect(await saveInvoiceSettings({ ...settings, invoice_prefix: "IN V", invoice_due_days: "1.5", logo_url: "http://x.test/logo.png" })).toMatchObject({
+    ok: false,
+    fieldErrors: { invoice_prefix: expect.any(String), invoice_due_days: "Enter whole days", logo_url: "Use a link that starts with https://" },
+  });
+  fake.ok("agency_members.select", { role: "staff" });
+  expect(await saveInvoiceSettings(settings)).toEqual({ ok: false, error: ADMIN_ONLY });
 });

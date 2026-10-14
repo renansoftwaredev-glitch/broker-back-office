@@ -1,0 +1,304 @@
+// Invoices you can run (engine Task 34a), end to end against the local Supabase and the Stripe mock: a draft made, changed and sent with
+// its /i/ link through the send gate (Task 38's one-off path); Stripe's hosted invoice made at the first send (Task 26 M1: an unclear answer
+// keeps the draft and the next send finishes the same Stripe invoice; N1: a refusal Stripe will repeat says so and the draft is removed, and
+// Stripe's due date comes from the first try); void at Stripe and here; the page's data and the first view; the funding fee line invoiced,
+// sent and paid; copy; the prefix. Nothing leaves: a fake email sender and the Stripe mock.
+import { randomBytes, randomUUID } from "node:crypto";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
+
+const session = vi.hoisted(() => ({ client: null as unknown }));
+const fakes = vi.hoisted(() => ({ email: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
+
+import { copyInvoice, createInvoice, editInvoice, invoiceFee, recordPayment, removeDraftInvoice, saveInvoiceSettings, sendInvoice, voidInvoice } from "@/lib/actions/payments";
+import type { WorkflowDefinition } from "@/lib/automation/definition";
+import { stripeProvider } from "@/lib/payments/providers/stripe";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { addDays, localDate } from "@/lib/time";
+import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
+import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+import { startStripeMock, type StripeMock } from "./mocks/stripe";
+
+const admin = localAdmin();
+const APP = "http://app.example.test";
+const ZONE = "America/Chicago";
+const KEPT = "Stripe may have made this invoice, so it is kept as a draft. Send it again to finish it.";
+let stripe: StripeMock;
+let fx: Fixture;
+let owner: Member;
+
+const today = () => localDate(new Date(), ZONE);
+const sid = (prefix: string) => `${prefix}_${randomBytes(8).toString("hex")}`;
+
+// A client that emails (the fake sender stands in for Gmail), with a location for the business details.
+async function client(name: string, pack: string | null = null): Promise<number> {
+  const id = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `${name} ${randomUUID().slice(0, 6)}`, timezone: ZONE, pack_key: pack }).select("id").single(), "make a client").id;
+  ok(await admin.from("locations").insert({ client_id: id, name: "Main office", phone: "+13125550100", address: "1 Main St, Chicago, IL 60601" }).select("id"), "add the location");
+  ok(await admin.from("messaging_settings").upsert({ client_id: id, email_provider: "gmail" }, { onConflict: "client_id" }).select("client_id"), "send email through Gmail");
+  return id;
+}
+// Stripe connected (the mock knows the account) and made the default.
+async function stripeShop(name: string) {
+  const c = await client(name);
+  const account = sid("acct");
+  stripe.connected.add(account);
+  ok(await admin.from("connections").insert({ client_id: c, provider: "stripe", status: "connected", account_ref: account, scopes: ["read_write"] }).select("id"), "connect Stripe");
+  ok(await admin.from("payment_settings").upsert({ client_id: c, default_provider: "stripe" }, { onConflict: "client_id" }).select("client_id"), "make Stripe the default");
+  const onStripe = () => [...stripe.invoices.values()].filter((i) => i.account === account);
+  return { c, account, onStripe };
+}
+const contact = async (clientId: number) =>
+  ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", last_name: "Lopez", email: `ana.${randomUUID().slice(0, 6)}@example.test` }).select("id").single(), "make a contact").id;
+const row = async (id: number) =>
+  ok(await admin.from("invoices").select("number, status, provider, provider_invoice_id, provider_tried_at, hosted_url, sent_at, total_cents, viewed_at").eq("id", id).single(), "read the invoice");
+const events = (clientId: number, kind: string) => fx.automationEventRows({ id: clientId }).filter((e) => e.kind === kind);
+async function draft(clientId: number, contactId: number, over: Partial<Parameters<typeof createInvoice>[0]> = {}) {
+  session.client = owner.client;
+  const made = await createInvoice({ client_id: clientId, contact_id: contactId, description: "Furnace repair", amount: "1,250", due_on: addDays(today(), 14), ...over });
+  if (!made.ok) throw new Error(made.error);
+  return made.data.id;
+}
+const send = (id: number) => {
+  session.client = owner.client;
+  return sendInvoice({ invoice_id: id, channel: "email", request_id: randomUUID() });
+};
+const linkIn = (body: string) => /http:\/\/app\.example\.test\/i\/([A-Za-z0-9_-]{43})/.exec(body)?.[1] ?? null;
+
+beforeAll(async () => {
+  vi.stubEnv("APP_URL", APP);
+  vi.stubEnv("LINK_TOKEN_SECRET", randomBytes(32).toString("hex"));
+  stripe = await startStripeMock();
+  fx = await Fixture.create(admin);
+  owner = await fx.owner();
+});
+afterEach(() => {
+  fakes.email = null;
+});
+afterAll(async () => {
+  await fx?.cleanup();
+  await stripe?.close();
+  vi.unstubAllEnvs();
+});
+
+test("an owner makes a draft, changes it and sends it: Stripe makes its page, the email holds the /i/ link, and sending again sends the same link", async () => {
+  const shop = await stripeShop("Invoice run");
+  const ana = await contact(shop.c);
+  const id = await draft(shop.c, ana);
+  expect(await row(id)).toMatchObject({ status: "draft", provider: "stripe", provider_invoice_id: null, sent_at: null });
+  expect(shop.onStripe()).toHaveLength(0); // nothing reaches Stripe before Send
+  expect(await editInvoice({ invoice_id: id, description: "Furnace repair and filter", amount: "1,300", due_on: addDays(today(), 10), title: "Invoice", terms: "Net 10" })).toEqual({ ok: true, data: { id } });
+
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  const sent = await send(id);
+  expect(sent).toMatchObject({ ok: true, data: { status: "sent" } });
+  const after = await row(id);
+  expect(after).toMatchObject({ status: "open", total_cents: 130_000, provider_invoice_id: shop.onStripe()[0]!.id, hosted_url: shop.onStripe()[0]!.hosted_invoice_url });
+  expect(after.sent_at).not.toBeNull();
+  expect(shop.onStripe()[0]!.amount_due).toBe(130_000);
+  expect(email.sent).toHaveLength(1);
+  expect(email.sent[0]!.subject).toMatch(/^Invoice INV-\d{4} from /);
+  expect(email.sent[0]!.body).toContain("Furnace repair and filter: $1,300.00, due");
+  expect(email.sent[0]!.body).toContain("View and pay it here: http://app.example.test/i/");
+  const token = linkIn(email.sent[0]!.body)!;
+  // the stored copy never holds the link (EN14)
+  const stored = ok(await admin.from("messages").select("body").eq("client_id", shop.c), "read the messages");
+  expect(stored.map((m) => m.body)).toEqual([expect.stringContaining("View and pay it here: [invoice link]")]);
+  expect(JSON.stringify(stored)).not.toContain(token);
+  expect(events(shop.c, "invoice.sent")).toHaveLength(1);
+
+  // the page's data: the invoice, the business and its pay button
+  const view = ok(await admin.rpc("invoice_view", { p_token: token, p_record: false }), "read the page") as Record<string, unknown>;
+  expect(view).toMatchObject({ status: "open", total_cents: 130_000, pay_url: after.hosted_url, terms: "Net 10", business: { phone: "+13125550100", address: "1 Main St, Chicago, IL 60601" } });
+
+  // a sent invoice is no longer changed; sending again sends the same link and makes nothing at Stripe
+  expect(await editInvoice({ invoice_id: id, description: "x", amount: "1", due_on: "", title: "Invoice", terms: "" })).toEqual({
+    ok: false,
+    error: "Only a draft can be changed. Copy this invoice to make a new draft.",
+  });
+  const posts = stripe.requests.filter((r) => r.account === shop.account && r.method === "POST").length;
+  expect(await send(id)).toMatchObject({ ok: true });
+  expect(linkIn(email.sent[1]!.body)).toBe(token);
+  expect(stripe.requests.filter((r) => r.account === shop.account && r.method === "POST")).toHaveLength(posts);
+  expect(events(shop.c, "invoice.sent")).toHaveLength(1);
+
+  // the first view is recorded once: invoice.viewed and a timeline line with no amount
+  expect(ok(await admin.rpc("invoice_view", { p_token: token, p_record: true }), "view the page")).not.toBeNull();
+  expect(ok(await admin.rpc("invoice_view", { p_token: token, p_record: true }), "view it again")).not.toBeNull();
+  expect((await row(id)).viewed_at).not.toBeNull();
+  expect(events(shop.c, "invoice.viewed")).toHaveLength(1);
+  const lines = ok(await admin.from("activities").select("body").eq("contact_id", ana).eq("type", "system"), "read the timeline").map((a) => (a.body as { text: string }).text);
+  expect(lines.filter((text) => text.startsWith("Invoice INV-") && text.endsWith(" opened"))).toHaveLength(1);
+});
+
+// Task 26 review M1, now at Send: an unclear answer keeps the draft (and stops changes to it, since Stripe may hold it); the next Send
+// reuses its keys, so Stripe answers the same objects and one invoice exists.
+test("an invoice whose finalize answer is lost stays a draft, cannot be changed, and the next Send finishes the same Stripe invoice", async () => {
+  const shop = await stripeShop("Lost finalize");
+  const id = await draft(shop.c, await contact(shop.c));
+  fakes.email = fakeEmail().sender;
+  stripe.failOn.push({ path: /\/finalize$/, times: 2, lose: true }); // Stripe finalized it; the answer (and the SDK's one retry) never came back
+  expect(await send(id)).toEqual({ ok: false, error: KEPT });
+  expect(await row(id)).toMatchObject({ status: "draft", hosted_url: null, provider_tried_at: expect.any(String) });
+  expect(await editInvoice({ invoice_id: id, description: "x", amount: "2", due_on: "", title: "Invoice", terms: "" })).toMatchObject({ ok: false, error: expect.stringContaining("Stripe may already have this invoice") });
+  expect(await send(id)).toMatchObject({ ok: true });
+  expect(await row(id)).toMatchObject({ status: "open", provider_invoice_id: shop.onStripe()[0]!.id });
+  expect(shop.onStripe()).toHaveLength(1);
+  expect(shop.onStripe()[0]!.form).toMatchObject({ auto_advance: "false", collection_method: "send_invoice" });
+});
+
+test("a database error after Stripe finished keeps the draft, and the next Send opens it with the one Stripe invoice", async () => {
+  const shop = await stripeShop("Db after Stripe");
+  const id = await draft(shop.c, await contact(shop.c));
+  fakes.email = fakeEmail().sender;
+  const refuse = `refuse_host_${shop.c}`;
+  superuserExec(`create function public.${refuse}() returns trigger language plpgsql as $f$ begin raise exception 'test refusal'; end $f$`);
+  superuserExec(`create trigger ${refuse} before update on public.invoices for each row when (new.client_id = ${shop.c} and new.provider_invoice_id is not null) execute function public.${refuse}()`);
+  try {
+    expect(await send(id)).toEqual({ ok: false, error: KEPT });
+  } finally {
+    superuserExec(`drop trigger ${refuse} on public.invoices`);
+    superuserExec(`drop function public.${refuse}()`);
+  }
+  expect((await row(id)).status).toBe("draft");
+  expect(shop.onStripe().map((i) => i.status)).toEqual(["open"]);
+  expect(await send(id)).toMatchObject({ ok: true });
+  expect((await row(id)).status).toBe("open");
+  expect(shop.onStripe()).toHaveLength(1);
+});
+
+// Task 26 N1: a refusal Stripe will give again is said as one, and an owner removes the draft (N2).
+test("a Stripe refusal it will repeat says so, and the owner removes the draft", async () => {
+  const shop = await stripeShop("Stripe refuses");
+  const id = await draft(shop.c, await contact(shop.c));
+  fakes.email = fakeEmail().sender;
+  stripe.failOn.push({ path: /^\/v1\/invoices$/, times: 1, answer: { status: 400, body: { error: { type: "invalid_request_error", code: "parameter_invalid_integer", message: "x" } } } });
+  expect(await send(id)).toEqual({ ok: false, error: "Stripe refused this invoice. An owner or admin can remove the draft and make a new one." });
+  expect(await removeDraftInvoice({ invoice_id: id })).toEqual({ ok: true, data: { id } });
+  expect((await admin.from("invoices").select("id").eq("id", id)).data).toEqual([]);
+  expect(superuserQuery(`select count(*)::int as n from public.audit_log where action = 'invoice.remove' and object_id = '${id}'`)).toEqual([{ n: 1 }]);
+});
+
+// Task 26 N1: Stripe's due date is figured from the first try, never the clock, so a retry under the same keys sends the same values.
+test("Stripe's due date comes from the first try, not from the time of the retry", async () => {
+  const shop = await stripeShop("Due from first try");
+  const due = addDays(today(), 3);
+  const ctx = { clientId: shop.c, db: scopedDb(admin, shop.c) };
+  const contactInfo = { email: "ana@example.test", name: "Ana" };
+  // tried before the due date: due_date; "tried" after it (an old draft): one day, whatever the clock says now
+  await stripeProvider.createInvoice!(ctx, { amountCents: 100, description: "A", dueOn: due, triedAt: new Date().toISOString(), contact: contactInfo }, `t:${randomUUID()}`);
+  await stripeProvider.createInvoice!(ctx, { amountCents: 100, description: "B", dueOn: due, triedAt: new Date(Date.parse(`${addDays(due, 2)}T00:00:00Z`)).toISOString(), contact: contactInfo }, `t:${randomUUID()}`);
+  const [a, b] = shop.onStripe();
+  expect(a!.form).toMatchObject({ due_date: String(Math.floor(Date.parse(`${due}T23:59:59Z`) / 1000)) });
+  expect(b!.form).toMatchObject({ days_until_due: "1" });
+});
+
+test("void: an open Stripe invoice is voided at Stripe and here, ends the chaser's wait (invoice.voided) and the sweep skips it", async () => {
+  const shop = await stripeShop("Void it");
+  const id = await draft(shop.c, await contact(shop.c), { due_on: addDays(today(), 1) });
+  fakes.email = fakeEmail().sender;
+  expect(await send(id)).toMatchObject({ ok: true });
+  expect(await voidInvoice({ invoice_id: id })).toEqual({ ok: true, data: { id } });
+  expect(shop.onStripe()[0]!.status).toBe("void");
+  expect((await row(id)).status).toBe("void");
+  expect(events(shop.c, "invoice.voided")).toHaveLength(1);
+  ok(await admin.from("invoices").update({ due_on: addDays(today(), -2) }).eq("id", id).select("id"), "make it past due");
+  superuserQuery("select private.invoice_overdue_sweep() as n");
+  expect(events(shop.c, "invoice.overdue")).toHaveLength(0);
+  // a void invoice is not sent again
+  expect(await send(id)).toEqual({ ok: false, error: "This invoice is paid or closed." });
+});
+
+test("a funding fee line becomes a draft invoice, is sent with no amount in the stored copy, and its payment marks the fee paid", async () => {
+  const c = await client("Fee shop", "funding");
+  const ana = await contact(c);
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c, key: "business_funding", name: "Business funding" }).select("id").single(), "make the pipeline").id;
+  const stage = ok(await admin.from("pipeline_stages").insert({ client_id: c, pipeline_id: pipeline, key: "closing", name: "Closing", kind: "open", position: 1 }).select("id").single(), "make the stage").id;
+  const deal = ok(await admin.from("opportunities").insert({ client_id: c, pipeline_id: pipeline, stage_id: stage, contact_id: ana, name: "Funding deal" }).select("id").single(), "make the deal").id;
+  const fee = ok(await admin.from("deal_fees").insert({ client_id: c, opportunity_id: deal, base_cents: 1_000_000 }).select("id").single(), "make the fee line").id;
+
+  session.client = owner.client;
+  const made = await invoiceFee({ fee_id: fee });
+  if (!made.ok) throw new Error(made.error);
+  expect(await row(made.data.id)).toMatchObject({ status: "draft", provider: "manual", total_cents: 100_000 });
+  expect(ok(await admin.from("deal_fees").select("status, invoice_ref").eq("id", fee).single(), "read the fee")).toEqual({ status: "invoiced", invoice_ref: (await row(made.data.id)).number });
+  expect(await invoiceFee({ fee_id: fee })).toEqual({ ok: false, error: "This fee is already invoiced." });
+
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  expect(await send(made.data.id)).toMatchObject({ ok: true });
+  expect(email.sent[0]!.body).toContain("Client fee: $1,000.00");
+  expect(email.sent[0]!.body).toContain("View it here: http://app.example.test/i/"); // Manual: no pay button, so "View it"
+  const stored = ok(await admin.from("messages").select("body").eq("client_id", c), "read the messages").map((m) => m.body);
+  expect(stored).toEqual([expect.stringContaining("Client fee: [amount]")]); // EN10: staff without the money power read messages
+  expect(stored[0]).toContain("[invoice link]");
+
+  expect(await recordPayment({ invoice_id: made.data.id, amount: "1,000", method: "check" })).toMatchObject({ ok: true });
+  expect(ok(await admin.from("deal_fees").select("status, paid_cents").eq("id", fee).single(), "read the fee")).toEqual({ status: "paid", paid_cents: 100_000 });
+
+  // staff without the money power reach none of it (EN10)
+  const staff = await fx.member("staff", [c]);
+  session.client = staff.client;
+  expect(await sendInvoice({ invoice_id: made.data.id, channel: "email", request_id: randomUUID() })).toEqual({ ok: false, error: "Invoice not found." });
+  expect(await invoiceFee({ fee_id: fee })).toEqual({ ok: false, error: "Fee line not found." });
+});
+
+test("a copy is a new draft; a new prefix numbers only the invoices after it", async () => {
+  const c = await client("Copy and prefix");
+  const ana = await contact(c);
+  const first = await draft(c, ana);
+  const firstNumber = (await row(first)).number;
+  expect(firstNumber).toMatch(/^INV-\d{4}$/);
+  session.client = owner.client;
+  expect(
+    await saveInvoiceSettings({ client_id: c, invoice_prefix: "acme-", invoice_due_days: "7", invoice_title: "Invoice", invoice_terms: "", business_name: "", business_address: "", business_phone: "", logo_url: "" }),
+  ).toEqual({ ok: true, data: { id: c } });
+  const copied = await copyInvoice({ invoice_id: first });
+  if (!copied.ok) throw new Error(copied.error);
+  expect(copied.data.number).toMatch(/^ACME-\d{4}$/);
+  expect(await row(copied.data.id)).toMatchObject({ status: "draft", total_cents: 125_000 });
+  expect((await row(first)).number).toBe(firstNumber);
+});
+
+// Task 24 review M3 (EN10): a workflow's message to a funding client's customer carries the payment link, and its stored copy says
+// [payment link] (staff without the money power read messages); Task 26 review M8: with no link, the sentence is left out and it still goes.
+test("a funding client's reminder sends the pay link and stores [payment link]; with no link the sentence goes and the reminder still goes", async () => {
+  const c = await client("Masked link", "funding");
+  const ana = await contact(c);
+  const linked = ok(
+    await admin
+      .from("invoices")
+      .insert({ client_id: c, contact_id: ana, provider: "authorize_net", status: "open", total_cents: 9_000, description: "Fee", hosted_url: "https://pay.example.test/anet-12345", due_on: addDays(today(), -1) })
+      .select("id")
+      .single(),
+    "make an invoice with a link",
+  ).id;
+  const def: WorkflowDefinition = {
+    schema: 1,
+    triggers: [{ id: "t_overdue1", kind: "invoice.overdue", params: {} }],
+    settings: { subject: "invoice", reentry: "never", stop_on_reply: false, pause_on_closed_days: false },
+    goals: [],
+    nodes: [{ id: "n_mail01", type: "action", kind: "send_email", params: { subject: "Invoice {{invoice.number}}", body: "Your invoice is past due. You can pay it here: {{invoice.pay_link}}\n\nReply with any question." }, purpose: "transactional" }],
+  };
+  await publishWorkflow(fx, { id: c }, def);
+  superuserQuery("select private.invoice_overdue_sweep() as n");
+  const email = fakeEmail();
+  for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) await admin.rpc("engine_match_events", { p_limit: 50 });
+  for (let i = 0; i < 3; i++) await tick({ providers: { email: email.sender }, log: { error: () => {} } });
+  expect(email.sent.map((m) => m.body)).toEqual(["Your invoice is past due. You can pay it here: https://pay.example.test/anet-12345\n\nReply with any question."]);
+  expect(ok(await admin.from("messages").select("body").eq("client_id", c), "read the messages").map((m) => m.body)).toEqual([
+    "Your invoice is past due. You can pay it here: [payment link]\n\nReply with any question.",
+  ]);
+
+  // Manual: no link, so no sentence about one
+  ok(await admin.from("invoices").update({ status: "paid", amount_paid_cents: 9_000 }).eq("id", linked).select("id"), "pay it");
+  ok(
+    await admin.from("invoices").insert({ client_id: c, contact_id: ana, provider: "manual", status: "open", total_cents: 4_000, description: "Fee", due_on: addDays(today(), -1) }).select("id"),
+    "make a Manual invoice",
+  );
+  superuserQuery("select private.invoice_overdue_sweep() as n");
+  for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) await admin.rpc("engine_match_events", { p_limit: 50 });
+  for (let i = 0; i < 3; i++) await tick({ providers: { email: email.sender }, log: { error: () => {} } });
+  expect(email.sent.at(-1)!.body).toBe("Your invoice is past due.\n\nReply with any question.");
+});

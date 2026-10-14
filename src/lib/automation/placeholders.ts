@@ -95,12 +95,27 @@ function lookup(key: string, ctx: PlaceholderContext): string | null | undefined
   return Object.hasOwn(values, family.name) ? (values[family.name] ?? null) : null;
 }
 
+// Task 26 review M8 (carried to Task 34a): the sentence that holds {{invoice.pay_link}}, taken out, for an invoice with no payment link
+// (Manual makes none), so a reminder still goes, without the link. A sentence starts after the previous ". ", "! ", "? " or line break
+// and ends at the next one or at the end of the line; a line left empty goes with it.
+export function dropPayLinkSentence(text: string): string {
+  const lines = text.split("\n").flatMap((line) => {
+    if (!PAY_LINK.test(line)) return [line];
+    const kept = line.split(/(?<=[.!?])\s+/).filter((sentence) => !PAY_LINK.test(sentence)).join(" ");
+    return kept.trim() ? [kept] : [];
+  });
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+|\n+$/g, "");
+}
+const PAY_LINK = /\{\{\s*invoice\.pay_link\s*\}\}/;
+
 // The author's text comes back exactly as typed apart from the placeholders (never trimmed). A placeholder whose value is empty or only
 // spaces fails the whole text, so nothing ever sends "Hi ,". Braces that do not make a value fail it as UNKNOWN_PLACEHOLDER (the broken
 // piece is the key), judged first; after that the first problem in the text is the one reported.
 export function renderText(text: string, ctx: PlaceholderContext): { ok: true; text: string } | { ok: false; code: "MISSING_VALUE" | "UNKNOWN_PLACEHOLDER"; key: string } {
   const stray = strayBraces(text);
   if (stray !== null) return { ok: false, code: "UNKNOWN_PLACEHOLDER", key: stray };
+  // M8: no payment link (Manual), no sentence about one
+  if (PAY_LINK.test(text) && !lookup("invoice.pay_link", ctx)?.trim()) text = dropPayLinkSentence(text);
   let failure: { ok: false; code: "MISSING_VALUE" | "UNKNOWN_PLACEHOLDER"; key: string } | undefined;
   // A function replacement, so a value holding "$&" is not read as a replacement pattern.
   const rendered = text.replace(PLACEHOLDER, (_match, inner: string) => {

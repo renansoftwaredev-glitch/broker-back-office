@@ -3,7 +3,7 @@ import { DbError } from "@/lib/automation/errors";
 import { stripeClient } from "@/lib/connectors/stripe/client";
 import { STRIPE_ACCOUNT } from "@/lib/connectors/stripe/connect";
 import { readEvent } from "@/lib/connectors/resend/webhook";
-import { connectEffects } from "@/lib/payments/providers/stripe";
+import { connectEffects, PAID_EVENTS, snapshotPayments } from "@/lib/payments/providers/stripe";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -21,6 +21,9 @@ import { failureCode } from "@/lib/sync/worker";
 //      payment_record with the provider added (Task 24 concern), but only for a payment link or invoice Trifecta made, or a refund of a
 //      payment it recorded (the client's own other Stripe sales are not ours); a dispute through payment_disputed; an invoice voided or
 //      marked uncollectible through invoice_closed_by_provider.
+//   5. Task 34a (Task 26 re-review carry): a paid event for an account that can no longer be read is recorded from the event's own
+//      payload (snapshotPayments): the client's connection is stopped, or gone (disconnected) and the paid invoice or link is one Trifecta
+//      made (found by its Stripe id, the second cross-client lookup; a client in Deleted is skipped). Money taken is never lost.
 // A failure answers 500 and Stripe tries again.
 export const maxDuration = 20;
 
@@ -62,6 +65,21 @@ export async function POST(request: Request) {
       .maybeSingle();
     if (findError) throw new DbError("find the account's client", findError.code);
     if (found && found.clients?.deleted_at == null) await apply(scopedDb(admin, found.client_id), stripe, event, account, found);
+    else if (!found && PAID_EVENTS.has(event.type)) {
+      // no connection holds the account any more (disconnected): our own invoice or link by its Stripe id, recorded from the payload
+      for (const payment of snapshotPayments(event)) {
+        const { data: ours, error: oursError } = await admin
+          .from("invoices")
+          .select("client_id, clients(deleted_at)")
+          .eq("provider", "stripe")
+          .eq("provider_invoice_id", payment.providerInvoiceId!)
+          .maybeSingle();
+        if (oursError) throw new DbError("find what the payment is for", oursError.code);
+        if (!ours || ours.clients?.deleted_at != null) continue;
+        const { error: recordError } = await scopedDb(admin, ours.client_id).rpc("payment_record", { p_event: { ...payment, provider: "stripe" } });
+        if (recordError) throw new DbError("record the payment", recordError.code);
+      }
+    }
     const { error: doneError } = await admin.rpc("stripe_event_done", { p_event_id: event.id });
     if (doneError) throw new DbError("mark the event", doneError.code);
     return reply(200);
@@ -72,7 +90,9 @@ export async function POST(request: Request) {
 }
 
 async function apply(db: ReturnType<typeof scopedDb>, stripe: Stripe, event: Stripe.Event, account: string, connection: { status: string; updated_at: string }) {
-  const effects = await connectEffects(stripe, event, account, connection.status !== "connected");
+  // a stopped connection cannot re-fetch: a paid event is recorded from its own payload (Task 34a), anything else as connectEffects says
+  const stopped = connection.status !== "connected";
+  const effects = stopped && PAID_EVENTS.has(event.type) ? { payments: snapshotPayments(event) } : await connectEffects(stripe, event, account, stopped);
   if (effects.deauthorized) {
     // review M5: a deauthorization Stripe delivers late, after the connection was saved again (the owner connected the same account
     // again), is older news: skipped. Compared in whole seconds, Stripe's `created` unit.

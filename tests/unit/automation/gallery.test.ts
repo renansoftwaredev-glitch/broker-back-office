@@ -176,7 +176,8 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "invoice.paid": { params: {}, reads: "Starts when an invoice is paid in full." },
   "invoice.sent": { params: {}, reads: "Starts when an invoice is sent." },
   "invoice.overdue": { params: {}, reads: "Starts when an invoice is past its due date (checked every hour)." },
-  "invoice.voided": { params: {}, reads: "Starts when an invoice is voided or marked uncollectible at the payment provider." },
+  "invoice.voided": { params: {}, reads: "Starts when an invoice is voided, here or at the payment provider." },
+  "invoice.viewed": { params: {}, reads: "Starts when a customer opens an invoice for the first time." },
   "agency.payment_failed": { params: {}, reads: "Starts when a client's subscription payment to the agency fails." },
   "review.received": { params: {}, reads: "Starts when a new Google review comes in." },
 };

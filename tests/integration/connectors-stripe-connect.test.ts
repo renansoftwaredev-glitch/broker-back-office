@@ -21,7 +21,7 @@ import { POST } from "@/app/api/hooks/stripe/connect/route";
 import { GET as callbackGet } from "@/app/api/oauth/stripe/callback/route";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { disconnectProvider, startStripeConnect } from "@/lib/actions/connections";
-import { createInvoice, recordPayment } from "@/lib/actions/payments";
+import { recordPayment } from "@/lib/actions/payments";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { stripeCard, STRIPE_API_VERSION } from "@/lib/connectors/stripe/spec";
 import { googleCard } from "@/lib/connectors/google/spec";
@@ -30,7 +30,7 @@ import { loadAllPacks } from "@/lib/packs/load";
 import { stripeProvider } from "@/lib/payments/providers/stripe";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
-import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type GoogleMock, startGoogleMock } from "./mocks/google";
 import { startStripeMock, type StripeMock } from "./mocks/stripe";
@@ -188,73 +188,7 @@ test("connecting Stripe keeps only the account id, exchanges the code once, and 
   expect(stripe.requests.filter((r) => r.path === "/oauth/token")).toHaveLength(1);
   expect(stripe.connected.has(account)).toBe(true);
 
-  // Stripe as the default (one select on Payments) and a new invoice: invoice, its item on it, finalize, then the hosted page (EN168)
-  await setDefault(c, "stripe");
-  const ana = await contact(c, "Ana@Example.test");
-  session.client = owner.client;
-  const made = await createInvoice({ client_id: c, contact_id: ana, description: "Furnace repair", amount: "1,250.00", due_on: addDays(today(), 14) });
-  if (!made.ok) throw new Error(made.error);
-  const row = ok(await admin.from("invoices").select("number, provider, provider_invoice_id, provider_number, hosted_url, status").eq("id", made.data.id).single(), "read the invoice");
-  expect(row).toMatchObject({ provider: "stripe", status: "open", number: expect.stringMatching(/^INV-\d{4}$/), provider_number: expect.stringMatching(/^MOCK-/) });
-  expect(row.hosted_url).toBe(stripe.invoices.get(row.provider_invoice_id!)!.hosted_invoice_url);
-  const calls = stripe.requests.filter((r) => r.account === account && r.method === "POST").map((r) => r.path);
-  expect(calls).toEqual(["/v1/customers", "/v1/invoices", "/v1/invoiceitems", `/v1/invoices/${row.provider_invoice_id}/finalize`]);
-  const created = stripe.invoices.get(row.provider_invoice_id!)!;
-  expect(created.form).toMatchObject({ collection_method: "send_invoice", description: "Furnace repair" });
-  expect(created.amount_due).toBe(125_000);
-  expect(stripe.customers.get(created.customer)!.email).toBe("ana@example.test"); // kept lower-cased, found by the same spelling next time
-});
-
-// Review M1: a hosted invoice whose outcome is unclear is never thrown away. The draft row keeps its key; the next "Make the invoice" with
-// the same details reuses it, so Stripe answers the same objects and one invoice exists. Stripe never sends it by itself (auto_advance false).
-async function stripeShop(name: string) {
-  const c = await client(name);
-  const account = await connect(c);
-  await setDefault(c, "stripe");
-  const ana = await contact(c, `${randomUUID().slice(0, 6)}@example.test`);
-  const make = () => {
-    session.client = owner.client;
-    return createInvoice({ client_id: c, contact_id: ana, description: "Roof repair", amount: "800", due_on: addDays(today(), 10) });
-  };
-  const rows = async () => ok(await admin.from("invoices").select("id, status, hosted_url, provider_invoice_id").eq("client_id", c).order("id"), "read the invoices");
-  const onStripe = () => [...stripe.invoices.values()].filter((i) => i.account === account);
-  return { c, make, rows, onStripe };
-}
-const KEPT = "Stripe may have made this invoice, so it is kept as a draft. Select Make the invoice again with the same details to finish it.";
-
-test("an invoice whose finalize answer is lost is kept as a draft, and the next try finishes the same Stripe invoice", async () => {
-  const shop = await stripeShop("Stripe lost finalize");
-  stripe.failOn.push({ path: /\/finalize$/, times: 2, lose: true }); // Stripe finalized it; the answer (and the SDK's one retry) never came back
-  expect(await shop.make()).toEqual({ ok: false, error: KEPT });
-  const [draft] = await shop.rows();
-  expect(draft).toMatchObject({ status: "draft", hosted_url: null });
-  expect(shop.onStripe()).toHaveLength(1);
-  const done = await shop.make();
-  if (!done.ok) throw new Error(done.error);
-  expect(done.data.id).toBe(draft!.id); // the same row, so the same keys
-  expect(await shop.rows()).toEqual([expect.objectContaining({ id: draft!.id, status: "open", provider_invoice_id: shop.onStripe()[0]!.id, hosted_url: shop.onStripe()[0]!.hosted_invoice_url })]);
-  expect(shop.onStripe()).toHaveLength(1);
-  expect(shop.onStripe()[0]!.form).toMatchObject({ auto_advance: "false", collection_method: "send_invoice" });
-});
-
-test("a database error after Stripe finished keeps the draft, and the next try opens it with the one Stripe invoice", async () => {
-  const shop = await stripeShop("Stripe db after");
-  const refuse = `refuse_open_${shop.c}`;
-  // one statement per call (db.ts)
-  superuserExec(`create function public.${refuse}() returns trigger language plpgsql as $f$ begin raise exception 'test refusal'; end $f$`);
-  superuserExec(`create trigger ${refuse} before update on public.invoices for each row when (new.client_id = ${shop.c} and new.status = 'open') execute function public.${refuse}()`);
-  try {
-    expect(await shop.make()).toEqual({ ok: false, error: KEPT });
-  } finally {
-    superuserExec(`drop trigger ${refuse} on public.invoices`);
-    superuserExec(`drop function public.${refuse}()`);
-  }
-  expect((await shop.rows()).map((x) => x.status)).toEqual(["draft"]);
-  expect(shop.onStripe().map((i) => i.status)).toEqual(["open"]);
-  const done = await shop.make();
-  if (!done.ok) throw new Error(done.error);
-  expect((await shop.rows()).map((x) => x.status)).toEqual(["open"]);
-  expect(shop.onStripe()).toHaveLength(1);
+  // the hosted invoice made on this account at its first Send is in invoices-run.test.ts (Task 34a: a new invoice is a draft until Send)
 });
 
 test("a Stripe connection for a credit-repair client is refused, even from the callback", async () => {
@@ -484,7 +418,7 @@ test("a dispute ends the chaser on its goal, and an invoice voided in Stripe end
   expect(fx.automationEventRows({ id: c }).map((e) => e.kind)).toContain("payment.disputed");
 
   // another overdue invoice, voided in the client's own Stripe dashboard: closed here, and its chaser ends
-  const made = await stripeProvider.createInvoice!({ clientId: c, db: scopedDb(admin, c) }, { amountCents: 20_000, description: "Repair", dueOn: null, contact: { email: "ana@example.test", name: "Ana" } }, "invoice:test:void");
+  const made = await stripeProvider.createInvoice!({ clientId: c, db: scopedDb(admin, c) }, { amountCents: 20_000, description: "Repair", dueOn: null, triedAt: new Date().toISOString(), contact: { email: "ana@example.test", name: "Ana" } }, "invoice:test:void");
   const voided = await invoice(c, ana, { provider: "stripe", provider_invoice_id: made.providerInvoiceId, hosted_url: made.url });
   sweep();
   await drain();
@@ -495,6 +429,38 @@ test("a dispute ends the chaser on its goal, and an invoice voided in Stripe end
   await drain();
   await ticks(email);
   expect((await runOf(workflowId)).at(-1)!.status).toBe("exited");
+});
+
+// Task 34a (Task 26 re-review carry): money taken just before a disconnect is never lost. The event's own payload (Snapshot) records it,
+// only for an invoice or link Trifecta made.
+test("a paid event after a disconnect, or on a stopped connection, is recorded from its payload when the invoice or link was Trifecta's", async () => {
+  const c = await client("Paid after disconnect");
+  const account = await connect(c);
+  const ana = await contact(c);
+  const made = await stripeProvider.createInvoice!({ clientId: c, db: scopedDb(admin, c) }, { amountCents: 20_000, description: "Repair", dueOn: null, triedAt: new Date().toISOString(), contact: { email: "ana@example.test", name: "Ana" } }, `invoice:test:${randomUUID()}`);
+  const inv = await invoice(c, ana, { provider: "stripe", provider_invoice_id: made.providerInvoiceId, hosted_url: made.url, total_cents: 20_000 });
+  ok(await admin.from("connections").delete().eq("client_id", c).eq("provider", "stripe").select("id"), "disconnect");
+  stripe.connected.delete(account);
+  const paidAt = Math.floor(Date.now() / 1000);
+  const before = stripe.requests.length;
+  expect((await deliver(event("invoice.paid", { id: made.providerInvoiceId, object: "invoice", status: "paid", amount_paid: 20_000, status_transitions: { paid_at: paidAt } }, account))).status).toBe(200);
+  expect(stripe.requests.length).toBe(before); // nothing re-fetched: the access is gone
+  expect(ok(await admin.from("invoices").select("status, amount_paid_cents").eq("id", inv.id).single(), "read the invoice")).toEqual({ status: "paid", amount_paid_cents: 20_000 });
+  // an invoice Trifecta never made records nothing
+  expect((await deliver(event("invoice.paid", { id: sid("in"), object: "invoice", status: "paid", amount_paid: 5_000 }, account))).status).toBe(200);
+  expect(ok(await admin.from("payments").select("amount_cents").eq("client_id", c), "read the payments")).toEqual([{ amount_cents: 20_000 }]);
+
+  // a stopped connection (Stripe took the access away): a paid session of our link, from the payload
+  const d = await client("Paid while stopped");
+  const other = await connect(d);
+  const k = await contact(d);
+  const link = sid("plink");
+  await invoice(d, k, { provider: "stripe", provider_invoice_id: link, kind: "payment_link", total_cents: 7_500 });
+  ok(await admin.from("connections").update({ status: "invalid", last_error_code: "STRIPE_DEAUTHORIZED" }).eq("client_id", d).eq("provider", "stripe").select("id"), "stop the connection");
+  stripe.connected.delete(other);
+  const session = { id: sid("cs_test"), object: "checkout.session", payment_status: "paid", amount_total: 7_500, payment_link: link, payment_intent: sid("pi"), created: paidAt };
+  expect((await deliver(event("checkout.session.completed", session, other))).status).toBe(200);
+  expect(ok(await admin.from("payments").select("amount_cents, provider_payment_id").eq("client_id", d), "read the payments")).toEqual([{ amount_cents: 7_500, provider_payment_id: session.payment_intent }]);
 });
 
 test("a deauthorized event marks the Stripe connection invalid and holds payment steps", async () => {

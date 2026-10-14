@@ -176,6 +176,9 @@ const ENGINE_DIRECT_CALLS = [
   // Task 26: the clients' own Stripe accounts (Connect), after the signature check: the event ids, and the one client whose stripe
   // connection holds the event's account (then written through scopedDb only)
   "src/app/api/hooks/stripe/connect/route.ts: from connections",
+  // Task 34a: a paid event for an account no client holds any more (disconnected): the invoice or link Trifecta made, by its Stripe id,
+  // so the payment is recorded on that invoice's client (then through scopedDb only)
+  "src/app/api/hooks/stripe/connect/route.ts: from invoices",
   "src/app/api/hooks/stripe/connect/route.ts: rpc stripe_event_done",
   "src/app/api/hooks/stripe/connect/route.ts: rpc stripe_event_seen",
   "src/app/api/hooks/stripe/platform/route.ts: handed to applyPlatformEvent",

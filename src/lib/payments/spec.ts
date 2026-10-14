@@ -70,5 +70,7 @@ export const paymentTriggers: TriggerSpec[] = [
   // Task 26: the hourly sweep, once per invoice per local day after its due date (a missed Stripe event cannot lose a chase); and an
   // invoice voided or marked uncollectible at the provider (the chaser's goal)
   defineTrigger({ kind: "invoice.overdue", connector: "core", label: "Invoice overdue", subjects: ["invoice"], params: z.strictObject({}), fields: [], describe: () => "An invoice is past its due date (checked every hour)" }),
-  defineTrigger({ kind: "invoice.voided", connector: "core", label: "Invoice voided", subjects: ["invoice"], params: z.strictObject({}), fields: [], describe: () => "An invoice is voided or marked uncollectible at the payment provider" }),
+  defineTrigger({ kind: "invoice.voided", connector: "core", label: "Invoice voided", subjects: ["invoice"], params: z.strictObject({}), fields: [], describe: () => "An invoice is voided, here or at the payment provider" }),
+  // Task 34a: the customer first opens the invoice's page (/i/)
+  defineTrigger({ kind: "invoice.viewed", connector: "core", label: "Invoice viewed", subjects: ["invoice"], params: z.strictObject({}), fields: [], describe: () => "A customer opens an invoice for the first time" }),
 ];

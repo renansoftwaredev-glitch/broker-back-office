@@ -68,9 +68,10 @@ export const stripeProvider: PaymentProvider = {
     const customer =
       found?.data[0]?.id ??
       (await onAccount(() => stripe.customers.create({ ...(email && { email }), ...(input.contact.name && { name: input.contact.name }) }, options("customer")))).id;
-    // Stripe takes a due date in the future only; a due date already past gets one day [A]
+    // Stripe takes a due date in the future only; a due date already past gets one day [A]. Figured from the first try (Task 26 N1), never
+    // the clock: a retry late on the due day sends what the first try sent, so the reused keys never carry other values.
     const due = input.dueOn ? Math.floor(Date.parse(`${input.dueOn}T23:59:59Z`) / 1000) : null;
-    const when = due !== null && due > Date.now() / 1000 + 60 ? { due_date: due } : { days_until_due: due === null ? 30 : 1 }; // [A]
+    const when = due !== null && due > Date.parse(input.triedAt) / 1000 + 60 ? { due_date: due } : { days_until_due: due === null ? 30 : 1 }; // [A]
     const invoice = await onAccount(() => stripe.invoices.create({ customer, collection_method: "send_invoice", ...when, description: input.description, auto_advance: false }, options("invoice")));
     await onAccount(() =>
       stripe.invoiceItems.create({ customer, invoice: invoice.id, amount: input.amountCents, currency: "usd", description: input.description }, options("item")),
@@ -78,6 +79,19 @@ export const stripeProvider: PaymentProvider = {
     const final = await onAccount(() => stripe.invoices.finalizeInvoice(invoice.id!, {}, options("finalize")));
     if (!final.hosted_invoice_url) throw new ProviderError("STRIPE_NO_PAY_LINK", null, true, null);
     return { providerInvoiceId: invoice.id!, url: final.hosted_invoice_url, number: final.number ?? "" };
+  },
+
+  // Task 34a: the open invoice voided on the client's account (a draft is deleted there instead: Stripe voids only finalized invoices); one
+  // already void or paid at Stripe answers an error, which the caller words
+  async voidInvoice(ctx, providerInvoiceId, key) {
+    const account = await connectedAccount(ctx);
+    await onAccount(() => stripeClient().invoices.voidInvoice(providerInvoiceId, {}, { stripeAccount: account, idempotencyKey: `${key}:void` }));
+  },
+
+  // Task 34a: a payment link turned off (a voided request, or one whose message never went: Task 38's carry); paying it is no longer possible
+  async deactivateLink(ctx, providerInvoiceId) {
+    const account = await connectedAccount(ctx);
+    await onAccount(() => stripeClient().paymentLinks.update(providerInvoiceId, { active: false }, { stripeAccount: account }));
   },
 
   // A refund of a payment recorded by its PaymentIntent id (a partial one when `cents` is less than the payment).
@@ -185,4 +199,28 @@ export async function connectEffects(stripe: Stripe, event: Stripe.Event, accoun
     }
     throw stripeFailure(error);
   }
+}
+
+// The paid events a payload alone can record (Task 26 re-review carry, Task 34a).
+export const PAID_EVENTS: ReadonlySet<string> = new Set(["checkout.session.completed", "checkout.session.async_payment_succeeded", "invoice.paid"]);
+
+/**
+ * A paid event whose account can no longer be read (the client disconnected Stripe, or Stripe stopped the access) is recorded from the
+ * event's own payload (a Snapshot destination sends the whole object, signed), so money taken just before a disconnect is never lost. The
+ * caller records it only for an invoice or link Trifecta made. The same rules as connectEffects: a session only when paid, an invoice only
+ * when paid. Never a refund, a dispute or a failure: those still need the re-fetch.
+ */
+export function snapshotPayments(event: Stripe.Event): PaymentEvent[] {
+  if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
+    const session = event.data.object;
+    const link = idOf(session.payment_link);
+    if (session.payment_status !== "paid" || !link || !session.amount_total) return [];
+    return [{ type: "succeeded", providerPaymentId: idOf(session.payment_intent) ?? session.id, providerInvoiceId: link, amountCents: session.amount_total, method: "other", occurredAt: at(session.created) }];
+  }
+  if (event.type === "invoice.paid") {
+    const invoice = event.data.object;
+    if (invoice.status !== "paid" || !invoice.id) return [];
+    return [{ type: "succeeded", providerPaymentId: `${invoice.id}:paid`, providerInvoiceId: invoice.id, amountCents: invoice.amount_paid, method: "other", occurredAt: at(invoice.status_transitions?.paid_at) }];
+  }
+  return [];
 }

@@ -301,3 +301,41 @@ test("a member's message goes on a closed day, and quiet hours still hold a text
   expect((held as { error: string }).error).toMatch(/^Quiet hours, so it cannot go now\. It can go .+\. Send it by email instead\?$/);
   expect(sms.sent).toHaveLength(1);
 });
+
+// Task 34a (Task 38 carries): a link whose message cannot go and offers no email is turned off and its invoice voided, so no live link is
+// left; a request can be made for one of the contact's deals, so its payment moves that deal; a changed amount gets a fresh provider key.
+test("an unsent request's link is turned off and voided; a request names the contact's deal; a changed amount gets a fresh key", async () => {
+  const c = await client("Pay carries");
+  const k = await contact(c);
+  const [email, payments] = [fakeEmail(), fakePayments()];
+  const turnedOff: string[] = [];
+  const provider = await payments.registry.forClient(null as never, null);
+  provider!.deactivateLink = async (_ctx, id) => void turnedOff.push(id);
+  Object.assign(fakes, { email: email.sender, registry: payments.registry });
+
+  // no email address: the gate refuses the email (NO_EMAIL), with nothing to offer instead
+  ok(await admin.from("contacts").update({ email: null }).eq("id", k).select("id"), "remove the email address");
+  const refused = await pay(k, "email");
+  expect(refused).toMatchObject({ ok: false });
+  expect(refused).not.toHaveProperty("emailInstead");
+  expect(turnedOff).toHaveLength(1);
+  expect((await linksOf(c)).map((l) => l.status)).toEqual(["void"]);
+
+  // a deal of this contact: the link's invoice is on it; another contact's deal is refused
+  ok(await admin.from("contacts").update({ email: "ana.pay@example.test" }).eq("id", k).select("id"), "put the email back");
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c, key: "sales", name: "Sales" }).select("id").single(), "make a pipeline").id;
+  const stage = ok(await admin.from("pipeline_stages").insert({ client_id: c, pipeline_id: pipeline, key: "new", name: "New", kind: "open", position: 1 }).select("id").single(), "make a stage").id;
+  const deal = ok(await admin.from("opportunities").insert({ client_id: c, pipeline_id: pipeline, stage_id: stage, contact_id: k, name: "Tune-up" }).select("id").single(), "make a deal").id;
+  const request = randomUUID();
+  expect(await requestPayment({ contact_id: k, opportunity_id: deal, amount: "125.50", description: "Furnace tune-up", channel: "email", request_id: request })).toMatchObject({ ok: true });
+  expect(ok(await admin.from("invoices").select("opportunity_id").eq("client_id", c).eq("status", "open"), "read the open link")).toEqual([{ opportunity_id: deal }]);
+  const someoneElse = await contact(c);
+  expect(await requestPayment({ contact_id: someoneElse, opportunity_id: deal, amount: "10", description: "x", channel: "email", request_id: randomUUID() })).toMatchObject({
+    ok: false,
+    fieldErrors: { opportunity_id: "Choose one of this contact's deals" },
+  });
+
+  // the same request with another amount: a fresh provider key, never Stripe's refusal of a reused key with other values
+  await requestPayment({ contact_id: k, opportunity_id: deal, amount: "130", description: "Furnace tune-up", channel: "email", request_id: request });
+  expect(new Set(payments.calls.filter((key) => key.includes(request))).size).toBe(2);
+});

@@ -12,7 +12,7 @@ import { triggerSpec } from "./catalog";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition, walkNodes } from "./definition";
 import { bulkState, describeEvent, FORMER_MEMBER, reasonText, reviewSubject, runStatus, startReason, stepLabel, stepName, triggerSummary } from "./describe";
-import { connectionProviders, emailReady, type NeedsStatus, placeholderGaps, type Sending, workflowNeeds } from "./needs";
+import { connectionProviders, emailReady, type NeedsStatus, placeholderGaps, type Sending, workflowHints, workflowNeeds } from "./needs";
 import type { PlaceholderContext } from "./placeholders";
 
 // What the Workflows list and the builder read, through row-level security: a member sees the workflows of the clients they reach.
@@ -34,6 +34,7 @@ export type WorkflowRow = {
   failed: number;
   lastRun: string | null;
   needs: string[];
+  hints: string[]; // said under Ready; they stop nothing (workflowHints)
   // the draft differs from the live version (EN54)
   unpublished: boolean;
   folder: string | null;
@@ -74,6 +75,7 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
     a2p: settingsRow && settingsRow.a2p_provider === (settingsRow.sms_provider ?? "twilio") ? settingsRow.a2p_status : "not_started",
     // Task 24: the default provider makes payment links and its connection works (Manual makes none)
     payments: payLinks(row(payment, "load the payment settings")?.default_provider ?? "manual", live),
+    paymentManual: (row(payment, "load the payment settings")?.default_provider ?? "manual") === "manual", // Task 26 review M8
     // Google Calendar (Task 22): the Google connection works and allows adding events
     calendar: connectionRows.some((c) => c.provider === "google" && c.status === "connected" && (c.scopes ?? []).includes(GOOGLE_SCOPES.calendar)),
     // a connector is set up when its connection works; webhooks when the client has a webhook of its own
@@ -139,6 +141,7 @@ export async function loadWorkflows(clientId: number, { deleted = false }: { del
       failed: count?.failed ?? 0,
       lastRun: count?.last_run_at ? formatDateTime(count.last_run_at, client.timezone) : null,
       needs: def ? workflowNeeds(def, { ...facts.status, gaps: placeholderGaps(def, facts.context) }) : [],
+      hints: def ? workflowHints(def, { ...facts.status, gaps: [] }) : [],
       // both read the same way first, so only a real change counts (defaults filled in, keys in one order)
       unpublished: !!live && JSON.stringify(draftOf(live.definition)) !== JSON.stringify(draftOf(w.draft)),
       folder: w.folder ?? null,

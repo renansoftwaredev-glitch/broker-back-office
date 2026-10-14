@@ -16,6 +16,7 @@ const row = (over: Partial<WorkflowRow>): WorkflowRow => ({
   failed: 0,
   lastRun: null,
   needs: [],
+  hints: [],
   unpublished: false,
   folder: null,
   deleted: null,

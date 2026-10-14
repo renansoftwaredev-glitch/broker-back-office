@@ -87,7 +87,7 @@ describe("renderText", () => {
 
   test("every record can be absent: the value is missing, nothing throws", () => {
     const empty = { location: null, contact: null, appointment: null, invoice: null, owner: null };
-    for (const key of ["business.phone", "business.address", "contact.first_name", "appointment.when", "invoice.pay_link", "owner.name"])
+    for (const key of ["business.phone", "business.address", "contact.first_name", "appointment.when", "owner.name"])
       expect(render(`{{${key}}}`, empty), key).toEqual({ ok: false, code: "MISSING_VALUE", key });
   });
 
@@ -174,8 +174,16 @@ describe("renderText", () => {
     test("is the link an earlier step made when there is one (vars.pay_link)", () =>
       expect(render("{{invoice.pay_link}}", { vars: { pay_link: "https://pay.example/l/abc" } })).toEqual({ ok: true, text: "https://pay.example/l/abc" }));
 
-    test("is missing when neither exists", () =>
-      expect(render("{{invoice.pay_link}}", { invoice: { hosted_url: null } })).toEqual({ ok: false, code: "MISSING_VALUE", key: "invoice.pay_link" }));
+    // Task 26 review M8 (Task 34a): Manual makes no link, so the sentence that holds it goes, and the rest of the reminder still goes
+    test("takes its sentence out when neither exists", () => {
+      const chase = "Hi {{contact.first_name}}, invoice 7 is past due. You can pay it here: {{invoice.pay_link}}\n\nIf you already paid, reply to this email.";
+      expect(render(chase, { invoice: { hosted_url: null } })).toEqual({ ok: true, text: "Hi Ana, invoice 7 is past due.\n\nIf you already paid, reply to this email." });
+      expect(render("Pay: {{invoice.pay_link}} or call us. Thanks!", { invoice: null })).toEqual({ ok: true, text: "Thanks!" });
+      expect(render("{{invoice.pay_link}}", { invoice: null })).toEqual({ ok: true, text: "" });
+    });
+
+    test("a text with a link keeps every sentence", () =>
+      expect(render("Due now. Pay here: {{invoice.pay_link}}. Thanks!")).toEqual({ ok: true, text: "Due now. Pay here: https://invoice.example/i/123. Thanks!" }));
   });
 
   describe("draft.<name> and event.<name>", () => {

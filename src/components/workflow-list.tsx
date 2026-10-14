@@ -376,7 +376,10 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
       <td className="whitespace-nowrap">{row.lastRun ?? "Never"}</td>
       <td className="min-w-56">
         {row.needs.length === 0 ? (
-          "Ready"
+          <>
+            Ready
+            {row.hints.map((hint) => <span key={hint} className="meta block">{hint}</span>)}
+          </>
         ) : (
           <ul className="flex list-disc flex-col gap-1 pl-4">
             {row.needs.map((need) => <li key={need}>{need}</li>)}

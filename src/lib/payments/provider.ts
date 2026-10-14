@@ -31,11 +31,16 @@ export type PaymentProvider = {
     input: { amountCents: number; description: string; contact: { email: string | null; name: string | null } },
     idempotencyKey: string,
   ): Promise<{ providerInvoiceId: string; url: string }>;
+  // triedAt: the first try at this invoice (invoices.provider_tried_at), so every retry under the same key sends the same values (Task 26 N1)
   createInvoice?(
     ctx: PayContext,
-    input: { amountCents: number; description: string; dueOn: string | null; contact: { email: string | null; name: string | null } },
+    input: { amountCents: number; description: string; dueOn: string | null; triedAt: string; contact: { email: string | null; name: string | null } },
     idempotencyKey: string,
   ): Promise<{ providerInvoiceId: string; url: string; number: string }>;
+  // Task 34a: an invoice voided here is voided at the provider first (its customer can no longer pay it there); a payment link that is
+  // voided, or that was never sent, is turned off
+  voidInvoice?(ctx: PayContext, providerInvoiceId: string, key: string): Promise<void>;
+  deactivateLink?(ctx: PayContext, providerInvoiceId: string): Promise<void>;
   refund?(ctx: PayContext, providerPaymentId: string, cents: number, key: string): Promise<void>;
   retryCharge?(ctx: PayContext, providerInvoiceId: string, key: string): Promise<void>;
   cancelSubscription?(ctx: PayContext, providerSubscriptionId: string, atPeriodEnd: boolean): Promise<void>;

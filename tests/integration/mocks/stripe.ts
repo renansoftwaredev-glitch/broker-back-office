@@ -10,6 +10,7 @@
 // from another or from the platform; an account not connected answers 403 account_invalid):
 //   GET/POST /v1/customers                list by email (case-sensitive, as Stripe), create
 //   POST /v1/invoices, /v1/invoiceitems, /v1/invoices/{id}/finalize    a hosted invoice: draft, its item on it, then open with its page
+//   POST /v1/invoices/{id}/void           an open invoice voided (Task 34a)
 //   POST /v1/payment_links/{id}           active=false (a superseded link)
 //   POST /v1/refunds; GET /v1/charges/{id}, /v1/disputes/{id}
 //   POST /oauth/token                     a code from `codes`, once: a second use answers invalid_grant and revokes the account (row 11)
@@ -187,6 +188,14 @@ export async function startStripeMock({ port = 0, key: fixedKey }: { port?: numb
         invoice.number = `MOCK-${String(mock.invoices.size).padStart(4, "0")}`;
         invoice.hosted_invoice_url = `https://invoice.stripe.com/i/${account ?? "platform"}/${invoice.id}`;
       }
+      return { status: 200, body: invoice };
+    }
+    if (method === "POST" && (match = /^\/v1\/invoices\/([A-Za-z0-9_]+)\/void$/.exec(pathname))) {
+      // Task 34a: only an open invoice is voided (Stripe voids finalized invoices only)
+      const invoice = mine(mock.invoices.get(match[1]!), account);
+      if (!invoice) return missing;
+      if (invoice.status !== "open") return ERROR(400, "invalid_request_error", "invoice_not_open");
+      invoice.status = "void";
       return { status: 200, body: invoice };
     }
     if (method === "GET" && (match = /^\/v1\/payment_links\/([A-Za-z0-9_]+)$/.exec(pathname))) {

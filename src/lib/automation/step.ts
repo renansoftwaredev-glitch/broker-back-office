@@ -28,7 +28,7 @@ import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, IDEMPOTENCY_SAFE_M
 import { type ActionNode, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor } from "./executors";
 import { linkToken } from "./links";
 import { connectionProviders } from "./needs";
-import { type PlaceholderContext, placeholderKeys, renderText } from "./placeholders";
+import { PLACEHOLDERS, type PlaceholderContext, placeholderKeys, renderText } from "./placeholders";
 import type { ActionSpec, Delivery, SubjectType } from "./registry";
 import type { SafePost } from "./net";
 import type { Providers } from "./run";
@@ -701,7 +701,8 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
   };
 }
 
-async function render(ctx: StepContext, texts: Record<string, string>): Promise<{ ok: true; values: Record<string, string> } | { ok: false; code: string; key: string }> {
+// payLink: the payment link the texts resolve to (Task 24 review M3: a status-only client's stored copy leaves it out), or null.
+async function render(ctx: StepContext, texts: Record<string, string>): Promise<{ ok: true; values: Record<string, string>; payLink?: string | null } | { ok: false; code: string; key: string }> {
   let placeholders: PlaceholderContext;
   try {
     placeholders = await placeholderContext(ctx, Object.values(texts).flatMap(placeholderKeys));
@@ -716,7 +717,7 @@ async function render(ctx: StepContext, texts: Record<string, string>): Promise<
     if (!rendered.ok) return rendered;
     values[field] = rendered.text;
   }
-  return { ok: true, values };
+  return { ok: true, values, payLink: PLACEHOLDERS["invoice.pay_link"]!.resolve(placeholders) };
 }
 
 // The step's params with its text fields' placeholders filled in (an internal step's; an outside step's too, "Notify the team"'s message).
@@ -945,7 +946,11 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
     if (opens !== null) return void (await hold(ctx, iso(Date.parse(opens)), "SEND_WINDOW"));
   }
 
-  const send = { channel, purpose, content_class: node.content_class, send_anyway: node.send_anyway ?? false, subject: out.subject, body: out.body };
+  // Task 24 review M3 (EN10): staff without the money power read a status-only client's messages, so its stored copy says [payment link]
+  // where the sent text has the link; the text sent is still `out` (never messages.body)
+  const payLink = ctx.statusOnly ? rendered.payLink?.trim() : null;
+  const stored = (text: string | undefined) => (payLink && text ? text.replaceAll(payLink, "[payment link]") : text);
+  const send = { channel, purpose, content_class: node.content_class, send_anyway: node.send_anyway ?? false, subject: stored(out.subject), body: stored(out.body) };
   const begun = await begin(ctx, node, spec, provider ?? "demo", send, channel);
   if (!begun) return;
   if ("existing" in begun) return resumeStep(ctx, node, spec, (await stepAt(ctx))!);
@@ -963,7 +968,7 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
       return;
     }
     if (body !== out.body) {
-      const { error } = await ctx.db.update("messages", { body }).eq("id", begun.message_id!);
+      const { error } = await ctx.db.update("messages", { body: stored(body) }).eq("id", begun.message_id!);
       if (error) throw new DbError("record the text as sent", error.code);
     }
   }

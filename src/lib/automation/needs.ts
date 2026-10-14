@@ -20,6 +20,8 @@ export type NeedsStatus = {
   sending: Sending;
   a2p: string;
   payments: boolean;
+  // Task 34a (Task 26 review M8): the default provider is Manual, which makes no links; a text's payment link sentence is then left out
+  paymentManual?: boolean;
   calendar: boolean;
   connected: Set<string>;
   gaps: string[];
@@ -120,11 +122,21 @@ export function workflowNeeds(def: Def, status: NeedsStatus): string[] {
     if (refused.length && refused.every(hasFallback)) out.push(refused.length === 1 ? "This text goes by email" : "These texts go by email");
     else if (refused.length) out.push("Only status, document, stip and appointment texts go to this client's customers");
   }
-  if (needs.has("payment_provider") && !status.payments) out.push("Connect a payment provider");
+  if (needs.has("payment_provider") && !status.payments && !(status.paymentManual && !paymentSteps(def))) out.push("Connect a payment provider");
   if (needs.has("calendar_provider") && !status.calendar) out.push("Connect a calendar");
   for (const key of CONNECTOR_KEYS) if (key !== "core" && needs.has(key) && !status.connected.has(key)) out.push(CONNECTOR_WORDS[key]);
   for (const gap of status.gaps) out.push(GAP_WORDS[gap] ?? `Fill in the ${PLACEHOLDERS[gap]?.label.toLowerCase() ?? gap} for this client`);
   return out;
+}
+
+// A step that makes or refunds a payment (payment.create_link, payment.refund): Manual cannot do it, whatever a text says.
+const paymentSteps = (def: Def) => actions(def).some((node) => actionSpec(node.kind)?.needs === "payment_provider");
+
+/** What the list says under Ready that does not stop a workflow (Task 26 review M8): under Manual a text's payment link sentence is left out. */
+export function workflowHints(def: Def, status: NeedsStatus): string[] {
+  return status.paymentManual && !paymentSteps(def) && neededConnectors(def).includes("payment_provider")
+    ? ["Manual makes no payment links, so texts leave out the payment link sentence"]
+    : [];
 }
 
 export const PROVIDER_WORDS: Record<string, string> = { google: "Google", microsoft: "Microsoft", resend: "Resend", twilio: "Twilio", telnyx: "Telnyx", ghl: "GoHighLevel" };
