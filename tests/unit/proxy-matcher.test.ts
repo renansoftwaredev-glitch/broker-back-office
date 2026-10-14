@@ -39,6 +39,8 @@ test.each([
   "/reports",
   "/rx",
   "/api/errorsx",
+  "/manifest.webmanifestx",
+  "/clients/manifest.webmanifest.json",
   "/api/errors/x",
   "/api/oauth/google/callback", // the OAuth callback needs the member's session: the state is bound to it (Task 20)
 ])("%s goes through the proxy", (path) => {
@@ -57,6 +59,7 @@ test.each([
   "/_next/static/x.js",
   "/_next/image",
   "/favicon.ico",
+  "/manifest.webmanifest", // the install manifest (Task 90): fetched without cookies
   "/logo.png",
   "/images/hero.webp",
   "/p/abc", // a proposal link and its view action run as anon, with no session
