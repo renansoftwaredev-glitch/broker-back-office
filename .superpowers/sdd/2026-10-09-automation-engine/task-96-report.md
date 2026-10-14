@@ -118,3 +118,99 @@ After only:
 - **Crowded mobile top bar.** At 390 px the client name truncates to a few letters next to Demo data, My tasks, the bell and the account button.
 - **workflows.spec:1098** (a new folder from the row menu) timed out once in a full run, then passed in the full-file rerun. Watch it.
 - **Not run:** a single full e2e pass after the final spec-only fixes (see Exact counts).
+
+## Fix round 1 (review I1, M2–M10)
+
+**Status: DONE.** Ruling EN204, on `feat/lane2b`, not pushed.
+
+### Commits
+- acbf94f1 feat(db): palette_search lists the best match first. This is M6. The migration is `20261014160620_palette_search_best_first.sql`: create or replace from the newest body, same signature, grants restated, no overload.
+- bd8906a7 fix(words): "GoHighLevel" on screen, never "GHL". This is M4.
+- f0541db0 fix(shell): the phone bar names the client in full; one count-only read for Workflows; the checklist can come back. This covers I1, M2, M3, M5, M7, M8, M9 and M10.
+
+### Fixes
+- **I1: the phone top bar.**
+  - Below 768 px the bar holds the menu button, the client's whole name, Find anything and Demo data. The name wraps to a second line and is never cut.
+  - My tasks (with its count), the alerts bell and the account menu move into the menu sheet's footer.
+  - The bell's and the account's popups open inside the sheet. `PopoverContent` gained a `container` prop, and so did `NotificationBell` and `UserMenu`.
+  - Each of these is mounted once, either in the bar or in the sheet, using `useWide` (`useSyncExternalStore` on `(min-width: 768px)`). So there is one alerts poll and one live region.
+  - The desktop bar is unchanged.
+  - Screenshots at 390: `after-home-client-sidebar-mobile.png` and `after-mobile-menu-mobile.png`.
+- **M2 and M9: count-only reads.**
+  - The Workflows count and Home's "Workflows needing attention" now come from one `workflow_problems` read. It goes through `attentionCount` in `src/lib/nav.ts`, which is unit-tested and counts each workflow with a problem once and each stopped connection once.
+  - The full `loadWorkflows` is no longer used by the shell.
+  - Home's Today line now links to the workflows list, whose banner names each problem.
+  - Home reads the workflows once and `clientFacts` once.
+- **M3:** the palette clears `workflowsAsked` when it closes, so each open reads the client's workflows again.
+- **M4: "GHL" becomes "GoHighLevel" in every on-screen string.** That covers:
+  - the settings note, the GoHighLevel page title and the Sync page;
+  - the connection form, and the export and import notes and titles;
+  - sync record and job errors (`src/lib/sync/*`, plus the `src/lib/ghl` error messages that reach them);
+  - the `actions/ghl.ts` messages, the audit log label, and the texting card's "Settings → GoHighLevel".
+
+  Codes and identifiers (`GHL_*`) and most comments keep GHL. Unit, integration and e2e expectations were updated to match.
+- **M5:** `SidebarClient.admin` is filled by the `(app)` layout: owner or admin of *this* client's agency, via `canManageBilling(roles, agency_id)`. The palette uses it for the owner-and-admin settings. There is a unit test.
+- **M6: best match first.** An exact name or email comes first, then a name that starts with the text, then one that only holds it; ties go by name, then newest. The answer comes back in that order, contacts then deals.
+  - The new pgTAP cases (3) were seen failing before the migration.
+  - An earlier, weaker version of those cases passed by chance on the scan order, so they were tightened until they failed.
+- **M7:** "Deals waiting on you" links to `/pipelines?mine=1`. That is a new list of the viewer's own open deals in every pipeline (the same set it counts), with "Show every deal". The design spec's query-key allow-list gained `mine`. Screenshots: `after-deals-mine-*.png`.
+- **M8:** while Getting started is hidden and not yet done, Home shows "Show the checklist", which brings it back (`showGettingStarted` deletes the cookie). The e2e checks it in the same browser that hid it.
+- **M10:** on a phone the palette's close control reads "Close" and is a 44 px target. From 768 px it shows the Esc key. Its accessible name, "Close (Esc)", contains both. The e2e checks this.
+
+### Tests
+- `npm run test:db`: **5004 / 102 files, PASS** (palette_search now has 19).
+- Unit: **4941 / 199, all passed.**
+- `npm run test:int`: **515 / 515.** Before the fix, 4 worker tests expected the old "GHL rejected the token" wording.
+- Typecheck: clean. Lint: clean. Build: OK. gen:types: no diff.
+- E2E: navigation, design, settings, workflows, alerts, crm-flow, ghl-texting, sync-settings, team and pipelines-tasks, run together: **127 / 127 passed** (10.3 min).
+- `navigation.spec.ts` gained a 390 px test for the bar and the sheet (with axe), plus the M7, M8 and M10 checks.
+- `alerts.spec.ts` now finds the bell in the sheet at 375 px and opens its list there.
+- Two navigation tests got longer timeouts (three sign-ins; sixteen settings pages).
+- The Ctrl K step now retries until the page's scripts are listening; it failed once on a cold start.
+- `npm run demo:reset`: done.
+
+### Screenshots refreshed (`LEDGER\design\built\96\`)
+`after-home-client-sidebar-{desktop,mobile}`, `after-mobile-menu-mobile`, `after-palette-{desktop,mobile}`, `after-settings-connections-{desktop,mobile}` (GoHighLevel wording) and `after-deals-mine-{desktop,mobile}` (new).
+
+### Concerns
+- **Carried:**
+  - M1 (Connections as one row per provider) to Settings polish;
+  - M11 and the workflows page header and links to 95-3;
+  - M12 (HQ's clients-set-up count) to Task 92.
+- **The count's meaning changed.** It now follows Agency HQ's "Workflow failing" sources (failed or loop-paused runs, refused starts, a stopped schedule, stuck runs, set-aside events, a stopped connection). Before, it was the list's "Needs attention" view. That view also counts a switched-on workflow with missing setup, which this count does not. The Today line therefore links to the list, not to `?status=attention`.
+- **Re-stamp both palette_search migrations** after any later migration lane 1 adds first.
+
+## Fix round 1b (EN205 count)
+
+**Status: DONE.** Commit **f646a5c4** "fix(shell): the Workflows count is the list's Needs attention rule, counted without the list", on `feat/lane2b`, not pushed.
+
+**What changed**
+- **One shared rule.** `src/lib/automation/attention.ts` (new) adds `countNeedsAttention(clientId, { supabase?, facts? })`. It builds each workflow's attention fields the way `loadWorkflows` builds a row:
+  - failed runs come from `workflow_run_counts`;
+  - needs come from needs.ts's `workflowNeeds` and `placeholderGaps`, on the live version's definition, or on the draft when the workflow was never published;
+  - each workflow then goes through list-filter's own `needsAttention`.
+
+  The rule is called, not copied, so the count and the tab cannot drift. There is no SQL change.
+- **Why it is cheaper than the list.**
+  - It reads no names, folders or trash, and no draft of a published workflow.
+  - It reads versions, drafts and the sending facts (`clientFacts`) only when a workflow that is on, with no failed runs, needs them. The rule only looks at needs for a workflow that is on.
+  - Home passes the `clientFacts` it has already read, so Home still reads them once (M9).
+- **Where it is used.** POST `/api/shell` "attention" (the sidebar count) and Home's Today line both use it.
+  - Home's "Workflows needing attention" links to `/workflows?status=attention` again.
+  - fix round 1's `attentionCount` (the `workflow_problems` count) is removed from `src/lib/nav.ts` and `tests/unit/nav.test.ts`.
+- **Test.** `tests/unit/automation/attention.test.ts` (3 tests) uses the same fake rows for both functions and checks:
+  - for a client with one failing workflow (off, 2 failed runs) and one missing setup (on, live version sends email with no sender), next to an on-and-ready one and an off draft that needs email: `countNeedsAttention` equals the rows of `filterWorkflows(loadWorkflows(), { status: "attention" })`, which are ["Failing", "Missing setup"];
+  - with nothing on and nothing failing, both are 0 and no sending facts are read;
+  - a switched-on draft that was never published is judged by its draft, as the list does.
+
+  These tests were written with the implementation; I did not see them fail first.
+
+**Runs**
+- Unit: **4943 / 200 files, all passed.**
+- Integration: **515 / 515.** No integration file covers the touched modules; the whole suite was run.
+- Typecheck: clean. Lint: clean.
+- E2E navigation + workflows: **48 / 48 passed.**
+- `npm run demo:reset`: done.
+
+**Concern**
+- `loadWorkflows` falls back to a workflow's draft when its `current_version_id` points at a version it cannot read. `countNeedsAttention` treats that case as "no needs". RLS reads workflows and versions under the same client check, so this should not happen.
