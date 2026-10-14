@@ -260,7 +260,8 @@ test("a client linked to Stripe keeps Stripe's billing status: the save leaves i
   expect(await saveClientBilling({ ...form, billing_status: "active" })).toEqual({ ok: true, data: { client_id: 7 } });
   expect(fake.one("client_billing.upsert").payload).not.toHaveProperty("billing_status");
   fake.calls = [];
-  const { billing_status: _left, ...noStatus } = form;
+  const noStatus: Omit<typeof form, "billing_status"> & { billing_status?: string } = { ...form };
+  delete noStatus.billing_status;
   expect(await saveClientBilling(noStatus)).toEqual({ ok: true, data: { client_id: 7 } }); // the form sends none for a linked client
   expect(fake.one("client_billing.upsert").payload).not.toHaveProperty("billing_status");
   // not linked: the status is the owner's to set, as before
