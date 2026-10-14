@@ -175,7 +175,10 @@ test.describe.serial("invoices", () => {
     expect(csv).toContain(",480.00,100.00,380.00,Partly paid");
   });
 
-  test("a copy is a new draft, and a draft is voided in two clicks", async ({ page }) => {
+  // a copy, marked as sent with no message (review M5), its link copied, then voided: the customer's page then says only that it was voided,
+  // with the business name (review M7)
+  test("a copy is marked as sent, its link copied, then voided; its page then shows only that it was voided", async ({ page, browser }) => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/contacts/${contactId}`);
     const invoices = invoicesOf(page);
@@ -183,11 +186,32 @@ test.describe.serial("invoices", () => {
     const copied = invoices.getByText(/^ACME-\d{4} was made as a draft from /);
     await expect(copied).toBeFocused();
     const copy = (await copied.textContent())!.match(/^ACME-\d{4}/)![0];
+    const sent = account.emails.length;
+    await invoices.getByRole("button", { name: `Mark ${copy} as sent` }).click();
+    await expect(invoices.getByText(`${copy} is marked as sent. No message went to the customer.`)).toBeFocused();
+    const row = invoices.getByRole("listitem").filter({ hasText: copy }).first();
+    await expect(row).toContainText("Open · $480.00");
+    expect(account.emails).toHaveLength(sent);
+    await row.getByRole("button", { name: `Copy link to ${copy}` }).click();
+    await expect(invoices.getByText(`${copy}: the customer's link is copied.`)).toBeVisible();
+    const link = await page.evaluate(() => navigator.clipboard.readText());
+    expect(link).toMatch(/\/i\/[A-Za-z0-9_-]{43}$/);
     page.once("dialog", (dialog) => void dialog.accept());
-    await invoices.getByRole("button", { name: `Void ${copy}` }).click();
+    await row.getByRole("button", { name: `Void ${copy}` }).click();
     await expect(invoices.getByText(`${copy} is void.`)).toBeFocused();
-    await expect(invoices.getByRole("listitem").filter({ hasText: copy }).first()).toContainText("Void");
+    await expect(row).toContainText("Void");
     await axe(page);
+
+    const fresh = await browser.newContext();
+    try {
+      const customer = await fresh.newPage();
+      await customer.goto(link);
+      await expect(customer.getByRole("heading", { level: 1 })).toHaveText("Acme Heating");
+      await expect(customer.locator("main")).toHaveText("Acme HeatingThis invoice was voided.");
+      await axe(customer);
+    } finally {
+      await fresh.close();
+    }
   });
 
   test("a funding fee line is invoiced in one click; staff without the money permission see none of it", async ({ page }) => {
@@ -202,6 +226,15 @@ test.describe.serial("invoices", () => {
     await expect(invoicesOf(page)).toContainText("Draft · $2,500.00");
     await expect(money.getByRole("button", { name: "Invoice this fee" })).toHaveCount(0);
     await axe(page);
+    // its invoice voided, the fee can be invoiced again (EN191, review I1)
+    const fee = invoicesOf(page).getByRole("listitem").filter({ hasText: "Client fee" }).first();
+    const feeNumber = (await fee.textContent())!.match(/INV-\d{4}/)![0];
+    page.once("dialog", (dialog) => void dialog.accept());
+    await fee.getByRole("button", { name: `Void ${feeNumber}` }).click();
+    await expect(invoicesOf(page).getByText(`${feeNumber} is void.`)).toBeFocused();
+    await money.getByRole("button", { name: "Invoice this fee" }).click();
+    await expect(money.getByText("A draft invoice was made for this fee. Send it from Invoices on this page.")).toBeVisible();
+    await expect(invoicesOf(page).getByText("Draft · $2,500.00")).toHaveCount(1);
 
     await page.context().clearCookies();
     await loginWithMfa(page, staff);

@@ -179,7 +179,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       ? Promise.all([powersP, lenderHubP]).then(([{ money: moneyPower }, hub]) =>
           moneyPower
             ? Promise.all([
-                supabase.from("deal_fees").select("id, base_cents, rate_bp, amount_cents, status, invoice_ref, invoiced_on, paid_on, paid_cents").match({ ...mine, opportunity_id: id }).maybeSingle(),
+                supabase.from("deal_fees").select("id, base_cents, rate_bp, amount_cents, status, invoice_ref, invoiced_on, paid_on, paid_cents, invoice_id, invoices!deal_fees_invoice_fkey(status)").match({ ...mine, opportunity_id: id }).maybeSingle(),
                 hub
                   ? supabase
                       .from("commissions")

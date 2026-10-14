@@ -69,8 +69,9 @@ async function defaultProvider(db: Db, pack: string | null): Promise<Provider | 
 // The invoice as the member's own session reads it: row-level security applies the money rule (EN10), so one the member may not see is
 // "not found".
 const INVOICE_COLUMNS =
-  "id, client_id, contact_id, opportunity_id, number, kind, status, provider, provider_invoice_id, provider_tried_at, total_cents, amount_paid_cents, description, due_on, title, terms, hosted_url, sent_at";
+  "id, client_id, contact_id, opportunity_id, number, kind, status, provider, provider_invoice_id, provider_tried_at, total_cents, amount_paid_cents, description, due_on, title, terms, hosted_url, sent_at, deal_fee_id";
 type InvoiceRow = {
+  deal_fee_id: number | null; // the funding fee line it bills (EN191)
   id: number;
   client_id: number;
   contact_id: number | null;
@@ -193,6 +194,16 @@ export async function copyInvoice(input: { invoice_id: number }): Promise<Action
     const client = await clientRow(supabase, invoice.client_id);
     await requireMoney(supabase, invoice.client_id, client.pack_key);
     if (invoice.kind !== "invoice") throw fail("Only an invoice can be copied.");
+    // EN191 (review I1): a fee's invoice is copied through fee_invoice, so the copy bills the same fee line and its payment marks the fee
+    // paid; fee_invoice allows it only once the fee's own invoice is void (never two live invoices for one fee)
+    if (invoice.deal_fee_id) {
+      const { data: id, error } = await supabase.rpc("fee_invoice", { p_fee_id: invoice.deal_fee_id, p_due_on: null as unknown as string });
+      if (error?.code === "22023") throw fail(feeWords(error.message));
+      if (error) throw dbFailure(error, "copy the invoice");
+      const { data: made, error: readError } = await supabase.from("invoices").select("number").eq("id", id as number).single();
+      if (readError) throw dbFailure(readError, "read the copy");
+      return { ok: true, data: { id: id as number, number: made.number ?? "" } };
+    }
     const defaults = await invoiceDefaults(supabase, invoice.client_id);
     const db = scopedDb(createAdminSupabase(), invoice.client_id);
     const provider = await defaultProvider(db, client.pack_key);
@@ -227,11 +238,13 @@ export async function removeDraftInvoice(input: { invoice_id: number }): Promise
     const invoice = await readInvoice(supabase, data.invoice_id);
     await requireClientAdmin(supabase, userId, invoice.client_id);
     if (invoice.status !== "draft") throw fail("Only a draft can be removed. Void an invoice that was sent.");
+    if (invoice.deal_fee_id) throw fail(FEE_DRAFT); // EN191 (review I1): the fee keeps a true record; invoice_remove_draft refuses it too
     const db = scopedDb(createAdminSupabase(), invoice.client_id);
     if (invoice.provider_invoice_id) await voidAtProvider(db, invoice);
     // ponytail: a draft whose provider call was cut off before Stripe answered (provider_tried_at, no id) may have an unsent invoice at
     // Stripe that nobody holds the page of; it is left there (Stripe never emails it: auto_advance is off)
     const { error } = await db.rpc("invoice_remove_draft", { p_invoice_id: invoice.id, p_actor: userId });
+    if (error?.code === "22023" && error.message === FEE_DRAFT) throw fail(FEE_DRAFT);
     if (error) throw dbFailure(error, "remove the draft");
     return { ok: true, data: { id: invoice.id } };
   });
@@ -249,8 +262,15 @@ export async function voidInvoice(input: { invoice_id: number }): Promise<Action
     if (!["draft", "open"].includes(invoice.status)) throw fail("This invoice is paid or closed.");
     const db = scopedDb(createAdminSupabase(), invoice.client_id);
     if (invoice.provider_invoice_id) await voidAtProvider(db, invoice);
-    const { error } = await db.rpc("invoice_void", { p_invoice_id: invoice.id, p_actor: userId });
+    const { data: voided, error } = await db.rpc("invoice_void", { p_invoice_id: invoice.id, p_actor: userId });
     if (error) throw dbFailure(error, "void the invoice");
+    if (!voided) {
+      // review M1: the database did not void it (a payment came in meanwhile, or it was closed): say what it is now
+      const now = await readInvoice(supabase, invoice.id);
+      if (now.status === "void") return { ok: true, data: { id: invoice.id } };
+      if (now.amount_paid_cents > 0) throw fail("This invoice has a payment on it, so it cannot be voided. Remove or refund the payment first.");
+      throw fail("This invoice is paid or closed.");
+    }
     return { ok: true, data: { id: invoice.id } };
   });
 }
@@ -415,6 +435,35 @@ async function hostInvoice(db: Db, invoice: InvoiceRow, provider: Provider, pers
   }
 }
 
+/** "Mark as sent" (review M5): a Manual draft opened with no message, for an invoice handed over another way (on paper, in person, or to a
+ *  contact with no email or phone). Owners and admins (who hold the money power). Its link is made, so "Copy link" works after; sent_at
+ *  is set (invoice.sent), so the sweep and the chaser count it from now. */
+export async function markInvoiceSent(input: { invoice_id: number }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(z.object({ invoice_id: recordId() }), input);
+    const invoice = await readInvoice(supabase, data.invoice_id);
+    await requireClientAdmin(supabase, userId, invoice.client_id);
+    await requireMoney(supabase, invoice.client_id, await clientPack(supabase, invoice.client_id));
+    if (invoice.kind !== "invoice" || invoice.status !== "draft") throw fail("Only a draft invoice can be marked as sent.");
+    if (invoice.provider !== "manual" || invoice.provider_invoice_id || invoice.provider_tried_at) throw fail("Only a Manual invoice can be marked as sent. Send this one instead.");
+    const db = scopedDb(createAdminSupabase(), invoice.client_id);
+    try {
+      await issueInvoiceLink(db, invoice.client_id, invoice.id);
+    } catch (error) {
+      console.error("invoice: no link", { code: (error as { code?: string }).code ?? (error instanceof Error ? error.message : "UNEXPECTED"), clientId: invoice.client_id });
+      throw fail("The invoice link could not be made. Please try again.");
+    }
+    const { data: rows, error } = await db
+      .update("invoices", { status: "open", sent_at: new Date().toISOString() })
+      .eq("id", invoice.id)
+      .eq("status", "draft")
+      .select("id");
+    if (error) throw dbFailure(error, "mark the invoice as sent");
+    if (!rows?.length) throw fail("This invoice changed meanwhile. Reload the page and try again.");
+    return { ok: true, data: { id: invoice.id } };
+  });
+}
+
 /** The invoice's customer link, for "Copy link" (a sent invoice only: its link already went to the customer). */
 export async function invoiceLink(input: { invoice_id: number }): Promise<ActionResult<{ link: string }>> {
   return attempt(async () => {
@@ -452,7 +501,14 @@ export async function invoiceFee(input: { fee_id: number; due_on?: string }): Pr
 }
 
 // fee_invoice's own refusals are plain words written for the member; any other text stays out (dbFailure's rule).
-const FEE_REFUSALS = ["This fee is already invoiced.", "The fee is $0, so there is nothing to invoice.", "Add a contact to this deal first."];
+const FEE_REFUSALS = [
+  "This fee is already invoiced.",
+  "The fee is $0, so there is nothing to invoice.",
+  "Add a contact to this deal first.",
+  "This fee is void.",
+  "This fee has an invoice reference from another tool. Clear it under Change the fee line first.",
+];
+const FEE_DRAFT = "This draft bills a fee. Void it instead; the fee can then be invoiced again.";
 const feeWords = (message: string | undefined) => FEE_REFUSALS.find((words) => words === message) ?? "Could not invoice the fee. Please try again.";
 
 // ---------------------------------------------------------------- text-to-pay (Task 38)

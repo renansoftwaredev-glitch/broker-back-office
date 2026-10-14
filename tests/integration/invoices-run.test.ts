@@ -11,7 +11,7 @@ const fakes = vi.hoisted(() => ({ email: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
 
-import { copyInvoice, createInvoice, editInvoice, invoiceFee, recordPayment, removeDraftInvoice, saveInvoiceSettings, sendInvoice, voidInvoice } from "@/lib/actions/payments";
+import { copyInvoice, createInvoice, editInvoice, invoiceFee, markInvoiceSent, recordPayment, removeDraftInvoice, saveInvoiceSettings, sendInvoice, voidInvoice } from "@/lib/actions/payments";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { stripeProvider } from "@/lib/payments/providers/stripe";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -301,4 +301,39 @@ test("a funding client's reminder sends the pay link and stores [payment link]; 
   for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) await admin.rpc("engine_match_events", { p_limit: 50 });
   for (let i = 0; i < 3; i++) await tick({ providers: { email: email.sender }, log: { error: () => {} } });
   expect(email.sent.at(-1)!.body).toBe("Your invoice is past due.\n\nReply with any question.");
+});
+
+// Fix round 1 (EN191, review I1): a fee whose invoice is voided is billed again, by "Invoice this fee" or by "Make a copy" of the void one,
+// and its payment marks the fee paid; never two live invoices for one fee; a fee's draft is not removed; a fee billed in another tool is not
+// billed here.
+test("a voided fee invoice is billed again and its payment marks the fee paid; double billing is refused", async () => {
+  const c = await client("Fee again", "funding");
+  const ana = await contact(c);
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c, key: "business_funding", name: "Business funding" }).select("id").single(), "make the pipeline").id;
+  const stage = ok(await admin.from("pipeline_stages").insert({ client_id: c, pipeline_id: pipeline, key: "closing", name: "Closing", kind: "open", position: 1 }).select("id").single(), "make the stage").id;
+  const deal = (name: string) => admin.from("opportunities").insert({ client_id: c, pipeline_id: pipeline, stage_id: stage, contact_id: ana, name }).select("id").single();
+  const d1 = ok(await deal("One"), "make a deal").id;
+  const d2 = ok(await deal("Two"), "make a deal").id;
+  const fee = ok(await admin.from("deal_fees").insert({ client_id: c, opportunity_id: d1, base_cents: 500_000 }).select("id").single(), "make the fee line").id;
+  const typed = ok(await admin.from("deal_fees").insert({ client_id: c, opportunity_id: d2, base_cents: 500_000, status: "invoiced", invoice_ref: "QB-12", invoiced_on: today() }).select("id").single(), "a fee billed in another tool").id;
+  session.client = owner.client;
+
+  const first = await invoiceFee({ fee_id: fee });
+  if (!first.ok) throw new Error(first.error);
+  expect(await removeDraftInvoice({ invoice_id: first.data.id })).toEqual({ ok: false, error: "This draft bills a fee. Void it instead; the fee can then be invoiced again." });
+  expect(await copyInvoice({ invoice_id: first.data.id })).toEqual({ ok: false, error: "This fee is already invoiced." }); // the first is still live
+  expect(await invoiceFee({ fee_id: typed })).toEqual({ ok: false, error: "This fee has an invoice reference from another tool. Clear it under Change the fee line first." });
+
+  expect(await voidInvoice({ invoice_id: first.data.id })).toEqual({ ok: true, data: { id: first.data.id } });
+  const again = await copyInvoice({ invoice_id: first.data.id }); // "Make a copy" of the void one bills the same fee
+  if (!again.ok) throw new Error(again.error);
+  expect(ok(await admin.from("deal_fees").select("status, invoice_id, invoice_ref").eq("id", fee).single(), "read the fee")).toEqual({ status: "invoiced", invoice_id: again.data.id, invoice_ref: again.data.number });
+  expect(await invoiceFee({ fee_id: fee })).toEqual({ ok: false, error: "This fee is already invoiced." });
+
+  expect(await markInvoiceSent({ invoice_id: again.data.id })).toEqual({ ok: true, data: { id: again.data.id } }); // review M5: no message
+  expect(await row(again.data.id)).toMatchObject({ status: "open", sent_at: expect.any(String) });
+  expect(ok(await admin.from("messages").select("id").eq("client_id", c), "read the messages")).toEqual([]);
+  expect(await recordPayment({ invoice_id: again.data.id, amount: "500", method: "check" })).toMatchObject({ ok: true });
+  expect(ok(await admin.from("deal_fees").select("status, paid_cents").eq("id", fee).single(), "read the fee")).toEqual({ status: "paid", paid_cents: 50_000 });
+  expect(ok(await admin.from("invoices").select("status").eq("deal_fee_id", fee).order("id"), "read the fee's invoices").map((i) => i.status)).toEqual(["void", "paid"]);
 });

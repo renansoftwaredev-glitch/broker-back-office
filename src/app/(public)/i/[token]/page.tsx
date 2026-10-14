@@ -4,7 +4,7 @@ import { InvoicePageActions } from "@/components/invoice-page-actions";
 import { formatPhone } from "@/lib/contacts/phone";
 import { dayWords } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
-import { INVOICE_PAGE_STATUS, readInvoiceView } from "@/lib/payments/invoice-view";
+import { INVOICE_PAGE_STATUS, readInvoiceView, readVoidedView } from "@/lib/payments/invoice-view";
 import { isLinkToken } from "@/lib/proposals/token";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 
@@ -27,6 +27,15 @@ export default async function InvoicePage({ params }: PageProps<"/i/[token]">) {
     console.error("could not load an invoice", { code: error.code });
     throw new Error("Could not load the invoice.");
   }
+  // EN191 (review M7): a voided invoice says so with the business name, and nothing of the customer, the line or the amounts
+  const voided = readVoidedView(data);
+  if (voided)
+    return (
+      <main className="mx-auto flex w-full max-w-[72ch] flex-col gap-3 px-4 py-16 sm:px-6">
+        <h1 className="page-title break-words">{voided.business}</h1>
+        <p>This invoice was voided.</p>
+      </main>
+    );
   const v = readInvoiceView(data) ?? notFound();
   const status = INVOICE_PAGE_STATUS[v.status] ?? "Open";
   const payable = v.status === "open" || v.status === "partially_paid";
@@ -122,7 +131,7 @@ export default async function InvoicePage({ params }: PageProps<"/i/[token]">) {
         <dt>Paid</dt>
         <dd className="num">{formatMoney(v.paid_cents)}</dd>
         <dt className="font-semibold">Amount due</dt>
-        <dd className="num font-semibold">{formatMoney(v.status === "void" ? 0 : v.due_cents)}</dd>
+        <dd className="num font-semibold">{formatMoney(v.due_cents)}</dd>
       </dl>
 
       {v.terms && (
@@ -148,7 +157,6 @@ export default async function InvoicePage({ params }: PageProps<"/i/[token]">) {
           {phone ? ` at ${phone}` : ""}.
         </p>
       )}
-      {v.status === "void" && <p className="text-sm">This invoice was voided. Nothing is due on it.</p>}
     </main>
   );
 }

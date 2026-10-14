@@ -12,7 +12,7 @@ vi.mock("@/lib/supabase/admin", async () => {
   return { createAdminSupabase: () => fake.client() };
 });
 
-import { copyInvoice, createInvoice, editInvoice, invoiceFee, recordPayment, removeDraftInvoice, saveInvoiceSettings, setDefaultProvider, voidInvoice, voidManualPayment } from "@/lib/actions/payments";
+import { copyInvoice, createInvoice, editInvoice, invoiceFee, markInvoiceSent, recordPayment, removeDraftInvoice, saveInvoiceSettings, setDefaultProvider, voidInvoice, voidManualPayment } from "@/lib/actions/payments";
 import { ADMIN_ONLY } from "@/lib/actions/common";
 import { fake, failure } from "./fake-supabase";
 
@@ -212,4 +212,44 @@ test("the invoice settings: a prefix of capitals, digits and dashes (typed in an
   });
   fake.ok("agency_members.select", { role: "staff" });
   expect(await saveInvoiceSettings(settings)).toEqual({ ok: false, error: ADMIN_ONLY });
+});
+
+// ---------------------------------------------------------------- fix round 1 (EN191)
+
+test("void says what the invoice is when the database did not void it (review M1)", async () => {
+  fake.okOnce("invoices.select", { ...draft, status: "open" });
+  fake.okOnce("invoices.select", { ...draft, status: "partially_paid", amount_paid_cents: 500 });
+  fake.ok("rpc.invoice_void", false);
+  expect(await voidInvoice({ invoice_id: 31 })).toMatchObject({ ok: false, error: expect.stringContaining("has a payment") });
+});
+
+test("a fee's invoice is copied through fee_invoice, and a fee's draft is never removed (review I1)", async () => {
+  fake.ok("invoices.select", { ...draft, status: "void", deal_fee_id: 9, number: "INV-0004" });
+  fake.ok("rpc.fee_invoice", 45);
+  expect(await copyInvoice({ invoice_id: 31 })).toEqual({ ok: true, data: { id: 45, number: "INV-0004" } });
+  expect(fake.one("rpc.fee_invoice").payload).toEqual({ p_fee_id: 9, p_due_on: null });
+  expect(fake.all("invoices.insert")).toHaveLength(0);
+  fake.fail("rpc.fee_invoice", { code: "22023", message: "This fee is already invoiced." });
+  expect(await copyInvoice({ invoice_id: 31 })).toEqual({ ok: false, error: "This fee is already invoiced." });
+
+  fake.ok("invoices.select", { ...draft, deal_fee_id: 9 });
+  fake.ok("agency_members.select", { role: "owner" });
+  expect(await removeDraftInvoice({ invoice_id: 31 })).toEqual({ ok: false, error: "This draft bills a fee. Void it instead; the fee can then be invoiced again." });
+  expect(fake.all("rpc.invoice_remove_draft")).toHaveLength(0);
+});
+
+test("Mark as sent opens a Manual draft with no message, for owners and admins (review M5)", async () => {
+  vi.stubEnv("LINK_TOKEN_SECRET", "x".repeat(40));
+  vi.stubEnv("APP_URL", "https://app.example.test");
+  fake.ok("invoices.select", draft);
+  fake.ok("agency_members.select", { role: "staff" });
+  expect(await markInvoiceSent({ invoice_id: 31 })).toEqual({ ok: false, error: ADMIN_ONLY });
+  fake.ok("agency_members.select", { role: "admin" });
+  fake.ok("rpc.invoice_issue_token", null);
+  fake.ok("invoices.update", [{ id: 31 }]);
+  expect(await markInvoiceSent({ invoice_id: 31 })).toEqual({ ok: true, data: { id: 31 } });
+  expect(fake.one("invoices.update").payload).toMatchObject({ status: "open", sent_at: expect.any(String) });
+  fake.ok("invoices.select", { ...draft, provider: "stripe" });
+  expect(await markInvoiceSent({ invoice_id: 31 })).toEqual({ ok: false, error: "Only a Manual invoice can be marked as sent. Send this one instead." });
+  vi.unstubAllEnvs();
 });

@@ -55,6 +55,8 @@ export async function GET(request: Request, { params }: RouteContext<"/clients/[
       invoiceStateWords(i, today),
     ]),
   ];
+  // review M3: an export cut at the cap says so on its last line
+  if (list.more) rows.push([`The export stopped at ${MAX_ROWS.toLocaleString("en-US")} invoices. Choose dates to export the rest.`]);
   return new Response(csvText(rows), {
     headers: {
       "Content-Type": "text/csv; charset=utf-8",

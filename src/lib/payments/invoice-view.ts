@@ -63,6 +63,14 @@ export function readInvoiceView(data: unknown): InvoiceView | null {
   };
 }
 
+/** A voided invoice's page (EN191, review M7): invoice_view answers only its status and the business name. */
+export function readVoidedView(data: unknown): { business: string } | null {
+  const v = object(data);
+  const business = object(v?.business);
+  const name = text(business?.name);
+  return v?.status === "void" && name ? { business: name } : null;
+}
+
 // The invoice's state in words for its customer.
 export const INVOICE_PAGE_STATUS: Record<string, string> = {
   open: "Open",

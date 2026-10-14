@@ -951,14 +951,14 @@ isOneToOne: true
                   ]
                 },"invoices": {
                   Row: {
-                    "amount_paid_cents": number,"client_id": number,"contact_id": number | null,"created_at": string,"created_by": string | null,"currency": string,"description": string | null,"due_on": string | null,"hosted_url": string | null,"id": number,"kind": string,"last_viewed_at": string | null,"link_issued_at": string | null,"link_token_hash": string | null,"number": string | null,"opportunity_id": number | null,"paid_at": string | null,"provider": string,"provider_invoice_id": string | null,"provider_number": string | null,"provider_tried_at": string | null,"sent_at": string | null,"status": string,"terms": string | null,"title": string | null,"total_cents": number,"updated_at": string,"viewed_at": string | null
+                    "amount_paid_cents": number,"client_id": number,"contact_id": number | null,"created_at": string,"created_by": string | null,"currency": string,"deal_fee_id": number | null,"description": string | null,"due_on": string | null,"hosted_url": string | null,"id": number,"kind": string,"last_viewed_at": string | null,"link_issued_at": string | null,"link_token_hash": string | null,"number": string | null,"opportunity_id": number | null,"paid_at": string | null,"provider": string,"provider_invoice_id": string | null,"provider_number": string | null,"provider_tried_at": string | null,"sent_at": string | null,"status": string,"terms": string | null,"title": string | null,"total_cents": number,"updated_at": string,"viewed_at": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "amount_paid_cents"?: number,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"description"?: string | null,"due_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"kind"?: string,"last_viewed_at"?: string | null,"link_issued_at"?: string | null,"link_token_hash"?: string | null,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"provider": string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"provider_tried_at"?: string | null,"sent_at"?: string | null,"status": string,"terms"?: string | null,"title"?: string | null,"total_cents": number,"updated_at"?: string,"viewed_at"?: string | null
+                    "amount_paid_cents"?: number,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"deal_fee_id"?: number | null,"description"?: string | null,"due_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"kind"?: string,"last_viewed_at"?: string | null,"link_issued_at"?: string | null,"link_token_hash"?: string | null,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"provider": string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"provider_tried_at"?: string | null,"sent_at"?: string | null,"status": string,"terms"?: string | null,"title"?: string | null,"total_cents": number,"updated_at"?: string,"viewed_at"?: string | null
                   }
                   Update: {
-                    "amount_paid_cents"?: number,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"description"?: string | null,"due_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"kind"?: string,"last_viewed_at"?: string | null,"link_issued_at"?: string | null,"link_token_hash"?: string | null,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"provider"?: string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"provider_tried_at"?: string | null,"sent_at"?: string | null,"status"?: string,"terms"?: string | null,"title"?: string | null,"total_cents"?: number,"updated_at"?: string,"viewed_at"?: string | null
+                    "amount_paid_cents"?: number,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"deal_fee_id"?: number | null,"description"?: string | null,"due_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"kind"?: string,"last_viewed_at"?: string | null,"link_issued_at"?: string | null,"link_token_hash"?: string | null,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"provider"?: string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"provider_tried_at"?: string | null,"sent_at"?: string | null,"status"?: string,"terms"?: string | null,"title"?: string | null,"total_cents"?: number,"updated_at"?: string,"viewed_at"?: string | null
                   }
                   Relationships: [
                     {
@@ -978,6 +978,12 @@ isOneToOne: false
       columns: ["client_id","opportunity_id"]
 isOneToOne: false
       referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "invoices_deal_fee_fkey"
+      columns: ["client_id","deal_fee_id"]
+isOneToOne: false
+      referencedRelation: "deal_fees"
       referencedColumns: ["client_id","id"]
     }
                   ]

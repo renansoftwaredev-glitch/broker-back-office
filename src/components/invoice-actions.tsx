@@ -6,12 +6,13 @@ import { ChannelChoice, Outcome, STATUS_ONLY_HINT, useOneOff } from "@/component
 import { FormError, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { copyInvoice, editInvoice, invoiceLink, removeDraftInvoice, sendInvoice, voidInvoice } from "@/lib/actions/payments";
+import { copyInvoice, editInvoice, invoiceLink, markInvoiceSent, removeDraftInvoice, sendInvoice, voidInvoice } from "@/lib/actions/payments";
 import type { ActionResult } from "@/lib/actions/result";
 import { dollarsText } from "@/lib/money";
 
 // What a member does with one invoice (engine Task 34a, ghl-gaps #5): Send (a draft: made at the default provider when it hosts invoices,
-// then sent with its /i/ link by email or text through the sending rules) and Send again (the same link); Change a draft nothing was sent
+// then sent with its /i/ link by email or text through the sending rules) and Send again (the same link); Mark as sent (a Manual draft
+// handed over another way, owners and admins, review M5); Change a draft nothing was sent
 // for; Copy link (a sent invoice's /i/ link); Make a copy (a new draft); Void an unpaid one; Remove a draft (owners and admins). Each
 // result is said in the list's live notice; focus goes to the notice when the button that had it is gone (WCAG 2.4.3).
 
@@ -20,6 +21,7 @@ export type ActionInvoice = {
   number: string;
   kind: string;
   status: string;
+  provider: string;
   description: string | null;
   title: string | null;
   terms: string | null;
@@ -100,8 +102,16 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
           </Button>
         )}
         {isInvoice && invoice.sent_at && invoice.status !== "void" && (
-          <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Copy the customer's link to ${name}`} onClick={copyLink}>
+          <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Copy link to ${name}`} onClick={copyLink}>
             Copy link
+          </Button>
+        )}
+        {/* review M5: a Manual draft handed over another way opens with no message (owners and admins) */}
+        {admin && isInvoice && editable && invoice.provider === "manual" && (
+          <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Mark ${name} as sent`}
+            onClick={() => act(() => markInvoiceSent({ invoice_id: invoice.id }), () => `${name} is marked as sent. No message went to the customer.`)}
+          >
+            Mark as sent
           </Button>
         )}
         {isInvoice && (

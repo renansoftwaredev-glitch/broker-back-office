@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { csvText, filterQuery, invoiceStateWords, paymentStateWords, readInvoiceFilters } from "@/lib/payments/invoice-list";
-import { readInvoiceView } from "@/lib/payments/invoice-view";
+import { readInvoiceView, readVoidedView } from "@/lib/payments/invoice-view";
 
 // Task 34a: the Invoices page's filters, words and export, and the customer page's data.
 
@@ -38,4 +38,10 @@ test("the customer page reads invoice_view's answer, and anything else is no inv
   expect(readInvoiceView(null)).toBeNull();
   expect(readInvoiceView({ ...view, total_cents: -1 })).toBeNull();
   expect(readInvoiceView({ ...view, business: null })).toBeNull();
+});
+
+test("a voided invoice's page reads only that and the business name (EN191, review M7)", () => {
+  expect(readVoidedView({ status: "void", business: { name: "Acme" } })).toEqual({ business: "Acme" });
+  expect(readVoidedView({ status: "open", business: { name: "Acme" } })).toBeNull();
+  expect(readInvoiceView({ status: "void", business: { name: "Acme" } })).toBeNull();
 });

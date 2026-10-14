@@ -25,6 +25,8 @@ export type FeeLine = {
   invoiced_on: string | null;
   paid_on: string | null;
   paid_cents: number | null;
+  invoice_id?: number | null;
+  invoices?: { status: string } | null; // the invoice it bills (Task 34a): a void one can be billed again (EN191)
 };
 export type CommissionLine = {
   id: number;
@@ -104,7 +106,10 @@ export function MoneySection({ fee, commission, events, today }: { fee: FeeLine 
               ]}
             />
             <p className="meta">{MONEY_WORDS.invoiceTool}</p>
-            {fee.status === "to_invoice" && <InvoiceFeeButton feeId={fee.id} onDone={() => done(MONEY_WORDS.feeInvoiced)} />}
+            {/* EN191 (review I1): a line not billed yet, or one whose own invoice was voided; never one billed in another tool */}
+            {((fee.status === "to_invoice" && !fee.invoice_ref) || (fee.status === "invoiced" && fee.invoices?.status === "void")) && (
+              <InvoiceFeeButton feeId={fee.id} onDone={() => done(MONEY_WORDS.feeInvoiced)} />
+            )}
             {fee.status !== "void" && (
               <Collapsible flat title={MONEY_WORDS.editFee}>
                 <FeeForm fee={fee} onDone={() => done(MONEY_WORDS.feeSaved)} />
