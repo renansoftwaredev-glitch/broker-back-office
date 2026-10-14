@@ -41,7 +41,9 @@ export const CAPABILITIES: Record<PaymentProviderKey, Capabilities> = {
   stripe: { ...NOTHING, links: true, invoices: true, refunds: true, partialRefunds: true },
   square: NOTHING, // Task 39
   paypal: NOTHING, // Task 40
-  authorize_net: NOTHING, // Task 41
+  // Task 41 (task-41-verify.md rows 8, 39-43): links and invoices through our /pay/ page and Authorize.net's hosted payment page; refunds
+  // (a void before settlement, whole amount only; a refund, partial too, after it)
+  authorize_net: { ...NOTHING, links: true, invoices: true, refunds: true, partialRefunds: true },
   nmi: NOTHING, // Task 42
   quickbooks: NOTHING, // Task 54
   lawpay: NOTHING, // Task 44

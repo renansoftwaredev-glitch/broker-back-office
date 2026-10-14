@@ -262,6 +262,7 @@ export const REASON_TEXT: Record<string, string> = {
   GBP_UNREACHABLE: "Google could not be reached",
   LINK_SECRET_MISSING: "the app's key for signing links is not set up yet",
   APP_URL_MISSING: "the app's web address is not set up yet",
+  APP_URL_NOT_HTTPS: "the app's web address does not start with https, so a payment link cannot be made",
   BAD_SIGNATURE: "the webhook's signature did not match",
   MISSING_HEADERS: "the webhook came without its signature",
   // Trifecta's own Stripe account (Task 25): the agency's dunning step and the proposal's setup-fee link
@@ -276,6 +277,12 @@ export const REASON_TEXT: Record<string, string> = {
   STRIPE_DEAUTHORIZED: "Stripe access was removed in the client's Stripe account; it waits for Stripe to be connected again",
   STRIPE_DISCONNECTING: "Stripe is being disconnected for this client",
   STRIPE_ANSWER_INVALID: "Stripe's answer could not be read",
+  // Task 41: the client's own Authorize.net account
+  ANET_OUTCOME_UNKNOWN: "it is not known whether Authorize.net made this refund, so it is not sent again; check the payment in Authorize.net",
+  ANET_PARTIAL_BEFORE_SETTLEMENT: "Authorize.net can only cancel the whole payment before it settles; refund part of it after it settles (usually the next day)",
+  ANET_NOT_REFUNDABLE: "Authorize.net cannot refund this payment as it is now",
+  ANET_E00007: "Authorize.net no longer accepts the saved keys; it waits for Authorize.net to be connected again",
+  ANET_E00011: "Authorize.net refused to show the transactions; turn on Transaction Details in its settings, then connect again",
   // publish checks (Task 2), should a version that breaks one ever run
   INVALID_STRUCTURE: "the workflow's steps cannot be read",
   INVALID_PARAMS: "a step's settings are not filled in right",

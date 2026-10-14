@@ -1,4 +1,4 @@
-import { DisconnectControl, StripeConnect } from "@/components/connection-controls";
+import { AuthorizeNetConnect, DisconnectControl, StripeConnect } from "@/components/connection-controls";
 import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
 import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
 import { GhlTextingControls } from "@/components/ghl-texting-card";
@@ -6,6 +6,7 @@ import { ResendControls } from "@/components/resend-card";
 import { NumberCallSettings } from "@/components/phone-number-settings";
 import { TwilioControls } from "@/components/twilio-card";
 import { GHL_INVALID_WORDS, ghlTextingMissing } from "@/lib/connectors/ghl-sms/spec";
+import { ANET_INVALID_WORDS } from "@/lib/connectors/authorizenet/spec";
 import { allowedLine, INVALID_WORDS as GOOGLE_INVALID_WORDS, notAllowedLine } from "@/lib/connectors/google/spec";
 import { RESEND_INVALID_WORDS } from "@/lib/connectors/resend/spec";
 import { STRIPE_INVALID_WORDS } from "@/lib/connectors/stripe/spec";
@@ -14,7 +15,7 @@ import { CALLS_BILLED, NO_RECORDING, type NumberCalls, TWILIO_INVALID_WORDS } fr
 
 // The connection cards of a client's Connections page (engine Task 15), one per CONNECTOR_CARDS entry: its status in words, what it does,
 // who bills for it, and what must happen first. Every member sees them; owners and admins also get a card's own connect button (Google,
-// Task 20; Twilio's fields and buttons, Task 27; Stripe's connect and every Disconnect, Task 26). What can be changed for webhooks lives in the cards below them. A card whose
+// Task 20; Twilio's fields and buttons, Task 27; Stripe's connect and every Disconnect, Task 26; Authorize.net's three keys, Task 41). What can be changed for webhooks lives in the cards below them. A card whose
 // hiddenForPacks holds the client's pack is not shown (Twilio for funding and credit repair, whose texts go through GoHighLevel only).
 
 type Connection = { provider: string; status: string; last_error_code?: string | null; scopes?: string[]; account_ref?: string | null };
@@ -32,12 +33,13 @@ type Facts = {
   calls?: NumberCalls[];
   business?: string;
 };
-const INVALID_WORDS: Readonly<Record<string, string>> = { ...GOOGLE_INVALID_WORDS, ...TWILIO_INVALID_WORDS, ...GHL_INVALID_WORDS, ...RESEND_INVALID_WORDS, ...STRIPE_INVALID_WORDS };
+const INVALID_WORDS: Readonly<Record<string, string>> = { ...GOOGLE_INVALID_WORDS, ...TWILIO_INVALID_WORDS, ...GHL_INVALID_WORDS, ...RESEND_INVALID_WORDS, ...STRIPE_INVALID_WORDS, ...ANET_INVALID_WORDS };
 
-// What stops after a Disconnect, asked before it (Google and Stripe, Task 26). Twilio and Resend ask in their own controls.
+// What stops after a Disconnect, asked before it (Google and Stripe, Task 26; Authorize.net, Task 41). Twilio and Resend ask in their own controls.
 const DISCONNECT_QUESTIONS: Readonly<Record<string, string>> = {
   google: "Disconnect Google? Workflow email through Gmail and calendar bookings stop until it is connected again.",
   stripe: "Disconnect Stripe? Payment links and invoices stop until it is connected again. Your payments stay in your Stripe account.",
+  authorize_net: "Disconnect Authorize.net? Payment links and invoices stop until it is connected again. Your payments stay in your Authorize.net account.",
 };
 
 // A webhook card counts as connected while the client has a switched-on webhook that way; any other card follows its connection row. A
@@ -117,6 +119,7 @@ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: n
             {card.key === "resend" && connection?.account_ref && <p className="text-sm [overflow-wrap:anywhere]">Sends from {connection.account_ref}</p>}
             {card.key === "google" && admin && <GoogleConnect clientId={clientId} again={!!connection} />}
             {card.key === "stripe" && admin && <StripeConnect clientId={clientId} again={!!connection} />}
+            {card.key === "authorize_net" && admin && <AuthorizeNetConnect clientId={clientId} again={!!connection} />}
             {admin && Object.hasOwn(DISCONNECT_QUESTIONS, card.key) && (
               <DisconnectControl clientId={clientId} provider={card.key} name={card.label} connected={!!connection} question={DISCONNECT_QUESTIONS[card.key]!} />
             )}

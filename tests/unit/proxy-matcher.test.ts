@@ -30,6 +30,8 @@ test.each([
   "/sx",
   "/ix",
   "/invoices",
+  "/payx", // only /pay/ itself skips the proxy (Task 41)
+  "/payments",
   "/settings",
   "/api/engines",
   "/api/hooksx",
@@ -65,6 +67,8 @@ test.each([
   "/s",
   "/i/tok", // the customer's invoice and its view action run with no session (the service role, through the token; Task 34a)
   "/i",
+  "/pay/tok", // the customer's pay page: the signed token is the only check, and it asks for the hosted page at click time (Task 41)
+  "/pay",
   "/api/engine", // the engine tick: pg_cron calls it with the worker secret
   "/api/hooks/in/abcdefghijklmnopqrstuvwx", // webhooks in: each checks its own signature or secret
   "/api/hooks/twilio/status",

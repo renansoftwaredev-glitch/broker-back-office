@@ -50,6 +50,8 @@ import { resendKey } from "@/lib/connectors/resend/client";
 import { domainIdOf, ensureWebhook, findOrAddDomain, readDomain, verifyDomain } from "@/lib/connectors/resend/domains";
 import { type DomainView, EMAIL_PROVIDER_WORDS, emailSenderChoices, keyWords } from "@/lib/connectors/resend/spec";
 import { deauthorizeStripe, stripeAuthorizeUrl, stripeConnectConfigured, stripeRedirectUri } from "@/lib/connectors/stripe/connect";
+import { API_LOGIN_ID, SIGNATURE_KEY, TRANSACTION_KEY } from "@/lib/connectors/authorizenet/spec";
+import { anetConnection, anetCredentials, anetHookUrl, checkKeys, ensureAnetWebhook, removeAnetWebhook, storedKeys } from "@/lib/payments/providers/authorizenet";
 import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
 import type { Json, TablesInsert } from "@/lib/database.types";
 import { GhlAuthError } from "@/lib/ghl/types";
@@ -1185,6 +1187,7 @@ async function tellProvider(client: number, provider: string) {
   const db = clientDb(client);
   try {
     if (provider === "google") await revokeGoogle(db);
+    if (provider === "authorize_net") return await removeOurWebhook(db);
     if (provider !== "stripe") return;
     const { data, error } = await db.select("connections", "status, account_ref").eq("provider", "stripe").maybeSingle();
     if (error) throw dbFailure(error, "read the Stripe connection");
@@ -1201,6 +1204,12 @@ async function tellProvider(client: number, provider: string) {
     if (provider === "stripe") throw failure; // the row was not marked: connection_disconnect would refuse it
     console.error(`${provider}: not revoked`, { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
   }
+}
+
+// Task 41: our webhook leaves the client's Authorize.net account with the keys (best effort: a failure is logged by tellProvider).
+async function removeOurWebhook(db: ScopedDb) {
+  const row = await anetConnection(db);
+  if (row) await removeAnetWebhook(await anetCredentials(db, { stopped: true }), anetHookUrl(row.id));
 }
 
 /**
@@ -1720,5 +1729,87 @@ export async function saveContactTimezone(input: { contact_id: number; timezone:
     // 23514: a zone this database does not know (its time zone list is older than the browser's)
     if (error?.code === "23514") throw fail(`${ZONE_MESSAGE}.`);
     return writtenId(rows, error, "save the time zone", "Contact not found.");
+  });
+}
+
+// ---------------------------------------------------------------- the client's own Authorize.net account (Task 41)
+
+const ANET_BAD_VALUES =
+  "Authorize.net did not accept these keys. Copy the API Login ID again and make a new Transaction Key, then try again. Sandbox keys work only on a sandbox setup.";
+const ANET_NOT_ACTIVE = "Authorize.net says this account is not active. Fix it in Authorize.net, then connect again.";
+const ANET_NO_DETAILS =
+  "Authorize.net refused to show this account's transactions, which the app needs to confirm payments. Turn on the Transaction Details API in Authorize.net, then connect again.";
+const ANET_NO_ANSWER = "Authorize.net did not answer. Try again in a minute.";
+const ANET_NO_APP_URL = "This app's web address is not set up yet, so Authorize.net cannot be connected. Ask whoever runs the app.";
+
+const anetConnectSchema = z.object({
+  client_id: clientId,
+  api_login_id: z.string("Paste the API Login ID").trim().regex(API_LOGIN_ID, "Paste the API Login ID: up to 25 letters and digits"),
+  transaction_key: z.string("Paste the Transaction Key").trim().regex(TRANSACTION_KEY, "Paste the Transaction Key: 16 letters and digits"),
+  signature_key: z.string("Paste the Signature Key").trim().regex(SIGNATURE_KEY, "Paste the Signature Key: letters and digits only"),
+});
+
+// An Authorize.net refusal in words; the code is logged with the client's id only, never a key.
+function anetFailed(error: unknown, client: number, what: string): never {
+  const code = error instanceof ProviderError ? error.code : "UNEXPECTED";
+  console.error(`authorize.net: ${what}`, { code, clientId: client });
+  throw fail(code === "ANET_E00007" ? ANET_BAD_VALUES : code === "ANET_E00008" ? ANET_NOT_ACTIVE : code === "ANET_E00011" ? ANET_NO_DETAILS : ANET_NO_ANSWER);
+}
+
+/**
+ * Connects the client's own Authorize.net account (Ruling EN192 5, 6) with its API Login ID, Transaction Key and Signature Key: the keys
+ * must work and the transactions must be readable (task-41-verify.md rows 22, 47), else nothing is stored. Then the two keys go to Vault
+ * (the Login ID is the connection's account_ref), our webhook is made in the client's account for this connection's own address (rows
+ * 25-28; when Authorize.net refuses it, the answer holds the address to add by hand), the connection is marked connected (audited with
+ * this member), Authorize.net becomes the default payment provider when the default was Manual, and steps held for it go on. The keys are
+ * never returned or logged.
+ */
+export async function connectAuthorizeNet(input: { client_id: number; api_login_id: string; transaction_key: string; signature_key: string }): Promise<ActionResult<{ webhook: string | null }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(anetConnectSchema, input);
+    const client = data.client_id;
+    await requireClientAdmin(supabase, userId, client);
+    const { data: row, error } = await supabase.from("clients").select("agencies!clients_agency_id_fkey(is_demo)").eq("id", client).maybeSingle();
+    if (error) throw dbFailure(error, "check the client");
+    if (row?.agencies?.is_demo) throw fail(CODE_MESSAGES.EN004!);
+    try {
+      appUrl("/");
+    } catch {
+      throw fail(ANET_NO_APP_URL);
+    }
+    const creds = { loginId: data.api_login_id, transactionKey: data.transaction_key, signatureKey: data.signature_key };
+    try {
+      await checkKeys(creds);
+    } catch (failure) {
+      return anetFailed(failure, client, "check the keys");
+    }
+
+    // the row with the secret's name (a new one stays 'pending' until the end, and its delete removes the secret), then the keys
+    const db = clientDb(client);
+    const secretName = `conn_authorize_net_${client}`;
+    const named = await db.upsert("connections", { provider: "authorize_net", vault_secret_name: secretName }, { onConflict: "client_id,provider" }).select("id").single();
+    if (named.error) throw dbFailure(named.error, "connect Authorize.net");
+    const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: storedKeys(creds) });
+    if (stored.error) throw dbFailure(stored.error, "connect Authorize.net");
+    const hookUrl = anetHookUrl((named.data as { id: number }).id);
+    let byHand: string | null = null;
+    try {
+      await ensureAnetWebhook(creds, hookUrl);
+    } catch (failure) {
+      console.error("authorize.net: webhook not made", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+      byHand = hookUrl;
+    }
+    const connected = await db
+      .update("connections", { status: "connected", account_ref: creds.loginId, last_error_code: null, connected_by: userId })
+      .eq("provider", "authorize_net");
+    if (connected.error) throw dbFailure(connected.error, "connect Authorize.net");
+
+    // the default payment provider when it was Manual (or never set): an owner's other choice is never changed
+    const made = await db.upsert("payment_settings", { default_provider: "authorize_net" }, { onConflict: "client_id", ignoreDuplicates: true });
+    const chosen = made.error ? made : await db.update("payment_settings", { default_provider: "authorize_net" }).eq("default_provider", "manual");
+    if (chosen.error) console.error("authorize.net: not made the default", { code: `DB_${chosen.error.code}`, clientId: client }); // the owner can choose it
+    const woken = await db.rpc("engine_connection_restored", { p_provider: "authorize_net" });
+    if (woken.error) console.error("authorize.net: held runs not woken", { code: `DB_${woken.error.code}`, clientId: client }); // they go on when their hold ends
+    return { ok: true, data: { webhook: byHand } };
   });
 }

@@ -2,10 +2,10 @@
 
 import { unstable_rethrow, useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState, useTransition } from "react";
-import { FormError } from "@/components/text-field";
+import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { disconnectProvider, startStripeConnect } from "@/lib/actions/connections";
+import { connectAuthorizeNet, disconnectProvider, startStripeConnect } from "@/lib/actions/connections";
 
 // "Connect Stripe" on the Stripe card (engine Task 26), for owners and admins: the first of two clicks. The action sends the browser to
 // Stripe's own page (the second click is Stripe's Connect) and answers only when it refuses, in words shown here. Its redirect is Next's
@@ -102,6 +102,58 @@ export function DisconnectControl({ clientId, provider, name, connected, questio
       )}
       <FormError id={errorId} message={error} />
       <p ref={noticeRef} tabIndex={-1} role="status" className="min-h-5 text-sm outline-none">{notice}</p>
+    </form>
+  );
+}
+
+// "Connect" on the Authorize.net card (engine Task 41), for owners and admins: paste the API Login ID, the Transaction Key and the Signature
+// Key, press Connect. The two keys are password fields, cleared after each try and never filled back in. When Authorize.net would not
+// let the app add its webhook, the address to add by hand is shown with what to do (Ruling EN192 6).
+export function AuthorizeNetConnect({ clientId, again }: { clientId: number; again: boolean }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+  const [byHand, setByHand] = useState<string | null>(null);
+  const errorId = useId();
+  const statusRef = useRef<HTMLParagraphElement>(null);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setStatus("");
+    setByHand(null);
+    const form = event.currentTarget;
+    const value = (name: string) => String(new FormData(form).get(name) ?? "");
+    const done = await submit(() =>
+      connectAuthorizeNet({ client_id: clientId, api_login_id: value("anet_login_id"), transaction_key: value("anet_transaction_key"), signature_key: value("anet_signature_key") }),
+    );
+    for (const name of ["anet_transaction_key", "anet_signature_key"]) (form.elements.namedItem(name) as HTMLInputElement).value = ""; // never kept on the page
+    if (!done) return;
+    setStatus("Authorize.net connected.");
+    setByHand(done.webhook);
+    statusRef.current?.focus();
+    router.refresh();
+  }
+
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3" aria-label="Connect Authorize.net">
+      <TextField label="API Login ID" id="anet_login_id" autoComplete="off" spellCheck={false} hint="In Authorize.net: Account, API Credentials and Keys." error={fieldErrors.api_login_id} />
+      <TextField label="Transaction Key" id="anet_transaction_key" type="password" autoComplete="off" hint="Make a new one on the same page and paste it here." error={fieldErrors.transaction_key} />
+      <TextField label="Signature Key" id="anet_signature_key" type="password" autoComplete="off" hint="Make a new one on the same page. It lets the app check that payment news comes from Authorize.net." error={fieldErrors.signature_key} />
+      <div>
+        <Button type="submit" disabled={busy} aria-describedby={error ? errorId : undefined}>
+          {busy ? "Connecting…" : again ? "Connect again" : "Connect"}
+        </Button>
+      </div>
+      <FormError id={errorId} message={error} />
+      <p ref={statusRef} tabIndex={-1} role="status" className="min-h-5 text-sm outline-none">
+        {status}
+        {byHand && (
+          <>
+            {" "}Authorize.net did not let the app add its webhook, so payments are not confirmed here yet. In Authorize.net, open Account, then Webhooks,
+            add this address with every payment event, and set it to active: <span className="[overflow-wrap:anywhere] font-mono">{byHand}</span>
+          </>
+        )}
+      </p>
     </form>
   );
 }

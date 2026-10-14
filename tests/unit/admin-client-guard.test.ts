@@ -60,6 +60,9 @@ const ALLOWED = [
   // Task 34a: the customer's invoice link has no user, like /s/; its page and view action call invoice_view (service role) with the token,
   // which decides everything (never a draft, never a client in Deleted)
   "src/app/(public)/i/**",
+  // Task 41: the customer's pay page has no user, like /i/; its signed token names the client, so every read goes through scopedDb for that
+  // client (and the client's own row for its name), and the hosted payment page is asked for with that client's own keys
+  "src/app/(public)/pay/**",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -171,6 +174,9 @@ const ENGINE_DIRECT_CALLS = [
   // the owners' and admins' addresses for the daily alert, by user id, through the auth admin API in the engine route only (Task 21)
   "src/app/api/engine/route.ts: auth (not a literal name)",
   "src/app/api/engine/route.ts: getUserById (not a literal name)",
+  // Task 41: the client of the Authorize.net connection whose webhook address this is, by the connection's id (then written through
+  // scopedDb only, after that connection's own signature check)
+  "src/app/api/hooks/authorizenet/[connectionId]/route.ts: from connections",
   "src/app/api/hooks/in/[publicId]/route.ts: rpc webhook_endpoint_resolve", // the endpoint and its client, by public id
   "src/app/api/hooks/resend/[publicId]/route.ts: from webhook_endpoints", // the Resend endpoint and its client, by public id (Task 58)
   // Task 25: Trifecta's own Stripe account, after the signature check. Its event ids are Trifecta's, no client's; the event's object is

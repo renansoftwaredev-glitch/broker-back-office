@@ -68,8 +68,9 @@ export const IDEMPOTENCY_KEY_MS = 24 * 3_600_000;
 // The engine stops trying an hour before that [A], so a try never meets a key the provider has just dropped (review C1).
 export const IDEMPOTENCY_SAFE_MS = IDEMPOTENCY_KEY_MS - 3_600_000;
 // Codes whose outcome cannot be known, whatever their status: Resend refused a key an earlier try used with another body, so that try may
-// have gone (review M1). Unknown, never sent again, and the run goes on.
-const LOST_CODES = new Set(["RESEND_KEY_REUSED"]);
+// have gone (review M1). Unknown, never sent again, and the run goes on. Authorize.net (Task 41): a refund or void whose answer was lost,
+// or one already being sent (it has no idempotency key, so our own request row says so).
+const LOST_CODES = new Set(["RESEND_KEY_REUSED", "ANET_OUTCOME_UNKNOWN"]);
 // Codes whose request did nothing, so any delivery may try again, whatever their 4xx status (carry 4, Task 25, ledger l.165): Stripe's
 // idempotency key still held by another request (409 idempotency_key_in_use) and 423.
 const TRANSIENT_CODES = new Set(["STRIPE_KEY_IN_USE", "STRIPE_LOCKED"]);

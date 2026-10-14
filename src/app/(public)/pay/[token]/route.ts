@@ -1,0 +1,158 @@
+import { appUrl } from "@/lib/app-url";
+import { DbError, ProviderError } from "@/lib/automation/errors";
+import { formatMoney } from "@/lib/money";
+import { anetCredentials, anetFormUrl, hostedPageToken, readPayToken } from "@/lib/payments/providers/authorizenet";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
+
+// /pay/<token> (engine Task 41, Ruling EN192 1): the customer's pay page for an invoice or payment link on the client's own Authorize.net
+// account. Authorize.net has no payment link (task-41-verify.md row 8) and its form token lives 15 minutes and must be posted (rows 2, 6,
+// 9), so the link is ours. Outside the proxy (src/proxy.ts): no sign-in, no cookies; the signed token (the client and our reference,
+// made by the server only) is the only check, and the amount is always the invoice's, never the address's. Plain HTML that works without
+// JavaScript, naming the business only, never a tool (F rule 12); it holds no card field: the card is typed on Authorize.net's page.
+//   GET   the business, what it is for, the amount due and one "Pay" button. With ?done (Authorize.net's Continue button, row 5) it
+//         thanks the customer and says the payment is being confirmed: it never marks anything paid (the signed webhook does).
+//   POST  the button: a fresh hosted page token at click time for the amount still due, and a form that posts it to Authorize.net's
+//         page (sent at once by a one-line script; the button does it without JavaScript). Nothing is written.
+// An invoice that is not open (a draft, void, a client in Deleted) or a token that does not read gets the same 404 words; a paid one says
+// so. Every answer is no-store, noindex, never framed and sends no referrer; logs carry a code and the client's id only, never the token.
+
+const HEADERS = {
+  "Cache-Control": "no-store",
+  "X-Robots-Tag": "noindex, nofollow",
+  "Referrer-Policy": "no-referrer",
+  "Content-Security-Policy": "frame-ancestors 'none'",
+  "X-Frame-Options": "DENY",
+};
+const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+const page = (status: number, title: string, main: string, script = "") =>
+  new Response(
+    `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${escape(title)}</title>
+<style>
+  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #1c1917; background: #fafaf9; }
+  main { max-width: 32rem; margin: 15vh auto 0; padding: 0 1.5rem; }
+  h1 { font-size: 1.375rem; line-height: 1.3; margin: 0 0 1.25rem; }
+  p { margin: 0 0 1rem; }
+  .note { font-size: 0.875rem; color: #57534e; }
+  button { font: inherit; font-weight: 600; min-height: 44px; padding: 0.5rem 1.25rem; border: 0; border-radius: 0.5rem; color: #fff; background: #1c1917; cursor: pointer; }
+  button:focus-visible { outline: 3px solid #2563eb; outline-offset: 3px; }
+</style>
+</head>
+<body><main>${main}</main>${script}</body>
+</html>
+`,
+    { status, headers: { ...HEADERS, "Content-Type": "text/html; charset=utf-8" } },
+  );
+
+const gone = () => page(404, "Link not active", "<h1>This payment link is no longer active.</h1>");
+const failed = (code: string, clientId?: number) => {
+  console.error("pay page failed", { code, clientId });
+  return page(500, "Something went wrong", "<h1>Something went wrong.</h1><p>Please try again.</p>");
+};
+
+type Invoice = { id: number; status: string; total_cents: number; amount_paid_cents: number; description: string | null; title: string | null; contact_id: number | null };
+type Found = { clientId: number; ref: string; token: string; db: ScopedDb; business: string; invoice: Invoice };
+
+// The token's invoice (ours, on Authorize.net) and the business's name as its invoices show it (Task 34a's setting, else the client's
+// name), or null when there is none to show. A client in Deleted shows nothing.
+async function lookup(token: string): Promise<Found | null> {
+  const ids = readPayToken(token);
+  if (!ids) return null;
+  const admin = createAdminSupabase();
+  const client = await admin.from("clients").select("name, deleted_at").eq("id", ids.clientId).maybeSingle();
+  if (client.error) throw new DbError("read the client", client.error.code);
+  if (!client.data || client.data.deleted_at !== null) return null;
+  const db = scopedDb(admin, ids.clientId);
+  const [invoice, settings] = await Promise.all([
+    db.select("invoices", "id, status, total_cents, amount_paid_cents, description, title, contact_id").eq("provider", "authorize_net").eq("provider_invoice_id", ids.ref).maybeSingle(),
+    db.select("payment_settings", "business_name").maybeSingle(),
+  ]);
+  if (invoice.error) throw new DbError("read the invoice", invoice.error.code);
+  if (settings.error) throw new DbError("read the invoice settings", settings.error.code);
+  if (!invoice.data) return null;
+  const business = (settings.data as { business_name: string | null } | null)?.business_name?.trim() || client.data.name;
+  return { clientId: ids.clientId, ref: ids.ref, token, db, business, invoice: invoice.data as Invoice };
+}
+
+const due = (invoice: Invoice) => Math.max(invoice.total_cents - invoice.amount_paid_cents, 0);
+const payable = (invoice: Invoice) => ["open", "partially_paid"].includes(invoice.status) && due(invoice) > 0;
+const paidPage = (found: Found) => page(200, "Paid", `<h1>This is paid. Thank you.</h1><p>${escape(found.business)}</p>`);
+
+export async function GET(request: Request, { params }: RouteContext<"/pay/[token]">) {
+  let clientId: number | undefined;
+  try {
+    const found = await lookup((await params).token);
+    if (!found) return gone();
+    clientId = found.clientId;
+    const { invoice, business } = found;
+    if (invoice.status === "paid") return paidPage(found);
+    if (new URL(request.url).searchParams.has("done")) {
+      return page(200, "Thank you", `<h1>Thank you.</h1><p>Your payment to ${escape(business)} is being confirmed. You can close this page.</p>`);
+    }
+    if (!payable(invoice)) return gone();
+    const amount = escape(formatMoney(due(invoice)));
+    const what = invoice.description ?? invoice.title;
+    return page(
+      200,
+      `Pay ${business}`,
+      `<h1>Pay ${escape(business)}</h1>
+${what ? `<p>${escape(what)}</p>` : ""}<p>Amount due: <strong>${amount}</strong></p>
+<form method="post"><button type="submit">Pay ${amount}</button></form>
+<p class="note">You enter your card on the secure payment page that opens next.</p>`,
+    );
+  } catch (error) {
+    return failed(error instanceof DbError ? `DB_${error.code ?? "UNKNOWN"}` : "UNEXPECTED", clientId);
+  }
+}
+
+export async function POST(_request: Request, { params }: RouteContext<"/pay/[token]">) {
+  let clientId: number | undefined;
+  try {
+    const found = await lookup((await params).token);
+    if (!found) return gone();
+    clientId = found.clientId;
+    const { invoice, business, db } = found;
+    if (invoice.status === "paid") return paidPage(found);
+    if (!payable(invoice)) return gone();
+    let email: string | null = null;
+    if (invoice.contact_id !== null) {
+      const contact = await db.select("contacts", "email").eq("id", invoice.contact_id).maybeSingle();
+      if (contact.error) throw new DbError("read the contact", contact.error.code);
+      const address = (contact.data as { email: string | null } | null)?.email?.trim() ?? "";
+      email = /^[^\s@]{1,64}@[^\s@]{1,190}$/.test(address) ? address : null;
+    }
+    let formToken: string;
+    try {
+      const creds = await anetCredentials(db);
+      const back = appUrl(`/pay/${found.token}`);
+      formToken = await hostedPageToken(creds, {
+        amountCents: due(invoice),
+        ref: found.ref,
+        description: invoice.description ?? invoice.title ?? "Payment",
+        email,
+        business,
+        returnUrl: `${back}?done=1`,
+        cancelUrl: back,
+      });
+    } catch (error) {
+      console.error("pay page: no payment page", { code: error instanceof ProviderError ? error.code : error instanceof Error ? error.message : "UNEXPECTED", clientId });
+      return page(503, "Not available", `<h1>Payment is not available right now.</h1><p>Please try again later, or contact ${escape(business)}.</p>`);
+    }
+    return page(
+      200,
+      "Opening the payment page",
+      `<h1>Opening the secure payment page…</h1>
+<form id="pay" method="post" action="${escape(anetFormUrl())}"><input type="hidden" name="token" value="${escape(formToken)}"><button type="submit">Continue to the secure payment page</button></form>`,
+      `<script>document.getElementById("pay").submit();</script>`,
+    );
+  } catch (error) {
+    return failed(error instanceof DbError ? `DB_${error.code ?? "UNKNOWN"}` : "UNEXPECTED", clientId);
+  }
+}

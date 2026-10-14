@@ -6,6 +6,7 @@ import { DbError } from "@/lib/automation/errors";
 import { CREDIT_REPAIR_PROVIDERS } from "@/lib/funding/thresholds";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { isPaymentProvider, PAYMENT_PROVIDERS, type PaymentProviderKey } from "./capabilities";
+import { authorizeNetProvider } from "./providers/authorizenet";
 import { manualProvider } from "./providers/manual";
 import { stripeProvider } from "./providers/stripe";
 
@@ -48,7 +49,7 @@ export type PaymentProvider = {
 };
 
 // The providers built so far; each provider task adds its line.
-const BUILT: Partial<Record<PaymentProviderKey, PaymentProvider>> = { manual: manualProvider, stripe: stripeProvider /* Task 26 */ };
+const BUILT: Partial<Record<PaymentProviderKey, PaymentProvider>> = { manual: manualProvider, stripe: stripeProvider /* Task 26 */, authorize_net: authorizeNetProvider /* Task 41 */ };
 
 /** The provider behind a key, or null while it is not built. */
 export const paymentProvider = (key: PaymentProviderKey): PaymentProvider | null => BUILT[key] ?? null;
