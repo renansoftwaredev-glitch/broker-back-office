@@ -88,14 +88,14 @@ export function stepPicks(facts: PickerFacts): StepPick[] {
     .sort((a, b) => STEP_GROUPS.indexOf(a.group) - STEP_GROUPS.indexOf(b.group) || order.indexOf(a.choice) - order.indexOf(b.choice));
 }
 
-/** The picks whose title, sentence, group or search words hold every word typed (in any order, any case). */
+/** The picks whose title, sentence, group or search words hold every word typed (in any order, any case); those whose title holds them
+ *  come first ("email" finds Send an email before Send a text, whose sentence says email). */
 export function searchStepPicks<T extends { title: string; does: string; group: string; also?: string }>(picks: T[], term: string): T[] {
   const words = term.toLocaleLowerCase("en-US").split(/\s+/).filter(Boolean);
   if (!words.length) return picks;
-  return picks.filter((pick) => {
-    const text = `${pick.title} ${pick.does} ${pick.group} ${pick.also ?? ""}`.toLocaleLowerCase("en-US");
-    return words.every((word) => text.includes(word));
-  });
+  const has = (text: string) => words.every((word) => text.toLocaleLowerCase("en-US").includes(word));
+  const found = picks.filter((pick) => has(`${pick.title} ${pick.does} ${pick.group} ${pick.also ?? ""}`));
+  return [...found.filter((pick) => has(pick.title)), ...found.filter((pick) => !has(pick.title))];
 }
 
 /** A step's title in the picker's words ("Send a text"), or undefined for a step it does not list. */

@@ -30,6 +30,9 @@ test("a search reads titles, sentences and the words people use", () => {
   expect(titles("label")).toEqual(["Add a tag", "Remove a tag"]);
   expect(titles("WAIT")).toContain("Wait");
   expect(titles("zapier")).toEqual(["Send a webhook"]);
+  // a title that holds the words comes before a sentence that does
+  expect(titles("email")[0]).toBe("Send an email");
+  expect(titles("email")).toContain("Send a text");
   expect(titles(" ")).toHaveLength(picks.length);
   expect(titles("zzz")).toEqual([]);
 });

@@ -25,9 +25,11 @@ export function Picker({
   const ids = useId();
   const field = useRef<HTMLInputElement>(null);
   const [term, setTerm] = useState("");
-  const found = useMemo(() => {
+  // while searching, the group of the best match comes first (a title that holds the words before a sentence that does)
+  const [found, shownGroups] = useMemo(() => {
     const matches = searchStepPicks(items, term);
-    return groups.flatMap((group) => matches.filter((item) => item.group === group));
+    const order = term.trim() ? [...new Set(matches.map((item) => item.group))] : groups;
+    return [order.flatMap((group) => matches.filter((item) => item.group === group)), order] as const;
   }, [items, groups, term]);
   const [active, setActive] = useState(0);
   const current = found[Math.min(active, found.length - 1)];
@@ -103,7 +105,7 @@ export function Picker({
       </p>
       {found.length === 0 && <p className="meta px-5 py-4">Nothing matches. Try another word, like “text” or “wait”.</p>}
       <div id={`${ids}-list`} role="listbox" aria-label={label} className="flex flex-col gap-1 px-3 pt-3 pb-4">
-        {groups.map((group) => {
+        {shownGroups.map((group) => {
           const inGroup = found.filter((item) => item.group === group);
           if (!inGroup.length) return null;
           return (
