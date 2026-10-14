@@ -373,8 +373,10 @@ test.describe.serial("partner portal", () => {
     await expect(page.getByRole("link", { name: "Referred by Meridian Books" })).toBeVisible();
   });
 
-  // Task 94c (spec §10): the starter agreement and W-9 become the client's templates; staff send both; the partner gives their taxpayer ID
-  // in the portal (never in a document) and signs both; staff see Signed and the last 4 only, and reveal it through the vault's dialog.
+  // Task 94c (spec §10; fix round 1: EN212b, review I1): the starter agreements and W-9 become the client's templates; a partner starts on
+  // no commission and sees the agreement only; staff switch them to commission and send both; the partner gives their taxpayer ID in the
+  // portal (never in a document) and signs both; staff see Signed and the last 4 only, and reveal it through the vault's dialog. Every
+  // portal page fits 390 px with its four links visible.
   test("a partner signs the agreement and the W-9; the taxpayer ID goes only into the vault", async ({ page, browser }) => {
     test.setTimeout(240_000);
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -383,14 +385,16 @@ test.describe.serial("partner portal", () => {
     await hydrated(page);
     await page.getByText("Partner agreement and W-9", { exact: true }).click();
     await page.getByRole("button", { name: "Add the starter documents" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "starter agreement" })).toHaveText(
-      "The starter agreement and W-9 were added as templates and chosen. Have your lawyer review them before you send them.",
+    await expect(page.getByRole("status").filter({ hasText: "starter agreements" })).toHaveText(
+      "The starter agreements and W-9 were added as templates and chosen. Have your lawyer review them before you send them.",
     );
-    await expect(page.getByLabel("W-9", { exact: true }).locator("option:checked")).toHaveText("W-9 tax form (starter)");
-    await expect(page.getByLabel("Partner agreement", { exact: true }).locator("option:checked")).toHaveText("Partner agreement (starter)");
+    await expect(page.getByLabel("Partner agreement (earns commission)").locator("option:checked")).toHaveText("Partner agreement (starter)");
+    await expect(page.getByLabel("Partner agreement (no commission)").locator("option:checked")).toHaveText("Partner agreement, no commission (starter)");
+    await expect(page.getByLabel("W-9 (earns commission only)").locator("option:checked")).toHaveText("W-9 tax form (starter)");
     await axe(page);
     await shot94c(page, "staff-partners-documents-1440");
     const add = page.getByRole("region", { name: "Add a partner" });
+    await expect(add.getByRole("radio", { name: "No" })).toBeChecked(); // EN212b: no commission unless said
     await add.getByLabel("Partner name").fill("Northgate Growth");
     await add.getByLabel("Type").selectOption({ label: "Agency or consultant" });
     await add.getByLabel("Person's name").fill("Marcus Bell");
@@ -400,24 +404,57 @@ test.describe.serial("partner portal", () => {
     const invite = account.emails.find((e) => e.to.includes(MARCUS))!;
     const code = /\/partners\/([a-z0-9]+)\//.exec(invite.text)![1]!;
 
-    // staff send both
+    // no commission: the agreement only, no W-9 and no taxpayer ID
     await page.getByRole("row").filter({ hasText: "Northgate Growth" }).getByRole("link", { name: "Northgate Growth" }).click();
     await hydrated(page);
+    await expect(page.getByRole("region", { name: "Details" }).getByRole("definition").nth(3)).toHaveText("No");
     const documents = page.getByRole("region", { name: "Documents" });
-    const agreementRow = documents.getByRole("listitem").filter({ hasText: "Partner agreement" });
-    const w9Row = documents.getByRole("listitem").filter({ hasText: "W-9 tax form" });
-    await expect(agreementRow).toContainText("Not sent yet");
-    await documents.getByRole("button", { name: "Send the agreement" }).click();
-    await expect(agreementRow).toContainText("Sent ·");
-    await documents.getByRole("button", { name: "Send the W-9" }).click();
-    await expect(w9Row).toContainText("Sent ·");
-    await expect(documents).toContainText("Not given yet.");
+    await expect(documents.getByRole("listitem")).toHaveCount(1);
+    await expect(documents).toContainText("This partner earns no commission");
+    await shot94c(page, "staff-partner-documents-unpaid-1440");
 
-    // the partner, on a phone: home says what is waiting
+    // the partner, on a phone: every portal link fits at 390 px, the current one marked
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     const phone = await context.newPage();
     await phone.goto(linkIn(invite.text)!);
     await phone.getByRole("button", { name: "Sign in" }).click();
+    await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Welcome, Marcus");
+    const portal = phone.getByRole("navigation", { name: "Partner portal" });
+    for (const [name, path, shotName] of [
+      ["Home", "", "portal-home-390"],
+      ["Refer a business", "/refer", "portal-refer-390"],
+      ["My referrals", "/referrals", "portal-referrals-390"],
+      ["Documents", "/documents", "portal-documents-unpaid-390"],
+    ] as const) {
+      await portal.getByRole("link", { name }).click();
+      await expect(phone).toHaveURL(new RegExp(`/partners/${code}${path}$`));
+      for (const link of await portal.getByRole("link").all()) await expect(link).toBeInViewport();
+      await expect(portal.getByRole("link", { name })).toHaveAttribute("aria-current", "page");
+      await fits(phone, 390);
+      await axe(phone);
+      await shot94c(phone, shotName);
+    }
+    await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Your documents");
+    await expect(phone.getByRole("region", { name: "Partner agreement" })).toContainText("Not sent yet");
+    await expect(phone.getByRole("region", { name: "W-9 tax form" })).toHaveCount(0);
+
+    // staff switch Northgate to commission: the W-9 step appears, and they send both
+    await page.getByRole("region", { name: "Details" }).getByText("Change commission").click();
+    await page.getByRole("region", { name: "Details" }).getByRole("radio", { name: "Yes" }).check();
+    await page.getByRole("region", { name: "Details" }).getByRole("button", { name: "Save" }).click();
+    await expect(page.getByRole("region", { name: "Details" }).getByRole("definition").nth(3)).toHaveText("Yes");
+    const agreementRow = documents.getByRole("listitem").filter({ hasText: "Partner agreement" });
+    const w9Row = documents.getByRole("listitem").filter({ hasText: "W-9 tax form" });
+    await expect(agreementRow).toContainText("Not sent yet");
+    await documents.getByRole("button", { name: "Send the agreement" }).click();
+    await expect(agreementRow).toContainText(/Sent \w{3} \d{1,2}, \d{4} to /);
+    await expect(agreementRow).toContainText(MARCUS); // the signer the request went to (review I2)
+    await documents.getByRole("button", { name: "Send the W-9" }).click();
+    await expect(w9Row).toContainText(MARCUS);
+    await expect(documents).toContainText("Not given yet.");
+
+    // the partner: home says what is waiting
+    await portal.getByRole("link", { name: "Home" }).click();
     await expect(phone.getByText("You have 2 documents to sign.")).toBeVisible();
     await phone.getByRole("link", { name: "Open your documents" }).click();
     await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Your documents");

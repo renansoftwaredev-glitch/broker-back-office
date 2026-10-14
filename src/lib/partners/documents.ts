@@ -2,17 +2,25 @@ import { PDFDocument, rgb, StandardFonts } from "@pdfme/pdf-lib";
 import type { Field } from "@/lib/signing/fields";
 import { textToPdf } from "@/lib/signing/pdf";
 
-// The partner program's two documents (Task 94c; spec §10): the starter partner agreement and the starter W-9 certification, which an owner
-// or admin adds as signing templates in one click. Both are TEMPLATE PLACEHOLDERS for the client's lawyer to review (lawyer packet), in
+// The partner program's documents (Task 94c; spec §10): the starter partner agreement, its version without pay for a partner who earns no
+// commission (EN212), and the starter W-9 certification, which an owner or admin adds as signing templates in one click. Both are TEMPLATE PLACEHOLDERS for the client's lawyer to review (lawyer packet), in
 // plain words, with no legal claim. The taxpayer ID is never a field here: the partner types it into the portal's vault form.
 
 export const DOCUMENT_KINDS = ["agreement", "w9"] as const;
 export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
 export const DOCUMENT_WORDS: Record<DocumentKind, string> = { agreement: "Partner agreement", w9: "W-9 tax form" };
+// the starter templates: the agreement, the agreement without the pay clause (EN212), the W-9
+export const STARTER_KINDS = ["agreement", "unpaid_agreement", "w9"] as const;
+export type StarterKind = (typeof STARTER_KINDS)[number];
+const STARTER_NAMES: Record<StarterKind, string> = {
+  agreement: "Partner agreement (starter)",
+  unpaid_agreement: "Partner agreement, no commission (starter)",
+  w9: "W-9 tax form (starter)",
+};
 
 const MARK = "TEMPLATE - have your lawyer review this before you use it.";
 
-export const STARTER_TEXT: Record<DocumentKind, (program: string) => string> = {
+export const STARTER_TEXT: Record<StarterKind, (program: string) => string> = {
   agreement: (program) =>
     [
       MARK,
@@ -35,6 +43,26 @@ export const STARTER_TEXT: Record<DocumentKind, (program: string) => string> = {
       "",
       "8. Ending. Either side can end this agreement by telling the other in writing. Commissions already earned are still paid.",
     ].join("\n"),
+  unpaid_agreement: (program) =>
+    [
+      MARK,
+      "",
+      `This agreement is between ${program} and the partner who signs it (you). It says how you send business owners to ${program}.`,
+      "",
+      "1. Who you refer. You refer businesses whose owner asked to hear about funding for the business. You do not refer consumers.",
+      "",
+      `2. Consent. You refer an owner only after they agree that ${program} may contact them by email and phone. You never text an owner about funding, and you never send ${program} a Social Security, card or bank account number.`,
+      "",
+      `3. What you tell owners. You do not promise an owner that they will be approved, or any amount, rate or term. Only ${program} and its lenders decide those.`,
+      "",
+      `4. No payment. You refer businesses as a courtesy. ${program} does not pay you for referrals under this agreement. Any payment would need a new written agreement.`,
+      "",
+      "5. Your own business. You work for yourself, not as an employee or agent of the other side, and you pay your own costs.",
+      "",
+      "6. Private information. You keep the details of the businesses you refer, and anything you learn about them from us, private.",
+      "",
+      "7. Ending. Either side can end this agreement by telling the other in writing.",
+    ].join("\n"),
   w9: (program) =>
     [
       MARK,
@@ -55,8 +83,15 @@ export const STARTER_TEXT: Record<DocumentKind, (program: string) => string> = {
 
 // The signing page each document ends with: [label, kind, required]. Signature, name and date are filled by the signing itself.
 type Row = [label: string, kind: Field["kind"], required: boolean];
-const ROWS: Record<DocumentKind, Row[]> = {
+const ROWS: Record<StarterKind, Row[]> = {
   agreement: [
+    ["Partner business name", "text", true],
+    ["Your title (optional)", "text", false],
+    ["Your name", "name", true],
+    ["Signature", "signature", true],
+    ["Date signed", "date_signed", true],
+  ],
+  unpaid_agreement: [
     ["Partner business name", "text", true],
     ["Your title (optional)", "text", false],
     ["Your name", "name", true],
@@ -83,8 +118,8 @@ const BOX = 22;
 const fifth = (n: number) => Math.round(n * 1e5) / 1e5;
 
 /** A starter document: its template name and title, the PDF (the text, then a signing page) and the fields on that page for signer 1. */
-export async function starterDocument(kind: DocumentKind, program: string): Promise<{ name: string; title: string; bytes: Uint8Array; fields: Field[] }> {
-  const title = DOCUMENT_WORDS[kind];
+export async function starterDocument(kind: StarterKind, program: string): Promise<{ name: string; title: string; bytes: Uint8Array; fields: Field[] }> {
+  const title = DOCUMENT_WORDS[kind === "unpaid_agreement" ? "agreement" : kind];
   const doc = await PDFDocument.load(await textToPdf(title, STARTER_TEXT[kind](program), program), { updateMetadata: false });
   const regular = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -117,5 +152,5 @@ export async function starterDocument(kind: DocumentKind, program: string): Prom
     fields.push({ signer_position: 1, kind: fieldKind, page: doc.getPageCount(), x: fifth(MARGIN / W), y: fifth(top / H), w: fifth((W - 2 * MARGIN) / W), h: fifth(height / H), required, label, prefill: null });
     top += height + 16;
   }
-  return { name: `${title} (starter)`, title, bytes: await doc.save(), fields };
+  return { name: STARTER_NAMES[kind], title, bytes: await doc.save(), fields };
 }

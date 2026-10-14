@@ -36,6 +36,7 @@ vi.mock("next/navigation", async (original) => ({
 import { POST as signDocument } from "@/app/(public)/partners/[code]/documents/[kind]/sign/route";
 import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
 import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
+import { setPartnerCommission } from "@/lib/actions/partners";
 import { addPartnerStarterDocuments, sendPartnerDocument } from "@/lib/actions/signing";
 import { csrfFor } from "@/lib/partners/auth";
 import { saveTaxpayerId } from "@/lib/partners/document-actions";
@@ -132,16 +133,20 @@ test("nothing goes before the templates are chosen; the starter agreement and W-
   });
   const made = await addPartnerStarterDocuments({ client_id: clientId });
   if (!made.ok) throw new Error(made.error);
-  const program = ok(await admin.from("partner_programs").select("agreement_template_id, w9_template_id").eq("client_id", clientId).single(), "read the program");
-  expect(program).toEqual({ agreement_template_id: made.data.agreement, w9_template_id: made.data.w9 });
+  const program = ok(await admin.from("partner_programs").select("agreement_template_id, w9_template_id, unpaid_agreement_template_id").eq("client_id", clientId).single(), "read the program");
+  expect(program).toEqual({ agreement_template_id: made.data.agreement, w9_template_id: made.data.w9, unpaid_agreement_template_id: made.data.unpaid_agreement });
   const templates = ok(await admin.from("signing_templates").select("name, title, roles").eq("client_id", clientId).order("id"), "read the templates");
   expect(templates.map((t) => [t.name, t.title])).toEqual([
     ["Partner agreement (starter)", "Partner agreement"],
+    ["Partner agreement, no commission (starter)", "Partner agreement"],
     ["W-9 tax form (starter)", "W-9 tax form"],
   ]);
 });
 
 test("the agreement goes to the partner's new contact by email, and the partner signs it from the portal (acceptance 1, 4)", async () => {
+  // EN212b: no commission until an owner says so; Lakeshore earns it
+  expect(ok(await admin.from("partners").select("earns_commission").eq("id", partnerId).single(), "read the partner").earns_commission).toBe(false);
+  expect(await setPartnerCommission({ client_id: clientId, id: partnerId, earns_commission: true })).toEqual({ ok: true, data: { id: partnerId } });
   mail.sent.length = 0;
   const sent = await sendPartnerDocument({ client_id: clientId, partner_id: partnerId, kind: "agreement" });
   if (!sent.ok) throw new Error(sent.error);
@@ -210,7 +215,7 @@ test("the W-9: the taxpayer ID goes into the vault through the portal, sealed, o
     [`field-${await fieldId(sent.data.request_id, "City, state and ZIP code")}`]: "Miami, FL 33101",
   };
   expect((await signAt(token!, fields)).status).toBe(200);
-  expect((await partnerDocuments(code, dana.token))?.w9.state).toBe("signed");
+  expect((await partnerDocuments(code, dana.token))?.w9?.state).toBe("signed");
   const values = ok(await admin.from("signing_fields").select("value").eq("request_id", sent.data.request_id), "read the fields");
   expect(values.some((f) => /123-45-6789|3456789/.test(f.value ?? ""))).toBe(false);
 });

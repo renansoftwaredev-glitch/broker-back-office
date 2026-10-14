@@ -1,13 +1,13 @@
 import { expect, test } from "vitest";
 import { clientCopyProblem } from "@/lib/automation/content";
-import { DOCUMENT_KINDS, starterDocument, STARTER_TEXT } from "@/lib/partners/documents";
+import { STARTER_KINDS, starterDocument, STARTER_TEXT } from "@/lib/partners/documents";
 import { fieldsSchema, signersWithoutSignature } from "@/lib/signing/fields";
 import { checkPdf, stampSigned } from "@/lib/signing/pdf";
 
 // The starter partner agreement and W-9 (Task 94c; spec §10): placeholders, marked for a lawyer's review, that the e-sign can send as
 // templates. The taxpayer ID is never a field on them: it goes into the vault through the partner portal.
 
-for (const kind of DOCUMENT_KINDS) {
+for (const kind of STARTER_KINDS) {
   test(`the starter ${kind} is a PDF the e-sign accepts, with valid fields on its last page`, async () => {
     const doc = await starterDocument(kind, "Trifecta Funding");
     const checked = await checkPdf(doc.bytes);
@@ -50,4 +50,11 @@ test("the agreement makes no promise about funding and never lets a partner text
   expect(text).toMatch(/never text/i);
   expect(text).not.toMatch(/guarantee/i);
   expect(text).toMatch(/Trifecta Funding/);
+});
+
+test("the agreement for a partner who earns no commission has no pay clause (EN212)", async () => {
+  const text = STARTER_TEXT.unpaid_agreement("Trifecta Funding");
+  expect(text).toMatch(/does not pay you for referrals/);
+  expect(text).not.toMatch(/commission|W-9|taxpayer/i);
+  expect((await starterDocument("unpaid_agreement", "Trifecta Funding")).name).toBe("Partner agreement, no commission (starter)");
 });

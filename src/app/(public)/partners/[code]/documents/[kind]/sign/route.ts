@@ -22,7 +22,7 @@ export async function POST(request: Request, { params }: RouteContext<"/partners
   const docs = await partnerDocuments(code, token);
   if (!docs) return seeOther(signInPath(code));
   const doc = docs[kind];
-  if (doc.state !== "to_sign" || !doc.signer_id || !doc.expires_at || (kind === "w9" && docs.tin === null)) {
+  if (!doc || doc.state !== "to_sign" || !doc.signer_id || !doc.expires_at || (kind === "w9" && docs.tin === null)) {
     return seeOther(partnerPath(code, "/documents?error=closed"));
   }
   // the link keeps its end date; one with less than a day left gets a day (signing_issue_token's shortest)

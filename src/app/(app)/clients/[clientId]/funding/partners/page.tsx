@@ -31,7 +31,7 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
   const supabase = await createServerSupabase();
   const [powers, program, partnerRows, claimRows, templateRows] = await Promise.all([
     getClientPowers(client.id),
-    supabase.from("partner_programs").select("code, name, kind, agreement_template_id, w9_template_id").eq("client_id", client.id).maybeSingle(),
+    supabase.from("partner_programs").select("code, name, kind, agreement_template_id, w9_template_id, unpaid_agreement_template_id").eq("client_id", client.id).maybeSingle(),
     supabase.from("partners").select("id, code, name, kind, status, partner_users(name, email, last_sign_in_at)").eq("client_id", client.id).order("name"),
     // referrals of contacts the client already had, oldest first (Task 94b)
     supabase
@@ -141,13 +141,13 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
           </Collapsible>
           <Collapsible title="Partner agreement and W-9">
             <p className="max-w-prose text-sm text-muted-foreground">
-              The templates each partner gets to sign. Send them from a partner&apos;s page. Partners type their taxpayer ID into their portal, where it is
+              The templates each partner gets to sign: the agreement with or without commission, and a W-9 only for partners who earn commission. Send them from a partner&apos;s page. Partners type their taxpayer ID into their portal, where it is
               stored encrypted, never into the W-9.
             </p>
             <PartnerDocumentsForm
               clientId={client.id}
               templates={rows(templateRows, "load the templates")}
-              current={{ agreement: current.agreement_template_id, w9: current.w9_template_id }}
+              current={{ agreement: current.agreement_template_id, w9: current.w9_template_id, unpaid: current.unpaid_agreement_template_id }}
             />
           </Collapsible>
         </div>

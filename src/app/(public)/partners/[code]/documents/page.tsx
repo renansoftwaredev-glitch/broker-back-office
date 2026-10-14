@@ -20,7 +20,8 @@ const NOTES: Record<string, string> = {
   retry: "Something went wrong. Please try again.",
 };
 
-// "Your documents" (Task 94c; spec §10.3; mockups mock-partner-documents and mock-partner-documents-done): the partner agreement and the W-9.
+// "Your documents" (Task 94c; spec §10.3; mockups mock-partner-documents and mock-partner-documents-done): the partner agreement and, for a
+// partner who earns commission (EN212), the W-9.
 // Everything comes from partner_documents_read (the session's own partner). The taxpayer ID goes into the vault through TinForm and is
 // never shown here, only whether one is on file. No amounts, fees or rates.
 export default async function DocumentsPage({ params, searchParams }: PageProps<"/partners/[code]/documents">) {
@@ -32,6 +33,7 @@ export default async function DocumentsPage({ params, searchParams }: PageProps<
   const docs = await partnerDocuments(code, await cookieToken());
   if (!docs) redirect(signInPath(code));
   const note = typeof query.error === "string" ? NOTES[query.error] : undefined;
+  const w9 = docs.w9; // null when the partner earns no commission (EN212): no W-9 is asked for
   const signForm = (kind: "agreement" | "w9", label: string) => (
     <form method="post" action={partnerPath(code, `/documents/${kind}/sign`)}>
       <input type="hidden" name="csrf" value={session.csrf} />
@@ -55,7 +57,9 @@ export default async function DocumentsPage({ params, searchParams }: PageProps<
       <div className="mx-auto flex max-w-3xl flex-col gap-6">
         <div className="flex flex-col gap-1">
           <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">Your documents</h1>
-          <p className="max-w-[62ch] text-[0.9375rem] leading-6 text-muted-foreground">Sign your partner agreement and your W-9 here. We need both before we can pay you.</p>
+          <p className="max-w-[62ch] text-[0.9375rem] leading-6 text-muted-foreground">
+            {w9 ? "Sign your partner agreement and your W-9 here. We need both before we can pay you." : "Sign your partner agreement here."}
+          </p>
         </div>
         {query.saved === "1" && (
           <p role="status" className="flex items-start gap-2 rounded-lg bg-success-soft px-4 py-3 text-sm text-success">
@@ -70,38 +74,45 @@ export default async function DocumentsPage({ params, searchParams }: PageProps<
           </p>
         )}
 
-        <Card id="agreement" title="Partner agreement" about={`How referrals and commissions work between you and ${program.name}.`} state={docs.agreement.state}>
+        <Card
+          id="agreement"
+          title="Partner agreement"
+          about={w9 ? `How referrals and commissions work between you and ${program.name}.` : `How referrals work between you and ${program.name}.`}
+          state={docs.agreement.state}
+        >
           <p className="text-sm text-muted-foreground">{status(docs.agreement, "Read it, then sign. It opens on the next page.")}</p>
           {docs.agreement.state === "to_sign" && signForm("agreement", "Sign the agreement")}
         </Card>
 
-        <Card id="w9" title="W-9 tax form" about="The IRS asks us for your taxpayer ID before we pay commissions." state={docs.w9.state}>
-          {docs.w9.state === "not_sent" ? (
-            <p className="text-sm text-muted-foreground">{status(docs.w9, "")}</p>
-          ) : (
-            <ol className="flex flex-col">
-              <Step n={1} done={docs.tin !== null} title="Your taxpayer ID">
-                {docs.tin !== null ? (
-                  <p className="text-sm text-muted-foreground">{`On file (${docs.tin === "ein" ? "EIN" : "SSN"}), stored encrypted. To change it, contact ${program.name}.`}</p>
-                ) : docs.w9.state === "to_sign" ? (
-                  <TinForm action={saveTaxpayerId.bind(null, code)} csrf={session.csrf} program={program.name} />
-                ) : (
-                  <p className="text-sm text-muted-foreground">{`Not given. Ask ${program.name} to send you a new W-9.`}</p>
-                )}
-              </Step>
-              <Step n={2} done={docs.w9.state === "signed"} title="Sign the W-9">
-                {docs.w9.state === "to_sign" && docs.tin === null ? (
-                  <p className="text-sm text-muted-foreground">Save your taxpayer ID first. Then you sign a form with your name, tax type and address.</p>
-                ) : (
-                  <>
-                    <p className="text-sm text-muted-foreground">{status(docs.w9, "Your taxpayer ID is not printed on it. It opens on the next page.")}</p>
-                    {docs.w9.state === "to_sign" && signForm("w9", "Sign the W-9")}
-                  </>
-                )}
-              </Step>
-            </ol>
-          )}
-        </Card>
+        {w9 && (
+          <Card id="w9" title="W-9 tax form" about="The IRS asks us for your taxpayer ID before we pay commissions." state={w9.state}>
+            {w9.state === "not_sent" ? (
+              <p className="text-sm text-muted-foreground">{status(w9, "")}</p>
+            ) : (
+              <ol className="flex flex-col">
+                <Step n={1} done={docs.tin !== null} title="Your taxpayer ID">
+                  {docs.tin !== null ? (
+                    <p className="text-sm text-muted-foreground">{`On file (${docs.tin === "ein" ? "EIN" : "SSN"}), stored encrypted. To change it, contact ${program.name}.`}</p>
+                  ) : w9.state === "to_sign" ? (
+                    <TinForm action={saveTaxpayerId.bind(null, code)} csrf={session.csrf} program={program.name} />
+                  ) : (
+                    <p className="text-sm text-muted-foreground">{`Not given. Ask ${program.name} to send you a new W-9.`}</p>
+                  )}
+                </Step>
+                <Step n={2} done={w9.state === "signed"} title="Sign the W-9">
+                  {w9.state === "to_sign" && docs.tin === null ? (
+                    <p className="text-sm text-muted-foreground">Save your taxpayer ID first. Then you sign a form with your name, tax type and address.</p>
+                  ) : (
+                    <>
+                      <p className="text-sm text-muted-foreground">{status(w9, "Your taxpayer ID is not printed on it. It opens on the next page.")}</p>
+                      {w9.state === "to_sign" && signForm("w9", "Sign the W-9")}
+                    </>
+                  )}
+                </Step>
+              </ol>
+            )}
+          </Card>
+        )}
       </div>
     </PortalFrame>
   );

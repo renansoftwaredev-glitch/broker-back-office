@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { Collapsible } from "@/components/collapsible";
 import { Details, Section } from "@/components/contact-sections";
-import { PartnerDetailsForm, PersonForm, SendDocumentButton, SendLinkButton, StatusButton, TinReveal } from "@/components/funding/partner-forms";
+import { CommissionForm, PartnerDetailsForm, PersonForm, SendDocumentButton, SendLinkButton, StatusButton, TinReveal } from "@/components/funding/partner-forms";
 import { PartnerStatus } from "@/components/funding/partner-list";
 import { AppLink } from "@/components/app-link";
 import { CopyLink } from "@/components/partners/copy-link";
@@ -31,11 +31,11 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
     getClientPowers(client.id),
     supabase
       .from("partners")
-      .select("id, code, name, kind, status, created_at, ref_code, contact_id, agreement_request_id, w9_request_id, partner_users(id, name, email, last_sign_in_at)")
+      .select("id, code, name, kind, status, created_at, ref_code, earns_commission, contact_id, agreement_request_id, w9_request_id, partner_users(id, name, email, last_sign_in_at)")
       .eq("client_id", client.id)
       .eq("id", id)
       .maybeSingle(),
-    supabase.from("partner_programs").select("code, agreement_template_id, w9_template_id").eq("client_id", client.id).maybeSingle(),
+    supabase.from("partner_programs").select("code, agreement_template_id, w9_template_id, unpaid_agreement_template_id").eq("client_id", client.id).maybeSingle(),
     // the partner's referrals, newest first (Task 94b): staff see the deal's real stage; the partner sees only a word
     supabase
       .from("referrals")
@@ -49,11 +49,14 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
   const programRow = row(program, "load the partner program");
   const programCode = programRow?.code;
   const referrals = rows(referralRows, "load the referrals");
-  // the agreement and the W-9 (Task 94c): each one's newest request, and the taxpayer ID's kind and last 4 (never more)
-  const requestIds = [partner.agreement_request_id, partner.w9_request_id].filter((r): r is number => r !== null);
+  // the agreement and the W-9 (Task 94c): each one's newest request and who it went to, and the taxpayer ID's kind and last 4 (never more).
+  // A partner who earns no commission gets no W-9 and the agreement without pay (EN212).
+  const earns = partner.earns_commission;
+  const kinds = DOCUMENT_KINDS.filter((k) => earns || k === "agreement");
+  const requestIds = [partner.agreement_request_id, earns ? partner.w9_request_id : null].filter((r): r is number => r !== null);
   const [requestRows, tinRows] = await Promise.all([
-    requestIds.length > 0 ? supabase.from("signing_requests").select("id, status, created_at, signed_at").eq("client_id", client.id).in("id", requestIds) : null,
-    partner.contact_id
+    requestIds.length > 0 ? supabase.from("signing_requests").select("id, status, created_at, signed_at, signing_signers(email, position)").eq("client_id", client.id).in("id", requestIds) : null,
+    partner.contact_id && earns
       ? supabase.from("vault_values").select("id, kind, last4").eq("client_id", client.id).eq("contact_id", partner.contact_id).in("kind", ["ssn", "ein"]).is("disposed_at", null).order("updated_at", { ascending: false }).limit(1)
       : null,
   ]);
@@ -105,24 +108,32 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
               ["Name", partner.name],
               ["Type", kindWord(partner.kind)],
               ["Partner code", partner.code],
+              ["Earns commission", earns ? "Yes" : "No"],
             ]}
           />
           {powers.admin && (
-            <Collapsible title="Edit details" flat>
-              <PartnerDetailsForm clientId={client.id} partner={{ id: partner.id, name: partner.name, kind: partner.kind }} />
-            </Collapsible>
+            <>
+              <Collapsible title="Edit details" flat>
+                <PartnerDetailsForm clientId={client.id} partner={{ id: partner.id, name: partner.name, kind: partner.kind }} />
+              </Collapsible>
+              <Collapsible title="Change commission" flat>
+                <CommissionForm clientId={client.id} partner={{ id: partner.id, earns }} />
+              </Collapsible>
+            </>
           )}
         </Section>
         <div className="lg:col-span-2">
           <Section id="documents" title="Documents">
             <p className="meta">
-              {person ? `Sent through your e-sign to ${person.email}. Signed copies are kept in the vault.` : "Sent through your e-sign. Signed copies are kept in the vault."}
+              {earns
+                ? "Sent through your e-sign. Signed copies are kept in the vault."
+                : "Sent through your e-sign. Signed copies are kept in the vault. This partner earns no commission, so they sign the agreement without pay and no W-9 is asked for."}
             </p>
             <ul aria-label={`${partner.name}'s documents`} className="divide-y rounded-lg border">
-              {DOCUMENT_KINDS.map((kind) => {
+              {kinds.map((kind) => {
                 const requestId = kind === "agreement" ? partner.agreement_request_id : partner.w9_request_id;
                 const request = requests.find((r) => r.id === requestId) ?? null;
-                const template = kind === "agreement" ? programRow?.agreement_template_id : programRow?.w9_template_id;
+                const template = kind === "w9" ? programRow?.w9_template_id : earns ? programRow?.agreement_template_id : programRow?.unpaid_agreement_template_id;
                 const closed = !request || CLOSED.includes(request.status);
                 return (
                   <li key={kind} className="flex flex-col gap-2 px-4 py-3 [overflow-wrap:anywhere] sm:flex-row sm:items-center sm:justify-between sm:gap-x-6">
@@ -149,12 +160,13 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
                   </li>
                 );
               })}
+              {earns && (
               <li className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-x-6">
                 <div className="flex min-w-0 flex-col gap-0.5">
                   <span className="font-medium">Taxpayer ID</span>
                   <span className="meta">
                     {tin
-                      ? "Typed by the partner in their portal. Opening it needs a reason and a fresh code, and is logged."
+                      ? "On file. Opening it needs a reason and a fresh code, and is logged."
                       : "Not given yet. The partner types it in their portal once the W-9 is sent."}
                   </span>
                 </div>
@@ -168,6 +180,7 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
                   </div>
                 )}
               </li>
+              )}
             </ul>
           </Section>
         </div>
@@ -244,8 +257,15 @@ const REQUEST_WORDS: Record<string, string> = {
 };
 
 // Where a partner's document stands, in words, with its date (Task 94c).
-function documentLine(request: { status: string; created_at: string; signed_at: string | null } | null, timeZone: string, hasTemplate: boolean): string {
+// The email is the signer's on the request (review I2), which may be an earlier sign-in email.
+function documentLine(
+  request: { status: string; created_at: string; signed_at: string | null; signing_signers: { email: string | null; position: number }[] } | null,
+  timeZone: string,
+  hasTemplate: boolean,
+): string {
   if (!request) return hasTemplate ? "Not sent yet" : "Not sent yet. Choose its template under Partner agreement and W-9 on Partners.";
-  if (request.status === "signed" && request.signed_at) return `Signed ${added(request.signed_at, timeZone)}`;
-  return `${REQUEST_WORDS[request.status] ?? request.status} · sent ${added(request.created_at, timeZone)}`;
+  const to = request.signing_signers.find((s) => s.position === 1)?.email;
+  if (request.status === "signed" && request.signed_at) return `Signed ${added(request.signed_at, timeZone)}${to ? ` by ${to}` : ""}`;
+  const sent = `${added(request.created_at, timeZone)}${to ? ` to ${to}` : ""}`;
+  return request.status === "sent" ? `Sent ${sent}` : `${REQUEST_WORDS[request.status] ?? request.status} · sent ${sent}`;
 }

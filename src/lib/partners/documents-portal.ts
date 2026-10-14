@@ -8,7 +8,16 @@ import { isProgramCode } from "./auth";
 // under the vault's context) and are never put in a page.
 
 export type DocumentState = { state: "not_sent" | "to_sign" | "signed" | "closed"; signed_at?: string | null; signer_id?: number; expires_at?: string };
-export type PartnerDocuments = { client_id: number; contact_id: number | null; agreement: DocumentState; w9: DocumentState; tin: "ssn" | "ein" | null };
+// w9 and tin are null for a partner who earns no commission (EN212): no W-9 is asked for. A document of another person (an earlier
+// sign-in email) reads "closed" (review I2).
+export type PartnerDocuments = {
+  client_id: number;
+  contact_id: number | null;
+  earns_commission: boolean;
+  agreement: DocumentState;
+  w9: DocumentState | null;
+  tin: "ssn" | "ein" | null;
+};
 
 export async function partnerDocuments(code: string, sessionToken: string): Promise<PartnerDocuments | null> {
   if (!isProgramCode(code) || !isLinkToken(sessionToken)) return null;
@@ -19,4 +28,4 @@ export async function partnerDocuments(code: string, sessionToken: string): Prom
 
 /** Documents waiting for the partner: to sign, or (the W-9) a taxpayer ID still to give. */
 export const documentsToDo = (d: PartnerDocuments): number =>
-  (d.agreement.state === "to_sign" ? 1 : 0) + (d.w9.state === "to_sign" || (d.w9.state !== "not_sent" && d.tin === null) ? 1 : 0);
+  (d.agreement.state === "to_sign" ? 1 : 0) + (d.w9 && (d.w9.state === "to_sign" || (d.w9.state !== "not_sent" && d.w9.state !== "closed" && d.tin === null)) ? 1 : 0);

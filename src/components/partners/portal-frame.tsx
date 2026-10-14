@@ -39,11 +39,12 @@ export function PublicFrame({ children }: { children: ReactNode }) {
 }
 
 export type PortalPage = "home" | "refer" | "referrals" | "documents";
-const LINKS: [PortalPage, string, string, typeof House][] = [
-  ["home", "Home", "", House],
-  ["refer", "Refer a business", "/refer", Send],
-  ["referrals", "My referrals", "/referrals", List],
-  ["documents", "Documents", "/documents", FilePenLine], // Task 94c
+// [page, label, the label below 640 px (the four fit at 390 px: Task 94c review I1), path, icon]
+const LINKS: [PortalPage, string, string, string, typeof House][] = [
+  ["home", "Home", "Home", "", House],
+  ["refer", "Refer a business", "Refer", "/refer", Send],
+  ["referrals", "My referrals", "Referrals", "/referrals", List],
+  ["documents", "Documents", "Documents", "/documents", FilePenLine], // Task 94c
 ];
 
 /** A signed-in page: the header (logo, program, the person, Sign out), the portal's links, then the page. */
@@ -77,17 +78,20 @@ export function PortalFrame({
           </form>
         </div>
       </header>
-      <nav aria-label="Partner portal" className="overflow-x-auto border-b bg-card px-2 md:px-6">
-        <ul className="flex gap-1">
-          {LINKS.map(([page, label, path, Icon]) => (
-            <li key={page}>
+      <nav aria-label="Partner portal" className="border-b bg-card px-1 sm:px-2 md:px-6">
+        {/* below 640 px: four equal columns, the icon over a short word, so every link and the current one show at 390 px */}
+        <ul className="grid grid-cols-4 sm:flex sm:gap-1">
+          {LINKS.map(([page, label, short, path, Icon]) => (
+            <li key={page} className="min-w-0">
               <Link
                 href={`/partners/${code}${path}`}
                 aria-current={page === current ? "page" : undefined}
-                className="-mb-px inline-flex h-11 items-center gap-2 border-b-2 border-transparent px-3 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:border-brand aria-[current=page]:text-foreground"
+                aria-label={label} // the full name on every width; the short word is part of it (WCAG 2.5.3)
+                className="-mb-px flex h-14 flex-col items-center justify-center gap-1 border-b-2 border-transparent px-1 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:border-brand aria-[current=page]:text-foreground sm:h-11 sm:flex-row sm:gap-2 sm:px-3 sm:text-sm"
               >
                 <Icon aria-hidden="true" className="size-4 shrink-0" />
-                {label}
+                <span className="sm:hidden">{short}</span>
+                <span className="hidden sm:inline">{label}</span>
               </Link>
             </li>
           ))}

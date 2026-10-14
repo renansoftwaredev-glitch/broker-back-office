@@ -62,6 +62,8 @@ const addSchema = z.object({
   kind,
   person: plain("person's name", 200),
   email,
+  // EN212b: the form starts on No; owners and admins say Yes per partner
+  earns_commission: z.boolean({ error: "Choose whether this partner earns commission" }),
 });
 
 /** Adds a partner and the person who signs in for it, then emails that person a sign-in link. */
@@ -75,6 +77,7 @@ export async function addPartner(input: z.input<typeof addSchema>): Promise<Acti
       p_kind: data.kind,
       p_person_name: data.person,
       p_email: data.email,
+      p_earns_commission: data.earns_commission,
     });
     if (error) throw dbFailure(error, "add the partner");
     const ids = made as { partner_id: number; user_id: number };
@@ -148,7 +151,12 @@ export async function decidePartnerClaim(input: z.input<typeof claimSchema>): Pr
   });
 }
 
-const documentsSchema = z.object({ client_id: recordId(), agreement_template_id: recordId().nullable(), w9_template_id: recordId().nullable() });
+const documentsSchema = z.object({
+  client_id: recordId(),
+  agreement_template_id: recordId().nullable(),
+  w9_template_id: recordId().nullable(),
+  unpaid_agreement_template_id: recordId().nullable(),
+});
 
 /** The templates the program sends as the partner agreement and the W-9 (Task 94c): owners and admins; none leaves it unset. Audited. */
 export async function savePartnerDocuments(input: z.input<typeof documentsSchema>): Promise<ActionResult<{ saved: true }>> {
@@ -158,9 +166,22 @@ export async function savePartnerDocuments(input: z.input<typeof documentsSchema
       p_client_id: data.client_id,
       p_agreement_template_id: data.agreement_template_id as number, // null unsets it (the generated type cannot say a bigint argument may be null)
       p_w9_template_id: data.w9_template_id as number,
+      p_unpaid_agreement_template_id: data.unpaid_agreement_template_id as number,
     });
     if (error?.code === "22023") throw fail("Choose one of this client's templates.");
     if (error) throw dbFailure(error, "save the partner documents");
     return { ok: true, data: { saved: true } };
+  });
+}
+
+const commissionSchema = z.object({ client_id: recordId(), id: recordId(), earns_commission: z.boolean({ error: "Choose Yes or No" }) });
+
+/** Whether a partner earns commission (EN212; owners and admins; audited). No: no W-9 is asked for, and the agreement has no pay clause. */
+export async function setPartnerCommission(input: z.input<typeof commissionSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(commissionSchema, input);
+    const { error } = await supabase.rpc("partner_set_commission", { p_client_id: data.client_id, p_partner_id: data.id, p_earns: data.earns_commission });
+    if (error) throw dbFailure(error, "change whether the partner earns commission");
+    return { ok: true, data: { id: data.id } }; // data, never null: useSubmit reads null as a failure
   });
 }

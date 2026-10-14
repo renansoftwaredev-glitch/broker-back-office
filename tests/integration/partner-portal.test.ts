@@ -90,7 +90,7 @@ afterAll(async () => {
 });
 
 test("an owner adds a partner; the person gets an invite with a sign-in link", async () => {
-  const added = await addPartner({ client_id: clientId, name: "Lakeshore Capital", kind: "iso", person: "Dana Whitfield", email: realEmail.toUpperCase() });
+  const added = await addPartner({ client_id: clientId, name: "Lakeshore Capital", kind: "iso", person: "Dana Whitfield", email: realEmail.toUpperCase(), earns_commission: false });
   expect(added).toMatchObject({ ok: true, data: { email: "sent" } });
   const [invite] = emailsTo(realEmail);
   expect(invite?.subject).toBe("Trifecta Funding added you as a partner");

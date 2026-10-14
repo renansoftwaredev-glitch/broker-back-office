@@ -9,7 +9,7 @@ import { VaultOpenDialog } from "@/components/funding/vault-open-dialog";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { addPartner, decidePartnerClaim, type LinkOutcome, savePartnerDocuments, savePartnerProgram, sendPartnerSignInLink, setPartnerStatus, updatePartner, updatePartnerPerson } from "@/lib/actions/partners";
+import { addPartner, decidePartnerClaim, type LinkOutcome, savePartnerDocuments, savePartnerProgram, sendPartnerSignInLink, setPartnerCommission, setPartnerStatus, updatePartner, updatePartnerPerson } from "@/lib/actions/partners";
 import { addPartnerStarterDocuments, sendPartnerDocument } from "@/lib/actions/signing";
 import type { DocumentKind } from "@/lib/partners/documents";
 import { PARTNER_KINDS, PROGRAM_KINDS } from "@/lib/partners/auth";
@@ -82,7 +82,14 @@ export function AddPartnerForm({ clientId }: { clientId: number }) {
     setStatus("");
     const to = text(form, "partner_email").trim();
     const added = await submit(() =>
-      addPartner({ client_id: clientId, name: text(form, "partner_name"), kind: text(form, "partner_kind"), person: text(form, "partner_person"), email: to }),
+      addPartner({
+        client_id: clientId,
+        name: text(form, "partner_name"),
+        kind: text(form, "partner_kind"),
+        person: text(form, "partner_person"),
+        email: to,
+        earns_commission: text(form, "earns_commission") === "yes",
+      }),
     );
     if (!added) return;
     form.reset();
@@ -101,6 +108,9 @@ export function AddPartnerForm({ clientId }: { clientId: number }) {
       </SelectField>
       <TextField label="Person's name" id="partner_person" required maxLength={200} autoComplete="off" hint="The person who signs in." error={fieldErrors.person} />
       <TextField label="Person's email" id="partner_email" type="email" required maxLength={254} autoComplete="off" error={fieldErrors.email} />
+      <div className="sm:col-span-2">
+        <CommissionChoice id="add" value={false} error={fieldErrors.earns_commission} />
+      </div>
       <div className="flex flex-col gap-3 sm:col-span-2">
         <FormError id="add-partner-error" message={error} />
         <div>
@@ -110,6 +120,55 @@ export function AddPartnerForm({ clientId }: { clientId: number }) {
           </Button>
         </div>
         <Status message={status} />
+      </div>
+    </form>
+  );
+}
+
+/** "Earns commission" (EN212, EN212b): Yes or No, No to start. No: no W-9 is asked for, and the agreement has no pay clause. */
+function CommissionChoice({ id, value, error }: { id: string; value: boolean; error?: string }) {
+  const radio = "flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border bg-card px-4 text-sm has-[:checked]:border-primary has-[:checked]:ring-1 has-[:checked]:ring-primary";
+  return (
+    <fieldset className="flex flex-col gap-2" aria-describedby={`${id}-commission-hint${error ? ` ${id}-commission-error` : ""}`}>
+      <legend className="mb-1 text-sm font-medium">Earns commission</legend>
+      <div className="flex flex-wrap gap-2">
+        <label className={radio}>
+          <input type="radio" name="earns_commission" value="no" defaultChecked={!value} className="size-4 accent-primary" />
+          No
+        </label>
+        <label className={radio}>
+          <input type="radio" name="earns_commission" value="yes" defaultChecked={value} className="size-4 accent-primary" />
+          Yes
+        </label>
+      </div>
+      <p id={`${id}-commission-hint`} className="text-sm text-muted-foreground">
+        Yes: they sign the agreement with commission and give a W-9. No: they sign the agreement without pay, and no tax form is asked for.
+      </p>
+      <FormError id={`${id}-commission-error`} message={error ?? null} />
+    </fieldset>
+  );
+}
+
+/** Change whether a partner earns commission (owners and admins; audited). */
+export function CommissionForm({ clientId, partner }: { clientId: number; partner: { id: number; earns: boolean } }) {
+  const router = useRouter();
+  const close = useCloseCollapsible();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!(await submit(() => setPartnerCommission({ client_id: clientId, id: partner.id, earns_commission: text(form, "earns_commission") === "yes" })))) return;
+    close();
+    router.refresh();
+  }
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
+      <CommissionChoice id="edit" value={partner.earns} error={fieldErrors.earns_commission} />
+      <FormError id="commission-error" message={error} />
+      <div>
+        <Button type="submit" disabled={busy}>
+          Save
+        </Button>
       </div>
     </form>
   );
@@ -453,7 +512,7 @@ export function TinReveal({ id, kind }: { id: number; kind: string }) {
 }
 
 /** Program settings: which templates go out as the partner agreement and the W-9, or Trifecta's starter ones in one click. */
-export function PartnerDocumentsForm({ clientId, templates, current }: { clientId: number; templates: { id: number; name: string }[]; current: { agreement: number | null; w9: number | null } }) {
+export function PartnerDocumentsForm({ clientId, templates, current }: { clientId: number; templates: { id: number; name: string }[]; current: { agreement: number | null; w9: number | null; unpaid: number | null } }) {
   const router = useRouter();
   const { formRef, busy, error, submit } = useSubmit();
   const starter = useSubmit();
@@ -463,7 +522,14 @@ export function PartnerDocumentsForm({ clientId, templates, current }: { clientI
     event.preventDefault();
     const form = event.currentTarget;
     setStatus("");
-    const saved = await submit(() => savePartnerDocuments({ client_id: clientId, agreement_template_id: id(form, "agreement_template"), w9_template_id: id(form, "w9_template") }));
+    const saved = await submit(() =>
+      savePartnerDocuments({
+        client_id: clientId,
+        agreement_template_id: id(form, "agreement_template"),
+        w9_template_id: id(form, "w9_template"),
+        unpaid_agreement_template_id: id(form, "unpaid_agreement_template"),
+      }),
+    );
     if (saved) {
       setStatus("Partner documents saved.");
       router.refresh();
@@ -473,7 +539,7 @@ export function PartnerDocumentsForm({ clientId, templates, current }: { clientI
     setStatus("");
     const made = await starter.submit(() => addPartnerStarterDocuments({ client_id: clientId }));
     if (made) {
-      setStatus("The starter agreement and W-9 were added as templates and chosen. Have your lawyer review them before you send them.");
+      setStatus("The starter agreements and W-9 were added as templates and chosen. Have your lawyer review them before you send them.");
       router.refresh();
     }
   }
@@ -490,8 +556,9 @@ export function PartnerDocumentsForm({ clientId, templates, current }: { clientI
   return (
     <div className="flex max-w-xl flex-col gap-4">
       <form ref={formRef} method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
-        {select("agreement_template", "Partner agreement", current.agreement)}
-        {select("w9_template", "W-9", current.w9)}
+        {select("agreement_template", "Partner agreement (earns commission)", current.agreement)}
+        {select("unpaid_agreement_template", "Partner agreement (no commission)", current.unpaid)}
+        {select("w9_template", "W-9 (earns commission only)", current.w9)}
         <FormError id="partner-documents-error" message={error} />
         <div>
           <Button type="submit" disabled={busy}>
@@ -501,7 +568,8 @@ export function PartnerDocumentsForm({ clientId, templates, current }: { clientI
       </form>
       <div className="flex flex-col items-start gap-2 border-t pt-4">
         <p className="text-sm text-muted-foreground">
-          No templates yet? Add Trifecta&apos;s starter agreement and W-9. They are placeholders: have your lawyer review them before you send them.
+          No templates yet? Add Trifecta&apos;s starter agreements (with and without commission) and W-9. They are placeholders: have your lawyer review them
+          before you send them.
         </p>
         <Button type="button" variant="outline" disabled={starter.busy} onClick={addStarter}>
           <FilePlus2 aria-hidden="true" />

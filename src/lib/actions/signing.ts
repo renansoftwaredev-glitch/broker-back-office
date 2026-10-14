@@ -9,7 +9,7 @@ import { type Field, fieldsSchema, missingPrefill, prefillValues, signersWithout
 import { checkPdf, type StampField, stampSigned, textToPdf } from "@/lib/signing/pdf";
 import { type Roles, rolesSchema } from "@/lib/signing/signers";
 import { bytea, putSealed, readSealed, sha256Hex } from "@/lib/signing/store";
-import { DOCUMENT_KINDS, type DocumentKind, starterDocument } from "@/lib/partners/documents";
+import { DOCUMENT_KINDS, type DocumentKind, STARTER_KINDS, type StarterKind, starterDocument } from "@/lib/partners/documents";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { seal } from "@/lib/vault/crypto";
@@ -515,10 +515,10 @@ export async function sendPartnerDocument(input: { client_id: number; partner_id
 const starterSchema = z.object({ client_id: recordId() });
 
 /**
- * "Add the starter documents" (owners and admins): Trifecta's starter partner agreement and W-9 (placeholders for the client's lawyer to
+ * "Add the starter documents" (owners and admins): Trifecta's starter partner agreement, its version without pay (EN212) and W-9 (placeholders for the client's lawyer to
  * review) become two of the client's templates, through the same path as a typed document and a saved template, and the program's choice.
  */
-export async function addPartnerStarterDocuments(input: { client_id: number }): Promise<ActionResult<{ agreement: number; w9: number }>> {
+export async function addPartnerStarterDocuments(input: { client_id: number }): Promise<ActionResult<Record<StarterKind, number>>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(starterSchema, input);
     await requireClientAdmin(supabase, userId, data.client_id);
@@ -526,8 +526,8 @@ export async function addPartnerStarterDocuments(input: { client_id: number }): 
     if (programError) throw dbFailure(programError, "read the partner program");
     if (!program) throw fail(message("PD001"));
     const admin = createAdminSupabase();
-    const ids: Partial<Record<DocumentKind, number>> = {};
-    for (const kind of DOCUMENT_KINDS) {
+    const ids: Partial<Record<StarterKind, number>> = {};
+    for (const kind of STARTER_KINDS) {
       const doc = await starterDocument(kind, program.name);
       // a template's file belongs to no contact or deal (the generated type cannot say a bigint argument may be null)
       const documentId = await storeText(supabase, admin, { client_id: data.client_id, contact_id: null as unknown as number, opportunity_id: null }, doc.bytes);
@@ -546,8 +546,13 @@ export async function addPartnerStarterDocuments(input: { client_id: number }): 
       if (!saved.ok) return saved;
       ids[kind] = saved.data.template_id;
     }
-    const { error } = await supabase.rpc("partner_documents_save", { p_client_id: data.client_id, p_agreement_template_id: ids.agreement!, p_w9_template_id: ids.w9! });
+    const { error } = await supabase.rpc("partner_documents_save", {
+      p_client_id: data.client_id,
+      p_agreement_template_id: ids.agreement!,
+      p_w9_template_id: ids.w9!,
+      p_unpaid_agreement_template_id: ids.unpaid_agreement!,
+    });
     if (error) throw dbFailure(error, "choose the partner documents");
-    return { ok: true, data: { agreement: ids.agreement!, w9: ids.w9! } };
+    return { ok: true, data: { agreement: ids.agreement!, unpaid_agreement: ids.unpaid_agreement!, w9: ids.w9! } };
   });
 }
