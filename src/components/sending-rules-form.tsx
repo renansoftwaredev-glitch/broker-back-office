@@ -85,7 +85,7 @@ export function SendingRulesForm({
           ["Text through", TEXT_THROUGH[rules.sms_provider] ?? rules.sms_provider],
           ["Texts go out", hours],
           ["Daily limits per contact", `${rules.marketing_sms_per_day} marketing texts, ${rules.sms_per_day} texts in all`],
-          ["All messages", rules.hold_all ? "Paused (counsel hold)" : "Not paused"],
+          ["All messages", rules.hold_all ? "Paused by the owner" : "Not paused"],
           ["Held workflows", rules.held_workflow_ids.map((id) => names.get(id) ?? "A deleted workflow").join(", ") || "None"],
         ]}
       />
@@ -155,7 +155,7 @@ export function SendingRulesForm({
       <label className="flex items-start gap-2 text-sm">
         <input type="checkbox" name="hold_all" defaultChecked={rules.hold_all} aria-describedby="hold_all-hint" className={`${box} mt-0.5`} />
         <span>
-          Pause all messages for this client (counsel hold)
+          Pause all messages for this client
           <span id="hold_all-hint" className="block text-muted-foreground">Every text and email waits until you clear this. Workflows keep running their other steps.</span>
         </span>
       </label>

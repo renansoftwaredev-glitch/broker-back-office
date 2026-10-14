@@ -305,13 +305,13 @@ test.describe.serial("connections", () => {
     await expect(rules.getByLabel("Texts stop at")).toBeFocused();
     await expect(rules).toContainText("You can make the window shorter, not longer.");
     await rules.getByLabel("Texts stop at").fill("19:00");
-    await rules.getByLabel("Pause all messages for this client (counsel hold)").check();
+    await rules.getByLabel("Pause all messages for this client").check();
     await rules.getByRole("button", { name: "Save sending rules" }).click();
     await expect(rules.getByRole("status")).toHaveText("Saved the sending rules.");
     await page.reload();
     await hydrated(page);
     await expect(page.getByRole("region", { name: "Sending rules" }).getByLabel("Texts stop at")).toHaveValue("19:00");
-    await expect(page.getByRole("region", { name: "Sending rules" }).getByLabel("Pause all messages for this client (counsel hold)")).toBeChecked();
+    await expect(page.getByRole("region", { name: "Sending rules" }).getByLabel("Pause all messages for this client")).toBeChecked();
   });
 
   // Final review C-I1: the form offers only live workflows, so a save must not drop the counsel hold on one that is in Deleted; restored
