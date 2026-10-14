@@ -1127,3 +1127,5 @@ Task 95-3: re-review 1 Approved (task-95-3-re-review-1.md). Carry → Task 97 fi
 Task 95-3: complete — Task 95 (workflows redesign) complete.
 Task 97: implementer dispatched (lane 1).
 Task 94b: fix round 1 DONE 1a241bf6 (db, migration 20261014203040), 5007352f (screens). pgTAP 5148, unit 4980, int 525, typecheck/lint/build clean, types regenerated, e2e partners+design 43/43, demo:reset. Scoped re-review.
+Task 94b: re-review 1 Approved (task-94b-re-review-1.md). Carry → Task 92: opt-out guard filtered to purpose 'marketing'; keep the submitter's address in its own column; with minors 2, 9, 10. Task 94b: complete (lane 2; comes onto feat with 94a after Task 97).
+Task 94c: brief written; implementer dispatched (lane 2, feat/lane2c).
