@@ -53,6 +53,7 @@ export const REASON_TEXT: Record<string, string> = {
   MISSING_VALUE: "a value in the message is empty",
   UNKNOWN_PLACEHOLDER: "the message names a value that does not exist",
   CLIENT_COPY_CLAIM: "the message breaks the funding copy rules",
+  UNKNOWN_TEMPLATE: "the message's template no longer exists", // a queued funding or credit-repair client message (Task 72)
   CARD_NUMBER: "the message holds a card or Social Security number",
   REG_Z_TERM: "a marketing message cannot name payment terms",
   REVENUE_PROMISE: "the message promises results",

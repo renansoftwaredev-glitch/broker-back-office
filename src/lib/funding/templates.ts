@@ -70,11 +70,11 @@ export const messageProblems = (key: TemplateKey, values: Record<string, string>
 // does not carry them; they are re-exported here for the server code and the claims test.
 export { LINK_COPY } from "./link-copy";
 
-// The seam (spec §2): until the automation engine ships, a client message is a dated task, and a person sends it from their own email or
-// phone; the deal's link panel shows the body with a Copy button. Only the subject is filled, so the caller need not hold the link (its
-// token is shown once and never stored) and the task title never carries it. A claims problem in the staff-typed values comes back
-// as the action's failure, before anything is written. After the engine ships, this is where a send is queued
-// (its plan's Task 72 changes this body only).
+// The seam (spec §2). A message whose template needs the document link, or that has no contact, is a dated task, and a person sends it from
+// their own email or phone; the deal's link panel shows the body with a Copy button (EN1: the link's token is shown once and never stored).
+// Every other message is queued for the automation engine (engine Task 72: client_message_queue, without any link), which sends it within
+// the texting rules and makes this same task when it cannot. Only the subject is filled, so the caller need not hold the link and the
+// task title never carries it. A claims problem in the staff-typed values comes back as the action's failure, before anything is written.
 export async function queueClientMessage(
   supabase: Supabase,
   input: {
@@ -89,7 +89,27 @@ export async function queueClientMessage(
 ): Promise<void> {
   const problem = messageProblems(input.template, input.values)[0];
   if (problem) throw fail(problem);
-  const subject = fill(CLIENT_TEMPLATES[input.template].subject, input.values);
+  const template = CLIENT_TEMPLATES[input.template];
+  const subject = fill(template.subject, input.values);
+  if (input.contact_id !== null && !template.body.includes("{link}")) {
+    const values = Object.fromEntries(Object.entries(input.values).filter(([name]) => name !== "link"));
+    const { error } = await supabase.rpc("client_message_queue", {
+      p_client_id: input.client_id,
+      p_contact_id: input.contact_id,
+      p_opportunity_id: input.opportunity_id as number, // the generated types call every argument required; the deal may be none
+      p_template: input.template,
+      p_content_class: template.content_class,
+      p_values: values,
+      p_fallback_title: `Send the client: ${subject}`.slice(0, 200), // the column's limit
+      p_due_at: input.due_at,
+      p_assignee: input.assignee_user_id,
+    });
+    if (error) {
+      console.error("could not queue the client message", { code: error.code, message: error.message });
+      throw fail("Could not queue the message. Please try again.");
+    }
+    return;
+  }
   const { error } = await supabase.from("tasks").insert({
     client_id: input.client_id,
     contact_id: input.contact_id,

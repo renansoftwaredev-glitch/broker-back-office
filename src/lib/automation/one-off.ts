@@ -12,6 +12,7 @@ import { type EmailSender, emailSenderFor } from "@/lib/connectors/email";
 import { type SmsSender, smsSenderFor } from "@/lib/connectors/sms";
 import { recordCarrierOptOut } from "@/lib/connectors/twilio/sms";
 import type { Json, Tables } from "@/lib/database.types";
+import type { ContentClass } from "@/lib/funding/templates";
 import { formatDateTime } from "@/lib/format";
 import type { createServerSupabase } from "@/lib/supabase/server";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
@@ -81,12 +82,16 @@ export type OneOff = {
   subject: string; // email only
   body: string; // authored: placeholders allowed, the same renderer as workflows
   requestId: string;
-  userId: string;
+  userId: string | null; // null: the engine's own send (Task 72), which is no team reply
   // values the caller holds for this message only, read as {{event.<name>}} and {{invoice.pay_link}} (vars.pay_link); `masked` replaces
   // them in the stored copy
   values?: Record<string, string>;
   masked?: Record<string, string>;
-  contentClass?: "status"; // a status-only client's text (gate 2a): a status message
+  contentClass?: ContentClass; // a status-only client's text (gate 2a): status unless the caller says
+  // Task 72: subject and body are final text (F's templates, filled by renderTemplate): no placeholders are read and the copy rules are
+  // not run on them, since the caller checked the template and the staff-typed values (messageProblems, EF7), never a record's name
+  rendered?: boolean;
+  sendAnyway?: boolean; // default true (review M7: a member's own send); false: a closed day holds it too (Task 72)
 };
 
 /** sent: the sender took it (demo: a demo agency, nothing sent); a lost outcome is `unknown`. */
@@ -132,9 +137,9 @@ function prepare(db: ScopedDb, to: Recipient, message: OneOff, senders: Senders)
   const { channel } = message;
   const texts = { subject: channel === "email" ? message.subject : "", body: message.body };
   const statusOnly = isStatusOnly(to.client.pack_key);
-  if (statusOnly && Object.values(texts).some((text) => clientCopyProblem(text))) return refused("CLIENT_COPY_CLAIM");
+  if (statusOnly && !message.rendered && Object.values(texts).some((text) => clientCopyProblem(text))) return refused("CLIENT_COPY_CLAIM");
   const values = message.values ?? {};
-  const out = render(texts, context(to, values));
+  const out = message.rendered ? { ok: true as const, ...texts } : render(texts, context(to, values));
   if (!out.ok) return refused(out.code, { key: out.key });
   const stored = message.masked ? render(texts, context(to, { ...values, ...message.masked })) : out;
   if (!stored.ok) return refused(stored.code, { key: stored.key });
@@ -176,7 +181,7 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     body: stored.body,
     request_id: message.requestId,
     user_id: message.userId,
-    send_anyway: true, // review M7 (EN187): a member's own send is not held by a closed day; quiet hours, consent and caps still apply
+    send_anyway: message.sendAnyway ?? true, // review M7 (EN187): a member's own send is not held by a closed day; quiet hours, consent and caps still apply
   };
   const { data, error } = await db.rpc("message_begin", { p_contact_id: to.contactId, p_send: send as Json });
   if (error) throw new DbError("check the sending rules", error.code);

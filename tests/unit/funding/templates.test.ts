@@ -84,3 +84,43 @@ test("queueClientMessage turns a database error into the action's failure, loggi
   expect(log).toHaveBeenCalledWith("could not add the reminder task", { code: "XX000", message: "boom" });
   log.mockRestore();
 });
+
+// Task 72: the seam goes live. A template whose body needs the document link stays a staff task (EN1: the token is never stored), as does a
+// message with no contact; every other one is queued for the engine with its content class and without any link.
+const queued = { client_id: 1, contact_id: 2, opportunity_id: 3, due_at: "2026-10-11T17:00:00Z", assignee_user_id: "user-1" };
+
+test("a template that needs the link stays a staff task", async () => {
+  const fake = new FakeSupabase();
+  await queueClientMessage(fake.client() as never, { ...queued, template: "documents_missing", values: { missing: "3", total: "5", link: "https://x/d/t" } });
+  expect(fake.one("tasks.insert").payload).toMatchObject({ title: "Send the client: Documents still missing: 3 of 5", contact_id: 2 });
+  expect(fake.calls.map((c) => c.key)).toEqual(["tasks.insert"]);
+});
+
+test("other templates are queued with their content class and no link", async () => {
+  const fake = new FakeSupabase();
+  fake.ok("rpc.client_message_queue", 7);
+  await queueClientMessage(fake.client() as never, { ...queued, template: "status_update", values: { business: "B", link: "https://x/d/t" } });
+  expect(fake.calls.map((c) => c.key)).toEqual(["rpc.client_message_queue"]);
+  expect(fake.one("rpc.client_message_queue").payload).toEqual({
+    p_client_id: 1, p_contact_id: 2, p_opportunity_id: 3, p_template: "status_update", p_content_class: "status", p_values: { business: "B" },
+    p_fallback_title: "Send the client: An update on your file", p_due_at: "2026-10-11T17:00:00Z", p_assignee: "user-1",
+  });
+});
+
+test("a message with no contact stays a staff task", async () => {
+  const fake = new FakeSupabase();
+  await queueClientMessage(fake.client() as never, { ...queued, contact_id: null, template: "status_update", values: {} });
+  expect(fake.calls.map((c) => c.key)).toEqual(["tasks.insert"]);
+});
+
+test("a queue the database refuses is the action's failure, logged by code and message only", async () => {
+  const fake = new FakeSupabase();
+  fake.fail("rpc.client_message_queue", { code: "XX000", message: "boom" });
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect(await asAction(() => queueClientMessage(fake.client() as never, { ...queued, template: "status_update", values: {} }))).toEqual({
+    ok: false,
+    error: "Could not queue the message. Please try again.",
+  });
+  expect(log).toHaveBeenCalledWith("could not queue the client message", { code: "XX000", message: "boom" });
+  log.mockRestore();
+});

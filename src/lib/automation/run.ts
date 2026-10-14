@@ -4,7 +4,7 @@
 // a step, and no step function stays open across a provider call. A round that claims, starts and polls nothing ends the tick.
 // Not "server-only": the route and the integration tests import it. Service-role access is through scopedDb, one per run's or polled
 // connection's client, except the cross-client claim functions (ruling 53: engine_match_round, engine_fire_schedules, engine_claim_polls,
-// engine_claim, engine_due_alerts, signing_due_reminders) and the read of the run's client's own row by its id
+// engine_claim, engine_due_alerts, signing_due_reminders, engine_claim_client_messages) and the read of the run's client's own row by its id
 // (tests/unit/admin-client-guard.test.ts pins this list).
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Tables } from "@/lib/database.types";
@@ -19,6 +19,7 @@ import { classify, DbError } from "./errors";
 import { appUrl } from "@/lib/app-url";
 import { emailSenderFor } from "@/lib/connectors/email";
 import { remindSigner } from "@/lib/signing/mail";
+import { sendClientMessage } from "@/lib/connectors/client-messages";
 import { type SafePost, safePost } from "./net";
 import { POLL_BATCH, POLL_MIN_BUDGET_MS, pollSpec } from "./polls";
 import { publishErrors, RUN_CHECKS } from "./publish-check";
@@ -31,6 +32,8 @@ export const KICK_BUDGET_MS = 8_000;
 export const CLAIM_BATCH = 25;
 export const EVENT_BATCH = 50;
 export const REMINDER_BATCH = 20; // signing reminders claimed per tick [A]
+export const CLIENT_MESSAGE_BATCH = 10; // funding and credit-repair client messages claimed per tick (Task 72)
+const CLIENT_MESSAGE_TRIES = 5; // [A] claims of one message that end with no outcome before it becomes the staff task
 const REMINDER_MS = 1_000; // the budget one reminder is given [A]: a tick claims no more than its time left allows
 
 // The senders. Each connector task defines the interface it first needs: EmailSender lives in src/lib/connectors/email.ts (Task 21),
@@ -182,9 +185,38 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     // goes on too (speed to lead, CW-2.2). A poll may have queued events: one more round matches them.
     if (claimed.length === 0 && matched.length === 0 && fired.length === 0 && polled.length === 0 && read < EVENT_BATCH) break;
   }
+  if (Date.now() < deadline) await clientMessages();
   if (Date.now() < deadline) await reminders();
   if (alertEmails) await alerts(alertEmails);
   return totals;
+
+  // Funding and credit-repair client messages (Task 72): the due ones claimed across clients (a 120 s lease each), then each sent through
+  // its client's own scoped client (connectors/client-messages.ts). A send that stops before its outcome is recorded keeps its lease and is
+  // tried again (message_begin answers a request already made, so nothing goes twice); after CLIENT_MESSAGE_TRIES it becomes the staff
+  // task. Logs are codes and ids.
+  async function clientMessages() {
+    let due: Tables<"client_messages">[];
+    try {
+      due = await rows(admin.rpc("engine_claim_client_messages", { p_limit: CLIENT_MESSAGE_BATCH }), "claim the client messages");
+    } catch (error) {
+      return log.error("engine: client messages could not be claimed", { code: failureCode(error) });
+    }
+    for (const row of due) {
+      if (Date.now() >= deadline) break; // the rest wait for their lease to run out
+      const db = scopedDb(admin, row.client_id);
+      const ids = { clientId: row.client_id, clientMessageId: row.id };
+      try {
+        const client = await once(clients, row.client_id, () => readClient(admin, db, row.client_id));
+        await sendClientMessage({ db, providers, client }, row);
+      } catch (error) {
+        const code = failureCode(error);
+        log.error("engine: a client message stopped", { code, ...ids });
+        if (row.attempts < CLIENT_MESSAGE_TRIES) continue;
+        const gave = await db.rpc("client_message_done", { p_id: row.id, p_lock: row.locked_until!, p_status: "task", p_message_id: null as never, p_reason: code });
+        if (gave.error) log.error("engine: a client message could not be given to staff", { code: `DB_${gave.error.code}`, ...ids });
+      }
+    }
+  }
 
   // Documents & Contracts (Task 84b): the signing reminders due, claimed once each across clients (signing_due_reminders sets their time
   // first, so each due slot is used at most once, even when the email does not go), then each sent through its client's own scoped client:

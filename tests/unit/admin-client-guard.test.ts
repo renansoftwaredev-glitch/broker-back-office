@@ -187,6 +187,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/app/api/hooks/twilio/voice/[step]/route.ts: from phone_numbers", // the client that owns the called number (Task 83)
   "src/lib/automation/run.ts: from clients", // the run's client's own row, by its id
   "src/lib/automation/run.ts: rpc engine_claim",
+  "src/lib/automation/run.ts: rpc engine_claim_client_messages", // funding and credit-repair client messages due across clients (Task 72)
   "src/lib/automation/run.ts: rpc engine_claim_polls",
   "src/lib/automation/run.ts: rpc engine_due_alerts", // the daily alert's workflows across clients (Task 21)
   "src/lib/automation/run.ts: rpc engine_fire_schedules",

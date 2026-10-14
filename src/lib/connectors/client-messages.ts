@@ -1,0 +1,100 @@
+// A funding or credit-repair client's message to its customer, queued by F's queueClientMessage (src/lib/funding/templates.ts) and sent by
+// the engine's tick (engine Task 72). The order (EF7): F's claims check on the template and the staff-typed values (messageProblems, never
+// on the rendered text, so a contact named "Claude" still gets it), then renderTemplate with the business and the first name from the
+// records, then the one-off send (one-off.ts: the content gate on the rendered text, message_begin and the send gate, the send,
+// message_finish and the timeline line). A text first when the contact has a phone (gate 2a: GoHighLevel only, the message's content
+// class, a contact with a deal); a hold waits for the gate's time (quiet hours, closed days, caps); a refused text goes by email; when
+// neither can go the message becomes the same "Send the client: ..." task F gives staff. A lost outcome counts as sent and never goes again.
+import "server-only";
+import { createHash } from "node:crypto";
+import { type OneOff, type OneOffResult, type Recipient, sendOneOff } from "@/lib/automation/one-off";
+import { DbError } from "@/lib/automation/errors";
+import type { Providers } from "@/lib/automation/run";
+import type { ClientFacts } from "@/lib/automation/step";
+import type { Tables } from "@/lib/database.types";
+import { CLIENT_TEMPLATES, messageProblems, renderTemplate, type TemplateKey } from "@/lib/funding/templates";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
+
+export type ClientMessageOutcome = "sent" | "held" | "task";
+type Row = Tables<"client_messages">;
+
+// One message per row and channel, whichever tick sends it: message_begin answers an earlier request instead of sending again.
+function requestId(row: Row, channel: "sms" | "email"): string {
+  const h = createHash("sha256").update(`client-message:${row.client_id}:${row.id}:${channel}`).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${(8 | (parseInt(h[16]!, 16) & 3)).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+const strings = (values: unknown): Record<string, string> =>
+  typeof values === "object" && values !== null && !Array.isArray(values)
+    ? Object.fromEntries(Object.entries(values).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
+    : {};
+
+/** Sends one claimed message (or holds it, or makes the task) and records the outcome under the claim's lease. */
+export async function sendClientMessage(
+  ctx: { db: ScopedDb; providers: Providers; client: ClientFacts & { demo: boolean } },
+  row: Row,
+): Promise<ClientMessageOutcome> {
+  const { db, providers, client } = ctx;
+  async function done(status: ClientMessageOutcome, messageId: number | null, reason: string | null, until?: string): Promise<ClientMessageOutcome> {
+    const { error } = await db.rpc("client_message_done", {
+      p_id: row.id,
+      p_lock: row.locked_until!,
+      p_status: status,
+      // the generated types call every argument required; these may be null
+      p_message_id: messageId as number,
+      p_reason: reason as string,
+      p_until: until,
+    });
+    if (error) throw new DbError("record the client message", error.code);
+    return status;
+  }
+
+  if (!Object.hasOwn(CLIENT_TEMPLATES, row.template)) return done("task", null, "UNKNOWN_TEMPLATE");
+  const template = row.template as TemplateKey;
+  const values = strings(row.values);
+  if (messageProblems(template, values).length > 0) return done("task", null, "CLIENT_COPY_CLAIM");
+
+  const { data: contact, error } = await db.select("contacts", "first_name, last_name, email, phone").eq("id", row.contact_id).maybeSingle();
+  if (error) throw new DbError("read the contact", error.code);
+  if (!contact) return done("task", null, "NO_CONTACT");
+  const person = contact as { first_name: string | null; last_name: string | null; email: string | null; phone: string | null };
+  let text: { subject: string; body: string };
+  try {
+    text = renderTemplate(template, { ...values, business: client.name, first_name: person.first_name?.trim() ?? "" });
+  } catch {
+    return done("task", null, "MISSING_VALUE");
+  }
+
+  const to: Recipient = {
+    clientId: row.client_id,
+    contactId: row.contact_id,
+    client: { name: client.name, timezone: client.timezone, booking_url: client.bookingUrl, review_url: client.reviewUrl, pack_key: client.packKey, demo: client.demo },
+    contact: { first_name: person.first_name, last_name: person.last_name, email: person.email?.trim() || null },
+    location: client.location,
+    settings: client.settings,
+  };
+  const message = (channel: "sms" | "email"): OneOff => ({
+    channel,
+    subject: text.subject,
+    body: text.body,
+    requestId: requestId(row, channel),
+    userId: null,
+    contentClass: row.content_class as OneOff["contentClass"],
+    rendered: true,
+    sendAnyway: false, // the engine's send waits for a closed day to end
+  });
+  // the outcome of one try, or null when the next way should be tried
+  const outcome = (result: OneOffResult, last: boolean): Promise<ClientMessageOutcome> | null => {
+    if (result.ok) return done("sent", result.messageId, null);
+    if (result.code === "SEND_UNKNOWN") return done("sent", null, "SEND_UNKNOWN"); // it may have gone: never sent again
+    // a text whose contact's zone is unknown would be held a day at a time for good: the email goes instead
+    if (result.until && result.code !== "ZONE_NEEDED") return done("held", null, result.code, result.until);
+    return last ? done("task", null, result.code) : null;
+  };
+
+  if (person.phone) {
+    const texted = outcome(await sendOneOff(db, to, message("sms"), { sms: providers.sms }), false);
+    if (texted) return texted;
+  }
+  return outcome(await sendOneOff(db, to, message("email"), { email: providers.email }), true)!;
+}
