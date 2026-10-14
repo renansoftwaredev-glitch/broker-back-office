@@ -427,6 +427,38 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"client_messages": {
+                  Row: {
+                    "assignee_user_id": string | null,"attempts": number,"client_id": number,"contact_id": number,"content_class": string,"created_at": string,"due_at": string,"fallback_title": string,"id": number,"locked_until": string | null,"message_id": number | null,"opportunity_id": number | null,"reason_code": string | null,"status": string,"task_id": number | null,"template": string,"updated_at": string,"values": NonNullable<Json>
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "assignee_user_id"?: string | null,"attempts"?: number,"client_id": number,"contact_id": number,"content_class": string,"created_at"?: string,"due_at": string,"fallback_title": string,"id"?: never,"locked_until"?: string | null,"message_id"?: number | null,"opportunity_id"?: number | null,"reason_code"?: string | null,"status"?: string,"task_id"?: number | null,"template": string,"updated_at"?: string,"values"?: NonNullable<Json>
+                  }
+                  Update: {
+                    "assignee_user_id"?: string | null,"attempts"?: number,"client_id"?: number,"contact_id"?: number,"content_class"?: string,"created_at"?: string,"due_at"?: string,"fallback_title"?: string,"id"?: never,"locked_until"?: string | null,"message_id"?: number | null,"opportunity_id"?: number | null,"reason_code"?: string | null,"status"?: string,"task_id"?: number | null,"template"?: string,"updated_at"?: string,"values"?: NonNullable<Json>
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "client_messages_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "client_messages_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "client_messages_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"client_plans": {
                   Row: {
                     "addons": (string)[],"ai_tier": string | null,"client_id": number,"created_at": string,"internal": boolean,"plan_key": string | null,"updated_at": string,"updated_by": string | null
@@ -2303,6 +2335,12 @@ isOneToOne: false
 "client_internal_set":
 { Args: { "p_client_id": number,"p_internal": boolean }; Returns: undefined
                            },
+"client_message_done":
+{ Args: { "p_client_id": number,"p_id": number,"p_lock": string,"p_message_id": number,"p_reason": string,"p_status": string,"p_until"?: string }; Returns: boolean
+                           },
+"client_message_queue":
+{ Args: { "p_assignee": string,"p_client_id": number,"p_contact_id": number,"p_content_class": string,"p_due_at": string,"p_fallback_title": string,"p_opportunity_id": number,"p_template": string,"p_values": Json }; Returns: number
+                           },
 "client_module_on":
 { Args: { "p_client_id": number,"p_module": string }; Returns: boolean
                            },
@@ -2454,6 +2492,33 @@ isOneToOne: false
                           SetofOptions: {
         from: "*"
         to: "enrollments"
+        isOneToOne: false
+        isSetofReturn: true
+      } },
+"engine_claim_client_messages":
+{ Args: { "p_limit": number }; Returns: {
+              "assignee_user_id": string | null,
+"attempts": number,
+"client_id": number,
+"contact_id": number,
+"content_class": string,
+"created_at": string,
+"due_at": string,
+"fallback_title": string,
+"id": number,
+"locked_until": string | null,
+"message_id": number | null,
+"opportunity_id": number | null,
+"reason_code": string | null,
+"status": string,
+"task_id": number | null,
+"template": string,
+"updated_at": string,
+"values": NonNullable<Json>
+            }[]
+                          SetofOptions: {
+        from: "*"
+        to: "client_messages"
         isOneToOne: false
         isSetofReturn: true
       } },
