@@ -57,9 +57,9 @@ export function paymentStateWords(p: { status: string; failure_code: string | nu
 
 // One CSV cell: quoted when it holds a comma, quote or line break; a cell a spreadsheet would read as a formula (=, +, -, @, tab, return)
 // starts with ' so it stays text.
-const cell = (value: string | number | null): string => {
+export const csvCell = (value: string | number | null): string => {
   let text = value === null ? "" : String(value);
   if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 };
-export const csvText = (rows: (string | number | null)[][]): string => rows.map((row) => row.map(cell).join(",")).join("\r\n") + "\r\n";
+export const csvText = (rows: (string | number | null)[][]): string => rows.map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";

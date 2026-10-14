@@ -25,7 +25,8 @@ export const programByCode = cache(async (code: string): Promise<{ name: string;
   return data ? { name: data.name, timezone: data.clients.timezone } : null; // the client's time zone: dates on the partner's pages
 });
 
-export type PartnerSession = { person: string; email: string; partner: string; partnerCode: string; program: string; csrf: string };
+// earns: whether the partner earns commission (Task 94d: the portal's Earnings link)
+export type PartnerSession = { person: string; email: string; partner: string; partnerCode: string; program: string; earns: boolean; csrf: string };
 
 /** Who is signed in on this program (the cookie's session), or null. */
 export const readSession = cache(async (code: string): Promise<PartnerSession | null> => {
@@ -33,8 +34,10 @@ export const readSession = cache(async (code: string): Promise<PartnerSession | 
   if (!isProgramCode(code) || !isLinkToken(token)) return null;
   const { data, error } = await createAdminSupabase().rpc("partner_session_read", { p_code: code, p_session_hash: tokenHash(token) });
   if (error) throw Object.assign(new Error("Could not read the partner session"), { code: error.code });
-  const row = data as { person: string; email: string; partner: string; partner_code: string; program: string } | null;
-  return row ? { person: row.person, email: row.email, partner: row.partner, partnerCode: row.partner_code, program: row.program, csrf: csrfFor(token) } : null;
+  const row = data as { person: string; email: string; partner: string; partner_code: string; program: string; earns: boolean } | null;
+  return row
+    ? { person: row.person, email: row.email, partner: row.partner, partnerCode: row.partner_code, program: row.program, earns: row.earns === true, csrf: csrfFor(token) }
+    : null;
 });
 
 /** The session cookie's token as sent (checked by the definer that reads with it), or "". */

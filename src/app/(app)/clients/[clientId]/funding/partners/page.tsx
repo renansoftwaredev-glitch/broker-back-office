@@ -1,4 +1,4 @@
-import { BellRing, Plus, TriangleAlert, UsersRound } from "lucide-react";
+import { BellRing, Plus, TriangleAlert, UsersRound, Wallet } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Collapsible } from "@/components/collapsible";
@@ -12,6 +12,7 @@ import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load"
 import { contactName } from "@/lib/contacts/phone";
 import { formatDateTime, plural } from "@/lib/format";
 import { partnerPath } from "@/lib/partners/auth";
+import { onFileWords, type OnFile } from "@/lib/partners/commissions";
 import { businessEmail } from "@/lib/signing/mail";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -29,10 +30,10 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
   const supabase = await createServerSupabase();
-  const [powers, program, partnerRows, claimRows, templateRows] = await Promise.all([
+  const [powers, program, partnerRows, claimRows, templateRows, onFileRows] = await Promise.all([
     getClientPowers(client.id),
     supabase.from("partner_programs").select("code, name, kind, agreement_template_id, w9_template_id, unpaid_agreement_template_id").eq("client_id", client.id).maybeSingle(),
-    supabase.from("partners").select("id, code, name, kind, status, partner_users(name, email, last_sign_in_at)").eq("client_id", client.id).order("name"),
+    supabase.from("partners").select("id, code, name, kind, status, earns_commission, partner_users(name, email, last_sign_in_at)").eq("client_id", client.id).order("name"),
     // referrals of contacts the client already had, oldest first (Task 94b)
     supabase
       .from("referrals")
@@ -43,6 +44,8 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
       .limit(100),
     // the client's live signing templates, for the partner agreement and the W-9 (Task 94c)
     supabase.from("signing_templates").select("id, name").eq("client_id", client.id).is("archived_at", null).order("name"),
+    // what is on file for each partner's current person (Task 94d: the Documents column)
+    supabase.rpc("partner_documents_on_file", { p_client_id: client.id }),
   ]);
   const current = row(program, "load the partner program");
 
@@ -65,10 +68,11 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
     );
   }
 
-  const partners: PartnerRow[] = rows(partnerRows, "load the partners").map(({ partner_users, ...p }) => {
+  const onFile = new Map(rows(onFileRows, "load the partners' documents").map((f) => [f.partner_id, f as OnFile]));
+  const partners: PartnerRow[] = rows(partnerRows, "load the partners").map(({ partner_users, earns_commission, ...p }) => {
     const person = partner_users[0];
     const lastSignIn = person?.last_sign_in_at ? formatDateTime(person.last_sign_in_at, client.timezone) : "Never";
-    return { ...p, person: person ? { name: person.name, email: person.email, lastSignIn } : null };
+    return { ...p, person: person ? { name: person.name, email: person.email, lastSignIn } : null, documents: onFileWords(onFile.get(p.id), earns_commission) };
   });
   const active = partners.filter((p) => p.status === "active").length;
   const claims: Claim[] = rows(claimRows, "load the referrals to check").map((r) => ({
@@ -89,11 +93,21 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
         intro={INTRO}
         meta={partners.length > 0 ? `${plural(partners.length, "partner")} · ${active} active` : undefined}
         actions={
-          powers.admin ? (
-            <a href="#add-partner" className={buttonVariants()}>
-              <Plus aria-hidden="true" />
-              Add a partner
-            </a>
+          powers.admin || powers.money ? (
+            <>
+              {powers.money && (
+                <Link href={`/clients/${client.id}/funding/partners/commissions`} className={buttonVariants({ variant: "outline" })}>
+                  <Wallet aria-hidden="true" />
+                  Commissions
+                </Link>
+              )}
+              {powers.admin && (
+                <a href="#add-partner" className={buttonVariants()}>
+                  <Plus aria-hidden="true" />
+                  Add a partner
+                </a>
+              )}
+            </>
           ) : undefined
         }
       />

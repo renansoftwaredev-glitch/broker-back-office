@@ -53,7 +53,7 @@ export default async function DocumentsPage({ params, searchParams }: PageProps<
           : sent;
 
   return (
-    <PortalFrame code={code} current="documents" program={program.name} person={session.person} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
+    <PortalFrame code={code} current="documents" program={program.name} person={session.person} earns={session.earns} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
       <div className="mx-auto flex max-w-3xl flex-col gap-6">
         <div className="flex flex-col gap-1">
           <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">Your documents</h1>

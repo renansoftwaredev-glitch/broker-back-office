@@ -3,7 +3,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
 import { axe, type Credentials, hydrated, loginWithMfa } from "./helpers";
-import { clearPartnerSignInTries, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedEmailSender, seedKnownContact, setDealValues } from "./users";
+import { clearPartnerSignInTries, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedEmailSender, seedKnownContact, seedPaidReferralFee, setDealValues } from "./users";
 
 // The partner portal (Task 94a; spec ledger design/partner-portal-spec.md): an owner starts the program on a funding client and adds a
 // partner; the partner opens the emailed link (a scanner's GET before them does not use it up), presses Sign in and sees the empty home;
@@ -16,6 +16,7 @@ const PARTNER_EMAIL = "dana@lakeshore.example.com";
 const SHOTS_DIR = "docs/screenshots/partners"; // untracked: never staged
 const SHOTS_94B = "docs/screenshots/partners-94b"; // untracked: never staged
 const SHOTS_94C = "docs/screenshots/partners-94c"; // untracked: never staged
+const SHOTS_94D = "docs/screenshots/partners-94d"; // untracked: never staged
 const MARCUS = "marcus@northgate.example.net";
 const PRIYA = "priya@meridianbooks.example.com";
 const MARIA = "maria@gonzalezlandscaping.example.com";
@@ -42,6 +43,11 @@ async function shot94c(page: Page, name: string) {
   mkdirSync(SHOTS_94C, { recursive: true });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await page.screenshot({ path: `${SHOTS_94C}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+}
+async function shot94d(page: Page, name: string) {
+  mkdirSync(SHOTS_94D, { recursive: true });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.screenshot({ path: `${SHOTS_94D}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
 const linkIn = (text: string) => /https?:\/\/\S+\/partners\/[a-z0-9]+\/sign-in\/[A-Za-z0-9_-]{43}/.exec(text)?.[0] ?? null;
 
@@ -525,7 +531,98 @@ test.describe.serial("partner portal", () => {
     await shot94c(phone, "partner-documents-done-390");
     await phone.setViewportSize({ width: 1440, height: 900 });
     await shot94c(phone, "partner-documents-done-1440");
+
+    // Task 94d: the program rate; a paid fee from Northgate's referral makes a line; staff approve it and record the payout; the partner
+    // reads amounts and words only (never the rate, the fee, its base or the deal value)
+    const partnerUrl = page.url();
+    await page.goto(`/clients/${clientId}/funding/partners/commissions`);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Commissions");
+    await hydrated(page);
+    const rate = page.getByRole("region", { name: "Program rate" });
+    await expect(rate).toContainText("Now: No rate set");
+    await rate.getByRole("textbox", { name: "Percent" }).fill("10");
+    await rate.getByRole("button", { name: "Save rate" }).click();
+    await expect(rate).toContainText("Now: 10% of the fee");
+    await seedPaidReferralFee(clientId, "Northgate Growth", "Harbor Street Bakery", 2_500_000, 98_765_432); // a $2,500.00 fee
+    await page.reload();
+    await hydrated(page);
+    const toApprove = page.getByRole("region", { name: "To approve" });
+    const line = toApprove.getByRole("listitem").filter({ hasText: "Harbor Street Bakery" });
+    await expect(line).toContainText("$250.00");
+    await expect(line).toContainText("To approve");
+    await axe(page);
+    await shot94d(page, "staff-commissions-to-approve-1440");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fits(page, 390);
+    await shot94d(page, "staff-commissions-to-approve-390");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await line.getByRole("button", { name: "Approve Northgate Growth's line for Harbor Street Bakery" }).click();
+    await expect(toApprove).toContainText("Nothing to approve.");
+    const ready = page.getByRole("region", { name: "Ready to pay" });
+    await expect(ready).toContainText("Ready for payouts");
+    await axe(page);
+    await shot94d(page, "staff-commissions-ready-1440");
+    const payout = ready.getByRole("form", { name: "Record a payout to Northgate Growth" });
+    await payout.getByLabel("How").selectOption({ label: "Check" });
+    await payout.getByLabel("Reference (optional)").fill("Check 1042");
+    await payout.getByRole("button", { name: "Record payout of $250.00" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Payout of" })).toHaveText("Payout of $250.00 to Northgate Growth recorded.");
+    await expect(ready).toContainText("Nothing to pay.");
+    const payouts = page.getByRole("region", { name: "Payouts" });
+    await expect(payouts.getByRole("listitem").filter({ hasText: "Northgate Growth" })).toContainText("Check 1042");
+    await expect(payouts).toContainText("$250.00");
+    await axe(page);
+    await shot94d(page, "staff-commissions-paid-1440");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fits(page, 390);
+    await shot94d(page, "staff-commissions-paid-390");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const yearEnd = await page.request.get(`/clients/${clientId}/funding/partners/commissions/year-end?year=${new Date().getFullYear()}`);
+    expect(yearEnd.status()).toBe(200);
+    expect(await yearEnd.text()).toMatch(/\r\nNorthgate Growth,P-\d{4},250\.00,1,Yes\r\n/);
+
+    // the partner's Earnings: a fifth portal link, amounts and words only
+    await phone.setViewportSize({ width: 390, height: 844 });
+    await phone.goto(`/partners/${code}`);
+    await portal.getByRole("link", { name: "Earnings" }).click();
+    await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Earnings");
+    for (const link of await portal.getByRole("link").all()) await expect(link).toBeInViewport();
+    const statement = phone.getByRole("region", { name: "Statement" });
+    await expect(statement).toContainText("Harbor Street Bakery");
+    await expect(statement).toContainText("$250.00");
+    await expect(statement).toContainText("Paid");
+    await expect(phone.getByRole("region", { name: "Payments to you" })).toContainText("Check");
+    const earningsText = await phone.locator("main").innerText();
+    expect(earningsText).not.toMatch(/%|\bfees?\b|\brates?\b|\bbase\b|2,500|25,000|987,654|Check 1042/i); // EN182: never the rate, the fee, its base, the deal value or the reference
+    await axe(phone);
+    await fits(phone, 390);
+    await shot94d(phone, "partner-earnings-390");
+    await phone.setViewportSize({ width: 1440, height: 900 });
+    await shot94d(phone, "partner-earnings-1440");
+    const csv = await phone.request.get(`/partners/${code}/earnings/statement`);
+    expect(csv.headers()["content-type"]).toContain("text/csv");
+    const csvText = await csv.text();
+    expect(csvText).toContain("Harbor Street Bakery,250.00,Paid,");
+    expect(csvText).not.toMatch(/fee|rate|base|2500|25000|98765432|Check 1042/i);
     await context.close();
+
+    // staff: the partner's Commission card, and the Documents column on Partners
+    await page.goto(partnerUrl);
+    await hydrated(page);
+    const card = page.getByRole("region", { name: "Commission" });
+    await expect(card).toContainText("Rate: 10% of the fee (the program rate)");
+    await expect(card).toContainText("Payouts can be recorded.");
+    await expect(card.getByRole("listitem").filter({ hasText: "Harbor Street Bakery" })).toContainText("Paid");
+    await axe(page);
+    await shot94d(page, "staff-partner-commission-1440");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fits(page, 390);
+    await shot94d(page, "staff-partner-commission-390");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/clients/${clientId}/funding/partners`);
+    await expect(page.getByRole("row").filter({ hasText: "Northgate Growth" })).toContainText("Ready for payouts");
+    await shot94d(page, "staff-partners-documents-1440");
+    await page.goto(partnerUrl);
 
     // staff: both signed, the last 4 only, and the full number only through the vault's dialog
     await page.reload();
@@ -556,11 +653,16 @@ test.describe.serial("partner portal", () => {
     await signIn.getByRole("button", { name: "Save person" }).click();
     await expect(signIn.getByRole("definition").filter({ hasText: "ana@northgate.example.net" })).toBeVisible();
     await expect(agreementRow).toContainText(`by ${MARCUS}`);
+    // Task 94d (94c carry): the former person's taxpayer ID no longer reads "On file"
+    await expect(documents.getByRole("listitem").filter({ hasText: "Taxpayer ID" })).toContainText(`Needs a new W-9: the one on file is from ${MARCUS}, not ana@northgate.example.net.`);
     await expect(agreementRow.getByRole("button", { name: "Send a new one" })).toBeVisible();
     await expect(w9Row.getByRole("button", { name: "Send a new one" })).toBeVisible();
     await shot94c(page, "staff-partner-documents-new-person-1440");
     await agreementRow.getByRole("button", { name: "Send a new one" }).click();
     await expect(agreementRow).toContainText("to ana@northgate.example.net");
     await expect(agreementRow.getByRole("button", { name: "Send a new one" })).toHaveCount(0);
+    // Task 94d: no payout until Ana signs
+    await expect(page.getByRole("region", { name: "Commission" })).toContainText("Needs the agreement, the W-9 and the taxpayer ID before a payout can be recorded.");
+    await shot94d(page, "staff-partner-new-person-1440");
   });
 });

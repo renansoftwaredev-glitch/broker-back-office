@@ -1612,3 +1612,32 @@ export async function seedReviewRun(clientId: number, workflowId: number): Promi
     "add the run",
   );
 }
+
+// Task 94d: a referral from the partner (by name) whose deal's fee is paid, the way a money holder or a paid invoice marks it: a contact, a
+// deal in the program's first pipeline worth `valueCents`, the referral, and a fee of 10% of `baseCents` moved to invoiced, then paid. The
+// fee trigger then makes the partner's commission line. Returns the deal's id.
+export async function seedPaidReferralFee(clientId: number, partnerName: string, business: string, baseCents: number, valueCents: number): Promise<number> {
+  const db = adminClient();
+  const partner = must(await db.from("partners").select("id").eq("client_id", clientId).eq("name", partnerName).single(), "find the partner");
+  const stage = must(
+    await db.from("pipeline_stages").select("id, pipeline_id, pipelines!inner(key)").eq("client_id", clientId).eq("pipelines.key", "business_funding").eq("key", "closing").single(),
+    "find the closing stage",
+  );
+  const contact = must(await db.from("contacts").insert({ client_id: clientId, first_name: "Owner", last_name: business, email: `owner-${randomUUID().slice(0, 8)}@example.test` }).select("id").single(), "make a contact");
+  const deal = must(
+    await db.from("opportunities").insert({ client_id: clientId, pipeline_id: stage.pipeline_id, stage_id: stage.id, contact_id: contact.id, name: business, value_cents: valueCents }).select("id").single(),
+    "make a deal",
+  );
+  must(
+    await db
+      .from("referrals")
+      .insert({ client_id: clientId, partner_id: partner.id, source: "form", contact_id: contact.id, opportunity_id: deal.id, first_name: "Owner", last_name: "One", business_name: business, purpose: "Equipment", outcome: "created", consent_version: "v2", consent_sha256: "a".repeat(64) })
+      .select("id"),
+    "make the referral",
+  );
+  const fee = must(await db.from("deal_fees").insert({ client_id: clientId, opportunity_id: deal.id, base_cents: baseCents, rate_bp: 1000 }).select("id, amount_cents").single(), "make the fee");
+  must(await db.from("deal_fees").update({ status: "invoiced" }).eq("id", fee.id).select("id"), "invoice the fee");
+  const today = new Date().toISOString().slice(0, 10);
+  must(await db.from("deal_fees").update({ status: "paid", paid_on: today, paid_cents: fee.amount_cents }).eq("id", fee.id).select("id"), "pay the fee");
+  return deal.id;
+}

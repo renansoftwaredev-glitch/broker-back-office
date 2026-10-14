@@ -1,8 +1,9 @@
-import { CircleCheck, CirclePause } from "lucide-react";
+import { CircleCheck, CirclePause, CircleDashed } from "lucide-react";
 import { AppLink } from "@/components/app-link";
 import { kindWord } from "@/lib/partners/auth";
 
 // The partners table (Task 94a; mockup mock-partners-list): a table from 768 px, stacked rows below it. Status is an icon plus a word.
+// Documents (Task 94d, review deviation 8): what is on file for the person who signs in now, in words (onFileWords).
 
 export type PartnerRow = {
   id: number;
@@ -11,6 +12,7 @@ export type PartnerRow = {
   kind: string;
   status: string;
   person: { name: string; email: string; lastSignIn: string } | null; // lastSignIn: already in words ("Never" or a date)
+  documents: { ready: boolean; words: string };
 };
 
 export function PartnerStatus({ status }: { status: string }) {
@@ -26,6 +28,16 @@ export function PartnerStatus({ status }: { status: string }) {
   );
 }
 
+function Documents({ documents }: { documents: PartnerRow["documents"] }) {
+  const Icon = documents.ready ? CircleCheck : CircleDashed;
+  return (
+    <span className={`inline-flex items-start gap-1.5 text-sm ${documents.ready ? "text-success" : "text-muted-foreground"}`}>
+      <Icon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+      {documents.words}
+    </span>
+  );
+}
+
 export function PartnersTable({ clientId, partners }: { clientId: number; partners: PartnerRow[] }) {
   const href = (id: number) => `/clients/${clientId}/funding/partners/${id}`;
   return (
@@ -35,7 +47,7 @@ export function PartnersTable({ clientId, partners }: { clientId: number; partne
           <caption className="sr-only">Partners</caption>
           <thead>
             <tr>
-              {["Partner", "Type", "Person", "Last sign-in", "Status"].map((heading) => (
+              {["Partner", "Type", "Person", "Last sign-in", "Documents", "Status"].map((heading) => (
                 <th key={heading} scope="col">
                   {heading}
                 </th>
@@ -58,6 +70,9 @@ export function PartnersTable({ clientId, partners }: { clientId: number; partne
                 </td>
                 <td className="tabular-nums">{p.person?.lastSignIn}</td>
                 <td>
+                  <Documents documents={p.documents} />
+                </td>
+                <td>
                   <PartnerStatus status={p.status} />
                 </td>
               </tr>
@@ -77,6 +92,7 @@ export function PartnersTable({ clientId, partners }: { clientId: number; partne
             <p className="meta">{`${p.code} · ${kindWord(p.kind)}`}</p>
             {p.person && <p className="text-sm">{`${p.person.name} · ${p.person.email}`}</p>}
             {p.person && <p className="meta">{`Last sign-in: ${p.person.lastSignIn}`}</p>}
+            <Documents documents={p.documents} />
           </li>
         ))}
       </ul>

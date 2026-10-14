@@ -1,4 +1,4 @@
-import { FilePenLine, House, List, Send } from "lucide-react";
+import { FilePenLine, House, List, Send, Wallet } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -38,21 +38,23 @@ export function PublicFrame({ children }: { children: ReactNode }) {
   );
 }
 
-export type PortalPage = "home" | "refer" | "referrals" | "documents";
-// [page, label, the label below 640 px (the four fit at 390 px: Task 94c review I1), path, icon]
+export type PortalPage = "home" | "refer" | "referrals" | "documents" | "earnings";
+// [page, label, the label below 640 px (the five fit at 390 px: Task 94c review I1), path, icon]
 const LINKS: [PortalPage, string, string, string, typeof House][] = [
   ["home", "Home", "Home", "", House],
   ["refer", "Refer a business", "Refer", "/refer", Send],
   ["referrals", "My referrals", "Referrals", "/referrals", List],
   ["documents", "Documents", "Documents", "/documents", FilePenLine], // Task 94c
+  ["earnings", "Earnings", "Earnings", "/earnings", Wallet], // Task 94d: only for a partner who earns commission
 ];
 
-/** A signed-in page: the header (logo, program, the person, Sign out), the portal's links, then the page. */
+/** A signed-in page: the header (logo, program, the person, Sign out), the portal's links, then the page. `earns`: show Earnings. */
 export function PortalFrame({
   code,
   current,
   program,
   person,
+  earns = false,
   signOut,
   children,
 }: {
@@ -60,9 +62,11 @@ export function PortalFrame({
   current: PortalPage;
   program: string;
   person: string;
+  earns?: boolean;
   signOut: { action: string; csrf: string };
   children: ReactNode;
 }) {
+  const links = LINKS.filter(([page]) => earns || page !== "earnings");
   return (
     <>
       <header className="flex h-14 items-center gap-4 border-b bg-card px-4 md:h-16 md:px-8">
@@ -79,9 +83,9 @@ export function PortalFrame({
         </div>
       </header>
       <nav aria-label="Partner portal" className="border-b bg-card px-1 sm:px-2 md:px-6">
-        {/* below 640 px: four equal columns, the icon over a short word, so every link and the current one show at 390 px */}
-        <ul className="grid grid-cols-4 sm:flex sm:gap-1">
-          {LINKS.map(([page, label, short, path, Icon]) => (
+        {/* below 640 px: equal columns, the icon over a short word, so every link and the current one show at 390 px */}
+        <ul className={`grid ${links.length === 5 ? "grid-cols-5" : "grid-cols-4"} sm:flex sm:gap-1`}>
+          {links.map(([page, label, short, path, Icon]) => (
             <li key={page} className="min-w-0">
               <Link
                 href={`/partners/${code}${path}`}

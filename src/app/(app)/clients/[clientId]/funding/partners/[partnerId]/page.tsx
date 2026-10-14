@@ -1,10 +1,15 @@
 import { notFound } from "next/navigation";
 import { Collapsible } from "@/components/collapsible";
 import { Details, Section } from "@/components/contact-sections";
+import { ClearRuleButton, RuleForm } from "@/components/funding/commission-forms";
 import { CommissionForm, PartnerDetailsForm, PersonForm, SendDocumentButton, SendLinkButton, StatusButton, TinReveal } from "@/components/funding/partner-forms";
 import { PartnerStatus } from "@/components/funding/partner-list";
 import { AppLink } from "@/components/app-link";
 import { CopyLink } from "@/components/partners/copy-link";
+import { LineWord } from "@/components/partners/line-word";
+import { formatMoney } from "@/lib/money";
+import { onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
+import { localDate } from "@/lib/time";
 import { appUrl } from "@/lib/app-url";
 import { partnerPath } from "@/lib/partners/auth";
 import { PageHeader } from "@/components/page-header";
@@ -54,16 +59,21 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
   const earns = partner.earns_commission;
   const kinds = DOCUMENT_KINDS.filter((k) => earns || k === "agreement");
   const requestIds = [partner.agreement_request_id, earns ? partner.w9_request_id : null].filter((r): r is number => r !== null);
-  const [requestRows, tinRows] = await Promise.all([
+  const [requestRows, tinRows, contactRow, commission] = await Promise.all([
     requestIds.length > 0 ? supabase.from("signing_requests").select("id, status, created_at, signed_at, template_id, signing_signers(email, position)").eq("client_id", client.id).in("id", requestIds) : null,
     partner.contact_id && earns
       ? supabase.from("vault_values").select("id, kind, last4").eq("client_id", client.id).eq("contact_id", partner.contact_id).in("kind", ["ssn", "ein"]).is("disposed_at", null).order("updated_at", { ascending: false }).limit(1)
       : null,
+    // the stored signer's email: after a change of person the taxpayer ID on file is the former person's (Task 94d, 94c carry)
+    partner.contact_id && earns ? supabase.from("contacts").select("email").eq("client_id", client.id).eq("id", partner.contact_id).maybeSingle() : null,
+    powers.money ? loadCommission(supabase, client.id, partner.id, localDate(new Date(), client.timezone).slice(0, 4)) : null,
   ]);
   const requests = requestRows ? rows(requestRows, "load the partner's documents") : [];
   const tin = tinRows ? (rows(tinRows, "load the taxpayer ID")[0] ?? null) : null;
   const person = partner.partner_users[0] ?? null;
   const paused = partner.status === "paused";
+  const contact = contactRow ? row(contactRow, "load the partner's contact") : null;
+  const formerPerson = !!tin && !!person && (contact?.email ?? "").toLowerCase() !== person.email;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -170,12 +180,14 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
                 <div className="flex min-w-0 flex-col gap-0.5">
                   <span className="font-medium">Taxpayer ID</span>
                   <span className="meta">
-                    {tin
-                      ? "On file. Opening it needs a reason and a fresh code, and is logged."
-                      : "Not given yet. The partner types it in their portal once the W-9 is sent."}
+                    {formerPerson
+                      ? `Needs a new W-9: the one on file is from ${contact?.email ?? "an earlier person"}, not ${person?.email}.`
+                      : tin
+                        ? "On file. Opening it needs a reason and a fresh code, and is logged."
+                        : "Not given yet. The partner types it in their portal once the W-9 is sent."}
                   </span>
                 </div>
-                {tin && (
+                {tin && !formerPerson && (
                   <div className="flex items-center gap-3 text-sm">
                     <span>
                       {`${VALUE_LABELS[tin.kind as "ssn" | "ein"]} `}
@@ -189,6 +201,11 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
             </ul>
           </Section>
         </div>
+        {commission && (
+          <div className="lg:col-span-2">
+            <CommissionSection clientId={client.id} partner={{ id: partner.id, name: partner.name }} earns={earns} timeZone={client.timezone} {...commission} />
+          </div>
+        )}
         <div className="lg:col-span-2">
           <Section id="referrals" title="Referrals">
             {programCode && (
@@ -271,4 +288,97 @@ function documentLine(
   if (request.status === "signed" && request.signed_at) return `Signed ${added(request.signed_at, timeZone)}${to ? ` by ${to}` : ""}`;
   const sent = `${added(request.created_at, timeZone)}${to ? ` to ${to}` : ""}`;
   return request.status === "sent" ? `Sent ${sent}` : `${REQUEST_WORDS[request.status] ?? request.status} · sent ${sent}`;
+}
+
+// The partner's commission (Task 94d; mockup mock-staff-partner-commission), for money holders: its rate (its own or the program's), what a
+// payout still needs, what it is owed and was paid this year, and its newest lines.
+async function loadCommission(supabase: Awaited<ReturnType<typeof createServerSupabase>>, clientId: number, partnerId: number, year: string) {
+  const [rules, lines, paid, onFile] = await Promise.all([
+    supabase.from("commission_rules").select("partner_id, kind, rate_bp, flat_cents").eq("client_id", clientId).or(`partner_id.is.null,partner_id.eq.${partnerId}`),
+    supabase
+      .from("commission_lines")
+      .select("id, created_at, kind, amount_cents, status, opportunity_id, referrals(business_name)")
+      .eq("client_id", clientId)
+      .eq("partner_id", partnerId)
+      .order("created_at", { ascending: false })
+      .limit(50),
+    supabase.from("payouts").select("total_cents").eq("client_id", clientId).eq("partner_id", partnerId).gte("paid_on", `${year}-01-01`).lte("paid_on", `${year}-12-31`),
+    supabase.rpc("partner_documents_on_file", { p_client_id: clientId }),
+  ]);
+  const ruleList = rows(rules, "load the rates");
+  return {
+    own: ruleList.find((r) => r.partner_id === partnerId) ?? null,
+    program: ruleList.find((r) => r.partner_id === null) ?? null,
+    lines: rows(lines, "load the partner's commission"),
+    paidYear: rows(paid, "load the partner's payouts").reduce((s, p) => s + p.total_cents, 0),
+    year,
+    onFile: rows(onFile, "load the partner's documents").find((f) => f.partner_id === partnerId) as OnFile | undefined,
+  };
+}
+
+function CommissionSection({
+  clientId,
+  partner,
+  earns,
+
+  timeZone,
+  own,
+  program,
+  lines,
+  paidYear,
+  year,
+  onFile,
+}: Awaited<ReturnType<typeof loadCommission>> & { clientId: number; partner: { id: number; name: string }; earns: boolean; timeZone: string }) {
+  const docs = onFileWords(onFile, earns);
+  const owed = lines.filter((l) => l.status === "pending" || l.status === "approved").reduce((s, l) => s + l.amount_cents, 0);
+  return (
+    <Section id="commission" title="Commission">
+      {!earns ? (
+        <p className="meta">This partner earns no commission. Switch Earns commission to Yes under Details to set a rate and pay them.</p>
+      ) : (
+        <>
+          <p className="meta tabular-nums">{`Waiting to be paid: ${formatMoney(owed)} · Paid in ${year}: ${formatMoney(paidYear)}`}</p>
+          <p className={`rounded-lg px-4 py-3 text-sm ${docs.ready ? "bg-success-soft text-success" : "bg-warning-soft text-warning"}`}>
+            {docs.ready ? "Agreement with commission, W-9 and taxpayer ID on file. Payouts can be recorded." : `${docs.words} before a payout can be recorded.`}
+          </p>
+          <p className="text-sm">
+            {"Rate: "}
+            <span className="font-medium">{rateWords(own ?? program)}</span>
+            <span className="text-muted-foreground">{own ? " (this partner's own)" : " (the program rate)"}</span>
+          </p>
+          <div className="flex flex-col gap-3">
+            <Collapsible title={own ? "Change this partner's rate" : "Set a rate for this partner"} flat>
+              <RuleForm clientId={clientId} partnerId={partner.id} rule={own} />
+            </Collapsible>
+            {own && <ClearRuleButton clientId={clientId} partnerId={partner.id} />}
+          </div>
+        </>
+      )}
+      {lines.length > 0 && (
+        <ul aria-label={`${partner.name}'s commission lines`} className="divide-y rounded-lg border">
+          {lines.map((l) => (
+            <li key={l.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-4 py-3 [overflow-wrap:anywhere]">
+              <div className="flex min-w-0 flex-col gap-0.5">
+                {l.opportunity_id ? (
+                  <AppLink href={`/clients/${clientId}/opportunities/${l.opportunity_id}`} className="font-medium">
+                    {l.referrals?.business_name ?? "A referral"}
+                  </AppLink>
+                ) : (
+                  <span className="font-medium">{l.referrals?.business_name ?? "A referral"}</span>
+                )}
+                <span className="meta tabular-nums">{added(l.created_at, timeZone)}</span>
+              </div>
+              <div className="flex items-center gap-3">
+                <LineWord line={l} who="staff" />
+                <span className={`font-medium tabular-nums ${l.amount_cents < 0 ? "text-destructive" : ""}`}>{formatMoney(l.amount_cents)}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <AppLink href={`/clients/${clientId}/funding/partners/commissions`} className="text-sm font-medium">
+        Approve and pay on Commissions
+      </AppLink>
+    </Section>
+  );
 }

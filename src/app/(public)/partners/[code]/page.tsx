@@ -30,7 +30,7 @@ export default async function PartnerHome({ params }: PageProps<"/partners/[code
   const toDo = documentsToDo(docs);
   const first = session.person.trim().split(/\s+/)[0] ?? session.person;
   return (
-    <PortalFrame code={code} current="home" program={program.name} person={session.person} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
+    <PortalFrame code={code} current="home" program={program.name} person={session.person} earns={session.earns} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
       <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">{`Welcome, ${first}`}</h1>
       <p className="mt-1 text-[0.9375rem] leading-6 text-muted-foreground">{`This is your partner portal for ${program.name}.`}</p>
       {toDo > 0 && (
