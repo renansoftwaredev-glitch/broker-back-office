@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(53);
+select plan(55);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -141,10 +141,19 @@ select public.webhook_outcome('twilio', s) from unnest(array[500, 403, 401, 502,
 reset role;
 select is((select failures_in_row from private.webhook_health where provider = 'twilio'), 5, '5xx and 401/403 answers count in a row');
 set local role service_role;
-select public.webhook_outcome('stripe', 400);
+select public.webhook_outcome('stripe', 404);
 select throws_ok($$select public.webhook_outcome('gmail', 500)$$, '22023', null, 'an unknown provider is refused');
 reset role;
 select ok(not exists (select 1 from private.webhook_health where provider = 'stripe'), 'another 4xx is not a failure');
+-- Stripe's routes answer 400 to a missing or wrong signature (Stripe's convention), so for Stripe a 400 is a refusal: a wrong
+-- STRIPE_WEBHOOK_SECRET must raise the alert like Twilio's 403 and Resend's 401 (security review S2)
+set local role service_role;
+select public.webhook_outcome('stripe', 400);
+select public.webhook_outcome('resend', 400);
+reset role;
+select is((select failures_in_row from private.webhook_health where provider = 'stripe'), 1, 'a Stripe 400 (signature refused) counts');
+select ok(not exists (select 1 from private.webhook_health where provider = 'resend' and failures_in_row > 0), 'a Resend 400 (a bad payload after the signature) does not');
+delete from private.webhook_health where provider = 'stripe';
 
 -- ---------------------------------------------------------------- the health check
 
