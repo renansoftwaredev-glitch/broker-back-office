@@ -379,6 +379,7 @@
       grid-template-columns: auto minmax(0, 1fr) auto;
       grid-template-areas: "pick contact status" "pick step step" "pick next started";
       gap: 0.25rem 0.75rem;
+      height: auto;
       padding: 0.75rem 1rem;
       border-bottom: 1px solid var(--border);
     }
@@ -498,7 +499,8 @@
       color 150ms ease-out,
       transform 150ms ease-out;
     &:hover,
-    &:focus-visible {
+    &:focus-visible,
+    &[aria-expanded="true"] {
       background: var(--primary);
       border-color: var(--primary);
       color: var(--primary-foreground);
@@ -642,6 +644,7 @@
     & .value-chip {
       cursor: default;
       user-select: all;
+      white-space: nowrap;
     }
   }
   /* A test run's line on a card, a wait or a lane (Task 95j); a step the test did not reach says so in grey. */
