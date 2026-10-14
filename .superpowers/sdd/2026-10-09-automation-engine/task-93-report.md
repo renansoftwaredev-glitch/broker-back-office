@@ -170,3 +170,26 @@ Step 0: rebased onto feat/automation-engine bce3356 (Task 89 now bfd903c..00f297
 Commits: b64af57 (R2-1, R2-2), 7857f00 (missed-call text-back, EN189), 606691f ("Paused by the owner"), f7f1515 (call recording, card line).
 Tests: test:db 4775/93, unit 4735/189, int 472/47, typecheck/lint/build clean, gen:types no diff; whole e2e 305 passed / 2 failed (own spec expectations, fixed; re-runs 17/17 and 24) / 6 not run (re-run); demo:reset done. seed:packs needed (every pack v5, ai-agency v8).
 Concerns: send_gate, call_record, number_calls_set (new signature) and health_check re-created here, so later re-creations start from 055344/055346/055341; the three new stamps (055341-055346) may need re-stamping at the cherry-pick; the missed-call reply's email fallback can email a blocked caller; recording with simultaneous forward numbers and media auth unverified on real Twilio; lawyer-packet carries are in this report for the controller to append to progress.md.
+
+## Fix round 1 (review I1, I2, M1–M3)
+
+Commit **fa21bbe** fix(engine): missed-call alert and call-back task first, then one text-only reply with its own STOP line; a transactional opt-out is never overridden (Task 93 review I1, I2, M1-M3; EN197).
+
+- I1: `missed_call_text_back` is now internal_notice -> create_task -> send_sms -> wait 20 minutes. A held text (quiet hours, closed day, zone needed, caps) no longer delays the alert or the task. Content test shape updated. New integration test: a missed call in quiet hours gives the alert and the task at once; the text is not sent and the run waits on `n_sorry001` with QUIET_HOURS. It was seen failing on the old template ("expected [] to deeply equal [ Array(1) ]").
+- I2: the reply's `email_fallback` is removed. A blocked text goes on (`on_fail: continue`; OPTED_OUT and DND already go on). content.test exempts `missed_call_text_back` by name from "every text has an email fallback" (count back to packs x 10).
+- M1: migration `20261014124901_missed_call_consent_transactional.sql` (`npx supabase migration new`). `call_record` is re-created from 055346's body with one added condition: skip when the latest **transactional** SMS consent is revoked. Grants restated. pgTAP +1 in text_back.test.sql: a caller with transactional revoked and a later marketing grant gets no consent row. It was seen failing first (test 19).
+- M2: the body is now "Sorry we missed your call at {{business.name}}. How can we help? Reply STOP to opt out." `contentCheck` only appends when "reply stop" is missing. The integration test asserts the sent body ends with that line and holds exactly one "Reply STOP".
+- M3: publish-check: in a workflow whose triggers are all Missed call, only the first text step may be a transactional reply, and only if no wait comes before it. Any other text step there gets CALL_TRIGGER_SMS with "A workflow started by Missed call sends one text, before any wait: this one sends another or sends it after a wait." Unit tests: a second text refused; a text after a wait refused; text then wait allowed; the words. All seen failing first (3).
+- Not touched: health_check (the controller rebuilds it from feat's 095729 body). M4 is in the lawyer packet (EN197).
+- Packs: v5 / ai-agency v8 edited in place (unreleased; no further bump). Locally: db reset, seed:packs, demo:seed. **seed:packs still needed on staging.**
+- Tests: test:db 4776 / 93 PASS; unit 4742 / 189; int 473 / 47; typecheck 0; lint clean; build OK; gen:types no diff.
+- E2E, first run of calls, twilio, workflows, settings: 50 passed, 1 failed, 8 did not run. The failure was workflows.spec:1097 (folder menu "New folder…" timed out, a part this round did not touch). The 8 that did not run were the serial workflows tests after it. Re-run of workflows.spec alone: 39/39.
+- demo:reset done.
+
+Status: DONE
+Commit: fa21bbe (on top of b64af57, 7857f00, 606691f, f7f1515)
+Tests: test:db 4776/93, unit 4742/189, int 473/47, typecheck/lint/build clean, gen:types no diff, e2e calls+twilio+settings passed and workflows 39/39 on re-run (one folder-menu timeout in the first run), demo:reset.
+Concerns:
+- New migration 20261014124901 re-creates call_record. Re-stamp it after feat's newest at the merge, with 055344 and 055346.
+- seed:packs is needed on staging (v5 / ai-agency v8).
+- The missed-call consent scope (M4) is in the lawyer packet.
