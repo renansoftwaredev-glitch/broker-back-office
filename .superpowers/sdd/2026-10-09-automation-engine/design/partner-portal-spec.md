@@ -48,7 +48,7 @@ Left for later tasks, on purpose: `contact_id` on partners (94c: the e-sign sign
   - `partner_program_save` (funding clients only, PT002) → `partner.program_saved`
   - `partner_add` (makes the partner and its first person) → `partner.added`
   - `partner_update` (name, kind) → `partner.updated`
-  - `partner_person_update` (name, email; a changed email signs the person out and voids their links) → `partner.person_updated`
+  - `partner_user_update` (name, email; a changed email signs the person out and voids their links) → `partner.user_updated`
   - `partner_set_status` (pause signs everyone out and voids their links; resume) → `partner.paused` / `partner.resumed`
   - `partner_link_issue` (Send a sign-in link) → `partner.link_sent`
 - `partner_login_links`, `partner_sessions`, `partner_sign_in_tries`: every privilege revoked from anon and authenticated. Only the service role, and only through the functions below.
@@ -63,10 +63,10 @@ Left for later tasks, on purpose: `contact_id` on partners (94c: the e-sign sign
 
 Kept from the old portal (review §2), rebuilt on the CRM's link-token pattern (`newLinkToken`/`tokenHash`, hash-only storage, EN148):
 
-1. **Same screen for every address.** An unknown, a paused and a real email all get "Check your email". Only a real, active one gets a link. The email goes after the answer is sent (Next `after()`), so the timing is the same too.
+1. **Same screen for every address.** An unknown, a paused and a real email all get "Check your email". Only a real, active one gets a link. The email is sent after the answer (Next `after()`), so the answer never waits for it. (A known email still adds a few database steps, a few milliseconds, well below network noise.)
 2. **The link opens a button.** `GET /partners/<code>/sign-in/<token>` only shows "Sign in"; mail scanners that open links do not use them up. The button posts to `/partners/<code>/sign-in/<token>/confirm`.
-3. **Hash only, one use, 15 minutes, at most 3 live per person.** A fourth request while 3 still work makes no link (same screen). Expired links are trimmed when a new one is asked for.
-4. **Session:** a random 256-bit cookie `partner_session`, HttpOnly, SameSite=Lax, Secure on https, path `/partners/<code>`, 7 days. Only its SHA-256 is stored. Every page re-checks the person and partner are still active.
+3. **Hash only, one use, 15 minutes, at most 3 live per person.** A 4th request inside 15 minutes sends nothing; the 3 links already sent still work (same screen). Expired links are trimmed when a new one is asked for. Known nuisance: someone who knows a partner's email can make the portal send that person about 12 sign-in emails an hour; a per-person cool-down is added only if abuse is ever seen.
+4. **Session:** a random 256-bit cookie `partner_session`, HttpOnly, SameSite=Lax, Secure on https, path `/partners/<code>`, 7 days. Only its SHA-256 is stored. Every page re-checks the person and partner are still active. Signing in again ends the person's older session (one live session per person; Task 94b).
 5. **Origin and CSRF:** every POST must carry an `Origin` equal to the app's own origin (`APP_URL`), else 403. Sign-out also needs a CSRF token: the SHA-256 of `"csrf:" + session token`, compared in constant time. It is never stored; only the cookie holder can compute it.
 6. **Rate limits in the database** (serverless-safe): 10 sign-in requests per address per 15 minutes; 3 live links per person.
 7. **Bodies:** posts over 4 KB are refused.
@@ -124,3 +124,71 @@ Plain words, no tool names ("Supabase", "Resend" never shown to partners), no AI
 
 1. **No platform email sender exists.** Partner sign-in links go through the funding client's own connected email (Resend or Gmail). Should Trifecta have a platform sender for system email (sign-in links, invites) so it works before a client connects one? Small task; needs a sending domain.
 2. **Session length:** 7 days, as the old portal. Shorter (1 day) once commission amounts appear (94d)?
+
+---
+
+## 9. Task 94b: referrals, consent and status (written before 94b code, 2026-10-14)
+
+Inputs: review §6 "94b" and its acceptance (1)–(9), EN181, EN182, EN207, memory funding-offer-policy (business owners only, with their consent, never by text), funding-go-direct (nothing touches lender money), ux-priority. Mockups: `mocks/partners/mock-partner-refer-*.png`, `mock-partner-referrals-*.png`, `mock-referral-link-*.png` (source `mock-src/partners-94b.mjs`).
+
+### 9.1 Data
+
+- `partner_programs.pipeline_keys text[]` (default `{business_funding}`, at least one key). A referral's new deal goes to the first key's first stage. Partners only ever get a word for a deal in one of these pipelines (acceptance 6).
+- `partners.ref_code`: random 16 characters, unique, made by the database. The public referral link is `/partners/<program code>/r/<ref_code>`. Not a secret, but unguessable, so links cannot be enumerated.
+- `referrals` (staff read through `accessible_client_ids`; nobody writes directly; every write goes through a definer):
+  `id, client_id, partner_id, partner_user_id (null for the link), source ('form','link'), contact_id, opportunity_id (unique per client: one partner per deal), first_name, last_name, business_name (as typed; the partner sees these, never the CRM's contact), purpose, notes (at most 1,000, reject_sensitive), outcome ('created','existing_contact','claim_approved','claim_declined'), consent_version, consent_sha256 (the exact text ticked), owner_consent_at, owner_ip, owner_user_agent (the owner's own consent: at submission on the link, at confirmation for a form referral), confirm_hash, confirm_expires_at (the owner's confirmation link, hash only, 14 days [A]), funded_at, decided_by, decided_at, created_at, updated_at`.
+
+### 9.2 Who refers, and consent
+
+- **Business owners only, funding only (EN182).** Business name is required, plus a tick that the person owns or runs the business. No consumer or credit-repair choice.
+- **Partner form** (signed in): the partner ticks "This is a business, and the person I am referring owns or runs it." and "The owner asked me to refer them and agreed that <Program> may contact them by email and phone about funding for their business." **No consent row is written on the partner's word.** A new contact gets one transactional email asking the owner to confirm (link, then a button, like sign-in). Pressing it records the owner's own consent: `consents` rows **email and voice, purpose marketing, granted**, source `partner_referral`, evidence = version, text hash, time, address, browser. Until then staff may call by hand; nothing in the app grants marketing email.
+- **Referral link** (the owner fills in their own details): the owner ticks "I own or run this business, and I am asking about funding for the business." and "I agree that <Program> may contact me by email and phone about funding for my business." The same email and voice rows are written at once.
+- **Never sms.** No path writes an sms consent row; a funding client's marketing texts are refused by the send gate anyway (acceptance 2 is a send-gate test).
+- Consent text version `v2` (the old portal's was `v1`). The hash is of the exact text shown, program name included.
+
+### 9.3 New or existing contact
+
+- The program's client is searched by email, then by phone (US numbers, stored `+1...`). **An existing contact is never changed** and gets no email: the referral is saved as `existing_contact` with no deal, the partner sees "Received", and staff get a claim (acceptance 3).
+- New: a company (business name), the contact (names, email, phone, company, source "Partner referral", tag `partner_referral`) and a deal (name = business name, `use_of_funds` = purpose) in the program pipeline's first stage. The partner's note, if any, is a note on the deal.
+- **Claims queue** (staff Partners page; owners and admins decide): "Give credit" links the contact's newest open deal in a program pipeline that no referral holds yet, else makes one, and writes the owner's consent rows if the owner gave consent on the link. "No credit" closes it. Both audited (`partner.claim_approved` / `partner.claim_declined`). The partner sees "Received" either way until a linked deal moves.
+
+### 9.4 Status words (partner side)
+
+Five words, from the referral's own deal only (no stage names, amounts, fees or rates; acceptance 9):
+
+| Word | When |
+|---|---|
+| Received | no deal yet (a claim, or the deal was removed), or the deal is in its pipeline's first stage |
+| In review | any other open stage, or a deal moved outside the program pipelines (that stage is never named) |
+| Approved | stage `offer_accepted` or `closing` |
+| Funded | the deal ever entered a won stage of a program pipeline (`funded_at`, set by a trigger; it stays Funded after any later move, acceptance 5) |
+| Not a fit | a lost stage |
+
+ponytail: the Approved keys are named in SQL for the funding pack; a per-stage word column comes if a second kind of program needs its own words.
+
+### 9.5 Limits and guards
+
+- 20 referrals per partner per hour (form and link together, counted under a lock on the partner row; acceptance 7).
+- Referral link: 5 per address per hour [A] (counted from the stored address) and a hidden honeypot field (a filled one gets the thank-you page and nothing is saved). No CAPTCHA library.
+- Notes refuse an SSN or card number (CR020, the same check as notes; acceptance 8). Names refuse control characters and `<>`, at most 50 characters each; business at most 200.
+- Every POST: the app's Origin; the partner form also carries the session's CSRF token. A paused partner's link page says the link is not active.
+
+### 9.6 Engine
+
+- New trigger **`referral.received`** ("A partner sends a referral", group Contacts): subject the deal, else the contact (a claim). `{{event.partner}}` (partner name) and `{{event.partner_code}}`; match key `source` (form or link).
+- Funding pack **v6** adds the template **"Partner referral received"** (installed off, like every template): "Notify the team" (assigned person, alert in the app; no contact data in the words) and "Create a task" ("Call the business owner {{event.partner}} referred") due in 1 hour.
+- The partner's **"Referral received"** email is sent by the portal itself through the client's own sender (after the answer), not by the workflow: the engine's email step writes to the run's contact (the business owner), never to a partner. It names the business the partner typed and says where to see its status. It never says whether the person was new or already known.
+
+### 9.7 Screens
+
+Partner side (the portal header gains three links: Home, Refer a business, My referrals):
+- **Home**: "Refer a business" (primary), "Your referral link" with Copy, a line "This month: N sent, N funded", the 5 newest referrals with "See all referrals", and Your details.
+- **Refer a business** (`/refer`): Owner's first name, last name, Business name, Email, Phone, What are the funds for? (select), Notes (optional; "Do not include Social Security, card or account numbers."), the two ticks, "Send referral". Refused entries stay on the form with the reason by each field. After sending: My referrals with "Referral sent. We'll email the owner to confirm they want to hear from us."
+- **My referrals** (`/referrals`): search by name or business, 25 per page; date, owner (first name and last initial), business, status word. Empty state.
+- **Referral link page** (`/r/<ref_code>`, no sign-in): "<Partner> referred you to <Program>", the owner's own form, then "Thank you. <Program> will contact you soon." Never mentions AI, rates or approval odds.
+- **Owner confirmation** (`/confirm/<token>`): a button "Yes, contact me"; then a thank-you page.
+
+Staff side:
+- Partners page: "Referrals to check" (claims) above the table, each with partner, date, the typed names and business, the matched contact (link), Give credit / No credit (owners and admins).
+- Partner page: the partner's referral link with Copy, and their referrals (business linking to the deal or contact, owner, how it came in, date, the deal's real stage or the claim's state, and whether the owner agreed to be contacted). Staff see the stage name; only partners are limited to the five words. (As built.)
+- Contact and deal pages: a "Referred by <partner>" chip linking to the partner.
