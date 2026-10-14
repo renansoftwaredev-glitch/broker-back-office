@@ -2559,6 +2559,9 @@ isOneToOne: false
 "agency_set_alert_client":
 { Args: { "p_client_id": number }; Returns: undefined
                            },
+"ai_status":
+{ Args: { "p_client_id": number }; Returns: Json
+                           },
 "ai_step_facts":
 { Args: { "p_client_id": number }; Returns: Json
                            },
