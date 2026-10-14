@@ -311,7 +311,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
         .maybeSingle(),
       "load the workflow",
     ) ?? notFound();
-  const [client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team, workflowRows, listRows, templateRows] = await Promise.all([
+  const [client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team, workflowRows, listRows, templateRows, liveRow] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     supabase.from("workflow_versions").select("id, version, published_at").eq("client_id", clientId).eq("workflow_id", workflowId).order("version", { ascending: false }),
@@ -324,6 +324,10 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     supabase.from("workflows").select("id, key, name, enabled, trigger_kinds").eq("client_id", clientId).is("deleted_at", null).neq("id", workflowId).order("name").order("id"),
     supabase.from("segments").select("id, name").eq("client_id", clientId).order("name").order("id"),
     supabase.from("signing_templates").select("id, name").eq("client_id", clientId).is("archived_at", null).order("name").order("id"),
+    // the live version's definition: the header says "with changes not published" while the draft differs from it (Task 95e)
+    workflow.current_version_id === null
+      ? null
+      : supabase.from("workflow_versions").select("definition").eq("client_id", clientId).eq("id", workflow.current_version_id).maybeSingle(),
   ]);
   const versions = rows(versionRows, "load the versions");
   const stages = rows(stageRows, "load the stages");
@@ -335,8 +339,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
   // a preview count only (nothing moves); staff may not move runs, so they are not asked
   const olderRuns =
     powers.admin && current && versions.length > 1 ? (row(await supabase.rpc("workflow_move_runs", { p_workflow_id: workflowId, p_apply: false }), "count the running contacts") ?? 0) : 0;
-  // the live version's definition: the header says "with changes not published" while the draft differs from it (Task 95e)
-  const live = current ? (row(await supabase.from("workflow_versions").select("definition").eq("id", current.id).maybeSingle(), "load the live version")?.definition ?? null) : null;
+  const live = liveRow ? (row(liveRow, "load the live version")?.definition ?? null) : null;
   const options: BuilderOptions = {
     pipelines: rows(pipelineRows, "load the pipelines").map((p) => ({ key: p.key, name: p.name, stages: stages.filter((s) => s.pipeline_id === p.id).map(({ key, name }) => ({ key, name })) })),
     fields: rows(fieldRows, "load the custom fields"),

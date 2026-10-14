@@ -1083,6 +1083,71 @@ test.describe.serial("workflows", () => {
     await axe(page);
   });
 
+  // Review I1 (EN203): on a phone the panel is a modal sheet; Personalize and the step's menu open inside it, so a value goes in by touch or
+  // keyboard and the step moves without Alt+arrows.
+  test("at 375 px a text step's sheet puts in a value with Personalize and moves the step with its menu", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    await newWorkflow(page, "Phone welcome");
+    await page.setViewportSize({ width: 375, height: 812 });
+    await addStep(page, "first", "Wait");
+    await page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step/ }).last().click();
+    await page.getByLabel(/^Step to add/).selectOption("action:send_sms");
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    // on a phone a new card takes focus and says it opens a dialog; pressing it opens the sheet
+    const text = card(page, "Step 2: Send text");
+    await expect(text).toBeFocused();
+    await expect(text).toHaveAttribute("aria-haspopup", "dialog");
+    await text.click();
+    const sheet = page.getByRole("dialog", { name: "Step 2: Send text" });
+    const body = sheet.getByLabel("Message", { exact: true });
+    await body.fill("Hi , welcome.");
+    await body.press("Home");
+    await body.press("ArrowRight");
+    await body.press("ArrowRight");
+    await body.press("ArrowRight");
+    await sheet.getByRole("button", { name: /^Personalize.*Message$/ }).click();
+    const value = page.getByRole("menuitem", { name: "Contact first name" });
+    await expect(value).toBeVisible();
+    expect(await value.evaluate((el) => !!el.closest("dialog"))).toBe(true); // inside the sheet, not behind it
+    await value.click();
+    await expect(body).toHaveValue("Hi {{contact.first_name}}, welcome.");
+    await expect(body).toBeFocused();
+    // the step's menu opens in the sheet too, and moves the step up
+    await sheet.getByRole("button", { name: "More for step 2" }).click();
+    await page.getByRole("menuitem", { name: "Move up" }).click();
+    await expect.poll(() => cardNames(page)).toEqual(["Trigger 1: Started from a contact", "Step 1: Send text", "Step 2: Wait"]);
+    await expect(page.getByRole("dialog", { name: "Step 1: Send text" })).toBeVisible();
+    await axe(page);
+    await page.keyboard.press("Escape");
+    await expect(card(page, "Step 1: Send text")).toBeFocused();
+    await saved(page);
+    // the stored text keeps the value's key
+    await page.reload();
+    await hydrated(page);
+    await card(page, "Step 1: Send text").click();
+    await expect(page.getByRole("dialog", { name: "Step 1: Send text" }).getByLabel("Message", { exact: true })).toHaveValue("Hi {{contact.first_name}}, welcome.");
+  });
+
+  // Review m1 (EN203): focus never sits under the sticky builder header, on a desktop or a phone
+  test("a focused + or card is never hidden under the builder's header", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    for (const size of [{ width: 1440, height: 600 }, { width: 390, height: 700 }]) {
+      await page.setViewportSize(size);
+      await open(page, `/clients/${clientId}/workflows/${workflowId}`);
+      // scrolled to the bottom, then focus goes back up to the first "+" and then to the trigger
+      for (const button of [page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step/ }).first(), page.getByRole("button", { name: /^Trigger 1/ })]) {
+        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+        await button.focus();
+        const [head, top] = await Promise.all([
+          page.locator("h1").evaluate((h1) => (h1.closest(".sticky") as HTMLElement).getBoundingClientRect().bottom),
+          button.evaluate((el) => el.getBoundingClientRect().top),
+        ]);
+        expect(top, `${size.width} px`).toBeGreaterThanOrEqual(head);
+      }
+    }
+  });
+
   test("an owner adds 6 months to Last service with three selects and a number", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);

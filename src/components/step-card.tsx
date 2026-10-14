@@ -168,6 +168,7 @@ export type Builder = {
   sample: Record<string, string>; // the values a message preview fills in (a sample contact, the client's own name)
   selected: string | null; // the step or trigger the side panel shows
   open(id: string): void; // shows a step or trigger in the side panel
+  sheet: boolean; // the side panel is a modal sheet (under 1100 px): a card opens a dialog
 };
 export const BuilderContext = createContext<Builder | null>(null);
 export const useBuilder = () => useContext(BuilderContext)!;

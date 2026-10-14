@@ -224,6 +224,10 @@
   html:has(.data-table) {
     scroll-padding-top: 2.5rem;
   }
+  /* The workflow builder's sticky header (its height measured into --builder-head): focus scrolls clear of it (WCAG 2.4.11, review m1). */
+  html:has(.flow-canvas) {
+    scroll-padding-top: calc(var(--builder-head, 0px) + 1rem);
+  }
   /* A button pinned to the bottom of a phone screen (New workflow, the builder's Test and Publish): focus scrolls clear of it (95-1 M10). */
   @media (width < 48rem) {
     html:has([data-pinned-bar]) {
@@ -449,7 +453,7 @@
   }
   .flow-card,
   .flow-wait {
-    scroll-margin-block: 10rem 6rem;
+    scroll-margin-bottom: 6rem;
     transition:
       border-color 150ms ease-out,
       box-shadow 150ms ease-out;
@@ -503,8 +507,11 @@
     border: 1px solid transparent;
     border-radius: calc(var(--radius) * 0.8);
     text-align: left;
-    &:hover {
-      background: var(--card);
+    /* a tap must not leave a white band on the brass card (review m3) */
+    @media (hover: hover) {
+      &:hover {
+        background: var(--card);
+      }
     }
   }
   .flow-wait {

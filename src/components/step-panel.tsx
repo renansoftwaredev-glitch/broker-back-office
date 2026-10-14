@@ -1,10 +1,11 @@
 "use client";
 
 import { EllipsisVertical, Trash2, X } from "lucide-react";
-import { type ReactNode, type RefObject, useEffect, useRef, useSyncExternalStore } from "react";
+import { type ReactNode, type RefObject, useContext, useEffect, useRef, useSyncExternalStore } from "react";
 import { CardError, StepFields, useBuilder } from "@/components/step-card";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { PanelMenuContainer } from "@/components/text-with-values";
 import { StepIcon, stepToken } from "@/components/workflow-icons";
 import type { WorkflowNode } from "@/lib/automation/definition";
 import { stepLabel } from "@/lib/automation/describe";
@@ -57,7 +58,8 @@ export function SidePanel({ label, wide, onClose, children }: { label: string; w
       onClose={onClose}
       className="mx-0 mt-auto mb-0 max-h-[92dvh] w-full max-w-none flex-col overflow-y-auto overscroll-contain rounded-t-xl border-t bg-card p-0 text-card-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)] open:flex"
     >
-      {children}
+      {/* its menus (Personalize, the step's ⋮) open inside it, or they would sit behind it (review I1) */}
+      <PanelMenuContainer value={dialog}>{children}</PanelMenuContainer>
     </dialog>
   );
 }
@@ -100,6 +102,7 @@ export function StepPanel({
   onClose: () => void;
 }) {
   const { counts, errors } = useBuilder();
+  const menuContainer = useContext(PanelMenuContainer);
   const tally = counts[node.id] ?? { reached: 0, held: 0, failed: 0 };
   const label = stepLabel(node);
   return (
@@ -115,7 +118,7 @@ export function StepPanel({
             <DropdownMenuTrigger aria-label={`More for step ${position}`} title="More" className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
               <EllipsisVertical aria-hidden="true" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuContent align="end" container={menuContainer} className="w-48">
               <DropdownMenuItem disabled={!canUp} onClick={() => onMove(-1)}>
                 Move up
               </DropdownMenuItem>
@@ -133,7 +136,7 @@ export function StepPanel({
         <CardError id={`${node.id}-panel-error`} message={errors[node.id]} />
         <StepFields node={node} />
       </div>
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3.5">
+      <div className="sticky bottom-0 mt-auto flex flex-wrap items-center justify-between gap-2 border-t bg-card px-5 py-3.5">
         <p className="meta tabular-nums">
           Last 30 days: {formatCount(tally.reached)} reached · {formatCount(tally.held)} held · {formatCount(tally.failed)} failed
         </p>

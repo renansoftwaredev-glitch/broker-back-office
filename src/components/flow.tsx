@@ -22,7 +22,7 @@ export const triggerCardId = (id: string) => `trigger-${id}`;
 
 /** The trigger card: "Starts when" (or "Starts when any of these happens"), each trigger's sentence as a button that opens it in the panel. */
 export function TriggerCard() {
-  const { def, names, errors, selected, open } = useBuilder();
+  const { def, names, errors, selected, open, sheet } = useBuilder();
   const many = def.triggers.length > 1;
   return (
     <section aria-labelledby="starts-title" className="flow-trigger">
@@ -50,6 +50,7 @@ export function TriggerCard() {
                   aria-describedby={`${trigger.id}-says${error ? ` ${trigger.id}-error` : ""}`}
                   aria-expanded={chosen}
                   aria-controls={chosen ? "step-panel" : undefined}
+                  aria-haspopup={sheet ? "dialog" : undefined}
                   data-error={error ? true : undefined}
                   onClick={() => open(trigger.id)}
                 >
@@ -154,6 +155,7 @@ function FlowNode({ node, list, index }: { node: Node; list: ListRef; index: num
     "aria-describedby": describedBy,
     "aria-expanded": chosen,
     "aria-controls": chosen ? "step-panel" : undefined,
+    "aria-haspopup": builder.sheet ? ("dialog" as const) : undefined,
     "data-error": error ? true : undefined,
     onClick: () => builder.open(node.id),
     onKeyDown: keys,

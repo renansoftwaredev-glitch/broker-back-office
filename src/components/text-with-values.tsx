@@ -1,7 +1,7 @@
 "use client";
 
 import { UserRoundPlus } from "lucide-react";
-import { Fragment, useRef } from "react";
+import { createContext, Fragment, type RefObject, useContext, useRef } from "react";
 import { control } from "@/components/text-field";
 import { buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -11,6 +11,10 @@ import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 // A step's text with values in it (Task 95h, direction §2.3): a native field that keeps every value as {{key}} (the stored format does not
 // change), one Personalize menu that puts a value in where the caret is, the values read back as chips under it, and for a message a
 // preview with sample values. Only the values the registry offers are in the menu (EN42).
+
+/** Where a menu in the side panel opens: inside the panel when it is a modal sheet (a <dialog> sits above everything else and makes the
+ *  rest of the page inert), else in the page (undefined). */
+export const PanelMenuContainer = createContext<RefObject<HTMLElement | null> | undefined>(undefined);
 
 /** A text with its values as brass chips: on a step's card and under a field. */
 export function ValueText({ text }: { text: string }) {
@@ -38,6 +42,7 @@ export function TextWithValues({
   onChange: (value: string) => void;
 }) {
   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
+  const menuContainer = useContext(PanelMenuContainer);
   // the caret when the field was left (for the menu): focus is in the menu by the time a value is chosen. Never in the field: at the end.
   const caret = useRef<[number, number] | null>(null);
   const keep = () => {
@@ -77,7 +82,7 @@ export function TextWithValues({
             <UserRoundPlus aria-hidden="true" />
             Personalize<span className="sr-only">: put a value in {label}</span>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-64 max-w-(--available-width)">
+          <DropdownMenuContent align="start" container={menuContainer} className="w-64 max-w-(--available-width)">
             {Object.entries(PLACEHOLDERS).map(([key, { label: words }]) => (
               <DropdownMenuItem key={key} onClick={() => put(key)}>
                 {words}

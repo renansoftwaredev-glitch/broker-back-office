@@ -128,13 +128,21 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
   useEffect(() => {
     if (summary) summaryRef.current?.focus();
   }, [summary]);
-  // the panel sticks below the header, whatever its height (it wraps on narrow screens)
+  // the panel sticks below the header, whatever its height (it wraps on narrow screens), and focus scrolls clear of it: the page's
+  // scroll-padding-top reads the same height (globals.css, review m1)
   useEffect(() => {
     const el = head.current;
     if (!el) return;
-    const observer = new ResizeObserver(() => setHeadHeight(el.offsetHeight));
+    const root = document.documentElement;
+    const observer = new ResizeObserver(() => {
+      setHeadHeight(el.offsetHeight);
+      root.style.setProperty("--builder-head", `${el.offsetHeight}px`);
+    });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--builder-head");
+    };
   }, []);
 
   const clearError = (id: string) => setErrors((current) => (id in current ? Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)) : current));
@@ -162,6 +170,7 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
     sample,
     selected,
     open,
+    sheet: !wide,
     announce: setAnnouncement,
     insert(list, index, node) {
       setNodes((nodes) => editList(nodes, list, (items) => [...items.slice(0, index), node, ...items.slice(index)]));
@@ -229,11 +238,13 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
     const trigger = def.triggers.findIndex((t) => t.id === key);
     return trigger >= 0 ? { id: triggerCardId(key), words: `Trigger ${trigger + 1}` } : null;
   };
-  // a summary link goes to the card on Build and opens its fields
+  // a summary link goes to the card on Build and opens its fields; as a modal sheet the card behind it is inert, so focus goes to the
+  // panel's heading (review m2)
   const goTo = (key: string, id: string) => {
     if (tab !== "build") window.history.pushState(null, "", pathname);
     setView(def.triggers.some((t) => t.id === key) ? { kind: "trigger", id: key } : { kind: "step", id: key });
-    focusNext.current = id;
+    if (wide) focusNext.current = id;
+    else focusPanel.current = true;
   };
   const fixes = Object.keys(errors).length;
   const tabHref = (key: Tab) => (key === "build" ? pathname : `${pathname}?tab=${key}`);
@@ -865,7 +876,7 @@ function TriggerPanel({
           <FilterRows id={`${id}-filter`} legend="Only for contacts who…" filter={trigger.filter} onChange={(filter) => onChange(withFilter(trigger, filter))} />
         )}
       </div>
-      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3.5">
+      <div className="sticky bottom-0 mt-auto flex flex-wrap items-center justify-between gap-2 border-t bg-card px-5 py-3.5">
         {count < 10 ? (
           <Button type="button" variant="outline" size="sm" onClick={onAdd}>
             Add another trigger
