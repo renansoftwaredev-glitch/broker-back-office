@@ -542,7 +542,7 @@ function Editor({
               {overlay && tested && (
                 <section aria-label="Test result" className="mx-auto flex w-full max-w-[44rem] flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-info/30 bg-info-soft px-4 py-3 text-sm">
                   <Play aria-hidden="true" className="size-4 shrink-0 text-info" />
-                  <p className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                  <p className="min-w-0 flex-1 basis-56 [overflow-wrap:anywhere]">
                     <b className="font-semibold">Test with {tested.result.name}.</b> Each step says what it would do. Nothing was sent or changed.
                   </p>
                   <AppLink href={`/clients/${clientId}/workflows/${workflow.id}/runs?run=${tested.result.run}#timeline`} className="font-medium">
