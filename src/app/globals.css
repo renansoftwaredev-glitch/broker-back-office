@@ -36,6 +36,13 @@
   --color-success-soft: var(--success-soft);
   --color-brand: var(--brand);
   --color-brand-soft: var(--brand-soft);
+  --color-brand-strong: var(--brand-strong);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-surface-2: var(--surface-2);
+  --color-flow-line: var(--flow-line);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -87,6 +94,14 @@
   --success-soft: oklch(0.958 0.03 158);
   --brand: oklch(0.53 0.1 72);
   --brand-soft: oklch(0.962 0.025 82);
+  /* Task 95 (direction §4): brass text on brass-soft; warning and info chips; the flow's canvas and line (the line is decoration only) */
+  --brand-strong: oklch(0.44 0.09 70);
+  --warning: oklch(0.52 0.13 48);
+  --warning-soft: oklch(0.965 0.03 60);
+  --info: oklch(0.48 0.09 250);
+  --info-soft: oklch(0.962 0.02 250);
+  --surface-2: oklch(0.972 0.006 262);
+  --flow-line: oklch(0.82 0.012 262);
   --border: oklch(0.912 0.008 262);
   --input: oklch(0.64 0.02 262);
   --ring: oklch(0.53 0.1 72);
@@ -138,6 +153,13 @@
   --success-soft: oklch(0.27 0.045 158);
   --brand: oklch(0.82 0.09 82);
   --brand-soft: oklch(0.28 0.04 80);
+  --brand-strong: oklch(0.82 0.09 82);
+  --warning: oklch(0.78 0.12 60);
+  --warning-soft: oklch(0.28 0.05 55);
+  --info: oklch(0.8 0.08 250);
+  --info-soft: oklch(0.27 0.04 250);
+  --surface-2: oklch(0.185 0.028 263);
+  --flow-line: oklch(0.36 0.03 263);
   --border: oklch(0.3 0.03 263);
   --input: oklch(0.52 0.03 263);
   --ring: oklch(0.82 0.09 82);

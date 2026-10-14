@@ -69,6 +69,11 @@ const PAIRS: [string, string, number][] = [
   // The proposal (PG18): brass section numbers on the page, white on the brass Recommended badge, and the cover's text and brass on ink.
   ["brand", "background", TEXT], ["card", "brand", TEXT],
   ["cover-foreground", "cover", TEXT], ["cover-muted", "cover", TEXT], ["cover-brass", "cover", TEXT],
+  // Task 95 (design direction §4): status and setup chips, the attention line, the flow's canvas and brass text on brass-soft
+  ["warning", "warning-soft", TEXT], ["warning", "card", TEXT], ["warning", "background", TEXT], ["foreground", "warning-soft", TEXT],
+  ["info", "info-soft", TEXT], ["info", "card", TEXT], ["muted-foreground", "secondary", TEXT], ["success", "card", TEXT],
+  ["foreground", "surface-2", TEXT], ["muted-foreground", "surface-2", TEXT], ["brand-strong", "brand-soft", TEXT], ["brand-strong", "card", TEXT],
+  ["primary", "secondary", UI], ["muted-foreground", "card", UI],
 ];
 
 // PG18 names the two brass values; the tokens are those colours exactly.
