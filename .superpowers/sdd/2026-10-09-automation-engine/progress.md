@@ -1019,3 +1019,4 @@ Task 89 (lane 2): implementer DONE_WITH_CONCERNS d903979, 9225997, 3d55346, deca
 Task 93: brief written (task-93-brief.md); lane 2 after Task 89's review.
 Task 31b: review Approved (task-31b-review.md); no Critical/Important. Carry → Task 33: any step that reads a review returns REVIEW_GONE on a purged review run; the run log labels the column "Review" (not "Contact") for review workflows and hides the contact search (M4). Carry → next engine_match_events re-creation: review runs never carry a contact (`v_subject not in ('client','review')`, M2). Carry → Task 92: DbError with no code noted as DB_UNKNOWN (M3). Release note (local and lane-2 stacks only): republish any "Review received" workflow made before Task 31b (they fail closed).
 Task 31b: complete
+Task 38 (R2, lane 1): brief and carries written; implementer dispatched.
