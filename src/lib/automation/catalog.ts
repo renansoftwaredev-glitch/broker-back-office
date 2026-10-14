@@ -60,7 +60,9 @@ export const NOTICE_CHANNELS = ["task", "email", "in_app"] as const;
 const NOTICE_WAYS = { task: "a task", email: "an email", in_app: "an alert in the app" } as const;
 const listed = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
 
-const placeholders = "You can use values like {{contact.first_name}}.";
+/** The help under a text that can hold values; the builder's Personalize menu says it instead (Task 95h). */
+export const PLACEHOLDER_HELP = "You can use values like {{contact.first_name}}.";
+const placeholders = PLACEHOLDER_HELP;
 
 // assign_owner (Task 68): one person, or turns among 2 to 20 people by whole-number shares. Task 1's { user_id } has no mode and is one
 // person, so drafts and versions made before turns existed stay valid; the executor runs on the parsed params (Task 9's carry).

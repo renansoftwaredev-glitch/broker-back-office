@@ -114,7 +114,7 @@ export const LEAVE_QUESTION = "Leave this page? Your last change is not saved ye
 
 // While something is not saved, a click on a link to another page asks first (as the browser asks before a reload or a typed address).
 // A capture listener on the document runs before the app's own link handling; refusing stops the click there. Links that open elsewhere
-// (a new tab, a download, a modifier key) and links to a place on this same page pass.
+// (a new tab, a download, a modifier key), links to a place on this same page and links marked data-stay pass.
 export function guardLinks(
   doc: Pick<Document, "addEventListener" | "removeEventListener">,
   here: { href: string },
@@ -123,7 +123,8 @@ export function guardLinks(
   const onClick = (event: MouseEvent) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = (event.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
-    if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download")) return;
+    // data-stay: a link that changes what this page shows, not the page (the builder's tabs, Task 95e)
+    if (!link || (link.target && link.target !== "_self") || link.hasAttribute("download") || link.hasAttribute("data-stay")) return;
     const to = new URL(link.href, here.href);
     const from = new URL(here.href);
     if (to.origin !== from.origin || (to.pathname === from.pathname && to.search === from.search)) return;

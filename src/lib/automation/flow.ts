@@ -1,0 +1,149 @@
+// The words and helpers the builder's flow draws with (Task 95f, 95h; direction §2.3): a step's values as chips, a value put in at the caret,
+// a sample preview, the wait pill's words and the lanes a step splits into. No server imports: the builder (a client component) reads it.
+// The stored text never changes shape: a value is always {{key}}.
+import type { WorkflowDefinition, WorkflowNode } from "./definition";
+import { duration, recurringWords } from "./describe";
+import { PLACEHOLDERS, placeholderFamily } from "./placeholders";
+
+// ---------------------------------------------------------------- values
+
+/** A piece of a text: words as typed, or a value by its short label. */
+export type ValuePart = { text: string } | { key: string; label: string };
+
+// The chip says less than the menu: "First name" beside a contact's message, not "Contact first name".
+const SHORT: Record<string, string> = { "contact.first_name": "First name", "contact.last_name": "Last name" };
+
+/** A value's label on a chip: its short words, else the registry's, else its family's ("From the trigger: amount"), else the key itself. */
+export function valueLabel(key: string): string {
+  if (SHORT[key]) return SHORT[key];
+  if (Object.hasOwn(PLACEHOLDERS, key)) return PLACEHOLDERS[key]!.label;
+  const family = placeholderFamily(key);
+  if (family) return `${family.family === "event" ? "From the trigger" : "Written draft"}: ${family.name}`;
+  return key;
+}
+
+const VALUE = /\{\{([^{}]*)\}\}/g;
+
+/** The text as words and values. Only a whole {{…}} is a value: a sentence clipped mid-value stays words. */
+export function valueParts(text: string): ValuePart[] {
+  const parts: ValuePart[] = [];
+  let at = 0;
+  for (const match of text.matchAll(VALUE)) {
+    if (match.index > at) parts.push({ text: text.slice(at, match.index) });
+    const key = (match[1] ?? "").trim();
+    parts.push({ key, label: valueLabel(key) });
+    at = match.index + match[0].length;
+  }
+  if (at < text.length) parts.push({ text: text.slice(at) });
+  return parts;
+}
+
+/** {{key}} put in place of the selection from `start` to `end` (a caret past the end appends), and where the caret goes after it. */
+export function insertValue(text: string, start: number, end: number, key: string): { text: string; caret: number } {
+  const from = Math.min(start, text.length);
+  const to = Math.max(from, Math.min(end, text.length));
+  const value = `{{${key}}}`;
+  return { text: text.slice(0, from) + value + text.slice(to), caret: from + value.length };
+}
+
+/** The text as a sample contact would get it: the sample's values filled in, any other value by its label in brackets. */
+export const previewText = (text: string, sample: Record<string, string>): string =>
+  text.replace(VALUE, (_match, inner: string) => {
+    const key = inner.trim();
+    return sample[key] ?? `[${valueLabel(key)}]`;
+  });
+
+// ---------------------------------------------------------------- waits and lanes
+
+type WaitNode = Extract<WorkflowNode, { type: "wait" }>;
+
+// What an event wait waits for, then the lane each outcome draws: [what happened, what did not].
+const EVENTS: Record<string, [string, string, string]> = {
+  "message.replied": ["a reply", "They replied", "No reply"],
+  "payment.received": ["a payment", "They paid", "No payment"],
+  "appointment.booked": ["a booking", "They booked", "No booking"],
+  "link.clicked": ["a click on a link", "They clicked", "No click"],
+  "review.received": ["a review", "They left a review", "No review"],
+  "opportunity.stage_entered": ["the deal to move", "The deal moved", "The deal did not move"],
+  "appointment.confirmed": ["the appointment to be confirmed", "Confirmed", "Not confirmed"],
+  "appointment.cancelled": ["the appointment to be cancelled", "Cancelled", "Not cancelled"],
+  "appointment.reschedule_requested": ["a request for a new time", "They asked for a new time", "No request"],
+  "payment.disputed": ["a dispute", "They disputed it", "No dispute"],
+  "invoice.voided": ["the invoice to be voided", "Voided", "Not voided"],
+  "team.replied": ["a team member's answer", "The team answered", "No answer"],
+};
+
+// The minutes after which an event or conditions wait gives up: timeout_minutes, else max_days (EN18).
+const giveUp = (node: WaitNode): number => ("timeout_minutes" in node.wait ? node.wait.timeout_minutes : undefined) ?? node.max_days * 1_440;
+
+/** A wait as its pill on the line says it: "Wait 1 day", "Wait up to 1 day for a reply", "Wait until Tuesday and Thursday at 9:00 AM". */
+export function waitWords(node: WaitNode, zone: WorkflowDefinition["settings"]["timezone"]): string {
+  const w = node.wait;
+  switch (w.kind) {
+    case "duration":
+      return `Wait ${duration(w.minutes)}`;
+    case "until":
+      return "Wait until a set date and time";
+    case "record": {
+      const what = w.field === "appointment.starts_at" ? "the appointment starts" : "the invoice is due";
+      return w.offset_minutes === 0 ? `Wait until ${what}` : `Wait until ${duration(Math.abs(w.offset_minutes))} ${w.offset_minutes < 0 ? "before" : "after"} ${what}`;
+    }
+    case "recurring":
+      return `Wait until ${recurringWords(w, zone)}`;
+    case "event":
+      return `Wait up to ${duration(giveUp(node))} for ${EVENTS[w.event]?.[0] ?? "something to happen"}`;
+    case "conditions":
+      return `Wait up to ${duration(giveUp(node))} for the conditions`;
+  }
+}
+
+/** One lane under a step: the list it draws (`slot`; null is the line going on after the step), its label, and its colour's meaning. */
+export type Lane = { slot: string | null; label: string; tone: "yes" | "no" | "neutral" };
+
+/** The lanes a step splits the line into: a wait that gives up (what happened, what did not), each path of an if/else and then everyone
+ *  else, each path of a split with its share, a step's "if it fails" steps, an approval's "if no one approves". A step with none: []. */
+export function laneLabels(node: WorkflowNode): Lane[] {
+  switch (node.type) {
+    case "wait": {
+      const w = node.wait;
+      if (w.kind === "event") {
+        const [, yes = "It happened", no = "It did not happen"] = EVENTS[w.event] ?? [];
+        return [
+          { slot: null, label: yes, tone: "yes" },
+          { slot: "on_timeout", label: `${no} after ${duration(giveUp(node))}`, tone: "no" },
+        ];
+      }
+      if (w.kind === "conditions")
+        return [
+          { slot: null, label: "The conditions are met", tone: "yes" },
+          { slot: "on_timeout", label: `Not met after ${duration(giveUp(node))}`, tone: "no" },
+        ];
+      return [];
+    }
+    case "if_else":
+      return [
+        ...node.branches.map((branch, i): Lane => ({ slot: `branch:${i}`, label: branch.label.trim() || `Path ${i + 1}`, tone: "neutral" })),
+        { slot: "else", label: "Everyone else", tone: "neutral" },
+      ];
+    case "split":
+      return node.paths.map((path, i): Lane => ({ slot: `path:${i}`, label: `${path.label.trim() || `Path ${i + 1}`} · ${path.percent}%`, tone: "neutral" }));
+    case "action":
+      return node.on_fail?.mode === "path" ? [{ slot: "on_fail", label: "If it fails", tone: "no" }] : [];
+    case "approval":
+      return [{ slot: "on_timeout", label: `If no one approves in ${node.timeout_hours} hours`, tone: "no" }];
+    default:
+      return [];
+  }
+}
+
+// ---------------------------------------------------------------- changes not published
+
+const sorted = (value: unknown): unknown =>
+  Array.isArray(value)
+    ? value.map(sorted)
+    : typeof value === "object" && value !== null
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, sorted((value as Record<string, unknown>)[key])]))
+      : value;
+
+/** Whether two definitions say the same, whatever order their keys are in (an edit can put a key back last). */
+export const sameDefinition = (a: unknown, b: unknown): boolean => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));

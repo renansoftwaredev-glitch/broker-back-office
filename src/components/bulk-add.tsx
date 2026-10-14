@@ -30,9 +30,10 @@ function startedSentence(total: number, now: boolean, batch: BulkBatch | null): 
   return `Adding ${many(total, "contact", "contacts")}: ${formatCount(batch.size)} ${when}, then ${formatCount(batch.size)} every ${batch.every} ${unit}.`;
 }
 
+// `plain`: inside the builder's side panel (Task 95e), which has its own head: no card, and the heading for screen readers only.
 export function BulkAdd({
-  workflowId, lists, startable, canManage, zone,
-}: { workflowId: number; lists: { id: number; name: string }[]; startable: boolean; canManage: boolean; zone: string }) {
+  workflowId, lists, startable, canManage, zone, plain = false,
+}: { workflowId: number; lists: { id: number; name: string }[]; startable: boolean; canManage: boolean; zone: string; plain?: boolean }) {
   const [who, setWho] = useState(""); // nothing is counted until the owner picks who
   const [filter, setFilter] = useState<SegmentFilter | undefined>(undefined);
   const [preview, setPreview] = useState("");
@@ -90,8 +91,8 @@ export function BulkAdd({
   }
 
   return (
-    <section aria-labelledby="bulk-title" className="card flex min-w-0 flex-col gap-4 p-5">
-      <h2 id="bulk-title" className="section-title">Add contacts</h2>
+    <section aria-labelledby="bulk-title" className={`flex min-w-0 flex-col gap-4 ${plain ? "" : "card p-5"}`}>
+      <h2 id="bulk-title" className={plain ? "sr-only" : "section-title"}>Add contacts</h2>
       {!startable ? (
         <p>Add the &apos;Started from a contact&apos; trigger and turn the workflow on first.</p>
       ) : (

@@ -206,8 +206,8 @@ function page(href = "http://localhost:3100/clients/7/workflows/5") {
     addEventListener: (_type: string, fn: (event: MouseEvent) => void, capture: boolean) => capture && (listener = fn),
     removeEventListener: () => (listener = null),
   } as unknown as Document;
-  const click = (to: string, extra: Partial<MouseEvent> = {}, attrs: { target?: string; download?: boolean } = {}) => {
-    const link = { href: new URL(to, href).href, target: attrs.target ?? "", hasAttribute: (name: string) => name === "download" && !!attrs.download };
+  const click = (to: string, extra: Partial<MouseEvent> = {}, attrs: { target?: string; download?: boolean; stay?: boolean } = {}) => {
+    const link = { href: new URL(to, href).href, target: attrs.target ?? "", hasAttribute: (name: string) => (name === "download" && !!attrs.download) || (name === "data-stay" && !!attrs.stay) };
     const event = { defaultPrevented: false, button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, target: { closest: () => link }, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...extra };
     listener?.(event as unknown as MouseEvent);
     return event;
@@ -233,6 +233,8 @@ test("leaving while an edit is not saved asks first; refusing stays on the page"
   click("/clients/7", {}, { download: true });
   click("https://example.com/");
   click("/clients/7", { ctrlKey: true });
+  // the builder's own tabs (Build, Settings, Versions) change what it shows, not the page (Task 95e)
+  click("/clients/7/workflows/9?tab=settings", {}, { stay: true });
   expect(ask).not.toHaveBeenCalled();
   unguard();
   expect(listening()).toBe(false);

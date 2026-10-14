@@ -1,11 +1,12 @@
 "use client";
 
-import { CircleAlert } from "lucide-react";
-import { createContext, Fragment, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
+import { ChevronDown, CircleAlert, Plus } from "lucide-react";
+import { createContext, Fragment, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
+import { TextWithValues } from "@/components/text-with-values";
 import { Button } from "@/components/ui/button";
 import { CALC_OPS, type CalcOp, isCalcType, opsFor as calcOpsFor } from "@/lib/automation/calc";
-import { actionSpec, listActions } from "@/lib/automation/catalog";
+import { actionSpec, listActions, PLACEHOLDER_HELP } from "@/lib/automation/catalog";
 import {
   BRANCH_LIMITS, type BranchWhen, CHOICE_WORDS, type Condition, INVOICE_WORDS, CONDITION_FIELDS, type ConditionField, type ConditionOp, conditionLabel, describeWhen, dollars, opWords, readsLatestDeal,
 } from "@/lib/automation/conditions";
@@ -13,17 +14,16 @@ import { GOAL_EVENTS, LIMITS, newNodeId, newPathId, type OnFail, TIME_OF_DAY, ty
 import { duration, recurringWords, stepLabel, triggerSummary, WEEKDAYS } from "@/lib/automation/describe";
 import type { BuilderOptions, StepCounts } from "@/lib/automation/load";
 import { emailSenderWait, senderName } from "@/lib/automation/needs";
-import { PLACEHOLDERS } from "@/lib/automation/placeholders";
-import { type ActionSpec, type ConnectorKey, describeNames, OPTION_WORDS, type ParamField, textValue } from "@/lib/automation/registry";
+import { type ActionSpec, type ConnectorKey, type DescribeNames, OPTION_WORDS, type ParamField, textValue } from "@/lib/automation/registry";
 import { equalShares, SPLIT_PATHS, SPLIT_TOTAL_WORDS, splitNoun } from "@/lib/automation/split";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
 import { dollarsText, toCents } from "@/lib/money";
 import type { SegmentFilter } from "@/lib/segments/schema";
 import { addDays, isoToWallClock as wallClock, localDate, wallClockToIso } from "@/lib/time";
 
-// The builder's step list: one card per step, in order, with "Add a step here" between them. Branches, an on_fail path and an event or
-// condition wait's timeout list are lists of their own, indented under their step. Everything works from the keyboard: steps move with
-// Move up and Move down (no dragging), and focus follows the step that was added, moved or deleted.
+// The builder's steps: the tree helpers, the "+" that adds a step (today's grouped select until the step picker, Task 95i), and each
+// step's fields as the side panel shows them (Task 95g). The flow that draws the steps is flow.tsx. Everything works from the keyboard:
+// focus follows the step that was added, moved or deleted.
 
 type Node = WorkflowNode;
 type Params = Record<string, unknown>;
@@ -34,7 +34,7 @@ type Params = Record<string, unknown>;
 export type ListRef = { parent: string | null; slot: string };
 const listKey = (list: ListRef) => `${list.parent ?? "root"}-${list.slot.replace(":", "")}`;
 
-function childList(node: Node, slot: string): Node[] {
+export function childList(node: Node, slot: string): Node[] {
   if (slot === "on_fail" && node.type === "action" && node.on_fail?.mode === "path") return node.on_fail.nodes;
   if (slot === "on_timeout" && node.type === "wait" && "on_timeout" in node.wait) return node.wait.on_timeout;
   if (slot === "on_timeout" && node.type === "approval") return node.on_timeout;
@@ -85,6 +85,18 @@ export function readList(nodes: Node[], list: ListRef): Node[] {
 export function editList(nodes: Node[], list: ListRef, change: (nodes: Node[]) => Node[]): Node[] {
   if (list.parent === null) return change(nodes);
   return editNode(nodes, list.parent, (node) => setChildList(node, list.slot, change(childList(node, list.slot))));
+}
+
+// Where the step `id` sits: its list and its index there (the side panel moves and deletes the step it shows), or null when it is gone.
+export function findPlace(nodes: Node[], id: string, list: ListRef = { parent: null, slot: "nodes" }): { list: ListRef; index: number } | null {
+  for (const [index, node] of nodes.entries()) {
+    if (node.id === id) return { list, index };
+    for (const slot of slotsOf(node)) {
+      const found = findPlace(childList(node, slot), id, { parent: node.id, slot });
+      if (found) return found;
+    }
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------- words
@@ -152,10 +164,13 @@ export type Builder = {
   remove(list: ListRef, index: number): void;
   update(id: string, change: (node: Node) => Node): void;
   announce(text: string): void; // a polite live line for a screen reader
-
+  names: DescribeNames; // the client's names for what a step's sentence names
+  sample: Record<string, string>; // the values a message preview fills in (a sample contact, the client's own name)
+  selected: string | null; // the step or trigger the side panel shows
+  open(id: string): void; // shows a step or trigger in the side panel
 };
 export const BuilderContext = createContext<Builder | null>(null);
-const useBuilder = () => useContext(BuilderContext)!;
+export const useBuilder = () => useContext(BuilderContext)!;
 
 // ---------------------------------------------------------------- small fields
 
@@ -216,24 +231,6 @@ function Check({ id, label, checked, onChange }: { id: string; label: string; ch
       <input id={id} type="checkbox" className="size-4" checked={checked} onChange={(event) => onChange(event.target.checked)} />
       {label}
     </label>
-  );
-}
-
-// "Insert a value": appends a {{placeholder}} the registry offers (never one it does not, EN42) to a text.
-function InsertValue({ id, onInsert }: { id: string; onInsert: (token: string) => void }) {
-  const [key, setKey] = useState("");
-  return (
-    <div className="flex flex-wrap items-end gap-2">
-      <SelectField id={id} label="Insert a value" value={key} onChange={(event) => setKey(event.target.value)}>
-        <option value="">Choose a value</option>
-        {Object.entries(PLACEHOLDERS).map(([placeholder, { label }]) => (
-          <option key={placeholder} value={placeholder}>{label}</option>
-        ))}
-      </SelectField>
-      <Button type="button" variant="outline" disabled={!key} onClick={() => (onInsert(`{{${key}}}`), setKey(""))}>
-        Insert
-      </Button>
-    </div>
   );
 }
 
@@ -576,15 +573,33 @@ const isShare = (value: unknown): value is Share =>
 
 const withoutKeys = (params: Params, keys: string[]) => Object.fromEntries(Object.entries(params).filter(([key]) => !keys.includes(key)));
 
-export function ParamFields({ id, fields, params, textFields = [], where, onChange }: { id: string; fields: ParamField[]; params: Params; textFields?: string[]; where: "step" | "trigger"; onChange: (params: Params) => void }) {
-  return fields.map((field) => (
-    <div key={field.key} className="flex min-w-0 flex-col gap-2">
-      <ParamInput id={`${id}-${field.key.replace(".", "-")}`} field={field} params={params} where={where} onChange={onChange} />
-      {textFields.includes(field.key) && (
-        <InsertValue id={`${id}-${field.key.replace(".", "-")}-insert`} onInsert={(token) => onChange(withValue(params, field.key, `${textValue(params, field.key) ?? ""}${token}`))} />
-      )}
-    </div>
-  ));
+// A text that can hold values (the spec's textFields) is a TextWithValues: Personalize puts a value in at the caret (Task 95h). `sends`: the
+// step sends a message, so its texts show a preview with sample values (a text's message as a bubble).
+export function ParamFields({
+  id, fields, params, textFields = [], sends, where, onChange,
+}: { id: string; fields: ParamField[]; params: Params; textFields?: string[]; sends?: "sms" | "email"; where: "step" | "trigger"; onChange: (params: Params) => void }) {
+  const { sample } = useBuilder();
+  return fields.map((field) => {
+    const fieldId = `${id}-${field.key.replace(".", "-")}`;
+    return (
+      <div key={field.key} className="flex min-w-0 flex-col gap-2">
+        {textFields.includes(field.key) ? (
+          <TextWithValues
+            id={fieldId}
+            label={field.label}
+            hint={field.help === PLACEHOLDER_HELP ? undefined : field.help}
+            value={textValue(params, field.key) ?? ""}
+            multiline={field.input === "textarea"}
+            preview={!sends ? null : sends === "sms" && field.key === "body" ? "text" : "email"}
+            sample={sample}
+            onChange={(text) => onChange(withValue(params, field.key, text))}
+          />
+        ) : (
+          <ParamInput id={fieldId} field={field} params={params} where={where} onChange={onChange} />
+        )}
+      </div>
+    );
+  });
 }
 
 export const paramsOf = (params: unknown): Params => (typeof params === "object" && params !== null && !Array.isArray(params) ? (params as Params) : {});
@@ -924,35 +939,19 @@ function ConditionSets({ id, legend, lead, when, onChange }: { id: string; legen
   );
 }
 
-// ---------------------------------------------------------------- the step list
-
-export function StepList({ list, nodes, label }: { list: ListRef; nodes: Node[]; label: string }) {
-  return (
-    <ol aria-label={label} className="flex flex-col gap-3">
-      {nodes.map((node, index) => (
-        <li key={node.id} className="flex flex-col gap-3">
-          <AddStep list={list} index={index} where={index === 0 ? "at the start" : `after ${stepLabel(nodes[index - 1]!)}`} />
-          <StepCard node={node} list={list} index={index} count={nodes.length} />
-        </li>
-      ))}
-      <li>
-        <AddStep list={list} index={nodes.length} where={nodes.length === 0 ? "at the start" : `after ${stepLabel(nodes[nodes.length - 1]!)}`} />
-      </li>
-    </ol>
-  );
-}
+// ---------------------------------------------------------------- the "+" on the line
 
 export const addButtonId = (list: ListRef, index: number) => `add-${listKey(list)}-${index}`;
 
-// "Add a step here": a native <select> grouped by kind of step, then Add. An action whose connection is missing says so and can still be
-// added to a draft.
-function AddStep({ list, index, where }: { list: ListRef; index: number; where: string }) {
+// "+": a round button on the line, named for where it adds ("Add a step after Send text"). Pressed, it opens a native <select> grouped by
+// kind of step, then Add (the searchable step picker replaces it in Task 95i). An action whose connection is missing says so and can still
+// be added to a draft. Cancel or Escape hands focus back to the "+".
+export function AddStep({ list, index, where }: { list: ListRef; index: number; where: string }) {
   const builder = useBuilder();
   const { options, def } = builder;
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState("");
   const id = addButtonId(list, index);
-  // Cancel hands focus back to "Add a step here" once it is on the page again
   const refocus = useRef(false);
   useEffect(() => {
     if (open || !refocus.current) return;
@@ -974,11 +973,9 @@ function AddStep({ list, index, where }: { list: ListRef; index: number; where: 
 
   if (!open)
     return (
-      <div>
-        <Button id={id} type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
-          Add a step here<span className="sr-only">, {where}</span>
-        </Button>
-      </div>
+      <button id={id} type="button" className="flow-add" aria-label={`Add a step ${where}`} title={`Add a step ${where}`} onClick={() => setOpen(true)}>
+        <Plus aria-hidden="true" className="size-3.5" />
+      </button>
     );
   const close = () => {
     refocus.current = true;
@@ -986,8 +983,15 @@ function AddStep({ list, index, where }: { list: ListRef; index: number; where: 
     setChoice("");
   };
   return (
-    <div className="flex flex-wrap items-end gap-2 rounded-md border border-dashed p-3">
-      <SelectField id={`${id}-choice`} label={`Step to add ${where}`} autoFocus value={choice} onChange={(event) => setChoice(event.target.value)}>
+    <div className="flex w-full max-w-[26rem] flex-wrap items-end gap-2 rounded-lg border border-dashed border-input bg-card p-3 shadow-xs">
+      <SelectField
+        id={`${id}-choice`}
+        label={`Step to add ${where}`}
+        autoFocus
+        value={choice}
+        onChange={(event) => setChoice(event.target.value)}
+        onKeyDown={(event) => event.key === "Escape" && close()}
+      >
         <option value="">Choose a step</option>
         {[...groups].map(([group, items]) => (
           <optgroup key={group} label={group}>
@@ -1017,14 +1021,16 @@ function AddStep({ list, index, where }: { list: ListRef; index: number; where: 
   );
 }
 
-// ---------------------------------------------------------------- one card
+// ---------------------------------------------------------------- a step's fields (the side panel, Task 95g)
 
 export const cardId = (nodeId: string) => `step-${nodeId}`;
 
 // Removing steps that hold steps of their own asks first (the draft has no undo).
-const steps = (count: number) => (count === 1 ? "1 step" : `${count} steps`);
-const agreed = (question: string) => window.confirm(question);
-export const moveId = (nodeId: string, by: -1 | 1) => `${nodeId}-${by < 0 ? "up" : "down"}`;
+export const stepsWords = (count: number) => (count === 1 ? "1 step" : `${count} steps`);
+const steps = stepsWords;
+export const agreed = (question: string) => window.confirm(question);
+/** How many steps a step holds (its paths', its timeout's, its "if it fails"): deleting it deletes them too. */
+export const stepsInside = (node: Node) => walkNodes({ nodes: [node] }).length - 1;
 
 export function CardError({ id, message }: { id: string; message: string | undefined }) {
   if (!message) return null;
@@ -1036,101 +1042,95 @@ export function CardError({ id, message }: { id: string; message: string | undef
   );
 }
 
-function Nested({ title, children }: { title: string; children: ReactNode }) {
+// A part of the panel with a heading of its own (a path of an if/else, a split's path).
+function PanelGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-col gap-3 border-l-2 pl-3 sm:pl-4">
-      <p className="text-sm font-medium">{title}</p>
+    <div className="flex min-w-0 flex-col gap-3 border-t pt-4">
+      <h3 className="text-sm font-semibold [overflow-wrap:anywhere]">{title}</h3>
       {children}
     </div>
   );
 }
 
-export function StepCard({ node, list, index, count }: { node: Node; list: ListRef; index: number; count: number }) {
-  const builder = useBuilder();
-  const headingId = useId();
-  const position = walkNodes(builder.def).findIndex((entry) => entry.node.id === node.id) + 1;
-  const label = stepLabel(node);
-  const tally = builder.counts[node.id] ?? { reached: 0, held: 0, failed: 0 };
-  const error = builder.errors[node.id];
-  const update = (change: (node: Node) => Node) => builder.update(node.id, change);
+// A row of the panel that says its current choice ("If this step fails · Create a task") and opens to change it.
+function MoreRow({ title, choice, children }: { title: string; choice: string; children: ReactNode }) {
   return (
-    <div
-      id={cardId(node.id)}
-      role="group"
-      aria-labelledby={headingId}
-      aria-describedby={error ? `${node.id}-error` : undefined}
-      tabIndex={-1}
-      className={`card flex min-w-0 scroll-mt-12 flex-col gap-4 p-4 ${error ? "border-destructive" : ""}`}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h3 id={headingId} className="font-medium break-words">
-            Step {position}: {label}
-          </h3>
-          <p className="meta">
-            Reached {tally.reached} · Held {tally.held} · Failed {tally.failed}
-            <span className="sr-only"> in the last 30 days</span>
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-1">
-          <Button id={moveId(node.id, -1)} type="button" variant="outline" size="sm" disabled={index === 0} onClick={() => builder.move(list, index, -1)}>
-            Move up<span className="sr-only"> step {position}</span>
-          </Button>
-          <Button id={moveId(node.id, 1)} type="button" variant="outline" size="sm" disabled={index === count - 1} onClick={() => builder.move(list, index, 1)}>
-            Move down<span className="sr-only"> step {position}</span>
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              const inside = walkNodes({ nodes: [node] }).length - 1;
-              if (inside === 0 || agreed(`Delete this step and the ${steps(inside)} inside it?`)) builder.remove(list, index);
-            }}
-          >
-            Delete<span className="sr-only"> step {position}</span>
-          </Button>
-        </div>
-      </div>
-      <CardError id={`${node.id}-error`} message={error} />
-      <StepBody node={node} update={update} />
-    </div>
+    <details className="group border-t pt-3">
+      <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-3 rounded-sm text-sm font-medium [&::-webkit-details-marker]:hidden">
+        <span>{title}</span>
+        <span className="flex items-center gap-1 text-right font-normal text-muted-foreground">
+          {choice}
+          <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" />
+        </span>
+      </summary>
+      <div className="flex min-w-0 flex-col gap-4 pt-3">{children}</div>
+    </details>
   );
 }
 
-function StepBody({ node, update }: { node: Node; update: (change: (node: Node) => Node) => void }) {
+// "What kind of text is this?": two plain choices. A status-only client never sends a marketing text (FR80, gate 2a): not offered.
+const PURPOSES = [
+  ["transactional", "About something they asked for", "Sends to anyone who has not opted out."],
+  ["marketing", "Marketing", "Only sends to contacts who agreed to marketing."],
+] as const;
+function PurposeField({ node, sends, set }: { node: Extract<Node, { type: "action" }>; sends: "sms" | "email"; set: (purpose: "marketing" | "transactional") => void }) {
+  const { statusOnly } = useBuilder();
+  const offered = PURPOSES.filter(([value]) => value !== "marketing" || !(statusOnly && sends === "sms") || node.purpose === "marketing");
+  return (
+    <fieldset className="flex min-w-0 flex-col gap-2" aria-describedby={`${node.id}-purpose-hint`}>
+      <legend className="mb-1 text-sm font-medium">What kind of {sends === "sms" ? "text" : "email"} is this?</legend>
+      {offered.map(([value, words, does]) => (
+        <label
+          key={value}
+          htmlFor={`${node.id}-purpose-${value}`}
+          className="flex cursor-pointer items-start gap-2.5 rounded-md border px-3 py-2.5 text-sm has-checked:border-primary has-checked:bg-surface-2"
+        >
+          <input
+            id={`${node.id}-purpose-${value}`}
+            type="radio"
+            name={`${node.id}-purpose`}
+            className="mt-0.5 size-4 shrink-0"
+            checked={node.purpose === value}
+            onChange={() => set(value)}
+          />
+          <span className="flex flex-col">
+            <span className="font-medium">{words}</span>
+            <span className="meta">{does}</span>
+          </span>
+        </label>
+      ))}
+      <p id={`${node.id}-purpose-hint`} className="text-sm text-muted-foreground">
+        {statusOnly && sends === "sms" ? "This client's customers get texts about their own file only." : "Marketing needs the contact's marketing consent."}
+      </p>
+    </fieldset>
+  );
+}
+
+/** The fields of one step, as the side panel shows them. The steps a step holds (its paths, its timeout, its "if it fails") are drawn on the
+ *  flow, not here. */
+export function StepFields({ node }: { node: Node }) {
   const builder = useBuilder();
   const { statusOnly, timezone, def } = builder;
+  const update = (change: (node: Node) => Node) => builder.update(node.id, change);
   switch (node.type) {
     case "action": {
       const spec = actionSpec(node.kind);
       if (!spec) return <p className="text-sm">This step is not available any more. Delete it, or restore an earlier version.</p>;
       const params = paramsOf(node.params);
-      const describe = spec.describe(node.params, describeNames(builder.options.fields, builder.options.workflows, undefined, builder.options.templates));
       const failMode = node.on_fail?.mode ?? spec.defaultOnFail;
       const set = (patch: Partial<typeof node>) => update((n) => (n.type === "action" ? { ...n, ...patch } : n));
+      const setParams = (next: Params) => set({ params: next });
+      // Task 30's email in place of a text: a collapsed row of its own
+      const fallback = spec.fields.filter((f) => f.key.startsWith("email_fallback."));
+      const main = spec.fields.filter((f) => !f.key.startsWith("email_fallback."));
       return (
         <>
-          {describe !== spec.label && <p className="text-sm break-words">{describe}</p>}
           {node.kind === "calc" ? (
-            <CalcFields id={node.id} params={params} onChange={(next) => set({ params: next })} />
+            <CalcFields id={node.id} params={params} onChange={setParams} />
           ) : (
-            <ParamFields id={node.id} fields={spec.fields} params={params} textFields={spec.textFields} where="step" onChange={(next) => set({ params: next })} />
+            <ParamFields id={node.id} fields={main} params={params} textFields={spec.textFields} sends={spec.sends} where="step" onChange={setParams} />
           )}
-          {spec.sends && (
-            <SelectField
-              id={`${node.id}-purpose`}
-              label="What this message is"
-              hint={statusOnly && spec.sends === "sms" ? "This client's customers get texts about their own file only." : "Marketing needs the contact's marketing consent."}
-              value={node.purpose ?? ""}
-              onChange={(event) => set({ purpose: (event.target.value || undefined) as "marketing" | "transactional" | undefined })}
-            >
-              <option value="">Choose one</option>
-              <option value="transactional">Transactional: about something they asked for</option>
-              {/* status-only clients never send marketing texts (FR80, gate 2a): the choice is not offered */}
-              {(!(statusOnly && spec.sends === "sms") || node.purpose === "marketing") && <option value="marketing">Marketing</option>}
-            </SelectField>
-          )}
+          {spec.sends && <PurposeField node={node} sends={spec.sends} set={(purpose) => set({ purpose })} />}
           {spec.sends && statusOnly && (
             <SelectField
               id={`${node.id}-class`}
@@ -1143,33 +1143,36 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node) 
               {Object.entries(CONTENT_WORDS).map(([value, words]) => <option key={value} value={value}>{words}</option>)}
             </SelectField>
           )}
-          <SelectField
-            id={`${node.id}-fail`}
-            label="What if it fails"
-            value={failMode}
-            onChange={(event) => {
-              const mode = event.target.value as OnFail["mode"];
-              const lost = node.on_fail?.mode === "path" ? walkNodes({ nodes: node.on_fail.nodes }).length : 0;
-              if (lost && !agreed(`Delete the ${steps(lost)} that run if it fails?`)) return;
-              set({ on_fail: mode === "path" ? { mode, nodes: [] } : { mode } });
-            }}
-          >
-            {Object.entries(ON_FAIL_WORDS).map(([mode, words]) => <option key={mode} value={mode}>{words}</option>)}
-          </SelectField>
-          {node.on_fail?.mode === "task" && (
-            <TextField
-              id={`${node.id}-fail-title`}
-              label="Task title (optional)"
-              autoComplete="off"
-              value={node.on_fail.title ?? ""}
-              onChange={(event) => set({ on_fail: { mode: "task", ...(event.target.value ? { title: event.target.value } : {}) } })}
-            />
+          {fallback.length > 0 && (
+            <MoreRow title="If a text cannot go out" choice={params.email_fallback ? "Send an email instead" : "Nothing else is sent"}>
+              <ParamFields id={node.id} fields={fallback} params={params} textFields={spec.textFields} sends="email" where="step" onChange={setParams} />
+            </MoreRow>
           )}
-          {node.on_fail?.mode === "path" && (
-            <Nested title="If it fails, run these steps">
-              <StepList list={{ parent: node.id, slot: "on_fail" }} nodes={node.on_fail.nodes} label={`Steps if ${spec.label} fails`} />
-            </Nested>
-          )}
+          <MoreRow title="If this step fails" choice={ON_FAIL_WORDS[failMode]}>
+            <SelectField
+              id={`${node.id}-fail`}
+              label="What if it fails"
+              value={failMode}
+              onChange={(event) => {
+                const mode = event.target.value as OnFail["mode"];
+                const lost = node.on_fail?.mode === "path" ? walkNodes({ nodes: node.on_fail.nodes }).length : 0;
+                if (lost && !agreed(`Delete the ${steps(lost)} that run if it fails?`)) return;
+                set({ on_fail: mode === "path" ? { mode, nodes: [] } : { mode } });
+              }}
+            >
+              {Object.entries(ON_FAIL_WORDS).map(([mode, words]) => <option key={mode} value={mode}>{words}</option>)}
+            </SelectField>
+            {node.on_fail?.mode === "task" && (
+              <TextField
+                id={`${node.id}-fail-title`}
+                label="Task title (optional)"
+                autoComplete="off"
+                value={node.on_fail.title ?? ""}
+                onChange={(event) => set({ on_fail: { mode: "task", ...(event.target.value ? { title: event.target.value } : {}) } })}
+              />
+            )}
+            {node.on_fail?.mode === "path" && <p className="meta">Its steps are on the flow, in the lane “If it fails” under this step.</p>}
+          </MoreRow>
         </>
       );
     }
@@ -1179,10 +1182,11 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node) 
       const setBranches = (change: (branches: Branches) => Branches) => update((n) => (n.type === "if_else" ? { ...n, branches: change(n.branches) } : n));
       return (
         <>
+          <p className="meta">Each run takes the first path whose conditions it meets. Each path&apos;s steps are on the flow, in its lane.</p>
           {node.branches.map((branch, i) => {
             const name = branch.label.trim() || `Path ${i + 1}`;
             return (
-              <Nested key={i} title={name}>
+              <PanelGroup key={i} title={name}>
                 <TextField
                   id={`${node.id}-b${i}-label`}
                   label="Path name"
@@ -1197,7 +1201,6 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node) 
                   when={branch.when}
                   onChange={(when) => setBranches((branches) => branches.map((b, j) => (j === i ? { ...b, when } : b)))}
                 />
-                <StepList list={{ parent: node.id, slot: `branch:${i}` }} nodes={branch.nodes} label={`Steps of ${name}`} />
                 {node.branches.length > 1 && (
                   <div>
                     <Button
@@ -1214,7 +1217,7 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node) 
                     </Button>
                   </div>
                 )}
-              </Nested>
+              </PanelGroup>
             );
           })}
           {node.branches.length < 10 && (
@@ -1225,10 +1228,9 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node) 
             </div>
           )}
           {/* the fixed path for every run no other path takes (GoHighLevel's "None" branch) */}
-          <Nested title="Otherwise">
-            <p className="meta">Runs that match no path take these steps.</p>
-            <StepList list={{ parent: node.id, slot: "else" }} nodes={node.else} label="Steps for everyone else" />
-          </Nested>
+          <PanelGroup title="Everyone else">
+            <p className="meta">Runs that match no path take the steps in the lane “Everyone else”.</p>
+          </PanelGroup>
         </>
       );
     }
@@ -1236,12 +1238,12 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node) 
       return <SplitBody node={node} update={update} />;
     case "go_to": {
       const set = (patch: Partial<typeof node>) => update((n) => (n.type === "go_to" ? { ...n, ...patch } : n));
-      const steps = walkNodes(def).map(({ node: step }, i) => [step.id, `Step ${i + 1}: ${stepLabel(step)}`] as const).filter(([id]) => id !== node.id);
+      const targets = walkNodes(def).map(({ node: step }, i) => [step.id, `Step ${i + 1}: ${stepLabel(step)}`] as const).filter(([id]) => id !== node.id);
       return (
         <>
           <SelectField id={`${node.id}-target`} label="Go back to" value={node.target} onChange={(event) => set({ target: event.target.value })}>
             <option value="">Choose a step</option>
-            {steps.map(([id, words]) => <option key={id} value={id}>{words}</option>)}
+            {targets.map(([id, words]) => <option key={id} value={id}>{words}</option>)}
           </SelectField>
           <NumberField id={`${node.id}-max`} label="At most this many times" value={node.max} min={1} max={20} onChange={(max) => max !== undefined && set({ max })} />
         </>
@@ -1251,12 +1253,10 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node) 
       return <p className="text-sm">The run ends here.</p>;
     case "approval":
       return (
-        <>
-          <p className="text-sm">Waits up to {node.timeout_hours} hours for {"role" in node.approver ? "an owner or admin" : "one team member"} to approve.</p>
-          <Nested title="If no one approves in time">
-            <StepList list={{ parent: node.id, slot: "on_timeout" }} nodes={node.on_timeout} label="Steps if no one approves" />
-          </Nested>
-        </>
+        <p className="text-sm">
+          Waits up to {node.timeout_hours} hours for {"role" in node.approver ? "an owner or admin" : "one team member"} to approve. The steps for when no one does are on
+          the flow.
+        </p>
       );
   }
 }
@@ -1315,9 +1315,9 @@ function SplitBody({ node, update }: { node: Extract<Node, { type: "split" }>; u
   const shared = (paths: SplitPaths) => `Percents shared out again: ${paths.map((path) => path.percent).join(", ")}.`;
   return (
     <>
-      <p className="meta">Each {noun} takes one of these paths, and always the same one again. The percents must add up to 100.</p>
+      <p className="meta">Each {noun} takes one of these paths, and always the same one again. The percents must add up to 100. Each path&apos;s steps are on the flow, in its lane.</p>
       {node.paths.map((path, i) => (
-        <Nested key={path.id} title={`${nameOf(i)} (${path.percent}%)`}>
+        <PanelGroup key={path.id} title={`${nameOf(i)} (${path.percent}%)`}>
           <div className="flex flex-wrap items-end gap-2">
             <PathName id={`${node.id}-p${i}-label`} value={path.label} onChange={(label) => setPaths((paths) => paths.map((p) => (p.id === path.id ? { ...p, label } : p)))} />
             <NumberField
@@ -1331,7 +1331,6 @@ function SplitBody({ node, update }: { node: Extract<Node, { type: "split" }>; u
               onChange={(percent) => percent !== undefined && setPaths((paths) => paths.map((p) => (p.id === path.id ? { ...p, percent } : p)))}
             />
           </div>
-          <StepList list={{ parent: node.id, slot: `path:${i}` }} nodes={path.nodes} label={`Steps of ${nameOf(i)}`} />
           {node.paths.length > SPLIT_PATHS.min && (
             <div>
               <Button
@@ -1351,7 +1350,7 @@ function SplitBody({ node, update }: { node: Extract<Node, { type: "split" }>; u
               </Button>
             </div>
           )}
-        </Nested>
+        </PanelGroup>
       ))}
       {node.paths.length < SPLIT_PATHS.max && (
         <div className="flex flex-col gap-1">
@@ -1585,9 +1584,7 @@ function WaitBody({ node, update, zone }: { node: WaitNode; update: (change: (no
           <p className="text-sm">
             Checks again every {wait.recheck_minutes} minutes and gives up after {duration(waitTimeout(node))}.
           </p>
-          <Nested title="If it gives up waiting">
-            <StepList list={{ parent: node.id, slot: "on_timeout" }} nodes={wait.on_timeout} label="Steps if it gives up waiting" />
-          </Nested>
+          <p className="meta">The steps for when it gives up are on the flow, in the lane under this wait.</p>
         </>
       )}
       {wait.kind === "duration" && (
@@ -1635,9 +1632,7 @@ function WaitBody({ node, update, zone }: { node: WaitNode; update: (change: (no
           </SelectField>
           <TimeoutField node={node} label="Stop waiting after" update={update} />
           {wait.ends_by && <p className="meta">Stops waiting {duration(Math.abs(wait.ends_by.offset_minutes))} before the appointment at the latest; then its steps run only while the appointment is still ahead.</p>}
-          <Nested title="If it does not happen in time">
-            <StepList list={{ parent: node.id, slot: "on_timeout" }} nodes={wait.on_timeout} label="Steps if the wait runs out" />
-          </Nested>
+          <p className="meta">The steps for when it does not happen in time are on the flow, in the lane under this wait.</p>
         </>
       )}
     </>

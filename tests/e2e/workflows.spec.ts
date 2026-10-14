@@ -32,13 +32,28 @@ async function open(page: Page, path: string) {
   await hydrated(page);
 }
 
-// "Add a step here" (the first or the last of the top list), then the step by its words, then Add.
+// A "+" on the flow (the first or the last of the top list, Task 95f), then the step by its words, then Add.
 async function addStep(page: Page, which: "first" | "last", step: string) {
-  const buttons = page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step here/ });
+  const buttons = page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step/ });
   await (which === "first" ? buttons.first() : buttons.last()).click();
   await page.getByLabel(/^Step to add/).selectOption({ label: step });
   await page.getByRole("button", { name: "Add", exact: true }).click();
 }
+
+// Task 95f/95g: each step and trigger is a card on the flow named "Step n: …" or "Trigger n: …"; pressing it opens its fields in the side
+// panel, a complementary region named the same.
+const card = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+async function openCard(page: Page, name: string) {
+  const panel = page.getByRole("complementary", { name, exact: true });
+  if (!(await panel.isVisible())) await card(page, name).click();
+  await expect(panel).toBeVisible();
+  return panel;
+}
+// the cards' names in order (triggers first)
+const cardNames = (page: Page) => page.getByRole("button", { name: /^(Step|Trigger) \d+: / }).evaluateAll((cards) => cards.map((c) => c.getAttribute("aria-label")));
+// the builder's tabs (Task 95e) and its back link
+const builderTab = (page: Page, name: "Build" | "Settings" | "Run log" | "Versions") => page.getByRole("navigation", { name: "Workflow" }).getByRole("link", { name, exact: true }).click();
+const backToList = (page: Page) => page.getByRole("main").getByRole("link", { name: "Workflows", exact: true }).click();
 
 // Task 95c: "New workflow", then "Build your own" by what starts it ("You start it": started from a contact), then the name in the builder.
 async function newWorkflow(page: Page, name: string) {
@@ -49,8 +64,11 @@ async function newWorkflow(page: Page, name: string) {
   await expect(page).toHaveURL(/\/workflows\/\d+$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Started by hand");
   await hydrated(page);
+  await page.getByRole("button", { name: "Rename the workflow" }).click();
   await page.getByLabel("Workflow name").fill(name);
+  await page.getByLabel("Workflow name").press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(name);
+  await expect(page.getByRole("button", { name: "Rename the workflow" })).toBeFocused();
   await saved(page);
 }
 
@@ -124,73 +142,105 @@ test.describe.serial("workflows", () => {
     workflowId = Number(new URL(page.url()).pathname.split("/").pop());
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lead follow-up");
     await hydrated(page);
-    await expect(page.getByRole("group", { name: "Trigger 1: Started from a contact" })).toBeVisible();
+    await expect(card(page, "Trigger 1: Started from a contact")).toBeVisible();
+    await expect(page.getByText("Draft, not published", { exact: true })).toBeVisible(); // the status, in the header (Task 95e)
 
+    // a new step's card takes focus and its fields open beside the flow (Task 95g)
     await addStep(page, "first", "Wait");
-    const wait = page.getByRole("group", { name: /Wait/ });
-    await expect(wait).toBeFocused(); // focus follows the step that was added
+    await expect(card(page, "Step 1: Wait")).toBeFocused();
+    const wait = page.getByRole("complementary", { name: "Step 1: Wait" });
     await wait.getByLabel("Wait for").fill("15");
     await wait.getByLabel("Unit").selectOption("minutes");
+    await expect(card(page, "Step 1: Wait")).toHaveAccessibleDescription(/^Wait 15 minutes/);
     await addStep(page, "last", "Create a task");
-    const task = page.getByRole("group", { name: /Create a task/ });
+    await expect(card(page, "Step 2: Create a task")).toBeFocused();
+    const task = page.getByRole("complementary", { name: "Step 2: Create a task" });
     await task.getByLabel("Task", { exact: true }).fill("Call them");
     await saved(page); // no Save button anywhere
     await expect(page.getByRole("button", { name: /^Save/ })).toHaveCount(0);
+    // closing the panel hands focus back to its card
+    await task.getByRole("button", { name: "Close the panel" }).click();
+    await expect(page.getByRole("complementary", { name: "Step 2: Create a task" })).toHaveCount(0);
+    await expect(card(page, "Step 2: Create a task")).toBeFocused();
 
     await page.reload();
     await hydrated(page);
-    await expect(page.getByRole("group", { name: /Create a task/ })).toBeVisible();
-    await expect(page.getByRole("group", { name: /Create a task/ }).getByLabel("Task", { exact: true })).toHaveValue("Call them");
-    await expect(page.getByRole("group", { name: /Wait/ }).getByLabel("Wait for")).toHaveValue("15");
-    await expect(page.getByRole("group", { name: /Wait/ }).getByLabel("Unit")).toHaveValue("minutes");
-    await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Trigger 1: Started from a contact", "Step 1: Wait", "Step 2: Create a task"]);
+    await expect((await openCard(page, "Step 2: Create a task")).getByLabel("Task", { exact: true })).toHaveValue("Call them");
+    const reloaded = await openCard(page, "Step 1: Wait");
+    await expect(reloaded.getByLabel("Wait for")).toHaveValue("15");
+    await expect(reloaded.getByLabel("Unit")).toHaveValue("minutes");
+    expect(await cardNames(page)).toEqual(["Trigger 1: Started from a contact", "Step 1: Wait", "Step 2: Create a task"]);
 
-    // keyboard moves: the task goes up, and focus stays on its Move button
-    await page.getByRole("button", { name: "Move up step 2" }).click();
-    await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Trigger 1: Started from a contact", "Step 1: Create a task", "Step 2: Wait"]);
-    await expect(page.getByRole("button", { name: "Move down step 1" })).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Trigger 1: Started from a contact", "Step 1: Wait", "Step 2: Create a task"]);
+    // keyboard moves: Alt+↑ on a card moves it up, and focus stays on it; Alt+↓ moves it back
+    await card(page, "Step 2: Create a task").focus();
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect.poll(() => cardNames(page)).toEqual(["Trigger 1: Started from a contact", "Step 1: Create a task", "Step 2: Wait"]);
+    await expect(card(page, "Step 1: Create a task")).toBeFocused();
+    await page.keyboard.press("Alt+ArrowDown");
+    await expect.poll(() => cardNames(page)).toEqual(["Trigger 1: Started from a contact", "Step 1: Wait", "Step 2: Create a task"]);
+    await expect(card(page, "Step 2: Create a task")).toBeFocused();
+    // and from the panel's menu
+    const moved = await openCard(page, "Step 2: Create a task");
+    await moved.getByRole("button", { name: "More for step 2" }).click();
+    await page.getByRole("menuitem", { name: "Move up" }).click();
+    await expect.poll(() => cardNames(page)).toEqual(["Trigger 1: Started from a contact", "Step 1: Create a task", "Step 2: Wait"]);
+    await expect(card(page, "Step 1: Create a task")).toBeFocused();
+    await page.keyboard.press("Alt+ArrowDown");
+    await expect.poll(() => cardNames(page)).toEqual(["Trigger 1: Started from a contact", "Step 1: Wait", "Step 2: Create a task"]);
     await saved(page);
   });
 
   test("publish shows errors on their card, then publishes", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows/${workflowId}`);
-    const task = page.getByRole("group", { name: /Create a task/ });
+    const task = await openCard(page, "Step 2: Create a task");
     await task.getByLabel("Task", { exact: true }).fill("");
+    await task.getByRole("button", { name: "Close the panel" }).click();
     await saved(page);
     await page.getByRole("button", { name: "Publish" }).click();
-    await expect(task).toContainText("Enter a title");
+    // Task 95e: the header counts what to fix, the summary takes focus and links to the card, the card says it (acceptance 8)
+    await expect(page.getByRole("button", { name: "1 thing to fix" })).toBeVisible();
     const summary = page.getByRole("alert").filter({ hasText: "Fix 1 step before publishing." });
     await expect(summary).toContainText("Step 2: Create a task: Enter a title");
+    await expect(summary.locator("..")).toBeFocused();
+    await expect(card(page, "Step 2: Create a task")).toHaveAccessibleDescription(/Enter a title$/);
     await expect(page.getByText("Published version 1")).toHaveCount(0);
+    await summary.getByRole("link", { name: "Step 2: Create a task" }).click();
+    await expect(card(page, "Step 2: Create a task")).toBeFocused();
+    const fixing = page.getByRole("complementary", { name: "Step 2: Create a task" });
+    await expect(fixing).toContainText("Enter a title");
 
-    await task.getByLabel("Task", { exact: true }).fill("Call them");
-    await expect(task).not.toContainText("Enter a title"); // the card's message goes once it is edited
+    await fixing.getByLabel("Task", { exact: true }).fill("Call them");
+    await expect(card(page, "Step 2: Create a task")).not.toHaveAccessibleDescription(/Enter a title/); // the card's message goes once it is edited
     await saved(page);
     await page.getByRole("button", { name: "Publish" }).click();
     await expect(page.getByText("Published version 1")).toBeVisible();
+    await expect(page.getByText("Off, version 1", { exact: true })).toBeVisible(); // published and not switched on (acceptance 7)
+    await builderTab(page, "Versions");
     await expect(page.getByText(/^Version 1 \(live\), published /)).toBeVisible();
     // the draft's updated_at was read again after publishing: the next edit saves and the next publish is not refused (no false WF001)
+    await builderTab(page, "Settings");
     await page.getByLabel("Stop when they reply").check();
+    await expect(page.getByText("Off, with changes not published", { exact: true })).toBeVisible();
     await saved(page);
     await page.getByRole("button", { name: "Publish" }).click();
     await expect(page.getByText("Published version 2")).toBeVisible();
+    await expect(page.getByText("Off, version 2", { exact: true })).toBeVisible();
   });
 
   test("an owner adds a second trigger and the list shows both, joined by or", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows/${workflowId}`);
-    await page.getByRole("button", { name: "Add another trigger" }).click();
-    const second = page.getByRole("group", { name: /^Trigger 2/ });
-    await expect(second).toBeFocused();
+    await (await openCard(page, "Trigger 1: Started from a contact")).getByRole("button", { name: "Add another trigger" }).click();
+    const second = page.getByRole("complementary", { name: /^Trigger 2/ });
+    await expect(second.getByRole("heading", { level: 2 })).toBeFocused();
     await expect(second).not.toContainText("“New lead” instead"); // Task 17: "Contact created" starts for webhook leads too (EN51)
     await second.getByLabel("Starts when").selectOption({ label: "Tag added" });
     await second.getByLabel("Only this tag (optional)").fill("vip");
+    await expect(page.getByRole("heading", { name: "Starts when any of these happens" })).toBeVisible();
     await saved(page);
     // the list describes the live version until the draft is published (EN54)
-    await page.getByRole("link", { name: "All workflows" }).click();
+    await backToList(page);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Lead follow-up/ }) });
     await expect(row.getByRole("rowheader")).toHaveText("Lead follow-upWhen you start it from a contact · 2 steps");
@@ -199,7 +249,7 @@ test.describe.serial("workflows", () => {
     await hydrated(page);
     await page.getByRole("button", { name: "Publish" }).click();
     await expect(page.getByText("Published version 3")).toBeVisible();
-    await page.getByRole("link", { name: "All workflows" }).click();
+    await backToList(page);
     await expect(row.getByRole("rowheader")).toHaveText('Lead follow-upWhen you start it from a contact, or the tag "vip" is added to a contact · 2 steps');
     await expect(row.getByRole("cell")).toHaveText(["OffVersion 3", "Not run yet", "Ready", "", ""]);
   });
@@ -223,25 +273,29 @@ test.describe.serial("workflows", () => {
     await hydrated(page);
     await addStep(page, "first", "Wait");
     await addStep(page, "last", "Create a task");
-    await page.getByRole("group", { name: /Create a task/ }).getByLabel("Task", { exact: true }).fill("Call back");
+    await page.getByRole("complementary", { name: "Step 2: Create a task" }).getByLabel("Task", { exact: true }).fill("Call back");
     await saved(page);
-    await expect(page.getByText("Only owners and admins publish.")).toBeVisible();
+    // staff edit and test the draft; publishing and the switch are for owners and admins (acceptance 7, roles)
+    await expect(page.getByRole("button", { name: "Publish" })).toHaveCount(0);
+    await expect(page.getByRole("switch")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Test with a contact" })).toBeVisible();
 
-    // deleting a step that holds steps asks first
+    // deleting a step that holds steps asks first; focus then goes to the "+" before it
     await addStep(page, "last", "If/else");
-    await page.getByRole("list", { name: "Steps of Path 1" }).getByRole("button", { name: /^Add a step here/ }).click();
+    await page.getByRole("list", { name: "Steps of Path 1" }).getByRole("button", { name: /^Add a step/ }).click();
     await page.getByLabel(/^Step to add/).selectOption({ label: "Add a note" });
     await page.getByRole("button", { name: "Add", exact: true }).click();
     const questions: string[] = [];
+    const ifElse = await openCard(page, "Step 3: If/else");
     page.once("dialog", (dialog) => (questions.push(dialog.message()), dialog.dismiss()));
-    await page.getByRole("button", { name: "Delete step 3" }).click();
-    await expect(page.getByRole("group", { name: "Step 3: If/else" })).toBeVisible();
+    await ifElse.getByRole("button", { name: "Delete step 3" }).click();
+    await expect(card(page, "Step 3: If/else")).toBeVisible();
     page.once("dialog", (dialog) => (questions.push(dialog.message()), dialog.accept()));
-    await page.getByRole("button", { name: "Delete step 3" }).click();
-    await expect(page.getByRole("group", { name: "Step 3: If/else" })).toHaveCount(0);
+    await ifElse.getByRole("button", { name: "Delete step 3" }).click();
+    await expect(card(page, "Step 3: If/else")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Add a step after Create a task", exact: true })).toBeFocused();
     expect(questions).toEqual(["Delete this step and the 1 step inside it?", "Delete this step and the 1 step inside it?"]);
     await saved(page);
-    await expect(page.getByRole("button", { name: "Publish" })).toHaveCount(0);
   });
 
   test("an owner turns a workflow on in 2 clicks", async ({ page }) => {
@@ -273,17 +327,20 @@ test.describe.serial("workflows", () => {
 
   test("an owner restores an older version, edits it, publishes, and moves the running contacts to it", async ({ page }) => {
     await loginWithMfa(page, owner);
-    await open(page, `/clients/${clientId}/workflows/${workflowId}`);
+    await open(page, `/clients/${clientId}/workflows/${workflowId}?tab=versions`);
     await page.getByRole("button", { name: "Restore into the draft (version 1)" }).click();
     await page.getByRole("dialog", { name: "Restore version 1 into the draft?" }).getByRole("button", { name: "Restore", exact: true }).click();
     await expect(page.getByText("Version 1 is in the draft now.")).toBeVisible();
-    await expect(page.getByRole("group", { name: /^Trigger 2/ })).toHaveCount(0); // version 1 had one trigger
+    await builderTab(page, "Build");
+    await expect(page.getByRole("button", { name: /^Trigger 2/ })).toHaveCount(0); // version 1 had one trigger
     await saved(page);
     // the restore handed back the draft's new stamp: the next edit saves, the next publish is not refused
+    await builderTab(page, "Settings");
     await page.getByLabel("Pause on closed days").check();
     await saved(page);
     await page.getByRole("button", { name: "Publish" }).click();
     await expect(page.getByText("Published version 4")).toBeVisible();
+    await builderTab(page, "Versions");
     // the two runs seeded on version 3 sit at a step version 4 still has
     await page.getByRole("button", { name: "Move 2 running contacts to this version" }).click();
     await page.getByRole("dialog", { name: "Move 2 running contacts to version 4?" }).getByRole("button", { name: "Move them" }).click();
@@ -295,22 +352,31 @@ test.describe.serial("workflows", () => {
     await loginWithMfa(page, owner);
     const builder = `/clients/${clientId}/workflows/${workflowId}`;
     await open(page, builder);
-    const title = page.getByRole("group", { name: /Create a task/ }).getByLabel("Task", { exact: true });
+    const title = (await openCard(page, "Step 2: Create a task")).getByLabel("Task", { exact: true });
     const questions: string[] = [];
+    // a tab of the builder is not leaving: it never asks (Task 95e)
+    page.once("dialog", (dialog) => (questions.push(`tab: ${dialog.message()}`), dialog.dismiss()));
+    await title.fill("Call them on Monday");
+    await builderTab(page, "Settings");
+    await expect(page).toHaveURL(new RegExp(`${builder}\\?tab=settings$`));
+    await builderTab(page, "Build");
+    await saved(page);
+    expect(questions).toEqual([]);
+    page.removeAllListeners("dialog");
     page.once("dialog", (dialog) => (questions.push(dialog.message()), dialog.dismiss()));
-    await title.fill("Call them today");
-    await page.getByRole("link", { name: "All workflows" }).click();
+    await (await openCard(page, "Step 2: Create a task")).getByLabel("Task", { exact: true }).fill("Call them today");
+    await backToList(page);
     await expect(page).toHaveURL(new RegExp(`${builder}$`)); // stayed
     await saved(page);
     page.once("dialog", (dialog) => (questions.push(dialog.message()), dialog.accept()));
-    await title.fill("Call them back");
-    await page.getByRole("link", { name: "All workflows" }).click();
+    await (await openCard(page, "Step 2: Create a task")).getByLabel("Task", { exact: true }).fill("Call them back");
+    await backToList(page);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
     expect(questions).toEqual(["Leave this page? Your last change is not saved yet.", "Leave this page? Your last change is not saved yet."]);
     // the edit left with the page and was saved on the way out
     await expect(async () => {
       await open(page, builder);
-      await expect(page.getByRole("group", { name: /Create a task/ }).getByLabel("Task", { exact: true })).toHaveValue("Call them back", { timeout: 1000 });
+      await expect((await openCard(page, "Step 2: Create a task")).getByLabel("Task", { exact: true })).toHaveValue("Call them back", { timeout: 1000 });
     }).toPass({ timeout: 15_000 });
   });
 
@@ -326,9 +392,19 @@ test.describe.serial("workflows", () => {
       const text = (await page.locator("main").innerText()).replace(/\{\{[^}]*\}\}/g, "");
       expect(text, path).not.toMatch(/\b[a-z]+_[a-z_]+\b|\b[a-z]+\.[a-z_]+\b|\b[A-Z]{2,}_[A-Z_]+\b/);
     }
-    // an open "Add a step here" passes too
-    await page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step here/ }).first().click();
+    // an open "+" passes too
+    await page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step/ }).first().click();
     await axe(page);
+    await page.getByRole("button", { name: "Cancel" }).click();
+    // a card opens its fields as a modal sheet on a phone (acceptance 5); Escape closes it and focus is back on the card
+    await card(page, "Step 2: Create a task").click();
+    const sheet = page.getByRole("dialog", { name: "Step 2: Create a task" });
+    await expect(sheet.getByLabel("Task", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(page);
+    await page.keyboard.press("Escape");
+    await expect(sheet).toHaveCount(0);
+    await expect(card(page, "Step 2: Create a task")).toBeFocused();
   });
 
   // ---- the test run, the run log and the contact's automations (engine Task 14)
@@ -339,22 +415,34 @@ test.describe.serial("workflows", () => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows/${workflowId}`);
     // an email at the end, and a second trigger: the tag vip
-    await page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step here/ }).last().click();
+    await page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step/ }).last().click();
     await page.getByLabel(/^Step to add/).selectOption("action:send_email");
     await page.getByRole("button", { name: "Add", exact: true }).click();
-    const mail = page.getByRole("group", { name: /Send email/ });
+    const mail = page.getByRole("complementary", { name: "Step 3: Send email" });
     await mail.getByLabel("Subject").fill("Thanks for your request");
-    await mail.getByLabel("Message", { exact: true }).fill("Hi {{contact.first_name}}, we got your request.");
-    await mail.getByLabel("What this message is").selectOption("transactional");
-    await page.getByRole("button", { name: "Add another trigger" }).click();
-    const second = page.getByRole("group", { name: /^Trigger 2/ });
+    // Task 95h: Personalize puts the first name in where the caret is; the draft keeps {{contact.first_name}}
+    const body = mail.getByLabel("Message", { exact: true });
+    await body.fill("Hi , we got your request.");
+    await body.press("Home");
+    await body.press("ArrowRight");
+    await body.press("ArrowRight");
+    await body.press("ArrowRight");
+    await mail.getByRole("button", { name: /^Personalize.*Message$/ }).click();
+    await page.getByRole("menuitem", { name: "Contact first name" }).click();
+    await expect(body).toHaveValue("Hi {{contact.first_name}}, we got your request.");
+    await expect(body).toBeFocused();
+    await expect(mail.getByText("Hi Jordan, we got your request.", { exact: true })).toBeVisible(); // the preview, with sample values
+    await mail.getByRole("radio", { name: /^About something they asked for/ }).check();
+    await (await openCard(page, "Trigger 1: Started from a contact")).getByRole("button", { name: "Add another trigger" }).click();
+    const second = page.getByRole("complementary", { name: /^Trigger 2/ });
     await second.getByLabel("Starts when").selectOption({ label: "Tag added" });
     await second.getByLabel("Only this tag (optional)").fill("vip");
     await saved(page);
     await page.getByRole("button", { name: "Publish" }).click();
     await expect(page.getByText("Published version 5")).toBeVisible();
 
-    // pick Wendy by part of her name; the words typed stay out of the address
+    // pick Wendy by part of her name; the words typed stay out of the address. Test with a contact opens in the side panel (Task 95e).
+    await page.getByRole("button", { name: "Test with a contact" }).click();
     const panel = page.getByRole("region", { name: "Test run" });
     await panel.getByLabel("Contact", { exact: true }).fill("Wen");
     await panel.getByRole("button", { name: "Find" }).click();
@@ -515,6 +603,7 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("region", { name: /^Timeline/ })).toBeVisible();
     await axe(page);
     await open(page, `/clients/${clientId}/workflows/${workflowId}`);
+    await page.getByRole("button", { name: "Test with a contact" }).click();
     const panel = page.getByRole("region", { name: "Test run" });
     await panel.getByLabel("Contact", { exact: true }).fill("Vic");
     await panel.getByRole("button", { name: "Find" }).click();
@@ -534,9 +623,10 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lead follow-up (copy)");
     expect(Number(new URL(page.url()).pathname.split("/").pop())).not.toBe(workflowId);
     await hydrated(page);
-    await expect(page.getByRole("group", { name: /^Trigger 1/ })).toBeVisible(); // the original's steps came with it
+    await expect(page.getByRole("button", { name: /^Trigger 1/ })).toBeVisible(); // the original's steps came with it
+    await expect(page.getByText("Draft, not published", { exact: true })).toBeVisible();
 
-    await page.getByRole("link", { name: "All workflows" }).click();
+    await backToList(page);
     const copy = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Lead follow-up \(copy\)/ }) });
     await expect(copy.getByRole("switch", { name: "Lead follow-up (copy) is off" })).not.toBeChecked();
     await expect(copy.getByRole("cell").first()).toHaveText("DraftNot published");
@@ -551,25 +641,26 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lead sharing");
     await hydrated(page);
     await addStep(page, "first", "Assign an owner");
-    const card = page.getByRole("group", { name: "Step 1: Assign an owner" });
-    const people = card.getByRole("group", { name: "Who becomes the owner" });
+    const panel = page.getByRole("complementary", { name: "Step 1: Assign an owner" });
+    const people = panel.getByRole("group", { name: "Who becomes the owner" });
 
     // one ticked person is always the owner, with no shares to set
     await people.getByRole("checkbox", { name: ownerEmail, exact: true }).check();
-    await expect(card.getByText("Make one team member the owner")).toBeVisible();
+    await expect(card(page, "Step 1: Assign an owner")).toHaveAccessibleDescription(/^Make one team member the owner/);
     await expect(people.getByLabel(/^Share for/)).toHaveCount(0);
     // a second one starts the turns, with the safe defaults: an equal split, only people with no owner yet
     await people.getByRole("checkbox", { name: staffEmail, exact: true }).check();
     await expect(people.getByLabel(`Share for ${ownerEmail}`)).toHaveValue("1");
     await expect(people.getByLabel(`Share for ${staffEmail}`)).toHaveValue("1");
     await expect(people.getByRole("checkbox", { name: "Only people with no owner yet" })).toBeChecked();
-    await expect(card.getByText("Take turns among 2 people, an equal share each, only where there is no owner yet")).toBeVisible();
+    await expect(card(page, "Step 1: Assign an owner")).toHaveAccessibleDescription(/^Take turns among 2 people, an equal share each, only where there is no owner yet/);
     await people.getByLabel(`Share for ${ownerEmail}`).fill("2");
-    await expect(card.getByText("Take turns among 2 people, shares 2 and 1, only where there is no owner yet")).toBeVisible();
+    await expect(card(page, "Step 1: Assign an owner")).toHaveAccessibleDescription(/^Take turns among 2 people, shares 2 and 1, only where there is no owner yet/);
     await saved(page); // no Save button
 
     await page.reload();
     await hydrated(page);
+    await openCard(page, "Step 1: Assign an owner");
     await expect(people.getByRole("checkbox", { name: ownerEmail, exact: true })).toBeChecked();
     await expect(people.getByRole("checkbox", { name: staffEmail, exact: true })).toBeChecked();
     await expect(people.getByLabel(`Share for ${ownerEmail}`)).toHaveValue("2");
@@ -590,8 +681,8 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Big deals");
     await hydrated(page);
     await addStep(page, "first", "If/else");
-    const card = page.getByRole("group", { name: "Step 1: If/else" });
-    const path = card.getByRole("group", { name: "Takes Path 1 when" });
+    const panel = page.getByRole("complementary", { name: "Step 1: If/else" });
+    const path = panel.getByRole("group", { name: "Takes Path 1 when" });
 
     // the first set: deal value is at least 5,000 (dollars)
     const first = path.getByRole("group", { name: "All of these are true" });
@@ -608,16 +699,19 @@ test.describe.serial("workflows", () => {
     await expect(second.getByLabel("Compare condition 1").locator("option:checked")).toHaveText("includes");
     await expect(second.getByLabel("Compare condition 1").locator("option")).toHaveText(["includes", "does not include", "is empty", "is not empty"]);
     await second.getByLabel("Value of condition 1").fill("vip");
-    await expect(card.getByText("Takes this path when: Deal value is at least $5,000.00, or tags include vip", { exact: true })).toBeVisible();
-    await expect(card.getByRole("list", { name: "Steps for everyone else" })).toBeVisible(); // the fixed path for every other run
+    await expect(panel.getByText("Takes this path when: Deal value is at least $5,000.00, or tags include vip", { exact: true })).toBeVisible();
+    // each path is a labelled lane on the flow, with the fixed path for every other run last (Task 95f)
+    await expect(page.getByRole("group", { name: "Path 1, 0 steps" }).getByRole("list", { name: "Steps of Path 1" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Everyone else, 0 steps" }).getByRole("list", { name: "Steps of Everyone else" })).toBeVisible();
     await saved(page);
 
-    // it comes back the same after a reload, and the card shows no codes
+    // it comes back the same after a reload, and the card and its fields show no codes
     await page.reload();
     await hydrated(page);
-    await expect(page.getByText("Takes this path when: Deal value is at least $5,000.00, or tags include vip", { exact: true })).toBeVisible();
-    await expect(page.getByRole("group", { name: "Or all of these are true (set 2)" }).getByLabel("Value of condition 1")).toHaveValue("vip");
-    const text = (await page.getByRole("group", { name: "Step 1: If/else" }).innerText()).replace(/\{\{[^}]*\}\}/g, "");
+    const again = await openCard(page, "Step 1: If/else");
+    await expect(again.getByText("Takes this path when: Deal value is at least $5,000.00, or tags include vip", { exact: true })).toBeVisible();
+    await expect(again.getByRole("group", { name: "Or all of these are true (set 2)" }).getByLabel("Value of condition 1")).toHaveValue("vip");
+    const text = `${await card(page, "Step 1: If/else").innerText()} ${await again.innerText()}`.replace(/\{\{[^}]*\}\}/g, "");
     expect(text).not.toMatch(/[a-z]+_[a-z_]+|[a-z]+\.[a-z_]+|[A-Z]{2,}_[A-Z_]+/);
     // removing the second set leaves one sentence
     await page.getByRole("button", { name: "Remove set 2" }).click();
@@ -642,7 +736,7 @@ test.describe.serial("workflows", () => {
 
     // the recurring wait
     await addStep(page, "first", "Wait");
-    const weekly = page.getByRole("group", { name: "Step 1: Wait" });
+    const weekly = page.getByRole("complementary", { name: "Step 1: Wait" });
     await expect(weekly.getByLabel("Wait", { exact: true }).locator("option")).toHaveText([
       "For a length of time",
       "Until a date and time",
@@ -657,15 +751,17 @@ test.describe.serial("workflows", () => {
     await days.getByRole("checkbox", { name: "Thursday", exact: true }).check();
     await weekly.getByLabel("At", { exact: true }).fill("09:00");
     await expect(weekly.getByText("Waits until the next Tuesday or Thursday at 9:00 AM (contact's time zone).", { exact: true })).toBeVisible();
-    // the zone the days and hours follow, in the settings
+    // the zone the days and hours follow, in the Settings tab
+    await builderTab(page, "Settings");
     const zone = page.getByLabel("Days and hours follow");
     await expect(zone.locator("option")).toHaveText(["The contact's time zone (the business's when unknown)", "The business's time zone"]);
     await zone.selectOption({ label: "The business's time zone" });
+    await builderTab(page, "Build");
     await expect(weekly.getByText("Waits until the next Tuesday or Thursday at 9:00 AM (business's time zone).", { exact: true })).toBeVisible();
 
     // the condition wait
     await addStep(page, "last", "Wait");
-    const won = page.getByRole("group", { name: "Step 2: Wait" });
+    const won = page.getByRole("complementary", { name: "Step 2: Wait" });
     await won.getByLabel("Wait", { exact: true }).selectOption({ label: "Until conditions are met" });
     const when = won.getByRole("group", { name: "Goes on when" }).getByRole("group", { name: "All of these are true" });
     await when.getByLabel("Field of condition 1").selectOption({ label: "Deal status" });
@@ -676,24 +772,31 @@ test.describe.serial("workflows", () => {
     // EN71: a contact workflow says which deal its deal conditions read
     await expect(won.getByText("Deal conditions read the contact's most recently updated deal, open, won or lost.", { exact: true })).toBeVisible();
     await expect(won.getByText("Checks again every 60 minutes and gives up after 30 days.", { exact: true })).toBeVisible();
-    await expect(won.getByRole("list", { name: "Steps if it gives up waiting" })).toBeVisible();
+    // the wait that gives up draws two lanes on the flow: what happened, and its own steps for when it gave up (Task 95f)
+    await expect(page.getByRole("group", { name: "Not met after 30 days, 0 steps" }).getByRole("list", { name: "Steps of Not met after 30 days" })).toBeVisible();
+    await expect(page.getByRole("group", { name: "The conditions are met, goes on to the next step" })).toBeVisible();
     await saved(page);
 
-    // both come back after a reload, in words, with no codes on the cards
+    // both come back after a reload, in words, with no codes on the cards or in the panel
     await page.reload();
     await hydrated(page);
-    await expect(page.getByRole("group", { name: "On these days", exact: true }).getByRole("checkbox", { name: "Tuesday", exact: true })).toBeChecked();
-    await expect(page.getByRole("group", { name: "On these days", exact: true }).getByRole("checkbox", { name: "Monday", exact: true })).not.toBeChecked();
-    await expect(page.getByLabel("Days and hours follow")).toHaveValue("business");
+    const days1 = (await openCard(page, "Step 1: Wait")).getByRole("group", { name: "On these days", exact: true });
+    await expect(days1.getByRole("checkbox", { name: "Tuesday", exact: true })).toBeChecked();
+    await expect(days1.getByRole("checkbox", { name: "Monday", exact: true })).not.toBeChecked();
     await expect(page.getByText("Waits until the next Tuesday or Thursday at 9:00 AM (business's time zone).", { exact: true })).toBeVisible();
-    await expect(page.getByText("Waits until: Deal status is Won", { exact: true })).toBeVisible();
+    await expect(card(page, "Step 1: Wait")).toHaveAccessibleDescription(/^Wait until the next Tuesday or Thursday at 9:00 AM/);
     for (const name of ["Step 1: Wait", "Step 2: Wait"]) {
-      const text = await page.getByRole("group", { name }).innerText();
+      const text = `${await card(page, name).innerText()} ${await (await openCard(page, name)).innerText()}`;
       expect(text).not.toMatch(/[a-z]+_[a-z_]+|[a-z]+\.[a-z_]+|[A-Z]{2,}_[A-Z_]+/);
     }
+    await expect(page.getByText("Waits until: Deal status is Won", { exact: true })).toBeVisible();
+    await builderTab(page, "Settings");
+    await expect(page.getByLabel("Days and hours follow")).toHaveValue("business");
+    await builderTab(page, "Build");
     // month days are numbers typed in one field
-    await page.getByRole("group", { name: "Step 1: Wait" }).getByLabel("Repeats on").selectOption({ label: "Days of the month" });
-    await page.getByRole("group", { name: "Step 1: Wait" }).getByLabel("Days of the month").fill("15, 1");
+    const first = await openCard(page, "Step 1: Wait");
+    await first.getByLabel("Repeats on").selectOption({ label: "Days of the month" });
+    await first.getByLabel("Days of the month").fill("15, 1");
     await expect(page.getByText("Waits until the next 1st or 15th of the month at 9:00 AM (business's time zone).", { exact: true })).toBeVisible();
     await saved(page);
     await page.getByRole("button", { name: "Publish" }).click();
@@ -714,6 +817,7 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Weekday reviews");
     await hydrated(page);
 
+    await builderTab(page, "Settings");
     const settings = page.getByRole("region", { name: "Settings" });
     const hours = settings.getByRole("group", { name: "Send only on these days and hours" });
     await expect(hours.getByRole("checkbox")).toHaveCount(7);
@@ -753,8 +857,8 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Estimate nudge");
     await hydrated(page);
 
-    await page.getByRole("group", { name: "Trigger 1: Started from a contact" }).getByLabel("Starts when").selectOption({ label: "Deal has not moved" });
-    const stale = page.getByRole("group", { name: "Trigger 1: Deal has not moved" });
+    await (await openCard(page, "Trigger 1: Started from a contact")).getByLabel("Starts when").selectOption({ label: "Deal has not moved" });
+    const stale = page.getByRole("complementary", { name: "Trigger 1: Deal has not moved" });
     await expect(stale.getByText("Only open deals count. Deals already past the days count start at the next hourly check after the workflow is switched on.", { exact: true })).toBeVisible();
     const days = stale.getByLabel("Days without a stage change");
     await days.fill("400");
@@ -765,12 +869,16 @@ test.describe.serial("workflows", () => {
     await stale.getByLabel("Pipeline (optional)").selectOption({ label: "Unsold estimates" });
     await stale.getByLabel("Stage (optional)").selectOption({ label: "Estimate Open" });
     await expect(stale.getByText("No stage change for 14 days in Unsold estimates · Estimate Open", { exact: true })).toBeVisible();
-    await expect(page.getByLabel("Who it runs for")).toHaveValue("opportunity");
+    // the trigger card reads it back too
+    await expect(card(page, "Trigger 1: Deal has not moved")).toHaveAccessibleDescription("No stage change for 14 days in Unsold estimates · Estimate Open For everyone");
     await saved(page);
+    await builderTab(page, "Settings");
+    await expect(page.getByLabel("Who it runs for")).toHaveValue("opportunity");
 
     await page.reload();
     await hydrated(page);
-    await expect(page.getByRole("group", { name: "Trigger 1: Deal has not moved" }).getByText("No stage change for 14 days in Unsold estimates · Estimate Open", { exact: true })).toBeVisible();
+    await builderTab(page, "Build");
+    await expect((await openCard(page, "Trigger 1: Deal has not moved")).getByText("No stage change for 14 days in Unsold estimates · Estimate Open", { exact: true })).toBeVisible();
     await axe(page);
   });
 
@@ -787,71 +895,73 @@ test.describe.serial("workflows", () => {
 
     // "Split" is in the step list: two paths, 50 and 50, and nothing to say about the total
     await addStep(page, "first", "Split");
-    const card = page.getByRole("group", { name: "Step 1: Split" });
-    await expect(card.getByLabel("Path name").nth(0)).toHaveValue("Path A");
-    await expect(card.getByLabel("Path name").nth(1)).toHaveValue("Path B");
-    await expect(card.getByLabel("Percent for Path A")).toHaveValue("50");
-    await expect(card.getByLabel("Percent for Path B")).toHaveValue("50");
-    await expect(card.getByText("Total: 100%", { exact: true })).toBeVisible();
-    await expect(card.getByText("The paths must add up to 100%.")).toHaveCount(0);
-    await expect(card.getByRole("button", { name: /^Remove this path/ })).toHaveCount(0); // two paths is the least
-    await card.getByLabel("Path name").nth(0).fill("Short email");
-    await card.getByLabel("Path name").nth(1).fill("Long email");
+    const panel = page.getByRole("complementary", { name: "Step 1: Split" });
+    await expect(panel.getByLabel("Path name").nth(0)).toHaveValue("Path A");
+    await expect(panel.getByLabel("Path name").nth(1)).toHaveValue("Path B");
+    await expect(panel.getByLabel("Percent for Path A")).toHaveValue("50");
+    await expect(panel.getByLabel("Percent for Path B")).toHaveValue("50");
+    await expect(panel.getByText("Total: 100%", { exact: true })).toBeVisible();
+    await expect(panel.getByText("The paths must add up to 100%.")).toHaveCount(0);
+    await expect(panel.getByRole("button", { name: /^Remove this path/ })).toHaveCount(0); // two paths is the least
+    await panel.getByLabel("Path name").nth(0).fill("Short email");
+    await panel.getByLabel("Path name").nth(1).fill("Long email");
 
     // the card speaks of contacts in a contact workflow
-    await expect(card.getByText("Each contact takes one of these paths, and always the same one again.", { exact: false })).toBeVisible();
+    await expect(panel.getByText("Each contact takes one of these paths, and always the same one again.", { exact: false })).toBeVisible();
 
     // a third path shares the percents out again (34, 33, 33), takes focus at its name and is announced; taking it away goes back to 50
     // and 50, with focus on the path before it
     const announced = page.locator("p.sr-only[aria-live=polite]");
-    await card.getByRole("button", { name: "Add a path" }).click();
-    await expect(card.getByLabel("Percent for Path C")).toHaveValue("33");
-    await expect(card.getByLabel("Percent for Short email")).toHaveValue("34");
-    await expect(card.getByText("Total: 100%", { exact: true })).toBeVisible();
-    await expect(card.getByLabel("Path name").nth(2)).toBeFocused();
+    await panel.getByRole("button", { name: "Add a path" }).click();
+    await expect(panel.getByLabel("Percent for Path C")).toHaveValue("33");
+    await expect(panel.getByLabel("Percent for Short email")).toHaveValue("34");
+    await expect(panel.getByText("Total: 100%", { exact: true })).toBeVisible();
+    await expect(panel.getByLabel("Path name").nth(2)).toBeFocused();
     await expect(announced).toHaveText("Added Path C. Percents shared out again: 34, 33, 33.");
-    await card.getByRole("button", { name: "Remove this path (Path C)" }).click();
-    await expect(card.getByLabel("Percent for Short email")).toHaveValue("50");
-    await expect(card.getByLabel("Path name")).toHaveCount(2);
-    await expect(card.getByLabel("Path name").nth(1)).toBeFocused();
+    await panel.getByRole("button", { name: "Remove this path (Path C)" }).click();
+    await expect(panel.getByLabel("Percent for Short email")).toHaveValue("50");
+    await expect(panel.getByLabel("Path name")).toHaveCount(2);
+    await expect(panel.getByLabel("Path name").nth(1)).toBeFocused();
     await expect(announced).toHaveText("Removed Path C. Percents shared out again: 50, 50.");
 
     // percents that do not add up: the card says so beside the paths, the fields are marked, and publishing says it on the card too
-    await card.getByLabel("Percent for Short email").fill("60");
-    await expect(card.getByText("Total: 110%", { exact: true })).toBeVisible();
-    await expect(card.getByRole("alert").filter({ hasText: "The paths must add up to 100%." })).toBeVisible();
-    await expect(card.getByLabel("Percent for Long email")).toHaveAttribute("aria-invalid", "true");
+    await panel.getByLabel("Percent for Short email").fill("60");
+    await expect(panel.getByText("Total: 110%", { exact: true })).toBeVisible();
+    await expect(panel.getByRole("alert").filter({ hasText: "The paths must add up to 100%." })).toBeVisible();
+    await expect(panel.getByLabel("Percent for Long email")).toHaveAttribute("aria-invalid", "true");
     await saved(page);
     await page.getByRole("button", { name: "Publish" }).click();
     await expect(page.getByText("Fix 1 step before publishing.")).toBeVisible();
-    await expect(card.getByText("The paths must add up to 100%.", { exact: true })).toHaveCount(1); // said once, not twice
-    await expect(card.getByLabel("Percent for Long email")).toHaveAttribute("aria-invalid", "true");
-    await card.getByLabel("Percent for Long email").fill("40");
-    await expect(card.getByText("The paths must add up to 100%.")).toHaveCount(0);
-    await expect(card.getByLabel("Percent for Long email")).not.toHaveAttribute("aria-invalid", "true");
+    await expect(panel.getByText("The paths must add up to 100%.", { exact: true })).toHaveCount(1); // said once, not twice
+    await expect(panel.getByLabel("Percent for Long email")).toHaveAttribute("aria-invalid", "true");
+    await panel.getByLabel("Percent for Long email").fill("40");
+    await expect(panel.getByText("The paths must add up to 100%.")).toHaveCount(0);
+    await expect(panel.getByLabel("Percent for Long email")).not.toHaveAttribute("aria-invalid", "true");
     // a percent typed that cannot be one is said at the field and never reaches the draft
-    await card.getByLabel("Percent for Long email").fill("100");
-    await expect(card.getByText("Use a whole number from 1 to 99")).toBeVisible();
-    await card.getByLabel("Percent for Long email").fill("40");
+    await panel.getByLabel("Percent for Long email").fill("100");
+    await expect(panel.getByText("Use a whole number from 1 to 99")).toBeVisible();
+    await panel.getByLabel("Percent for Long email").fill("40");
 
-    // the short email's path has a step of its own
-    const shortSteps = card.getByRole("list", { name: "Steps of Short email" });
-    await shortSteps.getByRole("button", { name: /^Add a step here/ }).last().click();
+    // each path is a lane on the flow, named with its share (Task 95f); the short email's path has a step of its own
+    await expect(page.getByRole("group", { name: "Long email · 40%, 0 steps" })).toBeVisible();
+    const shortSteps = page.getByRole("group", { name: "Short email · 60%, 0 steps" }).getByRole("list", { name: "Steps of Short email · 60%" });
+    await shortSteps.getByRole("button", { name: /^Add a step/ }).last().click();
     await page.getByLabel(/^Step to add/).selectOption({ label: "Create a task" });
     await page.getByRole("button", { name: "Add", exact: true }).click();
-    await page.getByRole("group", { name: /Create a task/ }).getByLabel("Task", { exact: true }).fill("Follow up on the short email");
+    await page.getByRole("complementary", { name: "Step 2: Create a task" }).getByLabel("Task", { exact: true }).fill("Follow up on the short email");
     await saved(page);
     await page.getByRole("button", { name: "Publish" }).click();
     await expect(page.getByText("Published version 1")).toBeVisible();
-    const splitStep = ((await card.getAttribute("id")) ?? "").replace(/^step-/, ""); // the step's id
+    const splitStep = ((await card(page, "Step 1: Split").getAttribute("id")) ?? "").replace(/^step-/, ""); // the step's id
 
     // the runs of the last 30 days that took each path (a test run is not one of them)
     await seedSplitLines(splitWorkflowId, [3, 2]);
     await page.reload();
     await hydrated(page);
-    const again = page.getByRole("group", { name: "Step 1: Split" });
+    const again = await openCard(page, "Step 1: Split");
     await expect(again.getByText("Short email (60%): 3 · Long email (40%): 2 in the last 30 days", { exact: true })).toBeVisible();
-    await expect(again.getByText(/^Reached 5 · Held 0 · Failed 0/)).toBeVisible();
+    await expect(again.getByText("Last 30 days: 5 reached · 0 held · 0 failed", { exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Short email · 60% · 3 in 30 days, 1 step" })).toBeVisible(); // the lane says it too
 
     // the counts belong to the path, not to its name or its place (EN72): renamed, a path keeps its count; with a path added, the others
     // keep theirs and the new one has none; and a path taken out takes its count with it
@@ -865,15 +975,16 @@ test.describe.serial("workflows", () => {
     await saved(page);
 
     // a test run takes the path the contact would really take: the same draw as a live run's, on the draft as it stands now
-    const panel = page.getByRole("region", { name: "Test run" });
-    await panel.getByLabel("Contact", { exact: true }).fill("Wen");
-    await panel.getByRole("button", { name: "Find" }).click();
-    await expect(panel.getByRole("radio", { name: /Wendy Tester/ })).toBeChecked();
-    await panel.getByRole("button", { name: "Run test" }).click();
+    await page.getByRole("button", { name: "Test with a contact" }).click();
+    const tester = page.getByRole("region", { name: "Test run" });
+    await tester.getByLabel("Contact", { exact: true }).fill("Wen");
+    await tester.getByRole("button", { name: "Find" }).click();
+    await expect(tester.getByRole("radio", { name: /Wendy Tester/ })).toBeChecked();
+    await tester.getByRole("button", { name: "Run test" }).click();
     const path = splitPath([50, 50], splitSeed(splitWorkflowId, splitStep, "contact", wendyId));
-    await expect(panel.getByRole("listitem").first()).toHaveText(`Would take ${path === 0 ? "Long email (50%)" : "Path C (50%)"}: this contact always takes this path`);
-    await expect(panel.getByRole("listitem")).toHaveCount(2); // neither path has a step now: the split, then the end
-    await expect(panel.getByText("Nothing was sent or changed.")).toBeVisible();
+    await expect(tester.getByRole("listitem").first()).toHaveText(`Would take ${path === 0 ? "Long email (50%)" : "Path C (50%)"}: this contact always takes this path`);
+    await expect(tester.getByRole("listitem")).toHaveCount(2); // neither path has a step now: the split, then the end
+    await expect(tester.getByText("Nothing was sent or changed.")).toBeVisible();
     // the run log reads the test's line like a live split line, by the name the path has now
     await page.getByRole("link", { name: "Run log" }).click();
     await page.getByRole("link", { name: "Wendy Tester" }).first().click();
@@ -883,7 +994,7 @@ test.describe.serial("workflows", () => {
     await hydrated(page);
 
     // words, never codes; a phone fits it; axe is clean
-    const text = (await again.innerText()).replace(/\{\{[^}]*\}\}/g, "");
+    const text = `${await card(page, "Step 1: Split").innerText()} ${await (await openCard(page, "Step 1: Split")).innerText()}`.replace(/\{\{[^}]*\}\}/g, "");
     expect(text).not.toMatch(/[a-z]+_[a-z_]+|[a-z]+\.[a-z_]+|[A-Z]{2,}_[A-Z_]+/);
     await page.setViewportSize({ width: 375, height: 812 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -898,30 +1009,38 @@ test.describe.serial("workflows", () => {
     await newWorkflow(page, "Split subjects");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Split subjects");
     await hydrated(page);
-    // what the add menu offers, opened and closed again
+    // what the add menu offers, opened and closed again (Escape hands focus back to the "+")
     const offered = async () => {
-      await page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step here/ }).first().click();
+      await builderTab(page, "Build");
+      const plus = page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step/ }).first();
+      await plus.click();
       const options = await page.getByLabel(/^Step to add/).locator("option").allTextContents();
-      await page.getByRole("button", { name: "Cancel" }).click();
+      await page.getByLabel(/^Step to add/).press("Escape");
+      await expect(plus).toBeFocused();
       return options;
     };
-    const who = page.getByLabel("Who it runs for");
+    // who it runs for, in the Settings tab
+    const runsFor = async (label: string) => {
+      await builderTab(page, "Settings");
+      await page.getByLabel("Who it runs for").selectOption({ label });
+    };
     expect(await offered()).toContain("Split");
-    await who.selectOption({ label: "Deals" });
+    await runsFor("Deals");
     expect(await offered()).toContain("Split");
-    await who.selectOption({ label: "The whole business" });
+    await runsFor("The whole business");
     const whole = await offered();
     expect(whole).not.toContain("Split");
     expect(whole).toContain("Wait");
 
     // a split added for contacts, then the workflow switched to the whole business: publishing says why it cannot
-    await who.selectOption({ label: "Contacts" });
+    await runsFor("Contacts");
+    await builderTab(page, "Build");
     await addStep(page, "first", "Split");
-    const card = page.getByRole("group", { name: "Step 1: Split" });
-    await who.selectOption({ label: "The whole business" });
+    await runsFor("The whole business");
     await saved(page);
     await page.getByRole("button", { name: "Publish" }).click();
-    await expect(card.getByText("A split shares out contacts or deals; this workflow runs for the whole business, so every run would take the same path.", { exact: true })).toBeVisible();
+    await page.getByRole("alert").getByRole("link", { name: "Step 1: Split" }).click();
+    await expect(card(page, "Step 1: Split")).toHaveAccessibleDescription(/A split shares out contacts or deals; this workflow runs for the whole business, so every run would take the same path\.$/);
   });
 
   // Task 76: GoHighLevel's "Remove from workflow" is one select of this workflow, every other one, all of them, or one of the client's
@@ -938,28 +1057,28 @@ test.describe.serial("workflows", () => {
     await hydrated(page);
 
     await addStep(page, "first", "Remove from a workflow");
-    const card = page.getByRole("group", { name: "Step 1: Remove from a workflow" });
-    const from = card.getByLabel("Remove them from");
+    const panel = page.getByRole("complementary", { name: "Step 1: Remove from a workflow" });
+    const from = panel.getByLabel("Remove them from");
     const offered = await from.locator("option").allTextContents();
     expect(offered.slice(0, 4)).toEqual(["Choose a workflow", "This workflow", "Every other workflow", "Every workflow, this one too"]);
     expect(offered).toContain("Nurture");
     expect(offered).not.toContain("Booked lead"); // this one is "This workflow"
     await from.selectOption({ label: "Nurture" });
-    await expect(card.getByText('Remove them from the workflow "Nurture"', { exact: true })).toBeVisible();
+    await expect(card(page, "Step 1: Remove from a workflow")).toHaveAccessibleDescription(/^Remove them from the workflow "Nurture"/);
     await saved(page);
 
     await page.reload();
     await hydrated(page);
-    await expect(card.getByLabel("Remove them from").locator("option:checked")).toHaveText("Nurture");
-    await expect(card.getByText('Remove them from the workflow "Nurture"', { exact: true })).toBeVisible();
+    await expect((await openCard(page, "Step 1: Remove from a workflow")).getByLabel("Remove them from").locator("option:checked")).toHaveText("Nurture");
+    await expect(card(page, "Step 1: Remove from a workflow")).toHaveAccessibleDescription(/^Remove them from the workflow "Nurture"/);
 
     // Nurture was never switched on, so it cannot take anyone yet: listed, with the reason, and not chosen
     await addStep(page, "last", "Add to another workflow");
-    const add = page.getByRole("group", { name: "Step 2: Add to another workflow" });
+    const add = page.getByRole("complementary", { name: "Step 2: Add to another workflow" });
     await expect(add.getByLabel("Workflow").locator("option", { hasText: "Nurture" })).toHaveText("Nurture (it is off)");
     await expect(add.getByLabel("Workflow").locator("option", { hasText: "Nurture" })).toBeDisabled();
     await saved(page);
-    const text = `${await card.innerText()} ${await add.innerText()}`.replace(/\{\{[^}]*\}\}/g, "");
+    const text = `${await page.getByRole("list", { name: "Steps", exact: true }).innerText()} ${await add.innerText()}`.replace(/\{\{[^}]*\}\}/g, "");
     expect(text).not.toMatch(/[a-z]+_[a-z_]+|[a-z]+\.[a-z_]+|[A-Z]{2,}_[A-Z_]+/);
     await axe(page);
   });
@@ -971,22 +1090,22 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Service due");
     await hydrated(page);
     await addStep(page, "first", "Calculate a value");
-    const card = page.getByRole("group", { name: "Step 1: Calculate a value" });
-    await card.getByLabel("Record").selectOption({ label: "Contact" });
-    await card.getByLabel("Field", { exact: true }).selectOption({ label: "Last service" });
+    const panel = page.getByRole("complementary", { name: "Step 1: Calculate a value" });
+    await panel.getByLabel("Record").selectOption({ label: "Contact" });
+    await panel.getByLabel("Field", { exact: true }).selectOption({ label: "Last service" });
     // a date field offers the date operations only
-    expect(await card.getByLabel("Operation").locator("option").allTextContents()).toEqual(["Choose one", "Add days", "Add months", "Add years", "Subtract days", "Subtract months", "Subtract years"]);
-    await card.getByLabel("Operation").selectOption({ label: "Add months" });
-    await card.getByLabel("How many months").fill("6");
-    await expect(card.getByText("Add 6 months to Last service", { exact: true })).toBeVisible();
+    expect(await panel.getByLabel("Operation").locator("option").allTextContents()).toEqual(["Choose one", "Add days", "Add months", "Add years", "Subtract days", "Subtract months", "Subtract years"]);
+    await panel.getByLabel("Operation").selectOption({ label: "Add months" });
+    await panel.getByLabel("How many months").fill("6");
+    await expect(card(page, "Step 1: Calculate a value")).toHaveAccessibleDescription(/^Add 6 months to Last service/);
     await saved(page);
     await page.getByRole("button", { name: "Publish" }).click();
     await expect(page.getByText("Published version 1")).toBeVisible();
 
     await page.reload();
     await hydrated(page);
-    await expect(card.getByLabel("How many months")).toHaveValue("6");
-    await expect(card.getByText("Add 6 months to Last service", { exact: true })).toBeVisible();
+    await expect((await openCard(page, "Step 1: Calculate a value")).getByLabel("How many months")).toHaveValue("6");
+    await expect(card(page, "Step 1: Calculate a value")).toHaveAccessibleDescription(/^Add 6 months to Last service/);
     await page.setViewportSize({ width: 375, height: 812 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(page);
@@ -996,6 +1115,11 @@ test.describe.serial("workflows", () => {
   // has not agreed to marketing texts before anything starts, spreads them out in one form, and later cancels the batches still waiting
   // with one click and one confirmation. The list never goes in an address.
   let reviewId = 0;
+  // "Add contacts" is in the builder's menu, and opens in the side panel (Task 95e)
+  const openBulk = async (page: Page) => {
+    await page.getByRole("button", { name: "More for this workflow" }).click();
+    await page.getByRole("menuitem", { name: "Add contacts" }).click();
+  };
   test("an owner adds a saved list in batches, sees the preview, and cancels the rest", async ({ page }) => {
     reviewId = await seedPublishedWorkflow(clientId, "Review ask", { enabled: true, trigger: "manual" });
     const offId = await seedPublishedWorkflow(clientId, "Not by hand");
@@ -1005,9 +1129,11 @@ test.describe.serial("workflows", () => {
 
     // a workflow nobody can be added to by hand says what to do first
     await open(page, `/clients/${clientId}/workflows/${offId}`);
+    await openBulk(page);
     await expect(page.getByRole("region", { name: "Add contacts" }).getByText("Add the 'Started from a contact' trigger and turn the workflow on first.", { exact: true })).toBeVisible();
 
     await open(page, `/clients/${clientId}/workflows/${reviewId}`);
+    await openBulk(page);
     const add = page.getByRole("region", { name: "Add contacts" });
     // everyone who matches a condition nobody meets: Start says why in words, and focus stays on Start
     await add.getByLabel("Who").selectOption({ label: "Everyone who matches" });
@@ -1072,6 +1198,7 @@ test.describe.serial("workflows", () => {
   test("staff preview a bulk add and see the list, with no Start or Cancel", async ({ page }) => {
     await loginWithMfa(page, staff);
     await open(page, `/clients/${clientId}/workflows/${reviewId}`);
+    await openBulk(page);
     const add = page.getByRole("region", { name: "Add contacts" });
     await add.getByLabel("Who").selectOption({ label: "Last year's customers" });
     await expect(add.getByText(/^5 contacts\. 2 are already in this workflow/)).toBeVisible(); // the owner's first batch started one more
@@ -1286,7 +1413,7 @@ test.describe.serial("workflows", () => {
     await expect(page.getByText("Added as a draft.", { exact: true })).toBeVisible();
 
     // the list: a draft never published, with no switch to press, and what it needs behind its setup chip
-    await page.getByRole("link", { name: "All workflows" }).click();
+    await backToList(page);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Speed to lead/ }) });
     await expect(row.getByRole("switch", { name: "Speed to lead is off" })).toBeDisabled();
@@ -1315,8 +1442,8 @@ test.describe.serial("workflows", () => {
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows/\\d+$`));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("When a new lead arrives");
     await hydrated(page);
-    await expect(page.getByRole("group", { name: "Trigger 1: New lead" })).toBeVisible();
-    await expect(page.getByRole("group", { name: /^Trigger/ })).toHaveCount(1);
+    await expect(card(page, "Trigger 1: New lead")).toHaveAccessibleDescription("A new lead arrives For everyone");
+    await expect(page.getByRole("button", { name: /^Trigger/ })).toHaveCount(1);
   });
 
   test("a ready-made workflow the client already has says Added · Off and opens it", async ({ page }) => {

@@ -335,6 +335,8 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
   // a preview count only (nothing moves); staff may not move runs, so they are not asked
   const olderRuns =
     powers.admin && current && versions.length > 1 ? (row(await supabase.rpc("workflow_move_runs", { p_workflow_id: workflowId, p_apply: false }), "count the running contacts") ?? 0) : 0;
+  // the live version's definition: the header says "with changes not published" while the draft differs from it (Task 95e)
+  const live = current ? (row(await supabase.from("workflow_versions").select("definition").eq("id", current.id).maybeSingle(), "load the live version")?.definition ?? null) : null;
   const options: BuilderOptions = {
     pipelines: rows(pipelineRows, "load the pipelines").map((p) => ({ key: p.key, name: p.name, stages: stages.filter((s) => s.pipeline_id === p.id).map(({ key, name }) => ({ key, name })) })),
     fields: rows(fieldRows, "load the custom fields"),
@@ -350,13 +352,13 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     templates: rows(templateRows, "load the signing templates"),
   };
   return {
-    workflow: { id: workflow.id, name: workflow.name, draft: workflow.draft as unknown, updatedAt: workflow.updated_at, enabled: workflow.enabled, currentVersion: current?.version ?? null },
+    workflow: { id: workflow.id, name: workflow.name, draft: workflow.draft as unknown, updatedAt: workflow.updated_at, enabled: workflow.enabled, currentVersion: current?.version ?? null, live: live as unknown },
     versions: versions.map((v) => ({ version: v.version, publishedAt: formatDateTime(v.published_at, client.timezone) })),
     splits,
     counts: Object.fromEntries(rows(countRows, "load the step counts").map((c) => [c.node_id, { reached: c.reached, held: c.held, failed: c.failed }])) as StepCounts,
     canManage: powers.admin,
     olderRuns,
-    client: { timezone: client.timezone, statusOnly: isStatusOnly(client.pack_key) },
+    client: { name: client.name, timezone: client.timezone, statusOnly: isStatusOnly(client.pack_key) },
     options,
     // "Add contacts" (Task 77): the client's saved lists, and whether the live workflow takes contacts by hand (on, with a "Started from
     // a contact" trigger, which only a contact workflow can publish); the database checks both again

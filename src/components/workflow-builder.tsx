@@ -1,35 +1,58 @@
 "use client";
 
-import { Info } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Check, CircleAlert, EllipsisVertical, Info, Pencil, Play } from "lucide-react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { type CSSProperties, type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { BulkAdd } from "@/components/bulk-add";
+import { EndMarker, FlowList, TriggerCard, triggerCardId } from "@/components/flow";
 import {
-  addButtonId, type Builder, BuilderContext, CardError, cardId, CONNECTOR_SUFFIX, editList, editNode, FilterRows, type ListRef, moveId, NumberField, ParamFields, paramsOf, readList, StepList,
+  addButtonId, agreed, type Builder, BuilderContext, CardError, cardId, CONNECTOR_SUFFIX, editList, editNode, FilterRows, findPlace, type ListRef, NumberField, ParamFields, paramsOf, readList,
+  stepsInside, stepsWords,
 } from "@/components/step-card";
+import { PanelHead, SidePanel, StepPanel, useWide } from "@/components/step-panel";
 import { TestRunPanel } from "@/components/test-run";
 import { SelectField, TextField } from "@/components/text-field";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Chip, type ChipTone } from "@/components/ui/chip";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAutoSave } from "@/components/use-auto-save";
-import { ConfirmDialog } from "@/components/workflow-list";
-import { moveRunsToCurrent, publishWorkflow, restoreWorkflowVersion, saveWorkflowDraft } from "@/lib/actions/workflows";
+import { TriggerIcon } from "@/components/workflow-icons";
+import { ConfirmDialog, Switch } from "@/components/workflow-list";
+import {
+  deleteWorkflow, duplicateWorkflow, moveRunsToCurrent, publishWorkflow, restoreWorkflowVersion, saveWorkflowDraft, setWorkflowEnabled,
+} from "@/lib/actions/workflows";
 import { FROM_NAME, listTriggers, REPLY_TO, triggerSpec } from "@/lib/automation/catalog";
 import { fitSubject, newTriggerId, parseDefinition, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, type WorkflowTrigger, walkNodes } from "@/lib/automation/definition";
 import { stepLabel, WEEKDAYS, windowWords } from "@/lib/automation/describe";
+import { sameDefinition } from "@/lib/automation/flow";
 import type { loadWorkflow } from "@/lib/automation/load";
 import { type DescribeNames, describeNames, SUBJECT_TYPES } from "@/lib/automation/registry";
 
-// The workflow builder (engine Task 13): the name, the triggers ("Starts when any of these happens"), the steps as a list of cards, the
-// settings, publishing and the versions. Every change saves itself (useAutoSave); the status sits at the top right. Publishing is for
-// owners and admins; its problems show as sentences on the cards they belong to, with a summary that takes focus.
+// The workflow builder (engine Task 13; laid out again in Task 95e–95h, direction §2.3). One sticky header holds the name (Rename), the
+// status in words, the save state, Test with a contact, Publish, the on/off switch (owners and admins) and a menu (Duplicate, Add
+// contacts, Delete); under it the tabs Build, Settings, Run log and Versions. Build draws the flow (flow.tsx): the trigger card, then the
+// steps as one-line cards on a line with a "+" on every gap. A card opens its fields in the side panel (step-panel.tsx). Every change saves
+// itself (useAutoSave). Publishing is for owners and admins; its problems show on the cards they belong to, with a summary that takes focus.
 
 type Data = Awaited<ReturnType<typeof loadWorkflow>>;
 
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
+const offline = () => ({ ok: false as const, error: OFFLINE });
 const SUBJECT_WORDS = { contact: "Contacts", opportunity: "Deals", invoice: "Invoices", appointment: "Appointments", client: "The whole business", review: "Reviews" } as const;
 const REENTRY_WORDS = { never: "Never", after_end: "After the last run ends", queue: "Queue one" } as const;
-const triggerCardId = (id: string) => `trigger-${id}`;
+const TABS = [
+  ["build", "Build"],
+  ["settings", "Settings"],
+  ["versions", "Versions"],
+] as const;
+type Tab = (typeof TABS)[number][0];
+
+// What the side panel shows: a step or a trigger of the flow, the test run, or Add contacts.
+type View = { kind: "step" | "trigger"; id: string } | { kind: "test" | "bulk" };
+
+// A message preview's sample contact (Task 95h): clearly a sample, with the client's own name for the business.
+const sampleOf = (business: string) => ({ "contact.first_name": "Jordan", "contact.last_name": "Lee", "contact.email": "jordan@example.com", "business.name": business });
 
 // `added`: it was just added from a ready-made workflow (the start page, Task 95c); the page says it is a draft and what to do next.
 export function WorkflowBuilder({ clientId, data, added = false }: { clientId: number; data: Data; added?: boolean }) {
@@ -45,10 +68,24 @@ export function WorkflowBuilder({ clientId, data, added = false }: { clientId: n
   return <Editor clientId={clientId} data={data} initial={parsed.def} added={added} />;
 }
 
+// The status in words: "Draft, not published", "On, version 3", "Off, version 3", or "On, with changes not published".
+function statusOf(version: number | null, on: boolean, changed: boolean): { tone: ChipTone; words: string } {
+  if (version === null) return { tone: "info", words: "Draft, not published" };
+  return { tone: on ? "success" : "neutral", words: `${on ? "On" : "Off"}, ${changed ? "with changes not published" : `version ${version}`}` };
+}
+
 function Editor({ clientId, data, initial, added }: { clientId: number; data: Data; initial: WorkflowDefinition; added: boolean }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const search = useSearchParams();
+  const tab: Tab = TABS.find(([key]) => key === search.get("tab"))?.[0] ?? "build";
   const { workflow, canManage, options, counts, splits, client } = data;
   const names = useMemo(() => describeNames(options.fields, options.workflows, options.pipelines, options.templates), [options]);
+  const sample = useMemo(() => sampleOf(client.name), [client.name]);
+  const live = useMemo(() => {
+    const read = workflow.live === null ? null : parseDefinition(workflow.live, "draft");
+    return read?.ok ? read.def : null;
+  }, [workflow.live]);
   const [name, setName] = useState(workflow.name);
   const [def, setDef] = useState(initial);
   const [revision, setRevision] = useState(0); // a restored draft redraws every card (fields keep what is typed)
@@ -57,9 +94,15 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
   const [announcement, setAnnouncement] = useState("");
   const [published, setPublished] = useState("");
   const [publishing, setPublishing] = useState(false);
+  const [view, setView] = useState<View | null>(null);
+  const wide = useWide();
   const base = useRef(workflow.updatedAt);
   const focusNext = useRef<string | null>(null);
+  const focusPanel = useRef(false);
   const summaryRef = useRef<HTMLDivElement>(null);
+  const panelHeading = useRef<HTMLHeadingElement>(null);
+  const head = useRef<HTMLDivElement>(null);
+  const [headHeight, setHeadHeight] = useState(0);
 
   const value = useMemo(() => ({ name, def }), [name, def]);
   const { status, message, canRetry, retry, enqueue } = useAutoSave(value, async (next) => {
@@ -69,18 +112,44 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
   });
   const saved = status === "saved";
 
-  // focus follows the step or trigger that was added, moved or deleted, once it is on the page
+  // focus follows the step or trigger that was added, moved or deleted, the card whose panel closed, or a summary link's card
   useEffect(() => {
+    if (focusPanel.current) {
+      focusPanel.current = false;
+      panelHeading.current?.focus();
+      return;
+    }
     if (!focusNext.current) return;
-    document.getElementById(focusNext.current)?.focus();
+    const el = document.getElementById(focusNext.current);
     focusNext.current = null;
-  }, [def]);
+    el?.focus();
+    el?.scrollIntoView?.({ block: "nearest" });
+  }, [def, view, tab]);
   useEffect(() => {
     if (summary) summaryRef.current?.focus();
   }, [summary]);
+  // the panel sticks below the header, whatever its height (it wraps on narrow screens)
+  useEffect(() => {
+    const el = head.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setHeadHeight(el.offsetHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const clearError = (id: string) => setErrors((current) => (id in current ? Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)) : current));
   const setNodes = (change: (nodes: WorkflowNode[]) => WorkflowNode[]) => setDef((current) => ({ ...current, nodes: change(current.nodes) }));
+  const selected = view && (view.kind === "step" || view.kind === "trigger") ? view.id : null;
+  const open = (id: string) => {
+    setView(def.triggers.some((t) => t.id === id) ? { kind: "trigger", id } : { kind: "step", id });
+    focusPanel.current = true;
+  };
+  // Closing hands focus back to what opened the panel: the card, the trigger, or the header's button.
+  const closePanel = () => {
+    if (!view) return;
+    focusNext.current = view.kind === "step" ? cardId(view.id) : view.kind === "trigger" ? triggerCardId(view.id) : view.kind === "test" ? "builder-test" : "builder-more";
+    setView(null);
+  };
   const builder: Builder = {
     def,
     options,
@@ -89,10 +158,16 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
     counts,
     splits,
     errors,
+    names,
+    sample,
+    selected,
+    open,
     announce: setAnnouncement,
     insert(list, index, node) {
       setNodes((nodes) => editList(nodes, list, (items) => [...items.slice(0, index), node, ...items.slice(index)]));
       focusNext.current = cardId(node.id);
+      // beside the flow, the new step's fields open at once; as a sheet they wait for the card to be pressed (focus stays on the card)
+      if (wide) setView({ kind: "step", id: node.id });
       setAnnouncement(`Added ${stepLabel(node)}.`);
     },
     move(list, index, by) {
@@ -107,8 +182,7 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
           return next;
         }),
       );
-      const atEnd = to === 0 || to === items.length - 1;
-      focusNext.current = moveId(node.id, (by < 0) !== atEnd ? -1 : 1);
+      focusNext.current = cardId(node.id);
       setAnnouncement(`Moved ${stepLabel(node)} ${by < 0 ? "up" : "down"}, now ${to + 1} of ${items.length}.`);
     },
     remove(list, index) {
@@ -117,6 +191,7 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
       setNodes((nodes) => editList(nodes, list, (items) => items.filter((_, i) => i !== index)));
       for (const { node: gone } of walkNodes({ nodes: [node] })) clearError(gone.id);
       focusNext.current = addButtonId(list, index);
+      if (selected && walkNodes({ nodes: [node] }).some((entry) => entry.node.id === selected)) setView(null);
       setAnnouncement(`Deleted ${stepLabel(node)}.`);
     },
     update(id, change) {
@@ -150,258 +225,661 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
   const whereIs = (key: string) => {
     if (key === "workflow") return null;
     const step = steps.findIndex(({ node }) => node.id === key);
-    if (step >= 0) return { href: `#${cardId(key)}`, words: `Step ${step + 1}: ${stepLabel(steps[step]!.node)}` };
+    if (step >= 0) return { id: cardId(key), words: `Step ${step + 1}: ${stepLabel(steps[step]!.node)}` };
     const trigger = def.triggers.findIndex((t) => t.id === key);
-    return trigger >= 0 ? { href: `#${triggerCardId(key)}`, words: `Trigger ${trigger + 1}` } : null;
+    return trigger >= 0 ? { id: triggerCardId(key), words: `Trigger ${trigger + 1}` } : null;
   };
+  // a summary link goes to the card on Build and opens its fields
+  const goTo = (key: string, id: string) => {
+    if (tab !== "build") window.history.pushState(null, "", pathname);
+    setView(def.triggers.some((t) => t.id === key) ? { kind: "trigger", id: key } : { kind: "step", id: key });
+    focusNext.current = id;
+  };
+  const fixes = Object.keys(errors).length;
+  const tabHref = (key: Tab) => (key === "build" ? pathname : `${pathname}?tab=${key}`);
+
+  // the panel's content for what is open
+  let panel: { label: string; body: ReactNode } | null = null;
+  if (view?.kind === "step") {
+    const place = findPlace(def.nodes, view.id);
+    const node = place ? readList(def.nodes, place.list)[place.index] : undefined;
+    if (place && node) {
+      const position = steps.findIndex((entry) => entry.node.id === node.id) + 1;
+      const count = readList(def.nodes, place.list).length;
+      panel = {
+        label: `Step ${position}: ${stepLabel(node)}`,
+        body: (
+          <StepPanel
+            key={`${node.id}-${revision}`}
+            node={node}
+            position={position}
+            total={steps.length}
+            canUp={place.index > 0}
+            canDown={place.index < count - 1}
+            headingRef={panelHeading}
+            onMove={(by) => builder.move(place.list, place.index, by)}
+            onDelete={() => {
+              const inside = stepsInside(node);
+              if (inside === 0 || agreed(`Delete this step and the ${stepsWords(inside)} inside it?`)) builder.remove(place.list, place.index);
+            }}
+            onClose={closePanel}
+          />
+        ),
+      };
+    }
+  } else if (view?.kind === "trigger") {
+    const index = def.triggers.findIndex((t) => t.id === view.id);
+    const trigger = def.triggers[index];
+    if (trigger) {
+      const label = `Trigger ${index + 1}: ${triggerSpec(trigger.kind)?.label ?? "Not available"}`;
+      panel = {
+        label,
+        body: (
+          <TriggerPanel
+            key={`${trigger.id}-${revision}`}
+            trigger={trigger}
+            index={index}
+            count={def.triggers.length}
+            error={errors[trigger.id]}
+            connected={options.connected}
+            names={names}
+            headingRef={panelHeading}
+            onClose={closePanel}
+            onChange={(next) => {
+              setTriggers((triggers) => triggers.map((t, i) => (i === index ? next : t)));
+              clearError(trigger.id);
+            }}
+            onAdd={() => {
+              const added = { id: newTriggerId(), kind: "contact.created", params: {} };
+              setTriggers((triggers) => [...triggers, added]);
+              setView({ kind: "trigger", id: added.id });
+              focusPanel.current = true;
+            }}
+            onRemove={() => {
+              setTriggers((triggers) => triggers.filter((_, i) => i !== index));
+              clearError(trigger.id);
+              focusNext.current = triggerCardId(def.triggers[index === 0 ? 1 : 0]!.id);
+              setView(null);
+            }}
+          />
+        ),
+      };
+    }
+  } else if (view?.kind === "test") {
+    panel = {
+      label: "Test with a contact",
+      body: (
+        <>
+          <PanelHead icon={<Play className="size-4" />} title="Test with a contact" sub="Nothing is sent or changed" headingRef={panelHeading} onClose={closePanel} />
+          <div className="px-5 py-5">
+            <TestRunPanel clientId={clientId} workflowId={workflow.id} enqueue={enqueue} plain />
+          </div>
+        </>
+      ),
+    };
+  } else if (view?.kind === "bulk") {
+    panel = {
+      label: "Add contacts",
+      body: (
+        <>
+          <PanelHead title="Add contacts" sub="Start this workflow for many contacts" headingRef={panelHeading} onClose={closePanel} />
+          <div className="px-5 py-5">
+            <BulkAdd workflowId={workflow.id} lists={data.bulk.lists} startable={data.bulk.startable} canManage={canManage} zone={client.timezone} plain />
+          </div>
+        </>
+      ),
+    };
+  }
 
   return (
     <BuilderContext value={builder}>
-      <div className="flex min-w-0 flex-col gap-6">
-        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
-          <div className="flex min-w-0 flex-col gap-1">
-            <div className="flex flex-wrap gap-x-4 text-sm">
-              <AppLink href={`/clients/${clientId}/workflows`}>All workflows</AppLink>
-              <AppLink href={`/clients/${clientId}/workflows/${workflow.id}/runs`}>Run log</AppLink>
+      <div className="flex min-w-0 flex-col max-md:pb-20">
+        <BuilderHeader
+          headRef={head}
+          clientId={clientId}
+          data={data}
+          name={name}
+          setName={setName}
+          changed={live !== null && !sameDefinition(def, live)}
+          status={message}
+          statusError={status === "error"}
+          canRetry={canRetry}
+          retry={retry}
+          saved={saved}
+          publishing={publishing}
+          published={published}
+          fixes={fixes}
+          onFixes={() => summaryRef.current?.focus()}
+          onPublish={publish}
+          onTest={() => {
+            setView({ kind: "test" });
+            focusPanel.current = true;
+          }}
+          onBulk={() => {
+            setView({ kind: "bulk" });
+            focusPanel.current = true;
+          }}
+          enqueue={enqueue}
+          tab={tab}
+          tabHref={tabHref}
+        />
+
+        <div ref={summaryRef} tabIndex={-1} className="outline-offset-2 empty:hidden">
+          {summary && (
+            <div role="alert" className="mt-5 flex flex-col gap-1 rounded-lg border border-destructive/30 bg-destructive-soft px-4 py-3 text-sm text-destructive">
+              <p className="flex items-start gap-1.5 font-medium">
+                <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                {summary}
+              </p>
+              <ul className="flex list-disc flex-col gap-1 pl-10">
+                {Object.entries(errors).map(([key, text]) => {
+                  const where = whereIs(key);
+                  return (
+                    <li key={key} className="[overflow-wrap:anywhere]">
+                      {where ? (
+                        <a
+                          href={`#${where.id}`}
+                          className="font-medium underline underline-offset-4"
+                          onClick={(event) => {
+                            event.preventDefault();
+                            goTo(key, where.id);
+                          }}
+                        >
+                          {where.words}
+                        </a>
+                      ) : (
+                        "The workflow"
+                      )}
+                      : {text}
+                    </li>
+                  );
+                })}
+              </ul>
             </div>
-            <h1 className="page-title [overflow-wrap:anywhere]">{name.trim() || "Untitled workflow"}</h1>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <p role="status" aria-live="polite" className={`min-h-5 text-sm ${status === "error" ? "text-destructive" : "text-muted-foreground"}`}>
-              {message}
-            </p>
-            {canRetry && (
-              <Button type="button" variant="outline" size="sm" onClick={retry}>
-                Try again
-              </Button>
+          )}
+        </div>
+        <p aria-live="polite" className="sr-only">
+          {announcement}
+        </p>
+
+        {tab === "build" && (
+          <div
+            className="flow-canvas -mx-4 -mb-10 min-h-[calc(100dvh-14rem)] md:-mx-8"
+            data-panel={panel && wide ? "" : undefined}
+            style={{ "--builder-head": `${headHeight}px` } as CSSProperties}
+          >
+            <div className="flex min-w-0 flex-col gap-6 px-4 pt-8 pb-16 md:px-8">
+              {added && (
+                <p className="mx-auto flex w-full max-w-[44rem] items-start gap-2 rounded-lg border border-info/30 bg-info-soft px-4 py-3 text-sm">
+                  <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-info" />
+                  <span>
+                    <b className="font-semibold">Added as a draft.</b> Read it, test it, then publish. Nothing runs until it is switched on.
+                  </span>
+                </p>
+              )}
+              <div className="flow">
+                <CardError id="workflow-error" message={errors.workflow} />
+                <TriggerCard />
+                <FlowList key={revision} list={{ parent: null, slot: "nodes" } satisfies ListRef} nodes={def.nodes} label="Steps" />
+                <span aria-hidden="true" className="flow-line" />
+                <EndMarker />
+              </div>
+            </div>
+            {panel && (
+              <SidePanel label={panel.label} wide={wide} onClose={closePanel}>
+                {panel.body}
+              </SidePanel>
             )}
           </div>
-        </div>
-
-        {added && (
-          <p className="flex items-start gap-2 rounded-lg border border-info/30 bg-info-soft px-4 py-3 text-sm">
-            <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-info" />
-            <span>
-              <b className="font-semibold">Added as a draft.</b> Read it, test it, then publish. Nothing runs until it is switched on.
-            </span>
-          </p>
         )}
 
-        <div className="max-w-xl">
-          <TextField id="workflow-name" label="Workflow name" autoComplete="off" maxLength={120} value={name} onChange={(event) => setName(event.target.value)} />
-        </div>
+        {tab === "settings" && (
+          <SettingsTab
+            key={revision}
+            def={def}
+            fromAddress={options.fromAddress}
+            setSettings={setSettings}
+            setDef={setDef}
+          />
+        )}
 
-        <section aria-labelledby="triggers-title" className="flex min-w-0 flex-col gap-3">
-          <h2 id="triggers-title" className="section-title">Starts when any of these happens</h2>
-          <CardError id="workflow-error" message={errors.workflow} />
-          {def.triggers.map((trigger, index) => (
-            <TriggerCard
-              key={`${trigger.id}-${revision}`}
-              trigger={trigger}
-              index={index}
-              count={def.triggers.length}
-              error={errors[trigger.id]}
-              connected={options.connected}
-              names={names}
-              onChange={(next) => {
-                setTriggers((triggers) => triggers.map((t, i) => (i === index ? next : t)));
-                clearError(trigger.id);
+        {tab === "versions" && (
+          <div className="mt-6 max-w-3xl">
+            <Versions
+              data={data}
+              saved={saved}
+              enqueue={enqueue}
+              onRestored={(draft) => {
+                const restored = parseDefinition(draft, "draft");
+                if (!restored.ok) return window.location.reload();
+                setDef(restored.def);
+                setRevision((r) => r + 1);
+                setErrors({});
+                setSummary(null);
+                setView(null);
               }}
-              onRemove={() => {
-                setTriggers((triggers) => triggers.filter((_, i) => i !== index));
-                clearError(trigger.id);
-                focusNext.current = "add-trigger";
+              onStamp={(stamp) => {
+                base.current = stamp;
               }}
             />
-          ))}
-          {def.triggers.length < 10 && (
-            <div>
-              <Button
-                id="add-trigger"
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  const trigger = { id: newTriggerId(), kind: "contact.created", params: {} };
-                  setTriggers((triggers) => [...triggers, trigger]);
-                  focusNext.current = triggerCardId(trigger.id);
-                }}
-              >
-                Add another trigger
-              </Button>
-            </div>
-          )}
-        </section>
-
-        <section aria-labelledby="steps-title" className="flex min-w-0 flex-col gap-3">
-          <h2 id="steps-title" className="section-title">Steps</h2>
-          <p aria-live="polite" className="sr-only">{announcement}</p>
-          <StepList key={revision} list={{ parent: null, slot: "nodes" } satisfies ListRef} nodes={def.nodes} label="Steps" />
-        </section>
-
-        <section aria-labelledby="settings-title" className="card flex min-w-0 flex-col gap-4 p-5">
-          <h2 id="settings-title" className="section-title">Settings</h2>
-          <SelectField id="settings-subject" label="Who it runs for" value={def.settings.subject} onChange={(event) => setSettings({ subject: event.target.value as WorkflowDefinition["settings"]["subject"] })}>
-            {SUBJECT_TYPES.map((subject) => <option key={subject} value={subject}>{SUBJECT_WORDS[subject]}</option>)}
-          </SelectField>
-          <SelectField
-            id="settings-reentry"
-            label="Runs again"
-            hint="Whether someone can go through it again, and when."
-            value={def.settings.reentry}
-            onChange={(event) => setSettings({ reentry: event.target.value as WorkflowDefinition["settings"]["reentry"] })}
-          >
-            {Object.entries(REENTRY_WORDS).map(([value, words]) => <option key={value} value={value}>{words}</option>)}
-          </SelectField>
-          {/* Task 74, GoHighLevel's workflow time zone: the zone a wait on a day and time follows (Task 81's send window will too) */}
-          <SelectField
-            id="settings-timezone"
-            label="Days and hours follow"
-            hint="For waits until a day of the week or month, and the sending hours."
-            value={def.settings.timezone ?? "contact"}
-            onChange={(event) => setSettings({ timezone: event.target.value as NonNullable<WorkflowDefinition["settings"]["timezone"]> })}
-          >
-            <option value="contact">The contact&apos;s time zone (the business&apos;s when unknown)</option>
-            <option value="business">The business&apos;s time zone</option>
-          </SelectField>
-          <SendingFields
-            key={revision}
-            settings={def.settings}
-            fromAddress={options.fromAddress}
-            onChange={(patch) =>
-              setDef((current) => {
-                // a setting set to undefined is left out of the draft
-                const next: Record<string, unknown> = { ...current.settings, ...patch };
-                for (const key of Object.keys(patch)) if (next[key] === undefined) delete next[key];
-                return { ...current, settings: next as WorkflowDefinition["settings"] };
-              })
-            }
-          />
-          <label className="flex min-h-6 items-center gap-2 text-sm">
-            <input type="checkbox" className="size-4" checked={def.settings.stop_on_reply} onChange={(event) => setSettings({ stop_on_reply: event.target.checked })} />
-            Stop when they reply
-          </label>
-          <label className="flex min-h-6 items-center gap-2 text-sm">
-            <input type="checkbox" className="size-4" checked={def.settings.pause_on_closed_days} onChange={(event) => setSettings({ pause_on_closed_days: event.target.checked })} />
-            Pause on closed days
-          </label>
-        </section>
-
-        <section aria-labelledby="publish-title" className="card flex min-w-0 flex-col gap-3 p-5">
-          <h2 id="publish-title" className="section-title">Publish</h2>
-          {canManage ? (
-            <>
-              <p className="meta">Publishing makes this draft the version new runs start on. Turn the workflow on from the list.</p>
-              <div>
-                <Button type="button" disabled={!saved || publishing} onClick={publish}>
-                  Publish
-                </Button>
-              </div>
-            </>
-          ) : (
-            <p>Only owners and admins publish.</p>
-          )}
-          <div ref={summaryRef} tabIndex={-1} className="outline-offset-2">
-            {summary && (
-              <div role="alert" className="flex flex-col gap-1 text-sm text-destructive">
-                <p className="font-medium">{summary}</p>
-                <ul className="flex list-disc flex-col gap-1 pl-5">
-                  {Object.entries(errors).map(([key, text]) => {
-                    const where = whereIs(key);
-                    return (
-                      <li key={key} className="[overflow-wrap:anywhere]">
-                        {where ? <a href={where.href} className="underline underline-offset-4">{where.words}</a> : "The workflow"}: {text}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            )}
           </div>
-          <p aria-live="polite" className="min-h-5 text-sm font-medium">{published}</p>
-        </section>
-
-        <BulkAdd workflowId={workflow.id} lists={data.bulk.lists} startable={data.bulk.startable} canManage={canManage} zone={client.timezone} />
-
-        <TestRunPanel clientId={clientId} workflowId={workflow.id} enqueue={enqueue} />
-
-        <Versions
-          data={data}
-          saved={saved}
-          enqueue={enqueue}
-          onRestored={(draft) => {
-            const restored = parseDefinition(draft, "draft");
-            if (!restored.ok) return window.location.reload();
-            setDef(restored.def);
-            setRevision((r) => r + 1);
-            setErrors({});
-            setSummary(null);
-          }}
-          onStamp={(stamp) => {
-            base.current = stamp;
-          }}
-        />
+        )}
       </div>
     </BuilderContext>
   );
 }
 
-function TriggerCard({
-  trigger, index, count, error, connected, names, onChange, onRemove,
-}: { trigger: WorkflowTrigger; index: number; count: number; error: string | undefined; connected: string[]; names: DescribeNames; onChange: (trigger: WorkflowTrigger) => void; onRemove: () => void }) {
+// The sticky header (Task 95e): "← Workflows", the name with Rename, the status chip, the save state, what publishing said, and the
+// actions. Test and Publish move to a bar pinned to the bottom of a phone screen. Owners and admins see Publish and the switch; staff edit
+// the draft and test it. The switch of a workflow never published cannot be pressed, and says why.
+function BuilderHeader({
+  headRef, clientId, data, name, setName, changed, status, statusError, canRetry, retry, saved, publishing, published, fixes, onFixes, onPublish, onTest, onBulk, enqueue, tab, tabHref,
+}: {
+  headRef: RefObject<HTMLDivElement | null>;
+  clientId: number;
+  data: Data;
+  name: string;
+  setName: (name: string) => void;
+  changed: boolean;
+  status: string;
+  statusError: boolean;
+  canRetry: boolean;
+  retry: () => void;
+  saved: boolean;
+  publishing: boolean;
+  published: string;
+  fixes: number;
+  onFixes: () => void;
+  onPublish: () => void;
+  onTest: () => void;
+  onBulk: () => void;
+  enqueue: <R>(task: () => Promise<R>) => Promise<R>;
+  tab: Tab;
+  tabHref: (key: Tab) => string;
+}) {
+  const router = useRouter();
+  const ids = useId();
+  const { workflow, canManage } = data;
+  const [renaming, setRenaming] = useState(false);
+  // a switch the server has not confirmed yet, until fresh data arrives
+  const [on, setOn] = useState(workflow.enabled);
+  const [shown, setShown] = useState(workflow.enabled);
+  if (workflow.enabled !== shown) {
+    setShown(workflow.enabled);
+    setOn(workflow.enabled);
+  }
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [said, setSaid] = useState("");
+  const turnOn = useRef<HTMLDialogElement>(null);
+  const remove = useRef<HTMLDialogElement>(null);
+  const renameButton = useRef<HTMLButtonElement>(null);
+  const draft = workflow.currentVersion === null;
+  const title = name.trim() || "Untitled workflow";
+  const chip = statusOf(workflow.currentVersion, on, changed);
+
+  async function turn(enabled: boolean) {
+    setBusy(true);
+    setError(null);
+    setSaid("");
+    const result = await setWorkflowEnabled({ id: workflow.id, enabled }).catch(offline);
+    setBusy(false);
+    if (!result.ok) {
+      if (enabled) setError(result.error);
+      else setSaid(`It is still on: ${result.error}`);
+      return false;
+    }
+    setOn(enabled);
+    router.refresh();
+    return true;
+  }
+  async function copy() {
+    setBusy(true);
+    setSaid("");
+    const result = await enqueue(() => duplicateWorkflow({ id: workflow.id })).catch(offline);
+    if (result.ok) return router.push(`/clients/${clientId}/workflows/${result.data.id}`); // leaving: the header stays busy
+    setBusy(false);
+    setSaid(`It was not copied: ${result.error}`);
+  }
+  async function destroy() {
+    setBusy(true);
+    setError(null);
+    const result = await enqueue(() => deleteWorkflow({ id: workflow.id })).catch(offline);
+    if (result.ok) return router.push(`/clients/${clientId}/workflows?status=deleted`);
+    setBusy(false);
+    setError(result.error);
+  }
+  const finishRename = () => {
+    setRenaming(false);
+    requestAnimationFrame(() => renameButton.current?.focus());
+  };
+
+  return (
+    <div ref={headRef} className="sticky top-0 z-20 -mx-4 border-b bg-card px-4 pt-3 md:-mx-8 md:px-8">
+      <AppLink href={`/clients/${clientId}/workflows`} className="inline-flex w-fit items-center gap-1 text-[0.8125rem] font-medium text-muted-foreground no-underline hover:text-foreground">
+        <ArrowLeft aria-hidden="true" className="size-3.5" />
+        Workflows
+      </AppLink>
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 pt-1 pb-3">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+          <span className="flex min-w-0 items-start gap-1.5">
+          <h1 className={renaming ? "sr-only" : "font-heading text-2xl leading-8 font-medium tracking-[-0.01em] [overflow-wrap:anywhere]"}>{title}</h1>
+          {renaming ? (
+            <form
+              method="post"
+              className="flex items-end gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                finishRename();
+              }}
+            >
+              <TextField
+                id="workflow-name"
+                label="Workflow name"
+                autoComplete="off"
+                autoFocus
+                maxLength={120}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                onKeyDown={(event) => event.key === "Escape" && finishRename()}
+              />
+              <Button type="submit" variant="outline">
+                Done
+              </Button>
+            </form>
+          ) : (
+            <Button ref={renameButton} type="button" variant="ghost" size="icon-sm" className="mt-0.5 text-muted-foreground" aria-label="Rename the workflow" title="Rename the workflow" onClick={() => setRenaming(true)}>
+              <Pencil aria-hidden="true" />
+            </Button>
+          )}
+          </span>
+          <span className="flex basis-full items-center gap-2.5 md:basis-auto">
+            <Chip tone={chip.tone} dot>
+              {chip.words}
+            </Chip>
+            <span role="status" aria-live="polite" className={`inline-flex min-h-5 items-center gap-1 text-[0.8125rem] ${statusError ? "text-destructive" : "text-muted-foreground"}`}>
+              {saved && <Check aria-hidden="true" className="size-3.5" />}
+              {status}
+            </span>
+            {canRetry && (
+              <Button type="button" variant="outline" size="sm" onClick={retry}>
+                Try again
+              </Button>
+            )}
+            <span aria-live="polite" className="text-[0.8125rem] font-medium">
+              {published}
+            </span>
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {fixes > 0 && (
+            <Button type="button" variant="outline" className="border-destructive/40 text-destructive hover:text-destructive" onClick={onFixes}>
+              <CircleAlert aria-hidden="true" />
+              {fixes === 1 ? "1 thing to fix" : `${fixes} things to fix`}
+            </Button>
+          )}
+          {/* Test and Publish: in the header, and on a phone in a bar pinned to the bottom (the page keeps room for it) */}
+          <div
+            data-pinned-bar
+            className="flex gap-2 max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:border-t max-md:bg-card max-md:px-4 max-md:py-3 max-md:shadow-[0_-6px_16px_-8px_oklch(0.205_0.032_262/0.15)] max-md:[&>button]:h-11 max-md:[&>button]:flex-1"
+          >
+            <Button id="builder-test" type="button" variant="outline" onClick={onTest}>
+              <Play aria-hidden="true" />
+              Test with a contact
+            </Button>
+            {canManage && (
+              <Button type="button" disabled={!saved || publishing} onClick={onPublish}>
+                Publish
+              </Button>
+            )}
+          </div>
+          {canManage && (
+            <span className="flex items-center gap-2 md:border-l md:pl-3" title={draft ? "Publish first to switch it on" : undefined}>
+              <Switch
+                name={title}
+                on={on}
+                busy={busy || draft}
+                describedBy={draft ? `${ids}-why` : undefined}
+                onClick={() => {
+                  if (on) return void turn(false);
+                  setError(null);
+                  turnOn.current?.showModal();
+                }}
+              />
+              {draft && (
+                <span id={`${ids}-why`} className="sr-only">
+                  Publish first to switch it on
+                </span>
+              )}
+            </span>
+          )}
+          <DropdownMenu>
+            <DropdownMenuTrigger id="builder-more" aria-label="More for this workflow" title="More" className={buttonVariants({ variant: "ghost", size: "icon" })}>
+              <EllipsisVertical aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56">
+              {canManage && (
+                <DropdownMenuItem disabled={busy} onClick={() => void copy()}>
+                  Duplicate
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onClick={onBulk}>Add contacts</DropdownMenuItem>
+              {canManage && !on && (
+                <DropdownMenuItem
+                  variant="destructive"
+                  disabled={busy}
+                  onClick={() => {
+                    setError(null);
+                    remove.current?.showModal();
+                  }}
+                >
+                  Delete
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+      {said && (
+        <p role="alert" className="pb-2 text-sm text-destructive [overflow-wrap:anywhere]">
+          {said}
+        </p>
+      )}
+      <nav aria-label="Workflow" className="-mb-px flex gap-5 overflow-x-auto">
+        {[...TABS.slice(0, 2), null, TABS[2]].map((entry) =>
+          entry === null ? (
+            <AppLink key="runs" href={`/clients/${clientId}/workflows/${workflow.id}/runs`} className="tab-link shrink-0 font-medium no-underline">
+              Run log
+            </AppLink>
+          ) : (
+            <a
+              key={entry[0]}
+              href={tabHref(entry[0])}
+              data-stay
+              aria-current={tab === entry[0] ? "page" : undefined}
+              className="tab-link shrink-0 font-medium"
+              onClick={(event) => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+                event.preventDefault();
+                window.history.pushState(null, "", tabHref(entry[0]));
+                // the versions and the running contacts are the server's: read them again (a publish a moment ago, or someone else's)
+                if (entry[0] === "versions") router.refresh();
+              }}
+            >
+              {entry[1]}
+            </a>
+          ),
+        )}
+      </nav>
+      {canManage && (
+        <ConfirmDialog
+          dialogRef={turnOn}
+          title={`Turn on ${title}?`}
+          confirmLabel="Turn on"
+          busy={busy}
+          error={error}
+          onConfirm={async () => {
+            if (await turn(true)) turnOn.current?.close();
+          }}
+        >
+          <p>It will send real messages to customers who match.</p>
+        </ConfirmDialog>
+      )}
+      {canManage && (
+        <ConfirmDialog dialogRef={remove} title={`Delete ${title}?`} confirmLabel="Delete" busy={busy} error={error} onConfirm={() => void destroy()}>
+          <p>You can restore it from Deleted for 90 days. Contacts still in it are removed.</p>
+        </ConfirmDialog>
+      )}
+    </div>
+  );
+}
+
+// The Settings tab (Task 95e): today's settings, grouped by what they decide.
+function SettingsTab({
+  def, fromAddress, setSettings, setDef,
+}: {
+  def: WorkflowDefinition;
+  fromAddress: string | null;
+  setSettings: (patch: Partial<WorkflowDefinition["settings"]>) => void;
+  setDef: (change: (current: WorkflowDefinition) => WorkflowDefinition) => void;
+}) {
+  return (
+    <section aria-labelledby="settings-title" className="mt-6 flex max-w-2xl min-w-0 flex-col gap-6">
+      <h2 id="settings-title" className="sr-only">
+        Settings
+      </h2>
+      <div className="card flex min-w-0 flex-col gap-4 p-5">
+        <h3 className="section-title">Who it runs for</h3>
+        <SelectField id="settings-subject" label="Who it runs for" value={def.settings.subject} onChange={(event) => setSettings({ subject: event.target.value as WorkflowDefinition["settings"]["subject"] })}>
+          {SUBJECT_TYPES.map((subject) => <option key={subject} value={subject}>{SUBJECT_WORDS[subject]}</option>)}
+        </SelectField>
+        <SelectField
+          id="settings-reentry"
+          label="Runs again"
+          hint="Whether someone can go through it again, and when."
+          value={def.settings.reentry}
+          onChange={(event) => setSettings({ reentry: event.target.value as WorkflowDefinition["settings"]["reentry"] })}
+        >
+          {Object.entries(REENTRY_WORDS).map(([value, words]) => <option key={value} value={value}>{words}</option>)}
+        </SelectField>
+      </div>
+      <div className="card flex min-w-0 flex-col gap-4 p-5">
+        <h3 className="section-title">When it sends</h3>
+        {/* Task 74, GoHighLevel's workflow time zone: the zone a wait on a day and time follows (Task 81's send window will too) */}
+        <SelectField
+          id="settings-timezone"
+          label="Days and hours follow"
+          hint="For waits until a day of the week or month, and the sending hours."
+          value={def.settings.timezone ?? "contact"}
+          onChange={(event) => setSettings({ timezone: event.target.value as NonNullable<WorkflowDefinition["settings"]["timezone"]> })}
+        >
+          <option value="contact">The contact&apos;s time zone (the business&apos;s when unknown)</option>
+          <option value="business">The business&apos;s time zone</option>
+        </SelectField>
+        <SendingFields
+          settings={def.settings}
+          fromAddress={fromAddress}
+          onChange={(patch) =>
+            setDef((current) => {
+              // a setting set to undefined is left out of the draft
+              const next: Record<string, unknown> = { ...current.settings, ...patch };
+              for (const key of Object.keys(patch)) if (next[key] === undefined) delete next[key];
+              return { ...current, settings: next as WorkflowDefinition["settings"] };
+            })
+          }
+        />
+      </div>
+      <div className="card flex min-w-0 flex-col gap-3 p-5">
+        <h3 className="section-title">When it stops</h3>
+        <label className="flex min-h-6 items-center gap-2 text-sm">
+          <input type="checkbox" className="size-4" checked={def.settings.stop_on_reply} onChange={(event) => setSettings({ stop_on_reply: event.target.checked })} />
+          Stop when they reply
+        </label>
+        <label className="flex min-h-6 items-center gap-2 text-sm">
+          <input type="checkbox" className="size-4" checked={def.settings.pause_on_closed_days} onChange={(event) => setSettings({ pause_on_closed_days: event.target.checked })} />
+          Pause on closed days
+        </label>
+      </div>
+    </section>
+  );
+}
+
+// A trigger in the side panel: what starts it, its values, "Only for contacts who…", and adding or removing triggers.
+function TriggerPanel({
+  trigger, index, count, error, connected, names, headingRef, onChange, onAdd, onRemove, onClose,
+}: {
+  trigger: WorkflowTrigger;
+  index: number;
+  count: number;
+  error: string | undefined;
+  connected: string[];
+  names: DescribeNames;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+  onChange: (trigger: WorkflowTrigger) => void;
+  onAdd: () => void;
+  onRemove: () => void;
+  onClose: () => void;
+}) {
   const spec = triggerSpec(trigger.kind);
   const params = paramsOf(trigger.params);
   // the trigger read back as one sentence, in the client's own names (as a step card reads back its step)
   const sentence = spec?.describe(trigger.params, names);
   const id = trigger.id;
   return (
-    <div
-      id={triggerCardId(id)}
-      role="group"
-      aria-labelledby={`${id}-title`}
-      aria-describedby={error ? `${id}-error` : undefined}
-      tabIndex={-1}
-      className={`card flex min-w-0 scroll-mt-12 flex-col gap-4 p-4 ${error ? "border-destructive" : ""}`}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <h3 id={`${id}-title`} className="font-medium break-words">
-          Trigger {index + 1}: {spec?.label ?? "Not available"}
-        </h3>
+    <>
+      <PanelHead
+        icon={<TriggerIcon kind={trigger.kind} className="size-4" />}
+        title={`Trigger ${index + 1}: ${spec?.label ?? "Not available"}`}
+        sub={count > 1 ? `Any of ${count} triggers starts it` : "What starts this workflow"}
+        headingRef={headingRef}
+        onClose={onClose}
+      />
+      <div className="flex min-w-0 flex-col gap-4 px-5 py-5">
+        <CardError id={`${id}-error`} message={error} />
+        <SelectField
+          id={`${id}-kind`}
+          label="Starts when"
+          value={trigger.kind}
+          onChange={(event) => {
+            const kind = event.target.value;
+            const forContacts = triggerSpec(kind)?.subjects.includes("contact");
+            onChange({ id, kind, params: kind === "schedule" ? { daily_at: "09:00" } : {}, ...(forContacts && trigger.filter ? { filter: trigger.filter } : {}) });
+          }}
+        >
+          {!spec && <option value={trigger.kind}>Not available</option>}
+          {listTriggers().map((t) => (
+            <option key={t.kind} value={t.kind}>
+              {t.label}
+              {t.connector !== "core" && !connected.includes(t.connector) ? ` ${CONNECTOR_SUFFIX[t.connector]}` : ""}
+            </option>
+          ))}
+        </SelectField>
+        {spec && sentence !== spec.label && <p className="text-sm break-words">{sentence}</p>}
+        {spec?.help && <p className="text-sm text-muted-foreground">{spec.help}</p>}
+        {trigger.kind === "schedule" ? (
+          <ScheduleFields id={id} params={params} onChange={(next) => onChange({ ...trigger, params: next })} />
+        ) : (
+          spec && <ParamFields id={id} fields={spec.fields} params={params} where="trigger" onChange={(next) => onChange({ ...trigger, params: next })} />
+        )}
+        {spec?.subjects.includes("contact") && (
+          <FilterRows id={`${id}-filter`} legend="Only for contacts who…" filter={trigger.filter} onChange={(filter) => onChange(withFilter(trigger, filter))} />
+        )}
+      </div>
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3.5">
+        {count < 10 ? (
+          <Button type="button" variant="outline" size="sm" onClick={onAdd}>
+            Add another trigger
+          </Button>
+        ) : (
+          <span />
+        )}
         {count > 1 && (
-          <Button type="button" variant="outline" size="sm" onClick={onRemove}>
+          <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={onRemove}>
             Remove this trigger<span className="sr-only"> (trigger {index + 1})</span>
           </Button>
         )}
       </div>
-      <CardError id={`${id}-error`} message={error} />
-      <SelectField
-        id={`${id}-kind`}
-        label="Starts when"
-        value={trigger.kind}
-        onChange={(event) => {
-          const kind = event.target.value;
-          const forContacts = triggerSpec(kind)?.subjects.includes("contact");
-          onChange({ id, kind, params: kind === "schedule" ? { daily_at: "09:00" } : {}, ...(forContacts && trigger.filter ? { filter: trigger.filter } : {}) });
-        }}
-      >
-        {!spec && <option value={trigger.kind}>Not available</option>}
-        {listTriggers().map((t) => (
-          <option key={t.kind} value={t.kind}>
-            {t.label}
-            {t.connector !== "core" && !connected.includes(t.connector) ? ` ${CONNECTOR_SUFFIX[t.connector]}` : ""}
-          </option>
-        ))}
-      </SelectField>
-      {spec && sentence !== spec.label && <p className="text-sm break-words">{sentence}</p>}
-      {spec?.help && <p className="text-sm text-muted-foreground">{spec.help}</p>}
-      {trigger.kind === "schedule" ? (
-        <ScheduleFields id={id} params={params} onChange={(next) => onChange({ ...trigger, params: next })} />
-      ) : (
-        spec && <ParamFields id={id} fields={spec.fields} params={params} where="trigger" onChange={(next) => onChange({ ...trigger, params: next })} />
-      )}
-      {spec?.subjects.includes("contact") && (
-        <FilterRows id={`${id}-filter`} legend="Only for contacts who…" filter={trigger.filter} onChange={(filter) => onChange(withFilter(trigger, filter))} />
-      )}
-    </div>
+    </>
   );
 }
 

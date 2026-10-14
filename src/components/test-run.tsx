@@ -14,7 +14,10 @@ import type { ContactListRow } from "@/lib/contacts/search";
 
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 
-export function TestRunPanel({ clientId, workflowId, enqueue }: { clientId: number; workflowId: number; enqueue: <R>(task: () => Promise<R>) => Promise<R> }) {
+// `plain`: inside the builder's side panel (Task 95e), which has its own head: no card, and the heading for screen readers only.
+export function TestRunPanel({
+  clientId, workflowId, enqueue, plain = false,
+}: { clientId: number; workflowId: number; enqueue: <R>(task: () => Promise<R>) => Promise<R>; plain?: boolean }) {
   const [found, setFound] = useState<ContactListRow[] | null>(null);
   const [chosen, setChosen] = useState<ContactListRow | null>(null);
   const [result, setResult] = useState<{ name: string; steps: TestStep[]; deal?: string | null } | null>(null);
@@ -51,8 +54,8 @@ export function TestRunPanel({ clientId, workflowId, enqueue }: { clientId: numb
   }
 
   return (
-    <section aria-labelledby="test-title" className="card flex min-w-0 flex-col gap-3 p-5">
-      <h2 id="test-title" className="section-title">Test run</h2>
+    <section aria-labelledby="test-title" className={`flex min-w-0 flex-col gap-3 ${plain ? "" : "card p-5"}`}>
+      <h2 id="test-title" className={plain ? "sr-only" : "section-title"}>Test run</h2>
       <p className="meta">
         Walks one contact through the saved draft with their real data and says what each step would do. A test sends nothing and changes
         nothing. It is kept in the run log, marked Test.
