@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
-import { agencyMenu, attentionCount, clientFooter, clientMenu, currentOf, menuHome, REPLACED_WORDS, SETTINGS_GROUPS, settingsFor } from "@/lib/nav";
+import { agencyMenu, clientFooter, clientMenu, currentOf, menuHome, REPLACED_WORDS, SETTINGS_GROUPS, settingsFor } from "@/lib/nav";
 
 const labels = (groups: ReturnType<typeof clientMenu>) => groups.flatMap((g) => g.items.map((i) => i.label));
 
@@ -115,20 +115,5 @@ describe("settings", () => {
     const funding = settingsFor({ admin: true, packKey: "funding" }).flatMap((g) => g.pages.map((p) => p.slug));
     expect(funding).toEqual(expect.arrayContaining(["registrations", "fees", "authorizations", "vault-log"]));
     expect(settingsFor({ admin: true, packKey: "credit-repair" }).flatMap((g) => g.pages.map((p) => p.slug))).not.toContain("fees");
-  });
-});
-
-describe("attentionCount", () => {
-  it("counts each workflow with a problem once, and each stopped connection once", () => {
-    expect(attentionCount([])).toBe(0);
-    expect(
-      attentionCount([
-        { workflow_id: 4, reason: "failed", provider: null },
-        { workflow_id: 4, reason: "paused", provider: null },
-        { workflow_id: 9, reason: "schedule", provider: null },
-        { workflow_id: null, reason: "connection", provider: "twilio" },
-        { workflow_id: null, reason: "connection", provider: "google" },
-      ]),
-    ).toBe(4);
   });
 });

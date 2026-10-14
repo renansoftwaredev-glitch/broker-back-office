@@ -15,8 +15,8 @@ export function TodayCard({ clientId, leads, tasks, deals, attention }: { client
     { label: "New leads this week", value: leads, href: `${base}/contacts` },
     { label: "Your tasks due", value: tasks, href: `/tasks?client=${clientId}` },
     { label: "Deals waiting on you", value: deals, href: `${base}/pipelines?mine=1` }, // your open deals, the set counted here
-    // the list's banner names each problem and where to act on it
-    { label: "Workflows needing attention", value: attention, href: `${base}/workflows`, alert: attention > 0 },
+    // the list's Needs attention view: the same rule as this count (EN205)
+    { label: "Workflows needing attention", value: attention, href: `${base}/workflows?status=attention`, alert: attention > 0 },
   ];
   return (
     <section aria-labelledby="today-title" className="card flex flex-col px-5 pt-4 pb-2">

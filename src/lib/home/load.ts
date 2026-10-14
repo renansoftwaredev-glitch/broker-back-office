@@ -1,9 +1,9 @@
 import "server-only";
 import { cookies } from "next/headers";
+import { countNeedsAttention } from "@/lib/automation/attention";
 import { clientFacts } from "@/lib/automation/load";
 import { getUserId, type MemberRole, row, rows } from "@/lib/data/load";
 import { isFundingPack } from "@/lib/funding/authorizations";
-import { attentionCount } from "@/lib/nav";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { agencyChecklist, type ClientFacts, clientChecklist, gettingStartedCookie, isHidden } from "./checklist";
 
@@ -16,12 +16,11 @@ const LEAD_WORKFLOW = "speed_to_lead";
 export async function loadHome(clientId: number, packKey: string | null) {
   const supabase = await createServerSupabase();
   const userId = await getUserId();
-  const [facts, contacts, workflowRows, mine, problems, jar] = await Promise.all([
+  const [facts, contacts, workflowRows, mine, jar] = await Promise.all([
     clientFacts(supabase, clientId),
     supabase.from("contacts").select("id", { count: "exact", head: true }).eq("client_id", clientId),
     supabase.from("workflows").select("id, key, name, enabled").eq("client_id", clientId).is("deleted_at", null).order("id"),
     supabase.from("opportunities").select("id", { count: "exact", head: true }).match({ client_id: clientId, owner_user_id: userId, status: "open" }),
-    supabase.rpc("workflow_problems", { p_client_id: clientId }),
     cookies(),
   ]);
   const workflows = rows(workflowRows, "load the workflows");
@@ -39,7 +38,8 @@ export async function loadHome(clientId: number, packKey: string | null) {
     checklist: clientChecklist(clientId, checklistFacts),
     hidden: isHidden(jar.get(gettingStartedCookie(clientId))?.value, userId),
     dealsMine: row({ data: mine.count, error: mine.error }, "count your deals") ?? 0,
-    attention: attentionCount(rows(problems, "count the workflows needing attention")),
+    // the list's "Needs attention" count, with the sending facts read above (EN205)
+    attention: await countNeedsAttention(clientId, { supabase, facts }),
   };
 }
 

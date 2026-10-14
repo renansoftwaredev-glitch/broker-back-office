@@ -1,9 +1,9 @@
 import "server-only";
 import { z } from "zod";
 import { begin, dbFailure, recordId } from "@/lib/actions/common";
+import { countNeedsAttention } from "@/lib/automation/attention";
 import { contactName, formatPhone } from "@/lib/contacts/phone";
 import { formatMoney } from "@/lib/format";
-import { attentionCount } from "@/lib/nav";
 import type { PaletteEntry } from "@/lib/palette";
 
 // The app shell's reads (Task 96): the sidebar's count on Workflows, and the find-anything palette's workflows and search. They are served by
@@ -19,12 +19,10 @@ export const shellRequest = z.discriminatedUnion("what", [
 ]);
 export type ShellRequest = z.input<typeof shellRequest>;
 
-/** How many things in the client's workflows need attention: one count-only read (workflow_problems, review M2), not the whole list. */
+/** How many of the client's workflows the list's "Needs attention" view shows: the same rule, counted without building the list (EN205). */
 async function attention(clientId: number): Promise<number> {
   const { supabase } = await begin(z.object({}), {});
-  const { data, error } = await supabase.rpc("workflow_problems", { p_client_id: clientId });
-  if (error) throw dbFailure({ code: error.code }, "count the workflows needing attention");
-  return attentionCount(data ?? []);
+  return countNeedsAttention(clientId, { supabase });
 }
 
 /** The client's workflows not in the trash, by name: the palette matches them in the browser. */
