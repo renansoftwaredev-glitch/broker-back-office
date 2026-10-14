@@ -23,8 +23,16 @@ export default defineConfig({
     fileParallelism: false, // the files share one database and its job queue
     // No test may reach the real GHL, Google, Twilio or Resend: whatever .env.local says, their calls go to a port where nothing listens (or
     // to a fake or mock the test starts: tests/integration/mocks/google.ts, mocks/twilio.ts and mocks/resend.ts point GOOGLE_BASE_URL,
-    // TWILIO_BASE_URL and RESEND_BASE_URL at themselves).
-    env: { GHL_BASE_URL: "http://127.0.0.1:9", GOOGLE_BASE_URL: "http://127.0.0.1:9", TWILIO_BASE_URL: "http://127.0.0.1:9", RESEND_BASE_URL: "http://127.0.0.1:9" },
+    // TWILIO_BASE_URL and RESEND_BASE_URL at themselves). Stripe (Task 25) has no key and no webhook secret unless mocks/stripe.ts sets them.
+    env: {
+      GHL_BASE_URL: "http://127.0.0.1:9",
+      GOOGLE_BASE_URL: "http://127.0.0.1:9",
+      TWILIO_BASE_URL: "http://127.0.0.1:9",
+      RESEND_BASE_URL: "http://127.0.0.1:9",
+      STRIPE_BASE_URL: "http://127.0.0.1:9",
+      STRIPE_SECRET_KEY: "",
+      STRIPE_WEBHOOK_SECRET: "",
+    },
     testTimeout: 30_000,
     hookTimeout: 30_000,
   },

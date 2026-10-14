@@ -1,6 +1,10 @@
 "use server";
 
 import { z } from "zod";
+import { ProviderError } from "@/lib/automation/errors";
+import { stripeClient, stripeConfigured } from "@/lib/connectors/stripe/client";
+import { setupFeeLink } from "@/lib/connectors/stripe/platform";
+import { NO_STRIPE_PACKS } from "@/lib/payments/provider";
 import { buildProposal, factsCheck } from "@/lib/proposals/build";
 import { CATALOG } from "@/lib/proposals/catalog";
 import { draftSchema, type ProposalDraft } from "@/lib/proposals/draft";
@@ -35,7 +39,12 @@ async function issueProposalLink(clientId: number, proposalId: number, off: stri
 }
 
 const draftInput = z.object({ client_id: recordId(), opportunity_id: recordId(), draft: draftSchema });
-const sendInput = z.object({ proposal_id: recordId(), valid_until: z.iso.date({ error: "Choose a day" }) });
+const sendInput = z.object({ proposal_id: recordId(), valid_until: z.iso.date({ error: "Choose a day" }), take_payment: z.boolean().optional() });
+
+// Task 25: why "Pay the setup fee" cannot be added, in words; nothing is sent then, so the owner can send again with or without it.
+const NO_CARD_PAYMENTS = "Card payments are not set up yet, so nothing was sent. Untick the payment button to send without it.";
+const LINK_FAILED = "The payment link could not be made, so nothing was sent. Try again, or untick the payment button.";
+const LINK_BUSY = "Stripe is still making the payment link, so nothing was sent. Press Send proposal again in a moment.";
 
 // Saves the deal's draft, making the proposal on the first save. The author is the session's user, never the input.
 export async function saveProposalDraft(input: { client_id: number; opportunity_id: number; draft: ProposalDraft }): Promise<ActionResult<{ id: number }>> {
@@ -54,16 +63,18 @@ export async function saveProposalDraft(input: { client_id: number; opportunity_
 
 // Sends a new version: checks it, then proposal_send stores it, keeps the first link and moves the deal forward (Task 8). `earlier_link` is
 // the link as it stood before this send (null: none yet; "off": turned off, and a send leaves it off), so the editor can say what the
-// prospect sees now.
+// prospect sees now. `take_payment` (Task 25): before the snapshot freezes, a Stripe payment link for Option A's setup fee is made on
+// Trifecta's own account (one per version, EN162) and the proposal offers "Pay the setup fee"; card details stay on Stripe's page.
 export async function sendProposal(input: {
   proposal_id: number;
   valid_until: string;
+  take_payment?: boolean;
 }): Promise<ActionResult<{ version: number; link: string | null; earlier_link: "on" | "off" | null }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(sendInput, input);
     const { data: row, error } = await supabase
       .from("proposals")
-      .select("id, client_id, opportunity_id, draft, link_token_hash, link_revoked_at, clients(agency_id, timezone, agencies!clients_agency_id_fkey(name))")
+      .select("id, client_id, opportunity_id, draft, link_token_hash, link_revoked_at, clients(agency_id, timezone, pack_key, agencies!clients_agency_id_fkey(name))")
       .eq("id", data.proposal_id)
       .maybeSingle();
     if (error) throw dbFailure(error, "load the proposal");
@@ -76,17 +87,28 @@ export async function sendProposal(input: {
     if (!draft.success) throw fail("Open the editor and save the proposal again.");
     const [packs, offer] = await Promise.all([loadRoiPacks(supabase), loadOffer(supabase, row.clients.agency_id)]);
     const pack = packs.find((p) => p.key === draft.data.pack_key) ?? null;
-    const { content, blockers } = buildProposal({
-      number: row.id,
-      draft: draft.data,
-      pack,
-      offer,
-      agencyName: row.clients.agencies.name,
-      catalog: CATALOG,
-      modules: MODULES,
-      today,
-    });
+    const build = (payUrl: string | null) =>
+      buildProposal({ number: row.id, draft: draft.data, pack, offer, agencyName: row.clients.agencies.name, catalog: CATALOG, modules: MODULES, today, payUrl });
+    let { content, blockers } = build(null);
     if (blockers[0] || !content) throw fail(blockers[0] ?? "Open the editor and save the proposal again.");
+    if (data.take_payment) {
+      const cents = content.options?.a.prices.setup_all ?? 0;
+      if (!stripeConfigured() || (NO_STRIPE_PACKS as readonly string[]).includes(row.clients.pack_key ?? "")) throw fail(NO_CARD_PAYMENTS);
+      if (cents <= 0) throw fail("Option A has no setup fee, so nothing was sent. Untick the payment button to send without it.");
+      // the version this send will be (proposal_send numbers it the same way); a repeat of a send that failed makes the same link
+      const { data: last, error: versionError } = await supabase.from("proposal_versions").select("version").eq("proposal_id", row.id).order("version", { ascending: false }).limit(1);
+      if (versionError) throw dbFailure(versionError, "read the proposal's versions");
+      let url: string;
+      try {
+        url = await setupFeeLink(stripeClient(), row.id, (last?.[0]?.version ?? 0) + 1, cents);
+      } catch (error) {
+        const code = error instanceof ProviderError ? error.code : "UNEXPECTED";
+        console.error("proposal payment link failed", { code, proposalId: row.id });
+        throw fail(code === "STRIPE_KEY_IN_USE" || code === "STRIPE_LOCKED" ? LINK_BUSY : code === "STRIPE_NOT_SET_UP" ? NO_CARD_PAYMENTS : LINK_FAILED);
+      }
+      ({ content, blockers } = build(url));
+      if (blockers[0] || !content) throw fail(blockers[0] ?? "Open the editor and save the proposal again.");
+    }
     const problems = factsCheck(content);
     if (problems[0]) throw fail(`Not sent: ${problems[0]}`);
 

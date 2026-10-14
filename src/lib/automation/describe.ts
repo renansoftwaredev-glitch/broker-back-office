@@ -234,6 +234,14 @@ export const REASON_TEXT: Record<string, string> = {
   APP_URL_MISSING: "the app's web address is not set up yet",
   BAD_SIGNATURE: "the webhook's signature did not match",
   MISSING_HEADERS: "the webhook came without its signature",
+  // Trifecta's own Stripe account (Task 25): the agency's dunning step and the proposal's setup-fee link
+  STRIPE_NETWORK: "Stripe could not be reached",
+  STRIPE_NOT_SET_UP: "card payments through Trifecta's Stripe account are not set up yet",
+  STRIPE_NO_INVOICE: "this run has no failed Stripe invoice to send (it must start from Agency subscription payment failed)",
+  STRIPE_AGENCY_ONLY: "the invoice is not one this contact pays: this step works only in the agency's own client, for a client's billing contact",
+  STRIPE_NO_PAY_LINK: "Stripe has no pay page for this invoice",
+  STRIPE_KEY_IN_USE: "Stripe was still working on an earlier try, so it tries again",
+  STRIPE_LOCKED: "Stripe was busy with this record, so it tries again",
   // publish checks (Task 2), should a version that breaks one ever run
   INVALID_STRUCTURE: "the workflow's steps cannot be read",
   INVALID_PARAMS: "a step's settings are not filled in right",

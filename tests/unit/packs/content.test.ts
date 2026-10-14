@@ -776,7 +776,7 @@ test("every base pack inherits the shared templates; ai-agency adds its two chec
   const shared = JSON.parse(readFileSync(join("packs", "shared", "workflows.json"), "utf8")) as Record<string, unknown>;
   expect(Object.keys(shared)).toEqual(SHARED_KEYS);
   for (const p of packs) expect(Object.keys(p.workflows ?? {}), p.key).toEqual(expect.arrayContaining(Object.keys(shared)));
-  expect(Object.keys(pack("ai-agency").workflows!).sort()).toEqual([...SHARED_KEYS, "agency_a2p_status", "agency_contract_signed", "agency_onboarding_checklists", "agency_sales_checklists"].sort());
+  expect(Object.keys(pack("ai-agency").workflows!).sort()).toEqual([...SHARED_KEYS, "agency_a2p_status", "agency_contract_signed", "agency_dunning", "agency_onboarding_checklists", "agency_sales_checklists"].sort());
   for (const p of packs.filter((x) => x.key !== "ai-agency")) expect(Object.keys(p.workflows!), p.key).toEqual(SHARED_KEYS);
 });
 
@@ -961,6 +961,24 @@ test("agency_contract_signed moves to sales/won and installs Off", () => {
   expect(sales.stages.map((s) => s.key)).toEqual(expect.arrayContaining(["contract_out", "won"]));
 });
 
+// Task 25 (AW 7.3, EN164): when a client's subscription payment fails, the agency's own client gets the failed invoice's pay link, emails
+// it to the billing contact, waits 10 days for a second failure and then asks for a call; with none, the run ends.
+test("agency_dunning emails the failed invoice's pay link, then makes a call task on a second failure", () => {
+  const t = pack("ai-agency").workflows!.agency_dunning!;
+  expect(t).not.toHaveProperty("enabled");
+  const parsed = parseDefinition(t.definition, "strict");
+  if (!parsed.ok) throw new Error("agency_dunning does not parse");
+  expect(publishErrors(parsed.def)).toEqual([]);
+  expect(parsed.def.triggers.map((x) => [x.kind, x.params])).toEqual([["agency.payment_failed", {}]]);
+  expect(parsed.def.settings).toMatchObject({ subject: "contact", reentry: "after_end" });
+  expect(parsed.def.nodes).toMatchObject([
+    { type: "action", kind: "stripe.invoice_pay_link" },
+    { type: "action", kind: "send_email", purpose: "transactional", params: { subject: "Your payment did not go through", body: expect.stringContaining("{{invoice.pay_link}}") } },
+    { type: "wait", wait: { kind: "event", event: "agency.payment_failed", timeout_minutes: 10 * 1_440, on_timeout: [{ type: "exit" }] } },
+    { type: "action", kind: "create_task", params: { title: "Second failed payment: call them" } },
+  ]);
+});
+
 // Carry 3 (FR80, F rules 11–12, EN42): a template's customer copy names no AI or tool and promises nothing, a status-only client gets no
 // marketing text from one, and every value comes from the offered list (publishErrors above refuses {{owner.name}}).
 test("template copy passes the status-only copy check, and no template sends a status-only client a marketing text", () => {
@@ -997,9 +1015,10 @@ test("no pack's never list asks the AI to take card numbers", () => {
 // Task 23's templates are version 3 of every pack (version 2 as it was at 5b60c12). Task 29's agency A2P step and the "Suspended" A2P
 // status make ai-agency version 4 (version 3 as it was at f98e486). Task 30's text-first templates are version 4 of every pack and 5 of
 // ai-agency (the earlier ones as they were at fc293a4). Task 84b's contract step makes ai-agency version 6 (version 5 as it was at fd5d56a).
+// Task 25's agency dunning makes ai-agency version 7 (version 6 as it was at 0071526).
 test("every pack carries Task 30's templates as version 4 or later, and every pack has the web_lead tag Speed to lead adds", () => {
   for (const p of packs) {
-    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 6 : 4);
+    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 7 : 4);
     expect(p.tags, p.key).toContain("web_lead");
   }
 });

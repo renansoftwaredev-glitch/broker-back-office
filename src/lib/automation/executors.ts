@@ -5,6 +5,7 @@ import "server-only";
 import { appUrl } from "@/lib/app-url";
 import { emailSenderFor } from "@/lib/connectors/email";
 import { googleCalendar } from "@/lib/connectors/google/calendar";
+import { stripeClient, stripeFailure } from "@/lib/connectors/stripe/client";
 import { sendWebhook } from "@/lib/connectors/webhooks/send";
 import type { Json } from "@/lib/database.types";
 import { formatCount } from "@/lib/format";
@@ -394,6 +395,31 @@ const refundPayment: Executor = async (ctx, _node, key) => {
   return { status: "done", providerRef: payment.provider_payment_id };
 };
 
+// ---------------------------------------------------------------- the agency's dunning (Task 25)
+
+// "Get the failed invoice's pay link": the invoice agency.payment_failed named (the run's vars.stripe_invoice_id, from the event), re-read
+// from Trifecta's Stripe account. Its hosted_invoice_url goes to vars.pay_link for {{invoice.pay_link}} (EN164). Only for the agency's
+// own client for alerts, and only when the invoice's customer is a client whose billing contact is the run's contact
+// (billing_contact_pays): any other client's workflow, or another contact, gets no Trifecta invoice. Nothing from client_billing goes
+// into the run (carry 7).
+const INVOICE_ID = /^in_[A-Za-z0-9]{1,250}$/;
+const invoicePayLink: Executor = async (ctx) => {
+  const invoiceId = (ctx.run.vars as Record<string, unknown> | null)?.stripe_invoice_id;
+  if (typeof invoiceId !== "string" || !INVOICE_ID.test(invoiceId) || ctx.run.contact_id === null) throw new ProviderError("STRIPE_NO_INVOICE", 400, false, null);
+  let invoice;
+  try {
+    invoice = await stripeClient().invoices.retrieve(invoiceId);
+  } catch (error) {
+    throw stripeFailure(error);
+  }
+  const customer = typeof invoice.customer === "string" ? invoice.customer : (invoice.customer?.id ?? "");
+  const { data: pays, error } = await ctx.db.rpc("billing_contact_pays", { p_contact_id: ctx.run.contact_id, p_customer_id: customer });
+  if (error) throw new DbError("check who pays the invoice", error.code);
+  if (!pays) throw new ProviderError("STRIPE_AGENCY_ONLY", 400, false, null);
+  if (!invoice.hosted_invoice_url) throw new ProviderError("STRIPE_NO_PAY_LINK", 400, false, null);
+  return { status: "done", providerRef: invoiceId, vars: { pay_link: invoice.hosted_invoice_url } };
+};
+
 // ---------------------------------------------------------------- the registry
 
 // One line per connector task.
@@ -405,6 +431,7 @@ export const EXECUTORS: Record<string, Executor> = {
   "signing.send": signingSend, // Task 85b
   "payment.create_link": createLink, // Task 24
   "payment.refund": refundPayment, // Task 24
+  "stripe.invoice_pay_link": invoicePayLink, // Task 25
 };
 
 // The email an outside step gives engine_begin, by action kind (a staff notice's, the daily summary's).

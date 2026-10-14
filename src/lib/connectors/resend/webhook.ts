@@ -10,9 +10,9 @@ import type { ScopedDb } from "@/lib/sync/scoped-db";
 // 64 KB [A]: an email event is a few hundred bytes (rows 27-29).
 export const MAX_EVENT_BYTES = 65_536;
 
-/** The raw body, read before anything parses it and cut off past MAX_EVENT_BYTES (a sender that sends no length cannot make it read more); null when longer. */
-export async function readEvent(request: Request): Promise<string | null> {
-  if (Number(request.headers.get("content-length")) > MAX_EVENT_BYTES) return null;
+/** The raw body, read before anything parses it and cut off past `max` (a sender that sends no length cannot make it read more); null when longer. */
+export async function readEvent(request: Request, max = MAX_EVENT_BYTES): Promise<string | null> {
+  if (Number(request.headers.get("content-length")) > max) return null;
   if (!request.body) return "";
   const reader = request.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -21,7 +21,7 @@ export async function readEvent(request: Request): Promise<string | null> {
     const { done, value } = await reader.read();
     if (done) return new TextDecoder().decode(Buffer.concat(chunks));
     size += value.byteLength;
-    if (size > MAX_EVENT_BYTES) {
+    if (size > max) {
       await reader.cancel();
       return null;
     }

@@ -7,6 +7,7 @@ import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type D
 import { googleActions, googleCard, googleTriggers } from "@/lib/connectors/google/spec";
 import { ghlTextingCard } from "@/lib/connectors/ghl-sms/spec";
 import { resendCard } from "@/lib/connectors/resend/spec";
+import { stripeActions, stripeTriggers } from "@/lib/connectors/stripe/spec";
 import { twilioCard } from "@/lib/connectors/twilio/spec";
 import { webhookActions, webhookTriggers } from "@/lib/connectors/webhooks/spec";
 import { paymentActions, paymentTriggers } from "@/lib/payments/spec";
@@ -626,9 +627,9 @@ const coreTriggers: TriggerSpec[] = [
 ];
 
 // One spread line per connector: ...webhookTriggers (Task 11), ...webhookActions (Task 12), Google's (Task 20; Tasks 21, 22 and 31 fill
-// them), the payment seam's (Task 24), and so on.
-export const ACTIONS: ActionSpec[] = [...coreActions, ...webhookActions, ...googleActions, ...paymentActions];
-export const TRIGGERS: TriggerSpec[] = [...coreTriggers, ...webhookTriggers, ...googleTriggers, ...paymentTriggers];
+// them), the payment seam's (Task 24), the agency's Stripe dunning (Task 25), and so on.
+export const ACTIONS: ActionSpec[] = [...coreActions, ...webhookActions, ...googleActions, ...paymentActions, ...stripeActions];
+export const TRIGGERS: TriggerSpec[] = [...coreTriggers, ...webhookTriggers, ...googleTriggers, ...paymentTriggers, ...stripeTriggers];
 
 export const actionSpec = (kind: string): ActionSpec | undefined => ACTIONS.find((spec) => spec.kind === kind);
 export const triggerSpec = (kind: string): TriggerSpec | undefined => TRIGGERS.find((spec) => spec.kind === kind);

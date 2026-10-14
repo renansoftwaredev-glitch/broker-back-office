@@ -2,6 +2,8 @@
 // its AI add-on; nothing here bills a client's usage (FR66, PR6: flat prices only). No server imports: the billing form reads this file.
 // Facts from task-25-verify.md (checked 2026-10-13); rulings EN161–EN164.
 import type Stripe from "stripe";
+import { z } from "zod";
+import { type ActionSpec, defineAction, defineTrigger, type TriggerSpec } from "@/lib/automation/registry";
 import type { BillingStatus } from "@/lib/hq/flags";
 
 // EN161: stripe 23.0.0 pins this version (verify rows 22–23); the webhook destination is made with the same one and the Snapshot payload.
@@ -32,6 +34,7 @@ const STATUS_WORDS: Readonly<Record<string, BillingStatus>> = {
 export const stripeStatusWord = (status: string): BillingStatus | null => (Object.hasOwn(STATUS_WORDS, status) ? STATUS_WORDS[status]! : null);
 
 export type AiAddon = "growth" | "unlimited";
+export const isAiAddon = (value: string | null | undefined): value is AiAddon => value === "growth" || value === "unlimited";
 
 // The AI add-on: the `trifecta_addon` metadata of the subscription's items' prices (ai_growth, ai_unlimited; verify row 38). Unlimited wins
 // over Growth; any other value is ignored. The caller reads every item first when Stripe pages them (row 39).
@@ -49,3 +52,34 @@ export const PROVIDERS_LINE = "Texts, calls and emails are billed to the client 
 
 // A Stripe customer id as the billing form takes it.
 export const CUSTOMER_ID = /^cus_[A-Za-z0-9]{1,250}$/;
+
+// ---------------------------------------------------------------- the agency's dunning (AW 7.3)
+
+// The step and the trigger of the agency's own client for alerts (Task 21's agencies.alert_client_id): a client's subscription payment
+// failed (billing_from_stripe, once per invoice attempt), and the failed invoice's own pay link for the email (EN164: Stripe's
+// hosted_invoice_url, where the client pays and updates the card; a portal session's link is short-lived, verify row 47).
+export const stripeActions: ActionSpec[] = [
+  defineAction({
+    kind: "stripe.invoice_pay_link",
+    connector: "core",
+    group: "Payments",
+    label: "Get the failed invoice's pay link",
+    params: z.strictObject({}),
+    delivery: "idempotent_key", // a read: safe to repeat
+    defaultOnFail: "task",
+    fields: [],
+    describe: () => "Get the pay link of the client's failed subscription invoice for the next email (the agency's own client only)",
+  }),
+];
+
+export const stripeTriggers: TriggerSpec[] = [
+  defineTrigger({
+    kind: "agency.payment_failed",
+    connector: "core",
+    label: "Agency subscription payment failed",
+    subjects: ["contact"],
+    params: z.strictObject({}),
+    fields: [],
+    describe: () => "A client's subscription payment to the agency fails",
+  }),
+];

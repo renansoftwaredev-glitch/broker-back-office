@@ -1,0 +1,286 @@
+// Trifecta's own Stripe account (engine Task 25), end to end against the local Supabase and a Stripe mock (tests/integration/mocks/stripe.ts;
+// nothing reaches Stripe): the platform webhook's signature, its event-id dedupe and its re-fetch of each object; the billing status and the
+// AI add-on from the subscription; the agency's dunning in its alert client (the failed invoice's pay link by email, then a task on the
+// second failure); and a proposal sent with "Pay the setup fee", whose payment moves the deal to won. Signatures come from the SDK's own
+// generateTestHeaderString (verify row 27). Email goes to a fake sender.
+import { randomBytes, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import Stripe from "stripe";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { Fixture, localAdmin, type Member, ok } from "./db";
+import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+import { type MockInvoice, startStripeMock, type StripeMock } from "./mocks/stripe";
+import { draft, offer } from "../fixtures/proposal";
+
+const session = vi.hoisted(() => ({ client: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+
+import { POST } from "@/app/api/hooks/stripe/platform/route";
+import { saveProposalDraft, sendProposal } from "@/lib/actions/proposals";
+import type { WorkflowDefinition } from "@/lib/automation/definition";
+import { ProviderError } from "@/lib/automation/errors";
+import { EXECUTORS } from "@/lib/automation/executors";
+import type { ProposalContent } from "@/lib/proposals/build";
+import { STRIPE_API_VERSION } from "@/lib/connectors/stripe/spec";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { addDays, localDate } from "@/lib/time";
+
+const admin = localAdmin();
+const quiet = { error: () => {} };
+const SECRET = `whsec_${randomBytes(16).toString("hex")}`;
+const signer = new Stripe("sk_test_signer_only", { apiVersion: STRIPE_API_VERSION }); // signs test events; makes no request
+const email = fakeEmail();
+let stripe: StripeMock;
+let fx: Fixture;
+let owner: Member;
+let hq = 0; // the agency's own client for alerts
+let pat = 0; // the person at client A who pays: a contact of hq
+let clientA = 0;
+let clientB = 0;
+
+const sid = (prefix: string) => `${prefix}_${randomBytes(8).toString("hex")}`;
+const event = (type: string, object: Record<string, unknown>, id = sid("evt")) => ({
+  id, object: "event", api_version: STRIPE_API_VERSION, created: Math.floor(Date.now() / 1000), livemode: false, pending_webhooks: 1, request: null, type, data: { object },
+});
+const post = (body: string, headers: Record<string, string>) =>
+  POST(new Request("http://localhost:3100/api/hooks/stripe/platform", { method: "POST", body, headers: { "content-type": "application/json", ...headers } }));
+const deliver = (e: object, secret = SECRET) => {
+  const payload = JSON.stringify(e);
+  return post(payload, { "stripe-signature": signer.webhooks.generateTestHeaderString({ payload, secret }) });
+};
+const billing = async (clientId: number) =>
+  ok(await admin.from("client_billing").select("billing_status, ai_addon, stripe_subscription_id, updated_at").eq("client_id", clientId).single(), "read the billing row");
+const gets = (path: string) => stripe.requests.filter((r) => r.method === "GET" && r.path.startsWith(path)).length;
+const subscription = (customer: string, status: string, addons: string[] = []) => {
+  const id = sid("sub");
+  stripe.subscriptions.set(id, { id, object: "subscription", customer, status, items: [stripe.item({}, 99_700), ...addons.map((a) => stripe.item({ trifecta_addon: a }))] });
+  return id;
+};
+const invoice = (customer: string, sub: string, attempt: number, over: Partial<MockInvoice> = {}): MockInvoice => {
+  const id = sid("in");
+  const row: MockInvoice = { id, object: "invoice", customer, status: "open", attempt_count: attempt, hosted_invoice_url: `https://invoice.stripe.com/i/acct_test/${id}`, parent: { type: "subscription_details", subscription_details: { subscription: sub } }, ...over };
+  stripe.invoices.set(id, row);
+  return row;
+};
+const drain = async () => {
+  for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) {
+    const { error } = await admin.rpc("engine_match_events", { p_limit: 50 });
+    if (error) throw new Error(`could not drain the event queue: ${error.code}`);
+  }
+};
+const ticks = async (n = 4) => {
+  for (let i = 0; i < n; i++) await tick({ providers: { email: email.sender }, log: quiet });
+};
+
+beforeAll(async () => {
+  stripe = await startStripeMock();
+  process.env.STRIPE_WEBHOOK_SECRET = SECRET;
+  fx = await Fixture.create(admin);
+  hq = (await fx.client(`Stripe HQ ${randomUUID().slice(0, 6)}`, { connect: false })).id;
+  ok(await admin.from("agencies").update({ alert_client_id: hq }).eq("id", fx.agencyId).select("id"), "choose the alert client");
+  ok(await admin.from("messaging_settings").upsert({ client_id: hq, email_provider: "gmail" }, { onConflict: "client_id" }).select("client_id"), "choose Gmail");
+  ok(await admin.from("connections").insert({ client_id: hq, provider: "google", status: "connected", account_ref: "billing@agency.example" }).select("id"), "connect Gmail");
+  pat = ok(await admin.from("contacts").insert({ client_id: hq, first_name: "Pat", last_name: "Payer", email: "pat@client-a.example" }).select("id").single(), "add the payer").id;
+  clientA = (await fx.client("Stripe A", { connect: false })).id;
+  clientB = (await fx.client("Stripe B", { connect: false })).id;
+  owner = await fx.owner();
+});
+
+afterAll(async () => {
+  delete process.env.STRIPE_WEBHOOK_SECRET;
+  await fx?.cleanup();
+  await stripe?.close();
+});
+
+test("a bad signature is refused with 400 and nothing written", async () => {
+  ok(await admin.from("client_billing").insert({ client_id: clientB, stripe_customer_id: "cus_Bsig" }).select("client_id"), "link B's customer");
+  const sub = subscription("cus_Bsig", "past_due");
+  const before = stripe.requests.length;
+  const e = event("customer.subscription.updated", { id: sub, object: "subscription", status: "past_due" });
+  expect((await deliver(e, `whsec_${randomBytes(16).toString("hex")}`)).status).toBe(400); // another secret
+  expect((await post(JSON.stringify(e), {})).status).toBe(400); // no signature
+  const payload = JSON.stringify(e);
+  const header = signer.webhooks.generateTestHeaderString({ payload, secret: SECRET });
+  expect((await post(payload.replace("past_due", "active"), { "stripe-signature": header })).status).toBe(400); // a changed body
+  // carry 3: over 1 MB is refused before it is read
+  expect((await post(JSON.stringify({ ...e, pad: "x".repeat(1_048_577) }), { "stripe-signature": header })).status).toBe(413);
+  expect(stripe.requests.length).toBe(before); // nothing re-fetched
+  expect(await billing(clientB)).toMatchObject({ billing_status: "active", stripe_subscription_id: null });
+  const { data: seen } = await admin.rpc("stripe_event_seen", { p_event_id: e.id });
+  expect(seen).toBe(false);
+});
+
+test("a subscription event re-fetches the object and writes the billing status it finds", async () => {
+  ok(await admin.from("client_billing").upsert({ client_id: clientA, stripe_customer_id: "cus_Apay", billing_contact_id: pat }, { onConflict: "client_id" }).select("client_id"), "link A");
+  const sub = subscription("cus_Apay", "past_due");
+  // the event's own copy is older news (order is not guaranteed, verify row 5): the re-fetched past_due is written
+  const res = await deliver(event("customer.subscription.updated", { id: sub, object: "subscription", status: "active", customer: "cus_Apay" }));
+  expect(res.status).toBe(200);
+  expect(gets(`/v1/subscriptions/${sub}`)).toBe(1);
+  expect(await billing(clientA)).toMatchObject({ billing_status: "past_due", stripe_subscription_id: sub, ai_addon: null });
+  stripe.subscriptions.get(sub)!.status = "trialing";
+  expect((await deliver(event("customer.subscription.updated", { id: sub, object: "subscription" }))).status).toBe(200);
+  expect(await billing(clientA)).toMatchObject({ billing_status: "active" });
+  stripe.subscriptions.get(sub)!.status = "incomplete"; // EN163: no change
+  expect((await deliver(event("customer.subscription.updated", { id: sub, object: "subscription" }))).status).toBe(200);
+  expect(await billing(clientA)).toMatchObject({ billing_status: "active" });
+  stripe.subscriptions.get(sub)!.status = "active";
+});
+
+test("a subscription with the AI add-on price sets ai_addon, and removing the item clears it", async () => {
+  const sub = subscription("cus_Bsig", "active", ["ai_growth", "ai_unlimited"]);
+  expect((await deliver(event("customer.subscription.created", { id: sub, object: "subscription" }))).status).toBe(200);
+  expect(await billing(clientB)).toMatchObject({ billing_status: "active", ai_addon: "unlimited", stripe_subscription_id: sub });
+  stripe.subscriptions.get(sub)!.items = stripe.subscriptions.get(sub)!.items.filter((item) => item.price.metadata.trifecta_addon !== "ai_unlimited");
+  await deliver(event("customer.subscription.updated", { id: sub, object: "subscription" }));
+  expect(await billing(clientB)).toMatchObject({ ai_addon: "growth" });
+  stripe.subscriptions.get(sub)!.items = stripe.subscriptions.get(sub)!.items.filter((item) => !item.price.metadata.trifecta_addon);
+  await deliver(event("customer.subscription.updated", { id: sub, object: "subscription" }));
+  expect(await billing(clientB)).toMatchObject({ billing_status: "active", ai_addon: null });
+  // a canceled subscription keeps no add-on
+  stripe.subscriptions.get(sub)!.items.push(stripe.item({ trifecta_addon: "ai_growth" }));
+  stripe.subscriptions.get(sub)!.status = "canceled";
+  await deliver(event("customer.subscription.deleted", { id: sub, object: "subscription" }));
+  expect(await billing(clientB)).toMatchObject({ billing_status: "canceled", ai_addon: null });
+});
+
+test("a duplicate event changes nothing twice", async () => {
+  const sub = subscription("cus_Bsig", "active", ["ai_growth"]);
+  const e = event("customer.subscription.updated", { id: sub, object: "subscription" });
+  expect((await deliver(e)).status).toBe(200);
+  const first = await billing(clientB);
+  expect(first).toMatchObject({ billing_status: "active", ai_addon: "growth" });
+  stripe.subscriptions.get(sub)!.status = "past_due"; // a duplicate is not applied again, even if Stripe's object moved on
+  expect((await deliver(e)).status).toBe(200);
+  expect(gets(`/v1/subscriptions/${sub}`)).toBe(1);
+  expect(await billing(clientB)).toEqual(first);
+});
+
+const dunning: WorkflowDefinition = (JSON.parse(readFileSync("packs/overlays/ai-agency.json", "utf8")) as { workflows: Record<string, { definition: WorkflowDefinition }> }).workflows
+  .agency_dunning!.definition;
+
+test("a failed payment starts agency dunning: card-update email, then a task on the second failure", async () => {
+  await drain();
+  await publishWorkflow(fx, { id: hq }, dunning);
+  const sub = subscription("cus_Apay", "past_due");
+  const failed = invoice("cus_Apay", sub, 1);
+  expect((await deliver(event("invoice.payment_failed", { id: failed.id, object: "invoice" }))).status).toBe(200);
+  // two events for one failure (verify row 7) start one dunning run
+  expect((await deliver(event("invoice.payment_failed", { id: failed.id, object: "invoice" }))).status).toBe(200);
+  expect(await billing(clientA)).toMatchObject({ billing_status: "past_due", stripe_subscription_id: sub });
+  await ticks();
+  const sent = email.sent.filter((m) => m.to === "pat@client-a.example");
+  expect(sent).toEqual([expect.objectContaining({ subject: "Your payment did not go through" })]);
+  expect(sent[0]!.body).toContain(failed.hosted_invoice_url!);
+  expect(sent[0]!.body).not.toMatch(/cus_|sub_|\$/); // nothing from client_billing, no amount (carry 7)
+  const runs = ok(await admin.from("enrollments").select("id, status, vars").eq("client_id", hq).eq("contact_id", pat), "read the runs");
+  expect(runs).toHaveLength(1);
+  expect(JSON.stringify(runs[0]!.vars)).not.toMatch(/cus_|sub_|past_due|growth/);
+  expect(ok(await admin.from("tasks").select("id").eq("client_id", hq), "read the tasks")).toEqual([]);
+
+  // the second failure of the same invoice: the waiting run goes on to its task; no second email
+  stripe.invoices.get(failed.id)!.attempt_count = 2;
+  expect((await deliver(event("invoice.payment_failed", { id: failed.id, object: "invoice" }))).status).toBe(200);
+  await ticks();
+  expect(ok(await admin.from("tasks").select("title, contact_id").eq("client_id", hq), "read the tasks")).toEqual([{ title: "Second failed payment: call them", contact_id: pat }]);
+  expect(email.sent.filter((m) => m.to === "pat@client-a.example")).toHaveLength(1);
+
+  // a payment that went through after all: invoice.paid writes active and starts nothing
+  stripe.subscriptions.get(sub)!.status = "active";
+  stripe.invoices.get(failed.id)!.status = "paid";
+  expect((await deliver(event("invoice.paid", { id: failed.id, object: "invoice" }))).status).toBe(200);
+  expect(await billing(clientA)).toMatchObject({ billing_status: "active" });
+
+  // the step gives no Trifecta invoice to anyone else: another customer's invoice, or the same one outside the alert client
+  const [run] = ok(await admin.from("enrollments").select("*").eq("client_id", hq).eq("contact_id", pat), "read the run");
+  const other = invoice("cus_Someone", sub, 1);
+  const node = { id: "n_paylink01", type: "action" as const, kind: "stripe.invoice_pay_link", params: {} };
+  const ctx = (clientId: number, invoiceId: string) => ({
+    db: scopedDb(admin, clientId), run: { ...run!, client_id: clientId, vars: { stripe_invoice_id: invoiceId } }, def: dunning, now: Date.now(), random: Math.random,
+    demo: false, statusOnly: false, providers: {}, post: async () => ({ status: 200 }), log: quiet, version: 1,
+    client: { name: "HQ", timezone: "UTC", bookingUrl: null, reviewUrl: null, packKey: null, location: null, settings: null },
+  });
+  const step = { send: null, to: null, sent: false };
+  await expect(EXECUTORS["stripe.invoice_pay_link"]!(ctx(hq, failed.id) as never, node as never, "k1", step)).resolves.toMatchObject({ vars: { pay_link: failed.hosted_invoice_url } });
+  for (const [clientId, invoiceId] of [[hq, other.id], [clientA, failed.id]] as const) {
+    await expect(EXECUTORS["stripe.invoice_pay_link"]!(ctx(clientId, invoiceId) as never, node as never, "k2", step)).rejects.toMatchObject({ code: "STRIPE_AGENCY_ONLY" });
+  }
+  await expect(EXECUTORS["stripe.invoice_pay_link"]!(ctx(hq, "not an invoice") as never, node as never, "k3", step)).rejects.toBeInstanceOf(ProviderError);
+});
+
+test("a proposal sent with take payment carries a pay action, and paying moves the deal to won", async () => {
+  const agency = (await fx.client("Stripe Sales", { connect: false })).id;
+  ok(await admin.from("agency_offer").upsert({ agency_id: fx.agencyId, ...offer } as never, { onConflict: "agency_id" }).select("agency_id"), "save the plans and prices");
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: agency, key: "sales", name: "Sales" }).select("id").single(), "add a pipeline").id;
+  const stages = ok(
+    await admin.from("pipeline_stages").insert([
+      { client_id: agency, pipeline_id: pipeline, key: "discovery_held", name: "Discovery held", kind: "open", position: 1 },
+      { client_id: agency, pipeline_id: pipeline, key: "won", name: "Won", kind: "won", position: 2 },
+      { client_id: agency, pipeline_id: pipeline, key: "lost", name: "Lost", kind: "lost", position: 3 },
+    ]).select("id, key"),
+    "add the stages",
+  );
+  const contact = ok(await admin.from("contacts").insert({ client_id: agency, first_name: "Pat", last_name: "Hartley" }).select("id").single(), "add the prospect").id;
+  const deal = ok(await admin.from("opportunities").insert({ client_id: agency, pipeline_id: pipeline, stage_id: stages[0]!.id, contact_id: contact, name: "Hartley HVAC" }).select("id").single(), "add the deal").id;
+  session.client = owner.client;
+  const saved = await saveProposalDraft({ client_id: agency, opportunity_id: deal, draft });
+  if (!saved.ok) throw new Error(saved.error);
+  const proposalId = saved.data.id;
+  const validUntil = addDays(localDate(new Date(), "UTC"), 10);
+
+  // carry 4: Stripe still holding the key (409 idempotency_key_in_use) is "try again", and nothing is sent
+  const busy = { status: 409, body: { error: { type: "idempotency_error", code: "idempotency_key_in_use", message: "in use" } } };
+  stripe.failNext.push(busy, busy, busy);
+  expect(await sendProposal({ proposal_id: proposalId, valid_until: validUntil, take_payment: true })).toEqual({
+    ok: false,
+    error: "Stripe is still making the payment link, so nothing was sent. Press Send proposal again in a moment.",
+  });
+  stripe.failNext.length = 0;
+  expect(ok(await admin.from("proposal_versions").select("id").eq("proposal_id", proposalId), "read the versions")).toEqual([]);
+
+  const sent = await sendProposal({ proposal_id: proposalId, valid_until: validUntil, take_payment: true });
+  if (!sent.ok) throw new Error(sent.error);
+  const [link] = [...stripe.links.values()].filter((l) => l.metadata.proposal_id === String(proposalId));
+  expect(link).toBeDefined();
+  expect(link!.form).toMatchObject({
+    "line_items[0][price_data][currency]": "usd",
+    "line_items[0][price_data][unit_amount]": "250000", // Option A (Growth) setup fee, $2,500
+    "line_items[0][quantity]": "1",
+    "restrictions[completed_sessions][limit]": "1",
+    "metadata[proposal_id]": String(proposalId),
+  });
+  expect(stripe.requests.filter((r) => r.path === "/v1/payment_links" && r.idempotencyKey === `proposal:${proposalId}:v1:link`).length).toBeGreaterThan(0);
+  const [version] = ok(await admin.from("proposal_versions").select("version, content").eq("proposal_id", proposalId), "read the version");
+  const content = version!.content as unknown as ProposalContent;
+  expect(content.next_steps.actions[0]).toEqual({ kind: "pay", label: "Pay the setup fee", url: link!.url });
+
+  // a delayed method completes unpaid (EN162): nothing is recorded until it succeeds
+  const cs = sid("cs_test");
+  stripe.sessions.set(cs, { id: cs, object: "checkout.session", payment_status: "unpaid", status: "complete", amount_total: 250_000, metadata: { proposal_id: String(proposalId) }, payment_link: link!.id });
+  expect((await deliver(event("checkout.session.completed", { id: cs, object: "checkout.session" }))).status).toBe(200);
+  expect(ok(await admin.from("payments").select("id").eq("client_id", agency), "read the payments")).toEqual([]);
+  stripe.sessions.get(cs)!.payment_status = "paid";
+  expect((await deliver(event("checkout.session.async_payment_succeeded", { id: cs, object: "checkout.session" }))).status).toBe(200);
+  // another event for the same payment records nothing more (keyed on the session id)
+  expect((await deliver(event("checkout.session.completed", { id: cs, object: "checkout.session" }))).status).toBe(200);
+  expect(ok(await admin.from("payments").select("provider, provider_payment_id, amount_cents, status, opportunity_id").eq("client_id", agency), "read the payments")).toEqual([
+    { provider: "stripe", provider_payment_id: cs, amount_cents: 250_000, status: "succeeded", opportunity_id: deal },
+  ]);
+  expect(ok(await admin.from("invoices").select("provider_invoice_id, status, number, total_cents").eq("client_id", agency), "read the invoices")).toEqual([
+    { provider_invoice_id: link!.id, status: "paid", number: "INV-0001", total_cents: 250_000 },
+  ]);
+  const won = ok(await admin.from("opportunities").select("status, stage_id").eq("id", deal).single(), "read the deal");
+  expect(won).toEqual({ status: "won", stage_id: stages.find((s) => s.key === "won")!.id });
+});
+
+// FR66, PR6: Trifecta bills flat prices only. Every price this code made in the tests above (the mock records each price create and each
+// payment link's inline price) is a one-time amount; nothing is metered and no usage is reported.
+test("no price Trifecta creates is metered", () => {
+  expect(stripe.prices.length).toBeGreaterThan(0);
+  for (const price of stripe.prices) {
+    expect(Number(price.unit_amount), JSON.stringify(price)).toBeGreaterThan(0);
+    expect(price["recurring.usage_type"]).not.toBe("metered");
+    expect(Object.keys(price).some((k) => k.startsWith("recurring"))).toBe(false);
+  }
+  expect(stripe.requests.filter((r) => /meter|usage_record/.test(r.path))).toEqual([]);
+});

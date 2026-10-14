@@ -220,3 +220,35 @@ test("the onboarding deal is a deal of the agency's alert client; blank clears i
   }
   expect(await errorsFor({ onboarding_opportunity_id: "abc" } as Partial<typeof form>)).toEqual({ onboarding_opportunity_id: deal });
 });
+
+// Task 25: the client's customer in Trifecta's Stripe account and the person who pays, a contact of the agency's alert client. The
+// subscription and the AI add-on are never written here: they come from Stripe (billing_from_stripe).
+test("the Stripe customer and the billing contact: checked, blank clears, left out keeps; the AI add-on is never sent", async () => {
+  await saveClientBilling(form);
+  expect(fake.one("client_billing.upsert").payload).not.toHaveProperty("stripe_customer_id");
+  expect(fake.one("client_billing.upsert").payload).not.toHaveProperty("billing_contact_id");
+  fake.calls = [];
+  fake.ok("clients.select", { agencies: { alert_client_id: 3 } });
+  fake.ok("contacts.select", { client_id: 3 });
+  expect(await saveClientBilling({ ...form, stripe_customer_id: " cus_Abc123 ", billing_contact_id: "55" })).toEqual({ ok: true, data: { client_id: 7 } });
+  const payload = fake.one("client_billing.upsert").payload;
+  expect(payload).toMatchObject({ stripe_customer_id: "cus_Abc123", billing_contact_id: 55 });
+  expect(payload).not.toHaveProperty("ai_addon");
+  expect(payload).not.toHaveProperty("stripe_subscription_id");
+  fake.calls = [];
+  expect(await saveClientBilling({ ...form, stripe_customer_id: "", billing_contact_id: "" })).toEqual({ ok: true, data: { client_id: 7 } });
+  expect(fake.one("client_billing.upsert").payload).toMatchObject({ stripe_customer_id: null, billing_contact_id: null });
+  // another client's contact, or no alert client: refused before any write
+  for (const [contact, alert] of [[{ client_id: 9 }, 3], [{ client_id: 3 }, null]] as const) {
+    fake.calls = [];
+    fake.ok("clients.select", { agencies: { alert_client_id: alert } });
+    fake.ok("contacts.select", contact);
+    expect(await errorsFor({ billing_contact_id: "55" } as Partial<typeof form>)).toEqual({ billing_contact_id: "Choose a contact from the list" });
+    expect(fake.all("client_billing.upsert")).toHaveLength(0);
+  }
+  const customer = "Enter the customer ID from Stripe, which starts with cus_";
+  for (const typed of ["acct_123", "cus_", "cus_a b"]) expect(await errorsFor({ stripe_customer_id: typed } as Partial<typeof form>)).toEqual({ stripe_customer_id: customer });
+  // a customer another client has
+  fake.fail("client_billing.upsert", { code: "23505", message: "duplicate" } as never);
+  expect(await errorsFor({ stripe_customer_id: "cus_Taken" } as Partial<typeof form>)).toEqual({ stripe_customer_id: "Another client already has this Stripe customer" });
+});

@@ -63,6 +63,9 @@ const PAYMENT_TRIGGERS = {
   "invoice.paid": "Invoice paid",
   "invoice.sent": "Invoice sent",
 };
+// Task 25: the agency's Stripe dunning
+const STRIPE_ACTIONS = { "stripe.invoice_pay_link": "Get the failed invoice's pay link" };
+const STRIPE_TRIGGERS = { "agency.payment_failed": "Agency subscription payment failed" };
 // Task 11: webhooks in
 const WEBHOOK_TRIGGERS = {
   "lead.received": "New lead",
@@ -75,8 +78,8 @@ const GOOGLE_ACTIONS = { "calendar.create_event": "Create a calendar event" };
 const USER = "5f0b1c52-0000-4000-8000-000000000001";
 
 test("the registry holds the core actions and triggers, with the labels people read", () => {
-  expect(Object.fromEntries(ACTIONS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_ACTIONS, ...WEBHOOK_ACTIONS, ...GOOGLE_ACTIONS, ...PAYMENT_ACTIONS });
-  expect(Object.fromEntries(TRIGGERS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_TRIGGERS, ...WEBHOOK_TRIGGERS, ...PAYMENT_TRIGGERS });
+  expect(Object.fromEntries(ACTIONS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_ACTIONS, ...WEBHOOK_ACTIONS, ...GOOGLE_ACTIONS, ...PAYMENT_ACTIONS, ...STRIPE_ACTIONS });
+  expect(Object.fromEntries(TRIGGERS.map((spec) => [spec.kind, spec.label]))).toEqual({ ...CORE_TRIGGERS, ...WEBHOOK_TRIGGERS, ...PAYMENT_TRIGGERS, ...STRIPE_TRIGGERS });
   expect(CONNECTOR_KEYS).toEqual(["core", "webhooks", "google"]);
 });
 
@@ -224,6 +227,8 @@ const ACTION_SAMPLES: [string, unknown][] = [
   ["payment.create_link", { amount: "invoice_total", description: "Invoice" }],
   ["payment.create_link", { amount: { cents: 12_550 }, description: "Furnace tune-up" }],
   ["payment.refund", {}],
+  // Task 25
+  ["stripe.invoice_pay_link", {}],
 ];
 
 describe("core action params", () => {
@@ -462,6 +467,7 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["payment.refunded", {}],
   ["invoice.paid", {}],
   ["invoice.sent", {}],
+  ["agency.payment_failed", {}], // Task 25
 ];
 
 describe("params are never changed", () => {

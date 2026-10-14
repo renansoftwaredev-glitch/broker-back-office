@@ -18,6 +18,7 @@ import { resolveInputs, usd, type ResolvedInput } from "@/lib/proposals/figures"
 import { parseFormula } from "@/lib/proposals/formula";
 import { MODULE_KEYS, MODULES, type ModuleKey } from "@/lib/proposals/modules";
 import { centsToText, DEFAULT_OFFER, NO_PROMISES, type AgencyOffer } from "@/lib/proposals/offer";
+import { usdExact } from "@/lib/proposals/plan-keys";
 import { sentMessage } from "@/lib/proposals/status";
 import { addDays } from "@/lib/time";
 
@@ -42,12 +43,14 @@ type Props = {
   offer: AgencyOffer | null;
   agencyName: string;
   today: string;
+  // Task 25: Trifecta's Stripe account is set up, so a send can add "Pay the setup fee"
+  cardPayments?: boolean;
 };
 
 // The proposal editor (spec §3). The draft is sent as typed; the preview is built from it with the same builder and view as a send and the
 // public page, so what is shown is what would be sent. Each field's id is its path in the save action's input ("draft.note"), so a field
 // error lands under the right field; the builder's own figure errors show as the person types.
-export function ProposalEditor({ clientId, opportunityId, proposalId, initial, storedInvalid, packs, offer, agencyName, today }: Props) {
+export function ProposalEditor({ clientId, opportunityId, proposalId, initial, storedInvalid, packs, offer, agencyName, today, cardPayments = false }: Props) {
   const router = useRouter();
   // Destructured: the lint rule reads any property of an object that holds a ref as a ref read.
   const { formRef: saveForm, busy: saving, error: saveError, fieldErrors: saveErrors, submit: submitSave } = useSubmit();
@@ -60,6 +63,7 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
   const [rowsMoved, setRowsMoved] = useState(false);
   const [validUntil, setValidUntil] = useState(() => addDays(today, offer?.terms.validity_days ?? 30));
   const [sent, setSent] = useState<{ version: number; link: string | null; earlier_link: "on" | "off" | null } | null>(null);
+  const [takePayment, setTakePayment] = useState(false);
 
   const id = savedId ?? proposalId;
   const busy = saving || sending;
@@ -68,6 +72,9 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
   // The send uses the saved draft, so a change must be saved first (and a proposal exists only once saved).
   const unsaved = id === null || savedDraft === null || JSON.stringify(draft) !== JSON.stringify(savedDraft);
   const sendBlock = unsaved ? "Save your changes before sending" : (built.blockers[0] ?? null);
+  // Task 25: Option A's setup fee, which the payment button takes (a proposal with options only)
+  const setupFee = built.content?.options?.a.prices.setup_all ?? 0;
+  const canPay = cardPayments && setupFee > 0;
 
   // PG8: each input as it stands (the prospect's figure or the pack's), and the pack's benchmarks for the hints.
   const inputs: Map<string, ResolvedInput> = pack ? resolveInputs(pack.roi, draft.figures, noCite).inputs : new Map();
@@ -140,7 +147,7 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
     event.preventDefault();
     if (id === null || sendBlock !== null) return;
     setSent(null); // a link shown after an earlier send is not shown again
-    const result = await submitSend(() => sendProposal({ proposal_id: id, valid_until: validUntil }));
+    const result = await submitSend(() => sendProposal({ proposal_id: id, valid_until: validUntil, ...(canPay && takePayment && { take_payment: true }) }));
     if (!result) return;
     setSent(result);
     router.refresh();
@@ -441,6 +448,15 @@ export function ProposalEditor({ clientId, opportunityId, proposalId, initial, s
               hint="The prices and the link last to the end of this day, in the client's time zone. Up to 90 days ahead."
               error={sendErrors.valid_until}
             />
+            {canPay && (
+              <Check
+                id="take_payment"
+                label={`Add a 'Pay the setup fee' button (${usdExact(setupFee)})`}
+                hint="Option A's setup fee. The prospect pays on Stripe's page, and the deal moves to Won when it is paid."
+                checked={takePayment}
+                onChange={setTakePayment}
+              />
+            )}
             <div className="flex flex-wrap items-center gap-3">
               <Button type="submit" disabled={busy || sendBlock !== null} aria-describedby={sendBlock ? "send-block" : undefined}>Send proposal</Button>
               {sendBlock && <p id="send-block" className="text-sm">{sendBlock}</p>}

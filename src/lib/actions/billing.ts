@@ -1,6 +1,7 @@
 "use server";
 
 import { z } from "zod";
+import { CUSTOMER_ID } from "@/lib/connectors/stripe/spec";
 import { BILLING_STATUSES } from "@/lib/hq/flags";
 import { toCents } from "@/lib/money";
 import { anyDay, attempt, begin, blankText, dbFailure, fail, invalid, isDay, recordId } from "./common";
@@ -19,6 +20,10 @@ export type BillingInput = {
   notes: string;
   // the client's onboarding deal in the agency's alert client, by id ("" clears it; left out keeps it), engine Task 29
   onboarding_opportunity_id?: string;
+  // Task 25: the client's customer in Trifecta's Stripe account ("" clears it; left out keeps it), and the person who pays, a contact of
+  // the agency's alert client, by id ("" clears it; left out keeps it). The subscription and the AI add-on come from Stripe only.
+  stripe_customer_id?: string;
+  billing_contact_id?: string;
 };
 
 // The largest fee is $100 million, so the fees of 900,000 clients still add up to less than Number.MAX_SAFE_INTEGER in the HQ totals.
@@ -49,6 +54,16 @@ const term = z
 const notes = blankText(2000);
 
 const DEAL = "Choose a deal from the list";
+const CONTACT = "Choose a contact from the list";
+const CUSTOMER = "Enter the customer ID from Stripe, which starts with cus_";
+// A record id typed in a select ("" clears it), or left out.
+const pickedId = (message: string) =>
+  z
+    .string()
+    .trim()
+    .refine((text) => text === "" || /^[1-9]\d{0,17}$/.test(text), message)
+    .transform((text) => (text === "" ? null : Number(text)))
+    .optional();
 
 // Zod skips a check on the whole object once a field has failed, so the date-order checks opt in with `when`: every error then shows at
 // once. They compare only two real days (a field that failed holds whatever was typed), and only when the input is an object at all.
@@ -66,12 +81,14 @@ const billingSchema = z
     term_ends_on: anyDay,
     billing_status: z.enum(BILLING_STATUSES, { error: "Choose a billing status" }),
     notes,
-    onboarding_opportunity_id: z
+    onboarding_opportunity_id: pickedId(DEAL),
+    stripe_customer_id: z
       .string()
       .trim()
-      .refine((text) => text === "" || /^[1-9]\d{0,17}$/.test(text), DEAL)
-      .transform((text) => (text === "" ? null : Number(text)))
+      .refine((text) => text === "" || CUSTOMER_ID.test(text), CUSTOMER)
+      .transform((text) => (text === "" ? null : text))
       .optional(),
+    billing_contact_id: pickedId(CONTACT),
   })
   .refine((v) => notBefore(v.went_live_on, v.started_on), { path: ["went_live_on"], error: "Go-live cannot be before the start", when: isObject })
   .refine((v) => notBefore(v.term_ends_on, v.started_on), { path: ["term_ends_on"], error: "The term cannot end before it starts", when: isObject });
@@ -81,16 +98,21 @@ const billingSchema = z
 export async function saveClientBilling(input: BillingInput): Promise<ActionResult<{ client_id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(billingSchema, input);
-    // the onboarding deal must be one of the agency's alert client (the client its A2P status changes are told to, Task 29)
-    if (data.onboarding_opportunity_id) {
-      const [client, deal] = await Promise.all([
+    // the onboarding deal (Task 29) and the billing contact (Task 25) must be the agency's alert client's
+    if (data.onboarding_opportunity_id || data.billing_contact_id) {
+      const [client, deal, contact] = await Promise.all([
         supabase.from("clients").select("agencies!clients_agency_id_fkey(alert_client_id)").eq("id", data.client_id).maybeSingle(),
-        supabase.from("opportunities").select("client_id").eq("id", data.onboarding_opportunity_id).maybeSingle(),
+        data.onboarding_opportunity_id ? supabase.from("opportunities").select("client_id").eq("id", data.onboarding_opportunity_id).maybeSingle() : null,
+        data.billing_contact_id ? supabase.from("contacts").select("client_id").eq("id", data.billing_contact_id).maybeSingle() : null,
       ]);
-      if (client.error) throw dbFailure(client.error, "check the onboarding deal");
-      if (deal.error) throw dbFailure(deal.error, "check the onboarding deal");
+      if (client.error) throw dbFailure(client.error, "check the agency's own client");
+      if (deal?.error) throw dbFailure(deal.error, "check the onboarding deal");
+      if (contact?.error) throw dbFailure(contact.error, "check the billing contact");
       const alert = (client.data?.agencies as { alert_client_id: number | null } | null | undefined)?.alert_client_id ?? null;
-      if (alert === null || deal.data?.client_id !== alert) throw invalid({ onboarding_opportunity_id: DEAL });
+      const errors: Record<string, string> = {};
+      if (deal && (alert === null || deal.data?.client_id !== alert)) errors.onboarding_opportunity_id = DEAL;
+      if (contact && (alert === null || contact.data?.client_id !== alert)) errors.billing_contact_id = CONTACT;
+      if (Object.keys(errors).length > 0) throw invalid(errors);
     }
     const { data: saved, error } = await supabase
       .from("client_billing")
@@ -106,10 +128,14 @@ export async function saveClientBilling(input: BillingInput): Promise<ActionResu
           billing_status: data.billing_status,
           notes: data.notes,
           ...(data.onboarding_opportunity_id !== undefined && { onboarding_opportunity_id: data.onboarding_opportunity_id }),
+          ...(data.stripe_customer_id !== undefined && { stripe_customer_id: data.stripe_customer_id }),
+          ...(data.billing_contact_id !== undefined && { billing_contact_id: data.billing_contact_id }),
         },
         { onConflict: "client_id" },
       )
       .select("client_id");
+    // the one unique column a member writes here (Task 25)
+    if (error?.code === "23505" && data.stripe_customer_id) throw invalid({ stripe_customer_id: "Another client already has this Stripe customer" });
     if (error) throw dbFailure(error, "save the billing record");
     const row = saved?.[0];
     if (!row) throw fail("Client not found.");

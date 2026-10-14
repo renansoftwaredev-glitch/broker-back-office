@@ -3,6 +3,7 @@ import { AppLink } from "@/components/app-link";
 import { Collapsible } from "@/components/collapsible";
 import { ProposalEditor } from "@/components/proposal-editor";
 import { ProposalView } from "@/components/proposal-view";
+import { stripeConfigured } from "@/lib/connectors/stripe/client";
 import { canManageBilling, getClient, getMemberRoles, one, parseId, row } from "@/lib/data/load";
 import { readProposalView } from "@/lib/proposals/build";
 import { draftSchema, prefillDraft } from "@/lib/proposals/draft";
@@ -63,6 +64,7 @@ export default async function ProposalEditorPage({ params }: PageProps<"/clients
         offer={offer}
         agencyName={agencyName}
         today={today}
+        cardPayments={stripeConfigured()}
       />
 
       <section aria-labelledby="sent-versions-heading" className="flex flex-col gap-3">

@@ -50,6 +50,8 @@ export const PERMANENT_CODES = new Set([
   // GoHighLevel texting (Task 70, EN133): GoHighLevel says do not disturb for this contact's texts. The step frees itself so the gate,
   // asked again, blocks it as DND (step.ts); anywhere else it never succeeds on a retry.
   "GHL_DND",
+  // Trifecta's Stripe account (Task 25): no key yet (Renan's release step), so a retry cannot succeed
+  "STRIPE_NOT_SET_UP",
 ]);
 
 // [A] spec 4.5 and 5. Full jitter below each rung; the whole ladder stays inside RETRY_TOTAL_MS.
