@@ -66,3 +66,42 @@
 4. **The health check will flag the new job as late:** it calls a job late if it has no run in pg_cron's history while health-check has been running longer than twice its schedule. After deploy, the new `state-deadlines` job could raise a "late" problem until its first run. It is hourly, so that lasts under an hour. The same applies to any new job.
 5. **The CA line on Agency HQ is permanent:** every funding client (including the demo's) now shows the CA report line until it is marked done.
 6. **A migration was moved after its commit:** the table was created in public in 2c3096a and moved to private in 3dd141d (never edit a committed migration). Squash at re-stamp time if wanted.
+
+## Fix round 1 (review M1, M2, M4–M6, Does not apply)
+
+**Status: DONE**. Commit: **c655f43** feat(engine): state deadlines fix round 1: Does not apply, Texas scope, region stays with its status.
+
+- **M1:** the Texas deadline now has `applies_to` "Only for businesses that broker sales-based financing, such as merchant cash advances." This uses research line 73's "Sales-based financing only (MCA-style)", which the unit test pins. It is set in state-rules.json, and the seed row is updated in the new migration 20261014115057_state_deadline_skips.sql.
+- **Does not apply (EN196):**
+  - Storage: a new `private.state_deadline_skips` table. Its key is client, state and kind. It records who (`skipped_by`, from `auth.uid()`) and when (`skipped_at`). It has a foreign key to `private.state_deadlines` and no API grant.
+  - Writing: `public.state_deadline_skip(client, state, kind, skip boolean)` is a security definer. It starts with `private.require_client_admin`, so it needs aal2 (42501 otherwise) and refuses staff with CR007. It refuses a client that is not on the funding pack, or an unknown deadline, with 22023. It never writes a registration.
+  - Reading: `public.state_deadlines_skipped(client?)` is a definer filtered by `accessible_client_ids`.
+  - Effect: `private.state_deadlines_open` (re-created from its newest body) leaves skipped deadlines out, so they get no line, no alert and no task.
+  - App: the server action `setDeadlineSkip` checks `requireClientAdmin` first. HQ shows a "Does not apply" button on each line and a "Not applying" list with "Undo" for owners and admins.
+- **M2:** Agency HQ keeps the region mounted whenever a funding client is in view, so the status line survives. After any action, focus moves to the "State deadlines" heading (tabIndex -1).
+- **M3:** a `ponytail:` comment inside `public.state_deadlines_due` names the ceiling and the upgrade. The function was re-created with the same SQL and its grants restated.
+- **M4:** `every_year` must exist in a non-leap year. Both the zod refine (a 2001 round-trip) and the table check (a month-length regex) refuse 02-29, 02-30, 02-31 and 04-31.
+- **M5:** the manifest test regex uses `String.raw`.
+- **M6:** the header comment in deadlines.ts now says private table and hourly job.
+
+### Tests (each run once)
+- **test:db:** 4929 passed / 99 files. state_deadlines.test.sql now has 49 tests (+19: M1 text, M4 refusals, skip/undo, staff CR007, aal1 42501, wrong client or deadline 22023, no registration, no alert or task while skipped, alerts back after undo, read scope).
+- **Unit:** 4791 passed / 195 files (new expectations inside the existing deadlines tests).
+- **Integration:** 500 passed / 51 files.
+- **typecheck, lint, build:** clean. **gen:types:** no diff after commit.
+- **e2e:** hq, funding-hq and deadlines: 15 passed. The deadlines spec now also checks that:
+  - focus lands on the heading after "Mark as done";
+  - "Does not apply" on California hides the line and writes no CA registration;
+  - the region stays with "Nothing due." and its status;
+  - axe passes;
+  - "Undo" brings the line back.
+- **demo:reset:** run.
+- **Seen failing first:**
+  - pgTAP: 31–37 failed and the plan was short before the migration.
+  - The new e2e step failed once on my own locator (a whole-item regex), which is fixed.
+  - The 02-29 unit case would have failed against the old regex. That is reasoned, not run.
+
+### Concerns
+- A task already made before a deadline is marked "Does not apply" stays open; only future alerts and tasks stop.
+- The skip list shows when (via the database) but not who on screen. `skipped_by` is recorded only.
+- Carries stay as ruled (EN196 → Task 92).
