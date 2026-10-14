@@ -113,13 +113,13 @@ test("loadWorkflows reads the trash only for the Deleted view, with the folder, 
   expect(fake.one("workflows.select").filters).toContainEqual(["is", "deleted_at", null]);
 
   fake.ok("workflows.select", [
-    { id: 4, name: "Old promo", enabled: false, draft: edited, current_version_id: null, folder: "Sales", deleted_at: "2026-10-09T15:00:00Z" },
-    { id: 5, name: "Kept", enabled: false, draft: live, current_version_id: null, folder: null, deleted_at: null },
+    { id: 4, name: "Old promo", enabled: false, draft: edited, current_version_id: null, folder_id: 40, deleted_at: "2026-10-09T15:00:00Z" },
+    { id: 5, name: "Kept", enabled: false, draft: live, current_version_id: null, folder_id: null, deleted_at: null },
   ]);
   const [gone, kept] = await loadWorkflows(7, { deleted: true });
   expect(fake.all("workflows.select")[1]!.filters).not.toContainEqual(["is", "deleted_at", null]);
-  expect(gone).toMatchObject({ folder: "Sales", kinds: ["manual", "contact.tag_added"], deleted: "Deleted Oct 9 · removed for good Jan 7" });
-  expect(kept).toMatchObject({ folder: null, kinds: ["manual"], deleted: null });
+  expect(gone).toMatchObject({ folderId: 40, kinds: ["manual", "contact.tag_added"], deleted: "Deleted Oct 9 · removed for good Jan 7" });
+  expect(kept).toMatchObject({ folderId: null, kinds: ["manual"], deleted: null });
 });
 
 // Task 77 M4 (ride-along): a cancelled bulk add with contacts still waiting (an event the matcher held during the cancel and gave back) can be
