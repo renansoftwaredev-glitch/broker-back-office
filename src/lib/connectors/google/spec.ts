@@ -128,11 +128,11 @@ export const googleTriggers: TriggerSpec[] = [
     kind: "review.received",
     connector: "google",
     label: "Review received",
-    subjects: ["client"],
+    // Task 31b (EN183): the review is the run's subject (subject_id = reviews.id), so each review gets its own run
+    subjects: ["review"],
     params: z.strictObject({}),
     vars: ["review_id"],
-    // fix round 1 (I1 interim, EN183): until each review gets its own run (Task 31b)
-    help: "One workflow handles one review at a time for the business: a review that comes in while this workflow is still running for an earlier one does not start it (the run log says so).",
+    help: "Each new review starts its own run, so reviews that come in together each get one.",
     fields: [],
     describe: () => "A new Google review comes in",
   }),
@@ -147,7 +147,11 @@ export const LOCATION_NOTES: Readonly<Record<string, string>> = {
   GBP_HTTP_429: "Google asked to slow down. It tries again within 30 minutes.",
 };
 export const locationNote = (code: string | null): string | null =>
-  code === null ? null : (LOCATION_NOTES[code] ?? "Google did not answer the last check. It tries again within 30 minutes.");
+  code === null
+    ? null
+    : (LOCATION_NOTES[code] ??
+      // Task 31b: a database failure on one location (DB_<code>) is noted on it, and the others are still checked
+      (/^DB_/.test(code) ? "The last check's reviews could not be saved. It tries again within 30 minutes." : "Google did not answer the last check. It tries again within 30 minutes."));
 
 /** A star rating in words: "5 of 5"; none: "No rating". */
 export const ratingWords = (rating: number | null): string => (rating === null ? "No rating" : `${rating} of 5`);

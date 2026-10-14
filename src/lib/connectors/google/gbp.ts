@@ -238,7 +238,8 @@ export async function pollLocation(db: ScopedDb, location: Location, now: number
 }
 
 // A failure that is the connection's, not the location's: the token (revoked, not connected, blocked) or the permission (Google refused the
-// access token, or the connection lacks it). The connection's poll marks it (run.ts); every other failure is the location's note.
+// access token, or the connection lacks it). The connection's poll marks it (run.ts); every other failure is the location's note, a
+// database one too (DB_<code>, Task 31b), so one location's failure never keeps the others from being checked.
 const CONNECTION_CODES = /^GOOGLE_|^GBP_SCOPE_MISSING$|^GBP_HTTP_401$/;
 
 /** The due locations of a connection with the Business Profile permission, each on its own; see the header. */
@@ -256,7 +257,7 @@ export async function pollReviews({ db, connection, now, deadline }: PollContext
       await pollLocation(db, location, now, deadline);
     } catch (failure) {
       const code = codeOf(failure);
-      if (failure instanceof DbError || CONNECTION_CODES.test(code)) throw failure;
+      if (CONNECTION_CODES.test(code)) throw failure;
       const noted = /^[A-Z0-9_]{1,64}$/.test(code) ? code : "UNEXPECTED";
       if (!Object.hasOwn(LOCATION_NOTES, noted)) console.error("gbp: a location's check failed", { code: noted, clientId: connection.client_id, locationId: location.id });
       const { error: saveError } = await db.update("review_locations", { note_code: noted, next_poll_at: new Date(now + REVIEW_POLL_MS).toISOString() }).eq("id", location.id);

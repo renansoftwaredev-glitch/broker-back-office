@@ -26,7 +26,7 @@ import { type DescribeNames, describeNames, SUBJECT_TYPES } from "@/lib/automati
 type Data = Awaited<ReturnType<typeof loadWorkflow>>;
 
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
-const SUBJECT_WORDS = { contact: "Contacts", opportunity: "Deals", invoice: "Invoices", appointment: "Appointments", client: "The whole business" } as const;
+const SUBJECT_WORDS = { contact: "Contacts", opportunity: "Deals", invoice: "Invoices", appointment: "Appointments", client: "The whole business", review: "Reviews" } as const;
 const REENTRY_WORDS = { never: "Never", after_end: "After the last run ends", queue: "Queue one" } as const;
 const triggerCardId = (id: string) => `trigger-${id}`;
 

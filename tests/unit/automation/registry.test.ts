@@ -135,11 +135,9 @@ test("records change only our own data (internal delivery) and every spec names 
   expect(actionSpec("calendar.create_event")).toMatchObject({ connector: "google", group: "Calendar", delivery: "at_most_once", needs: "calendar_provider", defaultOnFail: "stop" });
   // a review reply is posted at most once, from the review that started the run (Task 31)
   expect(actionSpec("gbp.reply")).toMatchObject({ connector: "google", delivery: "at_most_once", textFields: ["text"], defaultOnFail: "stop" });
-  expect(triggerSpec("review.received")).toMatchObject({ connector: "google", subjects: ["client"], vars: ["review_id"] });
-  // fix round 1 (I1 interim, EN183): the builder says plainly that one workflow handles one review at a time, until per-review runs (Task 31b)
-  expect(triggerSpec("review.received")?.help).toBe(
-    "One workflow handles one review at a time for the business: a review that comes in while this workflow is still running for an earlier one does not start it (the run log says so).",
-  );
+  // Task 31b (EN183): the review is the run's subject, so each review gets its own run, and the builder says so
+  expect(triggerSpec("review.received")).toMatchObject({ connector: "google", subjects: ["review"], vars: ["review_id"] });
+  expect(triggerSpec("review.received")?.help).toBe("Each new review starts its own run, so reviews that come in together each get one.");
   expect(TRIGGERS.filter((spec) => spec.help).map((spec) => spec.kind)).toEqual(["review.received"]);
   for (const spec of TRIGGERS) {
     expect(CONNECTOR_KEYS).toContain(spec.connector);

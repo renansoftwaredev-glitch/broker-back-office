@@ -22,7 +22,7 @@ import { findGbpLocations, saveGbpLocations, startGoogleConnect } from "@/lib/ac
 import { replyToReview, setReviewAutoReply } from "@/lib/actions/reviews";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type GbpMock, googleError, startGbpMock } from "./mocks/gbp";
 
@@ -78,11 +78,12 @@ async function poll(clientId: number) {
   ok(await admin.from("review_locations").update({ next_poll_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", clientId).select("id"), "make the location due");
   await tick();
 }
-const runsOf = async (workflowId: number) => ok(await admin.from("enrollments").select("id, status, error_code, contact_id, vars").eq("workflow_id", workflowId).order("id"), "read the runs");
+const runsOf = async (workflowId: number) =>
+  ok(await admin.from("enrollments").select("id, status, error_code, contact_id, vars, subject_type, subject_id").eq("workflow_id", workflowId).order("id"), "read the runs");
 const flow = (def: Partial<WorkflowDefinition> & { nodes: WorkflowNode[] }): WorkflowDefinition => ({
   schema: 1,
   triggers: [{ id: "t_review01", kind: "review.received", params: {} }],
-  settings: { subject: "client", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+  settings: { subject: "review", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
   goals: [],
   ...def,
 });
@@ -335,22 +336,126 @@ test("a workflow posts a reply only while the owner allows it (EN171)", async ()
   expect((await reviewsOf(c)).find((r) => r.review_ref.endsWith("/w2"))).toMatchObject({ reply_text: "Thank you for the review.", reply_state: "PENDING" });
 });
 
-// I1 (EN183): until Task 31b gives each review its own run, a "Review received" workflow runs for the business, one review at a time. With
-// the default re-entry (after_end), a review that comes while a run is going starts nothing: the run log says so (REENTRY_LIVE).
-test("two reviews in one poll start one run of a Review received workflow; the second is refused while it runs (until per-review runs)", async () => {
+// Task 31b (EN183, review I1): each review is the subject of its own run, so two reviews in one poll start two runs and each gets its reply.
+const replyStep: WorkflowNode = { id: "n_reply001", type: "action", kind: "gbp.reply", params: { text: "Thank you for the review." } };
+const stepsOf = async (runId: number) => ok(await admin.from("step_runs").select("status, error_code").eq("enrollment_id", runId).order("id"), "read the steps");
+async function allowReplies(clientId: number) {
+  as(owner);
+  expect(await setReviewAutoReply({ client_id: clientId, on: true })).toEqual({ ok: true, data: { on: true } });
+}
+// The run's day of waiting passes, as in client-trash.test.ts
+async function waitPasses(runId: number) {
+  const past = new Date(Date.now() - 1_000).toISOString();
+  const { wait: waiting } = ok(await admin.from("enrollments").select("wait").eq("id", runId).single(), "read the wait");
+  const moved = { ...(waiting as Record<string, unknown>), ...("until" in (waiting as object) ? { until: past } : {}) };
+  ok(await admin.from("enrollments").update({ next_run_at: past, wait: moved as never }).eq("id", runId).select("id"), "make the run due");
+}
+// A database refusal (one trigger on public.reviews) for the length of `body`; one statement per superuserExec call (db.ts)
+async function refusing(name: string, when: string, body: () => Promise<unknown>) {
+  superuserExec(`create function public.${name}() returns trigger language plpgsql as $f$ begin raise exception 'test refusal'; end $f$`);
+  superuserExec(`create trigger ${name} before insert or update on public.reviews for each row when (${when}) execute function public.${name}()`);
+  try {
+    await body();
+  } finally {
+    superuserExec(`drop trigger ${name} on public.reviews`);
+    superuserExec(`drop function public.${name}()`);
+  }
+}
+
+test("two reviews in one poll start two runs of a Review received workflow, and each review gets its reply", async () => {
   const c = await reviewsClient("Two at once");
-  const { workflowId } = await publishWorkflow(fx, { id: c }, flow({ nodes: [wait] }));
+  await allowReplies(c);
+  const { workflowId } = await publishWorkflow(fx, { id: c }, flow({ nodes: [replyStep] }));
   await poll(c);
   gbp.put(LOCATION, "t1", { name: "Dana Fox" });
   gbp.put(LOCATION, "t2", { name: "Eve Moss", at: Date.now() + 1_000 });
   await poll(c);
+  await tick();
   expect(fx.automationEvents({ id: c }, "review.received")).toBe(2);
+  const ids = new Map((await reviewsOf(c)).map((r) => [r.review_ref.split("/").at(-1), r.id]));
   const runs = await runsOf(workflowId);
-  expect(runs).toHaveLength(1);
-  const newest = (await reviewsOf(c)).find((r) => r.reviewer_name === "Eve Moss")!; // Google lists the newest first
-  expect(runs[0]).toMatchObject({ status: "active", vars: { review_id: newest.id } });
-  const blocked = ok(await admin.from("enrollment_events").select("kind, reason_code").eq("workflow_id", workflowId).eq("kind", "blocked"), "read the run log");
-  expect(blocked).toEqual([{ kind: "blocked", reason_code: "REENTRY_LIVE" }]);
+  expect(runs.map((r) => `${r.status} ${r.subject_type} ${r.subject_id}`).sort()).toEqual([`completed review ${ids.get("t1")}`, `completed review ${ids.get("t2")}`].sort());
+  expect(gbp.replies.map((r) => r.review).sort()).toEqual([`${LOCATION}/reviews/t1`, `${LOCATION}/reviews/t2`]);
+  expect((await reviewsOf(c)).map((r) => r.reply_text)).toEqual(["Thank you for the review.", "Thank you for the review."]);
+  expect(ok(await admin.from("enrollment_events").select("id").eq("workflow_id", workflowId).eq("kind", "blocked"), "read the run log")).toEqual([]);
+});
+
+test("a failed run for one review does not hold the next review", async () => {
+  const c = await reviewsClient("Failed first");
+  const { workflowId } = await publishWorkflow(fx, { id: c }, flow({ nodes: [wait] }));
+  await poll(c);
+  gbp.put(LOCATION, "f1", { name: "Dana Fox" });
+  await poll(c);
+  const [first] = await runsOf(workflowId);
+  ok(await admin.from("enrollments").update({ status: "failed", error_code: "GBP_FORBIDDEN" }).eq("id", first!.id).select("id"), "fail the first run");
+  gbp.put(LOCATION, "f2", { name: "Eve Moss" });
+  await poll(c);
+  const f2 = (await reviewsOf(c)).find((r) => r.review_ref.endsWith("/f2"))!;
+  expect((await runsOf(workflowId)).map((r) => [r.status, r.subject_id])).toEqual([
+    ["failed", first!.subject_id],
+    ["active", f2.id],
+  ]);
+});
+
+test("a run whose review was purged after 30 days ends with a plain reason, and posts nothing", async () => {
+  const c = await reviewsClient("Purged");
+  await allowReplies(c);
+  const { workflowId } = await publishWorkflow(fx, { id: c }, flow({ nodes: [wait, replyStep] }));
+  await poll(c);
+  gbp.put(LOCATION, "p1", { name: "Dana Fox" });
+  await poll(c);
+  const [run] = await runsOf(workflowId);
+  expect(run).toMatchObject({ status: "active", subject_type: "review" });
+  // the review is purged (EN172) while the run waits its day; then the day passes
+  superuserExec(`update public.reviews set fetched_at = now() - interval '31 days' where client_id = ${c}`);
+  superuserExec("select private.reviews_purge()");
+  expect(await reviewsOf(c)).toEqual([]);
+  await waitPasses(run!.id);
+  await tick();
+  expect((await runsOf(workflowId))[0]).toMatchObject({ status: "completed", error_code: null });
+  expect((await stepsOf(run!.id)).at(-1)).toEqual({ status: "done", error_code: "REVIEW_GONE" });
+  expect(gbp.replies).toEqual([]);
+});
+
+test("a reply already on Google that cannot be saved here still ends the step as already replied, never unknown", async () => {
+  const c = await reviewsClient("Kept reply");
+  await allowReplies(c);
+  const { workflowId } = await publishWorkflow(fx, { id: c }, flow({ nodes: [wait, replyStep] }));
+  await poll(c);
+  gbp.put(LOCATION, "k1", { name: "Dana Fox" });
+  await poll(c);
+  const [run] = await runsOf(workflowId);
+  // the business answered on Google before the step ran; saving that reply here fails
+  gbp.reviews.get(LOCATION)!.find((r) => r.reviewId === "k1")!.reviewReply = { comment: "Thanks from the team", updateTime: new Date().toISOString(), reviewReplyState: "APPROVED" };
+  await waitPasses(run!.id);
+  await refusing(`refuse_kept_${c}`, `new.client_id = ${c} and new.reply_text is not null`, () => tick());
+  expect((await runsOf(workflowId))[0]).toMatchObject({ status: "completed" });
+  expect((await stepsOf(run!.id)).at(-1)).toEqual({ status: "done", error_code: "ALREADY_REPLIED" });
+  expect(gbp.replies).toEqual([]);
+  expect(logged).toContainEqual(["gbp: a reply already on Google could not be saved", { code: "P0001", clientId: c, reviewId: run!.subject_id }]);
+});
+
+test("one location's database failure is noted on it, and the other locations are still checked", async () => {
+  const c = await reviewsClient("Two places");
+  const OTHER = "accounts/101/locations/202";
+  gbp.accounts = [{ name: "accounts/101", locations: [{ name: "locations/201", title: "Main St Plumbing" }, { name: "locations/202", title: "Oak Ave Plumbing" }] }];
+  as(owner);
+  expect(await saveGbpLocations({ client_id: c, refs: [OTHER, LOCATION] })).toEqual({ ok: true, data: { saved: 2 } });
+  gbp.put(OTHER, "o1", { name: "Dana Fox" });
+  gbp.put(LOCATION, "m1", { name: "Eve Moss" });
+  // the failing location comes first in the poll's order
+  ok(await admin.from("connections").update({ next_poll_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", c).select("id"), "make the poll due");
+  ok(await admin.from("review_locations").update({ next_poll_at: new Date(Date.now() - 60_000).toISOString() }).eq("client_id", c).eq("location_ref", OTHER).select("id"), "due first");
+  ok(await admin.from("review_locations").update({ next_poll_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", c).eq("location_ref", LOCATION).select("id"), "due second");
+  await refusing(`refuse_place_${c}`, `new.client_id = ${c} and new.location_ref = '${OTHER}'`, () => tick());
+  const places = ok(await admin.from("review_locations").select("location_ref, note_code, polled_at, next_poll_at").eq("client_id", c), "read the locations");
+  const failed = places.find((l) => l.location_ref === OTHER)!;
+  expect(failed).toMatchObject({ note_code: "DB_P0001", polled_at: null });
+  expect(Date.parse(failed.next_poll_at)).toBeGreaterThan(Date.now() + 29 * 60_000); // moved on: it no longer comes first every poll
+  expect(places.find((l) => l.location_ref === LOCATION)).toMatchObject({ note_code: null, polled_at: expect.any(String) });
+  expect((await reviewsOf(c)).map((r) => r.review_ref)).toEqual([`${LOCATION}/reviews/m1`]);
+  expect(await connectionOf(c)).toMatchObject({ status: "connected", last_error_code: null });
+  expect(logged).toContainEqual(["gbp: a location's check failed", { code: "DB_P0001", clientId: c, locationId: expect.any(Number) }]);
 });
 
 // M6: the daily full re-read counts as done only when it reached the end of Google's list

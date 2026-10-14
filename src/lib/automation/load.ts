@@ -11,7 +11,7 @@ import { addDays, wallClockToIso } from "@/lib/time";
 import { triggerSpec } from "./catalog";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition, walkNodes } from "./definition";
-import { bulkState, describeEvent, FORMER_MEMBER, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary } from "./describe";
+import { bulkState, describeEvent, FORMER_MEMBER, reasonText, reviewSubject, runStatus, startReason, stepLabel, stepName, triggerSummary } from "./describe";
 import { connectionProviders, emailReady, type NeedsStatus, placeholderGaps, type Sending, workflowNeeds } from "./needs";
 import type { PlaceholderContext } from "./placeholders";
 
@@ -315,10 +315,12 @@ function stepNames(def: WorkflowDefinition | null) {
 }
 
 const TIMELINE_LINES = 300;
-const RUN_COLUMNS = "id, contact_id, status, node_id, version_id, trigger_id, started_by, job_id, test, next_run_at, error_code, started_at, updated_at";
+const RUN_COLUMNS = "id, contact_id, subject_type, subject_id, status, node_id, version_id, trigger_id, started_by, job_id, test, next_run_at, error_code, started_at, updated_at";
 type RunRecord = {
   id: number;
   contact_id: number | null;
+  subject_type: string;
+  subject_id: number;
   status: string;
   node_id: string | null;
   version_id: number | null;
@@ -426,7 +428,7 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
 
   // the step results (steps view), newest first; test lines are left out, as in the cards' counts
   let results: (EventRecord & { enrollment_id: number | null; version: number | null })[] = [];
-  let resultRuns = new Map<number, number | null>();
+  let resultRuns = new Map<number, Pick<RunRecord, "contact_id" | "subject_type" | "subject_id">>();
   if (filters.view === "steps") {
     let query = supabase
       .from("enrollment_events")
@@ -439,8 +441,8 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
     results = rows(await query.order("created_at", { ascending: false }).order("id", { ascending: false }).limit(filters.size), "load the step results");
     const runIds = [...new Set(results.flatMap((e) => (e.enrollment_id === null ? [] : [e.enrollment_id])))];
     if (runIds.length) {
-      const found = rows(await supabase.from("enrollments").select("id, contact_id").eq("client_id", clientId).in("id", runIds), "load the runs");
-      resultRuns = new Map(found.map((r) => [r.id, r.contact_id]));
+      const found = rows(await supabase.from("enrollments").select("id, contact_id, subject_type, subject_id").eq("client_id", clientId).in("id", runIds), "load the runs");
+      resultRuns = new Map(found.map((r) => [r.id, r]));
     }
   }
 
@@ -460,7 +462,11 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
   }
 
   // names and zones of the contacts, and the channel of the messages, the page shows
-  const contactIds = [...new Set([...runs.map((r) => r.contact_id), open?.contact_id, ...resultRuns.values()].filter((id): id is number => typeof id === "number"))];
+  const contactIds = [...new Set([...runs.map((r) => r.contact_id), open?.contact_id, ...[...resultRuns.values()].map((r) => r.contact_id)].filter((id): id is number => typeof id === "number"))];
+  // the reviews the runs are for (Task 31b): date and stars only, never the reviewer's name; one purged since reads as no longer kept
+  const reviewIds = [...new Set([...runs, open, ...resultRuns.values()].flatMap((r) => (r?.subject_type === "review" ? [r.subject_id] : [])))];
+  const reviewRows = reviewIds.length ? rows(await supabase.from("reviews").select("id, reviewed_at, rating").eq("client_id", clientId).in("id", reviewIds), "load the reviews") : [];
+  const reviews = new Map(reviewRows.map((r) => [r.id, r]));
   const contactRows = contactIds.length
     ? rows(await supabase.from("contacts").select("id, first_name, last_name, email, phone, timezone").eq("client_id", clientId).in("id", contactIds), "load the contacts")
     : [];
@@ -482,6 +488,9 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
     const contact = typeof id === "number" ? contacts.get(id) : undefined;
     return contact ? contactName(contact) : id ? "A deleted contact" : "No contact";
   };
+  // who or what a run is for: its review (Task 31b), else its contact
+  const subjectOf = (r: Pick<RunRecord, "contact_id" | "subject_type" | "subject_id"> | undefined) =>
+    r?.subject_type === "review" ? reviewSubject(reviews.get(r.subject_id), zone) : nameOf(r?.contact_id);
   const describe = (e: EventRecord, def: WorkflowDefinition | null, contactId: number | null | undefined) => {
     const detail = typeof e.detail === "object" && e.detail !== null && !Array.isArray(e.detail) ? { ...(e.detail as Record<string, unknown>) } : {};
     const message = typeof detail.message_id === "number" ? messages.get(detail.message_id) : undefined;
@@ -500,7 +509,7 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
     const def = defOf(r.version_id);
     return {
       id: r.id,
-      contact: nameOf(r.contact_id),
+      contact: subjectOf(r),
       // a test run is stored completed whatever it found; it never sent or changed anything
       status: r.test ? "Test finished: nothing was sent" : runStatus(r, now),
       reason: startReason(r, def, memberName, (id) => labels.get(id)),
@@ -544,14 +553,16 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
           run: runRow(open),
           // Task 23: "Mark replied" for the contact of a run still going (not a test run)
           replyContact: open.status === "active" && !open.test ? open.contact_id : null,
+          // Task 31b: a review's run links to the Reviews page while the review is kept
+          reviewLink: open.subject_type === "review" && reviews.has(open.subject_id) ? `/clients/${clientId}/reviews` : null,
           lines: history.map((e): LogLine => ({ id: e.id, when: when(e.created_at), text: describe(e, defOf(open.version_id), open.contact_id), by: e.actor_user_id ? memberName(e.actor_user_id) : null })),
           cut: newest.length > TIMELINE_LINES,
         }
       : null,
     results: results.map((e) => {
       const def = defOf(versionIdOf(e.version));
-      const contactId = e.enrollment_id === null ? null : resultRuns.get(e.enrollment_id);
-      return { id: e.id, step: stepNames(def).title(e.node_id), result: describe(e, def, contactId), when: when(e.created_at), contact: nameOf(contactId), runId: e.enrollment_id };
+      const run = e.enrollment_id === null ? undefined : resultRuns.get(e.enrollment_id);
+      return { id: e.id, step: stepNames(def).title(e.node_id), result: describe(e, def, run?.contact_id), when: when(e.created_at), contact: subjectOf(run), runId: e.enrollment_id };
     }),
     stepOptions: current ? walkNodes(current).map(({ node }) => ({ id: node.id, label: currentNames.title(node.id) })) : [],
     // the steps a found run may sit at, by the current version's names, else the draft's

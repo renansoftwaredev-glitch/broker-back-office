@@ -610,6 +610,16 @@ describe("publishErrors", () => {
     expect(codes(def([send("n_send001", "Hi")], { triggers: [trigger("t_done0001", "task.completed")], settings: settings("opportunity") }))).toEqual([]);
   });
 
+  test("a workflow for reviews has no contact to message either (Task 31b)", () => {
+    const reviews = def([send("n_send001", "Hi")], { triggers: [trigger("t_review01", "review.received")], settings: settings("review") });
+    expect(codes(reviews)).toEqual([{ nodeId: "n_send001", code: "SEND_NEEDS_CONTACT" }]);
+    expect(messageOf(reviews, "SEND_NEEDS_CONTACT")).toBe("A message needs a contact to send to, and this workflow runs for reviews, which have no contact.");
+    expect(codes(def([send("n_send001", "Hi")], { triggers: [trigger("t_review01", "review.received")], settings: settings("client") }))).toEqual([
+      { nodeId: "t_review01", code: "SUBJECT_MISMATCH" },
+      { nodeId: "n_send001", code: "SEND_NEEDS_CONTACT" },
+    ]);
+  });
+
   test("steps inside an on_fail path and an event wait's timeout list are checked", () => {
     const withPath = send("n_send002", "Hi", { on_fail: { mode: "path", nodes: [send("n_send001", "Hi {{nope}}")] } });
     expect(codes(def([withPath]))).toEqual(one("n_send001", "UNKNOWN_PLACEHOLDER"));

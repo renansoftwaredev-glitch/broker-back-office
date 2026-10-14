@@ -19,7 +19,9 @@ const VALUE_OPS: ConditionOp[] = ["eq", "neq", "contains", "gte", "lte"];
 // wiser), and a split only where there are contacts or deals to share out (a whole-business run would draw one path for everyone; EN74).
 export const RUN_CHECKS: ReadonlySet<string> = new Set(["UNKNOWN_EVENT", "GOTO_TARGET", "SUBJECT_MISMATCH", "SPLIT_TOTAL", "SPLIT_NEEDS_RECORD"]);
 
-const SUBJECT_WORDS: Record<SubjectType, string> = { contact: "a contact", opportunity: "a deal", invoice: "an invoice", appointment: "an appointment", client: "the whole business" };
+const SUBJECT_WORDS: Record<SubjectType, string> = { contact: "a contact", opportunity: "a deal", invoice: "an invoice", appointment: "an appointment", client: "the whole business", review: "a review" };
+// A run for the whole business, or for a review (Task 31b), has no contact to send to or work on
+const NO_CONTACT: Partial<Record<SubjectType, string>> = { client: "the whole business", review: "reviews, which have no contact" };
 const words = (subjects: SubjectType[]) => subjects.map((subject) => SUBJECT_WORDS[subject]).join(" or ");
 
 // What every path to the next step has passed: the names of the drafts written, and of the drafts a person has approved.
@@ -140,12 +142,13 @@ export function publishErrors(def: WorkflowDefinition, fields?: { object: string
       if (unapproved.length) add(node.id, "AI_NEEDS_APPROVAL", "An AI draft must be approved before it is sent.");
       if (spec?.sends && !node.purpose) add(node.id, "PURPOSE_MISSING", "Choose whether this message is marketing or transactional.");
       // A run for the whole business has no contact, so a message there could only fail (EN42; Task 9 fails it with NO_CONTACT).
-      if (spec?.sends && def.settings.subject === "client") add(node.id, "SEND_NEEDS_CONTACT", "A message needs a contact to send to, and this workflow runs for the whole business.");
+      const without = NO_CONTACT[def.settings.subject];
+      if (spec?.sends && without) add(node.id, "SEND_NEEDS_CONTACT", `A message needs a contact to send to, and this workflow runs for ${without}.`);
       if (callTrigger && spec?.sends === "sms") add(node.id, "CALL_TRIGGER_SMS", "Texts cannot follow a call trigger until counsel confirms it.");
       // Task 76: these steps work on the run's contact (a calculation on a deal's field, on the run's own deal), so in a workflow without
       // one they could only fail (23514)
       const needsContact = node.kind === "workflow.start" || node.kind === "contact.set_dnd" || (node.kind === "workflow.remove" && params.from !== "this") || (node.kind === "calc" && params.object !== "deal");
-      if (needsContact && def.settings.subject === "client") add(node.id, "STEP_NEEDS_CONTACT", "This step works on a contact, and this workflow runs for the whole business.");
+      if (needsContact && without) add(node.id, "STEP_NEEDS_CONTACT", `This step works on a contact, and this workflow runs for ${without}.`);
       if (node.kind === "calc" && params.object === "deal" && def.settings.subject !== "opportunity")
         add(node.id, "STEP_NEEDS_DEAL", `This step changes a deal's field, so it works only in a workflow that runs for deals; this one runs for ${SUBJECT_WORDS[def.settings.subject]}.`);
       if (node.kind === "calc" && fields) calcAmountError(node.id, params);

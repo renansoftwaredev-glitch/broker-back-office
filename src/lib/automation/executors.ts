@@ -234,28 +234,35 @@ const createEvent: Executor = async (ctx, _node, _key, step) => {
 // ---------------------------------------------------------------- "Post a reply to the review" (Task 31)
 
 // The review that started the run ({{event.review_id}}), answered with the step's words on Google. Only while the client's owner lets
-// workflows post replies (EN171); with the switch off the step is skipped with REVIEW_CONSENT and the run goes on (fix round 1, I1 interim:
-// a failed run would hold a "Review received" workflow, which runs for the business, until Task 31b). A review that already has a reply,
-// here or on Google, is left as it is (ALREADY_REPLIED; Google's is stored, M5). At most once: postReply settles a lost answer itself; once
-// Google took the reply, a failure to save it here is unknown, never posted again.
+// workflows post replies (EN171); with the switch off the step is skipped with REVIEW_CONSENT and the run goes on. The review is the run's
+// subject (Task 31b); a run from before that names it in {{event.review_id}}. A review purged since the run started (30 days, EN172) skips
+// the step (REVIEW_GONE). A review that already has a reply, here or on Google, is left as it is (ALREADY_REPLIED; Google's is stored, M5,
+// and a failure to store it is logged: nothing was posted). At most once: postReply settles a lost answer itself; once Google took the
+// reply, a failure to save it here is unknown, never posted again.
 const gbpReply: Executor = async (ctx, node, _key, step) => {
   step.connection = "google";
   const { data: setting, error: settingError } = await ctx.db.select("review_settings", "auto_reply").maybeSingle();
   if (settingError) throw new DbError("read the review reply switch", settingError.code);
   if ((setting as { auto_reply: boolean } | null)?.auto_reply !== true) return { status: "done", code: "REVIEW_CONSENT" };
   const vars = typeof ctx.run.vars === "object" && ctx.run.vars !== null && !Array.isArray(ctx.run.vars) ? ctx.run.vars : {};
-  const id = Number(vars.review_id);
+  const id = ctx.run.subject_type === "review" ? ctx.run.subject_id : Number(vars.review_id);
   if (!Number.isSafeInteger(id) || id <= 0) throw new ProviderError("NO_REVIEW", 400, false, null);
   const { data, error } = await ctx.db.select("reviews", "id, review_ref, reply_text").eq("id", id).maybeSingle();
   if (error) throw new DbError("read the review", error.code);
   const review = data as { id: number; review_ref: string; reply_text: string | null } | null;
-  if (!review) throw new ProviderError("NO_REVIEW", 400, false, null);
+  if (!review) {
+    if (ctx.run.subject_type === "review") return { status: "done", code: "REVIEW_GONE" };
+    throw new ProviderError("NO_REVIEW", 400, false, null);
+  }
   if (review.reply_text) return { status: "done", code: "ALREADY_REPLIED" };
   const text = (node.params as { text: string }).text.trim();
   if (replyProblem(text)) throw new ProviderError("REPLY_INVALID", 400, false, null);
   const outcome = await postReply(ctx.db, review.review_ref, text);
   if (!outcome.posted) {
-    await keepGoogleReply(ctx.db, review.id, outcome.existing);
+    await keepGoogleReply(ctx.db, review.id, outcome.existing).catch((failure: unknown) => {
+      if (!(failure instanceof DbError)) throw failure;
+      console.error("gbp: a reply already on Google could not be saved", { code: failure.code, clientId: ctx.run.client_id, reviewId: review.id });
+    });
     return { status: "done", code: "ALREADY_REPLIED" };
   }
   step.sent = true;

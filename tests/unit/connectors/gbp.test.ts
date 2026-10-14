@@ -100,5 +100,6 @@ test("the words a member reads", () => {
   expect(ratingWords(null)).toBe("No rating");
   expect(locationNote("GBP_WAITING_APPROVAL")).toBe("Waiting for Google's API approval");
   expect(locationNote("GBP_HTTP_500")).toBe("Google did not answer the last check. It tries again within 30 minutes.");
+  expect(locationNote("DB_P0001")).toBe("The last check's reviews could not be saved. It tries again within 30 minutes."); // Task 31b
   expect(locationNote(null)).toBeNull();
 });

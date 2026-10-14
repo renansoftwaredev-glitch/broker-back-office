@@ -9,8 +9,8 @@ export type ConnectorKey = (typeof CONNECTOR_KEYS)[number];
 // idempotency key, an outbound webhook is re-sent with the same webhook-id.
 export type Delivery = "internal" | "at_most_once" | "idempotent_key" | "same_id_resend";
 
-export const SUBJECT_TYPES = ["contact", "opportunity", "invoice", "appointment", "client"] as const;
-// `client` is the subject of schedule workflows such as the digest.
+export const SUBJECT_TYPES = ["contact", "opportunity", "invoice", "appointment", "client", "review"] as const;
+// `client` is the subject of schedule workflows such as the digest; `review` of "Review received" (one run per review, Task 31b).
 export type SubjectType = (typeof SUBJECT_TYPES)[number];
 
 export type Needs = "email_provider" | "sms_provider" | "payment_provider" | "calendar_provider" | ConnectorKey;
@@ -151,7 +151,7 @@ export type TriggerSpec = {
   call?: true;
   // The values its events carry for {{event.<name>}}.
   vars?: string[];
-  // A limit people should know before they build on it, shown under the trigger in the builder (Task 31's one review at a time).
+  // What people should know before they build on it, shown under the trigger in the builder (Task 31: each review gets its own run).
   help?: string;
   fields: ParamField[];
   // A sentence in plain words for the trigger card. Safe on any params, including a half-filled draft.

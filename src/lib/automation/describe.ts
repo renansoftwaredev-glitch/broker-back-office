@@ -6,8 +6,16 @@ import { actionSpec, triggerSpec } from "./catalog";
 import type { WorkflowDefinition, WorkflowNode, WorkflowTrigger } from "./definition";
 import { type ActionSpec, OPTION_WORDS } from "./registry";
 
+// A run for a review (Task 31b), as the run log names it: by the review's date (in the client's zone) and stars, never by the reviewer's
+// name. `review` is undefined once the review is gone (the 30-day purge, a Google disconnect).
+export function reviewSubject(review: { reviewed_at: string | null; rating: number | null } | undefined, zone: string): string {
+  if (!review) return "A review no longer kept (reviews are kept 30 days)";
+  const date = review.reviewed_at ? `from ${new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: zone }).format(new Date(review.reviewed_at))}` : "with no date";
+  return `Review ${date}, ${review.rating === null ? "no rating" : `${review.rating} of 5`}`;
+}
+
 // A done step that did nothing, and why (the step's reason code).
-const DONE_SKIPPED = new Set(["ALREADY_IN_CALENDAR", "DIGEST_EMPTY", "NO_EMAIL_SENDER", "ALREADY_REPLIED", "REVIEW_CONSENT"]);
+const DONE_SKIPPED = new Set(["ALREADY_IN_CALENDAR", "DIGEST_EMPTY", "NO_EMAIL_SENDER", "ALREADY_REPLIED", "REVIEW_CONSENT", "REVIEW_GONE"]);
 
 // A "Turn Do not disturb off" step that removed a switch the contact set by opting out (Task 28b, EN128): which one, from its history.
 export const DND_REMOVED: Readonly<Record<string, string>> = {
@@ -233,6 +241,7 @@ export const REASON_TEXT: Record<string, string> = {
   // Google Business Profile reviews (Task 31)
   REVIEW_CONSENT: "the client's owner has not let workflows post review replies (Reviews page), so nothing was posted",
   NO_REVIEW: "there is no review to reply to: the run did not start from one, or it is no longer kept",
+  REVIEW_GONE: "the review is no longer kept (reviews are kept 30 days), so nothing was posted", // Task 31b: a run for a purged review
   ALREADY_REPLIED: "the review already has a reply",
   REPLY_INVALID: "the reply is empty or longer than Google takes",
   GBP_WAITING_APPROVAL: "Google has not approved this app's Business Profile access yet",

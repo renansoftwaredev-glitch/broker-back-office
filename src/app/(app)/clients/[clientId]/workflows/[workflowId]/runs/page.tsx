@@ -74,6 +74,11 @@ export default async function RunLogPage({ params, searchParams }: PageProps<"/c
           <p className="meta">
             {data.timeline.run.status}. {data.timeline.run.reason}. Started {data.timeline.run.started}.
           </p>
+          {data.timeline.reviewLink && (
+            <AppLink href={data.timeline.reviewLink} className="w-fit text-sm">
+              See the review on the Reviews page
+            </AppLink>
+          )}
           {data.timeline.replyContact !== null && <MarkReplied contactId={data.timeline.replyContact} />}
           {data.timeline.cut && <p className="meta">Showing the latest 300 lines.</p>}
           {data.timeline.lines.length === 0 ? (

@@ -133,6 +133,25 @@ test("a cancelled bulk add that still has contacts waiting can be cancelled agai
   expect(bulk).toEqual([expect.objectContaining({ id: 3, waiting: 1, state: "Cancelled: 2 not added", canCancel: true })]);
 });
 
+// Task 31b: a run for a review is named by the review's date and stars (never the reviewer's name), with a link to the Reviews page while
+// the review is kept; a purged review reads as no longer kept
+test("the run log names a review's run by the review, and a purged one as no longer kept", async () => {
+  const run = (id: number, subject_id: number) => ({
+    id, contact_id: null, subject_type: "review", subject_id, status: "active", node_id: "n_email001", version_id: 11, trigger_id: "t_review01", started_by: null,
+    job_id: null, test: false, next_run_at: null, error_code: null, started_at: "2026-10-14T15:00:00Z", updated_at: "2026-10-14T15:00:00Z",
+  });
+  fake.ok("workflows.select", { id: 5, name: "Thank reviewers", draft: live, enabled: true, enabled_at: null, current_version_id: 11, trigger_kinds: ["review.received"] });
+  fake.ok("rpc.workflow_set_aside_events", []);
+  fake.ok("enrollment_jobs.select", []);
+  fake.okOnce("enrollments.select", [run(2, 41), run(1, 40)]);
+  fake.okOnce("enrollments.select", run(2, 41));
+  fake.ok("enrollment_events.select", []);
+  fake.ok("reviews.select", [{ id: 41, reviewed_at: "2026-10-14T03:30:00Z", rating: 5 }]);
+  const data = await loadRunLog(7, 5, parseRunFilters({ run: "2" }));
+  expect(data.runs.map((r) => r.contact)).toEqual(["Review from Oct 13, 2026, 5 of 5", "A review no longer kept (reviews are kept 30 days)"]);
+  expect(data.timeline).toMatchObject({ run: { contact: "Review from Oct 13, 2026, 5 of 5" }, reviewLink: "/clients/7/reviews", replyContact: null });
+});
+
 // Task 78: a contact's run of a workflow in the trash says so and points to the Deleted list (its run log opens once it is restored).
 test("a contact's run of a deleted workflow is named as deleted and links to the Deleted list", async () => {
   fake.ok("enrollments.select", [

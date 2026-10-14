@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import {
-  atTime, bulkPreviewSentence, bulkState, deliveryWords, describeEvent, duration, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary, windowWords,
+  atTime, bulkPreviewSentence, reviewSubject, bulkState, deliveryWords, describeEvent, duration, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary, windowWords,
 } from "@/lib/automation/describe";
 
 const ctx: LogContext = { stepLabel: (id) => (id === "n_mail01" ? "Thanks for your request" : "Call them"), zone: "America/Chicago" };
@@ -356,6 +356,14 @@ test("a webhook's last delivery in words, in the client's zone; status 0 is no a
   expect(deliveryWords(at, 401, "America/Chicago")).toBe("Failed Oct 9, 9:02 AM (answer 401)");
   expect(deliveryWords(at, 0, "America/Chicago")).toBe("Failed Oct 9, 9:02 AM (no answer)");
   expect(deliveryWords(null, null, "America/Chicago")).toBe("No delivery yet");
+});
+
+// Task 31b: a run for a review names the review by its date and stars, never by the reviewer's name; a purged one says it is gone
+test("a review run is named by the review's date and rating, and a purged review's step reads as skipped", () => {
+  expect(reviewSubject({ reviewed_at: "2026-10-14T03:30:00Z", rating: 4 }, "America/Chicago")).toBe("Review from Oct 13, 2026, 4 of 5");
+  expect(reviewSubject({ reviewed_at: null, rating: null }, "UTC")).toBe("Review with no date, no rating");
+  expect(reviewSubject(undefined, "UTC")).toBe("A review no longer kept (reviews are kept 30 days)");
+  expect(describeEvent(event({ kind: "step_done", reason_code: "REVIEW_GONE" }), ctx)).toBe("Skipped: the review is no longer kept (reviews are kept 30 days), so nothing was posted");
 });
 
 test("a calendar step for a booking the calendar brought in reads as skipped, in words (Task 22 review I2)", () => {

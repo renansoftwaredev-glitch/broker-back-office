@@ -61,7 +61,7 @@ export function splitPath(percents: number[], seed: string): number {
 }
 
 /** What a split shares out, by the run's subject_type: "contact", "deal", ... ("record" for anything it does not name). */
-export const splitNoun = (subjectType: string): string => ({ contact: "contact", opportunity: "deal", invoice: "invoice", appointment: "appointment" })[subjectType as "contact"] ?? "record";
+export const splitNoun = (subjectType: string): string => ({ contact: "contact", opportunity: "deal", invoice: "invoice", appointment: "appointment", review: "review" })[subjectType as "contact"] ?? "record";
 
 /** `count` paths sharing 100 as evenly as whole numbers allow; the first paths take the odd points: 3 paths are 34, 33, 33. */
 export function equalShares(count: number): number[] {
