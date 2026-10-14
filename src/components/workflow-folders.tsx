@@ -447,7 +447,7 @@ export function MoveDialog({
     return (
       <label
         key={value}
-        className="flex min-h-9 cursor-pointer items-center gap-2 rounded-md pr-2 font-medium hover:bg-accent has-checked:bg-brand-soft has-disabled:cursor-default has-disabled:text-muted-foreground"
+        className="flex min-h-9 cursor-pointer items-center gap-2 rounded-md pr-2 text-sm font-medium hover:bg-accent has-checked:bg-brand-soft has-disabled:cursor-default has-disabled:text-muted-foreground"
         style={{ paddingLeft: `${0.5 + (level - 1) * 1.25}rem` }}
       >
         <input type="radio" name="move-to" value={value} className="size-4 accent-primary" disabled={!allowed(target)} checked={choice === value} onChange={() => setChoice(value)} />
@@ -529,6 +529,7 @@ export function MoveDialog({
                 type="button"
                 variant="ghost"
                 disabled={busy}
+                className="max-sm:mr-auto max-sm:basis-full max-sm:justify-start"
                 onClick={() => {
                   setMaking(true);
                   requestAnimationFrame(() => nameRef.current?.focus());
