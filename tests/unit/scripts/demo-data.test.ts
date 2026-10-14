@@ -25,6 +25,7 @@ import {
   type DemoClient,
   type DemoRunStep,
   type DemoRunTask,
+  demoFolders,
   demoKek,
   demoWorkflows,
   generateDemo,
@@ -360,6 +361,23 @@ describe("workflows", () => {
   const clients = plan(now);
   const plans = new Map(clients.map((c) => [c.key, demoWorkflows(c, now, packs)]));
   const wf = (key: string) => plans.get(key)!;
+
+  // Task 97: the demo shows folders: a few with workflows in them and one subfolder, filed with templates the client's pack installs
+  test("the trade clients open with folders, one of them a subfolder, each holding templates their pack installs", () => {
+    const withFolders = clients.filter((c) => demoFolders(c).length > 0);
+    expect(withFolders.map((c) => c.key).sort()).toEqual(["clearflow", "northside"]);
+    for (const c of withFolders) {
+      const folders = demoFolders(c);
+      const installed = Object.keys(packs.find((p) => p.key === c.packKey)!.workflows ?? {});
+      expect(folders.filter((f) => f.parent !== null).map((f) => `${f.parent} › ${f.name}`)).toEqual(["Leads › Missed calls"]);
+      folders.forEach((f, i) => {
+        expect(f.workflows.length, `${c.key}: ${f.name}`).toBeGreaterThan(0);
+        for (const key of f.workflows) expect(installed, `${c.key}: ${key}`).toContain(key);
+        if (f.parent !== null) expect(folders.slice(0, i).map((x) => x.name)).toContain(f.parent); // parents first
+      });
+      expect(new Set(folders.flatMap((f) => f.workflows)).size).toBe(folders.flatMap((f) => f.workflows).length); // each in one folder
+    }
+  });
 
   test("demo runs only use templates of the client's pack, and no demo message is ever 'sent'", () => {
     let messages = 0;

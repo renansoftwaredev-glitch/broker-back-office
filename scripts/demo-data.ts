@@ -1544,6 +1544,24 @@ export function demoWorkflows(client: DemoClient, now: Date, packs: PackDefiniti
   }
 }
 
+/** A workflow folder the demo opens with (Task 97): its name, its parent's name (null: the top) and the template keys filed in it. */
+export type DemoFolder = { name: string; parent: string | null; workflows: string[] };
+
+/**
+ * The workflow folders each demo client opens with (Task 97, so the demo shows them): the two trade clients get Leads (with a Missed calls
+ * subfolder), Appointments and Billing, filed with the shared templates their pack installs; Review request and the daily summary stay in
+ * no folder. Parents come before their subfolders. Other clients start with none.
+ */
+export function demoFolders(client: DemoClient): DemoFolder[] {
+  if (client.key !== "northside" && client.key !== "clearflow") return [];
+  return [
+    { name: "Leads", parent: null, workflows: [LEAD_TEMPLATE] },
+    { name: "Missed calls", parent: "Leads", workflows: ["missed_call_text_back"] },
+    { name: "Appointments", parent: null, workflows: ["appointment_reminders", "no_show_rebook"] },
+    { name: "Billing", parent: null, workflows: ["invoice_chaser", "payment_receipt"] },
+  ];
+}
+
 // ---------------------------------------------------------------- the vault's placeholder documents (Funding Tasks 6 to 8)
 
 /** A one-page PDF that reads "Demo placeholder": every demo vault document is this file. Its cross-reference table gives each object's

@@ -43,6 +43,7 @@ import {
   type DemoRunStep,
   type DemoWorkflowPlan,
   demoKek,
+  demoFolders,
   demoWorkflows,
   generateDemo,
   placeholderPdf,
@@ -637,6 +638,23 @@ async function seedFunding(db: Db, owner: DemoUser, agencyId: number, plan: Demo
   );
 }
 
+// ---------------------------------------------------------------- workflow folders (Task 97)
+
+// The client's folders (demoFolders), made and filled by the owner as the Workflows page does: a folder insert, then the workflows' folder.
+async function seedFolders(owner: DemoUser, plan: DemoClient, clientId: number): Promise<string> {
+  const folders = demoFolders(plan);
+  if (folders.length === 0) return "none";
+  const ids = new Map<string, number>();
+  for (const f of folders) {
+    const parent = f.parent === null ? null : (ids.get(f.parent) ?? missing(`the folder ${f.parent}`));
+    const made = must(await owner.session.from("workflow_folders").insert({ client_id: clientId, name: f.name, parent_id: parent }).select("id").single(), `make the folder ${f.name}`);
+    ids.set(f.name, made.id);
+    const moved = must(await owner.session.from("workflows").update({ folder_id: made.id }).eq("client_id", clientId).in("key", f.workflows).select("key"), `file workflows in ${f.name}`);
+    if (moved.length !== f.workflows.length) missing(`the workflows ${f.workflows.join(", ")} for ${f.name}`);
+  }
+  return folders.map((f) => (f.parent === null ? f.name : `${f.parent} › ${f.name}`)).join(", ");
+}
+
 // ---------------------------------------------------------------- workflows (engine Task 19)
 
 // Every step id of a definition, nested lists included.
@@ -997,6 +1015,7 @@ async function main() {
     for (const key of Object.keys(total) as (keyof Counts)[]) total[key] += counts[key];
     console.log(`${plan.name}: ${counts.contacts} contacts, ${counts.deals} deals, ${counts.tasks} tasks, ${counts.notes} notes, ${counts.stageChanges} stage changes, ${counts.consents} consents, ${plan.plan === "own" ? "own account" : `${plan.plan} plan`}`);
     console.log(`  Workflows: ${await seedWorkflows(db, owner, plan, workflows.get(plan.key)!, counts.ids)}`);
+    console.log(`  Workflow folders: ${await seedFolders(owner, plan, counts.ids.clientId)}`);
   }
   console.log(`Demo workspace "${AGENCY_NAME}": ${plans.length} clients, ${total.contacts} contacts, ${total.deals} deals, ${total.tasks} tasks, ${total.notes} notes, ${total.stageChanges} stage changes, ${total.consents} consents`);
 
