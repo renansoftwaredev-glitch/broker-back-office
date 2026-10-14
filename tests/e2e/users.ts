@@ -1579,3 +1579,16 @@ export async function seedKnownContact(clientId: number, email: string): Promise
 export async function setDealValues(clientId: number, cents: number): Promise<void> {
   must(await adminClient().from("opportunities").update({ value_cents: cents }).eq("client_id", clientId).select("id"), "set the deal values");
 }
+
+// Task 33: the AI add-on on the client's billing (null takes it away) and this month's AI use, in cents, as the engine records it.
+export async function setAiAddon(clientId: number, tier: "growth" | "unlimited" | null, usedCents = 0): Promise<void> {
+  const admin = adminClient();
+  must(await admin.from("client_billing").upsert({ client_id: clientId, ai_addon: tier }, { onConflict: "client_id" }).select("client_id"), "set the AI add-on");
+  const month = new Date().toISOString().slice(0, 7) + "-01"; // the UTC month, as ai_usage_add keys it
+  must(await admin.from("ai_usage").upsert({ client_id: clientId, month, cost_microcents: usedCents * 1_000_000, calls: 1 }, { onConflict: "client_id,month" }).select("client_id"), "set this month's AI use");
+}
+
+/** The id of the client's workflow made from a pack template, by its key. */
+export async function workflowIdByKey(clientId: number, key: string): Promise<number> {
+  return must(await adminClient().from("workflows").select("id").eq("client_id", clientId).eq("key", key).single(), `find the ${key} workflow`).id;
+}

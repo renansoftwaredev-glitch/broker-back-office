@@ -497,7 +497,7 @@ const coreActions: ActionSpec[] = [
     defaultOnFail: "task",
     fields: [
       { key: "name", label: "Draft name", input: "text", help: "A later step uses it as {{draft.<name>}}, for example {{draft.reply}}. It is sent only after an approval step that reviews it." },
-      { key: "instructions", label: "What to write", input: "textarea", help: "For example: Thank them for the review in two sentences, in a warm tone. The AI never writes amounts, asks for card numbers or promises results." },
+      { key: "instructions", label: "What to write", input: "textarea", help: "For example: Thank them for the review in two sentences, in a warm tone." },
       { key: "inputs", label: "What the AI may read", input: "checkbox", options: [...AI_INPUT_KEYS], ticked: [] },
       { key: "model", label: "Model", input: "select", options: ["default", "opus"], help: "The careful model costs about twice as much a draft." },
     ],
