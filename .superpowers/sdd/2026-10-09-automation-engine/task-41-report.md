@@ -223,3 +223,63 @@ Concerns:
 - The credit-repair charge test is deferred (EN7).
 
 Release notes for Renan are in this report.
+
+## Fix round 1 (review M1–M6, C1, C2, C6)
+
+**Status: DONE.** Ruling EN193. One commit:
+
+- 3ccf396 fix(payments): Authorize.net says when it became the default, invoice number on the hosted page, no thanks for a void invoice, 401 before any key read, 200 for unreadable signed events, owners told of overpaid or void-invoice payments, old webhook removed on an account change (Task 41 review M1-M6, C1, C2, C6)
+
+No migration was needed. send_gate, call_record and every committed migration were left untouched.
+
+### Fixes
+- **M1:** `connectAuthorizeNet` now returns `madeDefault`. It is true when the payment settings row was inserted, or when Manual was switched to Authorize.net. In that case the status line reads "Authorize.net connected. It is now the default payment provider."
+  - Integration: true on first connect; true after the owner set Manual back; false when Authorize.net was already the default.
+  - E2E: asserts the sentence.
+- **M2:** the pay page's lookup now selects the invoice `number`. The hosted request's `order.description` is `<number> · <what it is for>`, at most 255 characters. The test asserts `INV-… · Furnace repair`.
+- **M3:** `?done` now checks paid first, then open (payable). Any other invoice gets the 404 words. The test covers a voided invoice's return URL.
+- **M4:** a payable invoice now has a deal on a plain pipeline. The test asserts the deal is won with its value, and that the timeline has `stage_change` and "Payment received: $400.00 (Authorize.net)".
+- **M5:** the webhook answers 401 when `x-anet-signature` is missing or does not match `^sha512=[0-9a-f]{128}$`, before the keys are read from Vault.
+  - The test proves the order. On a connection whose keys cannot be read, a missing or misshapen header answers 401. A well-shaped wrong one answers 500, which shows the key read happens only then.
+- **M6:** a correctly signed body that is not JSON, or has an odd `notificationId`, answers 200 and logs `ANET_EVENT_UNREADABLE`. Both cases are tested.
+- **C1 and C2:** after a recorded successful payment, the route re-reads its invoice.
+  - A void invoice gives "Payment received on void invoice <number>".
+  - An invoice whose amount paid is above its total gives "Payment above the amount due on <number>".
+  - Each gives one task (engine_key `payment-<void|over>:<invoice id>`, for the contact) and one `notification_add` alert per owner and admin (`engine_owners_and_admins`; key `payment-<kind>:<invoice id>:<user>`). The alert links to the contact, or to the Invoices page when there is no contact.
+  - No amount appears in any of the words (EN10).
+  - Test: an exact payment gives nothing. Two more payments on the same invoice give one task and one alert. A payment on a voided invoice is recorded, the invoice stays void, and a second task and alert follow.
+- **C6:** reconnecting with a different API Login ID first removes our webhook from the old account, using the old keys. This is best effort: a failure logs `authorize.net: old webhook not removed` with a code. Only then are the new keys stored.
+  - Test: the old account has no webhook left; the new account has ours; `account_ref` is the new Login ID.
+
+### Choices
+- "Owners" in C1 and C2 means owners and admins (`engine_owners_and_admins`), as the engine's other team alerts do. Both roles hold the money power.
+- C1 and C2 are checked in the Authorize.net webhook only. Stripe's Connect route does not have them; the brief did not ask for it.
+
+### TDD
+- I put the HEAD versions of the two routes and `connections.ts` back and ran the test file: all 12 failed.
+- The 4 new or extended tests (the C6 reconnect, M5/M6, C1/C2, the M2/M3 asserts) failed on their own changes. The other tests failed only because the shared `shop()` helper now expects `madeDefault`.
+- With the new code back: 12/12 passed.
+
+### Gate (each run once; no db reset)
+- `npm run test:db`: **96 files, 4802 tests, PASS**.
+- Unit: **190 files, 4748 tests, PASS**.
+- Integration (NODE_OPTIONS 4096): **49 files, 490 tests, PASS** (362 s).
+- typecheck clean; lint clean; build OK (30/30 pages); `gen:types` no diff.
+- e2e payments, invoices, connections, funding-money and funding-hq: **36 passed** (2.5 min).
+- `npm run demo:reset`: done.
+
+### Not this round (EN193)
+- **Task 92:** C3 (reconciliation and "webhook inactive"); C5 (/pay/ throttle).
+- **Release sandbox check:** C1's `duplicateWindow` test, the C4 E00040 decision, and the C7 checks (signature format, BOM, void payload id, refund amount).
+- **At the cherry-pick:** C8 (the `watched()` TODO, migration order).
+
+### Final message (fix round 1)
+DONE. Commit 3ccf396.
+
+Tests:
+- pgTAP 4802 (96 files), unit 4748 (190 files), integration 490 (49 files);
+- typecheck and lint clean, build OK, gen:types no diff;
+- e2e payments, invoices, connections, funding-money and funding-hq: 36/36;
+- demo:reset done.
+
+Choices: C1 and C2 alert owners and admins (`engine_owners_and_admins`), and only in the Authorize.net webhook. No migration.
