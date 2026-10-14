@@ -2,6 +2,7 @@
 // owner (deduped while it stays open, resolved when the job succeeds), a provider's webhook failures in a row become a health problem, and
 // a browser's error report is stored without personal data (and refused from another site).
 import { randomUUID } from "node:crypto";
+import Stripe from "stripe";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { POST as reportError } from "@/app/api/errors/route";
 import { onRequestError } from "@/instrumentation";
@@ -94,15 +95,46 @@ test("Stripe: anonymous posts raise nothing; five real refusals raise one proble
   }
 });
 
-test("a delivery that fails inside the app counts under the provider's app account; 503 not set up does not; an accepted one clears it", async () => {
+test("a delivery that fails inside the app counts under the provider's app account; 503 not set up does not; a 2xx answer clears it", async () => {
   superuserExec("delete from private.webhook_health where provider = 'resend' and account = 'app'");
   await watched("resend", async () => new Response(null, { status: 503 }))();
   expect(await webhookFailures("resend", "app")).toBe(0);
   await watched("resend", async () => new Response(null, { status: 500 }))();
   await expect(watched("resend", async () => Promise.reject(new Error("boom")))()).rejects.toThrow("boom");
   expect(await webhookFailures("resend", "app", 2)).toBe(2);
-  noteWebhook("resend", "424242", false); // any client's accepted delivery: the app works again
+  noteWebhook("resend", "424242", false); // an account's accepted signature comes before processing: it leaves the app streak alone
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(await webhookFailures("resend", "app")).toBe(2);
+  await watched("resend", async () => new Response(null, { status: 200 }))(); // a delivery the app answered 2xx
   expect(await webhookFailures("resend", "app", 0)).toBe(0);
+});
+
+test("a real route: five Stripe deliveries with a valid signature that fail while being processed raise \"failed inside the app\" (re-review I2-a)", async () => {
+  const key = "webhook_failing:stripe.app";
+  const secret = `whsec_${stamp}`;
+  superuserExec("delete from private.webhook_health where provider = 'stripe'");
+  superuserExec(`delete from public.health_problems where key = '${key}'`);
+  vi.stubEnv("STRIPE_WEBHOOK_SECRET", secret);
+  vi.stubEnv("STRIPE_SECRET_KEY", "rk_test_release_safety");
+  const signer = new Stripe("sk_test_signer");
+  try {
+    for (let i = 0; i < 5; i++) {
+      // invoice.paid makes the route fetch the invoice from Stripe, which this run cannot reach (STRIPE_BASE_URL is a closed port): a 500
+      const payload = JSON.stringify({ id: `evt_${stamp}${i}`, object: "event", type: "invoice.paid", data: { object: { id: `in_${stamp}${i}`, object: "invoice" } } });
+      const header = signer.webhooks.generateTestHeaderString({ payload, secret });
+      const answer = await stripePlatform(new Request("http://localhost:3200/api/hooks/stripe/platform", { method: "POST", headers: { "stripe-signature": header }, body: payload }));
+      expect(answer.status).toBe(500);
+    }
+    expect(await webhookFailures("stripe", "app", 5)).toBe(5);
+    expect(await webhookFailures("stripe", "platform")).toBe(0); // the signatures were good
+    healthCheck();
+    const problem = ok(await owner.client.from("health_problems").select("words, todo").eq("key", key).is("resolved_at", null), "read the problem");
+    expect(problem).toEqual([{ words: "Stripe webhooks failed inside the app 5 times in a row.", todo: expect.stringMatching(/^Read Errors below/) }]);
+  } finally {
+    vi.unstubAllEnvs();
+    superuserExec("delete from private.webhook_health where provider = 'stripe'");
+    superuserExec(`delete from public.health_problems where key = '${key}'`);
+  }
 });
 
 test("a browser's error report is stored without personal data, and refused from another site", async () => {

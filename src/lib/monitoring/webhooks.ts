@@ -1,7 +1,9 @@
 // Provider webhook outcomes for the health check (engine Task 89, EN178; review I2, EN185). A route reports a refusal only once it knows
 // the provider account and a real signature check against that account's own secret failed (noteWebhook(..., true)), and a delivery it
-// accepted (noteWebhook(..., false)). Anonymous junk, unsigned posts and "not set up yet" are never reported, so nobody can raise the
-// alert from outside. watched() adds the provider's deliveries that failed inside the app (a 500 or a thrown error) as its "app" account.
+// accepted (noteWebhook(..., false)). Anonymous junk, unsigned posts and "not set up yet" are never reported. Twilio's and Resend's alert
+// cannot be raised from outside (it takes the client's account ids and a wrong signature); Stripe's can, by anyone who posts a non-empty
+// stripe-signature header, and its "what to do" says how to tell (Stripe's dashboard shows its own deliveries). watched() keeps the
+// provider's "app" account: a 500 or a thrown error adds to it, a 2xx answer clears it (the accepted call above comes before processing).
 // Written after the answer (after()), so the provider never waits; outside a request (a test calling the route directly) straight away.
 import "server-only";
 import { after } from "next/server";
@@ -19,13 +21,15 @@ export function noteWebhook(provider: WebhookProvider, account: string, refused:
 
 export function watched<A extends unknown[]>(provider: WebhookProvider, handler: (...args: A) => Promise<Response>): (...args: A) => Promise<Response> {
   return async (...args: A) => {
-    let failed = true; // a thrown error is a delivery that failed inside the app
+    let status = 500; // a thrown error is a delivery that failed inside the app
     try {
       const response = await handler(...args);
-      failed = response.status === 500; // the routes' own "failed inside" answer; a 503 "not set up yet" is not counted
+      status = response.status;
       return response;
     } finally {
-      if (failed) noteWebhook(provider, "app", true);
+      // the routes' own "failed inside" answer counts; a 2xx clears it; anything else (a refusal, 503 "not set up yet") leaves it
+      if (status === 500) noteWebhook(provider, "app", true);
+      else if (status >= 200 && status < 300) noteWebhook(provider, "app", false);
     }
   };
 }

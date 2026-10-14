@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(64);
+select plan(69);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -42,9 +42,11 @@ insert into clients (agency_id, name, created_at)
 insert into client_assignments (agency_id, client_id, user_id)
   select c.agency_id, c.id, '44444444-4444-4444-4444-444444444444' from clients c where c.name = 'A';
 update agencies set alert_client_id = (select id from clients where name = 'A') where name = 'agency-1';
+-- A's Twilio and Resend connections: a streak counts only while its client has the connection (review N3)
+insert into connections (client_id, provider, status) select id, p, 'connected' from clients, unnest(array['twilio', 'resend']) p where name = 'A';
 
 create temp table fx as
-select (select id from clients where name = 'A') as a,
+select (select id from clients where name = 'A') as a, (select id from clients where name = 'C') as c,
        '11111111-1111-1111-1111-111111111111'::uuid as m, '22222222-2222-2222-2222-222222222222'::uuid as m2,
        '55555555-5555-5555-5555-555555555555'::uuid as m3;
 grant select on fx to authenticated, service_role;
@@ -140,8 +142,8 @@ select ok(exists (select 1 from app_errors where route = '/clients/[id]/contacts
 -- ---------------------------------------------------------------- webhook outcomes
 
 -- Review I2: a route reports a refusal only once it knows the provider account and a real signature check against that account's
--- secret failed; each account has its own streak; an accepted delivery clears its account's streak and the provider's "app" streak
--- (5xx inside the app), never another account's.
+-- secret failed; each account has its own streak; an accepted delivery clears only its own account's streak (re-review I2-a: the routes
+-- report it before processing, so it must not clear the "app" streak; the app clears that on a 2xx answer).
 set local role service_role;
 select public.webhook_outcome('twilio', (select a from fx)::text, true) from generate_series(1, 5);
 select public.webhook_outcome('twilio', '999', false); -- another client's good delivery
@@ -156,8 +158,13 @@ select ok(not exists (select 1 from private.webhook_health where provider = 'twi
 set local role service_role;
 select public.webhook_outcome('stripe', 'platform', false);
 reset role;
+select is((select failures_in_row from private.webhook_health where provider = 'stripe' and account = 'app'), 1,
+  'an account''s accepted delivery leaves the app streak alone (it is reported before the delivery is processed)');
+set local role service_role;
+select public.webhook_outcome('stripe', 'app', false);
+reset role;
 select is((select failures_in_row from private.webhook_health where provider = 'stripe' and account = 'app'), 0,
-  'an accepted delivery clears the provider''s app failures');
+  'a delivery the app answered 2xx clears it');
 delete from private.webhook_health where provider = 'stripe';
 
 -- ---------------------------------------------------------------- the health check
@@ -200,11 +207,35 @@ select is((select sum(repeats) from notifications where user_id = (select m from
   'no alert again within 6 hours of the same problem clearing');
 select pg_temp.ran('stale-deal-sweep', 'succeeded', interval '5 seconds');
 select private.health_check();
-update health_problems set resolved_at = now() - interval '7 hours', opened_at = now() - interval '8 hours' where key = 'cron_failed:stale-deal-sweep';
+-- re-review N2: the cooldown runs from the key's last alert. Flapping: the alert went out 7 hours ago and the problem cleared a moment ago:
+-- it opens again, and alerts again
+update health_problems set alerted_at = now() - interval '7 hours', opened_at = now() - interval '7 hours'
+  where key = 'cron_failed:stale-deal-sweep' and alerted_at is not null;
 select pg_temp.ran('stale-deal-sweep', 'failed', interval '1 second');
 select private.health_check();
 select is((select sum(repeats) from notifications where user_id = (select m from fx) and engine_key like 'health:%'), 3::bigint,
-  'more than 6 hours after it cleared, it alerts again');
+  'more than 6 hours after its last alert it alerts again, however recently it cleared');
+select is((select count(*) from health_problems where key = 'cron_failed:stale-deal-sweep' and alerted_at is not null), 2::bigint,
+  'each problem row says whether it alerted');
+
+-- a real failure after a forged Stripe episode: the episode alerted 9 hours ago and lasted until a minute ago; the real one alerts
+insert into health_problems (key, words, todo, opened_at, alerted_at, resolved_at)
+  values ('webhook_failing:stripe.platform', 'x', 'y', now() - interval '9 hours', now() - interval '9 hours', now() - interval '1 minute');
+insert into private.webhook_health (provider, account, failures_in_row) values ('stripe', 'platform', 5);
+select private.health_check();
+select is((select count(*) from notifications where user_id = (select m from fx) and text like '%Stripe webhooks for Trifecta''s own account%'), 1::bigint,
+  'a real failure soon after a long forged episode still alerts');
+delete from private.webhook_health;
+
+-- re-review N3: streaks of a client that is gone, or whose connection was removed, are deleted and raise nothing
+insert into private.webhook_health (provider, account, failures_in_row)
+  values ('twilio', '987654321', 5), ('resend', (select c from fx)::text, 5), ('twilio', (select a from fx)::text, 5);
+delete from connections where client_id = (select a from fx) and provider = 'twilio';
+select private.health_check();
+select ok(not exists (select 1 from private.webhook_health), 'every orphan streak is deleted (no client, no connection)');
+select ok(not exists (select 1 from health_problems where key like 'webhook_failing:twilio.%' and resolved_at is null)
+          and not exists (select 1 from health_problems where key like 'webhook_failing:resend.' || (select c from fx) and resolved_at is null),
+  'and no problem stays open for them');
 
 -- each provider's own words and what to do (review I2)
 insert into private.webhook_health (provider, account, failures_in_row)

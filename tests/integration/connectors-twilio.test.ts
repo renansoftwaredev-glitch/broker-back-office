@@ -8,6 +8,18 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+// Task 89 (re-review I2-a): one test makes the status route's database step fail after a good signature; every other test runs the real one
+const failApply = vi.hoisted(() => ({ on: false }));
+vi.mock("@/lib/connectors/twilio/sms", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/connectors/twilio/sms")>();
+  return {
+    ...real,
+    applyTwilioStatus: async (...args: Parameters<typeof real.applyTwilioStatus>) => {
+      if (failApply.on) throw new Error("the database step failed");
+      return real.applyTwilioStatus(...args);
+    },
+  };
+});
 
 import { POST as statusRoute } from "@/app/api/hooks/twilio/status/route";
 import {
@@ -22,7 +34,7 @@ import {
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
 import type { TablesInsert } from "@/lib/database.types";
-import { Fixture, localAdmin, type Member, ok, webhookFailures } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailures } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -342,6 +354,30 @@ test("a status callback with a bad signature is refused", async () => {
   expect(await webhookFailures("twilio", String(clientId), 2)).toBe(2);
   expect((await callback(message.id, fields, account.token)).status).toBe(200);
   expect(await webhookFailures("twilio", String(clientId), 0)).toBe(0); // a real delivery clears the streak
+});
+
+test("five well-signed status callbacks that fail while being processed raise \"Twilio webhooks failed inside the app\" (Task 89, re-review I2-a)", async () => {
+  const { clientId, account, message } = await sentText("Twilio app failure");
+  const fields = fieldsFor(account, message.provider_id!, "delivered");
+  const appFailures = async (want?: number) => webhookFailures("twilio", "app", want);
+  expect((await callback(message.id, fields, account.token)).status).toBe(200); // a 2xx clears whatever an earlier run left
+  expect(await appFailures(0)).toBe(0);
+  failApply.on = true;
+  try {
+    for (let i = 0; i < 5; i++) expect((await callback(message.id, fields, account.token)).status).toBe(500);
+  } finally {
+    failApply.on = false;
+  }
+  expect(await appFailures(5)).toBe(5);
+  expect(await webhookFailures("twilio", String(clientId))).toBe(0); // the signatures were good
+  superuserQuery("select private.health_check()");
+  expect(superuserQuery("select words from public.health_problems where key = 'webhook_failing:twilio.app' and resolved_at is null")).toEqual([
+    { words: "Twilio webhooks failed inside the app 5 times in a row." },
+  ]);
+  expect((await callback(message.id, fields, account.token)).status).toBe(200);
+  expect(await appFailures(0)).toBe(0);
+  superuserQuery("select private.health_check()");
+  superuserExec("delete from public.health_problems where key = 'webhook_failing:twilio.app'");
 });
 
 test("a callback signed with another client's token is refused", async () => {

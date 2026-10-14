@@ -965,14 +965,14 @@ isOneToOne: true
                   ]
                 },"health_problems": {
                   Row: {
-                    "created_at": string,"id": number,"key": string,"opened_at": string,"resolved_at": string | null,"seen_at": string,"todo": string,"updated_at": string,"words": string
+                    "alerted_at": string | null,"created_at": string,"id": number,"key": string,"opened_at": string,"resolved_at": string | null,"seen_at": string,"todo": string,"updated_at": string,"words": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "created_at"?: string,"id"?: never,"key": string,"opened_at"?: string,"resolved_at"?: string | null,"seen_at"?: string,"todo": string,"updated_at"?: string,"words": string
+                    "alerted_at"?: string | null,"created_at"?: string,"id"?: never,"key": string,"opened_at"?: string,"resolved_at"?: string | null,"seen_at"?: string,"todo": string,"updated_at"?: string,"words": string
                   }
                   Update: {
-                    "created_at"?: string,"id"?: never,"key"?: string,"opened_at"?: string,"resolved_at"?: string | null,"seen_at"?: string,"todo"?: string,"updated_at"?: string,"words"?: string
+                    "alerted_at"?: string | null,"created_at"?: string,"id"?: never,"key"?: string,"opened_at"?: string,"resolved_at"?: string | null,"seen_at"?: string,"todo"?: string,"updated_at"?: string,"words"?: string
                   }
                   Relationships: [
                     
