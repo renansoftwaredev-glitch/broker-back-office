@@ -331,17 +331,23 @@ isOneToOne: false
                   ]
                 },"client_billing": {
                   Row: {
-                    "billing_status": string,"client_id": number,"created_at": string,"monthly_fee_cents": number,"notes": string | null,"onboarding_opportunity_id": number | null,"setup_fee_cents": number,"started_on": string | null,"term_ends_on": string | null,"term_months": number | null,"updated_at": string,"went_live_on": string | null
+                    "ai_addon": string | null,"billing_contact_id": number | null,"billing_status": string,"client_id": number,"created_at": string,"monthly_fee_cents": number,"notes": string | null,"onboarding_opportunity_id": number | null,"setup_fee_cents": number,"started_on": string | null,"stripe_customer_id": string | null,"stripe_subscription_id": string | null,"term_ends_on": string | null,"term_months": number | null,"updated_at": string,"went_live_on": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "billing_status"?: string,"client_id": number,"created_at"?: string,"monthly_fee_cents"?: number,"notes"?: string | null,"onboarding_opportunity_id"?: number | null,"setup_fee_cents"?: number,"started_on"?: string | null,"term_ends_on"?: string | null,"term_months"?: number | null,"updated_at"?: string,"went_live_on"?: string | null
+                    "ai_addon"?: string | null,"billing_contact_id"?: number | null,"billing_status"?: string,"client_id": number,"created_at"?: string,"monthly_fee_cents"?: number,"notes"?: string | null,"onboarding_opportunity_id"?: number | null,"setup_fee_cents"?: number,"started_on"?: string | null,"stripe_customer_id"?: string | null,"stripe_subscription_id"?: string | null,"term_ends_on"?: string | null,"term_months"?: number | null,"updated_at"?: string,"went_live_on"?: string | null
                   }
                   Update: {
-                    "billing_status"?: string,"client_id"?: number,"created_at"?: string,"monthly_fee_cents"?: number,"notes"?: string | null,"onboarding_opportunity_id"?: number | null,"setup_fee_cents"?: number,"started_on"?: string | null,"term_ends_on"?: string | null,"term_months"?: number | null,"updated_at"?: string,"went_live_on"?: string | null
+                    "ai_addon"?: string | null,"billing_contact_id"?: number | null,"billing_status"?: string,"client_id"?: number,"created_at"?: string,"monthly_fee_cents"?: number,"notes"?: string | null,"onboarding_opportunity_id"?: number | null,"setup_fee_cents"?: number,"started_on"?: string | null,"stripe_customer_id"?: string | null,"stripe_subscription_id"?: string | null,"term_ends_on"?: string | null,"term_months"?: number | null,"updated_at"?: string,"went_live_on"?: string | null
                   }
                   Relationships: [
                     {
+      foreignKeyName: "client_billing_billing_contact_id_fkey"
+      columns: ["billing_contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["id"]
+    },{
       foreignKeyName: "client_billing_client_id_fkey"
       columns: ["client_id"]
 isOneToOne: true
@@ -2175,6 +2181,12 @@ isOneToOne: false
 "authorization_scope_required":
 { Args: { "p_kind": string }; Returns: (string)[]
                            },
+"billing_contact_pays":
+{ Args: { "p_client_id": number,"p_contact_id": number,"p_customer_id": string }; Returns: boolean
+                           },
+"billing_from_stripe":
+{ Args: { "p_ai_addon": string,"p_attempt": number,"p_customer_id": string,"p_failed_invoice_id": string,"p_status": string,"p_subscription_id": string }; Returns: undefined
+                           },
 "call_record":
 { Args: { "p_call": Json,"p_client_id": number }; Returns: number
                            },
@@ -2726,6 +2738,12 @@ isOneToOne: false
                            },
 "stip_ask_client":
 { Args: { "p_due_at": string,"p_expires_at": string,"p_stip_id": number }; Returns: number
+                           },
+"stripe_event_done":
+{ Args: { "p_event_id": string }; Returns: undefined
+                           },
+"stripe_event_seen":
+{ Args: { "p_event_id": string }; Returns: boolean
                            },
 "submission_mark_sent":
 { Args: { "p_document_ids": (number)[],"p_field_keys": (string)[],"p_submission_id": number }; Returns: undefined

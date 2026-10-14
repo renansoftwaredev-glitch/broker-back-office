@@ -64,6 +64,9 @@ export const IDEMPOTENCY_SAFE_MS = IDEMPOTENCY_KEY_MS - 3_600_000;
 // Codes whose outcome cannot be known, whatever their status: Resend refused a key an earlier try used with another body, so that try may
 // have gone (review M1). Unknown, never sent again, and the run goes on.
 const LOST_CODES = new Set(["RESEND_KEY_REUSED"]);
+// Codes whose request did nothing, so any delivery may try again, whatever their 4xx status (carry 4, Task 25, ledger l.165): Stripe's
+// idempotency key still held by another request (409 idempotency_key_in_use) and 423.
+const TRANSIENT_CODES = new Set(["STRIPE_KEY_IN_USE", "STRIPE_LOCKED"]);
 
 // An outcome we cannot tell (a 5xx, a timeout, a thrown error) is `unknown` for a send (at_most_once): sending again could double it.
 // Every other delivery is safe to repeat, so it is `transient`: an outbound webhook (same_id_resend) goes again with its same webhook-id,
@@ -72,6 +75,7 @@ export function classify(error: unknown, delivery: Delivery): FailureClass {
   const unclear = delivery === "at_most_once" ? "unknown" : "transient";
   if (!(error instanceof ProviderError)) return unclear;
   if (LOST_CODES.has(error.code)) return "unknown";
+  if (TRANSIENT_CODES.has(error.code)) return "transient";
   if (PERMANENT_CODES.has(error.code)) return "permanent";
   if (error.status === 401 || error.status === 403) return "auth";
   if (error.status === 429) return "rate_limit";

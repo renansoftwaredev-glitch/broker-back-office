@@ -48,6 +48,20 @@ test("a full proposal: numbered sources, both options, the reply action with onl
   expect([c!.prepared_for, c!.prepared_by, c!.date, c!.locations, c!.number, c!.v]).toEqual([{ person: "Pat Hartley", business: "Hartley HVAC" }, "Trifecta", "2026-10-09", 1, 12, 1]);
 });
 
+// Task 25 (EF46): "Pay the setup fee" is offered only when the send made a payment link for it, and only on a proposal with options.
+test("the pay action appears only when a link was made", () => {
+  const url = "https://buy.stripe.com/test_setup";
+  expect(content().next_steps.actions.map((a) => a.kind)).toEqual(["book_call", "reply"]);
+  expect(content({ payUrl: null }).next_steps.actions.map((a) => a.kind)).toEqual(["book_call", "reply"]);
+  expect(content({ payUrl: url }).next_steps.actions).toEqual([
+    { kind: "pay", label: "Pay the setup fee", url },
+    { kind: "book_call", label: "Book a call", url: "https://cal.example.com/renan" },
+    expect.objectContaining({ kind: "reply" }),
+  ]);
+  // a breakdown has no options, so no setup fee to pay
+  expect(content({ payUrl: url, draft: { ...draft, include_options: false } }).next_steps.actions.map((a) => a.kind)).toEqual(["book_call"]);
+});
+
 test("sources are cited in reading order, once per link, and only for figures that are shown", () => {
   const c = content();
   expect(c.sources.map((s) => s.name)).toEqual(["Invoca 2026 (vendor)", "HomeAdvisor cost guide (vendor, lead marketplace)", "Vendor quoted in Contracting Business, Sept 2026 (vendor-biased)", expect.stringMatching(/^HomeAdvisor \(vendor, lead marketplace\)/)]);

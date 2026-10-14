@@ -34,6 +34,11 @@ describe("classify (spec 4.5)", () => {
     [new ProviderError("X_TIMEOUT", null, true, null), "at_most_once", "unknown"],
     [new ProviderError("X_TIMEOUT", null, true, null), "idempotent_key", "transient"],
     [new ProviderError("X_UNREACHABLE", null, false, null), "at_most_once", "transient"], // never reached: safe to retry even a send
+    // carry 4 (Task 25, ledger l.165): Stripe's key still in use (409) and 423 are transient, never permanent
+    [new ProviderError("STRIPE_KEY_IN_USE", 409, false, null), "idempotent_key", "transient"],
+    [new ProviderError("STRIPE_KEY_IN_USE", 409, false, null), "at_most_once", "transient"],
+    [new ProviderError("STRIPE_LOCKED", 423, false, null), "idempotent_key", "transient"],
+    [new ProviderError("STRIPE_HTTP_409", 409, true, null), "idempotent_key", "permanent"], // another 409 (a key reused with other parameters)
     [new Error("boom"), "at_most_once", "unknown"],
     [new Error("boom"), "idempotent_key", "transient"],
     ["a thrown string", "at_most_once", "unknown"],

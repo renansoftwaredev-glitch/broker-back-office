@@ -710,7 +710,7 @@ export function ProposalView({
             <ol className="pv-steps">{steps}</ol>
             <div className="pv-actions pv-noPrint">
               {c.next_steps.actions.map((a, i) => {
-                const href = a.kind === "book_call" ? https(a.url) : a.mailto.startsWith("mailto:") ? a.mailto : null;
+                const href = a.kind === "reply" ? (a.mailto.startsWith("mailto:") ? a.mailto : null) : https(a.url); // a booking or the setup fee's Stripe page (Task 25)
                 return (
                   href && (
                     <a key={a.kind} href={href} className={`pv-btn ${i === 0 ? "pv-primary" : "pv-outline"}`}>
