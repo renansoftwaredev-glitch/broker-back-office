@@ -19,7 +19,7 @@ import {
 import { TriggerIcon } from "@/components/workflow-icons";
 import { deleteFolder, deleteWorkflow, duplicateWorkflow, moveFolder, moveToFolder, restoreWorkflow, setWorkflowEnabled } from "@/lib/actions/workflows";
 import {
-  buildFolderTree, canAddFolder, canMoveFolder, type FolderRecord, type FolderTree, folderPath, folderSummary,
+  buildFolderTree, canAddFolder, canMoveFolder, type FolderRecord, type FolderTree, deleteWords, folderPath, folderSummary,
 } from "@/lib/automation/folders";
 import { type ListParams, listHref } from "@/lib/automation/list-filter";
 import type { WorkflowRow } from "@/lib/automation/load";
@@ -217,7 +217,7 @@ export function WorkflowList({
         <DeletedTable rows={rows} canManage={canManage} say={say} />
       ) : total === 0 && empty ? (
         empty
-      ) : total === 0 && !folders?.records.length ? (
+      ) : total === 0 && place.kind === "all" ? (
         <EmptyState icon={Workflow} title="Nothing runs on its own yet. Pick what should.">
           Start from a ready-made workflow, or build your own from what starts it. Press New workflow.
         </EmptyState>
@@ -423,19 +423,12 @@ export function WorkflowList({
                 router.push(hrefOf(up));
               }}
             >
-              {node.total > 0 || node.children.length > 0 ? (
-                <>
-                  <p>
-                    {node.name} holds {folderSummary(node).replace(" · ", " and ")}.
-                  </p>
-                  <p className="mt-2">
-                    Its workflows and subfolders move up one level, to{" "}
-                    <b>{node.parent_id === null ? "Not in a folder and the top of the folder list" : where(node.parent_id)}</b>. No workflow is deleted.
-                  </p>
-                </>
-              ) : (
-                <p>It is empty.</p>
-              )}
+              {/* what goes where, said apart: its own workflows, then its subfolders with what is in them (fix round 1, I1) */}
+              <div className="flex flex-col gap-2">
+                {deleteWords(tree, node).map((sentence) => (
+                  <p key={sentence} className="[overflow-wrap:anywhere]">{sentence}</p>
+                ))}
+              </div>
             </ConfirmDialog>
           )}
         </>

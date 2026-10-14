@@ -329,7 +329,9 @@
     border-radius: calc(var(--radius) * 0.8);
     font-weight: 500;
     color: var(--foreground);
-    outline: none;
+    /* transparent, so forced colours still draw it as the focus ring when box-shadow is dropped (fix round 1, m5) */
+    outline: 2px solid transparent;
+    outline-offset: -2px;
     transition: background-color 150ms;
     &:hover {
       background: var(--accent);

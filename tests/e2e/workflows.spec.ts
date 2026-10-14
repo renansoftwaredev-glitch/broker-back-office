@@ -1589,8 +1589,12 @@ test.describe.serial("workflows", () => {
     await page.getByRole("button", { name: "Folder actions for Leads" }).click();
     await page.getByRole("menuitem", { name: "Delete folder" }).click();
     const question = page.getByRole("dialog", { name: "Delete the folder Leads?" });
-    await expect(question).toContainText("Leads holds 4 workflows and 2 subfolders.");
-    await expect(question).toContainText("No workflow is deleted.");
+    // what goes where, said apart (fix round 1, I1): its own workflow, then its subfolders with the workflows in them
+    await expect(question.locator("p")).toHaveText([
+      "Its 1 workflow goes to Not in a folder.",
+      "Facebook and Website form (with the 3 workflows in them) move to the top of the folder list.",
+      "No workflow is deleted.",
+    ]);
     await question.getByRole("button", { name: "Move them up and delete the folder" }).click();
     await said(page, "Deleted the folder Leads. Its workflows and subfolders moved up to the top.");
     await expect(page.getByRole("heading", { name: "All workflows", level: 2 })).toBeVisible();

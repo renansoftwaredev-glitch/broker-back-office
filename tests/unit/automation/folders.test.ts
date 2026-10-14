@@ -66,3 +66,32 @@ test("a folder's summary says what it holds", () => {
   expect(folderSummary(tree.byId.get(5)!)).toBe("1 workflow");
   expect(folderSummary(tree.byId.get(4)!)).toBe("Empty");
 });
+
+// Task 97 fix round 1 (I1): the delete question says what goes where: the folder's own workflows, then its subfolders with what is in them
+test("deleteWords says where the folder's own workflows and its subfolders go, and that no workflow is deleted", async () => {
+  const { deleteWords } = await import("@/lib/automation/folders");
+  // Leads: 1 of its own; Facebook ads (3, with Spring promo) and Website form (2) inside it; at the top
+  expect(deleteWords(tree, tree.byId.get(1)!)).toEqual([
+    "Its 1 workflow goes to Not in a folder.",
+    "facebook ads and Website form (with the 5 workflows in them) move to the top of the folder list.",
+    "No workflow is deleted.",
+  ]);
+  // facebook ads: 2 of its own and Spring promo inside, in Leads
+  expect(deleteWords(tree, tree.byId.get(3)!)).toEqual([
+    "Its 2 workflows go into Leads.",
+    "Spring promo (with the 1 workflow in it) moves into Leads.",
+    "No workflow is deleted.",
+  ]);
+  // a subfolder with nothing in it says so; an empty folder is just empty
+  const bare = buildFolderTree([...folders, { id: 7, parent_id: 4, name: "Old", position: 0 }], counts);
+  expect(deleteWords(bare, bare.byId.get(4)!)).toEqual(["Old moves to the top of the folder list.", "No workflow is deleted."]);
+  expect(deleteWords(tree, tree.byId.get(4)!)).toEqual(["It is empty."]);
+  // three subfolders are listed with commas
+  const three = buildFolderTree([
+    { id: 1, parent_id: null, name: "Top", position: 0 },
+    { id: 2, parent_id: 1, name: "A", position: 0 },
+    { id: 3, parent_id: 1, name: "B", position: 0 },
+    { id: 4, parent_id: 1, name: "C", position: 0 },
+  ]);
+  expect(deleteWords(three, three.byId.get(1)!)[0]).toBe("A, B and C move to the top of the folder list.");
+});

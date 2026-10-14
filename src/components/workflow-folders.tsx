@@ -70,7 +70,15 @@ export function FolderTreeNav({
   visit(tree.roots);
   const here = keyOf(place);
   const [focusKey, setFocusKey] = useState(here);
-  const tabKey = items.some((item) => item.key === focusKey) ? focusKey : here;
+  // the one Tab stop: the item last focused, else the current one, else its nearest open parent (a closed parent hides it), else the first
+  const shown = (key: string) => items.some((item) => item.key === key);
+  const nearest = () => {
+    for (let node = place.kind === "folder" ? tree.byId.get(place.id) : undefined; node; node = node.parent_id === null ? undefined : tree.byId.get(node.parent_id)) {
+      if (shown(`f${node.id}`)) return `f${node.id}`;
+    }
+    return items[0]!.key;
+  };
+  const tabKey = shown(focusKey) ? focusKey : shown(here) ? here : nearest();
   const toggle = (id: number, open?: boolean) =>
     setClosed((current) => {
       const next = new Set(current);
@@ -155,6 +163,8 @@ export function FolderTreeNav({
           role="treeitem"
           aria-level={item.level}
           aria-expanded={hasKids ? isOpen : undefined}
+          // the subfolders' group belongs to this item (it is the link's sibling, inside a presentational <li>)
+          aria-owns={isOpen && children ? `${titleId}-g${item.key}` : undefined}
           aria-current={current ? "page" : undefined}
           tabIndex={item.key === tabKey ? 0 : -1}
           draggable={canManage && !!node}
@@ -189,7 +199,7 @@ export function FolderTreeNav({
           </span>
         </Link>
         {isOpen && children && (
-          <ul role="group" className="flex flex-col gap-0.5 pt-0.5">
+          <ul id={`${titleId}-g${item.key}`} role="group" className="flex flex-col gap-0.5 pt-0.5">
             {children.map((child) => {
               const at = items.findIndex((i) => i.key === `f${child.id}`);
               return row(items[at]!, at, child.children);
@@ -221,7 +231,6 @@ export function FolderTreeNav({
           return row(items[at]!, at, root.children);
         })}
       </ul>
-      <p className="px-2 pt-2 text-xs leading-[1.1rem] text-muted-foreground">Drag a workflow onto a folder, or tick it and press Move to…</p>
     </aside>
   );
 }

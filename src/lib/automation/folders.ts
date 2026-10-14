@@ -80,3 +80,21 @@ export function folderSummary(node: FolderNode): string {
   const words = [node.total > 0 && `${node.total} ${node.total === 1 ? "workflow" : "workflows"}`, node.children.length > 0 && `${node.children.length} ${node.children.length === 1 ? "subfolder" : "subfolders"}`];
   return words.filter(Boolean).join(" · ") || "Empty";
 }
+
+const listWords = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+const count = (n: number) => `${n} ${n === 1 ? "workflow" : "workflows"}`;
+
+/** The delete question's sentences (Task 97 fix round 1, I1): where the folder's own workflows go (its parent, or Not in a folder), where
+ *  its subfolders go with the workflows inside them (its parent, or the top of the folder list), and that no workflow is deleted. */
+export function deleteWords(tree: FolderTree, node: FolderNode): string[] {
+  const parent = node.parent_id === null ? null : pathWords(folderPath(tree, node.parent_id));
+  const words: string[] = [];
+  if (node.own > 0) words.push(`Its ${count(node.own)} ${node.own === 1 ? "goes" : "go"} ${parent === null ? "to Not in a folder" : `into ${parent}`}.`);
+  if (node.children.length > 0) {
+    const inside = node.children.reduce((sum, child) => sum + child.total, 0);
+    const one = node.children.length === 1;
+    const held = inside > 0 ? ` (with the ${count(inside)} in ${one ? "it" : "them"})` : "";
+    words.push(`${listWords(node.children.map((child) => child.name))}${held} ${one ? "moves" : "move"} ${parent === null ? "to the top of the folder list" : `into ${parent}`}.`);
+  }
+  return words.length ? [...words, "No workflow is deleted."] : ["It is empty."];
+}
