@@ -15,3 +15,6 @@
 8. **Task 38 carries:** void a payment request's unsent link; payment requests can be linked to a deal (picker); Stripe key reuse after an amount change gets a fresh key.
 9. **Newest bodies:** every re-created function from its NEWEST body (grep — Tasks 24–26, 31b, 38, 72 re-created many); grants restated; no overloads. Do NOT re-create send_gate or call_record (lane 2 Task 93).
 10. **Machine/rules:** LEDGER\pc-context.md; NODE_OPTIONS=--max-old-space-size=4096; mocks only; WCAG (tables with captions and headers, totals announced); plain words; facts-only copy; never touch C:\Users\Renan\Desktop\AI CRM Platform Worktrees\ or ports 543xx/3000/3200/563xx; don't run unit and e2e at the same time.
+
+## 34a item 0 (controller, from Task 72's re-review)
+0. Re-create `public.engine_claim_polls` from its NEWEST body (20261012170749_client_trash.sql:513–535 unless a newer one exists — grep) with the CTE claim pattern used in 20261014065218_signing_expire_batch.sql (select ids … limit … for update skip locked in a CTE, then update where id in (select id from claimed)); everything else unchanged; grants restated (revoke from public, anon, authenticated; grant to service_role); no overload; pgTAP: 3 due polls with limit 1 lease exactly 1.
