@@ -167,9 +167,85 @@ Unit and e2e never ran at the same time. Ports 3200 and 4798 were free at the en
 - **Task 33 (AI review reply):** `gbp.reply`'s text is `{{draft.reply}}` in templates. `placeholderContext` still passes `drafts: {}`, so until Task 33 a workflow must type its own words. The REVIEW_CONSENT switch already guards automated posting.
 - **Task 23:** `review_locations.new_review_uri` is stored for a review link from Google itself; nothing uses it yet.
 - **Task 26 (disconnect):** disconnecting Google does not delete `review_locations` or `reviews`. Polling stops, and the reviews go within 30 days through the purge. If immediate removal is wanted, Task 26 can delete them in its disconnect path (I did not touch that function).
-- **A client-subject "Review received" workflow:** a run that failed (for example REVIEW_CONSENT) holds its workflow under the existing re-entry rule (`active`, `paused` and `failed` block a new start), so later reviews queue behind it until a person deals with the failed run. That is the engine's existing behaviour; worth a line in the builder's help.
+- **A client-subject "Review received" workflow:** one live, paused or failed run blocks any new start of its workflow for the business (the existing re-entry rule). Later reviews do **not** queue behind it. With `after_end` (the default) they are dropped, and the run log shows REENTRY_LIVE. With `queue`, they collapse into one pending start that carries the latest review's values. *(Corrected in fix round 1: this line first said "queue behind it", which was wrong; review I1. The interim fix and the per-review runs of Task 31b are in fix round 1 below.)*
 - **Untested against the real Google** (no sandbox, verify row 48):
   - the exact zero-quota error body (row 41: inferred)
   - whether a reply counts toward "10 edits per minute" (row 31)
   - the real shape of Google's ids beyond `[A-Za-z0-9_.~-]` (others are skipped, not stored)
 - **The connections.spec staff test** still passes: staff see "Business Profile is not connected. An owner or admin connects it." and no buttons in that section.
+
+## Fix round 1 (review I1 interim, I2, M3–M7)
+
+Status: DONE_WITH_CONCERNS. Every item ruled in EN183 is fixed. The remaining concerns are carries already ruled (I1's real fix in Task 31b; M1, M2) and two notes below.
+Commit on feat/lane2: **97b43b8** fix(gbp): consent-off reply skips; no reviewer name kept; waiting only at zero quota; Calendar keeps its cursor; never replace a Google reply (Task 31 review I1 interim, I2, M3-M7; EN183). Staged by path; not pushed.
+New migration `supabase/migrations/20261014024745_reviews_fixes.sql`, made with `migration new`. 20261014020005 was not edited. The new migration re-creates only this task's own `reviews_record`, from its only body, with the same signature, and restates revoke and grant. No engine subject type or engine function was changed.
+
+### Per item
+- **I1 interim:**
+  - The `gbp.reply` executor now ends the step as done with `REVIEW_CONSENT` while the owner's switch is off. It no longer throws. `REVIEW_CONSENT` is in DONE_SKIPPED, so the run log reads "Skipped: the client's owner has not let workflows post review replies (Reviews page), so nothing was posted". The run goes on and completes, so the workflow takes the next review.
+  - `TriggerSpec` gains an optional `help`. `review.received` says: "One workflow handles one review at a time for the business: a review that comes in while this workflow is still running for an earlier one does not start it (the run log says so)." The builder's trigger card shows it under the sentence.
+  - While there, I fixed a wrong suffix: the builder's trigger menu said "(add a webhook first)" for every unconnected connector, and the Google trigger made that visible. It now uses step-card's `CONNECTOR_SUFFIX` (exported), which gives "(connect Google first)".
+  - New integration test "two reviews in one poll start one run of a Review received workflow; the second is refused while it runs (until per-review runs)". It uses the default `after_end` and a wait step, and shows:
+    - two `review.received` events
+    - one active run, carrying the newest review's id (Google lists newest first)
+    - one `blocked` / `REENTRY_LIVE` line in the run log
+  - The test file's `flow()` default is now `after_end` (it was `queue`). The EN171 test no longer works around a held workflow: switch off → run completed with the step skipped (done, REVIEW_CONSENT); switch on → the same workflow's next run posts.
+  - The report line about "queue behind it" is corrected above.
+- **I2:**
+  - `reviews_record` now writes "Who left this review? The reviewer's name matches N customers" to the task and the alerts. The name is no longer stored outside `reviews`.
+  - pgTAP: the expectation changed, and a new test checks that no alert holds the name.
+  - Integration: the expectation changed, and the two-match test now adds an admin, so it checks one alert each for the owner and the admin (review M6 gap).
+- **M3:**
+  - `gbpError` returns `GBP_WAITING_APPROVAL` for a 429 only when status is RESOURCE_EXHAUSTED and an ErrorInfo's `metadata.quota_limit_value` is `"0"`.
+  - Any other 429 becomes `GBP_HTTP_429`: rate_limit for a step (the ladder), a location note "Google asked to slow down. It tries again within 30 minutes." for a poll, and "Google asked to slow down, so nothing was posted. Try again in a minute." for an owner's reply.
+  - The mock's zero quota now carries `quota_limit_value "0"`.
+  - Tests:
+    - unit: zero quota → waiting; 300, missing metadata or no details → null; classify gives GBP_HTTP_429 → rate_limit and GBP_WAITING_APPROVAL → permanent.
+    - integration: a plain 429 → note GBP_HTTP_429, not waiting.
+- **M4:**
+  - `googlePoll` keeps Calendar's new cursor when the reviews part fails with a `DbError`. It logs `engine: the reviews part of a Google poll failed` with the code, connection id and client id only.
+  - A reviews failure that is the connection's (a token or permission Google stopped) still goes up, so run.ts marks the connection (or removes only the business.manage permission, through SCOPE_FAILURES). Calendar's own failure stays the poll's.
+  - New unit test `tests/unit/automation/google-poll.test.ts` (3 tests): DB failure → cursor "new" and the log line; GOOGLE_AUTH_REVOKED goes up; Calendar's failure goes up.
+- **M5:**
+  - `postReply` reads the review once before the first PUT. A failure of that read sent nothing, so it is not "reached".
+  - If Google already has a reply, it returns `{ posted: false, existing }` and nothing is posted. The new `keepGoogleReply` stores the reply's words, time and state through scopedDb (no `review.replied` audit, since nobody here wrote it).
+  - `replyToReview` then refuses with "This review already has a reply on Google. It shows here now." The workflow step ends done with `ALREADY_REPLIED`.
+  - While settling a lost answer, a different reply found on Google is never overwritten: `GBP_REPLY_UNKNOWN`.
+  - Integration test: a reply written on Google after the poll → refused, no PUT, the reply stored with state APPROVED.
+- **M6:**
+  - New test of the path where the settling read shows no reply, so the same PUT goes once more and Google holds one reply. It runs inside the owner's reply test, using the mock's `dropNextReply` and the new `failGetsAfter`.
+  - `full_read_at` is set only when the full read reached the end of Google's list. New integration test "a full re-read cut short by its page limit is done again on the next poll": with 501 reviews, 10 pages are read and `full_read_at` stays null; with 3 reviews, 1 page is read and it is set.
+- **M7:** `reviews_record` counts events with `get diagnostics v_added = row_count`. pgTAP: a review stored again after a purge, whose event already exists, returns 0.
+
+### TDD (order)
+1. pgTAP was edited first and ran RED (3 failed: I2 ×2, M7).
+2. Then the migration; then 47/47.
+3. Unit and integration were edited next and ran RED before the code:
+   - unit: 2 failed (M3 classify/429, M4 cursor)
+   - integration: 5 failed (zero quota/429, the reply test with the pre-read and the second PUT, EN171 skip, two reviews, full re-read)
+   - The two-match test already passed on the I2 SQL, which was applied first.
+4. After the code, one test needed a fix: "two reviews in one poll" placed the first review before the cursor the empty first read had set, so it was never new. The fix wrote both reviews after that read.
+
+### Gate (lane 2, after 97b43b8)
+| Step | Result |
+|---|---|
+| `npx supabase migration up --local` | applied 20261014024745_reviews_fixes.sql |
+| `npm run test:db` | 86 files, 4550 tests, PASS |
+| `npm test` (4 GB) | 184 files, 4659 passed |
+| `npm run test:int` (4 GB) | 43 files, 416 passed (connectors-gbp 9) |
+| `npm run typecheck` / `npm run lint` | clean / clean |
+| `npm run build` | success |
+| `npm run gen:types` | no diff |
+| e2e: reviews, design, connections, workflows specs | 92 passed (6.5 m). The dev-server line "The destination stream errored while writing data" appeared twice, as seen since Task 13; no test failed on it. |
+| `npm run demo:reset` | exit 0 |
+
+Unit and e2e did not run at the same time. Ports 3200 and 4798 were free at the end.
+
+### Concerns
+- **I1's real fix is Task 31b (main lane):** a `review` subject type, so each review gets its own run. Until then the trigger's help text says one review at a time.
+- **M1 is carried to Task 31b:**
+  - A Google disconnect should delete `review_locations`.
+  - The purge should null snapshots not polled for 30 days.
+- **M2:** re-stamp both lane-2 migrations, 20261014020005_reviews.sql and 20261014024745_reviews_fixes.sql, after 20261014020655 when they come onto feat. The second must stay after the first.
+- **Untested against real Google:**
+  - Google's real zero-quota body is still inferred (verify row 41). If Google's 429 before approval carries no `quota_limit_value`, it now reads as a rate limit ("Google asked to slow down") instead of "Waiting for Google's API approval". Worth checking the real body once the app is set up and before approval.
