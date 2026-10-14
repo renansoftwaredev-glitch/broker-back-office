@@ -205,8 +205,15 @@ export async function signingTemplates(supabase: Awaited<ReturnType<typeof creat
 }
 
 // The calls the timeline's call lines point at ({"call_id": n}; engine Task 83), read with the member's own session. A call with a
-// voicemail gets the address that plays it (the voicemail route, never Twilio's).
-export type TimelineCall = { answered: boolean | null; duration_seconds: number | null; voicemail_seconds: number | null; voicemail: string | null };
+// voicemail gets the address that plays it (the voicemail route, never Twilio's); a recorded call (Task 93) the same route's ?part=recording.
+export type TimelineCall = {
+  answered: boolean | null;
+  duration_seconds: number | null;
+  voicemail_seconds: number | null;
+  voicemail: string | null;
+  recording_seconds: number | null;
+  recording: string | null;
+};
 export async function timelineCalls(
   supabase: Awaited<ReturnType<typeof createServerSupabase>>,
   clientId: number,
@@ -217,8 +224,14 @@ export async function timelineCalls(
     return typeof id === "number" ? [id] : [];
   });
   if (ids.length === 0) return new Map();
-  const found = rows(await supabase.from("calls").select("id, answered, duration_seconds, voicemail_seconds, voicemail_ref").eq("client_id", clientId).in("id", ids), "load the timeline's calls");
+  const found = rows(
+    await supabase.from("calls").select("id, answered, duration_seconds, voicemail_seconds, voicemail_ref, recording_seconds, recording_ref").eq("client_id", clientId).in("id", ids),
+    "load the timeline's calls",
+  );
   return new Map(
-    found.map(({ id, voicemail_ref, ...call }) => [id, { ...call, voicemail: voicemail_ref ? `/clients/${clientId}/calls/${id}/voicemail` : null }]),
+    found.map(({ id, voicemail_ref, recording_ref, ...call }) => {
+      const play = `/clients/${clientId}/calls/${id}/voicemail`;
+      return [id, { ...call, voicemail: voicemail_ref ? play : null, recording: recording_ref ? `${play}?part=recording` : null }];
+    }),
   );
 }

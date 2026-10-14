@@ -287,14 +287,14 @@ isOneToOne: true
                   ]
                 },"calls": {
                   Row: {
-                    "answered": boolean | null,"client_id": number,"contact_id": number | null,"created_at": string,"direction": string,"duration_seconds": number | null,"id": number,"keyword": string | null,"landing_page": string | null,"outcome": string | null,"phone_number_id": number | null,"provider": string,"provider_call_id": string,"source": string | null,"started_at": string | null,"updated_at": string,"voicemail_ref": string | null,"voicemail_seconds": number | null
+                    "answered": boolean | null,"client_id": number,"contact_id": number | null,"created_at": string,"direction": string,"duration_seconds": number | null,"id": number,"keyword": string | null,"landing_page": string | null,"outcome": string | null,"phone_number_id": number | null,"provider": string,"provider_call_id": string,"recording_ref": string | null,"recording_seconds": number | null,"source": string | null,"started_at": string | null,"updated_at": string,"voicemail_ref": string | null,"voicemail_seconds": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "answered"?: boolean | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"direction": string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"outcome"?: string | null,"phone_number_id"?: number | null,"provider": string,"provider_call_id": string,"source"?: string | null,"started_at"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null
+                    "answered"?: boolean | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"direction": string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"outcome"?: string | null,"phone_number_id"?: number | null,"provider": string,"provider_call_id": string,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null
                   }
                   Update: {
-                    "answered"?: boolean | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"outcome"?: string | null,"phone_number_id"?: number | null,"provider"?: string,"provider_call_id"?: string,"source"?: string | null,"started_at"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null
+                    "answered"?: boolean | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"duration_seconds"?: number | null,"id"?: never,"keyword"?: string | null,"landing_page"?: string | null,"outcome"?: string | null,"phone_number_id"?: number | null,"provider"?: string,"provider_call_id"?: string,"recording_ref"?: string | null,"recording_seconds"?: number | null,"source"?: string | null,"started_at"?: string | null,"updated_at"?: string,"voicemail_ref"?: string | null,"voicemail_seconds"?: number | null
                   }
                   Relationships: [
                     {
@@ -1411,14 +1411,14 @@ isOneToOne: false
                   ]
                 },"phone_numbers": {
                   Row: {
-                    "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"forward_to": (string)[],"id": number,"provider": string,"provider_ref": string,"ring_seconds": number,"updated_at": string,"voice_on": boolean,"voicemail_greeting": string | null
+                    "bought_in_app": boolean,"client_id": number,"created_at": string,"e164": string,"forward_to": (string)[],"id": number,"provider": string,"provider_ref": string,"record_calls": boolean,"record_notice": string,"ring_seconds": number,"updated_at": string,"voice_on": boolean,"voicemail_greeting": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "bought_in_app"?: boolean,"client_id": number,"created_at"?: string,"e164": string,"forward_to"?: (string)[],"id"?: never,"provider": string,"provider_ref": string,"ring_seconds"?: number,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
+                    "bought_in_app"?: boolean,"client_id": number,"created_at"?: string,"e164": string,"forward_to"?: (string)[],"id"?: never,"provider": string,"provider_ref": string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
                   }
                   Update: {
-                    "bought_in_app"?: boolean,"client_id"?: number,"created_at"?: string,"e164"?: string,"forward_to"?: (string)[],"id"?: never,"provider"?: string,"provider_ref"?: string,"ring_seconds"?: number,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
+                    "bought_in_app"?: boolean,"client_id"?: number,"created_at"?: string,"e164"?: string,"forward_to"?: (string)[],"id"?: never,"provider"?: string,"provider_ref"?: string,"record_calls"?: boolean,"record_notice"?: string,"ring_seconds"?: number,"updated_at"?: string,"voice_on"?: boolean,"voicemail_greeting"?: string | null
                   }
                   Relationships: [
                     {
@@ -2794,7 +2794,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_engine_key": string,"p_link": string,"p_text": string,"p_user_id": string,"p_workflow_id"?: number }; Returns: undefined
                            },
 "number_calls_set":
-{ Args: { "p_actor": string,"p_before": Json,"p_client_id": number,"p_forward_to": (string)[],"p_greeting": string,"p_phone_number_id": number,"p_ring_seconds": number,"p_voice_on": boolean }; Returns: undefined
+{ Args: { "p_actor": string,"p_before": Json,"p_client_id": number,"p_forward_to": (string)[],"p_greeting": string,"p_phone_number_id": number,"p_record_calls"?: boolean,"p_record_notice"?: string,"p_ring_seconds": number,"p_voice_on": boolean }; Returns: undefined
                            },
 "number_voice_before":
 { Args: { "p_client_id": number,"p_phone_number_id": number }; Returns: Json

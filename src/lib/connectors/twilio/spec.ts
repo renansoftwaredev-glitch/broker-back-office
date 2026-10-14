@@ -46,10 +46,11 @@ export const NUMBER_STATE_WORDS: Record<TwilioNumber["state"], string> = {
 
 // ---- calls on the client's numbers (engine Task 83)
 
-// Twilio bills the client's own account for every call leg and for voicemail storage (task-83-verify.md rows 69-72); nothing is recorded
-// but a voicemail the caller chooses to leave (lawyer question 9).
+// Twilio bills the client's own account for every call leg and for voicemail and recording storage (task-83-verify.md rows 69-72).
 export const CALLS_BILLED = "Calls and voicemail are billed by Twilio to your Twilio account.";
-export const NO_RECORDING = "Call recording is not offered yet.";
+// Task 93 (EN179): what the missed-call workflow does, in the words of the card (the template's own text)
+export const textBackLine = (business: string) =>
+  `We text callers you miss: "Sorry we missed your call at ${business || "your business"}. How can we help?" (with how to stop texts), at most once every 20 minutes, while the "Answer a missed call" workflow is on.`;
 // Said before the first switch-on (the number's earlier call setup is kept and put back when calls are switched off, EN143).
 export const CALLS_WARNING = "Calls to this number will come to Trifecta. Whatever answered them before stops.";
 // EN143: Twilio ignores a number's voice address while an app or a trunk answers it (verify row 51).
@@ -57,12 +58,22 @@ export const VOICE_ELSEWHERE_WORDS = "This number's calls are set up elsewhere i
 export const FORWARD_MAX = 3; // [A] numbers that ring at once (Twilio allows 10, verify row 2)
 
 /** A number's call settings as members read them (phone_numbers). */
-export type NumberCalls = { id: number; e164: string; voice_on: boolean; forward_to: string[]; ring_seconds: number; voicemail_greeting: string | null };
+export type NumberCalls = {
+  id: number;
+  e164: string;
+  voice_on: boolean;
+  forward_to: string[];
+  ring_seconds: number;
+  voicemail_greeting: string | null;
+  record_calls: boolean;
+  record_notice: string;
+};
 
 /** The settings in one sentence, for staff (no promise that the caller's number shows on the forward phone, EN145). */
 export function callsSentence(n: NumberCalls): string {
   if (!n.voice_on) return `Calls to ${n.e164}: not taken here.`;
   const greeting = n.voicemail_greeting ? "your own greeting" : "the usual greeting";
   if (n.forward_to.length === 0) return `Calls to ${n.e164}: taken here, straight to voicemail with ${greeting}.`;
-  return `Calls to ${n.e164}: taken here, ringing ${n.forward_to.join(", ")} for ${n.ring_seconds} seconds, then voicemail with ${greeting}.`;
+  const recorded = n.record_calls ? ` Calls are recorded; callers hear "${n.record_notice}" first.` : "";
+  return `Calls to ${n.e164}: taken here, ringing ${n.forward_to.join(", ")} for ${n.ring_seconds} seconds, then voicemail with ${greeting}.${recorded}`;
 }

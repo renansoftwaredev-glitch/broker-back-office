@@ -16,7 +16,7 @@ import { attachTwilioNumbers, connectTwilio, disconnectProvider, saveNumberCalls
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
 import { loadAllPacks } from "@/lib/packs/load";
-import { Fixture, localAdmin, type Member, ok, webhookFailures } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockAccount, type MockNumber, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -46,8 +46,12 @@ async function callingClient(name: string, forward: string[] = []): Promise<{ cl
   expect(await save(clientId, numberId, { voice_on: true, forward_to: forward })).toEqual({ ok: true, data: { voice_on: true } });
   return { clientId, account, number, numberId };
 }
-const save = (clientId: number, numberId: number, change: { voice_on: boolean; forward_to?: string[]; voicemail_greeting?: string | null }, member = owner) =>
-  as(member, () => saveNumberCalls({ client_id: clientId, phone_number_id: numberId, ring_seconds: 20, voicemail_greeting: null, forward_to: [], ...change }));
+const save = (
+  clientId: number,
+  numberId: number,
+  change: { voice_on: boolean; forward_to?: string[]; voicemail_greeting?: string | null; record_calls?: boolean; record_notice?: string },
+  member = owner,
+) => as(member, () => saveNumberCalls({ client_id: clientId, phone_number_id: numberId, ring_seconds: 20, voicemail_greeting: null, forward_to: [], record_calls: false, record_notice: "", ...change }));
 
 // Twilio's request to one voice step, signed with `token` (the client's own, unless a test says otherwise) over the address and every field.
 async function voice(step: string, fields: Record<string, string>, token: string | null) {
@@ -124,6 +128,15 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 });
 
+const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
+const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
+// a zone where texts may go now (the quiet window is 09:00-20:00, Sundays from 12:00)
+const openZone = () => {
+  const zone = ZONES.find((z) => hourIn(z) >= 12 && hourIn(z) <= 18);
+  if (!zone) throw new Error("no zone is between 12:00 and 18:59 now");
+  return zone;
+};
+
 const missedCount = async (clientId: number) => fx.missedCalls(clientId);
 
 test("switching calls on sets the number's voice address in the client's account, and off clears it", async () => {
@@ -167,7 +180,7 @@ test("switching calls on sets the number's voice address in the client's account
   const before = twilio.requests.length;
   expect(await save(clientId, numberId, { voice_on: true, forward_to: ["3125550100"] })).toMatchObject({ ok: false, fieldErrors: { "forward_to.0": expect.stringContaining("+") } });
   expect(await save(clientId, numberId, { voice_on: true, forward_to: ["+13125550100", "+13125550101", "+13125550102", "+13125550103"] })).toMatchObject({ ok: false });
-  expect(await as(owner, () => saveNumberCalls({ client_id: clientId, phone_number_id: numberId, voice_on: true, forward_to: [], ring_seconds: 5, voicemail_greeting: null }))).toMatchObject({
+  expect(await as(owner, () => saveNumberCalls({ client_id: clientId, phone_number_id: numberId, voice_on: true, forward_to: [], ring_seconds: 5, voicemail_greeting: null, record_calls: false, record_notice: "" }))).toMatchObject({
     ok: false,
     fieldErrors: { ring_seconds: "Ring for 10 to 60 seconds." },
   });
@@ -466,4 +479,115 @@ test("disconnecting Twilio puts each number's calls back as they were", async ()
   expect(number.voice_url).toBe(`${APP}/api/hooks/twilio/voice/in`);
   expect(await as(owner, () => disconnectProvider({ client_id: clientId, provider: "twilio" }))).toMatchObject({ ok: true });
   expect(number).toMatchObject({ voice_url: "", status_callback: "", voice_fallback_url: "" });
+});
+
+// ---------------------------------------------------------------- Task 93: missed-call text-back and call recording
+
+// The missed-call template switched on for a client that texts (A2P approved), and a missed call from CALLER, whose new contact is put in
+// a zone where texts may go now (the caller's area code would pick New York, which may be in its quiet hours while the test runs).
+async function textBackClient(name: string) {
+  const c = await callingClient(name);
+  ok(await admin.from("messaging_settings").update({ a2p_status: "approved", a2p_provider: "twilio" }).eq("client_id", c.clientId).select("client_id"), "approve A2P");
+  const hvac = loadAllPacks().find((p) => p.key === "hvac")!;
+  const { workflowId } = await publishWorkflow(fx, { id: c.clientId }, hvac.workflows!.missed_call_text_back!.definition as WorkflowDefinition);
+  const missed = async () => {
+    const sid = callSid();
+    await voice("in", callFields(c.account, c.number, sid), c.account.token);
+    ok(await admin.from("contacts").update({ timezone: openZone() }).eq("client_id", c.clientId).eq("phone", CALLER).select("id"), "set the zone");
+    await voice("status", callFields(c.account, c.number, sid, { CallStatus: "completed", CallDuration: "3" }), c.account.token);
+  };
+  const texts = () => twilio.requests.filter((r) => r.account === c.account.sid && /Messages\.json$/.test(r.path));
+  return { ...c, workflowId, missed, texts };
+}
+
+test("a missed call gets one text back through Twilio, with the STOP line, then the alert and the call-back task; a second missed call within 20 minutes gets none", async () => {
+  const c = await textBackClient("Text back");
+  await c.missed();
+  for (let i = 0; i < 3; i++) await tick();
+  expect(c.texts()).toHaveLength(1);
+  const sent = ok(await admin.from("messages").select("channel, purpose, status, body").eq("client_id", c.clientId), "read the messages");
+  expect(sent).toEqual([{ channel: "sms", purpose: "transactional", status: expect.any(String), body: expect.stringMatching(/^Sorry we missed your call at .+\. How can we help\?[\s\S]*STOP/) }]);
+  expect(ok(await admin.from("consents").select("source, status").eq("client_id", c.clientId), "read the consents")).toEqual([{ source: "missed_call", status: "granted" }]);
+  expect(ok(await admin.from("tasks").select("title").eq("client_id", c.clientId), "read the tasks")).toEqual([{ title: `Call back ${CALLER}` }]);
+
+  await c.missed();
+  for (let i = 0; i < 2; i++) await tick();
+  expect(c.texts()).toHaveLength(1);
+  expect(ok(await admin.from("enrollments").select("id").eq("workflow_id", c.workflowId), "read the runs")).toHaveLength(1);
+});
+
+test("a caller who texted STOP gets no text back, and still gets the alert and the call-back task", async () => {
+  const c = await textBackClient("Text back STOP");
+  ok(await admin.rpc("sms_opt_out", { p_client_id: c.clientId, p_phone: CALLER, p_source: "stop" }), "the caller texted STOP");
+  await c.missed();
+  for (let i = 0; i < 3; i++) await tick();
+  expect(c.texts()).toEqual([]);
+  expect(ok(await admin.from("consents").select("source").eq("client_id", c.clientId).eq("source", "missed_call"), "read the consents")).toEqual([]);
+  expect(ok(await admin.from("tasks").select("title").eq("client_id", c.clientId), "read the tasks")).toEqual([{ title: `Call back ${CALLER}` }]);
+});
+
+test("recording on: the caller hears the notice first, the forwarded call is recorded, and the recording plays only through the member's route", async () => {
+  const { clientId, account, number, numberId } = await callingClient("Recording", ["+13125550100"]);
+  expect(await save(clientId, numberId, { voice_on: true, forward_to: ["+13125550100"], record_calls: true, record_notice: "This call may be recorded." })).toEqual({
+    ok: true,
+    data: { voice_on: true },
+  });
+  const sid = callSid();
+  const answer = await voice("in", callFields(account, number, sid), account.token);
+  expect(answer.body).toMatch(/^<\?xml[^>]*><Response><Say [^>]*>This call may be recorded\.<\/Say><Dial [^>]*record="record-from-answer-dual"/);
+  expect(answer.body).toContain(`recordingStatusCallback="${APP}/api/hooks/twilio/voice/recording"`);
+
+  const recording = `RE${hex()}`;
+  await voice("recording", { ...recordingFields(account, sid, recording, "95"), RecordingSource: "DialVerb", RecordingChannels: "2" }, account.token);
+  expect(await callOf(sid)).toMatchObject({ voicemail_ref: null });
+  const callId = ok(await admin.from("calls").select("id, recording_ref, recording_seconds").eq("provider_call_id", sid).single(), "read the call");
+  expect(callId).toMatchObject({ recording_ref: recording, recording_seconds: 95 });
+
+  const audio = Buffer.from("ID3 recorded call");
+  twilio.recordings.set(recording, { account: account.sid, status: "completed", body: audio });
+  const play = (member: Member) =>
+    as(member, () =>
+      voicemailRoute(new Request(`${APP}/clients/${clientId}/calls/${callId.id}/voicemail?part=recording`), { params: Promise.resolve({ clientId: String(clientId), callId: String(callId.id) }) }),
+    );
+  const response = await play(owner);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("cache-control")).toBe("no-store");
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(audio);
+  const outsider = await Fixture.create(admin);
+  try {
+    expect((await play(await outsider.owner())).status).toBe(404);
+  } finally {
+    await outsider.cleanup();
+  }
+
+  // switched off: no notice, no recording
+  expect((await save(clientId, numberId, { voice_on: true, forward_to: ["+13125550100"], record_calls: false })).ok).toBe(true);
+  const off = await voice("in", callFields(account, number, callSid()), account.token);
+  expect(off.body).not.toContain("recorded");
+  expect(off.body).not.toContain("record=");
+});
+
+test("recording on with an empty notice is refused in words", async () => {
+  const { clientId, numberId } = await callingClient("Recording empty");
+  expect(await save(clientId, numberId, { voice_on: true, record_calls: true, record_notice: "  " })).toEqual({
+    ok: false,
+    error: expect.any(String),
+    fieldErrors: { record_notice: "Write what callers hear first, or turn recording off." },
+  });
+});
+
+test("a voice request handled to the end clears the Twilio \"failed inside the app\" streak (re-review 2 R2-1)", async () => {
+  const { account, number } = await callingClient("App streak");
+  superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
+  superuserExec("insert into private.webhook_health (provider, account, failures_in_row) values ('twilio', 'app', 3)");
+  try {
+    // signed, but with no call id: refused work, not a handled call
+    expect((await voice("recorded", { ...callFields(account, number, ""), CallSid: "" }, account.token)).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await webhookFailures("twilio", "app")).toBe(3);
+    expect((await voice("recorded", callFields(account, number, callSid()), account.token)).status).toBe(200);
+    expect(await webhookFailures("twilio", "app", 0)).toBe(0);
+  } finally {
+    superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
+  }
 });

@@ -11,7 +11,7 @@ import { allowedLine, INVALID_WORDS as GOOGLE_INVALID_WORDS, notAllowedLine } fr
 import { RESEND_INVALID_WORDS } from "@/lib/connectors/resend/spec";
 import { STRIPE_INVALID_WORDS } from "@/lib/connectors/stripe/spec";
 import { A2P_STATUS_WORDS, type A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
-import { CALLS_BILLED, NO_RECORDING, type NumberCalls, TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
+import { CALLS_BILLED, type NumberCalls, textBackLine, TWILIO_INVALID_WORDS } from "@/lib/connectors/twilio/spec";
 
 // The connection cards of a client's Connections page (engine Task 15), one per CONNECTOR_CARDS entry: its status in words, what it does,
 // who bills for it, and what must happen first. Every member sees them; owners and admins also get a card's own connect button (Google,
@@ -109,7 +109,7 @@ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: n
             {card.key === "twilio" && facts.numbers && facts.numbers.length > 0 && <p className="text-sm">Numbers texting through Trifecta: {facts.numbers.join(", ")}</p>}
             {card.key === "twilio" && connection && <p className="text-sm">Texting registration (A2P): {A2P_STATUS_WORDS[facts.a2p ?? "not_started"]}</p>}
             {card.key === "twilio" && <p className="meta">{CALLS_BILLED}</p>}
-            {card.key === "twilio" && <p className="meta">{NO_RECORDING}</p>}
+            {card.key === "twilio" && <p className="meta">{textBackLine(facts.business ?? "")}</p>}
             {card.key === "twilio" &&
               connection &&
               facts.calls?.map((n) => (

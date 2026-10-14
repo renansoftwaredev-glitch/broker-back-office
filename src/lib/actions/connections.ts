@@ -1059,25 +1059,34 @@ export async function setA2pStatusByHand(input: {
 // ---------------------------------------------------------------- Calls on the client's numbers (engine Task 83)
 
 const forwardNumber = z.string().regex(/^\+[1-9][0-9]{1,14}$/, "Enter the number with + and the country code, like +13125550100");
-const callsSchema = z.object({
-  client_id: clientId,
-  phone_number_id: recordId("Choose a number"),
-  voice_on: z.boolean("Tick or untick Take calls here"),
-  // blanks dropped, each one E.164, each once
-  forward_to: z
-    .array(z.string("Enter a phone number").trim())
-    .max(FORWARD_MAX + 3)
-    .transform((list) => list.filter(Boolean))
-    .pipe(z.array(forwardNumber).max(FORWARD_MAX, `Forward to ${FORWARD_MAX} numbers or fewer`))
-    .transform((list) => [...new Set(list)]),
-  ring_seconds: z.int("Ring for 10 to 60 seconds.").min(10, "Ring for 10 to 60 seconds.").max(60, "Ring for 10 to 60 seconds."),
-  voicemail_greeting: z
-    .string()
-    .trim()
-    .max(300, "Use 300 characters or fewer")
-    .nullable()
-    .transform((text) => text || null),
-});
+const callsSchema = z
+  .object({
+    client_id: clientId,
+    phone_number_id: recordId("Choose a number"),
+    voice_on: z.boolean("Tick or untick Take calls here"),
+    // blanks dropped, each one E.164, each once
+    forward_to: z
+      .array(z.string("Enter a phone number").trim())
+      .max(FORWARD_MAX + 3)
+      .transform((list) => list.filter(Boolean))
+      .pipe(z.array(forwardNumber).max(FORWARD_MAX, `Forward to ${FORWARD_MAX} numbers or fewer`))
+      .transform((list) => [...new Set(list)]),
+    ring_seconds: z.int("Ring for 10 to 60 seconds.").min(10, "Ring for 10 to 60 seconds.").max(60, "Ring for 10 to 60 seconds."),
+    voicemail_greeting: z
+      .string()
+      .trim()
+      .max(300, "Use 300 characters or fewer")
+      .nullable()
+      .transform((text) => text || null),
+    // Task 93: recording (off by default) and what callers hear first; blank keeps the stored words, which recording on needs
+    record_calls: z.boolean("Tick or untick Record calls"),
+    record_notice: z
+      .string()
+      .trim()
+      .max(200, "Use 200 characters or fewer")
+      .transform((text) => text || null),
+  })
+  .refine((v) => !v.record_calls || v.record_notice !== null, { path: ["record_notice"], message: "Write what callers hear first, or turn recording off." });
 const CALLS_NO_APP_URL = "This app's web address is not set up yet, so calls cannot come here. Ask whoever runs the app.";
 const NUMBER_GONE = "This number is not in this Twilio account any more. Refresh the page.";
 
@@ -1090,7 +1099,7 @@ async function keptVoice(db: ScopedDb, numberId: number): Promise<VoiceBefore | 
 
 /**
  * One number's call settings, in one form with one Save (owners and admins): take calls here, up to 3 numbers that ring at once, the ring
- * time and the voicemail greeting (blank: the usual one). While calls are on, each save points the number at Trifecta in the client's own
+ * time and the voicemail greeting (blank: the usual one), and whether calls are recorded with what callers hear first (Task 93). While calls are on, each save points the number at Trifecta in the client's own
  * account (setNumberVoice: refused for a number on a Twilio app or trunk, EN143); switched off, what answered before goes back. Then the
  * row and its audit (ids only) through number_calls_set. Nothing is saved when Twilio refuses.
  */
@@ -1101,6 +1110,8 @@ export async function saveNumberCalls(input: {
   forward_to: string[];
   ring_seconds: number;
   voicemail_greeting: string | null;
+  record_calls: boolean;
+  record_notice: string;
 }): Promise<ActionResult<{ voice_on: boolean }>> {
   return attempt(async () => {
     const { data, db, client, userId } = await twilioAdmin(callsSchema, input);
@@ -1133,6 +1144,8 @@ export async function saveNumberCalls(input: {
       p_greeting: data.voicemail_greeting as string, // null: the usual greeting (the generated type leaves null out)
       p_before: before as Json,
       p_actor: userId,
+      p_record_calls: data.record_calls,
+      ...(data.record_notice !== null && { p_record_notice: data.record_notice }), // left out: the stored words stay
     });
     if (saved.error) {
       // Twilio already sends the calls here, but the earlier setup was not kept: put it back now, or it would be lost (EN143)

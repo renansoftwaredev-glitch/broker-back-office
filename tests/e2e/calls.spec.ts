@@ -58,9 +58,9 @@ test.describe.serial("calls", () => {
     await twilioCard.getByRole("button", { name: "Use these numbers" }).click();
     await expect(twilioCard.getByRole("status").filter({ hasText: "Texting through Trifecta now: +13125550188." })).toBeVisible();
 
-    // who bills the minutes, and that nothing is recorded
+    // who bills the minutes, and what the missed-call workflow texts (Task 93)
     await expect(twilioCard).toContainText("Calls and voicemail are billed by Twilio to your Twilio account.");
-    await expect(twilioCard).toContainText("Call recording is not offered yet.");
+    await expect(twilioCard).toContainText(`We text callers you miss: "Sorry we missed your call at ${CLIENT}. How can we help?"`);
 
     // one form, one Save: take calls here, one forward number, the default greeting
     const calls = twilioCard.getByRole("group", { name: "Calls to +13125550188" });
@@ -79,12 +79,53 @@ test.describe.serial("calls", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the card does not scroll sideways").toBe(true);
   });
 
+  test("an owner turns recording on for the number: callers hear the notice first, and it cannot be empty (Task 93)", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/settings/connections`);
+    await hydrated(page);
+    const calls = card(page).getByRole("group", { name: "Calls to +13125550188" });
+    const record = calls.getByLabel("Record calls");
+    await expect(record).not.toBeChecked(); // off by default
+    await expect(calls).toContainText('Callers hear "This call may be recorded." first');
+    await expect(calls.getByLabel("What callers hear first")).toHaveValue("This call may be recorded.");
+    await record.check();
+    await calls.getByLabel("What callers hear first").fill("");
+    await calls.getByRole("button", { name: "Save call settings" }).click();
+    await expect(calls).toContainText("Write what callers hear first, or turn recording off.");
+    await calls.getByLabel("What callers hear first").fill("This call may be recorded.");
+    await calls.getByRole("button", { name: "Save call settings" }).click();
+    await expect(calls.getByRole("status").filter({ hasText: "Saved. Calls to +13125550188 come to Trifecta now." })).toBeVisible();
+    await page.reload();
+    await hydrated(page);
+    await expect(card(page).getByRole("group", { name: "Calls to +13125550188" }).getByLabel("Record calls")).toBeChecked();
+    const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+    expect(violations.map((v) => v.id)).toEqual([]);
+  });
+
+  test("an owner publishes the missed-call template and turns it on: its text is no longer held (Task 93)", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/workflows`);
+    await hydrated(page);
+    await page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Answer a missed call/ }) }).getByRole("link", { name: "Answer a missed call" }).click();
+    await hydrated(page);
+    await page.getByRole("button", { name: "Publish" }).click();
+    await expect(page.getByText(/^Published version \d+$/)).toBeVisible(); // the pack installed version 1 already; this publish is the next
+    await expect(page.getByText(/only the missed-call reply can text/)).toHaveCount(0);
+    await page.goto(`/clients/${clientId}/workflows`);
+    await hydrated(page);
+    await page.getByRole("switch", { name: "Answer a missed call is off" }).click();
+    await page.getByRole("button", { name: "Turn on" }).click();
+    await expect(page.getByRole("switch", { name: "Answer a missed call is on" })).toBeChecked();
+  });
+
   test("staff see the call settings in words", async ({ page }) => {
     await loginWithMfa(page, staff);
     await page.goto(`/clients/${clientId}/settings/connections`);
     await hydrated(page);
     const twilioCard = card(page);
-    await expect(twilioCard).toContainText("Calls to +13125550188: taken here, ringing +13125550100 for 20 seconds, then voicemail with the usual greeting.");
+    await expect(twilioCard).toContainText(
+      'Calls to +13125550188: taken here, ringing +13125550100 for 20 seconds, then voicemail with the usual greeting. Calls are recorded; callers hear "This call may be recorded." first.',
+    );
     await expect(twilioCard.locator("input, select, textarea")).toHaveCount(0);
   });
 

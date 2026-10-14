@@ -1,7 +1,7 @@
 // Calls on the client's own Twilio numbers (engine Task 83), as task-83-verify.md records Twilio's pages: the TwiML the voice route answers
 // with (<Dial> rows 1-18, <Record> 19-33, <Say> 35-39), a number's voice settings (IncomingPhoneNumber rows 50-54, Ruling EN143) and a
-// voicemail's audio (Recording rows 55-60). No call is recorded (lawyer question 9): only a voicemail the caller chooses to leave after a
-// greeting that says so; the audio stays in the client's account and Trifecta keeps its RE id.
+// voicemail's or a recorded call's audio (Recording rows 55-60). A call is recorded only on a number whose owner turned recording on
+// (Task 93, EN179; task-93-verify.md), after the caller hears the notice; the audio stays in the client's account and Trifecta keeps its RE id.
 import "server-only";
 import { ProviderError } from "@/lib/automation/errors";
 import { appUrl } from "@/lib/app-url";
@@ -24,6 +24,8 @@ export const VOICE = "Polly.Joanna";
 export const VOICEMAIL_NOTICE = "Please leave a message after the tone.";
 export const defaultGreeting = (business: string) => `You've reached ${business}. We can't answer right now. ${VOICEMAIL_NOTICE}`;
 export const NOT_TAKING_CALLS = "This number is not taking calls right now.";
+/** Task 93: what a caller hears first while the number records calls, unless the owner wrote their own. */
+export const RECORD_NOTICE = "This call may be recorded.";
 export const FALLBACK_WORDS = "Sorry, we cannot take your call right now. Please try again later.";
 
 const XML = '<?xml version="1.0" encoding="UTF-8"?>';
@@ -40,19 +42,29 @@ export const HANG_UP = twiml("<Hangup/>");
  * id, row 25), and the recording's own callback brings the RE id (EN142). An owner's greeting is followed by the notice, so the caller is
  * always told a message is recorded.
  */
-export function voicemailTwiml(greeting: string, urls: Pick<VoiceUrls, "recorded" | "recording">): string {
+export function voicemailTwiml(greeting: string, urls: Pick<VoiceUrls, "recorded" | "recording">, first = ""): string {
   const notice = greeting.includes(VOICEMAIL_NOTICE) ? "" : say(VOICEMAIL_NOTICE);
-  return twiml(`${say(greeting)}${notice}<Record maxLength="120" playBeep="true" action="${esc(urls.recorded)}" recordingStatusCallback="${esc(urls.recording)}"/><Hangup/>`);
+  return twiml(`${first}${say(greeting)}${notice}<Record maxLength="120" playBeep="true" action="${esc(urls.recorded)}" recordingStatusCallback="${esc(urls.recording)}"/><Hangup/>`);
 }
 
 /** A call to the number: every forward number rings at once for the ring time (Twilio adds about 5 seconds, row 5), and what the Dial did
  *  goes to `after`; with none, the voicemail at once. Each <Number> reports its own answer to `leg` (review I1; Twilio's <Number> page:
  *  statusCallbackEvent "answered", statusCallback, POST by default), so a call whose caller hangs up first, with no Dial action, still reads
- *  as answered. No callerId: Twilio shows the caller's number by default, with no promise (EN145). */
-export function voiceAnswer(n: { forward_to: string[]; ring_seconds: number; voicemail_greeting: string | null }, business: string, urls: VoiceUrls): string {
-  if (n.forward_to.length === 0) return voicemailTwiml(n.voicemail_greeting ?? defaultGreeting(business), urls);
+ *  as answered. No callerId: Twilio shows the caller's number by default, with no promise (EN145).
+ *  Task 93: a number that records calls says its notice first (verbs run in order, verify row 10), and the Dial records from the answer,
+ *  each side on its own channel, its recording's id to `recording` (rows 1-4). */
+export function voiceAnswer(
+  n: { forward_to: string[]; ring_seconds: number; voicemail_greeting: string | null; record_calls: boolean; record_notice: string },
+  business: string,
+  urls: VoiceUrls,
+): string {
+  const first = n.record_calls ? say(n.record_notice) : "";
+  if (n.forward_to.length === 0) return voicemailTwiml(n.voicemail_greeting ?? defaultGreeting(business), urls, first);
   const numbers = n.forward_to.map((e164) => `<Number statusCallbackEvent="answered" statusCallback="${esc(urls.leg)}">${esc(e164)}</Number>`).join("");
-  return twiml(`<Dial timeout="${n.ring_seconds}" action="${esc(urls.after)}">${numbers}</Dial>`);
+  const record = n.record_calls
+    ? ` record="record-from-answer-dual" recordingStatusCallback="${esc(urls.recording)}" recordingStatusCallbackMethod="POST" recordingStatusCallbackEvent="completed"`
+    : "";
+  return twiml(`${first}<Dial timeout="${n.ring_seconds}" action="${esc(urls.after)}"${record}>${numbers}</Dial>`);
 }
 
 /** What answered the number's calls before Trifecta (IncomingPhoneNumber's own fields), kept to put back when calls are switched off. */

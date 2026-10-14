@@ -43,7 +43,16 @@ const seconds = (value: string | undefined) => (value !== undefined && /^[0-9]{1
 const BY_CALL: Partial<Record<VoiceStep, "CallSid" | "ParentCallSid">> = { recording: "CallSid", leg: "ParentCallSid" };
 
 type Owner = { client_id: number; clients: { name: string; deleted_at: string | null } | null };
-type NumberRow = { id: number; client_id: number; voice_on: boolean; forward_to: string[]; ring_seconds: number; voicemail_greeting: string | null; clients: { name: string; deleted_at: string | null } | null };
+type NumberRow = {
+  id: number;
+  client_id: number;
+  voice_on: boolean;
+  forward_to: string[];
+  ring_seconds: number;
+  voicemail_greeting: string | null;
+  record_calls: boolean;
+  record_notice: string;
+  clients: { name: string; deleted_at: string | null } | null };
 
 async function receive(request: Request, context: RouteContext<"/api/hooks/twilio/voice/[step]">) {
   const { step: raw } = await context.params;
@@ -71,7 +80,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
     } else {
       const { data: found, error } = await admin
         .from("phone_numbers")
-        .select("id, client_id, voice_on, forward_to, ring_seconds, voicemail_greeting, clients(name, deleted_at)")
+        .select("id, client_id, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice, clients(name, deleted_at)")
         .eq("provider", "twilio")
         .eq("e164", params.To!)
         .limit(2);
@@ -134,7 +143,13 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
           return xml(twiml(""));
         case "recording":
           if (params.RecordingStatus === "completed" && RECORDING.test(params.RecordingSid ?? "")) {
-            await record({ voicemail_ref: params.RecordingSid!, voicemail_seconds: seconds(params.RecordingDuration) ?? null });
+            const length = seconds(params.RecordingDuration) ?? null;
+            // Task 93: <Dial record> reports RecordingSource DialVerb (task-93-verify.md rows 4, 6): the call's recording; else the voicemail
+            await record(
+              params.RecordingSource === "DialVerb"
+                ? { recording_ref: params.RecordingSid!, recording_seconds: length }
+                : { voicemail_ref: params.RecordingSid!, voicemail_seconds: length },
+            );
           }
           return xml(twiml(""));
         case "status":

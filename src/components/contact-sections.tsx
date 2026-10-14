@@ -135,18 +135,21 @@ function signingLine(body: Record<string, unknown>, titles: ReadonlyMap<number, 
 }
 
 // A call line (engine Task 83; {"call_id": n}): "Call, 3 min, answered", "Missed call, voicemail 0:42" or "Missed call", with the voicemail's
-// address when there is one; a call the 13-month trim removed (or the member cannot read) says so.
+// address when there is one, or an answered call's recording (Task 93); a call the 13-month trim removed (or the member cannot read) says so.
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-function callLine(body: Record<string, unknown>, calls: ReadonlyMap<number, TimelineCall>): { text: string; voicemail: string | null; label: string } | null {
+type CallLine = { text: string; audio: string | null; label: string; noun: "voicemail" | "recording" };
+function callLine(body: Record<string, unknown>, calls: ReadonlyMap<number, TimelineCall>): CallLine | null {
   if (typeof body.call_id !== "number") return null;
   const call = calls.get(body.call_id);
-  if (!call) return { text: "Call older than 13 months", voicemail: null, label: "" };
+  if (!call) return { text: "Call older than 13 months", audio: null, label: "", noun: "voicemail" };
   const seconds = call.voicemail_seconds ?? 0;
   const label = `Voicemail, ${clock(seconds)}`;
-  if (call.answered === null) return { text: "Call in progress", voicemail: null, label };
-  if (!call.answered) return { text: call.voicemail ? `Missed call, voicemail ${clock(seconds)}` : "Missed call", voicemail: call.voicemail, label };
+  if (call.answered === null) return { text: "Call in progress", audio: null, label, noun: "voicemail" };
+  if (!call.answered) return { text: call.voicemail ? `Missed call, voicemail ${clock(seconds)}` : "Missed call", audio: call.voicemail, label, noun: "voicemail" };
   const d = call.duration_seconds;
-  return { text: d === null ? "Call, answered" : `Call, ${d < 60 ? `${d} sec` : `${Math.ceil(d / 60)} min`}, answered`, voicemail: null, label };
+  const text = d === null ? "Call, answered" : `Call, ${d < 60 ? `${d} sec` : `${Math.ceil(d / 60)} min`}, answered`;
+  if (!call.recording) return { text, audio: null, label, noun: "voicemail" };
+  return { text: `${text}, recorded`, audio: call.recording, label: `Call recording, ${clock(call.recording_seconds ?? 0)}`, noun: "recording" };
 }
 
 // A workflow's message in words (engine Task 21, EF20): "Sent" means the sender accepted it (with Gmail, bounces come back to the inbox).
@@ -221,14 +224,14 @@ export function Timeline({
                 Open the document
               </AppLink>
             )}
-            {call?.voicemail && (
+            {call?.audio && (
               <div className="mt-2 flex flex-col gap-1">
-                <audio controls preload="none" src={call.voicemail} aria-label={call.label} className="w-full max-w-sm" />
+                <audio controls preload="none" src={call.audio} aria-label={call.label} className="w-full max-w-sm" />
                 {/* the player shows no words when the audio is not ready; the link opens the same address, which says why (review M4) */}
-                <a href={call.voicemail} className="text-sm underline underline-offset-4 hover:no-underline">
-                  Open the voicemail
+                <a href={call.audio} className="text-sm underline underline-offset-4 hover:no-underline">
+                  Open the {call.noun}
                 </a>
-                <p className="meta">A new voicemail can take a minute to be ready.</p>
+                <p className="meta">A new {call.noun} can take a minute to be ready.</p>
               </div>
             )}
           </li>

@@ -278,7 +278,7 @@ test.describe.serial("client settings and packs", () => {
     await axe(page);
 
     await hvac.getByRole("link", { name: "View setup of HVAC" }).click();
-    await expect(page).toHaveURL(/\/packs\/hvac\/4$/);
+    await expect(page).toHaveURL(/\/packs\/hvac\/5$/); // Task 93 bumped every pack (EN64)
     await expect(page.getByRole("heading", { level: 1, name: "HVAC setup" })).toBeVisible();
     await expect(page.getByText("Based on: Job / estimate business")).toBeVisible();
     for (const section of ["Pipelines", "Fields", "Tags", "Saved lists", "Things to keep in mind"]) {
@@ -315,7 +315,7 @@ test.describe.serial("client settings and packs", () => {
     await expect(card("HVAC")).not.toContainText(INTERNAL_PACK_LABEL);
     await expect(card("HVAC").getByRole("link", { name: "Use this setup of HVAC" })).toBeVisible();
 
-    await page.goto("/packs/funding/4");
+    await page.goto("/packs/funding/5"); // Task 93 bumped every pack (EN64)
     await expect(page.getByRole("heading", { level: 1, name: "Funding brokerage setup" })).toBeVisible();
     await expect(page.getByText(INTERNAL_PACK_LABEL, { exact: true })).toBeVisible();
     await expect(page.getByText(`${PACK_HELP.page} ${PACK_HELP.internal}`, { exact: true })).toBeVisible();

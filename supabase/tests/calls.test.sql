@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(48);
+select plan(52);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -167,15 +167,15 @@ select is((select count(*) from information_schema.tables where table_schema = '
 reset role;
 
 select is((select count(*) from pg_proc p
-           where p.oid in ('public.call_record(bigint, jsonb)'::regprocedure, 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid)'::regprocedure,
+           where p.oid in ('public.call_record(bigint, jsonb)'::regprocedure, 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text)'::regprocedure,
                            'public.number_voice_before(bigint, bigint)'::regprocedure, 'private.enrollment_from_call()'::regprocedure)
              and p.prosecdef and p.proowner = 'postgres'::regrole and p.proconfig @> array['search_path=""']),
   4::bigint, 'the four are postgres-owned definers with an empty search_path');
 select is((select array_agg(f || ':' || r order by f, r) from unnest(array['anon', 'authenticated', 'service_role']) r,
-             unnest(array['public.call_record(bigint, jsonb)', 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid)',
+             unnest(array['public.call_record(bigint, jsonb)', 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text)',
                           'public.number_voice_before(bigint, bigint)', 'private.enrollment_from_call()', 'private.calls_trim()']) f
            where has_function_privilege(r, f, 'execute')),
-  array['public.call_record(bigint, jsonb):service_role', 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid):service_role',
+  array['public.call_record(bigint, jsonb):service_role', 'public.number_calls_set(bigint, bigint, boolean, text[], int, text, jsonb, uuid, boolean, text):service_role',
         'public.number_voice_before(bigint, bigint):service_role'],
   'only the service role runs them; no API role runs the trigger or the trim');
 
@@ -209,6 +209,21 @@ select isnt(private.send_gate((select a from fx), (select k from fx), 'sms', 'tr
 insert into contact_dnd (client_id, contact_id, channel, source) select a, k, 'voice', 'manual' from fx;
 select is(private.send_gate((select a from fx), (select k from fx), 'voice', 'transactional', null, null, null, false, now()) ->> 'reason', 'DND',
   'the gate takes calls too (a call out waits for a later task): Do not disturb on calls blocks one');
+
+-- ---------------------------------------------------------------- Task 93: call recording per number, off by default
+
+select is((select array[record_calls::text, record_notice] from phone_numbers where id = (select n from fx)), array['false', 'This call may be recorded.'],
+  'recording is off by default, with the usual notice');
+select throws_ok($$update phone_numbers set record_notice = '  '$$, '23514', null, 'the notice callers hear first is never empty');
+set local role service_role;
+select public.number_calls_set((select a from fx), (select n from fx), true, '{}', 20, null, null, (select m from fx), true, 'Calls are recorded.');
+select public.number_calls_set((select a from fx), (select n from fx), true, '{}', 20, null, null, (select m from fx));
+select public.call_record((select a from fx), '{"provider": "twilio", "provider_call_id": "CArec", "direction": "in", "recording_ref": "RE1", "recording_seconds": 95}');
+reset role;
+select is((select array[record_calls::text, record_notice] from phone_numbers where id = (select n from fx)), array['true', 'Calls are recorded.'],
+  'the owner turns recording on with their own words; a save that leaves them out keeps them');
+select is((select array[recording_ref, recording_seconds::text, coalesce(voicemail_ref, '-')] from calls where provider_call_id = 'CArec'), array['RE1', '95', '-'],
+  'a call''s recording id is kept apart from its voicemail');
 
 select * from finish();
 rollback;
