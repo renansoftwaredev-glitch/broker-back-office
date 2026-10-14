@@ -1354,7 +1354,7 @@ test.describe.serial("workflows", () => {
     await axe(page);
     // every preview open
     for (const summary of await page.locator("main summary").all()) await summary.click();
-    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(10); // Task 83 added "Answer a missed call", Task 84b "Contract signed: deal won"
+    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(11); // Task 83 added "Answer a missed call", Task 84b "Contract signed: deal won", Task 25 "Client payment failed"
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(page);
     codeFree(await page.locator("main").innerText());
