@@ -76,6 +76,9 @@ export type StripeMock = {
   requests: { method: string; path: string; idempotencyKey: string | null; account: string | null; form: Record<string, string> }[];
   /** The next answers instead of the real ones, one per request, in order. */
   failNext: MockAnswer[];
+  /** Requests to one path (`times` of them): `answer` instead of doing it, or `lose`: done as usual (kept under its idempotency key),
+   *  then answered 500, as when Stripe finished but the answer never arrived (fix round 1, M1). */
+  failOn: { path: RegExp; times: number; answer?: MockAnswer; lose?: boolean }[];
   /** A subscription item for a price, with its metadata (the AI add-on prices carry trifecta_addon). */
   item(metadata?: Record<string, string>, unitAmount?: number): MockItem;
   close(): Promise<void>;
@@ -120,6 +123,7 @@ export async function startStripeMock({ port = 0, key: fixedKey }: { port?: numb
     prices: [],
     requests: [],
     failNext: [],
+    failOn: [],
     item: (metadata = {}, unitAmount = 9_700) => ({ id: id("si"), price: { id: id("price"), object: "price", metadata, unit_amount: unitAmount, recurring: { interval: "month" } } }),
     close: async () => {},
   };
@@ -248,7 +252,10 @@ export async function startStripeMock({ port = 0, key: fixedKey }: { port?: numb
       const account = (request.headers["stripe-account"] as string | undefined) ?? null;
       mock.requests.push({ method, path, idempotencyKey, account, form });
       let result: MockAnswer;
+      const rule = mock.failOn.find((f) => f.times > 0 && f.path.test(path));
+      if (rule) rule.times--;
       if (request.headers.authorization !== `Bearer ${key}`) result = ERROR(401, "invalid_request_error");
+      else if (rule?.answer) result = rule.answer;
       else if (mock.failNext.length > 0) result = mock.failNext.shift()!;
       else if (idempotencyKey && idempotent.has(idempotencyKey)) {
         const first = idempotent.get(idempotencyKey)!;
@@ -257,6 +264,7 @@ export async function startStripeMock({ port = 0, key: fixedKey }: { port?: numb
         result = answer(method, path, form, account);
         if (idempotencyKey && method === "POST" && result.status < 500) idempotent.set(idempotencyKey, { raw, answer: result });
       }
+      if (rule?.lose) result = ERROR(500, "api_error");
       response.writeHead(result.status, { "content-type": "application/json", "request-id": id("req") });
       response.end(JSON.stringify(result.body));
     })();

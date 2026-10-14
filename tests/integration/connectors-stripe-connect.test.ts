@@ -30,7 +30,7 @@ import { loadAllPacks } from "@/lib/packs/load";
 import { stripeProvider } from "@/lib/payments/providers/stripe";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
-import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type GoogleMock, startGoogleMock } from "./mocks/google";
 import { startStripeMock, type StripeMock } from "./mocks/stripe";
@@ -205,6 +205,58 @@ test("connecting Stripe keeps only the account id, exchanges the code once, and 
   expect(stripe.customers.get(created.customer)!.email).toBe("ana@example.test"); // kept lower-cased, found by the same spelling next time
 });
 
+// Review M1: a hosted invoice whose outcome is unclear is never thrown away. The draft row keeps its key; the next "Make the invoice" with
+// the same details reuses it, so Stripe answers the same objects and one invoice exists. Stripe never sends it by itself (auto_advance false).
+async function stripeShop(name: string) {
+  const c = await client(name);
+  const account = await connect(c);
+  await setDefault(c, "stripe");
+  const ana = await contact(c, `${randomUUID().slice(0, 6)}@example.test`);
+  const make = () => {
+    session.client = owner.client;
+    return createInvoice({ client_id: c, contact_id: ana, description: "Roof repair", amount: "800", due_on: addDays(today(), 10) });
+  };
+  const rows = async () => ok(await admin.from("invoices").select("id, status, hosted_url, provider_invoice_id").eq("client_id", c).order("id"), "read the invoices");
+  const onStripe = () => [...stripe.invoices.values()].filter((i) => i.account === account);
+  return { c, make, rows, onStripe };
+}
+const KEPT = "Stripe may have made this invoice, so it is kept as a draft. Select Make the invoice again with the same details to finish it.";
+
+test("an invoice whose finalize answer is lost is kept as a draft, and the next try finishes the same Stripe invoice", async () => {
+  const shop = await stripeShop("Stripe lost finalize");
+  stripe.failOn.push({ path: /\/finalize$/, times: 2, lose: true }); // Stripe finalized it; the answer (and the SDK's one retry) never came back
+  expect(await shop.make()).toEqual({ ok: false, error: KEPT });
+  const [draft] = await shop.rows();
+  expect(draft).toMatchObject({ status: "draft", hosted_url: null });
+  expect(shop.onStripe()).toHaveLength(1);
+  const done = await shop.make();
+  if (!done.ok) throw new Error(done.error);
+  expect(done.data.id).toBe(draft!.id); // the same row, so the same keys
+  expect(await shop.rows()).toEqual([expect.objectContaining({ id: draft!.id, status: "open", provider_invoice_id: shop.onStripe()[0]!.id, hosted_url: shop.onStripe()[0]!.hosted_invoice_url })]);
+  expect(shop.onStripe()).toHaveLength(1);
+  expect(shop.onStripe()[0]!.form).toMatchObject({ auto_advance: "false", collection_method: "send_invoice" });
+});
+
+test("a database error after Stripe finished keeps the draft, and the next try opens it with the one Stripe invoice", async () => {
+  const shop = await stripeShop("Stripe db after");
+  const refuse = `refuse_open_${shop.c}`;
+  // one statement per call (db.ts)
+  superuserExec(`create function public.${refuse}() returns trigger language plpgsql as $f$ begin raise exception 'test refusal'; end $f$`);
+  superuserExec(`create trigger ${refuse} before update on public.invoices for each row when (new.client_id = ${shop.c} and new.status = 'open') execute function public.${refuse}()`);
+  try {
+    expect(await shop.make()).toEqual({ ok: false, error: KEPT });
+  } finally {
+    superuserExec(`drop trigger ${refuse} on public.invoices`);
+    superuserExec(`drop function public.${refuse}()`);
+  }
+  expect((await shop.rows()).map((x) => x.status)).toEqual(["draft"]);
+  expect(shop.onStripe().map((i) => i.status)).toEqual(["open"]);
+  const done = await shop.make();
+  if (!done.ok) throw new Error(done.error);
+  expect((await shop.rows()).map((x) => x.status)).toEqual(["open"]);
+  expect(shop.onStripe()).toHaveLength(1);
+});
+
 test("a Stripe connection for a credit-repair client is refused, even from the callback", async () => {
   for (const pack of ["credit-repair", "funding"]) {
     const c = await client(`Stripe ${pack}`, pack);
@@ -248,10 +300,60 @@ test("a Connect event for an account no client owns is ignored", async () => {
   expect(res.status).toBe(200);
   expect(stripe.requests.length).toBe(before.requests); // nothing re-fetched
   expect(ok(await admin.from("payments").select("id"), "read the payments")).toHaveLength(before.payments);
-  // no account at all, or a test event at a live key's mode: ignored too
+  // no account at all: ignored too
   expect((await deliver(event("charge.refunded", { id: sid("ch"), object: "charge" }, null))).status).toBe(200);
-  expect((await deliver(event("charge.refunded", { id: sid("ch"), object: "charge" }, sid("acct"), { livemode: true }))).status).toBe(200);
   expect(stripe.requests.length).toBe(before.requests);
+});
+
+// Fix round 1 (review M3): the checks between the signature and the write, each on a client that owns the account.
+test("a Connect event is applied once, only when paid, and never across modes", async () => {
+  const c = await client("Stripe events");
+  const account = await connect(c);
+  const ana = await contact(c);
+  const link = await stripeProvider.createLink({ clientId: c, db: scopedDb(admin, c) }, { amountCents: 30_000, description: "Repair", contact: { email: null, name: null } }, "run:6:n_link:1");
+  const inv = await invoice(c, ana, { provider: "stripe", provider_invoice_id: link.providerInvoiceId, kind: "payment_link", total_cents: 30_000, hosted_url: link.url, due_on: null });
+  const payments = async () => ok(await admin.from("payments").select("provider_payment_id, status").eq("client_id", c), "read the payments");
+  const { pi, event: completed } = paidSession(account, link.providerInvoiceId, 30_000);
+  const session = [...stripe.sessions.values()].find((x) => x.payment_intent === pi)!;
+  // a test event at a live key's mode is dropped before anything is read
+  const before = stripe.requests.length;
+  expect((await deliver({ ...completed, id: sid("evt"), livemode: true })).status).toBe(200);
+  expect(stripe.requests.length).toBe(before);
+  // a delayed method completes unpaid: nothing is recorded (EN162)
+  session.payment_status = "unpaid";
+  expect((await deliver(completed)).status).toBe(200);
+  expect(await payments()).toEqual([]);
+  // its async success records it; the same event delivered again is applied once (no second re-fetch)
+  session.payment_status = "paid";
+  const succeeded = event("checkout.session.async_payment_succeeded", { id: session.id, object: "checkout.session" }, account);
+  expect((await deliver(succeeded)).status).toBe(200);
+  const fetched = stripe.requests.filter((x) => x.path.startsWith(`/v1/checkout/sessions/${session.id}`)).length;
+  expect((await deliver(succeeded)).status).toBe(200);
+  expect(stripe.requests.filter((x) => x.path.startsWith(`/v1/checkout/sessions/${session.id}`)).length).toBe(fetched);
+  expect(await payments()).toEqual([{ provider_payment_id: pi, status: "succeeded" }]);
+  expect(ok(await admin.from("invoices").select("status").eq("id", inv.id).single(), "read the invoice").status).toBe("paid");
+});
+
+// Review I1: only an account Stripe says is gone (403 account_invalid), an object Stripe cannot find (404), or a connection already
+// stopped is "nothing to do"; any other refused re-fetch (the platform key missing a permission) answers 500, so Stripe sends it again.
+test("a paid session whose re-fetch is refused for a permission answers 500 and is recorded when Stripe sends it again", async () => {
+  const c = await client("Stripe permission");
+  const account = await connect(c);
+  const ana = await contact(c);
+  const link = await stripeProvider.createLink({ clientId: c, db: scopedDb(admin, c) }, { amountCents: 12_000, description: "Visit", contact: { email: null, name: null } }, "run:7:n_link:1");
+  await invoice(c, ana, { provider: "stripe", provider_invoice_id: link.providerInvoiceId, kind: "payment_link", total_cents: 12_000, hosted_url: link.url, due_on: null });
+  const paid = paidSession(account, link.providerInvoiceId, 12_000);
+  stripe.failNext.push({ status: 403, body: { error: { type: "invalid_request_error", code: "permission_error", message: "The key lacks a permission" } } });
+  expect((await deliver(paid.event)).status).toBe(500);
+  const { data: seen } = await admin.rpc("stripe_event_seen", { p_event_id: paid.event.id });
+  expect(seen).toBe(false);
+  expect(ok(await admin.from("payments").select("id").eq("client_id", c), "read the payments")).toEqual([]);
+  expect((await deliver(paid.event)).status).toBe(200); // Stripe's redelivery
+  expect(ok(await admin.from("payments").select("provider_payment_id").eq("client_id", c), "read the payments")).toEqual([{ provider_payment_id: paid.pi }]);
+  // a 401 (a wrong platform key) is retried too
+  const again = paidSession(account, link.providerInvoiceId, 12_000);
+  stripe.failNext.push({ status: 401, body: { error: { type: "invalid_request_error", message: "Invalid API Key" } } });
+  expect((await deliver(again.event)).status).toBe(500);
 });
 
 test("a refund event updates the payment and emits payment.refunded", async () => {
@@ -427,6 +529,31 @@ test("a deauthorized event marks the Stripe connection invalid and holds payment
   await ticks(email);
   expect((await runOf(workflowId))[0]!.status).toBe("completed");
   expect([...stripe.links.values()].filter((l) => l.account === account)).toHaveLength(1);
+});
+
+// Review M4: a client connected again with another Stripe account no longer reaches the one it replaced.
+test("connecting a different Stripe account deauthorizes the one it replaces", async () => {
+  const c = await client("Stripe swap");
+  const first = await connect(c);
+  const second = await connect(c);
+  expect(second).not.toBe(first);
+  expect(stripe.requests.find((x) => x.path === "/oauth/deauthorize" && x.form.stripe_user_id === first)?.form).toMatchObject({ client_id: CONNECT_CLIENT });
+  expect(stripe.connected.has(first)).toBe(false);
+  expect(stripe.connected.has(second)).toBe(true);
+  expect(await connection(c)).toMatchObject({ status: "connected", account_ref: second });
+  // the same account again is not deauthorized
+  const before = stripe.requests.filter((x) => x.path === "/oauth/deauthorize").length;
+  await connect(c, second);
+  expect(stripe.requests.filter((x) => x.path === "/oauth/deauthorize").length).toBe(before);
+});
+
+// Review M5: a deauthorized event Stripe delivers late, after the owner connected the same account again, changes nothing.
+test("a deauthorized event older than the connection's last save is skipped", async () => {
+  const c = await client("Stripe late deauth");
+  const account = await connect(c);
+  const late = event("account.application.deauthorized", { id: "ca_x", object: "application" }, account, { created: Math.floor(Date.now() / 1000) - 120 });
+  expect((await deliver(late)).status).toBe(200);
+  expect(await connection(c)).toMatchObject({ status: "connected", last_error_code: null });
 });
 
 test("disconnecting Stripe deauthorizes it at Stripe and deletes the connection", async () => {

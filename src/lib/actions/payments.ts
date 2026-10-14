@@ -75,7 +75,10 @@ export async function createInvoice(input: {
     }
     if (!provider || (provider.key !== "manual" && !provider.createInvoice)) throw fail(NOT_CONNECTED);
     const hosted = provider.key !== "manual";
-    const { data: row, error } = await db
+    // review M1: a draft kept from an unclear try with the same details (under a day old [A], inside the provider's 24-hour key) is
+    // finished with its own keys, so the provider answers the same objects and one invoice exists
+    const kept = hosted ? await keptDraft(db, provider.key, data) : null;
+    const { data: row, error } = kept ? { data: { id: kept }, error: null } : await db
       .insert("invoices", {
         contact_id: data.contact_id,
         opportunity_id: data.opportunity_id ?? null,
@@ -96,10 +99,29 @@ export async function createInvoice(input: {
   });
 }
 
+const KEPT_DRAFT_MS = 23 * 3_600_000; // [A] an hour inside the provider's 24-hour idempotency keys
+async function keptDraft(db: ReturnType<typeof scopedDb>, provider: string, data: { contact_id: number; opportunity_id?: number | null; amount: number; description: string; due_on?: string | null }) {
+  let query = db
+    .select("invoices", "id")
+    .eq("status", "draft")
+    .eq("provider", provider)
+    .eq("kind", "invoice")
+    .eq("contact_id", data.contact_id)
+    .eq("total_cents", data.amount)
+    .eq("description", data.description)
+    .gte("created_at", new Date(Date.now() - KEPT_DRAFT_MS).toISOString());
+  query = data.opportunity_id ? query.eq("opportunity_id", data.opportunity_id) : query.is("opportunity_id", null);
+  query = data.due_on ? query.eq("due_on", data.due_on) : query.is("due_on", null);
+  const { data: found, error } = await query.order("id", { ascending: false }).limit(1).maybeSingle();
+  if (error) throw dbFailure(error, "read the invoices");
+  return (found as { id: number } | null)?.id ?? null;
+}
+
 // Task 26: the provider's own hosted invoice (Stripe, on the client's own account) for our invoice row: its page becomes the row's pay link,
-// its number goes to provider_number (EN169; ours stays the only number), and the row opens. The key is the row's, so a repeat of the
-// same row makes nothing twice. If the provider makes nothing, the draft row is removed and the member is told in words.
-// ponytail: a removed draft leaves a gap in the INV- numbers; a retry queue would keep them dense if gaps ever matter.
+// its number goes to provider_number (EN169; ours stays the only number), and the row opens. The keys are the row's, so a repeat of the
+// same row makes nothing twice. Review M1: only a failure before the provider was called (no connection) removes the draft; any other
+// (a timeout, a refusal part way, our own write after the provider finished) keeps it, and the next try with the same details finishes it.
+// ponytail: a draft never finished stays a draft (and its INV- number); an owner can remove it with the invoice tools of Task 34.
 async function hostInvoice(
   db: ReturnType<typeof scopedDb>,
   clientId: number,
@@ -118,12 +140,16 @@ async function hostInvoice(
       .eq("id", id);
     if (error) throw new DbError("keep the invoice's page", error.code);
   } catch (failure) {
-    await db.delete("invoices").eq("id", id).eq("status", "draft");
     const code = failure instanceof ProviderError ? failure.code : failure instanceof DbError ? "DB" : "UNEXPECTED";
     console.error("invoice: not hosted", { code, clientId, invoiceId: id });
-    if (code === "CONNECTION_MISSING") throw fail(NOT_CONNECTED);
-    if (code === "STRIPE_DEAUTHORIZED" || code === "STRIPE_DISCONNECTING") throw fail(`${PROVIDER_NAMES[provider.key]} access was removed. Connect it again on the Connections page.`);
-    throw fail(`${PROVIDER_NAMES[provider.key]} did not make the invoice, so nothing was saved. Try again in a minute.`);
+    const name = PROVIDER_NAMES[provider.key];
+    if (code === "CONNECTION_MISSING") {
+      await db.delete("invoices").eq("id", id).eq("status", "draft"); // nothing was sent: the provider has no connection
+      throw fail(NOT_CONNECTED);
+    }
+    if (code === "STRIPE_DEAUTHORIZED" || code === "STRIPE_DISCONNECTING")
+      throw fail(`${name} access was removed. Connect it again on the Connections page, then select Make the invoice again with the same details.`);
+    throw fail(`${name} may have made this invoice, so it is kept as a draft. Select Make the invoice again with the same details to finish it.`);
   }
 }
 

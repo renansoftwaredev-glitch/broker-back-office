@@ -57,7 +57,8 @@ export const stripeProvider: PaymentProvider = {
 
   // EN168 (row 33): the invoice first (pay by its link: send_invoice with a due date), then its item on that invoice, then finalize; the
   // hosted page exists only after that. The customer is found by the contact's email (a case-sensitive filter, row 35: emails are kept
-  // lower-cased) or made; a contact without one gets a customer by name only.
+  // lower-cased) or made; a contact without one gets a customer by name only. auto_advance false (review M1): Stripe never finalizes or
+  // emails it by itself; a message to the customer goes through the app's own send gate.
   async createInvoice(ctx, input, key) {
     const account = await connectedAccount(ctx);
     const stripe = stripeClient();
@@ -70,7 +71,7 @@ export const stripeProvider: PaymentProvider = {
     // Stripe takes a due date in the future only; a due date already past gets one day [A]
     const due = input.dueOn ? Math.floor(Date.parse(`${input.dueOn}T23:59:59Z`) / 1000) : null;
     const when = due !== null && due > Date.now() / 1000 + 60 ? { due_date: due } : { days_until_due: due === null ? 30 : 1 }; // [A]
-    const invoice = await onAccount(() => stripe.invoices.create({ customer, collection_method: "send_invoice", ...when, description: input.description }, options("invoice")));
+    const invoice = await onAccount(() => stripe.invoices.create({ customer, collection_method: "send_invoice", ...when, description: input.description, auto_advance: false }, options("invoice")));
     await onAccount(() =>
       stripe.invoiceItems.create({ customer, invoice: invoice.id, amount: input.amountCents, currency: "usd", description: input.description }, options("item")),
     );
@@ -118,12 +119,14 @@ const at = (seconds: number | null | undefined) => new Date((seconds ?? Date.now
 
 /**
  * The object behind an event, re-fetched on the event's account before anything is written (EN168; Stripe sends events out of order and
- * twice). account.application.deauthorized is not re-fetched (its object is the application and the access is gone, row 16). A re-fetch
- * Stripe refuses for access (an account just disconnected) or cannot find is "nothing to do", never a retry (carry 3). Payments are keyed
+ * twice). account.application.deauthorized is not re-fetched (its object is the application and the access is gone, row 16). A re-fetch is
+ * "nothing to do" only when Stripe says the account is gone (403 account_invalid), cannot find the object (404 resource_missing), or the
+ * client's connection is already stopped (`stopped`; carry 3). Any other refusal (a platform key missing a permission, a wrong key)
+ * throws, so the route answers 500 and Stripe sends the event again for up to 3 days: money taken is never dropped (review I1). Payments are keyed
  * on their PaymentIntent (a refund and a dispute name it too); a checkout counts as paid only when its payment_status is paid (EN162).
  * payment_intent.* events change nothing here: the session and invoice events carry the invoice they pay.
  */
-export async function connectEffects(stripe: Stripe, event: Stripe.Event, account: string): Promise<ConnectEffects> {
+export async function connectEffects(stripe: Stripe, event: Stripe.Event, account: string, stopped = false): Promise<ConnectEffects> {
   if (event.type === "account.application.deauthorized") return { payments: [], deauthorized: true };
   const opts = { stripeAccount: account };
   const object = event.data.object as { id?: string };
@@ -176,7 +179,10 @@ export async function connectEffects(stripe: Stripe, event: Stripe.Event, accoun
         return NOTHING;
     }
   } catch (error) {
-    if (error instanceof Stripe.errors.StripeError && [401, 403, 404].includes(error.statusCode ?? 0)) return NOTHING;
+    if (error instanceof Stripe.errors.StripeError) {
+      const gone = (error.statusCode === 403 && error.code === "account_invalid") || (error.statusCode === 404 && error.code === "resource_missing");
+      if (gone || (stopped && (error.statusCode === 401 || error.statusCode === 403))) return NOTHING;
+    }
     throw stripeFailure(error);
   }
 }

@@ -2,7 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { ProviderError } from "@/lib/automation/errors";
 import { isStatusOnly } from "@/lib/automation/content";
 import { parseStateParam } from "@/lib/connectors/google/oauth";
-import { exchangeStripeCode } from "@/lib/connectors/stripe/connect";
+import { deauthorizeStripe, exchangeStripeCode } from "@/lib/connectors/stripe/connect";
 import type { StripeReturnError } from "@/lib/connectors/stripe/spec";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -18,7 +18,8 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 //   4. the code for the account id, once, never retried (a second use revokes the connection, row 11) → else ?error=stripe_failed;
 //   5. with the service role, for that client only (scopedDb; ruling 53: the OAuth callbacks): the connection row, connected, holding only
 //      stripe_user_id as account_ref (no token is stored, row 9), the member as connected_by (the audit trigger's actor); an account already
-//      connected to another client → ?error=stripe_in_use; then the runs held for Stripe woken (engine_connection_restored);
+//      connected to another client → ?error=stripe_in_use; an earlier account of this client that another replaced is deauthorized at
+//      Stripe (review M4, best effort); then the runs held for Stripe woken (engine_connection_restored);
 //   6. back to the client's Connections page with ?connected=stripe.
 // Every answer is a 303 to the app's own page with no-store; logs carry a code and the client id, never the code or an account id.
 
@@ -71,6 +72,9 @@ export async function GET(request: NextRequest) {
 
   // 5. the row, for this client only
   const db = scopedDb(createAdminSupabase(), clientId);
+  const before = await db.select("connections", "account_ref").eq("provider", PROVIDER).maybeSingle();
+  if (before.error) return failed(request, clientId, before.error.code);
+  const replaced = (before.data as { account_ref: string | null } | null)?.account_ref ?? null;
   const saved = await db.upsert(
     "connections",
     { provider: PROVIDER, status: "connected", account_ref: account, scopes: ["read_write"], last_error_code: null, connected_by: auth.user.id, vault_secret_name: null },
@@ -79,6 +83,13 @@ export async function GET(request: NextRequest) {
   if (saved.error?.code === "PY001") return back(request, clientId, "error=stripe_not_allowed");
   if (saved.error?.code === "23505") return back(request, clientId, "error=stripe_in_use");
   if (saved.error) return failed(request, clientId, saved.error.code);
+  // review M4: another account replaced the client's earlier one, so Trifecta lets go of the earlier one at Stripe (best effort, a code in
+  // the log; the unique index means no other client holds it)
+  if (replaced && replaced !== account) {
+    await deauthorizeStripe(replaced).catch((error: unknown) =>
+      console.error("stripe callback: earlier account not deauthorized", { code: error instanceof ProviderError ? error.code : "UNEXPECTED", clientId }),
+    );
+  }
   const woken = await db.rpc("engine_connection_restored", { p_provider: PROVIDER });
   if (woken.error) console.error("stripe callback: held runs not woken", { code: `DB_${woken.error.code}`, clientId }); // they go on when their hold ends
 

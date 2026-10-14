@@ -105,5 +105,89 @@
       { "key": "unsold_proposal_follow_up", "section": "money", "period": "month", "module": "campaigns", "need": "Proposals not followed up", "why": "8% of deals close at the first sit", "why_source": "RoofLink (vendor, secondary)", "why_basis": "assumption", "why_research_basis": "3P", "formula": "extra_signed_jobs_per_month_from_proposal_follow_up * average_roof_job_value" },
       { "key": "staff_hours_saved", "section": "time", "period": "month", "module": "ai_agents", "need": "Claim status calls and storm paperwork", "why": "Hours saved are an assumption until your team logs them", "why_source": "Assumption", "why_basis": "assumption", "formula": "office_hours_saved_per_month" }
     ]
+  },
+  "workflows": {
+    "payment_link_on_complete": {
+      "name": "Payment link when a job is done",
+      "definition": {
+        "schema": 1,
+        "triggers": [
+          {
+            "id": "t_done0001",
+            "kind": "opportunity.stage_entered",
+            "params": {
+              "pipeline_key": "delivery",
+              "stage_key": "final_inspection"
+            }
+          }
+        ],
+        "settings": {
+          "subject": "opportunity",
+          "reentry": "never",
+          "stop_on_reply": false,
+          "pause_on_closed_days": false
+        },
+        "goals": [],
+        "nodes": [
+          {
+            "id": "n_paylink1",
+            "type": "action",
+            "kind": "payment.create_link",
+            "params": {
+              "amount": "deal_value",
+              "description": "Payment for the completed job"
+            },
+            "on_fail": {
+              "mode": "task"
+            }
+          },
+          {
+            "id": "n_paymail1",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "transactional",
+            "params": {
+              "subject": "Your job with {{business.name}} is done",
+              "body": "Hi {{contact.first_name}}, thank you for choosing {{business.name}}. Your job is done. You can pay here: {{invoice.pay_link}}\n\nIf you have a question, reply to this email or call us at {{business.phone}}."
+            },
+            "on_fail": {
+              "mode": "task"
+            }
+          },
+          {
+            "id": "n_invoiced",
+            "type": "action",
+            "kind": "move_stage",
+            "params": {
+              "pipeline_key": "delivery",
+              "stage_key": "invoiced"
+            }
+          },
+          {
+            "id": "n_waitpay1",
+            "type": "wait",
+            "wait": {
+              "kind": "event",
+              "event": "payment.received",
+              "timeout_minutes": 10080,
+              "on_timeout": [
+                {
+                  "id": "n_paytask1",
+                  "type": "action",
+                  "kind": "create_task",
+                  "params": {
+                    "title": "Follow up on the payment for {{opportunity.name}}"
+                  },
+                  "on_fail": {
+                    "mode": "task"
+                  }
+                }
+              ]
+            },
+            "max_days": 8
+          }
+        ]
+      }
+    }
   }
 }

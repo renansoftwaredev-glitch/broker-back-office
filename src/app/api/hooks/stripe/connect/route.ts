@@ -15,8 +15,8 @@ import { failureCode } from "@/lib/sync/worker";
 //   1. an event whose livemode is not the key's mode is ignored (one production URL gets live and test events, row 19);
 //   2. the event's top-level `account` must be the account_ref of one client's stripe connection (the one cross-client lookup, ruling 53);
 //      any other account, or a client in Deleted, is ignored: 200, nothing written;
-//   3. account.application.deauthorized marks that connection invalid (STRIPE_DEAUTHORIZED), with no re-fetch (row 16); payment steps then
-//      hold with CONNECTION_INVALID (Task 9);
+//   3. account.application.deauthorized marks that connection invalid (STRIPE_DEAUTHORIZED), with no re-fetch (row 16), unless the
+//      connection was saved after the event was created (review M5); payment steps then hold with CONNECTION_INVALID (Task 9);
 //   4. anything else is re-fetched on that account (connectEffects) and written for that client only (scopedDb): payments through
 //      payment_record with the provider added (Task 24 concern), but only for a payment link or invoice Trifecta made, or a refund of a
 //      payment it recorded (the client's own other Stripe sales are not ours); a dispute through payment_disputed; an invoice voided or
@@ -56,12 +56,12 @@ export async function POST(request: Request) {
     if (seen) return reply(200);
     const { data: found, error: findError } = await admin
       .from("connections")
-      .select("client_id, clients(deleted_at)")
+      .select("client_id, status, updated_at, clients(deleted_at)")
       .eq("provider", "stripe")
       .eq("account_ref", account)
       .maybeSingle();
     if (findError) throw new DbError("find the account's client", findError.code);
-    if (found && found.clients?.deleted_at == null) await apply(scopedDb(admin, found.client_id), stripe, event, account);
+    if (found && found.clients?.deleted_at == null) await apply(scopedDb(admin, found.client_id), stripe, event, account, found);
     const { error: doneError } = await admin.rpc("stripe_event_done", { p_event_id: event.id });
     if (doneError) throw new DbError("mark the event", doneError.code);
     return reply(200);
@@ -71,9 +71,12 @@ export async function POST(request: Request) {
   }
 }
 
-async function apply(db: ReturnType<typeof scopedDb>, stripe: Stripe, event: Stripe.Event, account: string) {
-  const effects = await connectEffects(stripe, event, account);
+async function apply(db: ReturnType<typeof scopedDb>, stripe: Stripe, event: Stripe.Event, account: string, connection: { status: string; updated_at: string }) {
+  const effects = await connectEffects(stripe, event, account, connection.status !== "connected");
   if (effects.deauthorized) {
+    // review M5: a deauthorization Stripe delivers late, after the connection was saved again (the owner connected the same account
+    // again), is older news: skipped. Compared in whole seconds, Stripe's `created` unit.
+    if (Math.floor(Date.parse(connection.updated_at) / 1000) > event.created) return;
     const { error } = await db.update("connections", { status: "invalid", last_error_code: "STRIPE_DEAUTHORIZED" }).eq("provider", "stripe").eq("account_ref", account);
     if (error) throw new DbError("mark the Stripe connection", error.code);
     return;

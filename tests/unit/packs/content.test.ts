@@ -1107,3 +1107,36 @@ test("payment link when a job is done: link for the deal value, an email with it
   expect(stages).toEqual(expect.arrayContaining(["completed", "invoiced"]));
   expect(t.needs).toEqual(expect.arrayContaining(["payment_provider", "email_provider"]));
 });
+
+// Review M2: a template that starts when a deal enters a stage, or moves a deal to one, names a stage its pack has (after the overlay's
+// pipelines are merged onto its base's), so no installed template waits for a stage that can never be entered.
+test("every template's trigger stage and move-to stage exist in its pack's pipelines", () => {
+  let checked = 0;
+  for (const p of packs) {
+    const has = (pipeline: string, stage: string) => p.pipelines.some((x) => x.key === pipeline && x.stages.some((s) => s.key === stage));
+    for (const [key, t] of templates(p)) {
+      const def = t.definition as { triggers: { kind: string; params: { pipeline_key?: string; stage_key?: string } }[] };
+      for (const trigger of def.triggers) {
+        if (trigger.kind !== "opportunity.stage_entered" || !trigger.params.stage_key) continue;
+        expect(has(trigger.params.pipeline_key!, trigger.params.stage_key), `${p.key}/${key} starts at ${trigger.params.pipeline_key}/${trigger.params.stage_key}`).toBe(true);
+        checked++;
+      }
+      const parsed = parseDefinition(t.definition, "strict");
+      if (!parsed.ok) continue;
+      for (const { node } of walkNodes(parsed.def)) {
+        if (node.type !== "action" || node.kind !== "move_stage") continue;
+        const { pipeline_key, stage_key } = node.params as { pipeline_key: string; stage_key: string };
+        expect(has(pipeline_key, stage_key), `${p.key}/${key} moves to ${pipeline_key}/${stage_key}`).toBe(true);
+        checked++;
+      }
+    }
+  }
+  expect(checked).toBeGreaterThan(0);
+});
+
+// Review M2: roofing's delivery pipeline ends a job at its final inspection (it has no Completed stage), so its copy starts there.
+test("roofing's payment link starts at its final inspection, every other job-estimate pack's at Completed", () => {
+  const stageOf = (key: string) => (pack(key).workflows!.payment_link_on_complete!.definition as { triggers: { params: { stage_key?: string } }[] }).triggers[0]!.params.stage_key;
+  expect(stageOf("roofing")).toBe("final_inspection");
+  for (const key of ["job-estimate", "hvac", "plumbing"]) expect(stageOf(key), key).toBe("completed");
+});
