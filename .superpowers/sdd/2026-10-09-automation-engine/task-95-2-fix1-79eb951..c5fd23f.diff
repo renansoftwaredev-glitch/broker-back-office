@@ -1,0 +1,628 @@
+c5fd23f fix(workflows): menus open inside the phone sheet; focus clears the sticky header (Task 95-2 review I1, m1-m4, m7; EN203)
+diff --git a/src/app/globals.css b/src/app/globals.css
+index 80fb7a3..937de80 100644
+--- a/src/app/globals.css
++++ b/src/app/globals.css
+@@ -217,20 +217,24 @@
+   body {
+     @apply bg-background text-foreground;
+   }
+   html {
+     @apply font-sans;
+   }
+   /* A page with a table has a sticky 40 px header: keyboard focus must not scroll an element under it (WCAG 2.4.11). */
+   html:has(.data-table) {
+     scroll-padding-top: 2.5rem;
+   }
++  /* The workflow builder's sticky header (its height measured into --builder-head): focus scrolls clear of it (WCAG 2.4.11, review m1). */
++  html:has(.flow-canvas) {
++    scroll-padding-top: calc(var(--builder-head, 0px) + 1rem);
++  }
+   /* A button pinned to the bottom of a phone screen (New workflow, the builder's Test and Publish): focus scrolls clear of it (95-1 M10). */
+   @media (width < 48rem) {
+     html:has([data-pinned-bar]) {
+       scroll-padding-bottom: 5rem;
+     }
+   }
+ }
+ 
+ /* Titles are Petrona; labels, controls, table cells and numbers stay Geist. */
+ @layer components {
+@@ -442,21 +446,21 @@
+     max-width: 26rem;
+     padding: 0.875rem 1rem;
+     text-align: left;
+     border: 1px solid var(--border);
+     border-radius: var(--radius);
+     background: var(--card);
+     box-shadow: var(--elev-sm);
+   }
+   .flow-card,
+   .flow-wait {
+-    scroll-margin-block: 10rem 6rem;
++    scroll-margin-bottom: 6rem;
+     transition:
+       border-color 150ms ease-out,
+       box-shadow 150ms ease-out;
+   }
+   .flow-card:hover {
+     border-color: var(--flow-line);
+     box-shadow: var(--elev-md);
+   }
+   .flow-card[aria-expanded="true"],
+   .flow-wait[aria-expanded="true"],
+@@ -496,22 +500,25 @@
+   .flow-trigger-pick {
+     display: flex;
+     width: calc(100% + 1rem);
+     flex-direction: column;
+     gap: 0.125rem;
+     padding: 0.375rem 0.5rem;
+     margin-inline: -0.5rem;
+     border: 1px solid transparent;
+     border-radius: calc(var(--radius) * 0.8);
+     text-align: left;
+-    &:hover {
+-      background: var(--card);
++    /* a tap must not leave a white band on the brass card (review m3) */
++    @media (hover: hover) {
++      &:hover {
++        background: var(--card);
++      }
+     }
+   }
+   .flow-wait {
+     display: inline-flex;
+     align-items: center;
+     gap: 0.5rem;
+     min-height: 2.25rem;
+     max-width: 100%;
+     padding: 0.375rem 1rem 0.375rem 0.75rem;
+     border: 1px dashed var(--input);
+diff --git a/src/components/flow.tsx b/src/components/flow.tsx
+index 9f7cd49..165c818 100644
+--- a/src/components/flow.tsx
++++ b/src/components/flow.tsx
+@@ -15,21 +15,21 @@ import { formatCount } from "@/lib/format";
+ // (icon, name, sentence with its values as chips, 30-day count), waits as pills, a "+" on every gap, and a step that splits the line drawn
+ // as labelled lanes that join again below it. Each card is a button named "Step n: …" that opens its fields in the side panel. Alt+↑/↓
+ // on a focused card moves it within its list; focus stays on it.
+ 
+ type Node = WorkflowNode;
+ 
+ export const triggerCardId = (id: string) => `trigger-${id}`;
+ 
+ /** The trigger card: "Starts when" (or "Starts when any of these happens"), each trigger's sentence as a button that opens it in the panel. */
+ export function TriggerCard() {
+-  const { def, names, errors, selected, open } = useBuilder();
++  const { def, names, errors, selected, open, sheet } = useBuilder();
+   const many = def.triggers.length > 1;
+   return (
+     <section aria-labelledby="starts-title" className="flow-trigger">
+       <span aria-hidden="true" className="flow-tile">
+         <TriggerIcon kind={def.triggers[0]?.kind} className="size-4" />
+       </span>
+       <div className="flex min-w-0 flex-1 flex-col gap-1">
+         <h2 id="starts-title" className="text-xs font-semibold text-brand-strong">
+           {many ? "Starts when any of these happens" : "Starts when"}
+         </h2>
+@@ -43,20 +43,21 @@ export function TriggerCard() {
+             return (
+               <li key={trigger.id}>
+                 <button
+                   id={triggerCardId(trigger.id)}
+                   type="button"
+                   className="flow-trigger-pick"
+                   aria-label={`Trigger ${i + 1}: ${spec?.label ?? "Not available"}`}
+                   aria-describedby={`${trigger.id}-says${error ? ` ${trigger.id}-error` : ""}`}
+                   aria-expanded={chosen}
+                   aria-controls={chosen ? "step-panel" : undefined}
++                  aria-haspopup={sheet ? "dialog" : undefined}
+                   data-error={error ? true : undefined}
+                   onClick={() => open(trigger.id)}
+                 >
+                   <span className="flex w-full items-start justify-between gap-3">
+                     <span id={`${trigger.id}-says`} className="flex min-w-0 flex-col">
+                       <span className="text-[0.9375rem] leading-5 font-semibold [overflow-wrap:anywhere]">{sentence}</span>
+                       <span className="meta">{conditions ? `Only for contacts who match ${conditions} ${conditions === 1 ? "condition" : "conditions"}` : "For everyone"}</span>
+                     </span>
+                     <span aria-hidden="true" className="shrink-0 text-sm font-medium underline-offset-4">
+                       Change
+@@ -147,20 +148,21 @@ function FlowNode({ node, list, index }: { node: Node; list: ListRef; index: num
+     event.preventDefault();
+     builder.move(list, index, event.key === "ArrowUp" ? -1 : 1);
+   };
+   const button = {
+     id: cardId(node.id),
+     type: "button" as const,
+     "aria-label": `Step ${position}: ${label}`,
+     "aria-describedby": describedBy,
+     "aria-expanded": chosen,
+     "aria-controls": chosen ? "step-panel" : undefined,
++    "aria-haspopup": builder.sheet ? ("dialog" as const) : undefined,
+     "data-error": error ? true : undefined,
+     onClick: () => builder.open(node.id),
+     onKeyDown: keys,
+   };
+   const count = (
+     <span id={`${node.id}-count`} className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+       {formatCount(tally.reached)} reached
+       {tally.failed > 0 && <span className="font-medium text-destructive"> · {formatCount(tally.failed)} failed</span>}
+       <span className="sr-only"> in the last 30 days</span>
+     </span>
+diff --git a/src/components/step-card.tsx b/src/components/step-card.tsx
+index 460af23..d6793f6 100644
+--- a/src/components/step-card.tsx
++++ b/src/components/step-card.tsx
+@@ -161,20 +161,21 @@ export type Builder = {
+   errors: Record<string, string>;
+   insert(list: ListRef, index: number, node: Node): void;
+   move(list: ListRef, index: number, by: -1 | 1): void;
+   remove(list: ListRef, index: number): void;
+   update(id: string, change: (node: Node) => Node): void;
+   announce(text: string): void; // a polite live line for a screen reader
+   names: DescribeNames; // the client's names for what a step's sentence names
+   sample: Record<string, string>; // the values a message preview fills in (a sample contact, the client's own name)
+   selected: string | null; // the step or trigger the side panel shows
+   open(id: string): void; // shows a step or trigger in the side panel
++  sheet: boolean; // the side panel is a modal sheet (under 1100 px): a card opens a dialog
+ };
+ export const BuilderContext = createContext<Builder | null>(null);
+ export const useBuilder = () => useContext(BuilderContext)!;
+ 
+ // ---------------------------------------------------------------- small fields
+ 
+ // What a number field shows once its value has changed: the text typed when it still means that value, else the value itself (the step
+ // changed from elsewhere, such as a row above it removed).
+ export const numberText = (text: string, value: number | undefined): string =>
+   (text.trim() === "" ? undefined : Number(text)) === value ? text : value === undefined ? "" : String(value);
+diff --git a/src/components/step-panel.tsx b/src/components/step-panel.tsx
+index 68deaad..2b958b9 100644
+--- a/src/components/step-panel.tsx
++++ b/src/components/step-panel.tsx
+@@ -1,17 +1,18 @@
+ "use client";
+ 
+ import { EllipsisVertical, Trash2, X } from "lucide-react";
+-import { type ReactNode, type RefObject, useEffect, useRef, useSyncExternalStore } from "react";
++import { type ReactNode, type RefObject, useContext, useEffect, useRef, useSyncExternalStore } from "react";
+ import { CardError, StepFields, useBuilder } from "@/components/step-card";
+ import { Button, buttonVariants } from "@/components/ui/button";
+ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
++import { PanelMenuContainer } from "@/components/text-with-values";
+ import { StepIcon, stepToken } from "@/components/workflow-icons";
+ import type { WorkflowNode } from "@/lib/automation/definition";
+ import { stepLabel } from "@/lib/automation/describe";
+ import { formatCount } from "@/lib/format";
+ 
+ // The builder's side panel (Task 95g, direction §2.3): the fields of the step or trigger chosen on the flow, the test run or Add contacts.
+ // From 1100 px it sits beside the flow as a complementary region (not modal: the flow stays usable). Narrower, it is a modal sheet (a
+ // <dialog>). Escape or Close closes it, and the builder hands focus back to the card that opened it.
+ 
+ const WIDE = "(min-width: 1100px)";
+@@ -50,21 +51,22 @@ export function SidePanel({ label, wide, onClose, children }: { label: string; w
+       </aside>
+     );
+   return (
+     <dialog
+       ref={dialog}
+       id="step-panel"
+       aria-label={label}
+       onClose={onClose}
+       className="mx-0 mt-auto mb-0 max-h-[92dvh] w-full max-w-none flex-col overflow-y-auto overscroll-contain rounded-t-xl border-t bg-card p-0 text-card-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)] open:flex"
+     >
+-      {children}
++      {/* its menus (Personalize, the step's ⋮) open inside it, or they would sit behind it (review I1) */}
++      <PanelMenuContainer value={dialog}>{children}</PanelMenuContainer>
+     </dialog>
+   );
+ }
+ 
+ /** The panel's head: an icon, the title (it takes focus when the panel opens from a card), a line under it, its menu and Close. */
+ export function PanelHead({ icon, title, sub, headingRef, menu, onClose }: { icon?: ReactNode; title: string; sub?: string; headingRef: RefObject<HTMLHeadingElement | null>; menu?: ReactNode; onClose: () => void }) {
+   return (
+     <div className="sticky top-0 z-10 flex items-center gap-3 border-b bg-card px-5 py-4">
+       {icon && (
+         <span aria-hidden="true" className="flow-tile">
+@@ -93,54 +95,55 @@ export function StepPanel({
+   position: number;
+   total: number;
+   canUp: boolean;
+   canDown: boolean;
+   headingRef: RefObject<HTMLHeadingElement | null>;
+   onMove: (by: -1 | 1) => void;
+   onDelete: () => void;
+   onClose: () => void;
+ }) {
+   const { counts, errors } = useBuilder();
++  const menuContainer = useContext(PanelMenuContainer);
+   const tally = counts[node.id] ?? { reached: 0, held: 0, failed: 0 };
+   const label = stepLabel(node);
+   return (
+     <>
+       <PanelHead
+         icon={<StepIcon token={stepToken(node)} className="size-4" />}
+         title={label}
+         sub={`Step ${position} of ${total}`}
+         headingRef={headingRef}
+         onClose={onClose}
+         menu={
+           <DropdownMenu>
+             <DropdownMenuTrigger aria-label={`More for step ${position}`} title="More" className={buttonVariants({ variant: "ghost", size: "icon-sm" })}>
+               <EllipsisVertical aria-hidden="true" />
+             </DropdownMenuTrigger>
+-            <DropdownMenuContent align="end" className="w-48">
++            <DropdownMenuContent align="end" container={menuContainer} className="w-48">
+               <DropdownMenuItem disabled={!canUp} onClick={() => onMove(-1)}>
+                 Move up
+               </DropdownMenuItem>
+               <DropdownMenuItem disabled={!canDown} onClick={() => onMove(1)}>
+                 Move down
+               </DropdownMenuItem>
+               <DropdownMenuItem variant="destructive" onClick={onDelete}>
+                 Delete
+               </DropdownMenuItem>
+             </DropdownMenuContent>
+           </DropdownMenu>
+         }
+       />
+       <div className="flex min-w-0 flex-col gap-5 px-5 py-5">
+         <CardError id={`${node.id}-panel-error`} message={errors[node.id]} />
+         <StepFields node={node} />
+       </div>
+-      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3.5">
++      <div className="sticky bottom-0 mt-auto flex flex-wrap items-center justify-between gap-2 border-t bg-card px-5 py-3.5">
+         <p className="meta tabular-nums">
+           Last 30 days: {formatCount(tally.reached)} reached · {formatCount(tally.held)} held · {formatCount(tally.failed)} failed
+         </p>
+         <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={onDelete}>
+           <Trash2 aria-hidden="true" />
+           Delete<span className="sr-only"> step {position}</span>
+         </Button>
+       </div>
+     </>
+   );
+diff --git a/src/components/text-with-values.tsx b/src/components/text-with-values.tsx
+index aa6429d..de6fd93 100644
+--- a/src/components/text-with-values.tsx
++++ b/src/components/text-with-values.tsx
+@@ -1,24 +1,28 @@
+ "use client";
+ 
+ import { UserRoundPlus } from "lucide-react";
+-import { Fragment, useRef } from "react";
++import { createContext, Fragment, type RefObject, useContext, useRef } from "react";
+ import { control } from "@/components/text-field";
+ import { buttonVariants } from "@/components/ui/button";
+ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+ import { insertValue, previewText, valueParts } from "@/lib/automation/flow";
+ import { PLACEHOLDERS } from "@/lib/automation/placeholders";
+ 
+ // A step's text with values in it (Task 95h, direction §2.3): a native field that keeps every value as {{key}} (the stored format does not
+ // change), one Personalize menu that puts a value in where the caret is, the values read back as chips under it, and for a message a
+ // preview with sample values. Only the values the registry offers are in the menu (EN42).
+ 
++/** Where a menu in the side panel opens: inside the panel when it is a modal sheet (a <dialog> sits above everything else and makes the
++ *  rest of the page inert), else in the page (undefined). */
++export const PanelMenuContainer = createContext<RefObject<HTMLElement | null> | undefined>(undefined);
++
+ /** A text with its values as brass chips: on a step's card and under a field. */
+ export function ValueText({ text }: { text: string }) {
+   return valueParts(text).map((part, i) =>
+     "key" in part ? (
+       <span key={i} className="value-chip">
+         {part.label}
+       </span>
+     ) : (
+       <Fragment key={i}>{part.text}</Fragment>
+     ),
+@@ -31,20 +35,21 @@ export function TextWithValues({
+   id: string;
+   label: string;
+   hint?: string;
+   value: string;
+   multiline: boolean;
+   preview: "text" | "email" | null; // a message: a text bubble or an email's lines, with the sample's values
+   sample: Record<string, string>;
+   onChange: (value: string) => void;
+ }) {
+   const field = useRef<HTMLInputElement & HTMLTextAreaElement>(null);
++  const menuContainer = useContext(PanelMenuContainer);
+   // the caret when the field was left (for the menu): focus is in the menu by the time a value is chosen. Never in the field: at the end.
+   const caret = useRef<[number, number] | null>(null);
+   const keep = () => {
+     const el = field.current;
+     if (el) caret.current = [el.selectionStart ?? value.length, el.selectionEnd ?? value.length];
+   };
+   const put = (key: string) => {
+     const [start, end] = caret.current ?? [value.length, value.length];
+     const next = insertValue(value, start, end, key);
+     onChange(next.text);
+@@ -70,21 +75,21 @@ export function TextWithValues({
+       <label htmlFor={id} className="text-sm font-medium">
+         {label}
+       </label>
+       {multiline ? <textarea {...props} className={`min-h-24 py-2 leading-[1.375rem] ${control}`} /> : <input {...props} className={`h-9 ${control}`} />}
+       <div className="flex flex-wrap items-center justify-between gap-2">
+         <DropdownMenu>
+           <DropdownMenuTrigger className={buttonVariants({ variant: "outline", size: "sm" })}>
+             <UserRoundPlus aria-hidden="true" />
+             Personalize<span className="sr-only">: put a value in {label}</span>
+           </DropdownMenuTrigger>
+-          <DropdownMenuContent align="start" className="w-64 max-w-(--available-width)">
++          <DropdownMenuContent align="start" container={menuContainer} className="w-64 max-w-(--available-width)">
+             {Object.entries(PLACEHOLDERS).map(([key, { label: words }]) => (
+               <DropdownMenuItem key={key} onClick={() => put(key)}>
+                 {words}
+               </DropdownMenuItem>
+             ))}
+           </DropdownMenuContent>
+         </DropdownMenu>
+         {multiline && <span className="meta tabular-nums">{value.length === 1 ? "1 character" : `${value.length.toLocaleString("en-US")} characters`}</span>}
+       </div>
+       {hint && (
+diff --git a/src/components/workflow-builder.tsx b/src/components/workflow-builder.tsx
+index 7b99842..1b18147 100644
+--- a/src/components/workflow-builder.tsx
++++ b/src/components/workflow-builder.tsx
+@@ -121,27 +121,35 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
+     }
+     if (!focusNext.current) return;
+     const el = document.getElementById(focusNext.current);
+     focusNext.current = null;
+     el?.focus();
+     el?.scrollIntoView?.({ block: "nearest" });
+   }, [def, view, tab]);
+   useEffect(() => {
+     if (summary) summaryRef.current?.focus();
+   }, [summary]);
+-  // the panel sticks below the header, whatever its height (it wraps on narrow screens)
++  // the panel sticks below the header, whatever its height (it wraps on narrow screens), and focus scrolls clear of it: the page's
++  // scroll-padding-top reads the same height (globals.css, review m1)
+   useEffect(() => {
+     const el = head.current;
+     if (!el) return;
+-    const observer = new ResizeObserver(() => setHeadHeight(el.offsetHeight));
++    const root = document.documentElement;
++    const observer = new ResizeObserver(() => {
++      setHeadHeight(el.offsetHeight);
++      root.style.setProperty("--builder-head", `${el.offsetHeight}px`);
++    });
+     observer.observe(el);
+-    return () => observer.disconnect();
++    return () => {
++      observer.disconnect();
++      root.style.removeProperty("--builder-head");
++    };
+   }, []);
+ 
+   const clearError = (id: string) => setErrors((current) => (id in current ? Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)) : current));
+   const setNodes = (change: (nodes: WorkflowNode[]) => WorkflowNode[]) => setDef((current) => ({ ...current, nodes: change(current.nodes) }));
+   const selected = view && (view.kind === "step" || view.kind === "trigger") ? view.id : null;
+   const open = (id: string) => {
+     setView(def.triggers.some((t) => t.id === id) ? { kind: "trigger", id } : { kind: "step", id });
+     focusPanel.current = true;
+   };
+   // Closing hands focus back to what opened the panel: the card, the trigger, or the header's button.
+@@ -155,20 +163,21 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
+     options,
+     statusOnly: client.statusOnly,
+     timezone: client.timezone,
+     counts,
+     splits,
+     errors,
+     names,
+     sample,
+     selected,
+     open,
++    sheet: !wide,
+     announce: setAnnouncement,
+     insert(list, index, node) {
+       setNodes((nodes) => editList(nodes, list, (items) => [...items.slice(0, index), node, ...items.slice(index)]));
+       focusNext.current = cardId(node.id);
+       // beside the flow, the new step's fields open at once; as a sheet they wait for the card to be pressed (focus stays on the card)
+       if (wide) setView({ kind: "step", id: node.id });
+       setAnnouncement(`Added ${stepLabel(node)}.`);
+     },
+     move(list, index, by) {
+       const items = readList(def.nodes, list);
+@@ -222,25 +231,27 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
+   }
+ 
+   const steps = walkNodes(def);
+   const whereIs = (key: string) => {
+     if (key === "workflow") return null;
+     const step = steps.findIndex(({ node }) => node.id === key);
+     if (step >= 0) return { id: cardId(key), words: `Step ${step + 1}: ${stepLabel(steps[step]!.node)}` };
+     const trigger = def.triggers.findIndex((t) => t.id === key);
+     return trigger >= 0 ? { id: triggerCardId(key), words: `Trigger ${trigger + 1}` } : null;
+   };
+-  // a summary link goes to the card on Build and opens its fields
++  // a summary link goes to the card on Build and opens its fields; as a modal sheet the card behind it is inert, so focus goes to the
++  // panel's heading (review m2)
+   const goTo = (key: string, id: string) => {
+     if (tab !== "build") window.history.pushState(null, "", pathname);
+     setView(def.triggers.some((t) => t.id === key) ? { kind: "trigger", id: key } : { kind: "step", id: key });
+-    focusNext.current = id;
++    if (wide) focusNext.current = id;
++    else focusPanel.current = true;
+   };
+   const fixes = Object.keys(errors).length;
+   const tabHref = (key: Tab) => (key === "build" ? pathname : `${pathname}?tab=${key}`);
+ 
+   // the panel's content for what is open
+   let panel: { label: string; body: ReactNode } | null = null;
+   if (view?.kind === "step") {
+     const place = findPlace(def.nodes, view.id);
+     const node = place ? readList(def.nodes, place.list)[place.index] : undefined;
+     if (place && node) {
+@@ -858,21 +869,21 @@ function TriggerPanel({
+         {spec?.help && <p className="text-sm text-muted-foreground">{spec.help}</p>}
+         {trigger.kind === "schedule" ? (
+           <ScheduleFields id={id} params={params} onChange={(next) => onChange({ ...trigger, params: next })} />
+         ) : (
+           spec && <ParamFields id={id} fields={spec.fields} params={params} where="trigger" onChange={(next) => onChange({ ...trigger, params: next })} />
+         )}
+         {spec?.subjects.includes("contact") && (
+           <FilterRows id={`${id}-filter`} legend="Only for contacts who…" filter={trigger.filter} onChange={(filter) => onChange(withFilter(trigger, filter))} />
+         )}
+       </div>
+-      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t px-5 py-3.5">
++      <div className="sticky bottom-0 mt-auto flex flex-wrap items-center justify-between gap-2 border-t bg-card px-5 py-3.5">
+         {count < 10 ? (
+           <Button type="button" variant="outline" size="sm" onClick={onAdd}>
+             Add another trigger
+           </Button>
+         ) : (
+           <span />
+         )}
+         {count > 1 && (
+           <Button type="button" variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={onRemove}>
+             Remove this trigger<span className="sr-only"> (trigger {index + 1})</span>
+diff --git a/src/lib/automation/load.ts b/src/lib/automation/load.ts
+index 0ad18fd..1187691 100644
+--- a/src/lib/automation/load.ts
++++ b/src/lib/automation/load.ts
+@@ -304,46 +304,49 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
+     row(
+       await supabase
+         .from("workflows")
+         .select("id, name, draft, updated_at, enabled, current_version_id, trigger_kinds")
+         .eq("client_id", clientId)
+         .eq("id", workflowId)
+         .is("deleted_at", null)
+         .maybeSingle(),
+       "load the workflow",
+     ) ?? notFound();
+-  const [client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team, workflowRows, listRows, templateRows] = await Promise.all([
++  const [client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team, workflowRows, listRows, templateRows, liveRow] = await Promise.all([
+     getClient(clientId),
+     getClientPowers(clientId),
+     supabase.from("workflow_versions").select("id, version, published_at").eq("client_id", clientId).eq("workflow_id", workflowId).order("version", { ascending: false }),
+     supabase.rpc("workflow_step_counts", { p_workflow_id: workflowId }),
+     clientFacts(supabase, clientId),
+     supabase.from("pipelines").select("id, key, name").eq("client_id", clientId).order("position").order("id"),
+     supabase.from("pipeline_stages").select("pipeline_id, key, name").eq("client_id", clientId).order("position").order("id"),
+     supabase.from("field_definitions").select("object, key, label, type, options").eq("client_id", clientId).in("object", ["contact", "opportunity"]).order("position").order("id"),
+     getClientTeam(clientId),
+     supabase.from("workflows").select("id, key, name, enabled, trigger_kinds").eq("client_id", clientId).is("deleted_at", null).neq("id", workflowId).order("name").order("id"),
+     supabase.from("segments").select("id, name").eq("client_id", clientId).order("name").order("id"),
+     supabase.from("signing_templates").select("id, name").eq("client_id", clientId).is("archived_at", null).order("name").order("id"),
++    // the live version's definition: the header says "with changes not published" while the draft differs from it (Task 95e)
++    workflow.current_version_id === null
++      ? null
++      : supabase.from("workflow_versions").select("definition").eq("client_id", clientId).eq("id", workflow.current_version_id).maybeSingle(),
+   ]);
+   const versions = rows(versionRows, "load the versions");
+   const stages = rows(stageRows, "load the stages");
+   // each split of the draft: the runs per path id (the card shows them beside the shares)
+   const draft = draftOf(workflow.draft);
+   const splitIds = draft ? walkNodes(draft).flatMap(({ node }) => (node.type === "split" ? [node.id] : [])) : [];
+   const splits = Object.fromEntries(await Promise.all(splitIds.map(async (id) => [id, await splitCounts(workflowId, id)] as const)));
+   const current = versions.find((v) => v.id === workflow.current_version_id) ?? null;
+   // a preview count only (nothing moves); staff may not move runs, so they are not asked
+   const olderRuns =
+     powers.admin && current && versions.length > 1 ? (row(await supabase.rpc("workflow_move_runs", { p_workflow_id: workflowId, p_apply: false }), "count the running contacts") ?? 0) : 0;
+-  // the live version's definition: the header says "with changes not published" while the draft differs from it (Task 95e)
+-  const live = current ? (row(await supabase.from("workflow_versions").select("definition").eq("id", current.id).maybeSingle(), "load the live version")?.definition ?? null) : null;
++  const live = liveRow ? (row(liveRow, "load the live version")?.definition ?? null) : null;
+   const options: BuilderOptions = {
+     pipelines: rows(pipelineRows, "load the pipelines").map((p) => ({ key: p.key, name: p.name, stages: stages.filter((s) => s.pipeline_id === p.id).map(({ key, name }) => ({ key, name })) })),
+     fields: rows(fieldRows, "load the custom fields"),
+     tags: client.tag_options ?? [],
+     team: team.map((member) => ({ id: member.userId, email: member.email })),
+     endpoints: facts.endpoints,
+     connected: [...facts.status.connected],
+     email: facts.status.email,
+     sms: facts.status.sms,
+     sending: facts.status.sending,
+diff --git a/tests/e2e/workflows.spec.ts b/tests/e2e/workflows.spec.ts
+index 927f518..a754c52 100644
+--- a/tests/e2e/workflows.spec.ts
++++ b/tests/e2e/workflows.spec.ts
+@@ -1076,20 +1076,85 @@ test.describe.serial("workflows", () => {
+     await addStep(page, "last", "Add to another workflow");
+     const add = page.getByRole("complementary", { name: "Step 2: Add to another workflow" });
+     await expect(add.getByLabel("Workflow").locator("option", { hasText: "Nurture" })).toHaveText("Nurture (it is off)");
+     await expect(add.getByLabel("Workflow").locator("option", { hasText: "Nurture" })).toBeDisabled();
+     await saved(page);
+     const text = `${await page.getByRole("list", { name: "Steps", exact: true }).innerText()} ${await add.innerText()}`.replace(/\{\{[^}]*\}\}/g, "");
+     expect(text).not.toMatch(/[a-z]+_[a-z_]+|[a-z]+\.[a-z_]+|[A-Z]{2,}_[A-Z_]+/);
+     await axe(page);
+   });
+ 
++  // Review I1 (EN203): on a phone the panel is a modal sheet; Personalize and the step's menu open inside it, so a value goes in by touch or
++  // keyboard and the step moves without Alt+arrows.
++  test("at 375 px a text step's sheet puts in a value with Personalize and moves the step with its menu", async ({ page }) => {
++    await loginWithMfa(page, owner);
++    await open(page, `/clients/${clientId}/workflows`);
++    await newWorkflow(page, "Phone welcome");
++    await page.setViewportSize({ width: 375, height: 812 });
++    await addStep(page, "first", "Wait");
++    await page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step/ }).last().click();
++    await page.getByLabel(/^Step to add/).selectOption("action:send_sms");
++    await page.getByRole("button", { name: "Add", exact: true }).click();
++    // on a phone a new card takes focus and says it opens a dialog; pressing it opens the sheet
++    const text = card(page, "Step 2: Send text");
++    await expect(text).toBeFocused();
++    await expect(text).toHaveAttribute("aria-haspopup", "dialog");
++    await text.click();
++    const sheet = page.getByRole("dialog", { name: "Step 2: Send text" });
++    const body = sheet.getByLabel("Message", { exact: true });
++    await body.fill("Hi , welcome.");
++    await body.press("Home");
++    await body.press("ArrowRight");
++    await body.press("ArrowRight");
++    await body.press("ArrowRight");
++    await sheet.getByRole("button", { name: /^Personalize.*Message$/ }).click();
++    const value = page.getByRole("menuitem", { name: "Contact first name" });
++    await expect(value).toBeVisible();
++    expect(await value.evaluate((el) => !!el.closest("dialog"))).toBe(true); // inside the sheet, not behind it
++    await value.click();
++    await expect(body).toHaveValue("Hi {{contact.first_name}}, welcome.");
++    await expect(body).toBeFocused();
++    // the step's menu opens in the sheet too, and moves the step up
++    await sheet.getByRole("button", { name: "More for step 2" }).click();
++    await page.getByRole("menuitem", { name: "Move up" }).click();
++    await expect.poll(() => cardNames(page)).toEqual(["Trigger 1: Started from a contact", "Step 1: Send text", "Step 2: Wait"]);
++    await expect(page.getByRole("dialog", { name: "Step 1: Send text" })).toBeVisible();
++    await axe(page);
++    await page.keyboard.press("Escape");
++    await expect(card(page, "Step 1: Send text")).toBeFocused();
++    await saved(page);
++    // the stored text keeps the value's key
++    await page.reload();
++    await hydrated(page);
++    await card(page, "Step 1: Send text").click();
++    await expect(page.getByRole("dialog", { name: "Step 1: Send text" }).getByLabel("Message", { exact: true })).toHaveValue("Hi {{contact.first_name}}, welcome.");
++  });
++
++  // Review m1 (EN203): focus never sits under the sticky builder header, on a desktop or a phone
++  test("a focused + or card is never hidden under the builder's header", async ({ page }) => {
++    await loginWithMfa(page, owner);
++    for (const size of [{ width: 1440, height: 600 }, { width: 390, height: 700 }]) {
++      await page.setViewportSize(size);
++      await open(page, `/clients/${clientId}/workflows/${workflowId}`);
++      // scrolled to the bottom, then focus goes back up to the first "+" and then to the trigger
++      for (const button of [page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step/ }).first(), page.getByRole("button", { name: /^Trigger 1/ })]) {
++        await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
++        await button.focus();
++        const [head, top] = await Promise.all([
++          page.locator("h1").evaluate((h1) => (h1.closest(".sticky") as HTMLElement).getBoundingClientRect().bottom),
++          button.evaluate((el) => el.getBoundingClientRect().top),
++        ]);
++        expect(top, `${size.width} px`).toBeGreaterThanOrEqual(head);
++      }
++    }
++  });
++
+   test("an owner adds 6 months to Last service with three selects and a number", async ({ page }) => {
+     await loginWithMfa(page, owner);
+     await open(page, `/clients/${clientId}/workflows`);
+     await newWorkflow(page, "Service due");
+     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Service due");
+     await hydrated(page);
+     await addStep(page, "first", "Calculate a value");
+     const panel = page.getByRole("complementary", { name: "Step 1: Calculate a value" });
+     await panel.getByLabel("Record").selectOption({ label: "Contact" });
+     await panel.getByLabel("Field", { exact: true }).selectOption({ label: "Last service" });

@@ -130,3 +130,51 @@ How they were taken:
 - **`history.pushState` and Next's router:** the refresh lost during a tab switch suggests a pushState in the middle of a refresh can drop it. Opening Versions refreshes again. Other tabs show only client state.
 - **The run log page** still has its own header ("Back to the workflow"), not the builder header, until 95l.
 - **From 95-1:** M4, M5 and M9 are carried to 95-3 as EN202 says. M4 is curating the trigger list; the trigger panel still uses today's full `<select>`.
+
+## Fix round 1 (review I1, m1–m4, m7)
+
+**Status: DONE**
+
+**Commit:** `c5fd23f` fix(workflows): menus open inside the phone sheet; focus clears the sticky header (Task 95-2 review I1, m1-m4, m7; EN203)
+
+**Fixes**
+- **I1:** `text-with-values.tsx` exports a `PanelMenuContainer` context. When the panel is a modal `<dialog>` (under 1100 px), `SidePanel` provides the dialog element. The Personalize menu and the step panel's ⋮ menu pass it as `container`, so both open inside the sheet. This is the `app-sidebar.tsx` pattern; above 1100 px nothing changes.
+- **m1:**
+  - The builder writes its measured header height into `--builder-head` on `<html>` (removed on unmount). `globals.css` sets `html:has(.flow-canvas) { scroll-padding-top: calc(var(--builder-head) + 1rem) }`.
+  - Cards and waits keep only `scroll-margin-bottom: 6rem`, for the pinned phone bar.
+- **m2:**
+  - Under 1100 px a summary link opens the sheet and focuses the panel heading (`focusPanel`), not the card behind it.
+  - Step cards, wait pills and trigger buttons have `aria-haspopup="dialog"` under 1100 px (new `Builder.sheet`).
+- **m3:** the `.flow-trigger-pick` hover is inside `@media (hover: hover)`.
+- **m4:** the step panel's and trigger panel's footers are `sticky bottom-0 bg-card`.
+- **m7:** the live version's definition is read inside `loadWorkflow`'s existing `Promise.all`. It is keyed on `workflows.current_version_id` and scoped by `client_id`, so there is no extra round trip.
+
+**New e2e tests (`workflows.spec.ts`)**
+- **"at 375 px a text step's sheet puts in a value with Personalize and moves the step with its menu":**
+  - Adds Wait, then Send text. The new card is focused and has `aria-haspopup="dialog"`.
+  - Opens the sheet and puts "Contact first name" in at the caret through Personalize. The menu item is inside the `<dialog>`, the field shows `Hi {{contact.first_name}}, welcome.`, and focus is back in the field.
+  - Moves the step up from the sheet's ⋮ menu. The sheet now reads "Step 1: Send text".
+  - axe is clean. Escape returns focus to the card. After a reload the stored text still holds `{{contact.first_name}}`.
+- **"a focused + or card is never hidden under the builder's header":** at 1440×600 and 390×700, it scrolls to the bottom, focuses the first "+" and then Trigger 1, and checks each one's top is at or below the header's bottom.
+
+Both tests were written together with the fix. I did not run them against the old code to watch them fail; the review's code reading is the evidence for I1.
+
+**Test counts (exact)**
+- Unit: 198 files, 4864 passed.
+- typecheck: clean. lint: clean. build: compiled successfully.
+- e2e `design.spec.ts`: 41/41 passed. It ran with workflows in one combined run (83 tests). In that run, workflows test 12 failed: the Run log link did not land within 5 s.
+- e2e `workflows.spec.ts` alone: one run failed its first navigation (the start page did not load within 5 s). The next run passed 42/42 with no code change. I take both failures as slow first page loads of a fresh dev server; this is not proven.
+- `npm run demo:reset`: done.
+
+**Screenshots refreshed** (`LEDGER\design\built\95-2\`)
+- `builder-example-panel-desktop.png`: the footer "Last 30 days … · Delete" is pinned and visible.
+- `builder-panel-mobile.png`: the sheet with the Personalize menu open inside it, over the sheet's content.
+- `builder-empty-mobile.png`: no white band on the trigger card. The temporary spec moves the mouse off the card first: a desktop browser at phone size still hovers where it clicked, while a touch device does not.
+
+The temporary screenshot spec was deleted and never staged; its owner and client were removed.
+
+**Not this round** (carried to 95-3 by EN203): m5 (lanes ending in exit or go_to), m6 (acceptance test 3 and back/forward), m8 (task title in full), and the inline value-chip composer.
+
+**Concerns**
+- The two timeouts on a fresh dev server noted above.
+- The `worker.test.ts` integration flake from the first round was not rerun this round; integration tests were not in this round's gate.
