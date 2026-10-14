@@ -25,7 +25,9 @@ export const webhookTriggers: TriggerSpec[] = [
       { key: "source", label: "Only leads from (optional)", input: "select", options: Object.keys(SOURCE_WORDS), help: "Empty starts it for a lead from anywhere." },
       endpointField,
     ],
-    describe: ({ source, endpoint_id }) => {
+    describe: ({ source, endpoint_id }, names) => {
+      const named = endpoint_id !== undefined ? names?.endpoint?.(endpoint_id) : undefined;
+      if (named) return `A new lead arrives through the webhook “${named}”`;
       if (endpoint_id !== undefined) return "A new lead arrives through one chosen webhook";
       if (source !== undefined) return `A new lead arrives ${SOURCE_WORDS[source] ?? "from a connected tool"}`;
       return "A new lead arrives";
@@ -38,7 +40,10 @@ export const webhookTriggers: TriggerSpec[] = [
     subjects: ["contact"],
     params: z.strictObject({ endpoint_id: endpointId.optional() }),
     fields: [endpointField],
-    describe: ({ endpoint_id }) => (endpoint_id !== undefined ? "One chosen webhook receives a delivery" : "Any webhook receives a delivery"),
+    describe: ({ endpoint_id }, names) => {
+      const named = endpoint_id !== undefined ? names?.endpoint?.(endpoint_id) : undefined;
+      return named ? `The webhook “${named}” receives a delivery` : endpoint_id !== undefined ? "One chosen webhook receives a delivery" : "Any webhook receives a delivery";
+    },
   }),
 ];
 

@@ -388,3 +388,13 @@ test("sending hours read Monday first, three days in a row as a range", () => {
   expect(w([1, 3, 5])).toBe("Mon, Wed, Fri 9:00 AM–5:00 PM");
   expect(w([0, 1, 2, 3, 4, 5, 6])).toBe("Every day 9:00 AM–5:00 PM");
 });
+
+// 95-1 review M9: a webhook trigger's sentence names its webhook when the names are given (the list, the builder's card).
+test("a webhook trigger names its webhook", async () => {
+  const { triggerSpec } = await import("@/lib/automation/catalog");
+  const names = { endpoint: (id: number) => (id === 4 ? "Site form" : undefined) };
+  expect(triggerSpec("lead.received")!.describe({ endpoint_id: 4 }, names)).toBe("A new lead arrives through the webhook “Site form”");
+  expect(triggerSpec("webhook.received")!.describe({ endpoint_id: 4 }, names)).toBe("The webhook “Site form” receives a delivery");
+  expect(triggerSpec("lead.received")!.describe({ endpoint_id: 9 }, names)).toBe("A new lead arrives through one chosen webhook");
+  expect(triggerSpec("lead.received")!.describe({ endpoint_id: 4 })).toBe("A new lead arrives through one chosen webhook");
+});

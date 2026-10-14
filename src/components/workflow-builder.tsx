@@ -91,7 +91,7 @@ function Editor({
   const search = useSearchParams();
   const tab: Tab = TABS.find(([key]) => key === search.get("tab"))?.[0] ?? "build";
   const { workflow, canManage, options, counts, splits, client } = data;
-  const names = useMemo(() => describeNames(options.fields, options.workflows, options.pipelines, options.templates), [options]);
+  const names = useMemo(() => describeNames(options.fields, options.workflows, options.pipelines, options.templates, options.endpoints), [options]);
   const sample = useMemo(() => sampleOf(client.name), [client.name]);
   const live = useMemo(() => {
     const read = workflow.live === null ? null : parseDefinition(workflow.live, "draft");

@@ -77,3 +77,16 @@ export function problemLines(rows: ProblemRow[], workflows: Named[], clientId: n
   }
   return lines;
 }
+
+/** 95-1 review M5: a line for each workflow that is on but still needs setup (the list's own needs), linked to it. Display only: the
+ *  Needs attention rule and Agency HQ's flag read the same as before. */
+export function needsLines(rows: { id: number; name: string; enabled: boolean; needs: string[] }[], clientId: number): ProblemLine[] {
+  return rows
+    .filter((row) => row.enabled && row.needs.length > 0)
+    .map((row) => ({
+      key: `needs:${row.id}`,
+      text: "",
+      links: [{ href: `/clients/${clientId}/workflows/${row.id}`, text: row.name }],
+      then: ` is on, but still needs ${row.needs.length === 1 ? "this" : `${row.needs.length} things`}: ${row.needs.join("; ")}.`,
+    }));
+}

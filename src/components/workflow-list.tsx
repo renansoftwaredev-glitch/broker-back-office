@@ -81,7 +81,7 @@ type Say = (text: string, error?: boolean, focus?: boolean) => void;
 // `folders` the client's folder names (the menu's choices) and `filters` the views, search and selects the page renders above the list.
 // Task 95b: `more` is the sentence under the list that leads to the start page (how many ready-made workflows the client has not added).
 export function WorkflowList({
-  clientId, rows, canManage, pausedReason = null, problems = [], total = rows.length, deleted = false, folders = [], filters = null, more = null,
+  clientId, rows, canManage, pausedReason = null, problems = [], total = rows.length, deleted = false, folders = [], filters = null, more = null, empty = null,
 }: {
   clientId: number;
   rows: WorkflowRow[];
@@ -93,6 +93,7 @@ export function WorkflowList({
   folders?: string[];
   filters?: ReactNode;
   more?: string | null;
+  empty?: ReactNode; // what a client with no workflow sees in place of the list (the start page, Task 95m)
 }) {
   // one place where what happened is said (a refusal in red), kept while the rows below change
   const noticeRef = useRef<HTMLParagraphElement>(null);
@@ -135,6 +136,8 @@ export function WorkflowList({
         </p>
         {deleted ? (
           <DeletedTable rows={rows} canManage={canManage} say={say} />
+        ) : total === 0 && empty ? (
+          empty
         ) : total === 0 ? (
           <EmptyState icon={Workflow} title="Nothing runs on its own yet. Pick what should.">
             Start from a ready-made workflow, or build your own from what starts it. Press New workflow.

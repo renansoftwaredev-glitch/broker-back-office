@@ -92,7 +92,7 @@ export function readValueNodes(root: ValueNode, { filler = true }: { filler?: bo
       if (!(filler && last)) out += "\n";
       return;
     }
-    const block = node.nodeName === "DIV" || node.nodeName === "P";
+    const block = ["div", "p"].includes(node.nodeName.toLowerCase());
     if (block && out !== "" && !out.endsWith("\n")) out += "\n";
     const kids = Array.from(node.childNodes);
     kids.forEach((kid, i) => read(kid, i === kids.length - 1 && (block || last)));

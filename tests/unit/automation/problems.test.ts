@@ -64,3 +64,22 @@ describe("problemLines", () => {
     expect(read([row("failed", 42)])[0]).toContain("[Workflow 42](/clients/3/workflows/42/runs?status=failed)");
   });
 });
+
+// 95-1 review M5: a workflow that is on but still needs setup gets its own line in the banner, linked to the workflow (display only; the
+// Needs attention rule and HQ's flag are unchanged).
+describe("needsLines", async () => {
+  const { needsLines } = await import("@/lib/automation/problems");
+  const line = (enabled: boolean, needs: string[], id = 7, name = "Speed to lead") => ({ id, name, enabled, needs });
+  const read2 = (rows: Parameters<typeof needsLines>[0]) => needsLines(rows, 3).map((l) => `${l.text}${l.links.map((k) => `[${k.text}](${k.href})`).join(", ")}${l.then}`);
+  it("names each workflow that is on and still needs something, with what it needs", () => {
+    expect(read2([line(true, ["Connect Twilio to send texts (email goes until then)"])])).toEqual([
+      "[Speed to lead](/clients/3/workflows/7) is on, but still needs this: Connect Twilio to send texts (email goes until then).",
+    ]);
+    expect(read2([line(true, ["Choose an email sender in the sending settings", "Add a webhook for this client first"], 8, "Missed call text")])).toEqual([
+      "[Missed call text](/clients/3/workflows/8) is on, but still needs 2 things: Choose an email sender in the sending settings; Add a webhook for this client first.",
+    ]);
+  });
+  it("says nothing of a workflow that is off or needs nothing", () => {
+    expect(needsLines([line(false, ["Connect a calendar"]), line(true, [])], 3)).toEqual([]);
+  });
+});

@@ -99,6 +99,7 @@ export type DescribeNames = {
   workflow?(ref: WorkflowRef): string | undefined;
   pipeline?(key: string): { name: string; stages: { key: string; name: string }[] } | undefined;
   template?(id: number): string | undefined; // a signing template's name (Task 85b)
+  endpoint?(id: number): string | undefined; // a webhook's name (95-1 review M9)
 };
 
 /** The names a sentence uses, from the client's custom fields, workflows and, when given, pipelines. */
@@ -107,12 +108,14 @@ export function describeNames(
   workflows: { id: number; key: string | null; name: string }[],
   pipelines?: { key: string; name: string; stages: { key: string; name: string }[] }[],
   templates?: { id: number; name: string }[],
+  endpoints?: { id: number; name: string }[],
 ): DescribeNames {
   return {
     field: (object, key) => fields.find((f) => f.object === object && f.key === key),
     workflow: (ref) => workflows.find((w) => ("id" in ref ? w.id === ref.id : w.key === ref.key))?.name,
     ...(pipelines && { pipeline: (key: string) => pipelines.find((p) => p.key === key) }),
     ...(templates && { template: (id: number) => templates.find((t) => t.id === id)?.name }),
+    ...(endpoints && { endpoint: (id: number) => endpoints.find((e) => e.id === id)?.name }),
   };
 }
 

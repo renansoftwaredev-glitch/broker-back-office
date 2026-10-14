@@ -133,7 +133,7 @@ export async function loadWorkflows(clientId: number, { deleted = false }: { del
   // the client's own names for the pipelines and stages a trigger names ("A deal enters the stage Won in the Sales pipeline")
   const stages = rows(stageRows, "load the stages");
   const pipelines = rows(pipelineRows, "load the pipelines").map((p) => ({ key: p.key, name: p.name, stages: stages.filter((s) => s.pipeline_id === p.id) }));
-  const names: DescribeNames = { pipeline: (key) => pipelines.find((p) => p.key === key) };
+  const names: DescribeNames = { pipeline: (key) => pipelines.find((p) => p.key === key), endpoint: (id) => facts.endpoints.find((e) => e.id === id)?.name };
   const starts = (def: WorkflowDefinition) => whenWords(def.triggers.map((t) => triggerSpec(t.kind)?.describe(t.params, names) ?? "A trigger that is not available"));
   const workflows = rows(workflowRows, "load the workflows");
   const currentIds = workflows.flatMap((w) => (w.current_version_id === null ? [] : [w.current_version_id]));
