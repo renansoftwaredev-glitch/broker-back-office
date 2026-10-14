@@ -11,7 +11,7 @@ const failureCode = (error: unknown): string => {
   return typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code) ? code : "UNEXPECTED";
 };
 
-export type WebhookProvider = "stripe" | "twilio" | "resend";
+export type WebhookProvider = "stripe" | "twilio" | "resend" | "authorize_net";
 
 export async function recordAppError(report: ErrorReport): Promise<void> {
   try {

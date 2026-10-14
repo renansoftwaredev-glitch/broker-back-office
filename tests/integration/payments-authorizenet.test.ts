@@ -21,7 +21,7 @@ import { loadAllPacks } from "@/lib/packs/load";
 import { anetRef, authorizeNetProvider } from "@/lib/payments/providers/authorizenet";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
-import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailures } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type AnetMock, type MockAnetAccount, startAnetMock } from "./mocks/authorizenet";
 
@@ -306,6 +306,40 @@ test("a missing or misshapen signature is refused before any Vault read; a signe
   expect((await deliver(s.connectionId, signed(JSON.stringify({ notificationId: "not an id!", eventType: `${P}authcapture.created` })))).status).toBe(200);
   expect(JSON.stringify(logged)).toContain("ANET_EVENT_UNREADABLE");
   expect(await paymentsOf(s.c)).toEqual([]);
+});
+
+// Task 41 carry 10, review C8 (Ruling EN194): the webhook reports to the health check (Task 89). A refusal counts for the client only after
+// the connection is found and its own Signature Key check failed; unsigned or misshapen posts and unknown connections never count; a
+// well-signed delivery clears the streak; a delivery that fails inside the app counts under "app" and the next 2xx clears that.
+test("health: only a failed check with the client's own Signature Key counts as refused, and a good delivery clears it", async () => {
+  const s = await shop("Anet health");
+  const account = String(s.c);
+  superuserExec("delete from private.webhook_health where provider = 'authorize_net'");
+  const note = anet.notify(s.account, "net.authorize.customer.created", "123");
+  const forged = { ...note, headers: { ...note.headers, "x-anet-signature": `sha512=${"0".repeat(128)}` } };
+  // never counted: no signature, a misshapen one, an unknown connection
+  expect((await deliver(s.connectionId, { ...note, headers: { "content-type": "application/json" } })).status).toBe(401);
+  expect((await deliver(s.connectionId, { ...note, headers: { ...note.headers, "x-anet-signature": "sha512=abc" } })).status).toBe(401);
+  expect((await deliver(999_999_999, forged)).status).toBe(404);
+  expect(await webhookFailures("authorize_net", account)).toBe(0);
+  // a well-shaped signature that fails the client's own key: counted for that client
+  for (let i = 0; i < 3; i++) expect((await deliver(s.connectionId, forged)).status).toBe(401);
+  expect(await webhookFailures("authorize_net", account, 3)).toBe(3);
+  // a correctly signed delivery clears it
+  expect((await deliver(s.connectionId, note)).status).toBe(200);
+  expect(await webhookFailures("authorize_net", account, 0)).toBe(0);
+
+  // inside the app: a re-fetch that fails answers 500 and counts under "app"; the redelivery's 200 clears it
+  const later = await payable(s, 5_000);
+  const retried = anet.pay(s.account, later.providerInvoiceId, 5_000);
+  const retriedNote = anet.notify(s.account, `${P}authcapture.created`, retried.transId);
+  anet.failNext.push({ status: 503 });
+  expect((await deliver(s.connectionId, retriedNote)).status).toBe(500);
+  expect(await webhookFailures("authorize_net", "app", 1)).toBe(1);
+  expect(await webhookFailures("authorize_net", account)).toBe(0); // the client's signature was good
+  expect((await deliver(s.connectionId, retriedNote)).status).toBe(200);
+  expect(await webhookFailures("authorize_net", "app", 0)).toBe(0);
+  superuserExec("delete from private.webhook_health where provider = 'authorize_net'");
 });
 
 // Review C1, C2 (Ruling EN193): money that lands where nobody expects it gives the owners and admins one alert each and one task.

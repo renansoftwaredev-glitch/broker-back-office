@@ -1,5 +1,6 @@
 import { DbError } from "@/lib/automation/errors";
 import { readEvent } from "@/lib/connectors/resend/webhook";
+import { noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { anetCredentials, anetSignatureOk, notificationEffect, TRANS_ID, transactionDetails } from "@/lib/payments/providers/authorizenet";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -21,8 +22,8 @@ import { failureCode } from "@/lib/sync/worker";
 //   6. the notification marked done; 200.
 // A failure answers 500 and Authorize.net tries again (up to 10 times over about 4 days, row 36). Logs hold codes and ids only: never the
 // body, a key or the signature. Never cached.
-// TODO(Task 89): wrap in watched() once it is on this branch, and report a refusal only after the connection is found and its own
-// signature check failed (carry 10).
+// Health (Task 89; Task 41 carry 10, review C8): a refusal counts toward "webhooks failing" only after step 3's check with this connection's
+// own Signature Key failed (account: the client's id); a well-signed delivery clears that streak; watched() counts a 500 under "app".
 export const maxDuration = 20;
 
 const MAX_EVENT_BYTES = 1_048_576;
@@ -32,7 +33,7 @@ const SIGNATURE = /^sha512=[0-9a-f]{128}$/i;
 const reply = (status: number) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-export async function POST(request: Request, context: RouteContext<"/api/hooks/authorizenet/[connectionId]">) {
+async function receive(request: Request, context: RouteContext<"/api/hooks/authorizenet/[connectionId]">) {
   let clientId: number | undefined;
   try {
     const raw = await readEvent(request, MAX_EVENT_BYTES);
@@ -50,7 +51,11 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/a
     if (!SIGNATURE.test(signature?.trim() ?? "")) return reply(401);
     const db = scopedDb(admin, found.client_id);
     const creds = await anetCredentials(db, { stopped: true });
-    if (!anetSignatureOk(raw, signature, creds.signatureKey)) return reply(401);
+    if (!anetSignatureOk(raw, signature, creds.signatureKey)) {
+      noteWebhook("authorize_net", String(found.client_id), true);
+      return reply(401);
+    }
+    noteWebhook("authorize_net", String(found.client_id), false);
 
     // review M6: a signed body we cannot read is Authorize.net's own; 200 (a non-200 burns its retries), with a code in the log
     let note: unknown;
@@ -105,6 +110,8 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/a
     return reply(500);
   }
 }
+
+export const POST = watched("authorize_net", receive);
 
 // Review C1, C2 (Ruling EN193): money that lands where nobody expects it is made visible. A payment on an invoice that is void here (a
 // hosted page opened before the void stays usable for 15 minutes), or one that takes an invoice past its total (paid twice from two tabs),

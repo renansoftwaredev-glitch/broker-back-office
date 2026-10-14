@@ -2,14 +2,15 @@
 // the provider account and a real signature check against that account's own secret failed (noteWebhook(..., true)), and a delivery it
 // accepted (noteWebhook(..., false)). Anonymous junk, unsigned posts and "not set up yet" are never reported. Twilio's and Resend's alert
 // cannot be raised from outside (it takes the client's account ids and a wrong signature); Stripe's can, by anyone who posts a non-empty
-// stripe-signature header, and its "what to do" says how to tell (Stripe's dashboard shows its own deliveries). watched() keeps the
+// stripe-signature header, and so can Authorize.net's (its webhook address names only the connection's number, Task 41), and each
+// "what to do" says how to tell (the provider's dashboard shows its own deliveries). watched() keeps the
 // provider's "app" account: a 500 or a thrown error adds to it, a 2xx answer clears it (the accepted call above comes before processing).
 // Written after the answer (after()), so the provider never waits; outside a request (a test calling the route directly) straight away.
 import "server-only";
 import { after } from "next/server";
 import { recordWebhookOutcome, type WebhookProvider } from "./record";
 
-/** `account`: the client's id for Twilio and Resend, "platform" or "connect" for Stripe's two endpoints. */
+/** `account`: the client's id for Twilio, Resend and Authorize.net, "platform" or "connect" for Stripe's two endpoints. */
 export function noteWebhook(provider: WebhookProvider, account: string, refused: boolean): void {
   const write = () => recordWebhookOutcome(provider, account, refused); // never rejects
   try {
