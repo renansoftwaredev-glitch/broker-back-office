@@ -1,7 +1,7 @@
 // The words and helpers the builder's flow draws with (Task 95f, 95h; direction §2.3): a step's values as chips, a value put in at the caret,
 // a sample preview, the wait pill's words and the lanes a step splits into. No server imports: the builder (a client component) reads it.
 // The stored text never changes shape: a value is always {{key}}.
-import type { WorkflowDefinition, WorkflowNode } from "./definition";
+import { inApprovalTimeout, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { duration, recurringWords } from "./describe";
 import { PLACEHOLDERS, placeholderFamily } from "./placeholders";
 
@@ -209,6 +209,16 @@ export function laneLabels(node: WorkflowNode): Lane[] {
     default:
       return [];
   }
+}
+
+/** How a lane's own steps end, as the engine runs them (step.ts): "stop" (End the workflow; or Go back, in an approval's "no one
+ *  approves" lane, to a step outside it: the run ends), "back" (Go back: up to its limit, then on to what follows the lane), else
+ *  "on" (the lane joins the line again; an approval's lane ends there). */
+export function laneEnd(def: Pick<WorkflowDefinition, "nodes">, nodes: WorkflowNode[]): "stop" | "back" | "on" {
+  const last = nodes.at(-1);
+  if (last?.type === "exit") return "stop";
+  if (last?.type !== "go_to") return "on";
+  return inApprovalTimeout(def, last.id) && !inApprovalTimeout(def, last.target) ? "stop" : "back";
 }
 
 // ---------------------------------------------------------------- changes not published

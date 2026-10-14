@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { findPlace } from "@/components/step-card";
 import type { WorkflowNode } from "@/lib/automation/definition";
-import { insertValue, laneLabels, previewText, sameDefinition, valueParts, waitWords } from "@/lib/automation/flow";
+import { insertValue, laneEnd, laneLabels, previewText, sameDefinition, valueParts, waitWords } from "@/lib/automation/flow";
 
 // Task 95f/95h: the words and helpers the builder's flow draws with. The stored text never changes shape: values stay {{key}}.
 
@@ -84,4 +84,23 @@ test("findPlace finds the list and the index a step sits at, at any depth", () =
   expect(findPlace(nodes, "n_first001")).toEqual({ list: { parent: null, slot: "nodes" }, index: 0 });
   expect(findPlace(nodes, "n_inner001")).toEqual({ list: { parent: "n_wait0001", slot: "on_timeout" }, index: 1 });
   expect(findPlace(nodes, "n_gone0001")).toBeNull();
+});
+
+// 95-3 review I2: a lane ends as the engine runs it (step.ts). End the workflow stops; Go back goes back up to its limit and then on (the
+// lane joins the line); in an approval's "no one approves" lane, going back to a step outside it ends the run.
+test("laneEnd says how a lane's steps end, as the engine runs them", () => {
+  const text: WorkflowNode = { id: "n_text0001", type: "action", kind: "send_sms", params: {} };
+  const back = (target: string): WorkflowNode => ({ id: "n_back0001", type: "go_to", target, max: 3 });
+  const exit: WorkflowNode = { id: "n_exit0001", type: "exit" };
+  const def = (lane: WorkflowNode[]) => ({ nodes: [text, { id: "n_ok000001", type: "approval", approver: { role: "owner_or_admin" }, reviews: [], timeout_hours: 24, on_timeout: lane }] as WorkflowNode[] });
+  expect(laneEnd({ nodes: [text] }, [exit])).toBe("stop");
+  expect(laneEnd({ nodes: [text, back("n_text0001")] }, [back("n_text0001")])).toBe("back");
+  expect(laneEnd({ nodes: [text] }, [text])).toBe("on");
+  expect(laneEnd({ nodes: [] }, [])).toBe("on");
+  // in an approval's timeout lane: back to a step outside it ends the run; back to a step inside it goes back
+  const outside = [back("n_text0001")];
+  expect(laneEnd(def(outside), outside)).toBe("stop");
+  const inner: WorkflowNode = { id: "n_note0001", type: "action", kind: "add_note", params: {} };
+  const inside = [inner, back("n_note0001")];
+  expect(laneEnd(def(inside), inside)).toBe("back");
 });

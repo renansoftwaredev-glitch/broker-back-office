@@ -8,7 +8,7 @@ import { StepIcon, stepToken, TriggerIcon } from "@/components/workflow-icons";
 import { actionSpec, triggerSpec } from "@/lib/automation/catalog";
 import { type WorkflowNode, walkNodes } from "@/lib/automation/definition";
 import { stepLabel } from "@/lib/automation/describe";
-import { type Lane, laneLabels, waitWords } from "@/lib/automation/flow";
+import { type Lane, laneEnd, laneLabels, waitWords } from "@/lib/automation/flow";
 import { formatCount } from "@/lib/format";
 
 // The builder's flow (Task 95f, direction §2.3): the trigger card in brass, then the steps down one line as an ordered list, one-line cards
@@ -280,9 +280,11 @@ function Lanes({ node, lanes }: { node: Node; lanes: Lane[] }) {
             const path = node.type === "split" ? node.paths[i] : undefined;
             const taken = path && runs ? ` · ${formatCount(runs[path.id] ?? 0)} in 30 days` : "";
             const closes = node.type === "approval";
-            // a lane whose last step ends the run or jumps back does not join the line again (95-2 review m5)
+            // where a lane ends, as the engine runs it (laneEnd, 95-3 review I2)
             const last = nodes.at(-1);
             const back = last?.type === "go_to" ? walkNodes(def).findIndex(({ node: n }) => n.id === last.target) : -1;
+            const end = laneEnd(def, nodes);
+            const stops = end === "stop";
             return (
               <div
                 key={lane.slot ?? "next"}
@@ -302,15 +304,19 @@ function Lanes({ node, lanes }: { node: Node; lanes: Lane[] }) {
                   </p>
                 )}
                 {lane.slot ? <FlowList list={{ parent: node.id, slot: lane.slot }} nodes={nodes} label={`Steps of ${lane.label}`} lane={lane.label} /> : null}
-                {last?.type === "exit" ? (
+                {last?.type === "go_to" && end === "back" && (
+                  <>
+                    <span aria-hidden="true" className="flow-line" />
+                    <EndMarker
+                      words={`${back >= 0 ? `Goes back to Step ${back + 1}` : "Goes back to an earlier step"}, up to ${last.max} ${last.max === 1 ? "time" : "times"}, then goes on`}
+                      back
+                    />
+                  </>
+                )}
+                {stops ? (
                   <>
                     <span aria-hidden="true" className="flow-line" />
                     <EndMarker words="Stop here" />
-                  </>
-                ) : last?.type === "go_to" ? (
-                  <>
-                    <span aria-hidden="true" className="flow-line" />
-                    <EndMarker words={back >= 0 ? `Goes back to Step ${back + 1}` : "Goes back to an earlier step"} back />
                   </>
                 ) : closes ? (
                   <>

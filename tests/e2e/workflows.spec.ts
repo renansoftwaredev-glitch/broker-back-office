@@ -1827,8 +1827,9 @@ test.describe.serial("workflows", () => {
     await expect(page.getByLabel("Who it runs for")).toBeVisible();
   });
 
-  // 95-2 review m5: a lane that ends the run or jumps back says so, instead of a line that joins the flow again
-  test("a lane ending in End the workflow says Stop here; one ending in Go back says where", async ({ page }) => {
+  // 95-2 review m5, 95-3 review I2: a lane that ends the run says so; one that goes back says where and how often, then joins the line
+  // again (the engine goes on after the last time, step.ts)
+  test("a lane ending in End the workflow says Stop here; one ending in Go back says where, how often, and goes on", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);
     await newWorkflow(page, "Lane ends");
@@ -1838,7 +1839,10 @@ test.describe.serial("workflows", () => {
     await page.getByRole("list", { name: "Steps of Everyone else" }).getByRole("button", { name: /^Add a step/ }).click();
     await pickStep(page, "Go back to an earlier step");
     await expect(page.getByRole("group", { name: "Path 1, 1 step" })).toContainText("Stop here");
-    await expect(page.getByRole("group", { name: "Everyone else, 1 step" })).toContainText("Goes back to Step 1");
+    const everyone = page.getByRole("group", { name: "Everyone else, 1 step" });
+    await expect(everyone).toContainText("Goes back to Step 1, up to 3 times, then goes on");
+    await expect(everyone.locator(".flow-fill")).toHaveCount(1); // its line joins the flow below
+    await expect(page.getByRole("group", { name: "Path 1, 1 step" }).locator(".flow-fill")).toHaveCount(0);
     await saved(page);
   });
 
