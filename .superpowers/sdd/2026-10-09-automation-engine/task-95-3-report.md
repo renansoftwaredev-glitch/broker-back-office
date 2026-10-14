@@ -68,3 +68,102 @@ picker-desktop, picker-search-desktop, picker-mobile; chip-composer-desktop, chi
 - `isAgencyOwnClient` reads `agencies` through the member's RLS; a staff member who cannot read the agency row will not see the agency-only step/trigger even in the agency's own client (safe default).
 - Undo after Personalize (deviation 2).
 - `.superpowers/.../partner-portal-spec.md` shows as modified in the worktree; not this task's (left alone).
+
+
+## Fix round 1 (review I1, I2, m1–m10)
+
+**Status: DONE**
+
+Ruling EN208. Branch feat/automation-engine, not pushed.
+
+### Commits
+| Hash | Covers |
+|---|---|
+| 51a5d0d5 | I1, m6: the message editor keeps blank lines from a paste or a phone's Enter, and refuses drags |
+| 5997ba9e | I2: a lane that goes back says how often and joins the line again, as the engine runs it |
+| cd136fb2 | m1–m5, m7–m10 (and the phone run-row nit) |
+| 21901e78 | tests: the 375 px axe wait, 13 templates for a no-pack client (m7), a first-visit compile wait |
+| 00e52463 | the Test result strip keeps its sentence readable on a phone (seen in the refreshed screenshot) |
+
+### Fixes
+- **I1 (message editor).**
+  - Paste goes through the stored text (`splice`: the text at the caret, then redrawn through `replace`), so the editor holds only words, chips and `<br>`.
+  - `beforeinput insertParagraph` (an Android keyboard's Enter, no keydown) is turned into a line break the same way.
+  - `readValueNodes`:
+    - an empty `<div><br></div>` line counts as a line;
+    - a `<br>` just before a `<div>` line adds no extra line;
+    - the extra `\n` a browser writes at the very end of a pre-wrap field is filler, like the last `<br>`.
+  - Found while testing: Chromium's Enter in a pre-wrap contenteditable writes `\n` text, not `<br>`. A message ending in Enter used to store an extra line break; the filler rule fixes it.
+  - Copy now leaves out the line break a selection to the end of a line picks up, as a native field does.
+- **m6 (drag).** `dragstart`, `drop`, `insertFromDrop` and `deleteByDrag` are refused.
+- **I2 (lane endings).** New `laneEnd` in `flow.ts`, unit-tested, follows `step.ts`:
+  - End the workflow: "Stop here".
+  - Go back: "Goes back to Step n, up to N times, then goes on", and the lane keeps its line into the flow below.
+  - In an approval's "no one approves" lane, going back to a step outside it ends the run: "Stop here".
+- **m1.** Send a text in the picker reads "A text from your business number. Add an email to send when a text cannot go."
+- **m2 (publish dialog).**
+  - An off workflow's dialog says "Switched on, it will send real messages to customers who match."
+  - The setup note reads "Until then those steps cannot send; each line says what happens instead."
+  - A refused switch-on clears its error, so the next Turn on or Delete question starts clean.
+- **m3 (focus).**
+  - Clear the selection moves focus to the page's tick (on a phone, which hides it, to the first run's tick).
+  - Clear the test moves focus to Test with a contact.
+- **m4.** The bulk bar's row is kept: "Tick runs to retry, skip or remove them." shows at the same height until a run is ticked.
+- **m5.** The first-load picker reads `matchMedia("(min-width: 1100px)")` itself, not the hydration value.
+- **m7.** New `agencyOnly(template)` in `gallery.ts` (a trigger or a step in `AGENCY_ONLY`). `loadReadyMade` leaves those templates out unless the client is the agency's own.
+- **m8.** A blank draft whose name is still the old trigger's default ("Started by hand") takes the chosen trigger's name ("When a new lead arrives").
+- **m9.** The empty list renders no views, search or trigger select. A "See deleted workflows" link stays in the start-page intro.
+- **m10.** `testOverlay` returns `warn` for steps whose first test line is failed, step_failed, held, blocked or paused. Those lines use the warning tone and a warning icon.
+- **Nit.** On a phone, a run row hides a "Now: —" or "Next step: —" line.
+
+### Tests
+- **Unit:** 206 files, 4977 passed.
+- **Typecheck:** clean.
+- **Lint:** 0 errors, 1 warning, in `.superpowers/.../partners.mjs` (not mine).
+- **Build:** compiled.
+- **gen:types:** no diff.
+- **e2e workflows.spec.ts:**
+  - final run 47/47;
+  - then a second run on the warm `.next` cache, 47/47.
+- **e2e design + approvals:** 43/43.
+- **demo:reset:** done.
+- **Earlier e2e runs in this round:**
+  - Fixed in the specs:
+    - the 375 px axe check (2 of 5 repeats). Proved to be a menu item caught half way through its fade-out: axe read `#fbfbfb` on white, 1.03:1. The test now waits for the menu to be gone; it then passed 14 of 15 repeats, and the one failed repeat's cause was not captured;
+    - the no-pack start page now expects 13 templates, because m7 hides the agency's billing one;
+    - the keyboard test now tabs forward to Publish, since Clear the test leaves focus before it.
+  - First-visit compile timeouts under heavy machine load: CPU was 79% from other processes. The run log assertion now allows 15 s.
+- **Seen failing first:**
+  - `value-composer.test`: the new blank-line and `<div>` cases;
+  - `test-overlay.test`: `warn`;
+  - `gallery.test`: `agencyOnly`;
+  - e2e: the paste case failed on an extra trailing `\n`. That exposed the pre-wrap filler issue, now fixed.
+  - `laneEnd`'s unit test was written after the code and passed at once.
+  - The m2, m3, m4, m5, m8, m9 and m10 e2e checks were written with their fixes.
+- **New e2e checks:**
+  - paste of "x", a blank line, "Thanks": stored exactly, and drawn as `x<br><br>Thanks` after a reload;
+  - a drag inside the field changes nothing;
+  - "…up to 3 times, then goes on" with the lane's line kept;
+  - the approval-lane case is covered by the unit test only (approvals cannot be added from the picker);
+  - publish dialog warning, focus after both Clear buttons, the kept bar row, the warning tone;
+  - a phone reload of an empty workflow opens no sheet;
+  - a blank draft renamed after its chosen trigger;
+  - the empty list has no search or views and no agency billing template.
+- **Not re-run after 00e52463** (class-only change to the strip's paragraph): the e2e specs.
+
+### Screenshots refreshed (`LEDGER\design\built\95-3\`)
+- `run-log-desktop.png`, `run-log-ticked-desktop.png`, `run-log-mobile.png`;
+- `test-on-flow-desktop.png`, `test-on-flow-mobile.png`;
+- `publish-dialog-desktop.png`, `publish-dialog-mobile.png`;
+- `empty-list-desktop.png`, `empty-list-mobile.png`.
+
+They were taken by temporary specs, which were deleted and never staged.
+
+### Deviations
+- m9: the empty list keeps a "See deleted workflows" link. Without the views a client whose workflows are all in Deleted could not reach them.
+- m4: on a phone the bar wraps to two lines once a run is ticked, so it can still grow there. The kept row covers desktop, where the pointer ticks rows.
+
+### Concerns
+- **Undo:** a paste or a phone's Enter now redraws the editor, so the browser's undo may skip that step. Plain typing and a desktop Enter still undo natively.
+- **Heavy machine load:** the gate ran with the PC near 80% CPU from other processes. First-visit compile timeouts may come back on a cold server.
+- **Not this round (carried by EN208 to a copy pass):** picker vs card step names, the older setup words ("Connect Twilio", "A2P approval"), and Publish being enabled after a no-change publish.

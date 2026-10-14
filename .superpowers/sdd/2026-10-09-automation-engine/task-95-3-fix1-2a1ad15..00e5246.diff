@@ -1,0 +1,1410 @@
+00e52463 fix(workflows): the test result strip keeps its sentence readable on a phone (its links wrap below it)
+21901e78 test(workflows): the 375 px axe check waits for the menu's fade-out; the no-pack start page lists 13 templates (m7); first-visit compile time
+cd136fb2 fix(workflows): 95-3 review m1-m5, m7-m10 (EN208)
+5997ba9e fix(workflows): a lane that goes back says how often and joins the line again, as the engine runs it (95-3 review I2; EN208)
+51a5d0d5 fix(workflows): the message editor keeps blank lines from a paste or a phone's Enter, and refuses drags (95-3 review I1, m6; EN208)
+diff --git a/src/app/(app)/clients/[clientId]/workflows/page.tsx b/src/app/(app)/clients/[clientId]/workflows/page.tsx
+index f2e643d0..2a88fb47 100644
+--- a/src/app/(app)/clients/[clientId]/workflows/page.tsx
++++ b/src/app/(app)/clients/[clientId]/workflows/page.tsx
+@@ -90,25 +90,31 @@ export default async function WorkflowsPage({ params, searchParams }: PageProps<
+         pausedReason={row(settings, "load the sending settings")?.paused_reason ?? null}
+         problems={[...problemLines(problemRows, live, clientId), ...needsLines(live, clientId)]}
+         empty={
+           startHere && (
+             // Task 95m: nothing yet, so the start page is the list (direction §2.6)
+             <section aria-labelledby="start-here" className="flex min-w-0 flex-col gap-5">
+               <div className="flex flex-col gap-1">
+                 <h2 id="start-here" className="font-heading text-xl leading-7 font-medium">
+                   Nothing runs on its own yet. Pick what should.
+                 </h2>
+-                <p className="meta">Start from a ready-made workflow, or build your own from what starts it. Nothing runs until you switch it on.</p>
++                <p className="meta">
++                  Start from a ready-made workflow, or build your own from what starts it. Nothing runs until you switch it on.{" "}
++                  <Link href={`${base}?status=deleted`} className="underline underline-offset-4 hover:no-underline">
++                    See deleted workflows
++                  </Link>
++                </p>
+               </div>
+               <div className="grid min-w-0 items-start gap-8 min-[1100px]:grid-cols-[minmax(0,1fr)_23rem]">
+                 <TemplateGallery clientId={clientId} heading={`Ready-made ${industry}`} own={startHere.ready.own} other={startHere.ready.other} />
+                 <TriggerPicker clientId={clientId} agencyOwn={startHere.agencyOwn} />
+               </div>
+             </section>
+           )
+         }
+         more={more}
+-        filters={<ListFilters base={base} filters={filters} views={views} folders={folders} triggers={kinds.map((kind) => ({ kind, label: label(kind) }))} />}
++        // nothing to filter yet: no views, search or trigger select above the start page (95-3 review m9)
++        filters={startHere ? null : <ListFilters base={base} filters={filters} views={views} folders={folders} triggers={kinds.map((kind) => ({ kind, label: label(kind) }))} />}
+       />
+     </div>
+   );
+ }
+diff --git a/src/app/globals.css b/src/app/globals.css
+index 110b11bc..80fa8a2e 100644
+--- a/src/app/globals.css
++++ b/src/app/globals.css
+@@ -422,21 +422,22 @@
+     .run-table .run-started {
+       grid-area: started;
+       justify-self: end;
+       color: var(--muted-foreground);
+       font-size: 0.8125rem;
+       &::before {
+         content: "Started ";
+       }
+     }
+     .run-table .run-reason,
+-    .run-table .run-updated {
++    .run-table .run-updated,
++    .run-table [data-none] {
+       display: none;
+     }
+   }
+   .tab-link {
+     @apply inline-flex items-center text-muted-foreground hover:text-foreground;
+     height: 2.5rem;
+     border-bottom: 2px solid transparent;
+   }
+   .tab-link[aria-current]:not([aria-current="false"]) {
+     @apply text-foreground;
+@@ -659,20 +660,24 @@
+     color: var(--info);
+     font-size: 0.8125rem;
+     line-height: 1.25rem;
+     font-weight: 500;
+     overflow-wrap: anywhere;
+     &[data-missed] {
+       background: var(--secondary);
+       color: var(--muted-foreground);
+       font-weight: 400;
+     }
++    &[data-warn] {
++      background: var(--warning-soft);
++      color: var(--warning);
++    }
+   }
+   .flow-end {
+     display: inline-flex;
+     align-items: center;
+     gap: 0.375rem;
+     height: 1.875rem;
+     padding: 0 0.75rem;
+     border-radius: 999px;
+     background: var(--secondary);
+     color: var(--muted-foreground);
+diff --git a/src/components/flow.tsx b/src/components/flow.tsx
+index b5750518..9475c49a 100644
+--- a/src/components/flow.tsx
++++ b/src/components/flow.tsx
+@@ -1,21 +1,21 @@
+ "use client";
+ 
+ import { Check, CircleAlert, Clock, Flag, Play, Redo2 } from "lucide-react";
+ import type { KeyboardEvent } from "react";
+ import { AddStep, CardError, cardId, childList, type ListRef, paramsOf, stepsWords, useBuilder } from "@/components/step-card";
+ import { ValueText } from "@/components/text-with-values";
+ import { StepIcon, stepToken, TriggerIcon } from "@/components/workflow-icons";
+ import { actionSpec, triggerSpec } from "@/lib/automation/catalog";
+ import { type WorkflowNode, walkNodes } from "@/lib/automation/definition";
+ import { stepLabel } from "@/lib/automation/describe";
+-import { type Lane, laneLabels, waitWords } from "@/lib/automation/flow";
++import { type Lane, laneEnd, laneLabels, waitWords } from "@/lib/automation/flow";
+ import { formatCount } from "@/lib/format";
+ 
+ // The builder's flow (Task 95f, direction §2.3): the trigger card in brass, then the steps down one line as an ordered list, one-line cards
+ // (icon, name, sentence with its values as chips, 30-day count), waits as pills, a "+" on every gap, and a step that splits the line drawn
+ // as labelled lanes that join again below it. Each card is a button named "Step n: …" that opens its fields in the side panel. Alt+↑/↓
+ // on a focused card moves it within its list; focus stays on it.
+ 
+ type Node = WorkflowNode;
+ 
+ export const triggerCardId = (id: string) => `trigger-${id}`;
+@@ -185,22 +185,22 @@ function FlowNode({ node, list, index }: { node: Node; list: ListRef; index: num
+   const position = order.findIndex((n) => n.id === node.id) + 1;
+   const label = stepLabel(node);
+   const error = builder.errors[node.id];
+   const chosen = builder.selected === node.id;
+   const tally = builder.counts[node.id] ?? { reached: 0, held: 0, failed: 0 };
+   const says = sentence(node, order, builder.names, builder.def.settings.timezone);
+   // a test run's line for this step (Task 95j): what it would do, or that the test did not reach it
+   const tested = builder.test ? (builder.test.said[node.id] ?? "Not reached in this test") : null;
+   const describedBy = [`${node.id}-says`, `${node.id}-count`, error ? `${node.id}-error` : "", tested ? `${node.id}-test` : ""].filter(Boolean).join(" ");
+   const testLine = tested && (
+-    <span id={`${node.id}-test`} className="flow-test" data-missed={builder.test?.said[node.id] ? undefined : true}>
+-      <Play aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
++    <span id={`${node.id}-test`} className="flow-test" data-missed={builder.test?.said[node.id] ? undefined : true} data-warn={builder.test?.warn[node.id]}>
++      {builder.test?.warn[node.id] ? <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /> : <Play aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />}
+       <span className="line-clamp-3 min-w-0">{tested}</span>
+     </span>
+   );
+   const keys = (event: KeyboardEvent) => {
+     if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+     event.preventDefault();
+     builder.move(list, index, event.key === "ArrowUp" ? -1 : 1);
+   };
+   const button = {
+     id: cardId(node.id),
+@@ -273,51 +273,57 @@ function Lanes({ node, lanes }: { node: Node; lanes: Lane[] }) {
+     <>
+       <span aria-hidden="true" className="flow-line" />
+       <div className="flow-lanes-wrap">
+         <div className="flow-lanes" data-n={lanes.length}>
+           {lanes.map((lane, i) => {
+             const nodes = lane.slot ? childList(node, lane.slot) : [];
+             const inside = walkNodes({ nodes }).length;
+             const path = node.type === "split" ? node.paths[i] : undefined;
+             const taken = path && runs ? ` · ${formatCount(runs[path.id] ?? 0)} in 30 days` : "";
+             const closes = node.type === "approval";
+-            // a lane whose last step ends the run or jumps back does not join the line again (95-2 review m5)
++            // where a lane ends, as the engine runs it (laneEnd, 95-3 review I2)
+             const last = nodes.at(-1);
+             const back = last?.type === "go_to" ? walkNodes(def).findIndex(({ node: n }) => n.id === last.target) : -1;
++            const end = laneEnd(def, nodes);
++            const stops = end === "stop";
+             return (
+               <div
+                 key={lane.slot ?? "next"}
+                 role="group"
+                 aria-label={`${lane.label}${taken}, ${lane.slot ? stepsWords(inside) : "goes on to the next step"}`}
+                 className="flow-lane"
+               >
+                 <span aria-hidden="true" className="flow-lane-label" data-tone={lane.tone}>
+                   {lane.tone === "yes" ? <Check className="size-3.5" /> : lane.tone === "no" ? <Clock className="size-3.5" /> : null}
+                   {lane.label}
+                   {taken}
+                 </span>
+                 {took !== undefined && took === lane.slot && (
+                   <p className="flow-test mt-1.5">
+                     <Play aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                     Takes the {lane.label} lane
+                   </p>
+                 )}
+                 {lane.slot ? <FlowList list={{ parent: node.id, slot: lane.slot }} nodes={nodes} label={`Steps of ${lane.label}`} lane={lane.label} /> : null}
+-                {last?.type === "exit" ? (
++                {last?.type === "go_to" && end === "back" && (
+                   <>
+                     <span aria-hidden="true" className="flow-line" />
+-                    <EndMarker words="Stop here" />
++                    <EndMarker
++                      words={`${back >= 0 ? `Goes back to Step ${back + 1}` : "Goes back to an earlier step"}, up to ${last.max} ${last.max === 1 ? "time" : "times"}, then goes on`}
++                      back
++                    />
+                   </>
+-                ) : last?.type === "go_to" ? (
++                )}
++                {stops ? (
+                   <>
+                     <span aria-hidden="true" className="flow-line" />
+-                    <EndMarker words={back >= 0 ? `Goes back to Step ${back + 1}` : "Goes back to an earlier step"} back />
++                    <EndMarker words="Stop here" />
+                   </>
+                 ) : closes ? (
+                   <>
+                     <span aria-hidden="true" className="flow-line" />
+                     <EndMarker />
+                   </>
+                 ) : (
+                   <span aria-hidden="true" className="flow-line flow-fill" />
+                 )}
+               </div>
+diff --git a/src/components/run-log.tsx b/src/components/run-log.tsx
+index 1b1145f1..3a1ec627 100644
+--- a/src/components/run-log.tsx
++++ b/src/components/run-log.tsx
+@@ -50,20 +50,22 @@ const ACTS: Record<Act, { label: string; call: typeof retryRuns; title: (n: numb
+ };
+ 
+ // `link` is the run log's address with its filters; a run's timeline opens with run=<id> added.
+ const withRun = (link: string, id: number) => `${link}${link.includes("?") ? "&" : "?"}run=${id}#timeline`;
+ 
+ // `empty`: what shows when there is no run at all (the page says what to do first); "No runs match." otherwise.
+ export function RunTable({ rows, canManage, enabled, link, empty }: { rows: RunRow[]; canManage: boolean; enabled: boolean; link: string; empty?: ReactNode }) {
+   const router = useRouter();
+   const dialog = useRef<HTMLDialogElement>(null);
+   const noticeRef = useRef<HTMLParagraphElement>(null);
++  const tickAll = useRef<HTMLInputElement | null>(null); // the tick for the whole page (focus comes back to it, review m3)
++  const tableRef = useRef<HTMLTableElement>(null);
+   const [selected, setSelected] = useState<Set<number>>(new Set());
+   const [shownRows, setShownRows] = useState(rows);
+   const [act, setAct] = useState<Act | null>(null);
+   const [busy, setBusy] = useState(false);
+   const [error, setError] = useState<string | null>(null);
+   const [notice, setNotice] = useState("");
+   // fresh rows after an action: the selection was of the old ones
+   if (rows !== shownRows) {
+     setShownRows(rows);
+     setSelected(new Set());
+@@ -91,67 +93,84 @@ export function RunTable({ rows, canManage, enabled, link, empty }: { rows: RunR
+     if (!result.ok) return setError(result.error);
+     dialog.current?.close();
+     const left = ids.length - result.data.count;
+     setNotice(`${ACTS[act].done(result.data.count, enabled)}${left > 0 ? ` ${runs(left)} could not: ${ACTS[act].left}.` : ""}`);
+     router.refresh();
+   }
+ 
+   const some = selected.size > 0 && !all;
+   return (
+     <div className="flex min-w-0 flex-col gap-3">
+-      {/* Task 95l: the bulk actions show once a run is ticked */}
++      {/* Task 95l: the bulk actions show once a run is ticked; their row is kept, so the table never moves under the pointer (review m4) */}
++      {canManage && rows.length > 0 && selected.size === 0 && (
++        <p className="meta flex min-h-12 items-center rounded-lg border border-dashed px-3 py-2">Tick runs to retry, skip or remove them.</p>
++      )}
+       {canManage && selected.size > 0 && (
+-        <div role="group" aria-label="Selected runs" className="flex flex-wrap items-center gap-2 rounded-lg border bg-surface-2 px-3 py-2">
++        <div role="group" aria-label="Selected runs" className="flex min-h-12 flex-wrap items-center gap-2 rounded-lg border bg-surface-2 px-3 py-2">
+           <span className="text-sm font-medium tabular-nums">{selected.size} selected</span>
+           {(Object.keys(ACTS) as Act[]).map((key) => (
+             <Button
+               key={key}
+               type="button"
+               variant={key === "remove" ? "destructive" : "outline"}
+               size="sm"
+               disabled={busy}
+               onClick={() => {
+                 setAct(key);
+                 setError(null);
+                 dialog.current?.showModal();
+               }}
+             >
+               {ACTS[key].label}
+             </Button>
+           ))}
+-          <Button type="button" variant="ghost" size="sm" className="ml-auto" onClick={() => setSelected(new Set())}>
++          <Button
++            type="button"
++            variant="ghost"
++            size="sm"
++            className="ml-auto"
++            onClick={() => {
++              setSelected(new Set());
++              // the button goes with the bar: focus goes to the tick for the whole page (on a phone, which hides it, the first run's) (m3)
++              requestAnimationFrame(() => {
++                const all = tickAll.current;
++                (all?.offsetParent ? all : tableRef.current?.querySelector<HTMLInputElement>("tbody input[type=checkbox]"))?.focus();
++              });
++            }}
++          >
+             Clear the selection
+           </Button>
+         </div>
+       )}
+       <p ref={noticeRef} tabIndex={-1} role="status" aria-live="polite" className="min-h-5 text-sm font-medium outline-offset-2 empty:min-h-0">
+         {notice}
+       </p>
+       {/* kept on the page when no row is left, so the result of an action stays announced */}
+       {rows.length === 0 ? (
+         (empty ?? <p className="meta">No runs match.</p>)
+       ) : (
+         /* relative: the screen-reader text in a cell stays inside the scrolling card; under 768 px each run stacks (globals.css .run-table)
+            and the table keeps its roles (they are given, not left to the browser) */
+         <div className="card relative overflow-x-auto">
+-          <table role="table" className="data-table run-table">
++          <table ref={tableRef} role="table" className="data-table run-table">
+             <caption className="sr-only">Runs</caption>
+             <thead role="rowgroup">
+               <tr role="row">
+                 {canManage && (
+                   <th role="columnheader" scope="col" className="run-pick">
+                     <label className="flex size-6 items-center justify-center">
+                       <input
+                         type="checkbox"
+                         className="size-4"
+                         checked={all}
+                         ref={(el) => {
++                          tickAll.current = el;
+                           if (el) el.indeterminate = some;
+                         }}
+                         onChange={() => setSelected(all ? new Set() : new Set(rows.map((row) => row.id)))}
+                       />
+                       <span className="sr-only">Select all runs on this page</span>
+                     </label>
+                   </th>
+                 )}
+                 <th role="columnheader" scope="col">Contact</th>
+                 <th role="columnheader" scope="col">Status</th>
+@@ -176,24 +195,24 @@ export function RunTable({ rows, canManage, enabled, link, empty }: { rows: RunR
+                   <th role="rowheader" scope="row" className="run-contact md:min-w-40 [overflow-wrap:anywhere]">
+                     <AppLink href={withRun(link, row.id)}>{row.contact}</AppLink>
+                     {row.test && (
+                       <span className="ml-2 align-middle">
+                         <StatusBadge status="Test" />
+                       </span>
+                     )}
+                   </th>
+                   <td role="cell" className="run-status md:min-w-40">{row.status}</td>
+                   <td role="cell" className="run-reason md:min-w-48">{row.reason}</td>
+-                  <td role="cell" className="run-step md:min-w-48">
++                  <td role="cell" className="run-step md:min-w-48" data-none={row.step === "—" || undefined}>
+                     {row.step}
+                   </td>
+-                  <td role="cell" className="run-next whitespace-nowrap">
++                  <td role="cell" className="run-next whitespace-nowrap" data-none={row.nextAt === "—" || undefined}>
+                     {row.nextFull ? <time title={row.nextFull}>{row.nextAt}</time> : row.nextAt}
+                   </td>
+                   <td role="cell" className="run-updated whitespace-nowrap">
+                     <time title={row.updatedFull}>{row.updated}</time>
+                   </td>
+                   <td role="cell" className="run-started whitespace-nowrap">
+                     <time title={row.startedFull}>{row.started}</time>
+                   </td>
+                 </tr>
+               ))}
+diff --git a/src/components/step-card.tsx b/src/components/step-card.tsx
+index 38ec9e8e..0288840e 100644
+--- a/src/components/step-card.tsx
++++ b/src/components/step-card.tsx
+@@ -157,21 +157,21 @@ export type Builder = {
+   update(id: string, change: (node: Node) => Node): void;
+   announce(text: string): void; // a polite live line for a screen reader
+   names: DescribeNames; // the client's names for what a step's sentence names
+   sample: Record<string, string>; // the values a message preview fills in (a sample contact, the client's own name)
+   selected: string | null; // the step or trigger the side panel shows
+   open(id: string): void; // shows a step or trigger in the side panel
+   sheet: boolean; // the side panel is a modal sheet (under 1100 px): a card opens a dialog
+   pick(list: ListRef, index: number, place: string): void; // opens the step picker for this place in the side panel
+   picking: string | null; // the id of the "+" whose picker is open
+   blank: boolean; // no steps and only "You start it", never chosen: the trigger card asks what starts it (Task 95m)
+-  test: { said: Record<string, string>; lane: Record<string, string | null> } | null; // the last test run, drawn on the flow (Task 95j)
++  test: { said: Record<string, string>; lane: Record<string, string | null>; warn: Record<string, true> } | null; // the last test run, drawn on the flow (Task 95j)
+   choose(id: string): void; // opens "What starts this workflow?" for a trigger
+ };
+ export const BuilderContext = createContext<Builder | null>(null);
+ export const useBuilder = () => useContext(BuilderContext)!;
+ 
+ // ---------------------------------------------------------------- small fields
+ 
+ // What a number field shows once its value has changed: the text typed when it still means that value, else the value itself (the step
+ // changed from elsewhere, such as a row above it removed).
+ export const numberText = (text: string, value: number | undefined): string =>
+diff --git a/src/components/text-with-values.tsx b/src/components/text-with-values.tsx
+index 8bfb1c24..7872a59c 100644
+--- a/src/components/text-with-values.tsx
++++ b/src/components/text-with-values.tsx
+@@ -28,21 +28,22 @@ export function ValueText({ text }: { text: string }) {
+       <Fragment key={i}>{part.text}</Fragment>
+     ),
+   );
+ }
+ 
+ // ---------------------------------------------------------------- the message editor (EN203)
+ // A message field that shows each value as a chip while it is typed ("First name", never {{…}}), and stores exactly the text the native
+ // field stored: {{key}} for a value (flow.ts readValueNodes / valuePieces, unit-tested both ways). It is a contenteditable textbox (role
+ // textbox, multiline, named by its label), so a screen reader reads the chips' words in the sentence ("Hi First name, welcome"). The
+ // browser's own editing does the typing, the arrows and Backspace (a chip goes as one); this code only keeps the text plain: Enter is a
+-// line break, a paste or drop is plain text, formatting keys do nothing, a copy carries the stored form so a paste here gives chips back,
++// line break (an Android Enter too), a paste is plain text put in through the stored text (blank lines kept), dragging text is refused,
++// formatting keys do nothing, a copy carries the stored form so a paste here gives chips back,
+ // and a value typed in full ({{contact.first_name}}) becomes a chip. ponytail: undo after a chip is put in is the browser's own (it may
+ // skip that step); a custom undo stack waits until owners ask for it.
+ 
+ type Composer = { put(key: string): void };
+ 
+ const drawChip = (value: string, label: string) => {
+   const chip = document.createElement("span");
+   chip.contentEditable = "false";
+   chip.className = "value-chip";
+   chip.dataset.value = value;
+@@ -132,39 +133,55 @@ function ValueComposer({
+   const replace = (text: string, to: number) => {
+     const el = root.current;
+     if (!el) return;
+     draw(el, text);
+     shown.current = text;
+     onChange(text);
+     el.focus();
+     placeCaret(el, to);
+   };
+ 
++  // words put in place of the selection through the stored text, then drawn again: what is on screen is exactly what is saved, blank
++  // lines included (review I1; a browser's own insertText draws a pasted line break as a <div> line)
++  const splice = (words: string) => {
++    const el = root.current;
++    if (!el) return;
++    const text = readValueNodes(el as unknown as ValueNode);
++    const [start, end] = caretIn(el) ?? [text.length, text.length];
++    replace(text.slice(0, start) + words + text.slice(end), start + words.length);
++  };
++
+   useImperativeHandle(handle, () => ({
+     put(key) {
+       const [start, end] = caret.current ?? [shown.current?.length ?? 0, shown.current?.length ?? 0];
+       const next = insertValue(shown.current ?? "", start, end, key);
+       // once the menu has closed and handed focus back, so the caret lands after the value
+       requestAnimationFrame(() => replace(next.text, next.caret));
+     },
+   }));
+ 
+-  // formatting (Ctrl+B and the like) and dropped content have no place in a message
++  // formatting (Ctrl+B and the like) has no place in a message; dragging text in or within it is refused (a move would first delete the
++  // words, review m6); a new paragraph (an Android keyboard's Enter, no keydown) is a line break put in through the stored text (I1).
++  // Attached again on every render, so it calls this render's splice (and through it the latest onChange).
+   useEffect(() => {
+     const el = root.current;
+     if (!el) return;
+     const before = (event: InputEvent) => {
+-      if (event.inputType.startsWith("format") || event.inputType === "insertFromDrop") event.preventDefault();
++      if (event.inputType.startsWith("format") || event.inputType === "insertFromDrop" || event.inputType === "deleteByDrag") event.preventDefault();
++      else if (event.inputType === "insertParagraph" && !event.isComposing) {
++        event.preventDefault();
++        splice("\n");
++      }
+     };
+     el.addEventListener("beforeinput", before);
+     return () => el.removeEventListener("beforeinput", before);
+-  }, []);
++  });
+ 
+   return (
+     <div
+       ref={root}
+       id={id}
+       role="textbox"
+       aria-multiline="true"
+       aria-labelledby={labelId}
+       aria-describedby={describedBy}
+       contentEditable
+@@ -183,35 +200,39 @@ function ValueComposer({
+         }
+         emit();
+       }}
+       onKeyDown={(event) => {
+         if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+         event.preventDefault();
+         document.execCommand("insertLineBreak");
+       }}
+       onPaste={(event) => {
+         event.preventDefault();
+-        document.execCommand("insertText", false, event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n"));
++        // a pasted value ({{…}}) is a chip once drawn
++        splice(event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n"));
+       }}
++      onDragStart={(event) => event.preventDefault()}
++      onDrop={(event) => event.preventDefault()}
++      // a selection to the end of a line takes that line's <br> with it: like a native field, the copy leaves that last break out
+       onCopy={(event) => {
+         const el = root.current;
+         const selection = document.getSelection();
+         if (!el || !selection?.rangeCount || selection.isCollapsed) return;
+         event.preventDefault();
+-        event.clipboardData.setData("text/plain", readValueNodes(selection.getRangeAt(0).cloneContents() as unknown as ValueNode, { filler: false }));
++        event.clipboardData.setData("text/plain", readValueNodes(selection.getRangeAt(0).cloneContents() as unknown as ValueNode));
+       }}
+       onCut={(event) => {
+         const el = root.current;
+         const selection = document.getSelection();
+         if (!el || !selection?.rangeCount || selection.isCollapsed) return;
+         event.preventDefault();
+-        event.clipboardData.setData("text/plain", readValueNodes(selection.getRangeAt(0).cloneContents() as unknown as ValueNode, { filler: false }));
++        event.clipboardData.setData("text/plain", readValueNodes(selection.getRangeAt(0).cloneContents() as unknown as ValueNode));
+         document.execCommand("delete");
+       }}
+       onBlur={() => {
+         if (root.current) caret.current = caretIn(root.current);
+       }}
+     />
+   );
+ }
+ 
+ export function TextWithValues({
+diff --git a/src/components/workflow-builder.tsx b/src/components/workflow-builder.tsx
+index a03ad197..51791fab 100644
+--- a/src/components/workflow-builder.tsx
++++ b/src/components/workflow-builder.tsx
+@@ -23,21 +23,21 @@ import { StepIcon, TriggerIcon } from "@/components/workflow-icons";
+ import { ConfirmDialog, Switch } from "@/components/workflow-list";
+ import {
+   deleteWorkflow, duplicateWorkflow, moveRunsToCurrent, publishWorkflow, restoreWorkflowVersion, saveWorkflowDraft, setWorkflowEnabled,
+ } from "@/lib/actions/workflows";
+ import { FROM_NAME, listTriggers, REPLY_TO, triggerSpec } from "@/lib/automation/catalog";
+ import { fitSubject, newTriggerId, parseDefinition, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, type WorkflowTrigger, walkNodes } from "@/lib/automation/definition";
+ import { stepLabel, WEEKDAYS, windowWords } from "@/lib/automation/describe";
+ import { placeholderGaps, workflowNeeds } from "@/lib/automation/needs";
+ import { sameDefinition, testOverlay } from "@/lib/automation/flow";
+ import { AGENCY_ONLY, choiceOf, oftenNext, STEP_GROUPS, stepPicks } from "@/lib/automation/step-picker";
+-import { newTriggerParams, TRIGGER_GROUPS, triggerPicks } from "@/lib/automation/trigger-picker";
++import { newTriggerParams, TRIGGER_GROUPS, triggerPicks, triggerWorkflowName } from "@/lib/automation/trigger-picker";
+ import type { loadWorkflow } from "@/lib/automation/load";
+ import { type DescribeNames, describeNames, SUBJECT_TYPES } from "@/lib/automation/registry";
+ 
+ // The workflow builder (engine Task 13; laid out again in Task 95e–95h, direction §2.3). One sticky header holds the name (Rename), the
+ // status in words, the save state, Test with a contact, Publish, the on/off switch (owners and admins) and a menu (Duplicate, Add
+ // contacts, Delete); under it the tabs Build, Settings, Run log and Versions. Build draws the flow (flow.tsx): the trigger card, then the
+ // steps as one-line cards on a line with a "+" on every gap. A card opens its fields in the side panel (step-panel.tsx). Every change saves
+ // itself (useAutoSave). Publishing is for owners and admins; its problems show on the cards they belong to, with a summary that takes focus.
+ 
+ type Data = Awaited<ReturnType<typeof loadWorkflow>>;
+@@ -161,21 +161,24 @@ function Editor({
+   }, []);
+ 
+   const pick = (list: ListRef, index: number, place: string) => setView({ kind: "pick", list, index, place, seq: ++seq.current });
+   // an empty workflow opens with the step picker on its one "+" (beside the flow; a phone shows the "+" and its sentence instead of a sheet
+   // it did not ask for); a blank draft first asks what starts it
+   const blank = !chose && def.nodes.length === 0 && def.triggers.length === 1 && def.triggers[0]!.kind === "manual";
+   const opened = useRef(false);
+   useEffect(() => {
+     if (opened.current) return;
+     opened.current = true;
+-    if (wide && !testing && !blank && initial.nodes.length === 0 && tab === "build") pick({ parent: null, slot: "nodes" }, 0, "Right after the trigger.");
++    // read the width here, not `wide`: on a hard load that is the server's guess (true) until hydration, and a phone would get a sheet it
++    // did not ask for (95-3 review m5)
++    const besideFlow = window.matchMedia("(min-width: 1100px)").matches;
++    if (besideFlow && !testing && !blank && initial.nodes.length === 0 && tab === "build") pick({ parent: null, slot: "nodes" }, 0, "Right after the trigger.");
+     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on the first load
+   }, []);
+ 
+   const clearError = (id: string) => setErrors((current) => (id in current ? Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)) : current));
+   const setNodes = (change: (nodes: WorkflowNode[]) => WorkflowNode[]) => setDef((current) => ({ ...current, nodes: change(current.nodes) }));
+   const selected = view && (view.kind === "step" || view.kind === "trigger") ? view.id : null;
+   const open = (id: string) => {
+     setView(def.triggers.some((t) => t.id === id) ? { kind: "trigger", id } : { kind: "step", id });
+     focusPanel.current = true;
+   };
+@@ -401,20 +404,23 @@ function Editor({
+       label: "What starts this workflow?",
+       body: (
+         <>
+           <PanelHead title="What starts this workflow?" sub="Pick one. You add the steps next." headingRef={panelHeading} onClose={closePanel} />
+           <Picker
+             label="What can start it"
+             items={triggerItems}
+             groups={TRIGGER_GROUPS}
+             placeholder="Search, like “stage” or “reply”"
+             onPick={(kind) => {
++              // a blank draft still named after "You start it" takes the name of what now starts it (95-3 review m8)
++              const before = def.triggers.find((t) => t.id === id)?.kind;
++              if (before && name.trim() === triggerWorkflowName(before)) setName(triggerWorkflowName(kind));
+               setTriggers((triggers) =>
+                 triggers.map((t) => (t.id === id ? { id, kind, params: newTriggerParams(kind), ...(triggerSpec(kind)?.subjects.includes("contact") && t.filter ? { filter: t.filter } : {}) } : t)),
+               );
+               clearError(id);
+               setChose(true);
+               setView({ kind: "trigger", id });
+               focusPanel.current = true;
+             }}
+           />
+         </>
+@@ -529,27 +535,36 @@ function Editor({
+                 <p className="mx-auto flex w-full max-w-[44rem] items-start gap-2 rounded-lg border border-info/30 bg-info-soft px-4 py-3 text-sm">
+                   <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-info" />
+                   <span>
+                     <b className="font-semibold">Added as a draft.</b> Read it, test it, then publish. Nothing runs until it is switched on.
+                   </span>
+                 </p>
+               )}
+               {overlay && tested && (
+                 <section aria-label="Test result" className="mx-auto flex w-full max-w-[44rem] flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-info/30 bg-info-soft px-4 py-3 text-sm">
+                   <Play aria-hidden="true" className="size-4 shrink-0 text-info" />
+-                  <p className="min-w-0 flex-1 [overflow-wrap:anywhere]">
++                  <p className="min-w-0 flex-1 basis-56 [overflow-wrap:anywhere]">
+                     <b className="font-semibold">Test with {tested.result.name}.</b> Each step says what it would do. Nothing was sent or changed.
+                   </p>
+                   <AppLink href={`/clients/${clientId}/workflows/${workflow.id}/runs?run=${tested.result.run}#timeline`} className="font-medium">
+                     Open in run log
+                   </AppLink>
+-                  <Button type="button" variant="ghost" size="sm" onClick={() => setTested(null)}>
++                  <Button
++                    type="button"
++                    variant="ghost"
++                    size="sm"
++                    onClick={() => {
++                      setTested(null);
++                      // the button goes with the strip: focus goes to where a new test starts (95-3 review m3)
++                      requestAnimationFrame(() => document.getElementById("builder-test")?.focus());
++                    }}
++                  >
+                     Clear the test
+                   </Button>
+                 </section>
+               )}
+               <div className="flow">
+                 <CardError id="workflow-error" message={errors.workflow} />
+                 <TriggerCard />
+                 <FlowList key={revision} list={{ parent: null, slot: "nodes" } satisfies ListRef} nodes={def.nodes} label="Steps" />
+                 {def.nodes.length === 0 && <p className="flow-hint">Add the first step. Most businesses start with a text.</p>}
+                 <span aria-hidden="true" className="flow-line" />
+@@ -691,21 +706,24 @@ function BuilderHeader({
+     requestAnimationFrame(() => renameButton.current?.focus());
+   };
+   const nextVersion = (data.versions[0]?.version ?? 0) + 1;
+   // the dialog closes at once; a refusal shows on the cards and in the summary, as before (publish), and a switch that could not go on says why
+   async function publishAnd(switchOn: boolean) {
+     publishDialog.current?.close();
+     const version = await onPublish();
+     if (version === null || !switchOn) return;
+     const refused = await turn(true);
+     if (refused === null) setPublished(`Published version ${version} and switched it on`);
+-    else setSaid(`Published version ${version}, but it was not switched on: ${refused}`);
++    else {
++      setSaid(`Published version ${version}, but it was not switched on: ${refused}`);
++      setError(null); // said in the header; the next Turn on or Delete question starts clean (95-3 review m2)
++    }
+   }
+ 
+   return (
+     <div ref={headRef} data-builder-head className="sticky top-0 z-20 -mx-4 border-b bg-card px-4 pt-3 md:-mx-8 md:px-8">
+       <BackLink href={`/clients/${clientId}/workflows`} label="Workflows" />
+       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 pt-1 pb-3">
+         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5 max-md:basis-full">
+           <span className="flex min-w-0 items-start gap-1.5">
+           <h1 className={renaming ? "sr-only" : "font-heading text-2xl leading-8 font-medium tracking-[-0.01em] [overflow-wrap:anywhere]"}>{title}</h1>
+           {renaming ? (
+@@ -864,29 +882,30 @@ function BuilderHeader({
+         >
+           <h2 id={publishTitle} className="section-title">
+             Publish version {nextVersion}?
+           </h2>
+           <div className="mt-2 flex flex-col gap-3 text-sm">
+             <p>
+               {on
+                 ? "New runs use it at once. Contacts already in it stay on their version until you move them (Versions)."
+                 : "It becomes the version that runs. Nothing is sent until the workflow is switched on."}
+             </p>
++            {!on && <p>Switched on, it will send real messages to customers who match.</p>}
+             {missing.length > 0 && (
+               <div className="flex flex-col gap-1.5 rounded-md border border-warning/30 bg-warning-soft px-3 py-2.5">
+                 <p className="font-medium text-warning">Still to set up</p>
+                 <ul aria-label="Still to set up" className="flex list-disc flex-col gap-0.5 pl-5">
+                   {missing.map((need) => (
+                     <li key={need}>{need}</li>
+                   ))}
+                 </ul>
+-                <p className="text-muted-foreground">You can publish now. Until then those steps wait, or go another way as each line says.</p>
++                <p className="text-muted-foreground">You can publish now. Until then those steps cannot send; each line says what happens instead.</p>
+               </div>
+             )}
+           </div>
+           <div className="mt-5 flex flex-wrap justify-end gap-2">
+             <Button type="button" variant="outline" disabled={publishing || busy} onClick={() => publishDialog.current?.close()}>
+               Cancel
+             </Button>
+             {on ? (
+               <Button type="button" disabled={publishing || busy} onClick={() => void publishAnd(false)}>
+                 Publish
+diff --git a/src/lib/automation/flow.ts b/src/lib/automation/flow.ts
+index 76d79884..2e181897 100644
+--- a/src/lib/automation/flow.ts
++++ b/src/lib/automation/flow.ts
+@@ -1,14 +1,14 @@
+ // The words and helpers the builder's flow draws with (Task 95f, 95h; direction §2.3): a step's values as chips, a value put in at the caret,
+ // a sample preview, the wait pill's words and the lanes a step splits into. No server imports: the builder (a client component) reads it.
+ // The stored text never changes shape: a value is always {{key}}.
+-import type { WorkflowDefinition, WorkflowNode } from "./definition";
++import { inApprovalTimeout, type WorkflowDefinition, type WorkflowNode } from "./definition";
+ import { duration, recurringWords } from "./describe";
+ import { PLACEHOLDERS, placeholderFamily } from "./placeholders";
+ 
+ // ---------------------------------------------------------------- values
+ 
+ /** A piece of a text: words as typed, or a value by its short label. */
+ export type ValuePart = { text: string } | { key: string; label: string };
+ 
+ // The chip says less than the menu: "First name" beside a contact's message, not "Contact first name".
+ const SHORT: Record<string, string> = { "contact.first_name": "First name", "contact.last_name": "Last name" };
+@@ -70,37 +70,48 @@ export type ValueNode = {
+   nodeName: string;
+   textContent: string | null;
+   childNodes: ArrayLike<ValueNode>;
+   getAttribute?(name: string): string | null;
+ };
+ 
+ /** The editor's nodes as the stored text. In the editor itself (`filler`, the default) its last <br> only holds an empty last line open
+  *  and is not part of the text; in a copied selection it is. <div> and <p> lines a browser made start a new line. */
+ export function readValueNodes(root: ValueNode, { filler = true }: { filler?: boolean } = {}): string {
+   let out = "";
++  let broke = false; // the last thing read was a <br>'s line break: a <div> line right after it starts no further line
+   const read = (node: ValueNode, last: boolean) => {
+     if (node.nodeType === 3) {
+-      out += (node.textContent ?? "").replace(/ /g, " ");
++      if (node.textContent) broke = false;
++      // a browser's own line break in a pre-wrap field is "\n" text; at the very end it adds one more to hold the new line open, as a
++      // <br> would (the filler rule). The no-break space a browser types for a space is a space.
++      const words = (node.textContent ?? "").replace(/\u00a0/g, " ");
++      out += filler && last && words.endsWith("\n") ? words.slice(0, -1) : words;
+       return;
+     }
+     if (node.nodeType !== 1 && node.nodeType !== 11) return;
+     const value = node.getAttribute?.("data-value");
+     if (value) {
+       out += value;
++      broke = false;
+       return;
+     }
+     if (node.nodeName === "BR") {
+-      if (!(filler && last)) out += "\n";
++      if (!(filler && last)) {
++        out += "\n";
++        broke = true;
++      }
+       return;
+     }
++    // each <div> or <p> line a browser made is a line of its own, an empty one (<div><br></div>) too (review I1)
+     const block = ["div", "p"].includes(node.nodeName.toLowerCase());
+-    if (block && out !== "" && !out.endsWith("\n")) out += "\n";
++    if (block && out !== "" && !broke) out += "\n";
++    if (block) broke = false;
+     const kids = Array.from(node.childNodes);
+     kids.forEach((kid, i) => read(kid, i === kids.length - 1 && (block || last)));
+   };
+   const kids = Array.from(root.childNodes);
+   kids.forEach((kid, i) => read(kid, i === kids.length - 1));
+   return out;
+ }
+ 
+ /** {{key}} put in place of the selection from `start` to `end` (a caret past the end appends), and where the caret goes after it. */
+ export function insertValue(text: string, start: number, end: number, key: string): { text: string; caret: number } {
+@@ -193,51 +204,66 @@ export function laneLabels(node: WorkflowNode): Lane[] {
+       return node.paths.map((path, i): Lane => ({ slot: `path:${i}`, label: `${path.label.trim() || `Path ${i + 1}`} · ${path.percent}%`, tone: "neutral" }));
+     case "action":
+       return node.on_fail?.mode === "path" ? [{ slot: "on_fail", label: "If it fails", tone: "no" }] : [];
+     case "approval":
+       return [{ slot: "on_timeout", label: `If no one approves in ${node.timeout_hours} hours`, tone: "no" }];
+     default:
+       return [];
+   }
+ }
+ 
++/** How a lane's own steps end, as the engine runs them (step.ts): "stop" (End the workflow; or Go back, in an approval's "no one
++ *  approves" lane, to a step outside it: the run ends), "back" (Go back: up to its limit, then on to what follows the lane), else
++ *  "on" (the lane joins the line again; an approval's lane ends there). */
++export function laneEnd(def: Pick<WorkflowDefinition, "nodes">, nodes: WorkflowNode[]): "stop" | "back" | "on" {
++  const last = nodes.at(-1);
++  if (last?.type === "exit") return "stop";
++  if (last?.type !== "go_to") return "on";
++  return inApprovalTimeout(def, last.id) && !inApprovalTimeout(def, last.target) ? "stop" : "back";
++}
++
+ // ---------------------------------------------------------------- changes not published
+ 
+ const sorted = (value: unknown): unknown =>
+   Array.isArray(value)
+     ? value.map(sorted)
+     : typeof value === "object" && value !== null
+       ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, sorted((value as Record<string, unknown>)[key])]))
+       : value;
+ 
+ /** Whether two definitions say the same, whatever order their keys are in (an edit can put a key back last). */
+ export const sameDefinition = (a: unknown, b: unknown): boolean => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+ 
+ // ---------------------------------------------------------------- a test run on the flow (Task 95j)
+ 
+ type TestLine = { nodeId: string; kind: string; text: string; reason?: string; detail?: Record<string, string | number | boolean>; rendered?: { subject?: string; body: string } };
+ 
+ /** A test run drawn on the flow: what each step would do (its first visit; a message by its own words) and, for a step that splits the
+  *  line, the lane the test took (a lane's slot, null for the line going on: "They replied", "The conditions are met"). */
+-export function testOverlay(steps: TestLine[]): { said: Record<string, string>; lane: Record<string, string | null> } {
++const WARNS = new Set(["failed", "step_failed", "held", "blocked", "paused"]);
++
++/** …and `warn`: the steps whose line says it would fail, be held or not go out (drawn in the warning tone, 95-3 review m10). */
++export function testOverlay(steps: TestLine[]): { said: Record<string, string>; lane: Record<string, string | null>; warn: Record<string, true> } {
+   const said: Record<string, string> = {};
+   const lane: Record<string, string | null> = {};
++  const warn: Record<string, true> = {};
+   for (const step of steps) {
+     if (!step.nodeId) continue;
++    if (!(step.nodeId in said) && WARNS.has(step.kind)) warn[step.nodeId] = true;
+     if (!(step.nodeId in said))
+       said[step.nodeId] =
+         step.kind === "step_done" && step.rendered
+           ? step.rendered.subject !== undefined
+             ? `Would send the email “${step.rendered.subject}”`
+             : `Would send: ${step.rendered.body}`
+           : step.text;
+     if (step.nodeId in lane) continue;
+     const branch = step.detail?.branch;
+     if (step.kind === "resumed" && step.reason === "WAIT_TIMEOUT") lane[step.nodeId] = "on_timeout";
+     else if (step.kind === "resumed" && step.reason === "CONDITION_WAIT") lane[step.nodeId] = null;
+     else if (step.kind === "branch" && step.detail?.split === true && typeof branch === "number") lane[step.nodeId] = `path:${branch}`;
+     else if (step.kind === "branch" && typeof branch === "number") lane[step.nodeId] = `branch:${branch}`;
+     else if (step.kind === "branch" && branch === "else") lane[step.nodeId] = "else";
+     else if (step.kind === "step_failed" && step.detail?.then === "path") lane[step.nodeId] = "on_fail";
+   }
+-  return { said, lane };
++  return { said, lane, warn };
+ }
+diff --git a/src/lib/automation/gallery.ts b/src/lib/automation/gallery.ts
+index abc106a8..2610be22 100644
+--- a/src/lib/automation/gallery.ts
++++ b/src/lib/automation/gallery.ts
+@@ -4,20 +4,21 @@
+ // pack in the packs table (EN64), never from the browser.
+ import { z } from "zod";
+ import { actionSpec, triggerSpec } from "./catalog";
+ import { type BranchWhen, CONDITION_FIELDS, describeWhen } from "./conditions";
+ import { isStatusOnly } from "./content";
+ import { childLists, parseDefinition, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
+ import { duration, recurringWords, stepLabel } from "./describe";
+ import { neededConnectors } from "./needs";
+ import { PLACEHOLDERS, placeholderFamily } from "./placeholders";
+ import { publishErrors } from "./publish-check";
++import { AGENCY_ONLY } from "./step-picker";
+ import type { DescribeNames, Needs } from "./registry";
+ 
+ /** The heading of the templates every base pack has (so every client's pack has them). */
+ export const EVERY_BUSINESS = "For every business";
+ 
+ /** A row of the packs table, or a pack read from the files: its key, its name and its whole (merged) definition, read here as it is. */
+ export type GalleryPack = { key: string; name: string; definition: unknown };
+ 
+ type PackPipeline = { key: string; name: string; stages: { key: string; name: string }[] };
+ type PackField = { object: string; key: string; label: string; type: string };
+@@ -135,20 +136,25 @@ export function galleryFrom(packs: GalleryPack[]): GalleryTemplate[] {
+   return build(packs, null);
+ }
+ 
+ /** What a client on `packKey` may browse and add: every template but those only the funding and credit repair packs have, which only their
+  *  own clients see (EN82: funding talk never goes to another client's customers). Where the client's own pack has its own version of a
+  *  template, that version is the one shown and added. */
+ export function galleryFor(packs: GalleryPack[], packKey: string | null): GalleryTemplate[] {
+   return build(packs, packKey).filter((t) => !t.packKeys.every((key) => isStatusOnly(key)) || (packKey !== null && t.packKeys.includes(packKey)));
+ }
+ 
++/** A template built on the agency's billing of its clients (its trigger or a step is agency-only): only for the agency's own client
++ *  (95-3 review m7, as the pickers, M4). */
++export const agencyOnly = (t: Pick<GalleryTemplate, "definition">): boolean =>
++  t.definition.triggers.some((trigger) => AGENCY_ONLY.has(trigger.kind)) || walkNodes(t.definition).some(({ node }) => node.type === "action" && AGENCY_ONLY.has(node.kind));
++
+ // ---------------------------------------------------------------- in sentences
+ 
+ const lowerFirst = (text: string) => (/^[A-Z](?![A-Z])/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text); // a word in capitals stays
+ const paramsOf = (params: unknown): Record<string, unknown> => (typeof params === "object" && params !== null && !Array.isArray(params) ? (params as Record<string, unknown>) : {});
+ 
+ // A value in a step's text, by its label: "{{contact.first_name}}" reads "[Contact first name]".
+ const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
+ const labelled = (text: string) =>
+   text.replace(PLACEHOLDER, (_match, inner: string) => {
+     const key = inner.trim();
+diff --git a/src/lib/automation/load.ts b/src/lib/automation/load.ts
+index 96af5587..66fbcff8 100644
+--- a/src/lib/automation/load.ts
++++ b/src/lib/automation/load.ts
+@@ -5,21 +5,21 @@ import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
+ import { getClient, getClientPowers, one, row, rows } from "@/lib/data/load";
+ import { getClientTeam } from "@/lib/data/team";
+ import { formatDateTime, relativeTime } from "@/lib/format";
+ import { CAPABILITIES, isPaymentProvider } from "@/lib/payments/capabilities";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ import { addDays, wallClockToIso } from "@/lib/time";
+ import { triggerSpec } from "./catalog";
+ import { isStatusOnly } from "./content";
+ import { parseDefinition, type WorkflowDefinition, walkNodes } from "./definition";
+ import { bulkState, describeEvent, FORMER_MEMBER, reasonText, reviewSubject, runStatus, startReason, stepLabel, stepName } from "./describe";
+-import { type GalleryTemplate, galleryFor, latestPacks, packTemplateKeys, recordNeeds, startsWords, whenWords } from "./gallery";
++import { agencyOnly, type GalleryTemplate, galleryFor, latestPacks, packTemplateKeys, recordNeeds, startsWords, whenWords } from "./gallery";
+ import { GOALS, type Goal, templateGoal } from "./goals";
+ import { connectionProviders, emailReady, type NeedsStatus, placeholderGaps, type Sending, workflowHints, workflowNeeds } from "./needs";
+ import type { PlaceholderContext } from "./placeholders";
+ import type { DescribeNames } from "./registry";
+ 
+ // What the Workflows list and the builder read, through row-level security: a member sees the workflows of the clients they reach.
+ // Decides what to show only; the database enforces who may publish and switch.
+ 
+ type Supabase = Awaited<ReturnType<typeof createServerSupabase>>;
+ // field_list: an outbound endpoint's allow-list (EN57); a step sends only the values ticked on it as well
+@@ -188,29 +188,30 @@ export type ReadyMade = {
+   needs: string[];
+   state: CardState;
+ };
+ 
+ // The start page's ready-made workflows (Task 95c), from the newest version of each pack (EN64): `own` are those of the client's pack (every
+ // template for a client on no pack), by goal; `other` every other pack's (EN82 keeps funding's and credit repair's to their own clients),
+ // which any member may still add (EN81). Each says what it needs for this client: the connections and business values the list checks, and
+ // the pipelines and fields it names that the client lacks.
+ export async function loadReadyMade(clientId: number): Promise<{ packName: string | null; own: ReadyMade[]; other: ReadyMade[] }> {
+   const supabase = await createServerSupabase();
+-  const [client, packRows, facts, pipelineRows, stageRows, fieldRows, keyedRows] = await Promise.all([
++  const [client, packRows, facts, pipelineRows, stageRows, fieldRows, keyedRows, agencyOwn] = await Promise.all([
+     getClient(clientId),
+     supabase.from("packs").select("key, version, name, definition"),
+     clientFacts(supabase, clientId),
+     supabase.from("pipelines").select("id, key").eq("client_id", clientId),
+     supabase.from("pipeline_stages").select("pipeline_id, key").eq("client_id", clientId),
+     supabase.from("field_definitions").select("object, key").eq("client_id", clientId),
+     // the client's workflows made from a template, in Deleted too: a deleted workflow keeps its key for 90 days (Task 78)
+     supabase.from("workflows").select("id, key, enabled, deleted_at").eq("client_id", clientId).not("key", "is", null),
++    isAgencyOwnClient(supabase, clientId),
+   ]);
+   const packs = latestPacks(rows(packRows, "load the templates"));
+   const stages = rows(stageRows, "load the stages");
+   const records = {
+     pipelines: rows(pipelineRows, "load the pipelines").map((p) => ({ key: p.key, stages: stages.filter((s) => s.pipeline_id === p.id).map((s) => s.key) })),
+     fields: rows(fieldRows, "load the custom fields"),
+   };
+   const keyed = new Map(rows(keyedRows, "load the workflows").map((w) => [w.key, w]));
+   const stateOf = (key: string): CardState => {
+     const found = keyed.get(key);
+@@ -227,21 +228,22 @@ export async function loadReadyMade(clientId: number): Promise<{ packName: strin
+       when: words?.when ?? "",
+       rest: words?.rest ?? startsWords(t.triggers),
+       size: `${count} ${count === 1 ? "step" : "steps"}`,
+       trigger: t.definition.triggers[0]?.kind ?? "",
+       strip: t.definition.nodes.map((node) => (node.type === "action" ? node.kind : node.type)),
+       steps: t.steps,
+       needs: [...workflowNeeds(t.definition, { ...facts.status, gaps: placeholderGaps(t.definition, facts.context) }), ...recordNeeds(t, records)],
+       state: stateOf(t.key),
+     };
+   };
+-  const templates = galleryFor(packs, client.pack_key);
++  // the agency's billing templates only for the agency's own client (95-3 review m7)
++  const templates = galleryFor(packs, client.pack_key).filter((t) => agencyOwn || !agencyOnly(t));
+   const mine = (t: GalleryTemplate) => client.pack_key === null || t.packKeys.includes(client.pack_key);
+   const rank = (c: ReadyMade) => (c.goal ? GOALS.indexOf(c.goal) : GOALS.length);
+   return {
+     packName: packs.find((pack) => pack.key === client.pack_key)?.name ?? null,
+     own: templates.filter(mine).map(card).sort((a, b) => rank(a) - rank(b)),
+     other: templates.filter((t) => !mine(t)).map(card),
+   };
+ }
+ 
+ /** The list's "n more ready-made workflows" (95-1 review M3): the templates of the newest version of the client's pack (picked in SQL, one
+diff --git a/src/lib/automation/step-picker.ts b/src/lib/automation/step-picker.ts
+index 90c35e69..24811bbd 100644
+--- a/src/lib/automation/step-picker.ts
++++ b/src/lib/automation/step-picker.ts
+@@ -11,21 +11,21 @@ import type { Sending } from "./needs";
+ export const STEP_GROUPS = ["Send a message", "Wait or decide", "Update records", "Get paid", "Connected apps"] as const;
+ export type StepGroup = (typeof STEP_GROUPS)[number];
+ 
+ /** A step and a trigger only the agency's own client (agencies.alert_client_id) can use: its billing of its clients (Task 25). */
+ export const AGENCY_ONLY = new Set(["stripe.invoice_pay_link", "agency.payment_failed"]);
+ 
+ type Words = { group: StepGroup; title: string; does: string; also?: string };
+ 
+ // The steps that shape the flow, then every action of the catalog by its choice ("action:<kind>"), in the order the picker lists them.
+ const PICKS: Record<string, Words> = {
+-  "action:send_sms": { group: "Send a message", title: "Send a text", does: "A text from your business number. It goes as an email until texting is set up.", also: "sms message phone" },
++  "action:send_sms": { group: "Send a message", title: "Send a text", does: "A text from your business number. Add an email to send when a text cannot go.", also: "sms message phone" },
+   "action:send_email": { group: "Send a message", title: "Send an email", does: "From your connected email, with your from name and reply-to address.", also: "mail message" },
+   "action:signing.send": { group: "Send a message", title: "Send a document to sign", does: "A signing link for a document template, with reminders.", also: "contract signature esign e-sign" },
+   "action:internal_notice": { group: "Send a message", title: "Notify the team", does: "A task, an email or an alert in the app for the owner or someone you pick.", also: "alert staff internal notification" },
+   "action:digest.send": { group: "Send a message", title: "Send the daily summary", does: "One email a day to owners and admins with what happened.", also: "digest report" },
+   wait: { group: "Wait or decide", title: "Wait", does: "For a set time, until a day and hour, or until they reply.", also: "delay pause timer" },
+   if_else: { group: "Wait or decide", title: "If / else", does: "Go one way or another based on their details.", also: "branch condition if else" },
+   split: { group: "Wait or decide", title: "Split the traffic", does: "Send a share down each path to compare two versions.", also: "ab a/b test random percent" },
+   go_to: { group: "Wait or decide", title: "Go back to an earlier step", does: "Repeat steps, up to a number of times you choose.", also: "loop repeat jump goto" },
+   exit: { group: "Wait or decide", title: "End the workflow", does: "Stop here for this contact.", also: "stop finish exit end" },
+   "action:create_task": { group: "Update records", title: "Create a task", does: "A to-do for your team, with a due time.", also: "todo to-do reminder follow up call" },
+diff --git a/tests/e2e/workflows.spec.ts b/tests/e2e/workflows.spec.ts
+index f0290b55..e555bc44 100644
+--- a/tests/e2e/workflows.spec.ts
++++ b/tests/e2e/workflows.spec.ts
+@@ -127,20 +127,24 @@ test.describe.serial("workflows", () => {
+   test("a client with no workflows says so", async ({ page }) => {
+     const bare = `${CLIENT} bare`;
+     await deleteClientsNamed(bare);
+     const bareId = await createClientAsAdmin(bare);
+     try {
+       await loginWithMfa(page, owner);
+       await open(page, `/clients/${bareId}/workflows`);
+       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
+       await expect(page.getByText("Nothing runs on its own yet. Pick what should.")).toBeVisible();
+       await expect(page.getByRole("table")).toHaveCount(0);
++      // nothing to filter yet (95-3 review m9), and no ready-made workflow on the agency's billing (m7)
++      await expect(page.getByRole("searchbox", { name: /Search workflows/ })).toHaveCount(0);
++      await expect(page.getByRole("link", { name: /^All/ })).toHaveCount(0);
++      await expect(page.getByText("Recover a client's failed payment")).toHaveCount(0);
+       await expect(page.getByRole("main").getByRole("link", { name: "New workflow" })).toHaveAttribute("href", `/clients/${bareId}/workflows/new`);
+     } finally {
+       await deleteClientsNamed(bare);
+     }
+   });
+ 
+   test("an owner creates a workflow, adds two steps, and the draft saves itself", async ({ page }) => {
+     await loginWithMfa(page, owner);
+     await open(page, `/clients/${clientId}`);
+     // the menu item's name carries its needs-attention count when there is one (Task 96 review M11)
+@@ -469,21 +473,21 @@ test.describe.serial("workflows", () => {
+     // the message as Wendy would read it; nothing is connected to send email for this client, so it would not go
+     await expect(steps.nth(2)).toContainText("Would fail: nothing is connected to send this. A task would be made: «Email not sent: nothing is connected to send this. Contact them another way.»");
+     await expect(steps.nth(2).locator("blockquote")).toHaveText("Subject: Thanks for your requestHi Wendy, we got your request.");
+     await expect(steps.nth(3)).toHaveText("The run would end here.");
+     await expect(panel.getByText("Nothing was sent or changed.")).toBeVisible();
+     expect(page.url()).not.toContain("Wen");
+ 
+     // the test is in the run log, marked Test, and nothing happened to Wendy
+     await page.getByRole("link", { name: "Run log", exact: true }).click();
+     // Task 95l: the run log is a tab of the workflow, under its name (the builder has the same h1: wait for the run log's address)
+-    await expect(page).toHaveURL(/\/runs$/);
++    await expect(page).toHaveURL(/\/runs$/, { timeout: 15_000 }); // a fresh dev server compiles the page on its first visit
+     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lead follow-up");
+     await expect(page.getByRole("navigation", { name: "Workflow" }).getByRole("link", { name: "Run log" })).toHaveAttribute("aria-current", "page");
+     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /Wendy Tester/ }) });
+     await expect(row.getByRole("rowheader")).toHaveText("Wendy TesterTest");
+     await expect(row.getByRole("cell").nth(1)).toHaveText("Test finished: nothing was sent");
+     await expect(row.getByRole("cell").nth(2)).toHaveText("Test run"); // why it started
+     await row.getByRole("link", { name: "Wendy Tester" }).click();
+     const timeline = page.getByRole("region", { name: /^Timeline: Wendy Tester/ });
+     await expect(timeline.getByRole("listitem")).toHaveText([
+       /Started \(by e2e-workflows-owner@example\.com\)$/,
+@@ -547,22 +551,30 @@ test.describe.serial("workflows", () => {
+     await removing.getByRole("button", { name: "Remove" }).click();
+     await expect(page.getByRole("status")).toHaveText("1 run removed.");
+     await expect(page.getByRole("status")).toBeFocused();
+     await expect(page.getByText("No runs match.")).toBeVisible();
+ 
+     await seedFailedRuns(clientId, workflowId, 3);
+     await page.reload();
+     await hydrated(page);
+     // three clicks: the Failed filter (already open), Select all, Retry; then the confirmation. The actions show once a run is ticked.
+     await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
+-    await page.getByRole("checkbox", { name: "Select all runs on this page" }).check();
++    // the bar's row is kept while nothing is ticked (95-3 review m4)
++    await expect(page.getByText("Tick runs to retry, skip or remove them.")).toBeVisible();
++    const tickAll = page.getByRole("checkbox", { name: "Select all runs on this page" });
++    await tickAll.check();
+     await expect(page.getByRole("group", { name: "Selected runs" })).toContainText("3 selected");
++    // Clear the selection goes with the bar: focus goes to the page's tick (m3)
++    await page.getByRole("button", { name: "Clear the selection" }).click();
++    await expect(tickAll).toBeFocused();
++    await expect(tickAll).not.toBeChecked();
++    await tickAll.check();
+     await page.getByRole("button", { name: "Retry" }).click();
+     const retrying = page.getByRole("dialog", { name: "Retry 3 runs?" });
+     await expect(retrying).toContainText("never done twice");
+     await retrying.getByRole("button", { name: "Retry" }).click();
+     await expect(page.getByRole("status")).toHaveText("3 runs will try again.");
+     await expect(page.getByText("No runs match.")).toBeVisible();
+     expect(page.url()).toMatch(/\/runs\?status=failed$/);
+   });
+ 
+   test("finding a contact's runs keeps the name out of the URL", async ({ page }) => {
+@@ -1109,20 +1121,25 @@ test.describe.serial("workflows", () => {
+   // Review I1 (EN203): on a phone the panel is a modal sheet; Personalize and the step's menu open inside it, so a value goes in by touch or
+   // keyboard and the step moves without Alt+arrows.
+   test("at 375 px a text step's sheet puts in a value with Personalize and moves the step with its menu", async ({ page }) => {
+     await loginWithMfa(page, owner);
+     await open(page, `/clients/${clientId}/workflows`);
+     await newWorkflow(page, "Phone welcome");
+     await page.setViewportSize({ width: 375, height: 812 });
+     // the step picker that opened beside the flow is a sheet now; Escape closes it
+     await page.keyboard.press("Escape");
+     await expect(page.getByRole("dialog")).toHaveCount(0);
++    // loaded on a phone, the empty workflow never opens the picker's sheet by itself (95-3 review m5)
++    await page.reload();
++    await hydrated(page);
++    await expect(page.getByRole("button", { name: "Add a step at the start", exact: true })).toBeVisible();
++    await expect(page.getByRole("dialog")).toHaveCount(0);
+     await addStep(page, "first", "Wait");
+     await page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step/ }).last().click();
+     await pickStep(page, "Send a text");
+     // on a phone a new card takes focus and says it opens a dialog; pressing it opens the sheet
+     const text = card(page, "Step 2: Send text");
+     await expect(text).toBeFocused();
+     await expect(text).toHaveAttribute("aria-haspopup", "dialog");
+     await text.click();
+     const sheet = page.getByRole("dialog", { name: "Step 2: Send text" });
+     const body = sheet.getByLabel("Message", { exact: true });
+@@ -1137,20 +1154,23 @@ test.describe.serial("workflows", () => {
+     expect(await value.evaluate((el) => !!el.closest("dialog"))).toBe(true); // inside the sheet, not behind it
+     await value.click();
+     await expect(body).toHaveText("Hi First name, welcome.");
+     await expect(body).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.");
+     await expect(body).toBeFocused();
+     // the step's menu opens in the sheet too, and moves the step up
+     await sheet.getByRole("button", { name: "More for step 2" }).click();
+     await page.getByRole("menuitem", { name: "Move up" }).click();
+     await expect.poll(() => cardNames(page)).toEqual(["Trigger 1: Started from a contact", "Step 1: Send text", "Step 2: Wait"]);
+     await expect(page.getByRole("dialog", { name: "Step 1: Send text" })).toBeVisible();
++    // the menu's fade-out must be over: axe reads a half-faded menu item as low contrast (seen twice in 95-3)
++    await expect(page.getByRole("menu")).toHaveCount(0);
++    await page.waitForTimeout(300);
+     await axe(page);
+     await page.keyboard.press("Escape");
+     await expect(card(page, "Step 1: Send text")).toBeFocused();
+     await saved(page);
+     // the stored text keeps the value's key
+     await page.reload();
+     await hydrated(page);
+     await card(page, "Step 1: Send text").click();
+     await expect(page.getByRole("dialog", { name: "Step 1: Send text" }).getByLabel("Message", { exact: true })).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.");
+   });
+@@ -1184,28 +1204,41 @@ test.describe.serial("workflows", () => {
+     await expect(body).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.\nReply STOP to opt out.");
+     // copy the first line (with its chip) and paste it at the end: the chip comes back as a chip
+     await page.keyboard.press("Control+Home");
+     await page.keyboard.press("Shift+End");
+     await page.keyboard.press("Control+c");
+     await page.keyboard.press("Control+End");
+     await page.keyboard.press("Enter");
+     await page.keyboard.press("Control+v");
+     await expect(body).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.\nReply STOP to opt out.\nHi {{contact.first_name}}, welcome.");
+     await expect(body.locator(".value-chip")).toHaveCount(2);
++    // a pasted message with a blank line keeps it, exactly (review I1)
++    await page.evaluate(() => navigator.clipboard.writeText("x\n\nThanks"));
++    await page.keyboard.press("Control+End");
++    await page.keyboard.press("Enter");
++    await page.keyboard.press("Control+v");
++    await expect(body).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.\nReply STOP to opt out.\nHi {{contact.first_name}}, welcome.\nx\n\nThanks");
++    // dragging words inside the field neither moves nor deletes them (review m6)
++    const words = body.getByText("Reply STOP to opt out.");
++    await words.selectText();
++    await words.dragTo(body, { targetPosition: { x: 4, y: 4 } });
++    await expect(body).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.\nReply STOP to opt out.\nHi {{contact.first_name}}, welcome.\nx\n\nThanks");
+     await saved(page);
+     await axe(page);
+     // the stored draft keeps the codes after a reload, and the field shows chips again
+     await page.reload();
+     await hydrated(page);
+     const again = (await openCard(page, "Step 1: Send text")).getByRole("textbox", { name: "Message", exact: true });
+-    await expect(again).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.\nReply STOP to opt out.\nHi {{contact.first_name}}, welcome.");
+-    await expect(again).toHaveText("Hi First name, welcome.Reply STOP to opt out.Hi First name, welcome.");
++    await expect(again).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.\nReply STOP to opt out.\nHi {{contact.first_name}}, welcome.\nx\n\nThanks");
++    await expect(again).toHaveText("Hi First name, welcome.Reply STOP to opt out.Hi First name, welcome.xThanks");
++    // the blank line is drawn again too: two line breaks in a row
++    expect(await again.evaluate((el) => el.innerHTML)).toContain("x<br><br>Thanks");
+     // the card reads the message with its chip (acceptance 6)
+     await expect(card(page, "Step 1: Send text").locator(".value-chip").first()).toHaveText("First name");
+   });
+ 
+   // Review m1 (EN203): focus never sits under the sticky builder header, on a desktop or a phone
+   test("a focused + or card is never hidden under the builder's header", async ({ page }) => {
+     await loginWithMfa(page, owner);
+     for (const size of [{ width: 1440, height: 600 }, { width: 390, height: 700 }]) {
+       await page.setViewportSize(size);
+       await open(page, `/clients/${clientId}/workflows/${workflowId}`);
+@@ -1759,36 +1792,45 @@ test.describe.serial("workflows", () => {
+     await keys("Enter");
+     await expect(testPanel.getByText("Nothing was sent or changed.")).toBeVisible();
+     await expect(page.getByRole("region", { name: "Test result" })).toContainText("Test with Marcus Lindqvist.");
+     await expect(text).toHaveAccessibleDescription(/Would (send: Hi Marcus, thanks for reaching out to us\.|fail: |not send: )/);
+     await expect(wait).toHaveAccessibleDescription(/Would wait for a reply until /);
+     await expect(page.getByRole("group", { name: "No reply after 1 day, 2 steps" })).toContainText("Takes the No reply after 1 day lane");
+     await expect(page.getByRole("group", { name: "They replied, goes on to the next step" })).not.toContainText("Takes the");
+     await axe(page);
+     const runLink = page.getByRole("region", { name: "Test result" }).getByRole("link", { name: "Open in run log" });
+     await expect(runLink).toHaveAttribute("href", new RegExp(`^/clients/${clientId}/workflows/\\d+/runs\\?run=\\d+#timeline$`));
++    const runHref = (await runLink.getAttribute("href"))!;
+     expect(page.url()).not.toContain("Marcus");
++    // a step the test found would fail is drawn in the warning tone (95-3 review m10)
++    await expect(page.locator(".flow-test[data-warn]").first()).toBeVisible();
++    // Clear the test goes with the strip: focus goes to Test with a contact (m3)
++    await page.getByRole("button", { name: "Clear the test" }).click();
++    await expect(page.getByRole("region", { name: "Test result" })).toHaveCount(0);
++    await expect(page.getByRole("button", { name: "Test with a contact" })).toBeFocused();
+ 
+     // acceptance 7: the publish dialog lists what is still to set up and switches it on with the publish
+-    await tabTo(page.getByRole("button", { name: "Publish", exact: true }), true);
++    await tabTo(page.getByRole("button", { name: "Publish", exact: true })); // from Test with a contact, the next button
+     await keys("Enter");
+     const dialog = page.getByRole("dialog", { name: "Publish version 1?" });
+     await expect(dialog.getByRole("list", { name: "Still to set up" }).getByRole("listitem").first()).toBeVisible();
++    await expect(dialog).toContainText("Switched on, it will send real messages to customers who match."); // 95-3 review m2
+     await axe(page);
+     await tabTo(dialog.getByRole("button", { name: "Publish and switch on" }));
+     await keys("Enter");
+     await expect(page.getByText("Published version 1 and switched it on")).toBeVisible();
+     await expect(page.getByText("On, version 1", { exact: true })).toBeVisible();
+     await expect(page.getByRole("switch", { name: "New lead follow-up is on" })).toBeChecked();
+ 
+     // the run log has the test, marked Test, and nothing was sent to Marcus
+-    await runLink.click();
++    await page.goto(runHref);
++    await hydrated(page);
+     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /Marcus Lindqvist/ }) });
+     await expect(row.getByRole("rowheader")).toHaveText("Marcus LindqvistTest");
+     await expect(page.getByRole("region", { name: /^Timeline: Marcus Lindqvist/ })).toBeVisible();
+     await open(page, `/clients/${clientId}/contacts/${marcus}`);
+     await expect(page.getByRole("region", { name: "Automations" })).toContainText("Not in any workflow yet.");
+     // switched off again, so the engine's tick at the end of this file has nothing of it to run
+     await open(page, `/clients/${clientId}/workflows`);
+     await page.getByRole("switch", { name: "New lead follow-up is on" }).click();
+     await expect(page.getByRole("switch", { name: "New lead follow-up is off" })).not.toBeChecked();
+   });
+@@ -1807,44 +1849,63 @@ test.describe.serial("workflows", () => {
+     await expect(page).toHaveURL(/\?tab=settings$/);
+     await expect(page.getByLabel("Who it runs for")).toBeVisible();
+     await page.goBack();
+     await expect(page).toHaveURL(new RegExp(`/workflows/${workflowId}$`));
+     await expect(page.getByRole("list", { name: "Steps", exact: true })).toBeVisible();
+     await page.goForward();
+     await expect(page).toHaveURL(/\?tab=settings$/);
+     await expect(page.getByLabel("Who it runs for")).toBeVisible();
+   });
+ 
+-  // 95-2 review m5: a lane that ends the run or jumps back says so, instead of a line that joins the flow again
+-  test("a lane ending in End the workflow says Stop here; one ending in Go back says where", async ({ page }) => {
++  // 95-3 review m8: a blank draft still named "Started by hand" takes the name of what is chosen to start it
++  test("a blank draft is renamed after what is chosen to start it", async ({ page }) => {
++    await loginWithMfa(page, owner);
++    await open(page, `/clients/${clientId}/workflows/new`);
++    await page.getByRole("button", { name: "You start it" }).click();
++    await expect(page).toHaveURL(/\/workflows\/\d+\?start=1$/);
++    await open(page, page.url().replace(/\?.*$/, "")); // opened again later: what starts it was never chosen in the builder
++    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Started by hand");
++    await page.getByRole("button", { name: "Trigger 1: Choose what starts this workflow" }).click();
++    await page.getByRole("listbox", { name: "What can start it" }).getByRole("option", { name: "A new lead arrives", exact: true }).click();
++    await expect(page.getByRole("heading", { level: 1 })).toHaveText("When a new lead arrives");
++    await expect(page.getByRole("complementary", { name: "Trigger 1: New lead" })).toBeVisible();
++    await saved(page);
++  });
++
++  // 95-2 review m5, 95-3 review I2: a lane that ends the run says so; one that goes back says where and how often, then joins the line
++  // again (the engine goes on after the last time, step.ts)
++  test("a lane ending in End the workflow says Stop here; one ending in Go back says where, how often, and goes on", async ({ page }) => {
+     await loginWithMfa(page, owner);
+     await open(page, `/clients/${clientId}/workflows`);
+     await newWorkflow(page, "Lane ends");
+     await addStep(page, "first", "If / else");
+     await page.getByRole("list", { name: "Steps of Path 1" }).getByRole("button", { name: /^Add a step/ }).click();
+     await pickStep(page, "End the workflow");
+     await page.getByRole("list", { name: "Steps of Everyone else" }).getByRole("button", { name: /^Add a step/ }).click();
+     await pickStep(page, "Go back to an earlier step");
+     await expect(page.getByRole("group", { name: "Path 1, 1 step" })).toContainText("Stop here");
+-    await expect(page.getByRole("group", { name: "Everyone else, 1 step" })).toContainText("Goes back to Step 1");
++    const everyone = page.getByRole("group", { name: "Everyone else, 1 step" });
++    await expect(everyone).toContainText("Goes back to Step 1, up to 3 times, then goes on");
++    await expect(everyone.locator(".flow-fill")).toHaveCount(1); // its line joins the flow below
++    await expect(page.getByRole("group", { name: "Path 1, 1 step" }).locator(".flow-fill")).toHaveCount(0);
+     await saved(page);
+   });
+ 
+   test("the start page works at 375 px and passes axe, and the old gallery address leads to it", async ({ page }) => {
+     await loginWithMfa(page, owner);
+     await page.setViewportSize({ width: 375, height: 812 });
+     await startPage(page, galleryId);
+     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+     await axe(page);
+     // every preview open
+     for (const preview of await page.getByRole("button", { name: /^Preview: / }).all()) await preview.click();
+-    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(14); // a client on no pack: every pack's templates
++    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(13); // a client on no pack: every pack's templates but the agency's billing one (95-3 review m7)
+     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+     await axe(page);
+     codeFree(await page.locator("main").innerText());
+     // the old address and anything after it land on the start page
+     await open(page, `/clients/${galleryId}/workflows/templates?category=Nowhere&contact=31`);
+     await expect(page).toHaveURL(new RegExp(`/clients/${galleryId}/workflows/new$`));
+     expect(await page.locator("main").innerText()).not.toMatch(/Nowhere/);
+     // the list on a phone: every row's status and setup without sideways scroll (Task 95 acceptance 10)
+     await open(page, `/clients/${clientId}/workflows`);
+     await page.setViewportSize({ width: 390, height: 844 });
+diff --git a/tests/unit/automation/flow.test.ts b/tests/unit/automation/flow.test.ts
+index 2a04adb6..822b4c0a 100644
+--- a/tests/unit/automation/flow.test.ts
++++ b/tests/unit/automation/flow.test.ts
+@@ -1,14 +1,14 @@
+ import { expect, test } from "vitest";
+ import { findPlace } from "@/components/step-card";
+ import type { WorkflowNode } from "@/lib/automation/definition";
+-import { insertValue, laneLabels, previewText, sameDefinition, valueParts, waitWords } from "@/lib/automation/flow";
++import { insertValue, laneEnd, laneLabels, previewText, sameDefinition, valueParts, waitWords } from "@/lib/automation/flow";
+ 
+ // Task 95f/95h: the words and helpers the builder's flow draws with. The stored text never changes shape: values stay {{key}}.
+ 
+ test("valueParts splits a text into words and values, each value by its short label", () => {
+   expect(valueParts("Hi {{contact.first_name}}, this is {{ business.name }}.")).toEqual([
+     { text: "Hi " },
+     { key: "contact.first_name", label: "First name" },
+     { text: ", this is " },
+     { key: "business.name", label: "Business name" },
+     { text: "." },
+@@ -78,10 +78,29 @@ test("sameDefinition ignores the order of keys", () => {
+   expect(sameDefinition({ a: [1, 2] }, { a: [2, 1] })).toBe(false);
+ });
+ 
+ test("findPlace finds the list and the index a step sits at, at any depth", () => {
+   const inner: WorkflowNode = { id: "n_inner001", type: "exit" };
+   const nodes: WorkflowNode[] = [{ id: "n_first001", type: "exit" }, event(60, [{ id: "n_mail0001", type: "exit" }, inner])];
+   expect(findPlace(nodes, "n_first001")).toEqual({ list: { parent: null, slot: "nodes" }, index: 0 });
+   expect(findPlace(nodes, "n_inner001")).toEqual({ list: { parent: "n_wait0001", slot: "on_timeout" }, index: 1 });
+   expect(findPlace(nodes, "n_gone0001")).toBeNull();
+ });
++
++// 95-3 review I2: a lane ends as the engine runs it (step.ts). End the workflow stops; Go back goes back up to its limit and then on (the
++// lane joins the line); in an approval's "no one approves" lane, going back to a step outside it ends the run.
++test("laneEnd says how a lane's steps end, as the engine runs them", () => {
++  const text: WorkflowNode = { id: "n_text0001", type: "action", kind: "send_sms", params: {} };
++  const back = (target: string): WorkflowNode => ({ id: "n_back0001", type: "go_to", target, max: 3 });
++  const exit: WorkflowNode = { id: "n_exit0001", type: "exit" };
++  const def = (lane: WorkflowNode[]) => ({ nodes: [text, { id: "n_ok000001", type: "approval", approver: { role: "owner_or_admin" }, reviews: [], timeout_hours: 24, on_timeout: lane }] as WorkflowNode[] });
++  expect(laneEnd({ nodes: [text] }, [exit])).toBe("stop");
++  expect(laneEnd({ nodes: [text, back("n_text0001")] }, [back("n_text0001")])).toBe("back");
++  expect(laneEnd({ nodes: [text] }, [text])).toBe("on");
++  expect(laneEnd({ nodes: [] }, [])).toBe("on");
++  // in an approval's timeout lane: back to a step outside it ends the run; back to a step inside it goes back
++  const outside = [back("n_text0001")];
++  expect(laneEnd(def(outside), outside)).toBe("stop");
++  const inner: WorkflowNode = { id: "n_note0001", type: "action", kind: "add_note", params: {} };
++  const inside = [inner, back("n_note0001")];
++  expect(laneEnd(def(inside), inside)).toBe("back");
++});
+diff --git a/tests/unit/automation/gallery.test.ts b/tests/unit/automation/gallery.test.ts
+index 8bf8c196..0f5eb59c 100644
+--- a/tests/unit/automation/gallery.test.ts
++++ b/tests/unit/automation/gallery.test.ts
+@@ -367,10 +367,17 @@ test("a list row reads its triggers as one When sentence", () => {
+   expect(whenWords(["The A2P texting registration changes status."])).toBe("When the A2P texting registration changes status");
+   expect(whenWords([])).toBe("Nothing starts it yet");
+ });
+ 
+ // 95-1 review M3: the list counts the ready-made workflows not added from one pack row, by key, without building every card
+ test("packTemplateKeys lists a pack's template keys, leaving out empty and unreadable ones", () => {
+   const definition = { workflows: { speed_to_lead: { name: "Speed to lead", definition: {} }, gone: null, review_ask: { name: "Review ask", definition: {} } } };
+   expect(packTemplateKeys({ key: "hvac", name: "HVAC", definition })).toEqual(["speed_to_lead", "review_ask"]);
+   expect(packTemplateKeys({ key: "hvac", name: "HVAC", definition: "not a pack" })).toEqual([]);
+ });
++
++// 95-3 review m7: a ready-made workflow built on the agency's billing (its trigger or a step) is only for the agency's own client
++test("agencyOnly names the templates that need the agency's own client", async () => {
++  const { agencyOnly } = await import("@/lib/automation/gallery");
++  const templates = galleryFor(filePacks(), "hvac");
++  expect(templates.filter(agencyOnly).map((t) => t.key)).toEqual(["agency_dunning"]);
++});
+diff --git a/tests/unit/automation/test-overlay.test.ts b/tests/unit/automation/test-overlay.test.ts
+index 8e1daff3..40682a35 100644
+--- a/tests/unit/automation/test-overlay.test.ts
++++ b/tests/unit/automation/test-overlay.test.ts
+@@ -28,10 +28,16 @@ test("each step says what the test found, a message by its own words, the first
+   expect(said.n_held).toBe("Held: quiet hours. It would go out at 8:00 AM.");
+   expect(said.n_if).toBe("Path «VIP» matches");
+   expect(said[""]).toBeUndefined();
+ });
+ 
+ test("the lane the test took: a wait that timed out, a path, everyone else, a split's path, conditions met, a step that failed", () => {
+   const { lane } = testOverlay(steps);
+   expect(lane).toEqual({ n_wait: "on_timeout", n_if: "branch:1", n_else: "else", n_split: "path:0", n_cond: null, n_fail: "on_fail" });
+   expect(testOverlay([]).lane).toEqual({});
+ });
++
++// 95-3 review m10: a step the test found would fail, be held or not go out is drawn in the warning tone
++test("the steps that would fail, be held or not go out are marked for the warning tone", () => {
++  const { warn } = testOverlay(steps);
++  expect(Object.keys(warn).sort()).toEqual(["n_fail", "n_held"]);
++});
+diff --git a/tests/unit/automation/value-composer.test.ts b/tests/unit/automation/value-composer.test.ts
+index 1c7a4d2b..1a42927d 100644
+--- a/tests/unit/automation/value-composer.test.ts
++++ b/tests/unit/automation/value-composer.test.ts
+@@ -40,20 +40,30 @@ const root = (...kids: ValueNode[]) => el("DIV", ...kids);
+ 
+ test("the editor's nodes read back as the stored text: chips as {{key}}, never their label", () => {
+   expect(readValueNodes(root(t("Hi "), chip("{{contact.first_name}}", "First name"), t(", welcome.")))).toBe("Hi {{contact.first_name}}, welcome.");
+   // the last <br> only holds the caret's line open (a browser adds it): it is not a line break of the text
+   expect(readValueNodes(root(t("a"), el("BR")))).toBe("a");
+   expect(readValueNodes(root(t("a"), el("BR"), el("BR")))).toBe("a\n");
+   expect(readValueNodes(root(t("a"), el("BR"), t("b")))).toBe("a\nb");
+   expect(readValueNodes(root(el("BR")))).toBe("");
+   // lines a browser wrapped in <div>s
+   expect(readValueNodes(root(t("a"), el("DIV", t("b")), el("DIV", el("BR"))))).toBe("a\nb\n");
++  // a blank line a browser drew as an empty <div> line is a line (review I1: a pasted blank line must be kept)
++  expect(readValueNodes(root(t("a"), el("DIV", el("BR")), el("DIV", t("b"))))).toBe("a\n\nb");
++  expect(readValueNodes(root(el("DIV", t("x")), el("DIV", el("BR")), el("DIV", t("Thanks"))))).toBe("x\n\nThanks");
++  expect(readValueNodes(root(el("DIV", t("a")), el("DIV", t("b"))))).toBe("a\nb");
++  // Enter in a pre-wrap field writes "\n" text; at the very end one more holds the new line open, as a <br> would
++  expect(readValueNodes(root(t("a\n\n")))).toBe("a\n");
++  expect(readValueNodes(root(t("a\nb")))).toBe("a\nb");
++  expect(readValueNodes(root(t("a\n\n")), { filler: false })).toBe("a\n\n");
++  // a <br> just before a new <div> line ends that line: no blank line
++  expect(readValueNodes(root(t("a"), el("BR"), el("DIV", t("b"))))).toBe("a\nb");
+   // a no-break space a browser puts in for a typed space is a space
+   expect(readValueNodes(root(t("a b")))).toBe("a b");
+   // a fragment (a copied selection) keeps a final <br>: it is a real break there
+   expect(readValueNodes(root(t("a"), el("BR")), { filler: false })).toBe("a\n");
+ });
+ 
+ test("what the editor draws reads back as the same text", () => {
+   // the editor's own drawing: pieces to nodes as the component does (a final break gets one more <br> to hold its line open)
+   const draw = (text: string): ValueNode => {
+     const pieces = valuePieces(text);
