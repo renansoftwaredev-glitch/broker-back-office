@@ -183,7 +183,7 @@ On the funding client, once the app is deployed (section 6):
 
 ## 6. Vercel
 
-Environment variables (Production), from `.env.example`, plus the optional Google pair:
+Environment variables (Production), from `.env.example`, plus the optional Google pair. Section 11 (a) is the full list, checked at every release:
 
 | Variable | Value |
 | --- | --- |
@@ -337,3 +337,146 @@ limit 1;
 ```
 
 Expected: `succeeded`, started that night at 03:41 UTC. Clients the purge keeps, and why: `select id, name, deleted_at, kept_reason from public.clients where kept_reason is not null;`
+
+## 11. Every release: the release checklist (Task 89)
+
+Work through (a) to (h) for **every** release to staging and, later, to production. Sections 1 to 10 say how each piece was set up the first time; this section is the list to repeat. The commands are typed in Windows PowerShell (`curl` is `curl.exe` there, section 9). Type every secret where a step says; none goes into this document, a commit or a chat.
+
+### (a) Environment variables (Vercel)
+
+Vercel → the project → **Settings** → **Environment Variables** → **Production**. A variable reaches only deployments made after it is saved: save first, deploy after. Check after each release that the Production list matches this table: every "Set" row is there, and **no "Never in production" row is there**.
+
+| Variable | Set? | What it is | Where to get it |
+| --- | --- | --- | --- |
+| `NEXT_PUBLIC_SUPABASE_URL` | Set | The Supabase project's address, `https://<ref>.supabase.co` | Supabase → the project → **Settings** → **API Keys** (Project URL) |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Set | The publishable key (safe in the browser) | Same page, **Publishable key** |
+| `SUPABASE_SERVICE_ROLE_KEY` | Set, server only | The service role key: bypasses row-level security | Same page, **Secret keys** (or the legacy service_role key). Never a `NEXT_PUBLIC_` name |
+| `WORKER_SECRET` | Set | The shared secret of `/api/worker`, `/api/engine` and `/api/vault/dispose`; the same value as the Vault secret `worker_secret` (section 3) | Make one (below, hex is fine) |
+| `VAULT_KEK_V1` | Set | The vault's key-encryption key, 32 random bytes in base64. Losing it loses every vault item: keep a copy offline | Make one (below) |
+| `APP_URL` | Set | This app's address, no trailing slash (`https://trifecta-crm.vercel.app` on staging). Every link the app sends or registers is built from it | Your domain |
+| `LINK_TOKEN_SECRET` | Set | Signs the unsubscribe (`/u/`) and review (`/r/`) links, 32 bytes or more. Without it no such link is made; changing it breaks every link already sent | Make one (below) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Set when Google is offered | The OAuth client (Web) of the Google Cloud project (step (d)) | Google Cloud console → **APIs & Services** → **Credentials** |
+| `STRIPE_SECRET_KEY` | Set when Stripe is offered | Trifecta's restricted key (`rk_…`) | Stripe → **Developers** → **API keys** → **Create restricted key** (step (d)) |
+| `STRIPE_WEBHOOK_SECRET` | Set with Stripe | The signing secret (`whsec_…`) of the platform webhook | Stripe → **Developers** → **Webhooks** → the `/api/hooks/stripe/platform` destination |
+| `STRIPE_CONNECT_CLIENT_ID` | Set with Stripe Connect | The Connect client id (`ca_…`; one for test, one for live) | Stripe → **Connect** → **Settings** → **OAuth** |
+| `STRIPE_CONNECT_WEBHOOK_SECRET` | Set with Stripe Connect | The signing secret of the connected-accounts webhook | Stripe → **Webhooks** → the `/api/hooks/stripe/connect` destination |
+| `GHL_BASE_URL`, `GOOGLE_BASE_URL`, `TWILIO_BASE_URL`, `RESEND_BASE_URL`, `STRIPE_BASE_URL`, `A2P_SITE_BASE_URL` | **Never in production** | Test-only: they point a connector at a mock | The tests set them. In production the app **refuses** to start that connector while one is set (anything but the vendor's own address): the step fails with "a test-only setting is on in production", and Vercel's log names the variable at start (Task 89) |
+| `NODE_ENV`, `NEXT_RUNTIME`, `VERCEL_ENV` | Never set by hand | Set by Next and Vercel; the app reads them to know it is in production | — |
+| `PORT`, `MAILPIT_URL`, `GHL_MOCK_PORT`, `GOOGLE_MOCK_PORT`, `TWILIO_MOCK_PORT`, `RESEND_MOCK_PORT`, `STRIPE_MOCK_PORT`, `VAULT_KEK_V2` | **Never in production** | The local stack and the test runs only | — |
+
+Make a random value in PowerShell (32 bytes in base64; for hex use `-join ($b | ForEach-Object { $_.ToString("x2") })` instead of the last line):
+
+```powershell
+$b = New-Object byte[] 32
+[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+[Convert]::ToBase64String($b)
+```
+
+`.env.example` lists the same names. A new variable in a release is added to this table and to `.env.example` in the same pull request.
+
+### (b) The scheduled jobs (pg_cron)
+
+After the `db push` (section 9, step 3), Supabase → **SQL editor**:
+
+```sql
+select jobname, schedule, active from cron.job order by jobname;
+```
+
+Each job is listed once, `active` = `true`:
+
+| Job | Schedule (UTC) | What it does |
+| --- | --- | --- |
+| `alerts-trim` | `47 3 * * *` | Team alerts older than 13 months go |
+| `app-errors-trim` | `13 4 * * *` | Errors not seen for 30 days go (newest 500 kept); resolved health problems after 90 days |
+| `calls-trim` | `53 3 * * *` | Call records older than 13 months go (5 years for a funding or credit-repair client) |
+| `client-purge` | `41 3 * * *` | Clients in Deleted for 30 days removed (section 10) |
+| `engine-maintenance` | `17 3 * * *` | The engine's nightly upkeep (section 3) |
+| `engine-tick` | `30 seconds` | Runs the engine (section 9) |
+| `health-check` | `*/15 * * * *` | The health check of step (h) |
+| `invoice-overdue-sweep` | `5 * * * *` | Starts the "Invoice overdue" workflows for invoices past their due date, hourly at :05 |
+| `reviews-purge` | `59 3 * * *` | Google reviews kept at most 30 days |
+| `signing-expire` | `17 * * * *` | Signing links past their end date expire |
+| `signing-stuck` | `47 * * * *` | A signing email stuck in sending for 15 minutes shows as unknown on its request |
+| `stale-deal-sweep` | `35 * * * *` | Starts the "Deal has not moved" workflows |
+| `sync-worker` | `* * * * *` | The GoHighLevel sync |
+| `vault-dispose` | `23 4 * * *` | Vault disposal (section 3) |
+| `workflow-purge` | `27 3 * * *` | Empties the workflows' Deleted after 90 days |
+
+A release that adds a job adds a row here. The next day, check that each job's last run succeeded:
+
+```sql
+select distinct on (j.jobname) j.jobname, d.status, d.start_time, d.return_message
+from cron.job j left join cron.job_run_details d on d.jobid = j.jobid
+order by j.jobname, d.start_time desc;
+```
+
+Expected: `succeeded` for each, with a start time inside its schedule (the daily ones that night, the hourly ones within the hour, `engine-tick` and `sync-worker` within the minute). A job with no row yet has not had its first run. A `failed` row: read `return_message`, fix what it names, and stop and ask if it is unclear. The health check (h) raises the same problems on Agency HQ by itself, every 15 minutes.
+
+### (c) Packs after the `db push`
+
+Every release, after the `db push` and the deploy: run `npm run seed:packs` from a checkout of the released `main`, pointed at the project as section 5 says (the two `$env:` lines, then close the terminal). It adds only pack versions the database lacks and never changes a stored one, so running it when nothing changed is safe (`0 new pack(s)`). A release once shipped without it and new clients got no workflows (section 9, step 7). Check (SQL editor): `select key, max(version) from public.packs group by key order by key;` shows each pack at the version the release's `packs/` files carry.
+
+### (d) Vendor dashboards
+
+Done once per mode (test, then live) and checked at each release that touches the provider. Each provider's full notes are in its task report in the build ledger (`.superpowers/sdd/2026-10-09-automation-engine/`).
+
+- **Stripe** (Trifecta's own account; Tasks 25 and 26, `task-25-report.md` and `task-26-report.md`, "Release notes"):
+  1. Developers → API keys → **Create restricted key**: write Customers, Prices, Products, Payment Links, Invoices, Invoice items, Subscriptions, Refunds; read Checkout Sessions, Charges, Disputes. Put it in `STRIPE_SECRET_KEY`.
+  2. Developers → Webhooks → **Add destination**, "Your account", payload **Snapshot**, API version **2026-09-30.endive**, address `https://<app>/api/hooks/stripe/platform`, the events in Task 25's notes. Its `whsec_…` into `STRIPE_WEBHOOK_SECRET`.
+  3. Connect → enable, platform profile, **OAuth** on, redirect `https://<app>/api/oauth/stripe/callback`, the `ca_…` into `STRIPE_CONNECT_CLIENT_ID`.
+  4. Webhooks → **Add destination**, "Connected accounts", Snapshot, the same API version, `https://<app>/api/hooks/stripe/connect`, the events in Task 26's notes. Its `whsec_…` into `STRIPE_CONNECT_WEBHOOK_SECRET`.
+  5. Billing → Revenue recovery → customer emails: **failed-payment emails off** (the app sends its own). No application fee anywhere.
+- **Twilio** (each client's own account; Tasks 27 to 29 and 83): nothing to set in a Trifecta dashboard. The app sets the Messaging Service's inbound address and each text's status address when the client connects, and each number's voice addresses when calls are switched on (it puts them back if someone edits them in the Console). A2P registration is filed by the client in Twilio's Console with the app's guided steps. Trifecta's own number needs Trifecta's own A2P registration (Renan's account step).
+- **Resend** (each client's own account; Task 58): the app adds the domain and the webhook in the client's Resend account when the client connects; the client adds the DNS records the card lists. Nothing in a Trifecta dashboard.
+- **Google** (one Google Cloud project for the app; Tasks 20, 30, 31, `task-31-report.md` "Release notes"): **APIs & Services** → enable the Gmail API and the Google Calendar API (and, after Google approves Business Profile access, the Business Profile APIs). **OAuth consent screen**: the live domain, privacy policy and terms, scopes `gmail.send`, `calendar.events`, `openid`, `email` (and `business.manage` once approved). **Credentials** → OAuth client (Web) with the redirect `https://<app>/api/oauth/google/callback`. While the app is in Testing at most 100 test users can connect and their sign-ins expire after 7 days; production needs Google's verification.
+
+When a webhook's signing secret is changed in a dashboard, copy it into Vercel and redeploy at once: until then every delivery is refused (401/403) and the health check (h) raises "webhooks failed 5 times in a row".
+
+### (e) Rollback: a database copy before each push, and the previous deploy
+
+**Before every `db push`** (section 9, step 3), in the Staging folder, save a copy of the staging database. The Staging folder is the one linked to the staging project, so these commands read staging and nothing else. They need Docker running (the Supabase CLI runs `pg_dump` in a container):
+
+```powershell
+cd "C:\Users\Renan\Desktop\AI CRM Platform Staging"
+$stamp = Get-Date -Format "yyyyMMdd-HHmm"
+$dir = "C:\Users\Renan\Desktop\AI CRM Platform Backups\staging-db\$stamp"
+New-Item -ItemType Directory -Force $dir | Out-Null
+npx supabase db dump -f "$dir\roles.sql" --role-only
+npx supabase db dump -f "$dir\schema.sql"
+npx supabase db dump -f "$dir\data.sql" --use-copy --data-only
+Get-ChildItem $dir
+```
+
+Check: three files, none empty (`data.sql` is the largest). The copy holds client data: it stays in the Backups folder on this computer, is never sent or committed, and copies older than the last three releases are deleted. Supabase Free keeps **no backups of its own**, so this copy is the only way back; Supabase Pro adds daily backups (section 3, "Backups").
+
+**Restore** (only when a push broke the data and Renan decides to go back; everything written after the copy is lost). Supabase → **Settings** → **Database** → **Connection string** (URI, "Session pooler"), with the database password. It needs `psql` (PostgreSQL's client, installed with PostgreSQL 16 or later). On a **new, empty** project, the same order Supabase's "Backup and restore using the CLI" guide gives:
+
+```powershell
+$db = "<the connection string, with the password>"
+psql --single-transaction --variable ON_ERROR_STOP=1 --file "$dir\roles.sql" --file "$dir\schema.sql" --command "SET session_replication_role = replica" --file "$dir\data.sql" --dbname $db
+```
+
+Then point Vercel at the new project (step (a), the three Supabase variables), set the Vault secrets of section 3 again, and redeploy. Files in Storage (the vault bucket) are not in the copy.
+
+**The app: back to the previous deploy.** Vercel → the project → **Deployments** → the deployment before the release (Production, Ready) → **⋯** → **Instant Rollback** → confirm. Production serves it within a minute; check `curl.exe -i -X POST https://<app>/api/engine` answers `401`. While rolled back, new pushes to `main` do not go live: when the fix is on `main`, open its deployment → **⋯** → **Promote**. An app rollback leaves the database as it is; the order in section 9 (database first) keeps the older app working on the newer schema, so a database restore is needed only when data went wrong.
+
+### (f) Module statuses for the proposal
+
+`src/lib/proposals/modules.ts` says which Trifecta modules a proposal may price and count as replaced: only `live` ones. In the release pull request, for each module the release makes usable for clients, change its entry from `status: "planned", delivered_on: null, evidence: null` to `status: "live", delivered_on: "trifecta", evidence: "<a file that delivers it>"` (for example `automations` with `src/lib/automation/run.ts` when the engine ships). `npm test` checks that the evidence file exists. Leave every other module `planned`; a planned module shows as "coming" and is never priced. Renan confirms the list in the release pull request.
+
+### (g) Two build lanes and migration order (EN170)
+
+Migrations apply in the order of their time stamps, and a hosted database refuses (or skips) a migration stamped older than one it already applied. The rule:
+
+1. A lane-2 migration keeps its name while it lives on `feat/lane2`.
+2. When lane 2's work comes onto the engine branch, every lane-2 migration stamped **older than the branch's newest** migration is re-stamped (EN183): `git mv supabase/migrations/<old stamp>_<name>.sql supabase/migrations/<new stamp>_<name>.sql`, with a new stamp later than every migration on the branch, keeping the order of the lane-2 migrations and their content unchanged, in one commit that says "re-stamped". Locally: `npx supabase db reset`, then `npm run seed:packs` and `npm run demo:seed`.
+3. **After the first release**, also compare with staging: in the Staging folder, `npx supabase migration list` shows the newest migration staging applied (the last row with a time under Remote). Any migration of the release stamped older than that one is re-stamped the same way **before it reaches `main`**. A migration staging already applied is never renamed.
+4. Section 9, step 3's check catches a miss: a pending migration listed above an applied one means stop and re-stamp.
+
+### (h) Health and errors (Task 89)
+
+- **Agency HQ** (owners only) shows **Health**: every problem the 15-minute check finds, in words with what to do: a scheduled job that failed or is late (b), a provider's webhooks failing 5 times in a row (d), the engine behind (section 9). A problem clears by itself once the check stops finding it.
+- **Errors** on the same page: the latest errors of the server and the browser, with no personal data (where, the kind, a code, how many times). One that keeps coming back needs a fix.
+- **Team alert**: each new problem sends one alert to the agency's owners in the app, on the agency's alert client. Choose that client once: open the agency's own client → **Settings** → **Connections** → **Use this client's email for agency alerts**. Without it the problems still show on Agency HQ, with no alert.
+- After each release, open Agency HQ: Health says "No problems found", or each problem's "What to do" is done.
+- If the Vercel plan offers Firewall rate limiting, add a rule on `/api/errors` (for example 60 requests a minute per IP), as for the webhooks in section 6.
