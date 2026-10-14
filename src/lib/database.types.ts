@@ -2780,6 +2780,9 @@ isOneToOne: false
 "payment_record_manual":
 { Args: { "p_amount_cents": number,"p_invoice_id": number,"p_method": string,"p_note": string }; Returns: number
                            },
+"payment_refund_once":
+{ Args: { "p_at": string,"p_cents": number,"p_client_id": number,"p_payment_ref": string,"p_provider": string,"p_refund_id": string }; Returns: number
+                           },
 "payment_summary":
 { Args: { "p_client_id": number,"p_from": string,"p_to": string }; Returns: {
               "collected_cents": number,"payments": number,"recovered_cents": number,"refunded_cents": number
@@ -2799,6 +2802,18 @@ isOneToOne: false
                            },
 "proposal_view":
 { Args: { "p_record": boolean,"p_token": string }; Returns: Json
+                           },
+"provider_event_done":
+{ Args: { "p_client_id": number,"p_event_id": string,"p_provider": string }; Returns: undefined
+                           },
+"provider_event_seen":
+{ Args: { "p_client_id": number,"p_event_id": string,"p_provider": string }; Returns: boolean
+                           },
+"provider_request_begin":
+{ Args: { "p_client_id": number,"p_provider": string,"p_request_key": string }; Returns: string
+                           },
+"provider_request_finish":
+{ Args: { "p_client_id": number,"p_provider": string,"p_request_key": string,"p_status": string }; Returns: boolean
                            },
 "remove_member":
 { Args: { "p_member_id": number }; Returns: undefined
