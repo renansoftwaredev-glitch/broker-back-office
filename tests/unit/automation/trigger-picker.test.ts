@@ -4,7 +4,7 @@ import { newTriggerParams, searchTriggerPicks, TRIGGER_GROUPS, triggerPicks, tri
 
 // Task 95: "Build your own" lists every trigger of the catalog in plain words, by job, and finds one by any word people use for it.
 test("every trigger of the catalog has a title, a sentence and a group, and nothing else is listed", () => {
-  const picks = triggerPicks();
+  const picks = triggerPicks({ agencyOwn: true });
   expect(picks.map((p) => p.kind).sort()).toEqual(listTriggers().map((t) => t.kind).sort());
   for (const pick of picks) {
     expect(TRIGGER_GROUPS).toContain(pick.group);
@@ -20,7 +20,7 @@ test("every trigger of the catalog has a title, a sentence and a group, and noth
 });
 
 test("a search matches the title, the sentence, the group and the words people use, in any order", () => {
-  const picks = triggerPicks();
+  const picks = triggerPicks({ agencyOwn: true });
   const kinds = (term: string) => searchTriggerPicks(picks, term).map((p) => p.kind);
   expect(kinds("reply")).toContain("message.replied");
   expect(kinds("sms")).toEqual(expect.arrayContaining(["message.replied", "a2p.status_changed"]));
@@ -39,4 +39,16 @@ test("a workflow started from a trigger is named after it, and a schedule starts
   expect(triggerWorkflowName("nothing.here")).toBe("New workflow");
   expect(newTriggerParams("schedule")).toEqual({ daily_at: "09:00" });
   expect(newTriggerParams("lead.received")).toEqual({});
+});
+
+// 95-1 review M4: the list is curated. The agency's billing trigger is offered only in the agency's own client, and each group shows its
+// main triggers first (the rest behind "More"), with about a dozen in all.
+test("the agency's billing trigger only for its own client, and a dozen or so main triggers shown first", () => {
+  expect(triggerPicks().map((p) => p.kind)).not.toContain("agency.payment_failed");
+  expect(triggerPicks({ agencyOwn: true }).map((p) => p.kind)).toContain("agency.payment_failed");
+  const top = triggerPicks().filter((p) => p.top);
+  expect(top.length).toBeGreaterThanOrEqual(10);
+  expect(top.length).toBeLessThanOrEqual(16);
+  for (const group of TRIGGER_GROUPS) expect(top.some((p) => p.group === group), group).toBe(true);
+  expect(top.map((p) => p.kind)).toEqual(expect.arrayContaining(["lead.received", "message.replied", "appointment.booked", "schedule", "manual"]));
 });

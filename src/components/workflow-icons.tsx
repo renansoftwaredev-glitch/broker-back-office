@@ -2,6 +2,7 @@ import {
   Bell, CalendarCheck, CalendarClock, CalendarPlus, CalendarX, Calculator, CircleCheck, CircleDollarSign, CircleStop, Clock, CreditCard, FileCheck, FileClock, FilePen, FileText,
   FileX, GitBranch, Hand, Kanban, Link, ListChecks, type LucideIcon, Mail, MessageSquare, MessageSquareReply, Newspaper, PhoneMissed, Receipt, ReceiptText, Redo2,
   RotateCcw, ShieldCheck, Split, Star, StickyNote, Tag, Tags, Timer, Undo2, UserCheck, UserPlus, UserRoundPlus, Webhook, Workflow, Zap,
+  Hourglass, PencilLine, Plug, Send, Users,
 } from "lucide-react";
 import { createElement } from "react";
 import type { WorkflowNode } from "@/lib/automation/definition";
@@ -79,7 +80,25 @@ export const stepToken = (node: WorkflowNode): string => (node.type === "action"
 
 export const stepIcon = (token: string): LucideIcon => ACTIONS[token] ?? TYPES[token] ?? CircleCheck;
 
+// The groups of the trigger and step pickers (Task 95i; 95-1 review M4: group icons).
+const GROUPS: Record<string, LucideIcon> = {
+  Contacts: Users,
+  Deals: Kanban,
+  "Calls and messages": MessageSquare,
+  Appointments: CalendarClock,
+  Documents: FileText,
+  Money: CircleDollarSign,
+  "Reviews and connected apps": Plug,
+  "Time and by hand": Clock,
+  "Send a message": Send,
+  "Wait or decide": Hourglass,
+  "Update records": PencilLine,
+  "Get paid": CircleDollarSign,
+  "Connected apps": Plug,
+};
+
 // As elements, so a page renders the looked-up icon without making a component during render (react-hooks/static-components).
 export const TriggerIcon = ({ kind, className }: { kind: string | undefined; className?: string }) =>
   createElement(triggerIcon(kind), { "aria-hidden": true, className });
 export const StepIcon = ({ token, className }: { token: string; className?: string }) => createElement(stepIcon(token), { "aria-hidden": true, className });
+export const GroupIcon = ({ group, className }: { group: string; className?: string }) => createElement(GROUPS[group] ?? Workflow, { "aria-hidden": true, className });

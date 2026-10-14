@@ -6,22 +6,21 @@ import { FormError, SelectField, TextAreaField, TextField } from "@/components/t
 import { TextWithValues } from "@/components/text-with-values";
 import { Button } from "@/components/ui/button";
 import { CALC_OPS, type CalcOp, isCalcType, opsFor as calcOpsFor } from "@/lib/automation/calc";
-import { actionSpec, listActions, PLACEHOLDER_HELP } from "@/lib/automation/catalog";
+import { actionSpec, PLACEHOLDER_HELP } from "@/lib/automation/catalog";
 import {
   BRANCH_LIMITS, type BranchWhen, CHOICE_WORDS, type Condition, INVOICE_WORDS, CONDITION_FIELDS, type ConditionField, type ConditionOp, conditionLabel, describeWhen, dollars, opWords, readsLatestDeal,
 } from "@/lib/automation/conditions";
 import { GOAL_EVENTS, LIMITS, newNodeId, newPathId, type OnFail, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
 import { duration, recurringWords, stepLabel, triggerSummary, WEEKDAYS } from "@/lib/automation/describe";
 import type { BuilderOptions, StepCounts } from "@/lib/automation/load";
-import { emailSenderWait, senderName } from "@/lib/automation/needs";
-import { type ActionSpec, type ConnectorKey, type DescribeNames, OPTION_WORDS, type ParamField, textValue } from "@/lib/automation/registry";
+import { type ConnectorKey, type DescribeNames, OPTION_WORDS, type ParamField, textValue } from "@/lib/automation/registry";
 import { equalShares, SPLIT_PATHS, SPLIT_TOTAL_WORDS, splitNoun } from "@/lib/automation/split";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
 import { dollarsText, toCents } from "@/lib/money";
 import type { SegmentFilter } from "@/lib/segments/schema";
 import { addDays, isoToWallClock as wallClock, localDate, wallClockToIso } from "@/lib/time";
 
-// The builder's steps: the tree helpers, the "+" that adds a step (today's grouped select until the step picker, Task 95i), and each
+// The builder's steps: the tree helpers, the "+" that adds a step (it opens the step picker, Task 95i), and each
 // step's fields as the side panel shows them (Task 95g). The flow that draws the steps is flow.tsx. Everything works from the keyboard:
 // focus follows the step that was added, moved or deleted.
 
@@ -119,16 +118,9 @@ const ON_FAIL_WORDS: Record<OnFail["mode"], string> = { stop: "Stop the run", co
 const CONTENT_WORDS = { status: "Status update", document: "Document request", stip: "Stipulation request", appointment: "Appointment" } as const;
 export const CONNECTOR_SUFFIX: Record<Exclude<ConnectorKey, "core">, string> = { webhooks: "(add a webhook first)", google: "(connect Google first)" };
 
-// What the add menu offers: the registry's actions by group, then the steps that shape the flow.
-const FLOW = [
-  ["wait", "Wait"],
-  ["if_else", "If/else"],
-  ["split", "Split"],
-  ["go_to", "Go back to an earlier step"],
-  ["exit", "End the workflow"],
-] as const;
-
-function newStep(choice: string, first: string | null): Node {
+/** A new step for a picker's choice ("wait", "action:send_sms"…): the shape a draft takes before its fields are filled. `first`: the
+ *  workflow's first step, where a new "Go back" step points until it is changed. */
+export function newStep(choice: string, first: string | null): Node {
   const id = newNodeId();
   if (choice === "wait") return { id, type: "wait", wait: { kind: "duration", minutes: 60 }, max_days: 90 };
   if (choice === "if_else") return { id, type: "if_else", branches: [newPath(1)], else: [] };
@@ -169,6 +161,10 @@ export type Builder = {
   selected: string | null; // the step or trigger the side panel shows
   open(id: string): void; // shows a step or trigger in the side panel
   sheet: boolean; // the side panel is a modal sheet (under 1100 px): a card opens a dialog
+  pick(list: ListRef, index: number, place: string): void; // opens the step picker for this place in the side panel
+  picking: string | null; // the id of the "+" whose picker is open
+  blank: boolean; // no steps and only "You start it", never chosen: the trigger card asks what starts it (Task 95m)
+  choose(id: string): void; // opens "What starts this workflow?" for a trigger
 };
 export const BuilderContext = createContext<Builder | null>(null);
 export const useBuilder = () => useContext(BuilderContext)!;
@@ -944,81 +940,26 @@ function ConditionSets({ id, legend, lead, when, onChange }: { id: string; legen
 
 export const addButtonId = (list: ListRef, index: number) => `add-${listKey(list)}-${index}`;
 
-// "+": a round button on the line, named for where it adds ("Add a step after Send text"). Pressed, it opens a native <select> grouped by
-// kind of step, then Add (the searchable step picker replaces it in Task 95i). An action whose connection is missing says so and can still
-// be added to a draft. Cancel or Escape hands focus back to the "+".
-export function AddStep({ list, index, where }: { list: ListRef; index: number; where: string }) {
+// "+": a round button on the line, named for where it adds ("Add a step after Send text"). Pressed, it opens the step picker in the side
+// panel (Task 95i, step-picker.tsx); closing the picker hands focus back to it. `place` is the picker's line on where the step goes.
+export function AddStep({ list, index, where, place }: { list: ListRef; index: number; where: string; place: string }) {
   const builder = useBuilder();
-  const { options, def } = builder;
-  const [open, setOpen] = useState(false);
-  const [choice, setChoice] = useState("");
   const id = addButtonId(list, index);
-  const refocus = useRef(false);
-  useEffect(() => {
-    if (open || !refocus.current) return;
-    refocus.current = false;
-    document.getElementById(id)?.focus();
-  }, [open, id]);
-  const connected = new Set(options.connected) as Set<ConnectorKey>;
-  // the provider the client's sending settings point at (EN55)
-  const sender = (need: "email_provider" | "sms_provider") => senderName(need, options.sending);
-  const waits = emailSenderWait(options.sending, connected); // its connection works, its sending is not built yet (Task 20, M1)
-  const missing = (spec: ActionSpec & { connected: boolean }) =>
-    spec.needs === "email_provider" && !options.email
-      ? waits ? ` (${waits.charAt(0).toLowerCase()}${waits.slice(1)})` : sender("email_provider") ? ` (connect ${sender("email_provider")} first)` : " (choose an email sender first)"
-    : spec.needs === "sms_provider" && !options.sms ? ` (connect ${sender("sms_provider")} first)`
-    : !spec.connected && spec.connector !== "core" ? ` ${CONNECTOR_SUFFIX[spec.connector]}`
-    : "";
-  const groups = new Map<string, [string, string][]>();
-  for (const spec of listActions(connected)) groups.set(spec.group, [...(groups.get(spec.group) ?? []), [`action:${spec.kind}`, `${spec.label}${missing(spec)}`]]);
-
-  if (!open)
-    return (
-      <button id={id} type="button" className="flow-add" aria-label={`Add a step ${where}`} title={`Add a step ${where}`} onClick={() => setOpen(true)}>
-        <Plus aria-hidden="true" className="size-3.5" />
-      </button>
-    );
-  const close = () => {
-    refocus.current = true;
-    setOpen(false);
-    setChoice("");
-  };
+  const picking = builder.picking === id;
   return (
-    <div className="flex w-full max-w-[26rem] flex-wrap items-end gap-2 rounded-lg border border-dashed border-input bg-card p-3 shadow-xs">
-      <SelectField
-        id={`${id}-choice`}
-        label={`Step to add ${where}`}
-        autoFocus
-        value={choice}
-        onChange={(event) => setChoice(event.target.value)}
-        onKeyDown={(event) => event.key === "Escape" && close()}
-      >
-        <option value="">Choose a step</option>
-        {[...groups].map(([group, items]) => (
-          <optgroup key={group} label={group}>
-            {items.map(([value, words]) => <option key={value} value={value}>{words}</option>)}
-          </optgroup>
-        ))}
-        <optgroup label="Flow">
-          {/* a split shares out contacts or deals: a workflow for the whole business has neither (EN74) */}
-          {FLOW.filter(([value]) => value !== "split" || def.settings.subject !== "client").map(([value, words]) => <option key={value} value={value}>{words}</option>)}
-        </optgroup>
-      </SelectField>
-      <Button
-        type="button"
-        disabled={!choice}
-        onClick={() => {
-          builder.insert(list, index, newStep(choice, walkNodes(def)[0]?.node.id ?? null));
-          setOpen(false);
-          setChoice("");
-        }}
-      >
-        Add
-      </Button>
-      <Button type="button" variant="outline" onClick={close}>
-        Cancel
-      </Button>
-    </div>
+    <button
+      id={id}
+      type="button"
+      className="flow-add"
+      aria-label={`Add a step ${where}`}
+      title={`Add a step ${where}`}
+      aria-expanded={picking}
+      aria-controls={picking ? "step-panel" : undefined}
+      aria-haspopup={builder.sheet ? "dialog" : undefined}
+      onClick={() => builder.pick(list, index, place)}
+    >
+      <Plus aria-hidden="true" className="size-3.5" />
+    </button>
   );
 }
 

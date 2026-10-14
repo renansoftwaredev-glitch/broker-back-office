@@ -7,17 +7,18 @@ import { AppLink } from "@/components/app-link";
 import { BulkAdd } from "@/components/bulk-add";
 import { EndMarker, FlowList, TriggerCard, triggerCardId } from "@/components/flow";
 import {
-  addButtonId, agreed, type Builder, BuilderContext, CardError, cardId, CONNECTOR_SUFFIX, editList, editNode, FilterRows, findPlace, type ListRef, NumberField, ParamFields, paramsOf, readList,
-  stepsInside, stepsWords,
+  addButtonId, agreed, type Builder, BuilderContext, CardError, cardId, CONNECTOR_SUFFIX, editList, editNode, FilterRows, findPlace, type ListRef, newStep, NumberField, ParamFields, paramsOf,
+  readList, stepsInside, stepsWords,
 } from "@/components/step-card";
 import { PanelHead, SidePanel, StepPanel, useWide } from "@/components/step-panel";
+import { Picker, type PickerItem } from "@/components/step-picker";
 import { TestRunPanel } from "@/components/test-run";
 import { SelectField, TextField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip, type ChipTone } from "@/components/ui/chip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useAutoSave } from "@/components/use-auto-save";
-import { TriggerIcon } from "@/components/workflow-icons";
+import { StepIcon, TriggerIcon } from "@/components/workflow-icons";
 import { ConfirmDialog, Switch } from "@/components/workflow-list";
 import {
   deleteWorkflow, duplicateWorkflow, moveRunsToCurrent, publishWorkflow, restoreWorkflowVersion, saveWorkflowDraft, setWorkflowEnabled,
@@ -26,6 +27,8 @@ import { FROM_NAME, listTriggers, REPLY_TO, triggerSpec } from "@/lib/automation
 import { fitSubject, newTriggerId, parseDefinition, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, type WorkflowTrigger, walkNodes } from "@/lib/automation/definition";
 import { stepLabel, WEEKDAYS, windowWords } from "@/lib/automation/describe";
 import { sameDefinition } from "@/lib/automation/flow";
+import { AGENCY_ONLY, choiceOf, oftenNext, STEP_GROUPS, stepPicks } from "@/lib/automation/step-picker";
+import { newTriggerParams, TRIGGER_GROUPS, triggerPicks } from "@/lib/automation/trigger-picker";
 import type { loadWorkflow } from "@/lib/automation/load";
 import { type DescribeNames, describeNames, SUBJECT_TYPES } from "@/lib/automation/registry";
 
@@ -48,14 +51,16 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
-// What the side panel shows: a step or a trigger of the flow, the test run, or Add contacts.
-type View = { kind: "step" | "trigger"; id: string } | { kind: "test" | "bulk" };
+// What the side panel shows: a step or a trigger of the flow, the test run, Add contacts, the step picker for a "+" (`seq`: each press opens
+// it afresh, with focus in its search), or what starts a blank workflow (Task 95m).
+type View = { kind: "step" | "trigger" | "choose"; id: string } | { kind: "test" | "bulk" } | { kind: "pick"; list: ListRef; index: number; place: string; seq: number };
 
 // A message preview's sample contact (Task 95h): clearly a sample, with the client's own name for the business.
 const sampleOf = (business: string) => ({ "contact.first_name": "Jordan", "contact.last_name": "Lee", "contact.email": "jordan@example.com", "business.name": business });
 
 // `added`: it was just added from a ready-made workflow (the start page, Task 95c); the page says it is a draft and what to do next.
-export function WorkflowBuilder({ clientId, data, added = false }: { clientId: number; data: Data; added?: boolean }) {
+// `started`: it was just made on the start page from what starts it (Task 95d), so the step picker opens at once (Task 95i).
+export function WorkflowBuilder({ clientId, data, added = false, started = false }: { clientId: number; data: Data; added?: boolean; started?: boolean }) {
   const [parsed] = useState(() => parseDefinition(data.workflow.draft, "draft"));
   if (!parsed.ok)
     return (
@@ -65,7 +70,7 @@ export function WorkflowBuilder({ clientId, data, added = false }: { clientId: n
         <Versions data={data} saved onRestored={() => window.location.reload()} />
       </div>
     );
-  return <Editor clientId={clientId} data={data} initial={parsed.def} added={added} />;
+  return <Editor clientId={clientId} data={data} initial={parsed.def} added={added} started={started} />;
 }
 
 // The status in words: "Draft, not published", "On, version 3", "Off, version 3", or "On, with changes not published".
@@ -74,7 +79,7 @@ function statusOf(version: number | null, on: boolean, changed: boolean): { tone
   return { tone: on ? "success" : "neutral", words: `${on ? "On" : "Off"}, ${changed ? "with changes not published" : `version ${version}`}` };
 }
 
-function Editor({ clientId, data, initial, added }: { clientId: number; data: Data; initial: WorkflowDefinition; added: boolean }) {
+function Editor({ clientId, data, initial, added, started }: { clientId: number; data: Data; initial: WorkflowDefinition; added: boolean; started: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
@@ -95,6 +100,10 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
   const [published, setPublished] = useState("");
   const [publishing, setPublishing] = useState(false);
   const [view, setView] = useState<View | null>(null);
+  const seq = useRef(0);
+  // what starts it was chosen (on the start page, or in this builder): a workflow with no steps and only "You start it" is otherwise a
+  // blank draft that asks what starts it (Task 95m)
+  const [chose, setChose] = useState(started);
   const wide = useWide();
   const base = useRef(workflow.updatedAt);
   const focusNext = useRef<string | null>(null);
@@ -141,6 +150,18 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
     };
   }, []);
 
+  const pick = (list: ListRef, index: number, place: string) => setView({ kind: "pick", list, index, place, seq: ++seq.current });
+  // an empty workflow opens with the step picker on its one "+" (beside the flow; a phone shows the "+" and its sentence instead of a sheet
+  // it did not ask for); a blank draft first asks what starts it
+  const blank = !chose && def.nodes.length === 0 && def.triggers.length === 1 && def.triggers[0]!.kind === "manual";
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current) return;
+    opened.current = true;
+    if (wide && !blank && initial.nodes.length === 0 && tab === "build") pick({ parent: null, slot: "nodes" }, 0, "Right after the trigger.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on the first load
+  }, []);
+
   const clearError = (id: string) => setErrors((current) => (id in current ? Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)) : current));
   const setNodes = (change: (nodes: WorkflowNode[]) => WorkflowNode[]) => setDef((current) => ({ ...current, nodes: change(current.nodes) }));
   const selected = view && (view.kind === "step" || view.kind === "trigger") ? view.id : null;
@@ -151,7 +172,12 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
   // Closing hands focus back to what opened the panel: the card, the trigger, or the header's button.
   const closePanel = () => {
     if (!view) return;
-    focusNext.current = view.kind === "step" ? cardId(view.id) : view.kind === "trigger" ? triggerCardId(view.id) : view.kind === "test" ? "builder-test" : "builder-more";
+    focusNext.current =
+      view.kind === "step" ? cardId(view.id)
+      : view.kind === "trigger" || view.kind === "choose" ? triggerCardId(view.id)
+      : view.kind === "pick" ? addButtonId(view.list, view.index)
+      : view.kind === "test" ? "builder-test"
+      : "builder-more";
     setView(null);
   };
   const builder: Builder = {
@@ -167,12 +193,17 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
     selected,
     open,
     sheet: !wide,
+    pick,
+    picking: view?.kind === "pick" ? addButtonId(view.list, view.index) : null,
+    blank,
+    choose: (id) => setView({ kind: "choose", id }),
     announce: setAnnouncement,
     insert(list, index, node) {
       setNodes((nodes) => editList(nodes, list, (items) => [...items.slice(0, index), node, ...items.slice(index)]));
       focusNext.current = cardId(node.id);
-      // beside the flow, the new step's fields open at once; as a sheet they wait for the card to be pressed (focus stays on the card)
-      if (wide) setView({ kind: "step", id: node.id });
+      // beside the flow, the new step's fields open at once; as a sheet they wait for the card to be pressed (focus stays on the card), and
+      // the picker's sheet closes
+      setView(wide ? { kind: "step", id: node.id } : null);
       setAnnouncement(`Added ${stepLabel(node)}.`);
     },
     move(list, index, by) {
@@ -227,6 +258,18 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
   }
 
   const steps = walkNodes(def);
+  const stepChoices = useMemo(
+    () => stepPicks({ connected: options.connected, email: options.email, sms: options.sms, sending: options.sending, subject: def.settings.subject, agencyOwn: client.agencyOwn }),
+    [options, def.settings.subject, client.agencyOwn],
+  );
+  const stepItems: PickerItem[] = useMemo(
+    () => stepChoices.map((p) => ({ id: p.choice, title: p.title, does: p.does, group: p.group, need: p.need, also: p.also, icon: <StepIcon token={p.choice.replace(/^action:/, "")} className="size-4" /> })),
+    [stepChoices],
+  );
+  const triggerItems: PickerItem[] = useMemo(
+    () => triggerPicks({ agencyOwn: client.agencyOwn }).map((p) => ({ id: p.kind, title: p.title, does: p.does, group: p.group, also: p.also, icon: <TriggerIcon kind={p.kind} className="size-4" /> })),
+    [client.agencyOwn],
+  );
   const whereIs = (key: string) => {
     if (key === "workflow") return null;
     const step = steps.findIndex(({ node }) => node.id === key);
@@ -289,6 +332,7 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
             count={def.triggers.length}
             error={errors[trigger.id]}
             connected={options.connected}
+            agencyOwn={client.agencyOwn}
             names={names}
             headingRef={panelHeading}
             onClose={closePanel}
@@ -312,6 +356,53 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
         ),
       };
     }
+  } else if (view?.kind === "pick") {
+    const at = view;
+    const items = readList(def.nodes, at.list);
+    const parent = at.list.parent === null ? undefined : steps.find(({ node }) => node.id === at.list.parent)?.node;
+    const before = items[at.index - 1] ?? parent;
+    panel = {
+      label: "Add a step",
+      body: (
+        <>
+          <PanelHead title="Add a step" sub={at.place} headingRef={panelHeading} onClose={closePanel} />
+          <Picker
+            key={at.seq}
+            label="Steps to add"
+            items={stepItems}
+            groups={STEP_GROUPS}
+            often={oftenNext(before ? choiceOf(before) : "start", stepChoices).map((p) => stepItems.find((item) => item.id === p.choice)!)}
+            placeholder="Search, like “text”, “tag” or “wait”"
+            onPick={(choice) => builder.insert(at.list, at.index, newStep(choice, steps[0]?.node.id ?? null))}
+          />
+        </>
+      ),
+    };
+  } else if (view?.kind === "choose") {
+    const id = view.id;
+    panel = {
+      label: "What starts this workflow?",
+      body: (
+        <>
+          <PanelHead title="What starts this workflow?" sub="Pick one. You add the steps next." headingRef={panelHeading} onClose={closePanel} />
+          <Picker
+            label="What can start it"
+            items={triggerItems}
+            groups={TRIGGER_GROUPS}
+            placeholder="Search, like “stage” or “reply”"
+            onPick={(kind) => {
+              setTriggers((triggers) =>
+                triggers.map((t) => (t.id === id ? { id, kind, params: newTriggerParams(kind), ...(triggerSpec(kind)?.subjects.includes("contact") && t.filter ? { filter: t.filter } : {}) } : t)),
+              );
+              clearError(id);
+              setChose(true);
+              setView({ kind: "trigger", id });
+              focusPanel.current = true;
+            }}
+          />
+        </>
+      ),
+    };
   } else if (view?.kind === "test") {
     panel = {
       label: "Test with a contact",
@@ -427,6 +518,7 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
                 <CardError id="workflow-error" message={errors.workflow} />
                 <TriggerCard />
                 <FlowList key={revision} list={{ parent: null, slot: "nodes" } satisfies ListRef} nodes={def.nodes} label="Steps" />
+                {def.nodes.length === 0 && <p className="flow-hint">Add the first step. Most businesses start with a text.</p>}
                 <span aria-hidden="true" className="flow-line" />
                 <EndMarker />
               </div>
@@ -812,13 +904,14 @@ function SettingsTab({
 
 // A trigger in the side panel: what starts it, its values, "Only for contacts who…", and adding or removing triggers.
 function TriggerPanel({
-  trigger, index, count, error, connected, names, headingRef, onChange, onAdd, onRemove, onClose,
+  trigger, index, count, error, connected, agencyOwn, names, headingRef, onChange, onAdd, onRemove, onClose,
 }: {
   trigger: WorkflowTrigger;
   index: number;
   count: number;
   error: string | undefined;
   connected: string[];
+  agencyOwn: boolean;
   names: DescribeNames;
   headingRef: RefObject<HTMLHeadingElement | null>;
   onChange: (trigger: WorkflowTrigger) => void;
@@ -853,7 +946,8 @@ function TriggerPanel({
           }}
         >
           {!spec && <option value={trigger.kind}>Not available</option>}
-          {listTriggers().map((t) => (
+          {/* the agency's billing trigger only in the agency's own client (95-1 review M4), unless it is the one chosen */}
+          {listTriggers().filter((t) => agencyOwn || !AGENCY_ONLY.has(t.kind) || t.kind === trigger.kind).map((t) => (
             <option key={t.kind} value={t.kind}>
               {t.label}
               {t.connector !== "core" && !connected.includes(t.connector) ? ` ${CONNECTOR_SUFFIX[t.connector]}` : ""}

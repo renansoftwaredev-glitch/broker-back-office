@@ -22,8 +22,45 @@ export const triggerCardId = (id: string) => `trigger-${id}`;
 
 /** The trigger card: "Starts when" (or "Starts when any of these happens"), each trigger's sentence as a button that opens it in the panel. */
 export function TriggerCard() {
-  const { def, names, errors, selected, open, sheet } = useBuilder();
+  const { def, names, errors, selected, open, sheet, blank, choose } = useBuilder();
   const many = def.triggers.length > 1;
+  // a blank draft (no steps, only "You start it", never chosen): the card asks what starts it and opens the trigger picker (Task 95m)
+  if (blank) {
+    const trigger = def.triggers[0]!;
+    return (
+      <section aria-labelledby="starts-title" className="flow-trigger" data-blank>
+        <span aria-hidden="true" className="flow-tile">
+          <TriggerIcon kind={trigger.kind} className="size-4" />
+        </span>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <h2 id="starts-title" className="text-xs font-semibold text-brand-strong">
+            Starts when
+          </h2>
+          <button
+            id={triggerCardId(trigger.id)}
+            type="button"
+            className="flow-trigger-pick"
+            aria-label="Trigger 1: Choose what starts this workflow"
+            aria-describedby={`${trigger.id}-says`}
+            aria-haspopup={sheet ? "dialog" : undefined}
+            onClick={() => choose(trigger.id)}
+          >
+            <span className="flex w-full items-start justify-between gap-3">
+              <span className="flex min-w-0 flex-col">
+                <span className="text-[0.9375rem] leading-5 font-semibold">Choose what starts this workflow</span>
+                <span id={`${trigger.id}-says`} className="meta">
+                  For now you start it yourself, from a contact&apos;s page or for a list of contacts.
+                </span>
+              </span>
+              <span aria-hidden="true" className="shrink-0 text-sm font-medium">
+                Choose
+              </span>
+            </span>
+          </button>
+        </div>
+      </section>
+    );
+  }
   return (
     <section aria-labelledby="starts-title" className="flow-trigger">
       <span aria-hidden="true" className="flow-tile">
@@ -115,19 +152,27 @@ export function FlowList({ list, nodes, label, lane }: { list: ListRef; nodes: N
     const at = index === 0 ? (lane ? "" : "at the start") : `after ${stepLabel(nodes[index - 1]!)}`;
     return [at, lane ? `in ${lane}` : ""].filter(Boolean).join(" ");
   };
+  // the picker's line on where the step goes: "In “No reply after 1 day”, after Create a task."
+  const place = (index: number) => {
+    const before = nodes[index - 1];
+    const after = nodes[index];
+    const at = before ? `after ${stepLabel(before)}` : after ? `before ${stepLabel(after)}` : lane ? "" : "right after the trigger";
+    const words = [lane ? `In “${lane}”` : "", at].filter(Boolean).join(", ");
+    return `${words.charAt(0).toUpperCase()}${words.slice(1)}.`;
+  };
   return (
     <ol aria-label={label} className="flow-list">
       {nodes.map((node, index) => (
         <li key={node.id} className="flow-item">
           <span aria-hidden="true" className="flow-line" />
-          <AddStep list={list} index={index} where={where(index)} />
+          <AddStep list={list} index={index} where={where(index)} place={place(index)} />
           <span aria-hidden="true" className="flow-line" />
           <FlowNode node={node} list={list} index={index} />
         </li>
       ))}
       <li className="flow-item">
         <span aria-hidden="true" className="flow-line" />
-        <AddStep list={list} index={nodes.length} where={where(nodes.length)} />
+        <AddStep list={list} index={nodes.length} where={where(nodes.length)} place={place(nodes.length)} />
       </li>
     </ol>
   );

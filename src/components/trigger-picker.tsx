@@ -1,26 +1,30 @@
 "use client";
 
-import { Search } from "lucide-react";
+import { ChevronDown, Search } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useId, useMemo, useState } from "react";
-import { TriggerIcon } from "@/components/workflow-icons";
+import { GroupIcon, TriggerIcon } from "@/components/workflow-icons";
 import { createWorkflow } from "@/lib/actions/workflows";
 import { searchTriggerPicks, TRIGGER_GROUPS, triggerPicks } from "@/lib/automation/trigger-picker";
 
 // "Or build your own" (Task 95c, direction §2.2): what starts it comes first. A search over every trigger's title, sentence and the words
 // people use, then the triggers by job, each with one line on where it comes from. Picking one creates the workflow with that trigger (named
 // after it; renamed in the builder) and opens it. Nothing runs until it is published and switched on.
+// 95-1 review M4: each group shows its main triggers, the rest behind "n more" (a search shows every match), and the agency's billing
+// trigger is offered only in the agency's own client (`agencyOwn`).
 
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
 
-export function TriggerPicker({ clientId }: { clientId: number }) {
+export function TriggerPicker({ clientId, agencyOwn = false }: { clientId: number; agencyOwn?: boolean }) {
   const router = useRouter();
   const ids = useId();
   const [term, setTerm] = useState("");
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
-  const all = useMemo(() => triggerPicks(), []);
+  const all = useMemo(() => triggerPicks({ agencyOwn }), [agencyOwn]);
   const found = searchTriggerPicks(all, term);
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const searching = term.trim() !== "";
 
   // the buttons stay focusable while one is being created (aria-disabled, not disabled), so a refusal finds focus where it was (95-1 M7)
   async function start(kind: string, title: string) {
@@ -28,7 +32,7 @@ export function TriggerPicker({ clientId }: { clientId: number }) {
     setBusy(true);
     setSaid(`Creating a workflow that starts when: ${title}…`);
     const result = await createWorkflow({ client_id: clientId, trigger_kind: kind }).catch(() => ({ ok: false as const, error: UNREACHABLE }));
-    if (result.ok) return router.push(`/clients/${clientId}/workflows/${result.data.id}`); // leaving: the list stays busy
+    if (result.ok) return router.push(`/clients/${clientId}/workflows/${result.data.id}?start=1`); // leaving: the list stays busy
     setBusy(false);
     setSaid(`The workflow was not created: ${result.error}`);
   }
@@ -60,11 +64,17 @@ export function TriggerPicker({ clientId }: { clientId: number }) {
       </p>
       {found.length === 0 && <p className="meta border-t py-3">Nothing starts a workflow that way. Try another word.</p>}
       {TRIGGER_GROUPS.map((group, g) => {
-        const picks = found.filter((pick) => pick.group === group);
-        if (!picks.length) return null;
+        const inGroup = found.filter((pick) => pick.group === group);
+        if (!inGroup.length) return null;
+        const whole = searching || opened.has(group);
+        const picks = whole ? inGroup : inGroup.filter((pick) => pick.top);
+        const hidden = inGroup.length - picks.length;
         return (
           <div key={group} className="border-t py-2">
-            <h3 id={`${ids}-group-${g}`} className="my-1 text-xs font-semibold text-muted-foreground">{group}</h3>
+            <h3 id={`${ids}-group-${g}`} className="my-1 flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+              <GroupIcon group={group} className="size-3.5" />
+              {group}
+            </h3>
             <ul aria-labelledby={`${ids}-group-${g}`} className="flex flex-col">
               {picks.map((pick) => (
                   <li key={pick.kind}>
@@ -85,6 +95,21 @@ export function TriggerPicker({ clientId }: { clientId: number }) {
                   </li>
               ))}
             </ul>
+            {hidden > 0 && (
+              <button
+                type="button"
+                className="ml-2 inline-flex min-h-6 items-center gap-1 rounded-sm text-[0.8125rem] font-medium text-muted-foreground hover:text-foreground"
+                onClick={() => {
+                  const first = inGroup.find((pick) => !pick.top);
+                  setOpened((current) => new Set(current).add(group));
+                  // focus goes to the first trigger this shows (the button itself goes away)
+                  requestAnimationFrame(() => first && document.querySelector<HTMLButtonElement>(`[aria-labelledby="${CSS.escape(`${ids}-${first.kind}`)}"]`)?.focus());
+                }}
+              >
+                <ChevronDown aria-hidden="true" className="size-3.5" />
+                {hidden} more<span className="sr-only"> in {group}</span>
+              </button>
+            )}
           </div>
         );
       })}

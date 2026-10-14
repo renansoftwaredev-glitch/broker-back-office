@@ -295,6 +295,15 @@ export type BuilderOptions = {
   templates: { id: number; name: string }[];
 };
 
+/** Whether this client is its agency's own (agencies.alert_client_id, Task 21): only there are the agency's billing step and trigger offered
+ *  (95-1 review M4). Read through the member's row-level security; anything unreadable counts as not, which only hides those two. */
+export async function isAgencyOwnClient(supabase: Supabase, clientId: number): Promise<boolean> {
+  const { data, error } = await supabase.from("clients").select("agencies!clients_agency_id_fkey(alert_client_id)").eq("id", clientId).maybeSingle();
+  if (error || !data) return false;
+  const agency = data.agencies as { alert_client_id: number | null } | { alert_client_id: number | null }[] | null;
+  return (Array.isArray(agency) ? agency[0] : agency)?.alert_client_id === clientId;
+}
+
 // The builder: the draft as stored with the updated_at the next save must name, the versions, the step counts of the last 30 days, the
 // choices its fields offer, and for owners and admins how many live runs sit on an older version. A workflow of another client, one
 // in the trash or one that does not exist is a 404.
@@ -311,7 +320,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
         .maybeSingle(),
       "load the workflow",
     ) ?? notFound();
-  const [client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team, workflowRows, listRows, templateRows, liveRow] = await Promise.all([
+  const [client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team, workflowRows, listRows, templateRows, liveRow, agencyOwn] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     supabase.from("workflow_versions").select("id, version, published_at").eq("client_id", clientId).eq("workflow_id", workflowId).order("version", { ascending: false }),
@@ -328,6 +337,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     workflow.current_version_id === null
       ? null
       : supabase.from("workflow_versions").select("definition").eq("client_id", clientId).eq("id", workflow.current_version_id).maybeSingle(),
+    isAgencyOwnClient(supabase, clientId),
   ]);
   const versions = rows(versionRows, "load the versions");
   const stages = rows(stageRows, "load the stages");
@@ -361,7 +371,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     counts: Object.fromEntries(rows(countRows, "load the step counts").map((c) => [c.node_id, { reached: c.reached, held: c.held, failed: c.failed }])) as StepCounts,
     canManage: powers.admin,
     olderRuns,
-    client: { name: client.name, timezone: client.timezone, statusOnly: isStatusOnly(client.pack_key) },
+    client: { name: client.name, timezone: client.timezone, statusOnly: isStatusOnly(client.pack_key), agencyOwn },
     options,
     // "Add contacts" (Task 77): the client's saved lists, and whether the live workflow takes contacts by hand (on, with a "Started from
     // a contact" trigger, which only a contact workflow can publish); the database checks both again
