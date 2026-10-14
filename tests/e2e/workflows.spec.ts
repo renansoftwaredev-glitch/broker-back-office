@@ -1364,10 +1364,10 @@ test.describe.serial("workflows", () => {
     await find.getByLabel("Category").selectOption({ label: "AI agency" });
     await find.getByRole("button", { name: "Show" }).click();
     await expect(page).toHaveURL(/\?q=&category=AI\+agency$/);
-    await expect(page.getByRole("heading", { level: 3 })).toHaveText(["A2P status on the onboarding deal", "Contract signed: deal won", "Onboarding stage checklists", "Sales stage checklists"]);
+    await expect(page.getByRole("heading", { level: 3 })).toHaveText(["A2P status on the onboarding deal", "Client payment failed: pay link, then a call", "Contract signed: deal won", "Onboarding stage checklists", "Sales stage checklists"]);
     // anything that is not the gallery's own is dropped, never echoed back
     await open(page, `/clients/${galleryId}/workflows/templates?category=Nowhere&q=${"x".repeat(81)}&contact=31`);
-    await expect(page.getByRole("heading", { level: 3 })).toHaveCount(10);
+    await expect(page.getByRole("heading", { level: 3 })).toHaveCount(11);
     await expect(page.getByLabel("Search by name")).toHaveValue("");
     await expect(page.getByLabel("Category")).toHaveValue("");
     expect(await page.locator("main").innerText()).not.toMatch(/Nowhere|xxxxxxxx/);
