@@ -1222,6 +1222,14 @@ test.describe.serial("workflows", () => {
     await words.selectText();
     await words.dragTo(body, { targetPosition: { x: 4, y: 4 } });
     await expect(body).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.\nReply STOP to opt out.\nHi {{contact.first_name}}, welcome.\nx\n\nThanks");
+    // a whole line cut and pasted back keeps its line break (95-3 re-review)
+    await body.click();
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.press("Control+x");
+    await expect(body).toHaveAttribute("data-value", "Reply STOP to opt out.\nHi {{contact.first_name}}, welcome.\nx\n\nThanks");
+    await page.keyboard.press("Control+v");
+    await expect(body).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.\nReply STOP to opt out.\nHi {{contact.first_name}}, welcome.\nx\n\nThanks");
     await saved(page);
     await axe(page);
     // the stored draft keeps the codes after a reload, and the field shows chips again

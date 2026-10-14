@@ -381,3 +381,12 @@ test("agencyOnly names the templates that need the agency's own client", async (
   const templates = galleryFor(filePacks(), "hvac");
   expect(templates.filter(agencyOnly).map((t) => t.key)).toEqual(["agency_dunning"]);
 });
+
+// 95-3 re-review nit: the list's "n more ready-made workflows" leaves the agency-only templates out for a client that is not the agency's own
+test("agencyOnlyKeys names a pack's templates that need the agency's own client, without the strict checks", async () => {
+  const { agencyOnlyKeys } = await import("@/lib/automation/gallery");
+  const agency = filePacks().find((pack) => pack.key === "ai-agency")!;
+  expect(agencyOnlyKeys(agency)).toEqual(["agency_dunning"]);
+  expect(agencyOnlyKeys(filePacks().find((pack) => pack.key === "hvac")!)).toEqual([]);
+  expect(agencyOnlyKeys({ key: "x", name: "X", definition: "not a pack" })).toEqual([]);
+});

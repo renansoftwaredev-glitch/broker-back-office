@@ -12,7 +12,7 @@ import { triggerSpec } from "./catalog";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition, walkNodes } from "./definition";
 import { bulkState, describeEvent, FORMER_MEMBER, reasonText, reviewSubject, runStatus, startReason, stepLabel, stepName } from "./describe";
-import { agencyOnly, type GalleryTemplate, galleryFor, latestPacks, packTemplateKeys, recordNeeds, startsWords, whenWords } from "./gallery";
+import { agencyOnly, agencyOnlyKeys, type GalleryTemplate, galleryFor, latestPacks, packTemplateKeys, recordNeeds, startsWords, whenWords } from "./gallery";
 import { GOALS, type Goal, templateGoal } from "./goals";
 import { connectionProviders, emailReady, type NeedsStatus, placeholderGaps, type Sending, workflowHints, workflowNeeds } from "./needs";
 import type { PlaceholderContext } from "./placeholders";
@@ -254,13 +254,15 @@ export async function countNotAdded(clientId: number): Promise<{ packName: strin
     const client = await getClient(clientId);
     if (!client.pack_key) return null;
     const supabase = await createServerSupabase();
-    const [packRow, keyedRows] = await Promise.all([
+    const [packRow, keyedRows, agencyOwn] = await Promise.all([
       supabase.from("packs").select("key, name, definition").eq("key", client.pack_key).order("version", { ascending: false }).limit(1).maybeSingle(),
       supabase.from("workflows").select("key").eq("client_id", clientId).not("key", "is", null),
+      isAgencyOwnClient(supabase, clientId),
     ]);
     const pack = row(packRow, "load the client's pack");
     if (!pack) return null;
-    const had = new Set(rows(keyedRows, "load the workflows").map((w) => w.key));
+    // what the start page offers: the agency's billing templates only to the agency's own client (95-3 re-review)
+    const had = new Set([...rows(keyedRows, "load the workflows").map((w) => w.key), ...(agencyOwn ? [] : agencyOnlyKeys(pack))]);
     return { packName: pack.name, notAdded: packTemplateKeys(pack).filter((key) => !had.has(key)).length };
   } catch (error) {
     console.error("could not count the ready-made workflows", { code: error instanceof Error ? error.name : typeof error });

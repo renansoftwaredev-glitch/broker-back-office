@@ -148,6 +148,17 @@ export function galleryFor(packs: GalleryPack[], packKey: string | null): Galler
 export const agencyOnly = (t: Pick<GalleryTemplate, "definition">): boolean =>
   t.definition.triggers.some((trigger) => AGENCY_ONLY.has(trigger.kind)) || walkNodes(t.definition).some(({ node }) => node.type === "action" && AGENCY_ONLY.has(node.kind));
 
+/** The keys of a pack's templates that only the agency's own client gets (agencyOnly), read without the strict checks: the list's count of
+ *  ready-made workflows not added leaves them out for every other client (95-3 re-review). */
+export const agencyOnlyKeys = (pack: GalleryPack): string[] => {
+  const read = readPack(pack);
+  return Object.keys(read.workflows).filter((key) => {
+    if (!hasTemplate(read, key)) return false;
+    const parsed = parseDefinition(read.workflows[key]!.definition, "draft");
+    return parsed.ok && agencyOnly({ definition: parsed.def });
+  });
+};
+
 // ---------------------------------------------------------------- in sentences
 
 const lowerFirst = (text: string) => (/^[A-Z](?![A-Z])/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text); // a word in capitals stays

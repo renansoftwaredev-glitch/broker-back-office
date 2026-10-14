@@ -308,7 +308,7 @@ function Lanes({ node, lanes }: { node: Node; lanes: Lane[] }) {
                   <>
                     <span aria-hidden="true" className="flow-line" />
                     <EndMarker
-                      words={`${back >= 0 ? `Goes back to Step ${back + 1}` : "Goes back to an earlier step"}, up to ${last.max} ${last.max === 1 ? "time" : "times"}, then goes on`}
+                      words={`${back >= 0 ? `Goes back to Step ${back + 1}` : "Goes back to an earlier step"}, up to ${last.max} ${last.max === 1 ? "time" : "times"}, then ${closes ? "stops" : "goes on"}`}
                       back
                     />
                   </>

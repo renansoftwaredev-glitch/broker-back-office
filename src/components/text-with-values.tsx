@@ -59,6 +59,16 @@ function draw(root: HTMLElement, text: string) {
   root.replaceChildren(...nodes);
 }
 
+// What a copy or a cut puts on the clipboard, in the stored form. The field's last <br> only holds an empty last line open (the filler
+// rule), so it is left out only when the selection reaches the end of the field; a whole line cut or copied elsewhere keeps its line
+// break, as a native field does (95-3 re-review).
+function clipped(root: HTMLElement, range: Range): string {
+  const all = document.createRange();
+  all.selectNodeContents(root);
+  const toEnd = range.compareBoundaryPoints(Range.END_TO_END, all) >= 0;
+  return readValueNodes(range.cloneContents() as unknown as ValueNode, { filler: toEnd });
+}
+
 // Where the caret is, counted in the stored text (a chip counts as its {{…}}).
 function caretIn(root: HTMLElement): [number, number] | null {
   const selection = document.getSelection();
@@ -212,20 +222,19 @@ function ValueComposer({
       }}
       onDragStart={(event) => event.preventDefault()}
       onDrop={(event) => event.preventDefault()}
-      // a selection to the end of a line takes that line's <br> with it: like a native field, the copy leaves that last break out
       onCopy={(event) => {
         const el = root.current;
         const selection = document.getSelection();
         if (!el || !selection?.rangeCount || selection.isCollapsed) return;
         event.preventDefault();
-        event.clipboardData.setData("text/plain", readValueNodes(selection.getRangeAt(0).cloneContents() as unknown as ValueNode));
+        event.clipboardData.setData("text/plain", clipped(el, selection.getRangeAt(0)));
       }}
       onCut={(event) => {
         const el = root.current;
         const selection = document.getSelection();
         if (!el || !selection?.rangeCount || selection.isCollapsed) return;
         event.preventDefault();
-        event.clipboardData.setData("text/plain", readValueNodes(selection.getRangeAt(0).cloneContents() as unknown as ValueNode));
+        event.clipboardData.setData("text/plain", clipped(el, selection.getRangeAt(0)));
         document.execCommand("delete");
       }}
       onBlur={() => {
