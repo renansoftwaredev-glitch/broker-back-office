@@ -42,7 +42,7 @@ test.describe.serial("clients and contacts", () => {
     await page.getByRole("link", { name: "New client" }).click();
     await hydrated(page);
     contactsUrl = await createClientInUi(page, clientName);
-    await expect(page.getByRole("link", { name: clientName })).toBeVisible();
+    await expect(page.getByRole("button", { name: `Switch client. Current client: ${clientName}` })).toBeVisible(); // the switcher names it (Task 96)
     await page.goto("/clients");
     await expect(page.getByRole("link", { name: clientName })).toBeVisible();
 

@@ -97,7 +97,7 @@ test.describe.serial("payments", () => {
   test("an owner sets the default provider to Manual", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/settings/payments`);
-    const tab = page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Payments", exact: true });
+    const tab = page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Payment providers", exact: true });
     await expect(tab).toHaveAttribute("aria-current", "page");
     const provider = page.getByLabel("Default payment provider");
     await expect(provider.locator("option")).toHaveText(["Manual (cash, check)"]); // nothing else is connected
@@ -111,7 +111,7 @@ test.describe.serial("payments", () => {
   test("staff see no Payments tab and cannot open it", async ({ page }) => {
     await loginWithMfa(page, staff);
     await open(page, `/clients/${clientId}/settings/locations`);
-    await expect(page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Payments", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Payment providers", exact: true })).toHaveCount(0);
     const response = await page.goto(`/clients/${clientId}/settings/payments`);
     expect(response?.status()).toBe(404);
   });
@@ -273,13 +273,14 @@ test.describe.serial("payments", () => {
       await loginWithMfa(page, owner);
       await open(page, `/clients/${funding}/settings/connections`);
       const card = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Authorize.net", exact: true }) });
+      await card.locator("summary").click(); // the credential fields open on demand (Task 96f)
       await expect(card).toContainText("Card fees are charged by Authorize.net to your merchant account. Trifecta takes no fee.");
       await card.getByLabel("API Login ID").fill(account.loginId);
       await card.getByLabel("Transaction Key").fill(account.transactionKey);
       await card.getByLabel("Signature Key").fill(account.signatureKey);
       await card.getByRole("button", { name: "Connect", exact: true }).click();
       await expect(card.getByRole("status").filter({ hasText: "Authorize.net connected. It is now the default payment provider." })).toBeFocused(); // review M1
-      await expect(card.getByRole("heading", { name: "Authorize.net", exact: true }).locator("xpath=following-sibling::p[1]")).toHaveText("Connected");
+      await expect(card.locator('[data-slot="chip"]')).toHaveText("Connected"); // the status chip beside the name (Task 96f)
       await expect(card.getByLabel("Transaction Key")).toHaveValue(""); // the keys are never kept on the page
       await axe(page);
       expect(await paymentDefault(funding)).toBe("authorize_net");

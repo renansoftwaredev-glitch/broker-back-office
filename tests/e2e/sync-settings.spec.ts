@@ -45,7 +45,7 @@ test.describe.serial("GHL connection and sync screens", () => {
   test("the GHL form is checked, a test needs the token, and a saved token is never shown again", async ({ page }) => {
     await open(page, `${clientUrl}/contacts`);
     await page.getByRole("link", { name: "Settings", exact: true }).click();
-    await page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "GHL", exact: true }).click();
+    await page.getByRole("main").getByRole("link", { name: /^GoHighLevel/ }).click(); // the Settings home, grouped (Task 96f)
     await expect(page).toHaveURL(/\/settings\/ghl$/);
     await hydrated(page);
     await expect(page.getByText("Not connected", { exact: true })).toBeVisible();

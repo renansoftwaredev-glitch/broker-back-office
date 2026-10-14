@@ -45,6 +45,7 @@ test.describe.serial("twilio", () => {
     await page.goto(`/clients/${clientId}/settings/connections`);
     await hydrated(page);
     const twilioCard = card(page);
+    await twilioCard.locator("summary").click(); // the credential fields open on demand (Task 96f)
     await expect(twilioCard).toContainText("Not connected");
     await expect(twilioCard).toContainText(BILLED);
 
@@ -106,6 +107,7 @@ test.describe.serial("twilio", () => {
     await page.goto(`/clients/${clientId}/settings/connections`);
     await hydrated(page);
     const twilioCard = card(page);
+    await twilioCard.locator("summary").click(); // the credential fields open on demand (Task 96f)
     await twilioCard.getByRole("button", { name: "Disconnect", exact: true }).focus();
     await page.keyboard.press("Enter");
     const yes = twilioCard.getByRole("button", { name: "Yes, disconnect Twilio" });

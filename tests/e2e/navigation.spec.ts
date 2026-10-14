@@ -1,0 +1,246 @@
+import { expect, type Page, test } from "@playwright/test";
+import { axe, hydrated, localQuery, loginWithMfa, owner } from "./helpers";
+import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp } from "./users";
+
+// Task 96 ("Find your way", build plan acceptance tests 1–7): the menu by job, Find anything (Ctrl K), Home with Getting started, page
+// headers and the Settings home. One HVAC client of its own (a contact and a deal named for the search), one funding client for its
+// settings pages, and a staff member for "Hide for now" being per user.
+const CLIENT = "E2E Find Your Way";
+const FUNDING = "E2E Find Your Way Funding";
+const staffEmail = "e2e-nav-staff@example.com";
+let clientId = 0;
+let fundingId = 0;
+let staff = { email: staffEmail, password: "", totpSecret: "" };
+// localQuery answers rows: every statement here returns one
+const sql = (text: string) => localQuery(`${text} returning 1 as done`);
+
+const steps = (page: Page) => page.getByRole("region", { name: /ready to run on its own$/ }).getByRole("listitem");
+const current = (page: Page) => page.getByRole("region", { name: /ready to run on its own$/ }).locator('li[aria-current="step"]');
+
+test.describe.serial("find your way", () => {
+  test.beforeAll(async () => {
+    test.setTimeout(120_000);
+    await deleteClientsNamed(CLIENT);
+    await deleteClientsNamed(FUNDING);
+    clientId = await createPackClient(owner(), CLIENT, "hvac");
+    fundingId = await createPackClient(owner(), FUNDING, "funding");
+    // the business details are in, and one contact: texting is the next step
+    sql(`update public.locations set phone = '+13125550199', address = '1 Main St, Chicago, IL' where client_id = ${clientId}`);
+    sql(`insert into public.contacts (client_id, first_name, last_name, phone) values (${clientId}, 'Marcus', 'Lindqvist', '+13125550100')`);
+    sql(
+      `insert into public.opportunities (client_id, pipeline_id, stage_id, name, value_cents)
+       select s.client_id, s.pipeline_id, s.id, 'Marcus web lead', 0 from public.pipeline_stages s where s.client_id = ${clientId} order by s.pipeline_id, s.position limit 1`,
+    );
+    const made = await createMember(staffEmail, { role: "staff", clientIds: [clientId] });
+    staff = { email: staffEmail, password: made.password, totpSecret: await enrollTotp(staffEmail, made.password) };
+  });
+  test.afterAll(async () => {
+    await deleteClientsNamed(CLIENT);
+    await deleteClientsNamed(FUNDING);
+    await deleteUserByEmail(staffEmail);
+  });
+
+  test("the client menu holds the client's jobs only; agency items show at agency level by role", async ({ page }) => {
+    await loginWithMfa(page);
+    await page.goto(`/clients/${clientId}`);
+    const nav = page.getByRole("navigation", { name: "Main" });
+    for (const [group, links] of [
+      ["Customers", ["Contacts", "Deals", "Reviews"]],
+      ["Automate", ["Workflows", "Approvals"]],
+      ["Get paid", ["Payments", "Documents"]],
+      ["Settings and agency", ["Settings", "Agency HQ"]],
+    ] as const) {
+      await expect(nav.getByRole("list", { name: group }).getByRole("link")).toHaveText([...links]);
+    }
+    for (const name of ["Plans and prices", "Team", "Audit log", "State rules", "Incidents", "Funding HQ"]) await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
+    // Reviews has a menu home now
+    await nav.getByRole("link", { name: "Reviews", exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/reviews$`));
+    await expect(nav.getByRole("link", { name: "Reviews", exact: true })).toHaveAttribute("aria-current", "page");
+    // a funding client has its own group
+    await page.goto(`/clients/${fundingId}`);
+    await expect(nav.getByRole("list", { name: "Funding" }).getByRole("link", { name: "Funding HQ", exact: true })).toBeVisible();
+    // Agency HQ leaves the client: the agency's menu, by role (the suite's owner sees every item)
+    await nav.getByRole("link", { name: "Agency HQ", exact: true }).click();
+    await expect(page).toHaveURL(/\/hq$/);
+    await expect(nav.getByRole("list", { name: "Run the agency" }).getByRole("link")).toHaveText(["Plans and prices", "Team", "Industry packs"]);
+    await expect(nav.getByRole("list", { name: "Records and compliance" }).getByRole("link")).toHaveText(["Audit log", "State rules", "Incidents"]);
+  });
+
+  test("staff at agency level see no admin items", async ({ page }) => {
+    await loginWithMfa(page, staff);
+    await page.goto("/tasks");
+    const nav = page.getByRole("navigation", { name: "Main" });
+    await expect(nav.getByRole("link", { name: "Industry packs", exact: true })).toBeVisible();
+    for (const name of ["Plans and prices", "Team", "Audit log", "State rules", "Incidents"]) await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
+  });
+
+  test("Find anything: Ctrl K, a contact, a deal and a thing to do; the text only ever in a POST body", async ({ page }) => {
+    await loginWithMfa(page);
+    await page.goto(`/clients/${clientId}/contacts`);
+    await hydrated(page);
+    const requests: { url: string; method: string; body: string }[] = [];
+    page.on("request", (request) => requests.push({ url: request.url(), method: request.method(), body: request.postData() ?? "" }));
+
+    await page.keyboard.press("Control+k");
+    const dialog = page.getByRole("dialog", { name: "Find anything" });
+    await expect(dialog).toBeVisible();
+    const box = dialog.getByRole("combobox", { name: "Find a contact, deal, workflow, page or action" });
+    await expect(box).toBeFocused();
+    await box.fill("mar");
+    const results = dialog.getByRole("listbox", { name: "Results" });
+    await expect(results.getByRole("group", { name: "Contacts" }).getByRole("option", { name: /Marcus Lindqvist/ })).toBeVisible();
+    await expect(results.getByRole("group", { name: "Deals" }).getByRole("option", { name: /Marcus web lead/ })).toBeVisible();
+    await expect(results.getByRole("group", { name: "Do something" }).getByRole("option", { name: /New workflow/ })).toBeVisible();
+    // the first option is the active one; Enter opens the contact
+    await expect(box).toHaveAttribute("aria-activedescendant", (await results.getByRole("option").first().getAttribute("id"))!);
+    await expect(results.getByRole("option").first()).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/contacts/\\d+$`));
+    await expect(page.getByRole("heading", { level: 1, name: "Marcus Lindqvist" })).toBeVisible();
+
+    // ruling 48: the term travels in a POST body, never in an address
+    for (const request of requests) expect(new URL(request.url).search, request.url).not.toMatch(/mar/i);
+    expect(requests.some((request) => request.method === "POST" && request.body.includes("mar"))).toBe(true);
+
+    // Esc closes it, and the focus goes back to the box that opened it
+    const trigger = page.getByRole("button", { name: /^Find a contact, deal, workflow or page/ });
+    await trigger.click();
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+    // "/" opens it when the focus is not in a field
+    await page.getByRole("heading", { level: 1 }).click();
+    await page.keyboard.press("/");
+    await expect(dialog).toBeVisible();
+    await box.fill("tags");
+    await expect(results.getByRole("option", { name: /^Tags Settings · Sales setup/ })).toBeVisible();
+    await page.keyboard.press("Escape");
+  });
+
+  test("Find anything works at 390 px, full screen, and passes axe", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await loginWithMfa(page);
+    await page.goto(`/clients/${clientId}`);
+    await hydrated(page);
+    await page.getByRole("button", { name: "Find anything", exact: true }).first().click();
+    const dialog = page.getByRole("dialog", { name: "Find anything" });
+    await expect(dialog).toBeVisible();
+    const box = await dialog.boundingBox();
+    expect(box?.width).toBe(390);
+    await dialog.getByRole("combobox").fill("marcus");
+    await expect(dialog.getByRole("option", { name: /Marcus Lindqvist/ })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await axe(page);
+  });
+
+  test("Getting started reflects the client's own data and goes when done; Hide for now is for that user only", async ({ page, browser }) => {
+    await loginWithMfa(page);
+    await page.goto(`/clients/${clientId}`);
+    await expect(steps(page)).toHaveCount(5);
+    await expect(current(page)).toContainText("Set up texting"); // details and contacts are in, texting is not
+    await expect(steps(page).first()).toContainText("Done: Add your business details");
+    await expect(current(page).getByRole("link", { name: "Set up texting" })).toHaveAttribute("href", `/clients/${clientId}/settings/connections`);
+    await axe(page);
+
+    // a texting connection is saved: step 3 is done and choosing a sender is next
+    sql(`insert into public.connections (client_id, provider, status) values (${clientId}, 'twilio', 'connected')`);
+    await page.reload();
+    await expect(steps(page).nth(2)).toContainText("Done: Set up texting");
+    await expect(current(page)).toContainText("Choose who emails come from");
+
+    // the staff member hides it; the owner still sees it
+    const other = await browser.newContext();
+    const staffPage = await other.newPage();
+    await loginWithMfa(staffPage, staff);
+    await staffPage.goto(`/clients/${clientId}`);
+    await hydrated(staffPage);
+    await staffPage.getByRole("button", { name: "Hide for now" }).click();
+    await expect(staffPage.getByRole("region", { name: /ready to run on its own$/ })).toHaveCount(0);
+    await staffPage.reload();
+    await expect(staffPage.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(staffPage.getByRole("region", { name: /ready to run on its own$/ })).toHaveCount(0); // it stays hidden after a reload
+    await other.close();
+    await page.reload();
+    await expect(steps(page)).toHaveCount(5); // only for the person who hid it
+
+    // all five done: the card is gone, and Today sits beside what is due
+    sql(`insert into public.connections (client_id, provider, status, account_ref) values (${clientId}, 'resend', 'connected', 'hello@example.com')`);
+    sql(`insert into public.messaging_settings (client_id, email_provider) values (${clientId}, 'resend') on conflict (client_id) do update set email_provider = 'resend'`);
+    sql(`insert into public.workflows (client_id, name, draft, enabled, enabled_at) values (${clientId}, 'E2E switched on', '{}', true, now())`);
+    await page.reload();
+    await expect(page.getByRole("region", { name: "Today", exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: /ready to run on its own$/ })).toHaveCount(0);
+  });
+
+  test("every listed page has one h1, one sentence and its action; back links name the parent", async ({ page }) => {
+    await loginWithMfa(page);
+    for (const [path, title, action] of [
+      [`/clients/${clientId}/contacts`, "Contacts", "Add contact"],
+      [`/clients/${clientId}/pipelines`, "Deals", null],
+      [`/clients/${clientId}/invoices`, "Payments", "Export CSV"],
+      [`/clients/${clientId}/documents`, "Documents", "Templates"],
+      [`/clients/${clientId}/reviews`, "Reviews", null],
+      [`/clients/${clientId}/settings`, "Settings", null],
+      ["/hq", "Agency HQ", null],
+      ["/clients", "Clients", "New client"],
+      ["/tasks", "My tasks", null],
+    ] as const) {
+      await page.goto(path);
+      const header = page.locator('[data-slot="page-header"]');
+      await expect(page.getByRole("heading", { level: 1 }), path).toHaveText(title);
+      await expect(header.locator("p").first(), path).not.toBeEmpty();
+      if (action) await expect(header.getByRole("link", { name: action }), path).toBeVisible();
+    }
+    await page.goto(`/clients/${clientId}/contacts`);
+    await page.getByRole("main").getByRole("link", { name: "Marcus Lindqvist" }).first().click();
+    const back = page.getByRole("link", { name: "Back to Contacts" });
+    await expect(back).toHaveText("Contacts");
+    await back.click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/contacts$`));
+  });
+
+  test("the Settings home lists the groups, every old settings address still opens, and Connect opens the credential form", async ({ page }) => {
+    await loginWithMfa(page);
+    await page.goto(`/clients/${clientId}/settings`);
+    await expect(page.getByRole("main").getByRole("heading", { level: 2 })).toHaveText([
+      "Business",
+      "Sales setup",
+      "Messages and connections",
+      "Payments",
+      "Team and access",
+      "Plan and billing",
+      "Import and sync",
+    ]);
+    await axe(page);
+    const hvac = ["locations", "closed-days", "pipelines", "fields", "tags", "connections", "payments", "access", "plan", "billing", "ghl", "sync"];
+    const funding = ["registrations", "fees", "authorizations", "vault-log"];
+    for (const [id, slugs] of [[clientId, hvac], [fundingId, funding]] as const) {
+      for (const slug of slugs) {
+        const response = await page.goto(`/clients/${id}/settings/${slug}`);
+        expect(response?.status(), slug).toBe(200);
+        await expect(page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: /./ }).and(page.locator('[aria-current="page"]')), slug).toHaveCount(1);
+      }
+    }
+    await page.goto(`/clients/${clientId}/settings/connections`);
+    await hydrated(page);
+    const resend = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Resend email", exact: true }) });
+    await expect(page.getByLabel("Account SID")).toBeHidden(); // no credential field shows until it is asked for
+    await expect(page.getByLabel("Transaction Key")).toBeHidden();
+    const twilio = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Twilio texting", exact: true }) });
+    await twilio.locator("summary").click();
+    await expect(twilio.getByLabel("Account SID")).toBeVisible();
+    await expect(resend.getByLabel("API key")).toBeHidden();
+    await axe(page);
+  });
+
+  test("axe: Home and the workflows list", async ({ page }) => {
+    await loginWithMfa(page);
+    for (const path of [`/clients/${clientId}`, `/clients/${clientId}/workflows`]) {
+      await page.goto(path);
+      await hydrated(page);
+      await axe(page);
+    }
+  });
+});

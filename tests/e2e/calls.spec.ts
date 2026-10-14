@@ -49,6 +49,7 @@ test.describe.serial("calls", () => {
     await page.goto(`/clients/${clientId}/settings/connections`);
     await hydrated(page);
     const twilioCard = card(page);
+    await twilioCard.locator("summary").click(); // the credential fields open on demand (Task 96f)
     await twilioCard.getByLabel("Account SID").fill(account.sid);
     await twilioCard.getByLabel("Auth Token").fill(account.token);
     await twilioCard.getByRole("button", { name: "Connect", exact: true }).click();

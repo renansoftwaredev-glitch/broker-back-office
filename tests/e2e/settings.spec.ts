@@ -65,10 +65,13 @@ test.describe.serial("client settings and packs", () => {
   test("adds a dropdown field that the contact edit form then offers, and a field's key and type cannot be changed", async ({ page }) => {
     await open(page, `${clientUrl}/contacts`);
     await page.getByRole("link", { name: "Settings", exact: true }).click();
+    await expect(page).toHaveURL(/\/settings$/); // the Settings home (Task 96f)
+    await expect(page.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "page");
+    await page.getByRole("main").getByRole("link", { name: /^Locations/ }).click();
     await expect(page).toHaveURL(/\/settings\/locations$/);
     await expect(page.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "true");
-    await expect(page.getByRole("link", { name: "Locations", exact: true })).toHaveAttribute("aria-current", "page");
-    await page.getByRole("link", { name: "Fields", exact: true }).click();
+    await expect(page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Locations", exact: true })).toHaveAttribute("aria-current", "page");
+    await page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Fields", exact: true }).click();
     await expect(page).toHaveURL(/\/settings\/fields$/);
     await hydrated(page);
 

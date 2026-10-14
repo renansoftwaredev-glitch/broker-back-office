@@ -100,9 +100,9 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
 
   test("drags a deal to a won stage, and moves another with the keyboard", async ({ page }) => {
     await open(page, contactUrl);
-    await page.getByRole("link", { name: "Pipelines", exact: true }).click();
+    await page.getByRole("link", { name: "Deals", exact: true }).click(); // "Deals" in the menu; the address keeps "pipelines" (Task 96g)
     await expect(page).toHaveURL(new RegExp(`${pipelinesUrl}$`));
-    await expect(page.getByRole("link", { name: "Pipelines", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("link", { name: "Deals", exact: true })).toHaveAttribute("aria-current", "page");
     await hydrated(page);
     await expect(card(page, "Financing Pending", wonDeal)).toBeVisible();
     // only the board scrolls sideways, never the page (the hidden "Stage for" labels of off-screen columns stay inside it)

@@ -24,7 +24,8 @@ const clearAgencyRecords = () =>
       "select (select count(*) from r) + (select count(*) from i) as removed",
   );
 
-const agencyNav = (page: Page) => page.getByRole("navigation", { name: "Main" }).getByRole("list", { name: "Agency" });
+// the agency's menu (Task 96: HQ in its first group, State rules and Incidents under Records and compliance)
+const agencyNav = (page: Page) => page.getByRole("navigation", { name: "Main" });
 
 test.describe.serial("state rules, registrations and incidents", () => {
   test.beforeAll(async () => {
@@ -85,7 +86,7 @@ test.describe.serial("state rules, registrations and incidents", () => {
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${clientId}/settings/locations`);
     await hydrated(page);
-    await page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Registrations", exact: true }).click();
+    await page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "State registrations", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/registrations$`));
     await expect(page.getByText("No registrations recorded yet.")).toBeVisible();
     await hydrated(page);
@@ -121,7 +122,7 @@ test.describe.serial("state rules, registrations and incidents", () => {
     await page.goto(`/clients/${plainId}/settings/locations`);
     const tabs = page.getByRole("navigation", { name: "Settings pages" });
     await expect(tabs.getByRole("link", { name: "Access", exact: true })).toBeVisible(); // the page loaded, for an owner
-    await expect(tabs.getByRole("link", { name: "Registrations", exact: true })).toHaveCount(0);
+    await expect(tabs.getByRole("link", { name: "State registrations", exact: true })).toHaveCount(0);
     const response = await page.goto(`/clients/${plainId}/settings/registrations`);
     expect(response?.status()).toBe(404);
     await expect(page.getByText("This page could not be found.")).toBeVisible();

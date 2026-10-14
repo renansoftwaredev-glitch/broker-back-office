@@ -67,15 +67,15 @@ test.describe.serial("plans and entitlements", () => {
     await loginWithMfa(page, staff);
     await page.goto(`/clients/${noPlan}`);
     const menu = page.getByRole("navigation", { name: "Main" });
-    for (const name of ["Dashboard", "Contacts", "Pipelines", "Settings"]) await expect(menu.getByRole("link", { name, exact: true })).toBeVisible();
+    for (const name of ["Home", "Contacts", "Deals", "Settings"]) await expect(menu.getByRole("link", { name, exact: true })).toBeVisible();
     await menu.getByRole("link", { name: "Contacts", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${noPlan}/contacts$`));
     await expect(page.getByRole("heading", { level: 1, name: "Contacts" })).toBeVisible();
-    await menu.getByRole("link", { name: "Pipelines", exact: true }).click();
+    await menu.getByRole("link", { name: "Deals", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${noPlan}/pipelines$`));
-    await expect(page.getByRole("heading", { level: 1, name: "Pipelines" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Deals" })).toBeVisible();
     await menu.getByRole("link", { name: "Settings", exact: true }).click();
-    await expect(page).toHaveURL(new RegExp(`/clients/${noPlan}/settings/locations$`));
+    await expect(page).toHaveURL(new RegExp(`/clients/${noPlan}/settings$`));
     await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
   });
 
@@ -86,8 +86,15 @@ test.describe.serial("plans and entitlements", () => {
     await page.goto(`/clients/${nearCap}`);
     await expect(allowance(page)).toHaveText("Written replies and drafts: 1,200 of 1,500 used this month.");
     await expect(page.getByRole("status").filter({ hasText: "Receptionist minutes" })).toHaveCount(0); // none of the 300 minutes used
-    await page.goto(`/clients/${nearCap}/contacts`); // the client layout carries it to every page of the client
-    await expect(allowance(page)).toHaveText("Written replies and drafts: 1,200 of 1,500 used this month.");
+    // Task 96e (decision 3): below 90% the notice is on Home and Plan only; from 90% the client layout carries it to every page
+    await page.goto(`/clients/${nearCap}/contacts`);
+    await expect(page.getByRole("heading", { level: 1, name: "Contacts" })).toBeVisible();
+    await expect(allowance(page)).toHaveCount(0);
+    await useAllowance(nearCap, "ai_messages", 200); // 1,400 of 1,500: past 90%
+    await page.reload();
+    await expect(allowance(page)).toHaveText("Written replies and drafts: 1,400 of 1,500 used this month.");
+    await page.goto(`/clients/${nearCap}`);
+    await expect(allowance(page)).toHaveCount(1); // once, not twice
   });
 
   test("at the cap the notice says when more come", async ({ page }) => {
@@ -103,7 +110,7 @@ test.describe.serial("plans and entitlements", () => {
     await putOnPlan(noPlan, { plan_key: null });
     await loginWithMfa(page, staff);
     await page.goto(`/clients/${noPlan}`);
-    await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)$/ })).toBeVisible();
     await expect(allowance(page)).toHaveCount(0);
   });
 
@@ -248,8 +255,7 @@ test.describe.serial("plans and entitlements", () => {
     const client = await createPackClient(owner, "E2E Plans starter", "hvac");
     await loginWithMfa(page, admin);
     await page.goto(`/clients/${client}/settings/billing`);
-    await expect(tabs(page).getByRole("link").last()).toHaveText("Plan"); // the tab comes after Billing
-    await expect(tabs(page).getByRole("link").nth(-2)).toHaveText("Billing");
+    await expect(tabs(page).getByRole("list", { name: "Plan and billing" }).getByRole("link")).toHaveText(["Plan", "Billing"]); // grouped (Task 96f)
     await expect(page.getByText("No plan price yet")).toBeVisible();
     await expect(page.getByRole("row", { name: "AI messages and drafts 0 No AI tier" })).toBeVisible(); // no plan, so no AI tier: a cap of 0
     await tabs(page).getByRole("link", { name: "Plan", exact: true }).click();

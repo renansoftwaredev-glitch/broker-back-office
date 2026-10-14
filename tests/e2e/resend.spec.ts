@@ -41,6 +41,7 @@ test.describe.serial("resend", () => {
     await page.goto(`/clients/${clientId}/settings/connections`);
     await hydrated(page);
     const resendCard = card(page);
+    await resendCard.locator("summary").click(); // the credential fields open on demand (Task 96f)
     await expect(resendCard).toContainText("Not connected");
     await expect(resendCard).toContainText(BILLED);
 

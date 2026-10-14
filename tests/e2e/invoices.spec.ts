@@ -146,8 +146,8 @@ test.describe.serial("invoices", () => {
     await invoices.getByRole("button", { name: "Save", exact: true }).click();
     await expect(invoices.getByText(`${number}: $100.00 recorded.`)).toBeVisible();
 
-    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Invoices" }).click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Invoices");
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Payments" }).click(); // "Payments" on screen (Task 96g)
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Payments");
     const totals = page.getByRole("region", { name: "Totals" });
     await expect(totals.getByRole("listitem").filter({ hasText: /^Due/ })).toContainText("$380.00");
     await expect(totals.getByRole("listitem").filter({ hasText: /^Due/ })).toContainText("1 invoice");

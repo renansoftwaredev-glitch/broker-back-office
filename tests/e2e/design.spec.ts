@@ -81,8 +81,8 @@ test("a form error names the problem with an icon", async ({ page }) => {
 
 // The address of every link on a client page carries ids only: each path segment is a number or one of the app's route words, and each
 // query key is one of the app's own. Returns what is wrong with `href`, or null. (A name, an email or a phone number cannot pass.)
-const ROUTE_WORDS = new Set(["hq", "clients", "contacts", "pipelines", "workflows", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags", "agency", "offer", "team", "audit", "state-rules", "incidents", "documents", "invoices", "approvals"]);
-const QUERY_KEYS = new Set(["view", "search", "segment", "tag", "page", "pipeline", "client"]);
+const ROUTE_WORDS = new Set(["hq", "clients", "contacts", "pipelines", "workflows", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags", "agency", "offer", "team", "audit", "state-rules", "incidents", "documents", "invoices", "approvals", "reviews", "connections", "templates"]); // Home links to the last three (Task 96)
+const QUERY_KEYS = new Set(["view", "search", "segment", "tag", "page", "pipeline", "client", "status"]);
 function hrefProblem(href: string): string | null {
   const [path = "", query, ...more] = href.split("?");
   if (more.length > 0 || !path.startsWith("/")) return "not a path with at most one query";
@@ -145,7 +145,7 @@ async function createClient(page: Page, name: string) {
   await createClientInUi(page, name, { zone: "America/Chicago" });
   // No reload: the layout's client list was refreshed by the create action, so the shell already names the new client and offers its pages.
   await expect(page.getByRole("button", { name: `Switch client. Current client: ${name}` })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Dashboard", exact: true })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home", exact: true })).toBeVisible();
   return Number(/\/clients\/(\d+)\/contacts$/.exec(new URL(page.url()).pathname)![1]);
 }
 
@@ -304,33 +304,25 @@ test.describe.serial("design pass", () => {
     expect(Math.round((await row.boundingBox())!.height)).toBe(52);
   });
 
-  test("settings tabs mark the current page with a brass underline", async ({ page }) => {
+  test("Settings' own menu marks the current page with a fill and weight", async ({ page }) => {
     await page.goto(`/clients/${clientA}/settings/locations`);
-    const tabs = page.getByRole("navigation", { name: "Settings pages" });
-    const tab = tabs.getByRole("link", { name: "Locations", exact: true });
-    await expectColor(tab, "border-bottom-color", "oklch(0.53 0.1 72)");
-    await expect(tab).toHaveCSS("border-bottom-width", "2px");
-    // the other tabs have no underline colour: brass marks the current page only
-    await expectColor(tabs.getByRole("link", { name: "Fields", exact: true }), "border-bottom-color", "rgba(0, 0, 0, 0)");
+    const menu = page.getByRole("navigation", { name: "Settings pages" });
+    const current = menu.getByRole("link", { name: "Locations", exact: true });
+    await expect(current).toHaveAttribute("aria-current", "page");
+    await expect(current).toHaveCSS("font-weight", "500");
+    // the other items have no fill: it marks the current page only (words, not colour alone, say which: aria-current)
+    await expectColor(menu.getByRole("link", { name: "Fields", exact: true }), "background-color", "rgba(0, 0, 0, 0)");
   });
 
-  test("settings tabs stay on one line at 375 px and scroll inside their row", async ({ page }) => {
+  test("a settings page at 375 px: no sideways scroll, and a link back to the grouped Settings home", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto(`/clients/${clientA}/settings/locations`);
-    const tabs = page.getByRole("navigation", { name: "Settings pages" });
-    const tops = await tabs.getByRole("link").evaluateAll((links) => links.map((link) => Math.round(link.getBoundingClientRect().top)));
-    expect(tops).toHaveLength(12); // the design member is an owner, so Access, Payments, Billing and Plan are among them, with Connections and Closed days (EF21)
-    expect(new Set(tops).size, "every tab is on the same line").toBe(1);
-    expect(await tabs.evaluate((nav) => nav.scrollWidth > nav.clientWidth), "the row scrolls inside itself").toBe(true);
+    await expect(page.getByRole("navigation", { name: "Settings pages" })).toBeHidden(); // the left menu is for 1024 px and up
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the page does not scroll sideways").toBe(true);
-    // a tab's keyboard focus ring is not cut off by the row's own scrolling: it is drawn inside the tab
-    const fields = tabs.getByRole("link", { name: "Fields", exact: true });
-    await fields.focus();
-    await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("Tab");
-    await expect(fields).toBeFocused();
-    await expect(fields).toHaveCSS("outline-style", "solid");
-    await expect(fields).toHaveCSS("outline-offset", "-2px");
+    await page.getByRole("link", { name: "All settings" }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientA}/settings$`));
+    await expect(page.getByRole("main").getByRole("heading", { level: 2, name: "Business" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the home does not scroll sideways").toBe(true);
   });
 
   test("the contacts table header sticks to the top of the window", async ({ page }) => {
@@ -356,7 +348,7 @@ test.describe.serial("design pass", () => {
 
   test("dashboard: key numbers, stage panel and due today", async ({ page }) => {
     await page.goto(`/clients/${clientA}`);
-    await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)$/ })).toBeVisible(); // Home (Task 96d)
     // client · weekday, month day · time in the client's city (Chicago), and the week since Monday
     await expect(page.getByRole("main")).toContainText(new RegExp(`${clientAName} · \\w+day, \\w+ \\d{1,2} · \\d{1,2}:\\d{2}\\s[AP]M in Chicago`));
     const kpis = page.getByRole("region", { name: "Key numbers" });
@@ -419,7 +411,7 @@ test.describe.serial("design pass", () => {
   test("a client without pipelines: the dashboard says so instead of drawing a stage panel", async ({ page }) => {
     const id = await createClientAsAdmin(bareName); // no pack, so no pipelines
     await page.goto(`/clients/${id}`);
-    await expect(page.getByRole("heading", { level: 1, name: "Dashboard" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)$/ })).toBeVisible();
     await expect(page.getByText("No pipelines yet", { exact: true })).toBeVisible();
     await expect(page.getByText("Pipelines come from the client's industry pack.")).toBeVisible();
     await expect(page.getByRole("heading", { name: "No pipelines yet" })).toHaveCount(0); // a paragraph, like the other empty states
@@ -437,20 +429,29 @@ test.describe.serial("design pass", () => {
   test("sidebar: one Main navigation, current page marked", async ({ page }) => {
     await page.goto(`/clients/${clientA}/contacts`);
     const nav = page.getByRole("navigation", { name: "Main" });
-    for (const name of ["Dashboard", "Contacts", "Pipelines", "Workflows", "Approvals", "Documents", "Settings", "HQ", "All clients", "My tasks", "Industry packs"])
+    // Task 96: inside a client the menu holds the client's jobs, grouped, with Settings and Agency HQ pinned; no agency item
+    for (const name of ["Home", "Contacts", "Deals", "Reviews", "Workflows", "Approvals", "Payments", "Documents", "Settings", "Agency HQ"])
       await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
+    for (const name of ["HQ", "Clients", "My tasks", "Industry packs", "Plans and prices", "Team", "Audit log", "State rules", "Incidents"])
+      await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
     await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toHaveAttribute("aria-current", "page");
-    await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).not.toHaveAttribute("aria-current", /.*/);
-    await expect(nav.getByRole("list", { name: "Workspace" }).getByRole("link")).toHaveCount(8); // Documents (engine Task 84b), Invoices (Task 34a), Approvals (Task 32, EF41)
-    await expect(nav.getByRole("list", { name: "Agency" }).getByRole("link")).toHaveCount(9); // the member is an owner, so Plans and prices, Team, Audit log, State rules and Incidents are there too
+    await expect(nav.getByRole("link", { name: "Home", exact: true })).not.toHaveAttribute("aria-current", /.*/);
+    for (const [group, count] of [["Customers", 3], ["Automate", 2], ["Get paid", 2], ["Settings and agency", 2]] as const)
+      await expect(nav.getByRole("list", { name: group }).getByRole("link")).toHaveCount(count);
+    await page.goto("/hq"); // the member is an owner, so Plans and prices, Team, Audit log, State rules and Incidents are there
+    await expect(nav.getByRole("list", { name: "Agency", exact: true }).getByRole("link")).toHaveCount(3);
+    await expect(nav.getByRole("list", { name: "Run the agency" }).getByRole("link")).toHaveCount(3);
+    await expect(nav.getByRole("list", { name: "Records and compliance" }).getByRole("link")).toHaveCount(3);
+    await page.goto(`/clients/${clientA}/contacts`);
     await expect(page.getByRole("img", { name: "Trifecta home" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Trifecta home" })).toHaveAttribute("href", "/hq");
-    // the link to a section is "true" below it; the dashboard link is "page" on the dashboard itself, where the breadcrumb ends
+    // the link to a section is "true" below it; Home is "page" on Home itself
     await page.goto(`/clients/${clientA}/settings/locations`);
     await expect(nav.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "true");
+    await page.goto(`/clients/${clientA}/opportunities/${seeded.dealId}`);
+    await expect(nav.getByRole("link", { name: "Deals", exact: true })).toHaveAttribute("aria-current", "true"); // a deal's page is under Deals
     await page.goto(`/clients/${clientA}`);
-    await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).toHaveAttribute("aria-current", "page");
-    await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("link", { name: clientAName })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "Home", exact: true })).toHaveAttribute("aria-current", "page");
     // inside the ink sidebar the focus outline is the sidebar's brass; Shift+Tab then Tab makes it a keyboard focus (:focus-visible)
     const contacts = nav.getByRole("link", { name: "Contacts", exact: true });
     await contacts.focus();
@@ -473,11 +474,12 @@ test.describe.serial("design pass", () => {
   test("outside a client the sidebar shows the Agency group only", async ({ page }) => {
     await page.goto("/clients");
     const nav = page.getByRole("navigation", { name: "Main" });
-    await expect(nav.getByRole("link", { name: "All clients", exact: true })).toHaveAttribute("aria-current", "page");
-    await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).toHaveCount(0);
-    await expect(nav.getByRole("list", { name: "Workspace" })).toHaveCount(0);
+    await expect(nav.getByRole("link", { name: "Clients", exact: true })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "Home", exact: true })).toHaveCount(0);
+    await expect(nav.getByRole("list", { name: "Customers" })).toHaveCount(0);
+    await expect(nav.getByRole("link", { name: "Settings", exact: true })).toHaveCount(0); // a client's Settings is pinned inside a client only
     await expect(page.getByRole("button", { name: "Choose a client" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Search contacts" })).toHaveCount(0); // client pages only
+    await expect(page.getByRole("button", { name: /^Find a contact, deal, workflow or page/ })).toBeVisible(); // Find anything is everywhere
   });
 
   test("the skip link is the first thing a keyboard reaches, and it moves focus to the content", async ({ page }) => {
@@ -570,12 +572,11 @@ test.describe.serial("design pass", () => {
     );
     await page.evaluate((to) => (window as unknown as { next: { router: { push(href: string): void } } }).next.router.push(to), `/clients/${id}`);
     await expect(page).toHaveURL(new RegExp(`/clients/${id}$`));
-    // The Workspace links come from the address, not from the (stale) client list, which does not have this client yet.
+    // The client's menu links come from the address, not from the (stale) client list, which does not have this client yet.
     const nav = page.getByRole("navigation", { name: "Main" });
-    await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).toHaveAttribute("aria-current", "page");
-    for (const [name, path] of [["Contacts", "contacts"], ["Pipelines", "pipelines"], ["Settings", "settings/locations"]])
+    await expect(nav.getByRole("link", { name: "Home", exact: true })).toHaveAttribute("aria-current", "page");
+    for (const [name, path] of [["Contacts", "contacts"], ["Deals", "pipelines"], ["Settings", "settings"]])
       await expect(nav.getByRole("link", { name, exact: true })).toHaveAttribute("href", `/clients/${id}/${path}`);
-    await expect(page.getByRole("link", { name: "Search contacts" })).toHaveAttribute("href", `/clients/${id}/contacts?search=1`);
     await expect.poll(() => asked.length).toBe(2); // the refresh was asked for, and is waiting
     await expect(page.getByRole("button", { name: "Choose a client" })).toBeVisible(); // the switcher cannot name the client yet
     // One refresh brings the list, and the switcher then names the client.
@@ -615,7 +616,7 @@ test.describe.serial("design pass", () => {
     await page.setViewportSize({ width: 1024, height: 800 });
     await page.reload();
     await expect(page.locator("aside")).toHaveCSS("width", "72px");
-    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Pipelines", exact: true })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Deals", exact: true })).toBeVisible();
     await expect(page.getByRole("img", { name: "Trifecta home" })).toHaveAttribute("src", /logo-mark-white/);
     await page.setViewportSize({ width: 375, height: 812 });
     await page.reload();
@@ -742,26 +743,7 @@ test.describe.serial("design pass", () => {
     await page.unroute("**/*");
   });
 
-  test("search entry opens the client's contact search, with no term in the address", async ({ page }) => {
-    await page.goto(`/clients/${clientA}`);
-    await hydrated(page);
-    await page.getByRole("link", { name: "Search contacts" }).click();
-    await expect(page).toHaveURL(new RegExp(`/clients/${clientA}/contacts\\?search=1$`));
-    await expect(page.getByLabel("Search", { exact: true })).toBeFocused();
-    // Already on the page that has the field: the field takes focus and nothing is requested (a link that went to the same address would
-    // ask the server for the page again).
-    await page.getByLabel("Search", { exact: true }).blur();
-    const requests: string[] = [];
-    page.on("request", (request) => requests.push(request.url()));
-    await page.getByRole("link", { name: "Search contacts" }).click();
-    await expect(page.getByLabel("Search", { exact: true })).toBeFocused();
-    await page.waitForTimeout(500); // a navigation would have started by now
-    expect(requests).toEqual([]);
-    // on a client page without that field the link still goes to the contacts page
-    await page.goto(`/clients/${clientA}/pipelines`);
-    await page.getByRole("link", { name: "Search contacts" }).click();
-    await expect(page).toHaveURL(new RegExp(`/clients/${clientA}/contacts\\?search=1$`));
-  });
+  // The top bar's "Search contacts" link became Find anything (Task 96c): tests/e2e/navigation.spec.ts covers it.
 
   test("a long unbroken email and source never clip a column of the contacts table", async ({ page }) => {
     const email = `${"a".repeat(60)}@${"b".repeat(60)}.example.com`; // no place to wrap
@@ -813,8 +795,8 @@ test("an agency with no clients: the shell still renders and the switcher says s
   try {
     await loginWithMfa(page, { email, password, totpSecret: await enrollTotp(email, password) });
     await hydrated(page);
-    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "All clients", exact: true })).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Dashboard", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Clients", exact: true })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Home", exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Choose a client" }).click();
     const none = page.getByRole("menuitem", { name: "No clients yet" });
     await expect(none).toBeVisible();
@@ -878,7 +860,7 @@ test.describe("screenshots", () => {
 
       // One screen at 1440: its landmarks, the theme, no sideways scroll (app screens), then the picture. The window is made as tall as the
       // page, so the sticky sidebar (a full-window column) is not cut short in the picture.
-      const capture = async (p: Page, n: number, name: string, h1: string, app: boolean, go: () => Promise<void>, extra: readonly Locator[] = []) => {
+      const capture = async (p: Page, n: number, name: string, h1: string | RegExp, app: boolean, go: () => Promise<void>, extra: readonly Locator[] = []) => {
         try {
           await go();
           await expect(p.getByRole("main")).toBeVisible();
@@ -906,11 +888,11 @@ test.describe("screenshots", () => {
       await loginWithMfa(page, shot);
       const base = `/clients/${shotClient}`;
       const apps = [
-        ["dashboard", base, "Dashboard", [page.getByRole("region", { name: "Key numbers" })]],
+        ["dashboard", base, /^Good (morning|afternoon|evening)$/, [page.getByRole("region", { name: "Key numbers" })]],
         ["clients", "/clients", "Clients", []],
         ["contacts", `${base}/contacts`, "Contacts", []],
         ["contact", `${base}/contacts/${shotSeed.contactId}`, "Dana Design", []],
-        ["pipeline", `${base}/pipelines`, "Pipelines", [page.getByRole("navigation", { name: "Jump to stage" })]],
+        ["pipeline", `${base}/pipelines`, "Deals", [page.getByRole("navigation", { name: "Jump to stage" })]],
         ["deal", `${base}/opportunities/${shotSeed.dealId}`, "Design open A", []],
         ["tasks", "/tasks", "My tasks", []],
         ["settings", `${base}/settings/locations`, "Settings", []],
