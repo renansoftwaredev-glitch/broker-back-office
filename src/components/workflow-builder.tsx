@@ -561,7 +561,7 @@ function BuilderHeader({
         Workflows
       </AppLink>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 pt-1 pb-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5 max-md:basis-full">
           <span className="flex min-w-0 items-start gap-1.5">
           <h1 className={renaming ? "sr-only" : "font-heading text-2xl leading-8 font-medium tracking-[-0.01em] [overflow-wrap:anywhere]"}>{title}</h1>
           {renaming ? (
