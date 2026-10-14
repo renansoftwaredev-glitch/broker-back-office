@@ -11,9 +11,11 @@ const read = vi.hoisted(() => ({
   asked: [] as number[][],
   claims: { claims: { aal: "aal2", email: "me@example.com" } } as { claims: { aal: string; email: string } } | null,
   claimsCalls: 0,
+  approvals: { data: [] as { client_id: number }[] | null, error: null as { code: string } | null },
 }));
 
-vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => ({}) }));
+// the one rpc the layout calls itself: the approvals waiting for the user (Task 32)
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => ({ rpc: () => ({ select: async () => read.approvals }) }) }));
 vi.mock("@/lib/data/load", () => ({
   getClaims: async () => {
     read.claimsCalls++;
@@ -60,6 +62,7 @@ beforeEach(() => {
   read.asked = [];
   read.claims = { claims: { aal: "aal2", email: "me@example.com" } };
   read.claimsCalls = 0;
+  read.approvals = { data: [], error: null };
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -90,7 +93,7 @@ test("a failed pack read keeps the clients and names their packs by key", async 
   read.clients = { data: [{ id: 3, name: "Acme", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, status: "active" }], error: null };
   read.packs = { data: [], error: { code: "XX000", message: "boom" } };
   const tree = await AppLayout({ children: "page" });
-  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "hvac pack v1", packKey: "hvac", demo: false }]);
+  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "hvac pack v1", packKey: "hvac", demo: false, approvals: 0 }]);
 });
 
 test("with both reads working, nothing is logged and the clients come with their pack names", async () => {
@@ -98,8 +101,21 @@ test("with both reads working, nothing is logged and the clients come with their
   read.clients = { data: [{ id: 3, name: "Acme", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, status: "active" }], error: null };
   read.packs = { data: [{ key: "hvac", name: "HVAC" }], error: null };
   const tree = await AppLayout({ children: "page" });
-  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false }]);
+  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false, approvals: 0 }]);
   expect(log).not.toHaveBeenCalled();
+});
+
+// Task 32: the sidebar's "Approvals" count, per client, from one read; a failed read logs its code and shows no count
+test("each client carries the approvals waiting for the user, and a failed read shows none", async () => {
+  const client = { id: 3, name: "Acme", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, status: "active" };
+  read.clients = { data: [client, { ...client, id: 4, name: "Real Co" }], error: null };
+  read.approvals = { data: [{ client_id: 3 }, { client_id: 3 }], error: null };
+  const counts = async () => (find(await AppLayout({ children: "page" }), AppSidebar)?.props.clients as SidebarClient[]).map((c) => [c.id, c.approvals]);
+  expect(await counts()).toEqual([[3, 2], [4, 0]]);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  read.approvals = { data: null, error: { code: "XX000" } };
+  expect(await counts()).toEqual([[3, 0], [4, 0]]);
+  expect(log).toHaveBeenCalledWith("could not count the approvals", { code: "XX000" });
 });
 
 test("each client carries whether its agency is the demo workspace, to the sidebar and the top bar", async () => {

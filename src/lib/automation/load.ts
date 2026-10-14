@@ -101,6 +101,12 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
 }
 
 // A draft or a version as the list reads it; one that does not read (written outside the app) describes nothing.
+// A run's wait for a person's decision that is not decided yet (Task 32; the executor's wait, step.ts).
+const waitsForApproval = (wait: unknown): boolean => {
+  const w = (wait && typeof wait === "object" ? wait : {}) as Record<string, unknown>;
+  return w.event === "approval.decided" && !("fired" in w) && !("stop" in w);
+};
+
 const draftOf = (raw: unknown): WorkflowDefinition | null => {
   const parsed = parseDefinition(raw, "draft");
   return parsed.ok ? parsed.def : null;
@@ -589,7 +595,7 @@ export async function loadContactRuns(clientId: number, contactId: number) {
   const [runResult, workflowRows, liveResult] = await Promise.all([
     supabase
       .from("enrollments")
-      .select("id, workflow_id, version_id, status, node_id, error_code, next_run_at")
+      .select("id, workflow_id, version_id, status, node_id, error_code, next_run_at, wait")
       .eq("client_id", clientId)
       .eq("contact_id", contactId)
       .eq("test", false)
@@ -617,6 +623,8 @@ export async function loadContactRuns(clientId: number, contactId: number) {
       status: runStatus(r, now),
       step: ["active", "paused", "failed"].includes(r.status) ? stepNames(r.version_id === null ? null : (defs.get(r.version_id) ?? null)).title(r.node_id) : "—",
       href: trashed.has(r.workflow_id) ? `/clients/${clientId}/workflows?status=deleted` : `/clients/${clientId}/workflows/${r.workflow_id}/runs?run=${r.id}`,
+      // Task 32: a run waiting for someone to approve its message links to the Approvals page
+      approval: r.status === "active" && waitsForApproval(r.wait) ? `/clients/${clientId}/approvals` : null,
     })),
     startable: workflows.filter((w) => w.enabled && w.deleted_at === null && w.trigger_kinds.includes("manual")).map((w) => ({ id: w.id, name: w.name })),
     // Task 23: "Mark replied" shows while any of their runs is still going

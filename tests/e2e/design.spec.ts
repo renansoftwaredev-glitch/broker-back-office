@@ -437,11 +437,11 @@ test.describe.serial("design pass", () => {
   test("sidebar: one Main navigation, current page marked", async ({ page }) => {
     await page.goto(`/clients/${clientA}/contacts`);
     const nav = page.getByRole("navigation", { name: "Main" });
-    for (const name of ["Dashboard", "Contacts", "Pipelines", "Workflows", "Documents", "Settings", "HQ", "All clients", "My tasks", "Industry packs"])
+    for (const name of ["Dashboard", "Contacts", "Pipelines", "Workflows", "Approvals", "Documents", "Settings", "HQ", "All clients", "My tasks", "Industry packs"])
       await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
     await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(nav.getByRole("link", { name: "Dashboard", exact: true })).not.toHaveAttribute("aria-current", /.*/);
-    await expect(nav.getByRole("list", { name: "Workspace" }).getByRole("link")).toHaveCount(7); // Documents (engine Task 84b), Invoices (Task 34a)
+    await expect(nav.getByRole("list", { name: "Workspace" }).getByRole("link")).toHaveCount(8); // Documents (engine Task 84b), Invoices (Task 34a), Approvals (Task 32, EF41)
     await expect(nav.getByRole("list", { name: "Agency" }).getByRole("link")).toHaveCount(9); // the member is an owner, so Plans and prices, Team, Audit log, State rules and Incidents are there too
     await expect(page.getByRole("img", { name: "Trifecta home" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Trifecta home" })).toHaveAttribute("href", "/hq");

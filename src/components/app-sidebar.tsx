@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  BadgeCheck, Building2, ChartNoAxesCombined, Check, ChevronsUpDown, Compass, FilePenLine, Gauge, HandCoins, Landmark, LayoutDashboard, ListChecks, type LucideIcon, Package, Receipt, ScrollText, Settings, ShieldAlert, SquareKanban, Tags,
+  BadgeCheck, Building2, ChartNoAxesCombined, Check, ChevronsUpDown, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Landmark, LayoutDashboard, ListChecks, type LucideIcon, Package, Receipt, ScrollText, Settings, ShieldAlert, SquareKanban, Tags,
   UserCog, Users, Workflow,
 } from "lucide-react";
 import Image from "next/image";
@@ -27,8 +27,9 @@ export function AppSidebar({ clients, offer, owner }: { clients: SidebarClient[]
 }
 
 type Current = "page" | "true" | undefined;
-// `module`: the item shows only when the client's plan holds it (spec §8); an item without one is always shown.
-type Item = { href: string; label: string; icon: LucideIcon; current: Current; module?: ModuleKey };
+// `module`: the item shows only when the client's plan holds it (spec §8); an item without one is always shown. `count`: a number waiting
+// there (Approvals, engine Task 32), shown when above zero and part of the link's name.
+type Item = { href: string; label: string; icon: LucideIcon; current: Current; module?: ModuleKey; count?: number };
 
 // Client ids whose pages were opened before the layout's client list had them. The refresh is asked for once per id, however many
 // sidebars (the rail and the sheet) are on the page and however often they render.
@@ -61,6 +62,8 @@ export function SidebarContent({ clients, rail, offer, owner }: { clients: Sideb
           { href: `${base}/contacts`, label: "Contacts", icon: Users, current: mark(`${base}/contacts`, true) },
           { href: `${base}/pipelines`, label: "Pipelines", icon: SquareKanban, current: mark(`${base}/pipelines`, true) },
           { href: `${base}/workflows`, label: "Workflows", icon: Workflow, current: mark(`${base}/workflows`, true) },
+          // messages workflows wait on before they send them (engine Task 32), with how many wait for this user
+          { href: `${base}/approvals`, label: "Approvals", icon: CircleCheck, current: mark(`${base}/approvals`), count: client?.approvals ?? 0 },
           // documents sent for signature (engine Task 84b)
           { href: `${base}/documents`, label: "Documents", icon: FilePenLine, current: mark(`${base}/documents`, true) },
           // the client's invoices, their totals and its payments (engine Task 34a)
@@ -221,7 +224,7 @@ function NavGroup({ label, items, rail }: { label: string; items: Item[]; rail: 
   );
 }
 
-function NavLink({ item: { href, label, icon: Icon, current }, rail }: { item: Item; rail: boolean }) {
+function NavLink({ item: { href, label, icon: Icon, current, count }, rail }: { item: Item; rail: boolean }) {
   const className = cn(
     "flex h-9 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors",
     current
@@ -233,6 +236,14 @@ function NavLink({ item: { href, label, icon: Icon, current }, rail }: { item: I
     <>
       <Icon aria-hidden="true" className={cn("size-[18px] shrink-0", current ? "text-sidebar-primary" : "text-sidebar-muted")} />
       <span className={cn("truncate", rail && "max-xl:sr-only")}>{label}</span>
+      {!!count && (
+        <>
+          <span aria-hidden="true" className={cn("ml-auto rounded-full bg-sidebar-primary px-1.5 text-xs leading-5 font-semibold text-sidebar", rail && "max-xl:hidden")}>
+            {count}
+          </span>
+          <span className="sr-only"> ({count} waiting)</span>
+        </>
+      )}
     </>
   );
   if (!rail)
@@ -245,7 +256,7 @@ function NavLink({ item: { href, label, icon: Icon, current }, rail }: { item: I
     <Tooltip>
       <TooltipTrigger render={<Link href={href} aria-current={current} className={className} />}>{content}</TooltipTrigger>
       <TooltipContent side="right" className="xl:hidden">
-        {label}
+        {count ? `${label} (${count} waiting)` : label}
       </TooltipContent>
     </Tooltip>
   );

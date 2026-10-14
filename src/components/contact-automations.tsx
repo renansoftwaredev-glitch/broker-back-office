@@ -10,7 +10,7 @@ import { markReplied, startManualRun } from "@/lib/actions/workflows";
 // timeline) and "Start a workflow" for any member, offering the workflows that are on and start "from a contact". While a run is going,
 // "Mark replied" (Task 23) sits beside them.
 
-type Run = { id: number; workflow: string; status: string; step: string; href: string };
+type Run = { id: number; workflow: string; status: string; step: string; href: string; approval: string | null };
 
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 
@@ -81,6 +81,11 @@ export function ContactAutomations({ contactId, runs, startable, open }: { conta
               </AppLink>
               <span>{run.status}</span>
               {run.step !== "—" && <span className="meta">{run.step}</span>}
+              {run.approval && (
+                <AppLink href={run.approval} className="w-fit">
+                  Waiting for approval: open Approvals
+                </AppLink>
+              )}
             </li>
           ))}
         </ul>

@@ -1512,3 +1512,42 @@ export async function seedFeeDeal(clientId: number, baseCents: number): Promise<
   must(await admin.from("deal_fees").insert({ client_id: clientId, opportunity_id: deal.id, base_cents: baseCents }).select("id").single(), "make the fee line");
   return { dealId: deal.id, contactId };
 }
+
+// Task 32: a workflow on for `clientId` whose first step waits for an owner's or admin's approval of the draft "reply", then emails it, and
+// the contact's run waiting there with `draft` written, as the engine leaves it. Returns the run's id. Removed with the client.
+export async function seedApprovalWait(clientId: number, contactId: number, draft: string): Promise<number> {
+  const admin = adminClient();
+  const definition = {
+    schema: 1,
+    triggers: [{ id: "t_manual01", kind: "manual", params: {} }],
+    settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+    goals: [],
+    nodes: [
+      { id: "n_appr0001", type: "approval", approver: { role: "owner_or_admin" }, reviews: ["reply"], timeout_hours: 72, on_timeout: [] },
+      { id: "n_mail0001", type: "action", kind: "send_email", params: { subject: "Thanks", body: "{{draft.reply}}" }, purpose: "transactional" },
+    ],
+  };
+  const workflow = must(await admin.from("workflows").insert({ client_id: clientId, name: "Reply with approval", draft: definition, enabled: true }).select("id").single(), "make the workflow");
+  const version = must(await admin.from("workflow_versions").insert({ client_id: clientId, workflow_id: workflow.id, version: 1, definition }).select("id").single(), "publish it");
+  must(await admin.from("workflows").update({ current_version_id: version.id, trigger_kinds: ["manual"] }).eq("id", workflow.id).select("id"), "make the version live");
+  const timeout = new Date(Date.now() + 72 * 3_600_000).toISOString();
+  const run = {
+    client_id: clientId,
+    workflow_id: workflow.id,
+    version_id: version.id,
+    contact_id: contactId,
+    subject_type: "contact",
+    subject_id: contactId,
+    node_id: "n_appr0001",
+    next_run_at: timeout,
+    wait: { node: "n_appr0001", event: "approval.decided", timeout_at: timeout, since: new Date().toISOString() },
+    vars: { draft_reply: draft },
+  };
+  return must(await admin.from("enrollments").insert(run).select("id").single(), "add the run").id;
+}
+
+// A run's wait and vars (Task 32: what a decision wrote).
+export async function runWaitAndVars(runId: number): Promise<{ wait: Record<string, unknown>; vars: Record<string, unknown> }> {
+  const row = must(await adminClient().from("enrollments").select("wait, vars").eq("id", runId).single(), "read the run");
+  return { wait: row.wait as Record<string, unknown>, vars: row.vars as Record<string, unknown> };
+}

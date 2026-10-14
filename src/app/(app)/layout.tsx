@@ -27,14 +27,23 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const listed = toSidebarClients(clients.error ? [] : (clients.data ?? []), packs.error ? [] : (packs.data ?? []));
   // What each listed client's plan turns on, in one read. loadEntitlements logs a failed call's code and answers an empty map; a load that
   // throws is caught here as the roles read is. Either way every client keeps only its core items, so a gated item is hidden, never shown.
-  const entitlements = await loadEntitlements(supabase, listed.map((client) => client.id)).catch((error: unknown) => {
-    console.error("could not load the plans of the listed clients", { code: error instanceof Error ? error.name : "UNKNOWN" });
-    return new Map<number, Entitlements>();
-  });
+  // and the approvals each client has waiting for this user (engine Task 32: the sidebar's count; null = every client they reach). A failed
+  // read shows no count, never a wrong one.
+  const [entitlements, waiting] = await Promise.all([
+    loadEntitlements(supabase, listed.map((client) => client.id)).catch((error: unknown) => {
+      console.error("could not load the plans of the listed clients", { code: error instanceof Error ? error.name : "UNKNOWN" });
+      return new Map<number, Entitlements>();
+    }),
+    supabase.rpc("approvals_waiting", { p_client_id: null as unknown as number }).select("client_id"),
+  ]);
+  if (waiting.error) console.error("could not count the approvals", { code: waiting.error.code });
+  const approvals = new Map<number, number>();
+  for (const { client_id } of waiting.data ?? []) approvals.set(client_id, (approvals.get(client_id) ?? 0) + 1);
   // The sidebar and the top bar are client components, so their props reach the browser: they get the module part only, never `usage`.
   const sidebarClients = listed.map((client) => {
     const own = entitlements.get(client.id);
-    return own ? { ...client, entitlements: { all: own.all, modules: own.modules } } : client;
+    const counted = { ...client, approvals: approvals.get(client.id) ?? 0 };
+    return own ? { ...counted, entitlements: { all: own.all, modules: own.modules } } : counted;
   });
 
   return (
