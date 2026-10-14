@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(45);
+select plan(47);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -111,8 +111,9 @@ select pg_temp.rec(jsonb_build_array(pg_temp.rev('r5', 'Ann Lee', now())), now()
 reset role;
 select is((select contact_id from pg_temp.events() order by id desc limit 1), null, 'a name that fits two waiting customers names no contact, so no run ends');
 select is((select array_agg(array[title, assignee_user_id::text, engine_key]) from tasks),
-  array[array['Who left this review? Ann Lee matches 2 customers', (select m from fx)::text, 'review_match:' || (select id from reviews where review_ref like '%/r5')]],
-  'and the owner gets one task, once');
+  array[array['Who left this review? The reviewer''s name matches 2 customers', (select m from fx)::text, 'review_match:' || (select id from reviews where review_ref like '%/r5')]],
+  'and the owner gets one task, once, without the reviewer''s name (fix round 1, I2: it would outlive the 30-day purge)');
+select is((select count(*) from notifications where text ilike '%ann%'), 0::bigint, 'nor is the name in any alert');
 select is((select array_agg(user_id::text order by user_id) from notifications), array[(select m from fx)::text, (select d from fx)::text],
   'each owner and admin gets an alert');
 select is((select link from notifications limit 1), '/clients/' || (select a from fx) || '/reviews', 'the alert opens the reviews');
@@ -122,6 +123,11 @@ set local role service_role;
 select pg_temp.rec(jsonb_build_array(pg_temp.rev('r6', 'Ann Lee', now())), now() - interval '1 day');
 reset role;
 select isnt((select contact_id from pg_temp.events() order by id desc limit 1), null, 'only live runs count: the other Ann Lee is named');
+-- M7: a review stored again after a purge whose event was already added counts nothing
+delete from reviews where review_ref like '%/r6';
+set local role service_role;
+select is(pg_temp.rec(jsonb_build_array(pg_temp.rev('r6', 'Ann Lee', now())), now() - interval '1 day'), 0, 'the count is of events added, not of inserts tried (fix round 1, M7)');
+reset role;
 
 set local role service_role;
 select throws_ok($$select public.reviews_record((select c from fx), (select loc from fx), '[]', null)$$, 'P0002', null, 'another client''s location is refused');

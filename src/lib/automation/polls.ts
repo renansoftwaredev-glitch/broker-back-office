@@ -7,6 +7,7 @@ import { googleCalendarPoll } from "@/lib/connectors/google/calendar";
 import { pollReviews } from "@/lib/connectors/google/gbp";
 import { twilioAccountPoll } from "@/lib/connectors/twilio/account";
 import type { Tables } from "@/lib/database.types";
+import { DbError } from "./errors";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import type { Providers } from "./run";
 
@@ -25,7 +26,9 @@ export type PollSpec = {
 
 // One poll per provider (pollSpec): the Google connection's runs its Calendar part (Task 22, the connection's cursor) and its Business
 // Profile part (Task 31: each chosen location every 30 minutes, with a cursor of its own in review_locations). One part's failure does not
-// stop the other; the first failure is the poll's.
+// stop the other. Calendar's failure is the poll's. A reviews failure in the database costs Calendar nothing (fix round 1, M4): it is logged
+// by code and the next poll tries the due locations again; one that is the connection's (a token or permission Google stopped) is the
+// poll's, so the connection is marked.
 export const googlePoll: PollSpec = {
   provider: "google",
   everyMs: googleCalendarPoll.everyMs,
@@ -41,7 +44,9 @@ export const googlePoll: PollSpec = {
     try {
       await pollReviews(ctx);
     } catch (error) {
-      failure ??= { error };
+      if (error instanceof DbError) {
+        console.error("engine: the reviews part of a Google poll failed", { code: `DB_${error.code ?? "unknown"}`, connectionId: ctx.connection.id, clientId: ctx.connection.client_id });
+      } else failure ??= { error };
     }
     if (failure) throw failure.error;
     return { cursor };

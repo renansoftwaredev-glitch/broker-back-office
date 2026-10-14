@@ -66,7 +66,7 @@ async function reviewsClient(name: string): Promise<number> {
 }
 const locationOf = async (clientId: number) =>
   ok(
-    await admin.from("review_locations").select("poll_cursor, note_code, average_rating, total_reviews, polled_at, next_poll_at, new_review_uri").eq("client_id", clientId).single(),
+    await admin.from("review_locations").select("poll_cursor, note_code, average_rating, total_reviews, polled_at, next_poll_at, new_review_uri, full_read_at").eq("client_id", clientId).single(),
     "read the location",
   );
 const connectionOf = async (clientId: number) => ok(await admin.from("connections").select("status, scopes, last_error_code").eq("client_id", clientId).eq("provider", "google").single(), "read the connection");
@@ -82,7 +82,7 @@ const runsOf = async (workflowId: number) => ok(await admin.from("enrollments").
 const flow = (def: Partial<WorkflowDefinition> & { nodes: WorkflowNode[] }): WorkflowDefinition => ({
   schema: 1,
   triggers: [{ id: "t_review01", kind: "review.received", params: {} }],
-  settings: { subject: "client", reentry: "queue", stop_on_reply: false, pause_on_closed_days: false },
+  settings: { subject: "client", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
   goals: [],
   ...def,
 });
@@ -127,6 +127,7 @@ beforeEach(() => {
   gbp.quota = "approved";
   gbp.loseNextReply = false;
   gbp.dropNextReply = false;
+  gbp.failGetsAfter = Number.POSITIVE_INFINITY;
   logged = [];
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
 });
@@ -196,6 +197,7 @@ test("a review request run whose contact matches the reviewer ends on the goal",
 
 test('a reviewer name that fits two contacts makes a "Who left this review?" task and ends no run', async () => {
   const c = await reviewsClient("Twins");
+  const second = await fx.member("admin");
   const workflowId = await reviewRequest(c);
   await contact(c, "Ana", "Lopez");
   await contact(c, "Ana", "Lopez");
@@ -207,9 +209,11 @@ test('a reviewer name that fits two contacts makes a "Who left this review?" tas
   expect((await runsOf(workflowId)).map((r) => r.status)).toEqual(["active", "active"]);
   const [review] = (await reviewsOf(c)).filter((r) => r.review_ref.endsWith("/ana2"));
   const tasks = ok(await admin.from("tasks").select("title, engine_key, assignee_user_id").eq("client_id", c), "read the tasks");
-  expect(tasks).toEqual([{ title: "Who left this review? Ana Lopez matches 2 customers", engine_key: `review_match:${review!.id}`, assignee_user_id: owner.id }]);
-  const alerts = ok(await admin.from("notifications").select("user_id, text, link").eq("client_id", c), "read the alerts");
-  expect(alerts).toEqual([{ user_id: owner.id, text: "Who left this review? Ana Lopez matches 2 customers", link: `/clients/${c}/reviews` }]);
+  // fix round 1 (I2): no reviewer's name in the stored words; the alert opens the Reviews page, where the name shows while it is kept
+  const words = "Who left this review? The reviewer's name matches 2 customers";
+  expect(tasks).toEqual([{ title: words, engine_key: `review_match:${review!.id}`, assignee_user_id: owner.id }]);
+  const alerts = ok(await admin.from("notifications").select("user_id, text, link").eq("client_id", c).order("user_id"), "read the alerts");
+  expect(alerts).toEqual([owner.id, second.id].sort().map((user_id) => ({ user_id, text: words, link: `/clients/${c}/reviews` })));
 });
 
 test("zero quota before approval reads as waiting, not failed", async () => {
@@ -231,6 +235,10 @@ test("zero quota before approval reads as waiting, not failed", async () => {
   await poll(c);
   expect(await locationOf(c)).toMatchObject({ note_code: "GBP_FORBIDDEN" });
   expect(await connectionOf(c)).toMatchObject({ status: "connected", last_error_code: null });
+  // fix round 1 (M3): a 429 without a zero quota is Google asking to slow down after approval, not "waiting"
+  gbp.failNext.push({ status: 429, body: googleError(429, "RESOURCE_EXHAUSTED", "RATE_LIMIT_EXCEEDED", { quota_limit_value: "300" }) });
+  await poll(c);
+  expect(await locationOf(c)).toMatchObject({ note_code: "GBP_HTTP_429" });
   // approved: the next poll reads the reviews and the note goes
   await poll(c);
   expect(await locationOf(c)).toMatchObject({ note_code: null, total_reviews: 0, polled_at: expect.any(String) });
@@ -264,22 +272,40 @@ test("an owner replies to a review once; a lost answer is checked on Google befo
   gbp.loseNextReply = true;
   expect(await replyToReview({ review_id: byRef.get("r2")!, text: "Thanks, Eve" })).toEqual({ ok: true, data: { state: "PENDING" } });
   expect(gbp.replies.filter((r) => r.review.endsWith("/r2"))).toHaveLength(1);
-  expect(gbp.gets).toEqual([`${LOCATION}/reviews/r2`]);
+  // fix round 1 (M5): read once before the first PUT, then once to settle the lost answer
+  expect(gbp.gets.filter((name) => name.endsWith("/r2"))).toEqual([`${LOCATION}/reviews/r2`, `${LOCATION}/reviews/r2`]);
 
   // lost before Google stored it, then the check fails too: not known, so the owner is told to look on Google
   gbp.dropNextReply = true;
-  gbp.failNext.push({ status: 500, body: googleError(500, "INTERNAL") });
+  gbp.failGetsAfter = gbp.gets.length + 1; // the read before the PUT answers; the settling read does not
   expect(await replyToReview({ review_id: byRef.get("r3")!, text: "Thanks, Fay" })).toEqual({ ok: false, error: "Not sure it was posted: check Google before trying again" });
   expect(gbp.replies.filter((r) => r.review.endsWith("/r3"))).toHaveLength(1);
   expect((await reviewsOf(c)).find((r) => r.id === byRef.get("r3"))).toMatchObject({ reply_text: null });
+  gbp.failGetsAfter = Number.POSITIVE_INFINITY;
+
+  // fix round 1 (M6): lost before Google stored it, and the settling read shows no reply: the same PUT once more, one reply on Google
+  gbp.dropNextReply = true;
+  expect(await replyToReview({ review_id: byRef.get("r3")!, text: "Thanks, Fay" })).toEqual({ ok: true, data: { state: "PENDING" } });
+  expect(gbp.replies.filter((r) => r.review.endsWith("/r3")).map((r) => r.body)).toEqual([{ comment: "Thanks, Fay" }, { comment: "Thanks, Fay" }, { comment: "Thanks, Fay" }]);
+  expect(gbp.reviews.get(LOCATION)!.find((r) => r.reviewId === "r3")!.reviewReply).toMatchObject({ comment: "Thanks, Fay" });
+
+  // fix round 1 (M5): a reply written on Google since the last poll is never replaced: it is stored, and nothing is posted
+  gbp.put(LOCATION, "r4", { name: "Gus Pine" });
+  await poll(c);
+  const r4 = (await reviewsOf(c)).find((r) => r.review_ref.endsWith("/r4"))!;
+  gbp.reviews.get(LOCATION)!.find((r) => r.reviewId === "r4")!.reviewReply = { comment: "Thanks Gus, from the team", updateTime: new Date().toISOString(), reviewReplyState: "APPROVED" };
+  const puts = gbp.replies.length;
+  expect(await replyToReview({ review_id: r4.id, text: "Thank you!" })).toEqual({ ok: false, error: "This review already has a reply on Google. It shows here now." });
+  expect(gbp.replies).toHaveLength(puts);
+  expect((await reviewsOf(c)).find((r) => r.id === r4.id)).toMatchObject({ reply_text: "Thanks Gus, from the team", reply_state: "APPROVED" });
 
   // too long for Google (4,096 bytes): refused before any call
   expect(await replyToReview({ review_id: byRef.get("r3")!, text: "é".repeat(2049) })).toMatchObject({ ok: false, fieldErrors: { text: expect.stringContaining("4,096 bytes") } });
   // staff cannot reply
   const staff = await fx.member("staff", [c]);
   as(staff);
-  expect(await replyToReview({ review_id: byRef.get("r3")!, text: "Hi" })).toEqual({ ok: false, error: "Only owners and admins can do this." });
-  expect(gbp.replies.filter((r) => r.review.endsWith("/r3"))).toHaveLength(1);
+  expect(await replyToReview({ review_id: byRef.get("r1")!, text: "Hi" })).toEqual({ ok: false, error: "Only owners and admins can do this." });
+  expect(gbp.replies).toHaveLength(puts);
 });
 
 test("a workflow posts a reply only while the owner allows it (EN171)", async () => {
@@ -290,7 +316,10 @@ test("a workflow posts a reply only while the owner allows it (EN171)", async ()
   gbp.put(LOCATION, "w1", { name: "Dana Fox" });
   await poll(c);
   await tick();
-  expect(await runsOf(workflowId)).toMatchObject([{ status: "failed", error_code: "REVIEW_CONSENT" }]);
+  // fix round 1 (I1 interim, EN183): the switch being off skips the step with its reason; the run ends, so the workflow takes the next review
+  expect(await runsOf(workflowId)).toMatchObject([{ status: "completed", error_code: null }]);
+  const skipped = ok(await admin.from("step_runs").select("status, error_code").eq("node_id", "n_reply001").eq("client_id", c), "read the step");
+  expect(skipped).toEqual([{ status: "done", error_code: "REVIEW_CONSENT" }]);
   expect(gbp.replies).toEqual([]);
 
   as(owner);
@@ -298,15 +327,44 @@ test("a workflow posts a reply only while the owner allows it (EN171)", async ()
   const admin2 = await fx.member("admin");
   as(admin2);
   expect(await setReviewAutoReply({ client_id: c, on: false })).toEqual({ ok: false, error: "Only the owner can change this." });
-  // the failed run holds its workflow (a client's run); the same steps in a new workflow take the next review
-  ok(await admin.from("workflows").update({ enabled: false }).eq("id", workflowId).select("id"), "switch the first off");
-  const { workflowId: second } = await publishWorkflow(fx, { id: c }, replies);
   gbp.put(LOCATION, "w2", { name: "Eve Moss" });
   await poll(c);
   await tick();
-  expect(await runsOf(second)).toMatchObject([{ status: "completed" }]);
+  expect((await runsOf(workflowId)).map((r) => r.status)).toEqual(["completed", "completed"]);
   expect(gbp.replies).toEqual([{ review: `${LOCATION}/reviews/w2`, body: { comment: "Thank you for the review." } }]);
   expect((await reviewsOf(c)).find((r) => r.review_ref.endsWith("/w2"))).toMatchObject({ reply_text: "Thank you for the review.", reply_state: "PENDING" });
+});
+
+// I1 (EN183): until Task 31b gives each review its own run, a "Review received" workflow runs for the business, one review at a time. With
+// the default re-entry (after_end), a review that comes while a run is going starts nothing: the run log says so (REENTRY_LIVE).
+test("two reviews in one poll start one run of a Review received workflow; the second is refused while it runs (until per-review runs)", async () => {
+  const c = await reviewsClient("Two at once");
+  const { workflowId } = await publishWorkflow(fx, { id: c }, flow({ nodes: [wait] }));
+  await poll(c);
+  gbp.put(LOCATION, "t1", { name: "Dana Fox" });
+  gbp.put(LOCATION, "t2", { name: "Eve Moss", at: Date.now() + 1_000 });
+  await poll(c);
+  expect(fx.automationEvents({ id: c }, "review.received")).toBe(2);
+  const runs = await runsOf(workflowId);
+  expect(runs).toHaveLength(1);
+  const newest = (await reviewsOf(c)).find((r) => r.reviewer_name === "Eve Moss")!; // Google lists the newest first
+  expect(runs[0]).toMatchObject({ status: "active", vars: { review_id: newest.id } });
+  const blocked = ok(await admin.from("enrollment_events").select("kind, reason_code").eq("workflow_id", workflowId).eq("kind", "blocked"), "read the run log");
+  expect(blocked).toEqual([{ kind: "blocked", reason_code: "REENTRY_LIVE" }]);
+});
+
+// M6: the daily full re-read counts as done only when it reached the end of Google's list
+test("a full re-read cut short by its page limit is done again on the next poll", async () => {
+  const c = await reviewsClient("Many");
+  for (let i = 0; i < 501; i++) gbp.put(LOCATION, `m${i}`, { name: "A Customer", at: Date.now() - (i + 1) * 60_000 });
+  await poll(c);
+  expect(gbp.lists).toHaveLength(10); // 10 pages of 50: one review left unread
+  expect(await locationOf(c)).toMatchObject({ full_read_at: null, poll_cursor: expect.any(String) });
+  gbp.reviews.set(LOCATION, gbp.reviews.get(LOCATION)!.slice(0, 3));
+  gbp.lists.length = 0;
+  await poll(c);
+  expect(gbp.lists).toHaveLength(1);
+  expect((await locationOf(c)).full_read_at).toEqual(expect.any(String));
 });
 
 test("only a location Google lists can be chosen", async () => {

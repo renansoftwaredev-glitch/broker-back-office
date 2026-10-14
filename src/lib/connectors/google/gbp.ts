@@ -6,11 +6,12 @@
 //    the newest review seen); once a day the whole list again (up to FULL_PAGES), since pages after the first may miss a review (row 13).
 //    reviews_record stores them (fetched_at, EN172) and starts "Review received" for a review written after the cursor; the first read
 //    starts nothing. Google's own averageRating and totalReviewCount are kept per location (EN172: no average of our own).
-//  * 429 RESOURCE_EXHAUSTED and 403 with ErrorInfo SERVICE_DISABLED are Google not having approved the app's access yet: the location's
-//    note is GBP_WAITING_APPROVAL ("Waiting for Google's API approval"), not an error, and nothing is retried before the next poll. Any
-//    other 403 is a real problem (GBP_FORBIDDEN), in words.
-//  * A reply is a PUT that creates or replaces the one reply (row 21): an answer that is lost is settled by reading the review, and sent
-//    again only when the reply is not there; still unknown after that, it is GBP_REPLY_UNKNOWN and never sent again.
+//  * 429 RESOURCE_EXHAUSTED with a quota limit of 0, and 403 with ErrorInfo SERVICE_DISABLED, are Google not having approved the app's
+//    access yet: the location's note is GBP_WAITING_APPROVAL ("Waiting for Google's API approval"), not an error, and nothing is retried
+//    before the next poll. Any other 429 is a rate limit; any other 403 a real problem (GBP_FORBIDDEN), in words.
+//  * A reply is a PUT that creates or replaces the one reply (row 21). The review is read first: a reply already on Google (written there
+//    since the last poll) is never replaced. An answer that is lost is settled by reading the review again, and sent again only when the
+//    reply is not there; still unknown after that, it is GBP_REPLY_UNKNOWN and never sent again.
 // No reviewer name, comment or token goes into an error or a log; stored text loses sensitive numbers (stripSensitive).
 import "server-only";
 import { DbError, ProviderError } from "@/lib/automation/errors";
@@ -42,12 +43,17 @@ export const isLocationRef = (ref: string) => LOCATION.test(ref);
 
 // ---------------------------------------------------------------- errors
 
-type ErrorBody = { error?: { status?: unknown; details?: { reason?: unknown }[] } };
-/** Google's error answer as our code: waiting for Google's approval, a refusal for this location, or none (the status code). */
+type ErrorBody = { error?: { status?: unknown; details?: { reason?: unknown; metadata?: { quota_limit_value?: unknown } }[] } };
+/**
+ * Google's error answer as our code: waiting for Google's approval, a refusal for this location, or none (the status code). A 429 is
+ * "waiting" only when Google's ErrorInfo says the quota limit is 0 (fix round 1, M3); any other 429 is a rate limit (GBP_HTTP_429), which a
+ * step retries on the ladder and a poll tries again at its next time.
+ */
 export function gbpError(status: number, body: unknown): string | null {
   const error = typeof body === "object" && body !== null ? (body as ErrorBody).error : undefined;
-  const reasons = Array.isArray(error?.details) ? error.details.map((detail) => detail?.reason) : [];
-  if (status === 429 && error?.status === "RESOURCE_EXHAUSTED") return "GBP_WAITING_APPROVAL";
+  const details = Array.isArray(error?.details) ? error.details : [];
+  const reasons = details.map((detail) => detail?.reason);
+  if (status === 429 && error?.status === "RESOURCE_EXHAUSTED" && details.some((detail) => detail?.metadata?.quota_limit_value === "0")) return "GBP_WAITING_APPROVAL";
   if (status === 403 && reasons.includes("SERVICE_DISABLED")) return "GBP_WAITING_APPROVAL";
   if (status === 403) return "GBP_FORBIDDEN";
   if (status === 404) return "GBP_NOT_FOUND";
@@ -190,6 +196,7 @@ export async function pollLocation(db: ScopedDb, location: Location, now: number
   const full = !location.full_read_at || Date.parse(location.full_read_at) < now - FULL_READ_MS;
   let newest = hasCursor ? cursor : Number.NEGATIVE_INFINITY;
   let passed = !hasCursor; // reached a review at or before the cursor (or the end): the cursor may move on
+  let ended = false; // reached the end of Google's list: a full re-read is done
   let snapshot: { average_rating: number | null; total_reviews: number | null } | null = null;
   let token: string | undefined;
   for (let page = 0; page < (full ? FULL_PAGES : PAGES) && Date.now() < deadline; page++) {
@@ -211,7 +218,7 @@ export async function pollLocation(db: ScopedDb, location: Location, now: number
       if (hasCursor && at <= cursor) passed = true;
     }
     token = str(answer.nextPageToken);
-    if (!token) passed = true;
+    if (!token) passed = ended = true;
     if (!token || (passed && !full)) break;
   }
   if (snapshot === null) return; // out of time before the first page: still due, the next poll reads it
@@ -219,7 +226,8 @@ export async function pollLocation(db: ScopedDb, location: Location, now: number
     .update("review_locations", {
       // the newest review seen; a first read that found none starts from now, so the first review after it is new
       ...(passed && { poll_cursor: new Date(Number.isFinite(newest) ? newest : now).toISOString() }),
-      ...(full && { full_read_at: new Date(now).toISOString() }),
+      // fix round 1 (M6): only a full read that reached the end counts; one cut short by its page limit or the deadline is done again
+      ...(full && ended && { full_read_at: new Date(now).toISOString() }),
       ...snapshot,
       polled_at: new Date(now).toISOString(),
       note_code: null,
@@ -270,19 +278,33 @@ export function replyProblem(text: string): string | null {
 // An answer that may have gone through but never came back (a timeout, a broken connection, a 5xx)
 const lost = (error: unknown) => error instanceof ProviderError && error.reached && (error.status === null || error.status >= 500);
 
+// What a reply call ended with: posted, with Google's moderation state when it says one; or not posted, because the review already had a
+// reply on Google (its row, as mapReview reads it, to store).
+export type ReplyOutcome = { posted: true; state: ReplyState | null } | { posted: false; existing: ReviewRow };
+
 /**
- * Posts `text` as the reply to the review (PUT .../reply). A lost answer is settled by reading the review: there with these words, it is
- * done; not there, it is sent once more (a PUT replaces the one reply, so it never makes two). Still unknown: GBP_REPLY_UNKNOWN.
- * Returns Google's moderation state when it says one.
+ * Posts `text` as the reply to the review (PUT .../reply), after reading the review once: a reply already on Google is never replaced (fix
+ * round 1, M5); it comes back to be stored. A failure of that first read sent nothing (not reached). A lost PUT answer is settled by reading
+ * the review: there with these words, it is done; not there, it is sent once more (a PUT replaces the one reply, so it never makes two);
+ * another reply there, or no answer to the read, is GBP_REPLY_UNKNOWN.
  */
-export async function postReply(db: ScopedDb, reviewRef: string, text: string): Promise<{ state: ReplyState | null }> {
+export async function postReply(db: ScopedDb, reviewRef: string, text: string): Promise<ReplyOutcome> {
   if (!isReviewRef(reviewRef)) throw new ProviderError("GBP_NOT_FOUND", 404, false, null);
+  let current: Record<string, unknown>;
+  try {
+    current = await getJson(db, REVIEWS, `/v4/${reviewRef}`);
+  } catch (failure) {
+    if (failure instanceof ProviderError) throw new ProviderError(failure.code, failure.status, false, failure.retryAfterMs);
+    throw failure;
+  }
+  const existing = mapReview(current, reviewRef.slice(0, reviewRef.indexOf("/reviews/")));
+  if (existing?.reply_text) return { posted: false, existing };
   const headers = { authorization: `Bearer ${await accessToken(db)}`, accept: "application/json", "content-type": "application/json", ...FORMAT };
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const response = await providerFetch("gbp", googleUrl(REVIEWS, `/v4/${reviewRef}/reply`), { method: "PUT", headers, body: JSON.stringify({ comment: text }) }, { mapError: gbpError });
       const body = (await response.json().catch(() => null)) as { reviewReplyState?: unknown } | null;
-      return { state: replyState(body?.reviewReplyState) };
+      return { posted: true, state: replyState(body?.reviewReplyState) };
     } catch (failure) {
       if (!lost(failure)) throw failure;
       let review: Record<string, unknown>;
@@ -292,8 +314,16 @@ export async function postReply(db: ScopedDb, reviewRef: string, text: string): 
         throw new ProviderError("GBP_REPLY_UNKNOWN", null, true, null);
       }
       const reply = review.reviewReply as { comment?: unknown; reviewReplyState?: unknown } | undefined;
-      if (typeof reply?.comment === "string" && reply.comment.trim() === text.trim()) return { state: replyState(reply.reviewReplyState) };
+      if (typeof reply?.comment === "string" && reply.comment.trim() === text.trim()) return { posted: true, state: replyState(reply.reviewReplyState) };
+      // another reply appeared meanwhile: it is not replaced, and whether ours went is not known
+      if (typeof reply?.comment === "string") throw new ProviderError("GBP_REPLY_UNKNOWN", null, true, null);
     }
   }
   throw new ProviderError("GBP_REPLY_UNKNOWN", null, true, null);
+}
+
+/** Stores a reply that was already on Google (postReply's `existing`): its words, when, and Google's state. Not audited: nobody here wrote it. */
+export async function keepGoogleReply(db: ScopedDb, reviewId: number, existing: ReviewRow): Promise<void> {
+  const { error } = await db.update("reviews", { reply_text: existing.reply_text, replied_at: existing.replied_at, reply_state: existing.reply_state }).eq("id", reviewId);
+  if (error) throw new DbError("keep the reply from Google", error.code);
 }

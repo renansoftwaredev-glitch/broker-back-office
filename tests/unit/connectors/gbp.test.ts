@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { classify, ProviderError } from "@/lib/automation/errors";
 import { gbpError, mapReview, replyProblem } from "@/lib/connectors/google/gbp";
 import { locationNote, ratingWords } from "@/lib/connectors/google/spec";
 
@@ -64,10 +65,17 @@ describe("mapReview", () => {
 });
 
 describe("gbpError (EN173)", () => {
-  const body = (status: string, reason?: string) => ({ error: { code: 0, status, message: "x", details: reason ? [{ reason }] : [] } });
-  test("zero quota (429 RESOURCE_EXHAUSTED) and an API not enabled yet (403 SERVICE_DISABLED) are waiting for Google's approval", () => {
-    expect(gbpError(429, body("RESOURCE_EXHAUSTED", "RATE_LIMIT_EXCEEDED"))).toBe("GBP_WAITING_APPROVAL");
+  const body = (status: string, reason?: string, metadata?: Record<string, string>) => ({ error: { code: 0, status, message: "x", details: reason ? [{ reason, metadata }] : [] } });
+  test("zero quota (429 RESOURCE_EXHAUSTED, quota_limit_value \"0\") and an API not enabled yet (403 SERVICE_DISABLED) are waiting for Google's approval", () => {
+    expect(gbpError(429, body("RESOURCE_EXHAUSTED", "RATE_LIMIT_EXCEEDED", { quota_limit_value: "0" }))).toBe("GBP_WAITING_APPROVAL");
     expect(gbpError(403, body("PERMISSION_DENIED", "SERVICE_DISABLED"))).toBe("GBP_WAITING_APPROVAL");
+  });
+  test("fix round 1 (M3): any other 429 is a rate limit (its status code), which a step retries on the ladder", () => {
+    expect(gbpError(429, body("RESOURCE_EXHAUSTED", "RATE_LIMIT_EXCEEDED", { quota_limit_value: "300" }))).toBeNull();
+    expect(gbpError(429, body("RESOURCE_EXHAUSTED", "RATE_LIMIT_EXCEEDED"))).toBeNull();
+    expect(gbpError(429, body("RESOURCE_EXHAUSTED"))).toBeNull();
+    expect(classify(new ProviderError("GBP_HTTP_429", 429, true, null), "at_most_once")).toBe("rate_limit");
+    expect(classify(new ProviderError("GBP_WAITING_APPROVAL", 429, true, null), "at_most_once")).toBe("permanent");
   });
   test("any other 403 is a real refusal; a 404 is gone; anything else keeps its status", () => {
     expect(gbpError(403, body("PERMISSION_DENIED"))).toBe("GBP_FORBIDDEN");

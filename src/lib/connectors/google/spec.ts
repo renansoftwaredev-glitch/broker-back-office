@@ -131,6 +131,8 @@ export const googleTriggers: TriggerSpec[] = [
     subjects: ["client"],
     params: z.strictObject({}),
     vars: ["review_id"],
+    // fix round 1 (I1 interim, EN183): until each review gets its own run (Task 31b)
+    help: "One workflow handles one review at a time for the business: a review that comes in while this workflow is still running for an earlier one does not start it (the run log says so).",
     fields: [],
     describe: () => "A new Google review comes in",
   }),
@@ -142,6 +144,7 @@ export const LOCATION_NOTES: Readonly<Record<string, string>> = {
   GBP_WAITING_APPROVAL: "Waiting for Google's API approval",
   GBP_FORBIDDEN: "Google refused access to this location. Check that the connected Google account still manages it.",
   GBP_NOT_FOUND: "Google no longer finds this location. Choose the locations again.",
+  GBP_HTTP_429: "Google asked to slow down. It tries again within 30 minutes.",
 };
 export const locationNote = (code: string | null): string | null =>
   code === null ? null : (LOCATION_NOTES[code] ?? "Google did not answer the last check. It tries again within 30 minutes.");

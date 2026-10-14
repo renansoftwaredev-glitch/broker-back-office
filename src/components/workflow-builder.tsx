@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { BulkAdd } from "@/components/bulk-add";
 import {
-  addButtonId, type Builder, BuilderContext, CardError, cardId, editList, editNode, FilterRows, type ListRef, moveId, NumberField, ParamFields, paramsOf, readList, StepList,
+  addButtonId, type Builder, BuilderContext, CardError, cardId, CONNECTOR_SUFFIX, editList, editNode, FilterRows, type ListRef, moveId, NumberField, ParamFields, paramsOf, readList, StepList,
 } from "@/components/step-card";
 import { TestRunPanel } from "@/components/test-run";
 import { SelectField, TextField } from "@/components/text-field";
@@ -376,11 +376,12 @@ function TriggerCard({
         {listTriggers().map((t) => (
           <option key={t.kind} value={t.kind}>
             {t.label}
-            {t.connector !== "core" && !connected.includes(t.connector) ? " (add a webhook first)" : ""}
+            {t.connector !== "core" && !connected.includes(t.connector) ? ` ${CONNECTOR_SUFFIX[t.connector]}` : ""}
           </option>
         ))}
       </SelectField>
       {spec && sentence !== spec.label && <p className="text-sm break-words">{sentence}</p>}
+      {spec?.help && <p className="text-sm text-muted-foreground">{spec.help}</p>}
       {trigger.kind === "schedule" ? (
         <ScheduleFields id={id} params={params} onChange={(next) => onChange({ ...trigger, params: next })} />
       ) : (

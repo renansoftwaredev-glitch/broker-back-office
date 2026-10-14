@@ -8,7 +8,7 @@
 //   GET  /v4/accounts/{a}/locations/{l}/reviews/{id}        reviews.get (404 for a review that is not there)
 //   PUT  /v4/accounts/{a}/locations/{l}/reviews/{id}/reply  updateReply: creates or replaces the one reply, answers the ReviewReply
 // An access token the token endpoint never gave is 401. `quota: "zero"` answers every call as Google does before approval (429
-// RESOURCE_EXHAUSTED); `failNext` answers the next calls with a given status and Google's error body. Port 0 (integration): GOOGLE_BASE_URL
+// RESOURCE_EXHAUSTED with quota_limit_value "0"); `failNext` answers the next calls with a given status and Google's error body. Port 0 (integration): GOOGLE_BASE_URL
 // set until closed; e2e passes GOOGLE_MOCK_PORT, which the app was started with.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { type GoogleMock, startGoogleMock } from "./google";
@@ -43,14 +43,23 @@ export type GbpMock = GoogleMock & {
   loseNextReply: boolean;
   /** The next reply's connection drops before Google stores anything. */
   dropNextReply: boolean;
+  /** reviews.get answers 500 once this many gets were made (Infinity: never). */
+  failGetsAfter: number;
   /** A review someone writes (or edits) on Google, `id` its review id; returns its Google name. */
   put(location: string, id: string, review: { name?: string; anonymous?: boolean; stars?: GbpReview["starRating"]; comment?: string; at?: number }): string;
 };
 
-/** Google's error body for a status (google.rpc.Status, with ErrorInfo when a reason is given). */
-export const googleError = (code: number, status: string, reason?: string) => ({
-  error: { code, status, message: "Error from the mock", details: reason ? [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason, domain: "googleapis.com" }] : [] },
+/** Google's error body for a status (google.rpc.Status, with ErrorInfo when a reason is given, and its metadata). */
+export const googleError = (code: number, status: string, reason?: string, metadata?: Record<string, string>) => ({
+  error: {
+    code,
+    status,
+    message: "Error from the mock",
+    details: reason ? [{ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason, domain: "googleapis.com", ...(metadata && { metadata }) }] : [],
+  },
 });
+/** Google's answer for a project whose quota is 0 queries a minute (before approval): RATE_LIMIT_EXCEEDED with quota_limit_value "0". */
+export const zeroQuota = () => googleError(429, "RESOURCE_EXHAUSTED", "RATE_LIMIT_EXCEEDED", { quota_limit_value: "0", quota_metric: "mybusiness.googleapis.com/default_requests" });
 
 const STARS = { ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5 } as const;
 
@@ -67,7 +76,7 @@ export async function startGbpMock(options: { port?: number; clientId: string; c
     };
     const token = /^Bearer (\S+)$/.exec(request.headers.authorization ?? "")?.[1] ?? "";
     if (!mock.accessTokens.includes(token)) return answer(401, googleError(401, "UNAUTHENTICATED"));
-    if (mock.quota === "zero") return answer(429, googleError(429, "RESOURCE_EXHAUSTED", "RATE_LIMIT_EXCEEDED"));
+    if (mock.quota === "zero") return answer(429, zeroQuota());
     const query = Object.fromEntries(new URL(request.url ?? "/", "http://mock.invalid").searchParams);
 
     let match: RegExpExecArray | null;
@@ -130,6 +139,7 @@ export async function startGbpMock(options: { port?: number; clientId: string; c
     if ((match = /^\/v4\/(accounts\/\d+\/locations\/\d+)\/reviews\/([^/]+)$/.exec(path))) {
       const name = `${match[1]}/reviews/${match[2]}`;
       mock.gets.push(name);
+      if (mock.gets.length > mock.failGetsAfter) return answer(500, googleError(500, "INTERNAL"));
       const review = mock.reviews.get(match[1]!)?.find((r) => r.name === name);
       return review ? answer(200, review) : answer(404, googleError(404, "NOT_FOUND"));
     }
@@ -147,6 +157,7 @@ export async function startGbpMock(options: { port?: number; clientId: string; c
     failNext: [] as GbpMock["failNext"],
     loseNextReply: false,
     dropNextReply: false,
+    failGetsAfter: Number.POSITIVE_INFINITY,
     put(location: string, id: string, review: { name?: string; anonymous?: boolean; stars?: GbpReview["starRating"]; comment?: string; at?: number }) {
       const name = `${location}/reviews/${id}`;
       const list = mock.reviews.get(location) ?? [];

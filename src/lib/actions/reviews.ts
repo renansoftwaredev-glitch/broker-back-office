@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { ProviderError } from "@/lib/automation/errors";
-import { postReply, replyProblem } from "@/lib/connectors/google/gbp";
+import { keepGoogleReply, postReply, replyProblem } from "@/lib/connectors/google/gbp";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { attempt, begin, dbFailure, fail, recordId, requireClientAdmin } from "./common";
@@ -29,14 +29,16 @@ function replyFailed(error: unknown, clientId: number): never {
   if (code === "GBP_WAITING_APPROVAL") throw fail("Google has not approved this app's Business Profile access yet, so nothing was posted.");
   if (code === "GBP_FORBIDDEN") throw fail("Google refused: the connected Google account does not manage this location. Nothing was posted.");
   if (code === "GBP_NOT_FOUND") throw fail("Google no longer has this review. Nothing was posted.");
+  if (code === "GBP_HTTP_429") throw fail("Google asked to slow down, so nothing was posted. Try again in a minute.");
   if (/^GOOGLE_|^GBP_SCOPE_MISSING$|^GBP_HTTP_401$/.test(code)) throw fail("Connect Business Profile again in Connection settings, then try again. Nothing was posted.");
   if (error instanceof ProviderError && !error.reached) throw fail("Google did not answer, so nothing was posted. Try again.");
   throw fail(LOST);
 }
 
 /**
- * Posts an owner's or admin's reply to a review that has none, on Google (one reply call; a lost answer is checked on Google and sent again
- * only when the reply is not there, gbp.ts), then saves it with Google's moderation state and audits it with the member (review.replied).
+ * Posts an owner's or admin's reply to a review that has none, here or on Google (the review is read first; a reply already there is kept
+ * and the post refused), with one reply call (a lost answer is checked on Google and sent again only when the reply is not there, gbp.ts),
+ * then saves it with Google's moderation state and audits it with the member (review.replied).
  */
 export async function replyToReview(input: { review_id: number; text: string }): Promise<ActionResult<{ state: string | null }>> {
   return attempt(async () => {
@@ -48,12 +50,22 @@ export async function replyToReview(input: { review_id: number; text: string }):
     if (review.reply_text) throw fail("This review already has a reply.");
     const text = data.text.trim();
     const db = scopedDb(createAdminSupabase(), review.client_id);
-    let state: string | null;
+    let outcome: Awaited<ReturnType<typeof postReply>>;
     try {
-      ({ state } = await postReply(db, review.review_ref, text));
+      outcome = await postReply(db, review.review_ref, text);
     } catch (failure) {
       return replyFailed(failure, review.client_id);
     }
+    // a reply written on Google since the last check is never replaced (fix round 1, M5): it is kept here, and nothing is posted
+    if (!outcome.posted) {
+      try {
+        await keepGoogleReply(db, review.id, outcome.existing);
+      } catch (failure) {
+        console.error("reviews: a reply from Google was not kept", { code: (failure as { code?: string }).code ?? "UNEXPECTED", clientId: review.client_id });
+      }
+      throw fail("This review already has a reply on Google. It shows here now.");
+    }
+    const state = outcome.state;
     const saved = await db.rpc("review_replied", { p_review_id: review.id, p_text: text, p_state: state as string, p_actor: userId });
     if (saved.error) {
       console.error("reviews: a posted reply was not saved", { code: saved.error.code, clientId: review.client_id });

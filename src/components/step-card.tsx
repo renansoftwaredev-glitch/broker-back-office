@@ -104,7 +104,7 @@ const EVENT_WORDS: Record<string, string> = {
 };
 const ON_FAIL_WORDS: Record<OnFail["mode"], string> = { stop: "Stop the run", continue: "Go on to the next step", task: "Create a task", path: "Run these steps" };
 const CONTENT_WORDS = { status: "Status update", document: "Document request", stip: "Stipulation request", appointment: "Appointment" } as const;
-const CONNECTOR_SUFFIX: Record<Exclude<ConnectorKey, "core">, string> = { webhooks: "(add a webhook first)", google: "(connect Google first)" };
+export const CONNECTOR_SUFFIX: Record<Exclude<ConnectorKey, "core">, string> = { webhooks: "(add a webhook first)", google: "(connect Google first)" };
 
 // What the add menu offers: the registry's actions by group, then the steps that shape the flow.
 const FLOW = [

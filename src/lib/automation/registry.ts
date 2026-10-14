@@ -151,6 +151,8 @@ export type TriggerSpec = {
   call?: true;
   // The values its events carry for {{event.<name>}}.
   vars?: string[];
+  // A limit people should know before they build on it, shown under the trigger in the builder (Task 31's one review at a time).
+  help?: string;
   fields: ParamField[];
   // A sentence in plain words for the trigger card. Safe on any params, including a half-filled draft.
   describe(params: unknown, names?: DescribeNames): string;
