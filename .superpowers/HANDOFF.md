@@ -150,11 +150,11 @@ Write-Host "Done. Engine folder:" (git -C $eng log -1 --oneline) " Main folder:"
 7. Then the go-live §9 checks. Talk him through every step with exact commands. He uses PowerShell, so `curl` is `curl.exe`.
 
 ### Staging state
-- main = 30ab6cc, deployed and Ready.
-- The engine is on: vault `engine_url` is set and `/api/engine` answers 401 without the secret.
-- Pack v2 is seeded: 13 keys. `credit-repair` and `funding` are new; credit repair is on hold, so it must not be used.
-- Go-live §9 steps 8–11 may not be done yet: the vault-delete re-check, client time zones, tick checks, and the next-day jobs. Ask Renan.
-- Renan has not created the "Trifecta Funding" client yet. Funding HQ appears inside a Funding-pack client.
+- Release 1 shipped 2026-10-14: main = 017c6a4 (Renan's "deploy release 1" on top of release/r1 9133870), Vercel Production Ready on 9133870. 60 migrations pushed (last 20261014095729); 17 cron jobs active; engine-tick succeeding; Agency HQ Health "No problems found". Backup before the push: `Desktop\AI CRM Platform Backups\staging-db\20261014-0822`.
+- Packs seeded: ai-agency v7, the other 12 at v4. Credit repair is on hold, so it must not be used.
+- Vercel Production has LINK_TOKEN_SECRET (never change it). AUTHORIZENET_SANDBOX=true was asked for (staging only). Stripe/Google keys are added only when those providers are offered.
+- The "Trifecta Funding" client exists (Funding pack v2 workflows; new clients get v4).
+- Release process now: release-1-brief.md / release-1-report.md in the engine ledger are the template for the next release.
 
 ### Open decisions with Renan
 - E-sign: build our own "Documents & Contracts" in place of BoldSign (Task 52)? Estimate: basic 2–3 days, full 1–2 weeks. When?
