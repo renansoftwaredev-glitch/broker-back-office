@@ -35,3 +35,9 @@ test("the lane the test took: a wait that timed out, a path, everyone else, a sp
   expect(lane).toEqual({ n_wait: "on_timeout", n_if: "branch:1", n_else: "else", n_split: "path:0", n_cond: null, n_fail: "on_fail" });
   expect(testOverlay([]).lane).toEqual({});
 });
+
+// 95-3 review m10: a step the test found would fail, be held or not go out is drawn in the warning tone
+test("the steps that would fail, be held or not go out are marked for the warning tone", () => {
+  const { warn } = testOverlay(steps);
+  expect(Object.keys(warn).sort()).toEqual(["n_fail", "n_held"]);
+});

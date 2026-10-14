@@ -429,7 +429,8 @@
       }
     }
     .run-table .run-reason,
-    .run-table .run-updated {
+    .run-table .run-updated,
+    .run-table [data-none] {
       display: none;
     }
   }
@@ -665,6 +666,10 @@
       background: var(--secondary);
       color: var(--muted-foreground);
       font-weight: 400;
+    }
+    &[data-warn] {
+      background: var(--warning-soft);
+      color: var(--warning);
     }
   }
   .flow-end {

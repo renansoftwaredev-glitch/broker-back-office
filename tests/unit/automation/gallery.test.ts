@@ -374,3 +374,10 @@ test("packTemplateKeys lists a pack's template keys, leaving out empty and unrea
   expect(packTemplateKeys({ key: "hvac", name: "HVAC", definition })).toEqual(["speed_to_lead", "review_ask"]);
   expect(packTemplateKeys({ key: "hvac", name: "HVAC", definition: "not a pack" })).toEqual([]);
 });
+
+// 95-3 review m7: a ready-made workflow built on the agency's billing (its trigger or a step) is only for the agency's own client
+test("agencyOnly names the templates that need the agency's own client", async () => {
+  const { agencyOnly } = await import("@/lib/automation/gallery");
+  const templates = galleryFor(filePacks(), "hvac");
+  expect(templates.filter(agencyOnly).map((t) => t.key)).toEqual(["agency_dunning"]);
+});

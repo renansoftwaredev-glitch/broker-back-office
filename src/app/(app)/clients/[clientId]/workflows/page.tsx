@@ -97,7 +97,12 @@ export default async function WorkflowsPage({ params, searchParams }: PageProps<
                 <h2 id="start-here" className="font-heading text-xl leading-7 font-medium">
                   Nothing runs on its own yet. Pick what should.
                 </h2>
-                <p className="meta">Start from a ready-made workflow, or build your own from what starts it. Nothing runs until you switch it on.</p>
+                <p className="meta">
+                  Start from a ready-made workflow, or build your own from what starts it. Nothing runs until you switch it on.{" "}
+                  <Link href={`${base}?status=deleted`} className="underline underline-offset-4 hover:no-underline">
+                    See deleted workflows
+                  </Link>
+                </p>
               </div>
               <div className="grid min-w-0 items-start gap-8 min-[1100px]:grid-cols-[minmax(0,1fr)_23rem]">
                 <TemplateGallery clientId={clientId} heading={`Ready-made ${industry}`} own={startHere.ready.own} other={startHere.ready.other} />
@@ -107,7 +112,8 @@ export default async function WorkflowsPage({ params, searchParams }: PageProps<
           )
         }
         more={more}
-        filters={<ListFilters base={base} filters={filters} views={views} folders={folders} triggers={kinds.map((kind) => ({ kind, label: label(kind) }))} />}
+        // nothing to filter yet: no views, search or trigger select above the start page (95-3 review m9)
+        filters={startHere ? null : <ListFilters base={base} filters={filters} views={views} folders={folders} triggers={kinds.map((kind) => ({ kind, label: label(kind) }))} />}
       />
     </div>
   );

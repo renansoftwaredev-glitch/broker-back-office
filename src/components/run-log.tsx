@@ -57,6 +57,8 @@ export function RunTable({ rows, canManage, enabled, link, empty }: { rows: RunR
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const noticeRef = useRef<HTMLParagraphElement>(null);
+  const tickAll = useRef<HTMLInputElement | null>(null); // the tick for the whole page (focus comes back to it, review m3)
+  const tableRef = useRef<HTMLTableElement>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [shownRows, setShownRows] = useState(rows);
   const [act, setAct] = useState<Act | null>(null);
@@ -98,9 +100,12 @@ export function RunTable({ rows, canManage, enabled, link, empty }: { rows: RunR
   const some = selected.size > 0 && !all;
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {/* Task 95l: the bulk actions show once a run is ticked */}
+      {/* Task 95l: the bulk actions show once a run is ticked; their row is kept, so the table never moves under the pointer (review m4) */}
+      {canManage && rows.length > 0 && selected.size === 0 && (
+        <p className="meta flex min-h-12 items-center rounded-lg border border-dashed px-3 py-2">Tick runs to retry, skip or remove them.</p>
+      )}
       {canManage && selected.size > 0 && (
-        <div role="group" aria-label="Selected runs" className="flex flex-wrap items-center gap-2 rounded-lg border bg-surface-2 px-3 py-2">
+        <div role="group" aria-label="Selected runs" className="flex min-h-12 flex-wrap items-center gap-2 rounded-lg border bg-surface-2 px-3 py-2">
           <span className="text-sm font-medium tabular-nums">{selected.size} selected</span>
           {(Object.keys(ACTS) as Act[]).map((key) => (
             <Button
@@ -118,7 +123,20 @@ export function RunTable({ rows, canManage, enabled, link, empty }: { rows: RunR
               {ACTS[key].label}
             </Button>
           ))}
-          <Button type="button" variant="ghost" size="sm" className="ml-auto" onClick={() => setSelected(new Set())}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="ml-auto"
+            onClick={() => {
+              setSelected(new Set());
+              // the button goes with the bar: focus goes to the tick for the whole page (on a phone, which hides it, the first run's) (m3)
+              requestAnimationFrame(() => {
+                const all = tickAll.current;
+                (all?.offsetParent ? all : tableRef.current?.querySelector<HTMLInputElement>("tbody input[type=checkbox]"))?.focus();
+              });
+            }}
+          >
             Clear the selection
           </Button>
         </div>
@@ -133,7 +151,7 @@ export function RunTable({ rows, canManage, enabled, link, empty }: { rows: RunR
         /* relative: the screen-reader text in a cell stays inside the scrolling card; under 768 px each run stacks (globals.css .run-table)
            and the table keeps its roles (they are given, not left to the browser) */
         <div className="card relative overflow-x-auto">
-          <table role="table" className="data-table run-table">
+          <table ref={tableRef} role="table" className="data-table run-table">
             <caption className="sr-only">Runs</caption>
             <thead role="rowgroup">
               <tr role="row">
@@ -145,6 +163,7 @@ export function RunTable({ rows, canManage, enabled, link, empty }: { rows: RunR
                         className="size-4"
                         checked={all}
                         ref={(el) => {
+                          tickAll.current = el;
                           if (el) el.indeterminate = some;
                         }}
                         onChange={() => setSelected(all ? new Set() : new Set(rows.map((row) => row.id)))}
@@ -183,10 +202,10 @@ export function RunTable({ rows, canManage, enabled, link, empty }: { rows: RunR
                   </th>
                   <td role="cell" className="run-status md:min-w-40">{row.status}</td>
                   <td role="cell" className="run-reason md:min-w-48">{row.reason}</td>
-                  <td role="cell" className="run-step md:min-w-48">
+                  <td role="cell" className="run-step md:min-w-48" data-none={row.step === "—" || undefined}>
                     {row.step}
                   </td>
-                  <td role="cell" className="run-next whitespace-nowrap">
+                  <td role="cell" className="run-next whitespace-nowrap" data-none={row.nextAt === "—" || undefined}>
                     {row.nextFull ? <time title={row.nextFull}>{row.nextAt}</time> : row.nextAt}
                   </td>
                   <td role="cell" className="run-updated whitespace-nowrap">

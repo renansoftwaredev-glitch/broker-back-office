@@ -11,6 +11,7 @@ import { duration, recurringWords, stepLabel } from "./describe";
 import { neededConnectors } from "./needs";
 import { PLACEHOLDERS, placeholderFamily } from "./placeholders";
 import { publishErrors } from "./publish-check";
+import { AGENCY_ONLY } from "./step-picker";
 import type { DescribeNames, Needs } from "./registry";
 
 /** The heading of the templates every base pack has (so every client's pack has them). */
@@ -141,6 +142,11 @@ export function galleryFrom(packs: GalleryPack[]): GalleryTemplate[] {
 export function galleryFor(packs: GalleryPack[], packKey: string | null): GalleryTemplate[] {
   return build(packs, packKey).filter((t) => !t.packKeys.every((key) => isStatusOnly(key)) || (packKey !== null && t.packKeys.includes(packKey)));
 }
+
+/** A template built on the agency's billing of its clients (its trigger or a step is agency-only): only for the agency's own client
+ *  (95-3 review m7, as the pickers, M4). */
+export const agencyOnly = (t: Pick<GalleryTemplate, "definition">): boolean =>
+  t.definition.triggers.some((trigger) => AGENCY_ONLY.has(trigger.kind)) || walkNodes(t.definition).some(({ node }) => node.type === "action" && AGENCY_ONLY.has(node.kind));
 
 // ---------------------------------------------------------------- in sentences
 

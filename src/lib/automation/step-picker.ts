@@ -18,7 +18,7 @@ type Words = { group: StepGroup; title: string; does: string; also?: string };
 
 // The steps that shape the flow, then every action of the catalog by its choice ("action:<kind>"), in the order the picker lists them.
 const PICKS: Record<string, Words> = {
-  "action:send_sms": { group: "Send a message", title: "Send a text", does: "A text from your business number. It goes as an email until texting is set up.", also: "sms message phone" },
+  "action:send_sms": { group: "Send a message", title: "Send a text", does: "A text from your business number. Add an email to send when a text cannot go.", also: "sms message phone" },
   "action:send_email": { group: "Send a message", title: "Send an email", does: "From your connected email, with your from name and reply-to address.", also: "mail message" },
   "action:signing.send": { group: "Send a message", title: "Send a document to sign", does: "A signing link for a document template, with reminders.", also: "contract signature esign e-sign" },
   "action:internal_notice": { group: "Send a message", title: "Notify the team", does: "A task, an email or an alert in the app for the owner or someone you pick.", also: "alert staff internal notification" },

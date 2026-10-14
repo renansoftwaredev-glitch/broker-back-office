@@ -134,6 +134,10 @@ test.describe.serial("workflows", () => {
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
       await expect(page.getByText("Nothing runs on its own yet. Pick what should.")).toBeVisible();
       await expect(page.getByRole("table")).toHaveCount(0);
+      // nothing to filter yet (95-3 review m9), and no ready-made workflow on the agency's billing (m7)
+      await expect(page.getByRole("searchbox", { name: /Search workflows/ })).toHaveCount(0);
+      await expect(page.getByRole("link", { name: /^All/ })).toHaveCount(0);
+      await expect(page.getByText("Recover a client's failed payment")).toHaveCount(0);
       await expect(page.getByRole("main").getByRole("link", { name: "New workflow" })).toHaveAttribute("href", `/clients/${bareId}/workflows/new`);
     } finally {
       await deleteClientsNamed(bare);
@@ -476,7 +480,7 @@ test.describe.serial("workflows", () => {
     // the test is in the run log, marked Test, and nothing happened to Wendy
     await page.getByRole("link", { name: "Run log", exact: true }).click();
     // Task 95l: the run log is a tab of the workflow, under its name (the builder has the same h1: wait for the run log's address)
-    await expect(page).toHaveURL(/\/runs$/);
+    await expect(page).toHaveURL(/\/runs$/, { timeout: 15_000 }); // a fresh dev server compiles the page on its first visit
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lead follow-up");
     await expect(page.getByRole("navigation", { name: "Workflow" }).getByRole("link", { name: "Run log" })).toHaveAttribute("aria-current", "page");
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /Wendy Tester/ }) });
@@ -554,8 +558,16 @@ test.describe.serial("workflows", () => {
     await hydrated(page);
     // three clicks: the Failed filter (already open), Select all, Retry; then the confirmation. The actions show once a run is ticked.
     await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
-    await page.getByRole("checkbox", { name: "Select all runs on this page" }).check();
+    // the bar's row is kept while nothing is ticked (95-3 review m4)
+    await expect(page.getByText("Tick runs to retry, skip or remove them.")).toBeVisible();
+    const tickAll = page.getByRole("checkbox", { name: "Select all runs on this page" });
+    await tickAll.check();
     await expect(page.getByRole("group", { name: "Selected runs" })).toContainText("3 selected");
+    // Clear the selection goes with the bar: focus goes to the page's tick (m3)
+    await page.getByRole("button", { name: "Clear the selection" }).click();
+    await expect(tickAll).toBeFocused();
+    await expect(tickAll).not.toBeChecked();
+    await tickAll.check();
     await page.getByRole("button", { name: "Retry" }).click();
     const retrying = page.getByRole("dialog", { name: "Retry 3 runs?" });
     await expect(retrying).toContainText("never done twice");
@@ -1115,6 +1127,11 @@ test.describe.serial("workflows", () => {
     await page.setViewportSize({ width: 375, height: 812 });
     // the step picker that opened beside the flow is a sheet now; Escape closes it
     await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // loaded on a phone, the empty workflow never opens the picker's sheet by itself (95-3 review m5)
+    await page.reload();
+    await hydrated(page);
+    await expect(page.getByRole("button", { name: "Add a step at the start", exact: true })).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await addStep(page, "first", "Wait");
     await page.getByRole("list", { name: "Steps", exact: true }).getByRole("button", { name: /^Add a step/ }).last().click();
@@ -1779,13 +1796,21 @@ test.describe.serial("workflows", () => {
     await axe(page);
     const runLink = page.getByRole("region", { name: "Test result" }).getByRole("link", { name: "Open in run log" });
     await expect(runLink).toHaveAttribute("href", new RegExp(`^/clients/${clientId}/workflows/\\d+/runs\\?run=\\d+#timeline$`));
+    const runHref = (await runLink.getAttribute("href"))!;
     expect(page.url()).not.toContain("Marcus");
+    // a step the test found would fail is drawn in the warning tone (95-3 review m10)
+    await expect(page.locator(".flow-test[data-warn]").first()).toBeVisible();
+    // Clear the test goes with the strip: focus goes to Test with a contact (m3)
+    await page.getByRole("button", { name: "Clear the test" }).click();
+    await expect(page.getByRole("region", { name: "Test result" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Test with a contact" })).toBeFocused();
 
     // acceptance 7: the publish dialog lists what is still to set up and switches it on with the publish
-    await tabTo(page.getByRole("button", { name: "Publish", exact: true }), true);
+    await tabTo(page.getByRole("button", { name: "Publish", exact: true })); // from Test with a contact, the next button
     await keys("Enter");
     const dialog = page.getByRole("dialog", { name: "Publish version 1?" });
     await expect(dialog.getByRole("list", { name: "Still to set up" }).getByRole("listitem").first()).toBeVisible();
+    await expect(dialog).toContainText("Switched on, it will send real messages to customers who match."); // 95-3 review m2
     await axe(page);
     await tabTo(dialog.getByRole("button", { name: "Publish and switch on" }));
     await keys("Enter");
@@ -1794,7 +1819,8 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("switch", { name: "New lead follow-up is on" })).toBeChecked();
 
     // the run log has the test, marked Test, and nothing was sent to Marcus
-    await runLink.click();
+    await page.goto(runHref);
+    await hydrated(page);
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /Marcus Lindqvist/ }) });
     await expect(row.getByRole("rowheader")).toHaveText("Marcus LindqvistTest");
     await expect(page.getByRole("region", { name: /^Timeline: Marcus Lindqvist/ })).toBeVisible();
@@ -1825,6 +1851,21 @@ test.describe.serial("workflows", () => {
     await page.goForward();
     await expect(page).toHaveURL(/\?tab=settings$/);
     await expect(page.getByLabel("Who it runs for")).toBeVisible();
+  });
+
+  // 95-3 review m8: a blank draft still named "Started by hand" takes the name of what is chosen to start it
+  test("a blank draft is renamed after what is chosen to start it", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows/new`);
+    await page.getByRole("button", { name: "You start it" }).click();
+    await expect(page).toHaveURL(/\/workflows\/\d+\?start=1$/);
+    await open(page, page.url().replace(/\?.*$/, "")); // opened again later: what starts it was never chosen in the builder
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Started by hand");
+    await page.getByRole("button", { name: "Trigger 1: Choose what starts this workflow" }).click();
+    await page.getByRole("listbox", { name: "What can start it" }).getByRole("option", { name: "A new lead arrives", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("When a new lead arrives");
+    await expect(page.getByRole("complementary", { name: "Trigger 1: New lead" })).toBeVisible();
+    await saved(page);
   });
 
   // 95-2 review m5, 95-3 review I2: a lane that ends the run says so; one that goes back says where and how often, then joins the line

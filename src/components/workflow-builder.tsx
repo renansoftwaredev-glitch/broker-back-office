@@ -30,7 +30,7 @@ import { stepLabel, WEEKDAYS, windowWords } from "@/lib/automation/describe";
 import { placeholderGaps, workflowNeeds } from "@/lib/automation/needs";
 import { sameDefinition, testOverlay } from "@/lib/automation/flow";
 import { AGENCY_ONLY, choiceOf, oftenNext, STEP_GROUPS, stepPicks } from "@/lib/automation/step-picker";
-import { newTriggerParams, TRIGGER_GROUPS, triggerPicks } from "@/lib/automation/trigger-picker";
+import { newTriggerParams, TRIGGER_GROUPS, triggerPicks, triggerWorkflowName } from "@/lib/automation/trigger-picker";
 import type { loadWorkflow } from "@/lib/automation/load";
 import { type DescribeNames, describeNames, SUBJECT_TYPES } from "@/lib/automation/registry";
 
@@ -168,7 +168,10 @@ function Editor({
   useEffect(() => {
     if (opened.current) return;
     opened.current = true;
-    if (wide && !testing && !blank && initial.nodes.length === 0 && tab === "build") pick({ parent: null, slot: "nodes" }, 0, "Right after the trigger.");
+    // read the width here, not `wide`: on a hard load that is the server's guess (true) until hydration, and a phone would get a sheet it
+    // did not ask for (95-3 review m5)
+    const besideFlow = window.matchMedia("(min-width: 1100px)").matches;
+    if (besideFlow && !testing && !blank && initial.nodes.length === 0 && tab === "build") pick({ parent: null, slot: "nodes" }, 0, "Right after the trigger.");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on the first load
   }, []);
 
@@ -408,6 +411,9 @@ function Editor({
             groups={TRIGGER_GROUPS}
             placeholder="Search, like “stage” or “reply”"
             onPick={(kind) => {
+              // a blank draft still named after "You start it" takes the name of what now starts it (95-3 review m8)
+              const before = def.triggers.find((t) => t.id === id)?.kind;
+              if (before && name.trim() === triggerWorkflowName(before)) setName(triggerWorkflowName(kind));
               setTriggers((triggers) =>
                 triggers.map((t) => (t.id === id ? { id, kind, params: newTriggerParams(kind), ...(triggerSpec(kind)?.subjects.includes("contact") && t.filter ? { filter: t.filter } : {}) } : t)),
               );
@@ -542,7 +548,16 @@ function Editor({
                   <AppLink href={`/clients/${clientId}/workflows/${workflow.id}/runs?run=${tested.result.run}#timeline`} className="font-medium">
                     Open in run log
                   </AppLink>
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setTested(null)}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setTested(null);
+                      // the button goes with the strip: focus goes to where a new test starts (95-3 review m3)
+                      requestAnimationFrame(() => document.getElementById("builder-test")?.focus());
+                    }}
+                  >
                     Clear the test
                   </Button>
                 </section>
@@ -698,7 +713,10 @@ function BuilderHeader({
     if (version === null || !switchOn) return;
     const refused = await turn(true);
     if (refused === null) setPublished(`Published version ${version} and switched it on`);
-    else setSaid(`Published version ${version}, but it was not switched on: ${refused}`);
+    else {
+      setSaid(`Published version ${version}, but it was not switched on: ${refused}`);
+      setError(null); // said in the header; the next Turn on or Delete question starts clean (95-3 review m2)
+    }
   }
 
   return (
@@ -871,6 +889,7 @@ function BuilderHeader({
                 ? "New runs use it at once. Contacts already in it stay on their version until you move them (Versions)."
                 : "It becomes the version that runs. Nothing is sent until the workflow is switched on."}
             </p>
+            {!on && <p>Switched on, it will send real messages to customers who match.</p>}
             {missing.length > 0 && (
               <div className="flex flex-col gap-1.5 rounded-md border border-warning/30 bg-warning-soft px-3 py-2.5">
                 <p className="font-medium text-warning">Still to set up</p>
@@ -879,7 +898,7 @@ function BuilderHeader({
                     <li key={need}>{need}</li>
                   ))}
                 </ul>
-                <p className="text-muted-foreground">You can publish now. Until then those steps wait, or go another way as each line says.</p>
+                <p className="text-muted-foreground">You can publish now. Until then those steps cannot send; each line says what happens instead.</p>
               </div>
             )}
           </div>

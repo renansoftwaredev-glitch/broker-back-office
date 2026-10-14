@@ -192,8 +192,8 @@ function FlowNode({ node, list, index }: { node: Node; list: ListRef; index: num
   const tested = builder.test ? (builder.test.said[node.id] ?? "Not reached in this test") : null;
   const describedBy = [`${node.id}-says`, `${node.id}-count`, error ? `${node.id}-error` : "", tested ? `${node.id}-test` : ""].filter(Boolean).join(" ");
   const testLine = tested && (
-    <span id={`${node.id}-test`} className="flow-test" data-missed={builder.test?.said[node.id] ? undefined : true}>
-      <Play aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+    <span id={`${node.id}-test`} className="flow-test" data-missed={builder.test?.said[node.id] ? undefined : true} data-warn={builder.test?.warn[node.id]}>
+      {builder.test?.warn[node.id] ? <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /> : <Play aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />}
       <span className="line-clamp-3 min-w-0">{tested}</span>
     </span>
   );

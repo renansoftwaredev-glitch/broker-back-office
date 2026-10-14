@@ -12,7 +12,7 @@ import { triggerSpec } from "./catalog";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition, walkNodes } from "./definition";
 import { bulkState, describeEvent, FORMER_MEMBER, reasonText, reviewSubject, runStatus, startReason, stepLabel, stepName } from "./describe";
-import { type GalleryTemplate, galleryFor, latestPacks, packTemplateKeys, recordNeeds, startsWords, whenWords } from "./gallery";
+import { agencyOnly, type GalleryTemplate, galleryFor, latestPacks, packTemplateKeys, recordNeeds, startsWords, whenWords } from "./gallery";
 import { GOALS, type Goal, templateGoal } from "./goals";
 import { connectionProviders, emailReady, type NeedsStatus, placeholderGaps, type Sending, workflowHints, workflowNeeds } from "./needs";
 import type { PlaceholderContext } from "./placeholders";
@@ -195,7 +195,7 @@ export type ReadyMade = {
 // the pipelines and fields it names that the client lacks.
 export async function loadReadyMade(clientId: number): Promise<{ packName: string | null; own: ReadyMade[]; other: ReadyMade[] }> {
   const supabase = await createServerSupabase();
-  const [client, packRows, facts, pipelineRows, stageRows, fieldRows, keyedRows] = await Promise.all([
+  const [client, packRows, facts, pipelineRows, stageRows, fieldRows, keyedRows, agencyOwn] = await Promise.all([
     getClient(clientId),
     supabase.from("packs").select("key, version, name, definition"),
     clientFacts(supabase, clientId),
@@ -204,6 +204,7 @@ export async function loadReadyMade(clientId: number): Promise<{ packName: strin
     supabase.from("field_definitions").select("object, key").eq("client_id", clientId),
     // the client's workflows made from a template, in Deleted too: a deleted workflow keeps its key for 90 days (Task 78)
     supabase.from("workflows").select("id, key, enabled, deleted_at").eq("client_id", clientId).not("key", "is", null),
+    isAgencyOwnClient(supabase, clientId),
   ]);
   const packs = latestPacks(rows(packRows, "load the templates"));
   const stages = rows(stageRows, "load the stages");
@@ -234,7 +235,8 @@ export async function loadReadyMade(clientId: number): Promise<{ packName: strin
       state: stateOf(t.key),
     };
   };
-  const templates = galleryFor(packs, client.pack_key);
+  // the agency's billing templates only for the agency's own client (95-3 review m7)
+  const templates = galleryFor(packs, client.pack_key).filter((t) => agencyOwn || !agencyOnly(t));
   const mine = (t: GalleryTemplate) => client.pack_key === null || t.packKeys.includes(client.pack_key);
   const rank = (c: ReadyMade) => (c.goal ? GOALS.indexOf(c.goal) : GOALS.length);
   return {

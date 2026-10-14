@@ -239,11 +239,16 @@ type TestLine = { nodeId: string; kind: string; text: string; reason?: string; d
 
 /** A test run drawn on the flow: what each step would do (its first visit; a message by its own words) and, for a step that splits the
  *  line, the lane the test took (a lane's slot, null for the line going on: "They replied", "The conditions are met"). */
-export function testOverlay(steps: TestLine[]): { said: Record<string, string>; lane: Record<string, string | null> } {
+const WARNS = new Set(["failed", "step_failed", "held", "blocked", "paused"]);
+
+/** …and `warn`: the steps whose line says it would fail, be held or not go out (drawn in the warning tone, 95-3 review m10). */
+export function testOverlay(steps: TestLine[]): { said: Record<string, string>; lane: Record<string, string | null>; warn: Record<string, true> } {
   const said: Record<string, string> = {};
   const lane: Record<string, string | null> = {};
+  const warn: Record<string, true> = {};
   for (const step of steps) {
     if (!step.nodeId) continue;
+    if (!(step.nodeId in said) && WARNS.has(step.kind)) warn[step.nodeId] = true;
     if (!(step.nodeId in said))
       said[step.nodeId] =
         step.kind === "step_done" && step.rendered
@@ -260,5 +265,5 @@ export function testOverlay(steps: TestLine[]): { said: Record<string, string>; 
     else if (step.kind === "branch" && branch === "else") lane[step.nodeId] = "else";
     else if (step.kind === "step_failed" && step.detail?.then === "path") lane[step.nodeId] = "on_fail";
   }
-  return { said, lane };
+  return { said, lane, warn };
 }
