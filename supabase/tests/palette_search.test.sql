@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(16);
+select plan(19);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -37,6 +37,9 @@ insert into contacts (client_id, first_name, last_name, email, phone)
     ('B', 'Mark', 'InB', null, null),
     ('C', 'Marco', 'InC', null, null)
   ) v (cl, f, l, e, p) on v.cl = c.name;
+-- best match first (review M6): an exact first name, then a name that starts with the text, then one that only holds it
+insert into contacts (client_id, first_name, last_name) select c.id, v.f, v.l from clients c
+  join (values ('A', 'Mariana', 'Zed'), ('A', 'Belinda', 'Holds'), ('A', 'Lindy', 'Late'), ('A', 'Mari', 'Exact')) v (cl, f, l) on v.cl = c.name;
 -- seven more Mar… contacts in A: the answer stops at 6
 insert into contacts (client_id, first_name) select c.id, 'Marbulk' || g from clients c, generate_series(1, 7) g where c.name = 'A';
 insert into pipelines (client_id, key, name) select id, 'sales', 'Service and install' from clients where name in ('A', 'C');
@@ -44,6 +47,8 @@ insert into pipeline_stages (client_id, pipeline_id, key, name) select client_id
 insert into opportunities (client_id, pipeline_id, stage_id, name, value_cents)
   select p.client_id, p.id, s.id, v.n, v.v from pipelines p join pipeline_stages s on s.pipeline_id = p.id join clients c on c.id = p.client_id
   join (values ('A', 'Marcus web lead', 125000), ('A', 'Roof job', 0), ('C', 'Marco deal', 5)) v (cl, n, v) on v.cl = c.name;
+insert into opportunities (client_id, pipeline_id, stage_id, name, value_cents)
+  select p.client_id, p.id, s.id, v.n, 0 from (values ('Big roof'), ('Roofing later')) v (n), pipelines p join pipeline_stages s on s.pipeline_id = p.id join clients c on c.id = p.client_id where c.name = 'A';
 
 create temp table fx as select (select id from clients where name = 'A') as a, (select id from clients where name = 'B') as b,
   (select id from clients where name = 'C') as c;
@@ -80,6 +85,12 @@ select is((select first_name from public.palette_search('555-0100', (select a fr
 select is((select first_name from public.palette_search('sam_o', (select a from fx)) where kind = 'contact'), 'Sam', '_ is matched as itself');
 select is((select count(*) from public.palette_search('o_b', (select a from fx))), 0::bigint, '_ is not a wildcard');
 select is((select count(*) from public.palette_search('   ', (select a from fx))), 0::bigint, 'blank text finds nothing');
+select is((select array_agg(first_name) from public.palette_search('mari', (select a from fx)) where kind = 'contact'), array['Mari', 'Maria', 'Mariana'],
+  'an exact name comes before one that starts with the text, whatever was added first');
+select is((select array_agg(first_name) from public.palette_search('lind', (select a from fx)) where kind = 'contact'), array['Lindy', 'Marcus', 'Belinda'],
+  'a name that starts with the text comes before one that only holds it');
+select is((select array_agg(deal_name) from public.palette_search('roof', (select a from fx)) where kind = 'deal'), array['Roof job', 'Roofing later', 'Big roof'],
+  'deals: the one whose name starts with the text first');
 select is((select count(*) from public.palette_search('mar', (select b from fx))), 0::bigint, 'a client of the agency the staff member is not assigned to: nothing');
 select is((select array_agg(distinct client_name) from public.palette_search('mar', null)), array['A'], 'every client: only the ones the member reaches');
 select is((select count(*) from public.palette_search('marco', (select c from fx))), 0::bigint, 'another agency''s client: nothing');
