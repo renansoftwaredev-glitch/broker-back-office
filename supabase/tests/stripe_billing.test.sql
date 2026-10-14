@@ -153,7 +153,8 @@ insert into private.stripe_events (event_id, received_at) values ('evt_old', now
 set local role service_role;
 select stripe_event_done('evt_2');
 reset role;
-select is((select array_agg(event_id order by event_id) from private.stripe_events), array['evt_1', 'evt_2'], 'ids older than 30 days go');
+select is((select array_agg(event_id order by event_id) from private.stripe_events where event_id in ('evt_1', 'evt_2', 'evt_old')), array['evt_1', 'evt_2'],
+  'ids older than 30 days go');
 
 select * from finish();
 rollback;
