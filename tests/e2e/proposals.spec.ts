@@ -202,8 +202,8 @@ test.describe.serial("proposals", () => {
   // from Task 6's fixture (the send screen is Task 12).
   test.describe("the private link", () => {
     const today = localDate(new Date(), "America/Chicago");
-    const build = (id: number): ProposalContent =>
-      buildProposal({ number: id, draft, pack: roiPack("hvac"), offer, agencyName: "E2E Agency", catalog: CATALOG, modules: live("crm", "ai_agents"), today }).content!;
+    const build = (id: number, payUrl?: string): ProposalContent =>
+      buildProposal({ number: id, draft, pack: roiPack("hvac"), offer, agencyName: "E2E Agency", catalog: CATALOG, modules: live("crm", "ai_agents"), today, payUrl }).content!;
     let clientId = 0;
     let seeded: { proposalId: number; token: string };
     const deal = (name: string, company: string) =>
@@ -244,6 +244,22 @@ test.describe.serial("proposals", () => {
       await expect(page.getByText("Hours saved are an assumption until your team logs them")).toHaveCount(0);
       await expect(page.getByRole("link", { name: "Source 1", exact: true }).first()).toHaveAttribute("href", "#source-1");
       expect(await page.evaluate(() => [...document.scripts].filter((s) => s.src && new URL(s.src).origin !== location.origin).length)).toBe(0);
+    });
+
+    // Task 25: a proposal sent with "Pay the setup fee" offers the setup fee's Stripe payment link first; card details stay on Stripe's page
+    test("the public proposal shows Pay the setup fee", async ({ browser }) => {
+      const url = "https://buy.stripe.com/test_e2e_setup_fee";
+      const paid = await seedSentProposal(clientId, await deal("Pay setup", "Pay Co"), owner.email, (id) => build(id, url), addDays(today, 30));
+      const page = await (await browser.newContext()).newPage();
+      await page.goto(`/p/${paid.token}`);
+      const pay = page.getByRole("link", { name: "Pay the setup fee" });
+      await expect(pay).toBeVisible();
+      await expect(pay).toHaveAttribute("href", url);
+      await expect(page.locator(".pv-actions a").first()).toHaveText("Pay the setup fee");
+      // one sent without a link has no such button
+      await page.goto(`/p/${seeded.token}`);
+      await expect(page.getByRole("link", { name: "Book a call" })).toBeVisible();
+      await expect(page.getByRole("link", { name: "Pay the setup fee" })).toHaveCount(0);
     });
 
     test("a request without scripts records no visit; the browser's open records one, with a timeline entry and a follow-up task", async ({ browser, request }) => {
