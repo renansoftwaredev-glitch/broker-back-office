@@ -32,6 +32,8 @@ const CODES = [
   "signing.sent", "signing.signed", "signing.link_renewed", "signing.tamper_detected", "signing.voided", "signing.declined", "signing.in_person_started",
   // the partner portal (Task 94a)
   "partner.program_saved", "partner.added", "partner.updated", "partner.user_updated", "partner.paused", "partner.resumed", "partner.link_sent",
+  // partner referrals (Task 94b)
+  "partner.claim_approved", "partner.claim_declined",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

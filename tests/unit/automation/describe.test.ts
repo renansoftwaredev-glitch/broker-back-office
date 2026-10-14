@@ -100,7 +100,7 @@ function engineSources(): { file: string; text: string; sql: boolean }[] {
     readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? ts(`${dir}/${entry.name}`) : entry.name.endsWith(".ts") ? [`${dir}/${entry.name}`] : []));
   const migrations = readdirSync("supabase/migrations")
     // engine Task 3 on (re-stamped after main's 20261011050730, EN13), less any other build's migration merged from main in that range
-    .filter((file) => file >= "20261011050731" && file.endsWith(".sql") && !/funding|plans_|usage_counters|lender_hub_gate|hq_mrr|partner_portal/.test(file)) // partner_portal: Task 94a's PT codes are CODE_MESSAGES
+    .filter((file) => file >= "20261011050731" && file.endsWith(".sql") && !/funding|plans_|usage_counters|lender_hub_gate|hq_mrr|partner_/.test(file)) // partner_*: Tasks 94a and 94b's PT codes are CODE_MESSAGES
     .map((file) => `supabase/migrations/${file}`);
   return [...ts("src/lib/automation"), ...ts("src/lib/connectors"), ...migrations].map((file) => ({ file, text: readFileSync(file, "utf8"), sql: file.endsWith(".sql") }));
 }

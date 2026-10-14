@@ -54,6 +54,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   "partner.paused": "Paused a partner",
   "partner.resumed": "Resumed a partner",
   "partner.link_sent": "Sent a partner a sign-in link",
+  "partner.claim_approved": "Gave a partner credit for a referral",
+  "partner.claim_declined": "Gave a partner no credit for a referral",
   "money.deal_fees.insert": "Made a fee line",
   "money.deal_fees.update": "Changed a fee",
   "money.commissions.update": "Changed a commission",

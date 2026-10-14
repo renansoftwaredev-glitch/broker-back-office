@@ -141,6 +141,10 @@ insert into partner_login_links (client_id, partner_user_id, token_hash, expires
   select client_id, id, extensions.digest('link-' || id, 'sha256'), now() + interval '15 minutes' from partner_users;
 insert into partner_sessions (id_hash, client_id, partner_user_id, expires_at)
   select extensions.digest('session-' || id, 'sha256'), client_id, id, now() + interval '7 days' from partner_users;
+-- referrals (Task 94b; written by the partner side's definers): one per partner, for the client's first contact
+insert into referrals (client_id, partner_id, source, contact_id, first_name, last_name, business_name, purpose, outcome, consent_version, consent_sha256)
+  select x.client_id, x.id, 'form', (select min(k.id) from contacts k where k.client_id = x.client_id), 'Owner', 'One', 'Business', 'Equipment',
+         'existing_contact', 'v2', repeat('a', 64) from partners x;
 -- do not disturb (Task 28b; written by contact_dnd_set, contact_dnd_auto and the opt-out functions only): one row per contact
 insert into contact_dnd (client_id, contact_id, channel, source) select client_id, id, 'sms', 'manual' from contacts;
 -- A2P registrations (Task 29; owners and admins write the form, the engine the rest): one per client
