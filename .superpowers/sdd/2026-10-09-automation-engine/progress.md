@@ -1032,3 +1032,6 @@ Task 89: complete (lane 2; comes onto feat with the next lane-2 rebase: its five
 Lane 2: Task 93 dispatched; step 0 = rebase onto feat/automation-engine with the re-stamps.
 Task 38: fix round 1 DONE 8a5b6cb (no migration). test:db 4678/91, unit 4696/186, int 459/46, typecheck/lint/build clean, gen:types none, e2e 14, demo:reset. M2 untested by automation. Scoped re-review.
 Task 72 (R2, lane 1): brief and carries written; dispatch after Task 38's re-review.
+Task 38: re-review 1 Approved (task-38-re-review-1.md). M1, M2, M3, M5, M7 ADDRESSED. Carry → Task 93: keep send_gate's p_send_anyway meaning exactly (skips only the closed-day hold) — sent to the lane-2 implementer.
+Task 38: complete
+Task 72: implementer dispatched (lane 1).
