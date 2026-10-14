@@ -36,6 +36,8 @@ const CODES = [
   "partner.claim_approved", "partner.claim_declined",
   // partner agreement and W-9 (Task 94c)
   "partner.documents_set", "partner.document_sent", "partner.tin_saved", "partner.commission_set",
+  // partner commissions and payouts (Task 94d): the money audit trigger on their three tables
+  ...["commission_rules", "commission_lines", "payouts"].flatMap((table) => ["insert", "update", "delete"].map((op) => `money.${table}.${op}`)),
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {
@@ -57,6 +59,8 @@ test("every action code the database writes has a label in words, and no label i
   expect(auditLabel("settings.signing_templates.update")).toBe("Changed a signing template"); // its archive too
   expect(auditLabel("settings.signing_fields.delete")).toBe("Deleted a field of a signing template");
   expect(auditLabel("grant.removed")).toBe("Removed access");
+  expect(auditLabel("money.payouts.insert")).toBe("Recorded a partner payout"); // Task 94d
+  expect(auditLabel("money.commission_lines.insert")).toBe("Partner earned a commission");
   expect(auditLabel("vault.legal_hold")).toBe("Changed a legal hold");
   expect(auditLabel("authorization_text.published")).toBe("Published an authorization text");
   expect(auditLabel("authorization.granted")).toBe("Authorization given");

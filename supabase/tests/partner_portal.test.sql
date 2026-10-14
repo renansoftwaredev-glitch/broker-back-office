@@ -149,8 +149,9 @@ select ok((select last_sign_in_at is not null from partner_users where id = (sel
 -- the session reads only its own partner
 set local role service_role;
 select is(public.partner_session_read((select code from px), pg_temp.h('s1')),
-  '{"email": "dana@example.com", "person": "Dana Whitfield", "partner": "Lakeshore Capital Advisors", "program": "Trifecta Funding", "partner_code": "P-0001"}'::jsonb,
-  'the session reads its own person, partner and program');
+  '{"email": "dana@example.com", "person": "Dana Whitfield", "partner": "Lakeshore Capital Advisors", "program": "Trifecta Funding", "partner_code": "P-0001",
+    "earns": false}'::jsonb,
+  'the session reads its own person, partner and program, and (Task 94d) whether the partner earns commission');
 select is(public.partner_session_read((select code2 from px), pg_temp.h('s1')), null, 'never on another program''s address');
 select is(public.partner_session_read((select code from px), pg_temp.h('s-unknown')), null, 'an unknown cookie reads nothing');
 

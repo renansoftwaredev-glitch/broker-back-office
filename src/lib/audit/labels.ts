@@ -71,6 +71,16 @@ export const AUDIT_LABELS: Record<string, string> = {
   "money.client_fee_defaults.insert": "Set the default client fee",
   "money.client_fee_defaults.update": "Changed the default client fee",
   "money.client_fee_defaults.delete": "Removed the default client fee",
+  // partner commissions and payouts (Task 94d)
+  "money.commission_rules.insert": "Set a partner commission rate",
+  "money.commission_rules.update": "Changed a partner commission rate",
+  "money.commission_rules.delete": "Removed a partner commission rate",
+  "money.commission_lines.insert": "Partner earned a commission",
+  "money.commission_lines.update": "Changed a partner commission line",
+  "money.commission_lines.delete": "Removed a partner commission line",
+  "money.payouts.insert": "Recorded a partner payout",
+  "money.payouts.update": "Changed a partner payout",
+  "money.payouts.delete": "Removed a partner payout",
   // Documents & Contracts (engine Tasks 84a and 84b): ids only
   "signing.sent": "Sent a document for signature",
   "signing.signed": "Document signed",

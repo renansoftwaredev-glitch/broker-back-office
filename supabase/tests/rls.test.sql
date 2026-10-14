@@ -148,6 +148,11 @@ insert into partner_users (client_id, partner_id, name, email) select client_id,
 -- referrals (Task 94b; written by the partner side's definers): one per partner
 insert into referrals (client_id, partner_id, source, first_name, last_name, business_name, purpose, outcome, consent_version, consent_sha256)
   select client_id, id, 'form', 'Owner', 'One', 'Business', 'Equipment', 'created', 'v2', repeat('a', 64) from partners;
+-- partner commissions (Task 94d; written by the money definers and the fee trigger): the program rate, a payout and its paid line
+insert into commission_rules (client_id, kind, rate_bp) select id, 'percent', 1000 from clients;
+insert into payouts (client_id, partner_id, total_cents, paid_on, method) select client_id, id, 100, '2026-10-01', 'check' from partners;
+insert into commission_lines (client_id, partner_id, referral_id, kind, amount_cents, status, payout_id)
+  select r.client_id, r.partner_id, r.id, 'earned', 100, 'paid', p.id from referrals r join payouts p on p.client_id = r.client_id and p.partner_id = r.partner_id;
 -- client messages (Task 72; queued by client_message_queue, written by the engine): one per contact
 insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at)
   select client_id, id, 'status_update', 'status', 'Send the client: An update on your file', now() from contacts;
@@ -489,7 +494,7 @@ select is(
                                  'enrollment_events', 'messages', 'connections', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'calls',
                                  'signing_requests', 'signing_signers', 'signing_events', 'invoices', 'payments', 'review_locations', 'reviews',
                                  'review_settings', 'ai_usage', 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners',
-                                 'partner_users', 'referrals') then 'SELECT'
+                                 'partner_users', 'referrals', 'commission_rules', 'commission_lines', 'payouts') then 'SELECT'
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',

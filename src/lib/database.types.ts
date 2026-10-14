@@ -559,6 +559,82 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"commission_lines": {
+                  Row: {
+                    "amount_cents": number,"approved_at": string | null,"approved_by": string | null,"client_id": number,"created_at": string,"id": number,"kind": string,"opportunity_id": number | null,"partner_id": number,"payout_id": number | null,"referral_id": number,"rule_id": number | null,"status": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "amount_cents": number,"approved_at"?: string | null,"approved_by"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"kind": string,"opportunity_id"?: number | null,"partner_id": number,"payout_id"?: number | null,"referral_id": number,"rule_id"?: number | null,"status"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "amount_cents"?: number,"approved_at"?: string | null,"approved_by"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"kind"?: string,"opportunity_id"?: number | null,"partner_id"?: number,"payout_id"?: number | null,"referral_id"?: number,"rule_id"?: number | null,"status"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "commission_lines_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "commission_lines_client_id_opportunity_id_fkey"
+      columns: ["client_id","opportunity_id"]
+isOneToOne: false
+      referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "commission_lines_client_id_partner_id_fkey"
+      columns: ["client_id","partner_id"]
+isOneToOne: false
+      referencedRelation: "partners"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "commission_lines_client_id_payout_id_fkey"
+      columns: ["client_id","payout_id"]
+isOneToOne: false
+      referencedRelation: "payouts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "commission_lines_client_id_referral_id_fkey"
+      columns: ["client_id","referral_id"]
+isOneToOne: false
+      referencedRelation: "referrals"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "commission_lines_client_id_rule_id_fkey"
+      columns: ["client_id","rule_id"]
+isOneToOne: false
+      referencedRelation: "commission_rules"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"commission_rules": {
+                  Row: {
+                    "client_id": number,"created_at": string,"flat_cents": number | null,"id": number,"kind": string,"partner_id": number | null,"rate_bp": number | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"flat_cents"?: number | null,"id"?: never,"kind": string,"partner_id"?: number | null,"rate_bp"?: number | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"flat_cents"?: number | null,"id"?: never,"kind"?: string,"partner_id"?: number | null,"rate_bp"?: number | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "commission_rules_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "commission_rules_client_id_partner_id_fkey"
+      columns: ["client_id","partner_id"]
+isOneToOne: true
+      referencedRelation: "partners"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"commissions": {
                   Row: {
                     "basis": string | null,"clawback_ends_on": string | null,"clawback_reason": string | null,"clawback_task_id": number | null,"clawed_back_cents": number | null,"clawed_back_on": string | null,"client_id": number,"created_at": string,"due_on": string | null,"expected_cents": number | null,"fee_reason": string | null,"id": number,"late_on": string | null,"late_task_id": number | null,"lender_id": number,"opportunity_id": number,"rate_bp": number | null,"received_cents": number | null,"received_on": string | null,"returned_cents": number | null,"returned_on": string | null,"rule_id": number | null,"updated_at": string
@@ -1582,6 +1658,32 @@ isOneToOne: false
       columns: ["client_id","opportunity_id"]
 isOneToOne: false
       referencedRelation: "opportunities"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"payouts": {
+                  Row: {
+                    "client_id": number,"created_at": string,"created_by": string | null,"id": number,"method": string,"paid_on": string,"partner_id": number,"reference": string | null,"total_cents": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"method": string,"paid_on": string,"partner_id": number,"reference"?: string | null,"total_cents": number,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"method"?: string,"paid_on"?: string,"partner_id"?: number,"reference"?: string | null,"total_cents"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "payouts_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "payouts_client_id_partner_id_fkey"
+      columns: ["client_id","partner_id"]
+isOneToOne: false
+      referencedRelation: "partners"
       referencedColumns: ["client_id","id"]
     }
                   ]
@@ -2667,11 +2769,23 @@ isOneToOne: false
 "commission_clawback":
 { Args: { "p_cents": number,"p_commission_id": number,"p_on": string,"p_reason": string }; Returns: undefined
                            },
+"commission_line_approve":
+{ Args: { "p_client_id": number,"p_line_id": number }; Returns: undefined
+                           },
+"commission_line_void":
+{ Args: { "p_client_id": number,"p_line_id": number }; Returns: undefined
+                           },
 "commission_record":
 { Args: { "p_commission_id": number,"p_received_cents": number,"p_received_on": string }; Returns: undefined
                            },
 "commission_returned":
 { Args: { "p_cents": number,"p_commission_id": number,"p_on": string }; Returns: undefined
+                           },
+"commission_rule_clear":
+{ Args: { "p_client_id": number,"p_partner_id": number }; Returns: undefined
+                           },
+"commission_rule_save":
+{ Args: { "p_client_id": number,"p_flat_cents": number,"p_kind": string,"p_partner_id": number,"p_rate_bp": number }; Returns: undefined
                            },
 "connection_disconnect":
 { Args: { "p_client_id": number,"p_provider": string }; Returns: boolean
@@ -3088,11 +3202,19 @@ isOneToOne: false
 "partner_document_send":
 { Args: { "p_client_id": number,"p_expires_at": string,"p_kind": string,"p_partner_id": number }; Returns: number
                            },
+"partner_documents_on_file":
+{ Args: { "p_client_id": number }; Returns: {
+              "agreement": boolean,"partner_id": number,"tin": boolean,"w9": boolean
+            }[]
+                           },
 "partner_documents_read":
 { Args: { "p_code": string,"p_session_hash": string }; Returns: Json
                            },
 "partner_documents_save":
 { Args: { "p_agreement_template_id": number,"p_client_id": number,"p_unpaid_agreement_template_id"?: number,"p_w9_template_id": number }; Returns: undefined
+                           },
+"partner_earnings_read":
+{ Args: { "p_code": string,"p_month": string,"p_session_hash": string }; Returns: Json
                            },
 "partner_link_issue":
 { Args: { "p_actor": string,"p_client_id": number,"p_token_hash": string,"p_user_id": number }; Returns: Json
@@ -3164,6 +3286,9 @@ isOneToOne: false
                            },
 "payment_void_manual":
 { Args: { "p_payment_id": number }; Returns: undefined
+                           },
+"payout_record":
+{ Args: { "p_client_id": number,"p_line_ids": (number)[],"p_method": string,"p_paid_on": string,"p_partner_id": number,"p_reference": string,"p_total_cents": number }; Returns: number
                            },
 "program_mark_submitted":
 { Args: { "p_program_id": number }; Returns: number

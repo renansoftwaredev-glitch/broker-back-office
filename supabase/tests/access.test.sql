@@ -146,6 +146,11 @@ insert into partner_sessions (id_hash, client_id, partner_user_id, expires_at)
 insert into referrals (client_id, partner_id, source, contact_id, first_name, last_name, business_name, purpose, outcome, consent_version, consent_sha256)
   select x.client_id, x.id, 'form', (select min(k.id) from contacts k where k.client_id = x.client_id), 'Owner', 'One', 'Business', 'Equipment',
          'existing_contact', 'v2', repeat('a', 64) from partners x;
+-- partner commissions (Task 94d; written by the money definers and the fee trigger): the program rate, a payout and its paid line
+insert into commission_rules (client_id, kind, rate_bp) select id, 'percent', 1000 from clients;
+insert into payouts (client_id, partner_id, total_cents, paid_on, method) select client_id, id, 100, '2026-10-01', 'check' from partners;
+insert into commission_lines (client_id, partner_id, referral_id, kind, amount_cents, status, payout_id)
+  select r.client_id, r.partner_id, r.id, 'earned', 100, 'paid', p.id from referrals r join payouts p on p.client_id = r.client_id and p.partner_id = r.partner_id;
 -- do not disturb (Task 28b; written by contact_dnd_set, contact_dnd_auto and the opt-out functions only): one row per contact
 insert into contact_dnd (client_id, contact_id, channel, source) select client_id, id, 'sms', 'manual' from contacts;
 -- A2P registrations (Task 29; owners and admins write the form, the engine the rest): one per client
@@ -254,7 +259,7 @@ $$;
 -- the client tables only owners and admins read (assigned staff do not), as far as they exist yet
 create function pg_temp.admin_only() returns text[] language sql as $$
   select coalesce(array_agg(t order by t collate "C"), '{}')
-  from unnest(array['a2p_registrations', 'audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commissions', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'proposal_versions',
+  from unnest(array['a2p_registrations', 'audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commission_lines', 'commission_rules', 'commissions', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'payouts', 'proposal_versions',
                     'proposals', 'usage_counters', 'vault_access_log']) t
   where to_regclass('public.' || t) is not null
 $$;

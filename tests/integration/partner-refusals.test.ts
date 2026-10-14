@@ -63,6 +63,12 @@ test("documents: no template chosen, no W-9 without commission, a paused partner
   expect((await owner.client.rpc("partner_set_status", { p_client_id: funding, p_partner_id: partnerId, p_status: "active" })).error).toBeNull();
 });
 
+test("commissions: no rate for a partner who earns none, no payout before the documents (Task 94d)", async () => {
+  await refused(() => owner.client.rpc("commission_rule_save", { p_client_id: funding, p_partner_id: partnerId, p_kind: "flat", p_rate_bp: null as unknown as number, p_flat_cents: 30000 }), "PD010");
+  const today = new Date().toISOString().slice(0, 10);
+  await refused(() => owner.client.rpc("payout_record", { p_client_id: funding, p_partner_id: partnerId, p_line_ids: [1], p_total_cents: 100, p_paid_on: today, p_method: "check", p_reference: null as unknown as string }), "PD011");
+});
+
 test("the portal side: a 4th live link, a program whose pipeline is missing", async () => {
   for (let i = 0; i < 3; i += 1) ok(await admin.rpc("partner_link_issue", { p_client_id: funding, p_user_id: userId, p_token_hash: hash(), p_actor: owner.id }), "issue a link");
   await refused(() => admin.rpc("partner_link_issue", { p_client_id: funding, p_user_id: userId, p_token_hash: hash(), p_actor: owner.id }), "PD007");
