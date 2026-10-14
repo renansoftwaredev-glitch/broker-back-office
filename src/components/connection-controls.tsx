@@ -128,7 +128,7 @@ export function AuthorizeNetConnect({ clientId, again }: { clientId: number; aga
     );
     for (const name of ["anet_transaction_key", "anet_signature_key"]) (form.elements.namedItem(name) as HTMLInputElement).value = ""; // never kept on the page
     if (!done) return;
-    setStatus("Authorize.net connected.");
+    setStatus(done.madeDefault ? "Authorize.net connected. It is now the default payment provider." : "Authorize.net connected.");
     setByHand(done.webhook);
     statusRef.current?.focus();
     router.refresh();

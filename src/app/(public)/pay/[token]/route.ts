@@ -57,7 +57,7 @@ const failed = (code: string, clientId?: number) => {
   return page(500, "Something went wrong", "<h1>Something went wrong.</h1><p>Please try again.</p>");
 };
 
-type Invoice = { id: number; status: string; total_cents: number; amount_paid_cents: number; description: string | null; title: string | null; contact_id: number | null };
+type Invoice = { id: number; number: string | null; status: string; total_cents: number; amount_paid_cents: number; description: string | null; title: string | null; contact_id: number | null };
 type Found = { clientId: number; ref: string; token: string; db: ScopedDb; business: string; invoice: Invoice };
 
 // The token's invoice (ours, on Authorize.net) and the business's name as its invoices show it (Task 34a's setting, else the client's
@@ -71,7 +71,7 @@ async function lookup(token: string): Promise<Found | null> {
   if (!client.data || client.data.deleted_at !== null) return null;
   const db = scopedDb(admin, ids.clientId);
   const [invoice, settings] = await Promise.all([
-    db.select("invoices", "id, status, total_cents, amount_paid_cents, description, title, contact_id").eq("provider", "authorize_net").eq("provider_invoice_id", ids.ref).maybeSingle(),
+    db.select("invoices", "id, number, status, total_cents, amount_paid_cents, description, title, contact_id").eq("provider", "authorize_net").eq("provider_invoice_id", ids.ref).maybeSingle(),
     db.select("payment_settings", "business_name").maybeSingle(),
   ]);
   if (invoice.error) throw new DbError("read the invoice", invoice.error.code);
@@ -93,10 +93,10 @@ export async function GET(request: Request, { params }: RouteContext<"/pay/[toke
     clientId = found.clientId;
     const { invoice, business } = found;
     if (invoice.status === "paid") return paidPage(found);
+    if (!payable(invoice)) return gone(); // review M3: never thanks for a void or draft invoice
     if (new URL(request.url).searchParams.has("done")) {
       return page(200, "Thank you", `<h1>Thank you.</h1><p>Your payment to ${escape(business)} is being confirmed. You can close this page.</p>`);
     }
-    if (!payable(invoice)) return gone();
     const amount = escape(formatMoney(due(invoice)));
     const what = invoice.description ?? invoice.title;
     return page(
@@ -135,7 +135,8 @@ export async function POST(_request: Request, { params }: RouteContext<"/pay/[to
       formToken = await hostedPageToken(creds, {
         amountCents: due(invoice),
         ref: found.ref,
-        description: invoice.description ?? invoice.title ?? "Payment",
+        // review M2: Authorize.net's page and receipt show our reference as the invoice number, so the description leads with ours
+        description: [invoice.number, invoice.description ?? invoice.title ?? "Payment"].filter(Boolean).join(" · ").slice(0, 255),
         email,
         business,
         returnUrl: `${back}?done=1`,

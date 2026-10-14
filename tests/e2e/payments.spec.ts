@@ -278,7 +278,7 @@ test.describe.serial("payments", () => {
       await card.getByLabel("Transaction Key").fill(account.transactionKey);
       await card.getByLabel("Signature Key").fill(account.signatureKey);
       await card.getByRole("button", { name: "Connect", exact: true }).click();
-      await expect(card.getByRole("status").filter({ hasText: "Authorize.net connected." })).toBeFocused();
+      await expect(card.getByRole("status").filter({ hasText: "Authorize.net connected. It is now the default payment provider." })).toBeFocused(); // review M1
       await expect(card.getByRole("heading", { name: "Authorize.net", exact: true }).locator("xpath=following-sibling::p[1]")).toHaveText("Connected");
       await expect(card.getByLabel("Transaction Key")).toHaveValue(""); // the keys are never kept on the page
       await axe(page);

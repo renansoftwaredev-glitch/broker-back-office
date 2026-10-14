@@ -3,7 +3,7 @@
 // in the client's account, the default provider), a link per step key with nothing sent, the /pay/ page (a fresh hosted token at click
 // time, no card field), the signed webhook (re-fetched, our reference only, once per notification, held payments wait), refunds and voids
 // by the live status and at most once, a funding fee invoiced and paid, the invoice chaser, and Disconnect. Email goes to a fake sender.
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 const session = vi.hoisted(() => ({ client: null as unknown }));
@@ -54,23 +54,41 @@ const connectionOf = async (clientId: number) =>
 async function shop(name: string, pack: string | null = null) {
   const c = await client(name, pack);
   const account = anet.addAccount();
-  expect(await connect(c, account)).toEqual({ ok: true, data: { webhook: null } });
+  expect(await connect(c, account)).toEqual({ ok: true, data: { webhook: null, madeDefault: true } }); // review M1: the answer says it switched
   const connection = (await connectionOf(c))!;
   return { c, account, connectionId: connection.id, ctx: { clientId: c, db: scopedDb(admin, c) } };
 }
 // An open invoice on Authorize.net for our reference (as a link step or a send keeps it), its /pay/ token, and its row.
-async function payable(s: Awaited<ReturnType<typeof shop>>, cents: number, key = `run:${randomUUID()}:n_link:1`, contactId: number | null = null) {
+async function payable(s: Awaited<ReturnType<typeof shop>>, cents: number, key = `run:${randomUUID()}:n_link:1`, contactId: number | null = null, dealId: number | null = null) {
   const link = await authorizeNetProvider.createLink(s.ctx, { amountCents: cents, description: "Furnace repair", contact: { email: null, name: null } }, key);
   const inv = ok(
     await admin
       .from("invoices")
-      .insert({ client_id: s.c, contact_id: contactId, provider: "authorize_net", provider_invoice_id: link.providerInvoiceId, kind: "payment_link", status: "open", total_cents: cents, description: "Furnace repair", hosted_url: link.url })
-      .select("id")
+      .insert({ client_id: s.c, contact_id: contactId, opportunity_id: dealId, provider: "authorize_net", provider_invoice_id: link.providerInvoiceId, kind: "payment_link", status: "open", total_cents: cents, description: "Furnace repair", hosted_url: link.url })
+      .select("id, number")
       .single(),
     "keep the link",
   );
-  return { ...link, id: inv.id, token: link.url.slice(`${APP}/pay/`.length) };
+  return { ...link, id: inv.id, number: inv.number, token: link.url.slice(`${APP}/pay/`.length) };
 }
+// A deal of the contact in the open stage of a plain pipeline (not funding), so a payment moves it to won.
+async function plainDeal(clientId: number, contactId: number) {
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "sales", name: "Sales" }).select("id").single(), "make a pipeline").id;
+  const [open] = ok(
+    await admin
+      .from("pipeline_stages")
+      .insert([
+        { client_id: clientId, pipeline_id: pipeline, key: "new", name: "New", kind: "open", position: 1 },
+        { client_id: clientId, pipeline_id: pipeline, key: "won", name: "Won", kind: "won", position: 2 },
+      ])
+      .select("id, position")
+      .order("position"),
+    "make the stages",
+  );
+  return ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline, stage_id: open!.id, contact_id: contactId, name: "Furnace job" }).select("id").single(), "make the deal").id;
+}
+const alertsOf = async (clientId: number) => ok(await admin.from("notifications").select("user_id, text, link").eq("client_id", clientId).order("id"), "read the alerts");
+const tasksOf = async (clientId: number) => ok(await admin.from("tasks").select("title, contact_id").eq("client_id", clientId).order("id"), "read the tasks");
 const deliver = (connectionId: number | string, n: { raw: string; headers: Record<string, string> }) =>
   hook(new Request(`${APP}/api/hooks/authorizenet/${connectionId}`, { method: "POST", headers: n.headers, body: n.raw }), { params: Promise.resolve({ connectionId: String(connectionId) }) });
 const pageOf = async (token: string, method: "GET" | "POST" = "GET", query = "") => {
@@ -125,9 +143,18 @@ test("connecting Authorize.net checks the keys, keeps them in Vault only, makes 
   // connecting again: the same webhook switched back on, never a second one; a default set back to Manual becomes Authorize.net again
   s.account.webhooks[0]!.status = "inactive";
   ok(await admin.from("payment_settings").update({ default_provider: "manual" }).eq("client_id", s.c).select("client_id"), "choose Manual");
-  expect(await connect(s.c, s.account)).toMatchObject({ ok: true });
+  expect(await connect(s.c, s.account)).toEqual({ ok: true, data: { webhook: null, madeDefault: true } });
   expect(s.account.webhooks.map((w) => w.status)).toEqual(["active"]);
   expect(ok(await admin.from("payment_settings").select("default_provider").eq("client_id", s.c).single(), "read the settings").default_provider).toBe("authorize_net");
+  // already the default: nothing switched, and the answer says nothing about it
+  expect(await connect(s.c, s.account)).toEqual({ ok: true, data: { webhook: null, madeDefault: false } });
+
+  // review C6: another account's keys: our webhook leaves the old account (with the old keys) before the new keys are kept
+  const other = anet.addAccount();
+  expect(await connect(s.c, other)).toEqual({ ok: true, data: { webhook: null, madeDefault: false } });
+  expect(s.account.webhooks).toEqual([]);
+  expect(other.webhooks.map((w) => w.url)).toEqual([`${APP}/api/hooks/authorizenet/${s.connectionId}`]);
+  expect((await connectionOf(s.c))!.account_ref).toBe(other.loginId);
 });
 
 test("wrong keys, a Transaction Details switch that is off, a refused webhook and staff each get their own answer", async () => {
@@ -145,7 +172,7 @@ test("wrong keys, a Transaction Details switch that is off, a refused webhook an
   anet.failRest.push({ status: 500 });
   const made = await connect(c, account);
   const connection = (await connectionOf(c))!;
-  expect(made).toEqual({ ok: true, data: { webhook: `${APP}/api/hooks/authorizenet/${connection.id}` } }); // the address to add by hand
+  expect(made).toEqual({ ok: true, data: { webhook: `${APP}/api/hooks/authorizenet/${connection.id}`, madeDefault: true } }); // the address to add by hand
   expect(connection.status).toBe("connected");
 });
 
@@ -192,7 +219,8 @@ test("the pay page makes a fresh hosted token at click time and contains no card
   expect(asked).toBeDefined();
   const request = asked.body as { refId: string; transactionRequest: Record<string, unknown>; hostedPaymentSettings: { setting: { settingName: string; settingValue: string }[] } };
   expect(request.refId).toBe(link.providerInvoiceId);
-  expect(request.transactionRequest).toEqual({ transactionType: "authCaptureTransaction", amount: "125.50", order: { invoiceNumber: link.providerInvoiceId, description: "Furnace repair" }, customer: { email: "ana@example.test" } });
+  // review M2: the description leads with our invoice number (the page shows our reference as Authorize.net's invoice number)
+  expect(request.transactionRequest).toEqual({ transactionType: "authCaptureTransaction", amount: "125.50", order: { invoiceNumber: link.providerInvoiceId, description: `${link.number} · Furnace repair` }, customer: { email: "ana@example.test" } });
   const settings = Object.fromEntries(request.hostedPaymentSettings.setting.map((x) => [x.settingName, JSON.parse(x.settingValue) as Record<string, unknown>]));
   expect(settings.hostedPaymentPaymentOptions).toMatchObject({ showBankAccount: false });
   expect(settings.hostedPaymentOrderOptions).toEqual({ show: true, merchantName: "Lopez Heating & Air" });
@@ -210,12 +238,17 @@ test("the pay page makes a fresh hosted token at click time and contains no card
   expect((await pageOf(`${link.token.slice(0, -1)}A`, "POST")).status).toBe(404);
   ok(await admin.from("invoices").update({ status: "void" }).eq("id", link.id).select("id"), "void it");
   expect((await pageOf(link.token, "POST")).status).toBe(404);
+  const voidedReturn = await pageOf(link.token, "GET", "?done=1"); // review M3: no thanks for a void invoice
+  expect(voidedReturn.status).toBe(404);
+  expect(voidedReturn.html).toContain("This payment link is no longer active.");
   expect(anet.requests.length).toBe(calls);
 });
 
-test("a signed payment is re-fetched, recorded once on our own reference, and pays the invoice", async () => {
+test("a signed payment is re-fetched, recorded once on our own reference, and pays the invoice and wins the deal", async () => {
   const s = await shop("Anet paid");
-  const link = await payable(s, 40_000);
+  const ana = await contact(s.c);
+  const deal = await plainDeal(s.c, ana);
+  const link = await payable(s, 40_000, undefined, ana, deal);
   const tx = anet.pay(s.account, link.providerInvoiceId, 40_000);
   const note = anet.notify(s.account, `${P}authcapture.created`, tx.transId);
   // a wrong signature, an unknown connection: refused, nothing written
@@ -227,6 +260,11 @@ test("a signed payment is re-fetched, recorded once on our own reference, and pa
   expect(await paymentsOf(s.c)).toEqual([{ provider_payment_id: tx.transId, amount_cents: 40_000, refunded_cents: 0, status: "succeeded", failure_code: null }]);
   expect(await invoiceRow(link.id)).toEqual({ status: "paid", amount_paid_cents: 40_000 });
   expect(fx.automationEventRows({ id: s.c }).map((e) => e.kind)).toEqual(expect.arrayContaining(["payment.received", "invoice.paid"]));
+  // review M4: the deal is won, with the stage change and the payment on its timeline
+  expect(ok(await admin.from("opportunities").select("status, value_cents, pipeline_stages(kind)").eq("id", deal).single(), "read the deal")).toMatchObject({ status: "won", value_cents: 40_000, pipeline_stages: { kind: "won" } });
+  const lines = ok(await admin.from("activities").select("type, body").eq("opportunity_id", deal).order("id"), "read the timeline");
+  expect(lines.map((line) => line.type)).toEqual(["stage_change", "system"]);
+  expect(lines[1]!.body).toMatchObject({ text: "Payment received: $400.00 (Authorize.net)" });
   // the same notification again: applied once, no second re-fetch
   const fetched = apiCalls(s.account, "getTransactionDetailsRequest").length;
   expect((await deliver(s.connectionId, note)).status).toBe(200);
@@ -247,6 +285,56 @@ test("a signed payment is re-fetched, recorded once on our own reference, and pa
   expect((await deliver(s.connectionId, retriedNote)).status).toBe(500);
   expect((await deliver(s.connectionId, retriedNote)).status).toBe(200);
   expect(await invoiceRow(later.id)).toEqual({ status: "paid", amount_paid_cents: 5_000 });
+});
+
+// Review M5, M6 (Ruling EN193): a signature header of the wrong shape is refused before the key is read from Vault; a correctly signed body
+// that cannot be read is answered 200 (a non-200 burns Authorize.net's retries), with a code in the log.
+test("a missing or misshapen signature is refused before any Vault read; a signed body we cannot read is answered 200", async () => {
+  const c = await client("Anet no keys");
+  // a connection whose keys are not readable: reading them would fail (500), so a 401 proves nothing was read
+  const pending = ok(await admin.from("connections").insert({ client_id: c, provider: "authorize_net", status: "pending" }).select("id").single(), "add the connection").id;
+  const raw = JSON.stringify({ notificationId: randomUUID(), eventType: `${P}authcapture.created`, payload: { id: "1" } });
+  const post = (headers: Record<string, string>, body = raw) => deliver(pending, { raw: body, headers: { "content-type": "application/json", ...headers } });
+  expect((await post({})).status).toBe(401);
+  expect((await post({ "x-anet-signature": "sha512=abc" })).status).toBe(401);
+  expect((await post({ "x-anet-signature": "0".repeat(128) })).status).toBe(401);
+  expect((await post({ "x-anet-signature": `sha512=${"0".repeat(128)}` })).status).toBe(500); // the right shape: only then is the key read
+
+  const s = await shop("Anet unreadable");
+  const signed = (body: string) => ({ raw: body, headers: { "content-type": "application/json", "x-anet-signature": `sha512=${createHmac("sha512", s.account.signatureKey).update(body).digest("hex")}` } });
+  expect((await deliver(s.connectionId, signed("not json at all"))).status).toBe(200);
+  expect((await deliver(s.connectionId, signed(JSON.stringify({ notificationId: "not an id!", eventType: `${P}authcapture.created` })))).status).toBe(200);
+  expect(JSON.stringify(logged)).toContain("ANET_EVENT_UNREADABLE");
+  expect(await paymentsOf(s.c)).toEqual([]);
+});
+
+// Review C1, C2 (Ruling EN193): money that lands where nobody expects it gives the owners and admins one alert each and one task.
+test("a payment above the amount due, or on a void invoice, gives the owners one alert and one task per invoice", async () => {
+  const s = await shop("Anet odd payments");
+  const ana = await contact(s.c);
+  const over = await payable(s, 10_000, undefined, ana);
+  const first = anet.pay(s.account, over.providerInvoiceId, 10_000);
+  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}authcapture.created`, first.transId))).status).toBe(200);
+  expect(await tasksOf(s.c)).toEqual([]); // paid exactly: nothing to say
+  const second = anet.pay(s.account, over.providerInvoiceId, 10_000); // paid again from another tab
+  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}authcapture.created`, second.transId))).status).toBe(200);
+  const third = anet.pay(s.account, over.providerInvoiceId, 10_000);
+  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}authcapture.created`, third.transId))).status).toBe(200);
+  expect(await invoiceRow(over.id)).toEqual({ status: "paid", amount_paid_cents: 30_000 });
+  expect(await tasksOf(s.c)).toEqual([{ title: `Payment above the amount due on ${over.number}`, contact_id: ana }]);
+  const ownerAlerts = (await alertsOf(s.c)).filter((a) => a.user_id === owner.id);
+  expect(ownerAlerts).toEqual([{ user_id: owner.id, text: `Payment above the amount due on ${over.number}`, link: `/clients/${s.c}/contacts/${ana}` }]);
+
+  const voided = await payable(s, 8_000, undefined, ana);
+  ok(await admin.from("invoices").update({ status: "void" }).eq("id", voided.id).select("id"), "void it");
+  const late = anet.pay(s.account, voided.providerInvoiceId, 8_000); // a hosted page opened before the void
+  const note = anet.notify(s.account, `${P}authcapture.created`, late.transId);
+  expect((await deliver(s.connectionId, note)).status).toBe(200);
+  expect((await paymentsOf(s.c)).find((p) => p.provider_payment_id === late.transId)).toMatchObject({ status: "succeeded", amount_cents: 8_000 });
+  expect(await invoiceRow(voided.id)).toMatchObject({ status: "void" });
+  expect((await tasksOf(s.c)).map((t) => t.title)).toEqual([`Payment above the amount due on ${over.number}`, `Payment received on void invoice ${voided.number}`]);
+  expect((await alertsOf(s.c)).filter((a) => a.user_id === owner.id).map((a) => a.text)).toEqual([`Payment above the amount due on ${over.number}`, `Payment received on void invoice ${voided.number}`]);
+  expect(JSON.stringify(await alertsOf(s.c))).not.toMatch(/\$/); // no amount in any alert (EN10)
 });
 
 test("a held payment waits for review: its approval pays it; a declined review or card leaves the invoice open", async () => {

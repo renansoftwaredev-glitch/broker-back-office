@@ -1764,7 +1764,7 @@ function anetFailed(error: unknown, client: number, what: string): never {
  * this member), Authorize.net becomes the default payment provider when the default was Manual, and steps held for it go on. The keys are
  * never returned or logged.
  */
-export async function connectAuthorizeNet(input: { client_id: number; api_login_id: string; transaction_key: string; signature_key: string }): Promise<ActionResult<{ webhook: string | null }>> {
+export async function connectAuthorizeNet(input: { client_id: number; api_login_id: string; transaction_key: string; signature_key: string }): Promise<ActionResult<{ webhook: string | null; madeDefault: boolean }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(anetConnectSchema, input);
     const client = data.client_id;
@@ -1784,8 +1784,18 @@ export async function connectAuthorizeNet(input: { client_id: number; api_login_
       return anetFailed(failure, client, "check the keys");
     }
 
-    // the row with the secret's name (a new one stays 'pending' until the end, and its delete removes the secret), then the keys
+    // review C6: another account than before: our webhook leaves the old account first, with the old keys (best effort, a code logged)
     const db = clientDb(client);
+    const before = await anetConnection(db);
+    if (before?.account_ref && before.account_ref !== creds.loginId) {
+      try {
+        await removeAnetWebhook(await anetCredentials(db, { stopped: true }), anetHookUrl(before.id));
+      } catch (failure) {
+        console.error("authorize.net: old webhook not removed", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+      }
+    }
+
+    // the row with the secret's name (a new one stays 'pending' until the end, and its delete removes the secret), then the keys
     const secretName = `conn_authorize_net_${client}`;
     const named = await db.upsert("connections", { provider: "authorize_net", vault_secret_name: secretName }, { onConflict: "client_id,provider" }).select("id").single();
     if (named.error) throw dbFailure(named.error, "connect Authorize.net");
@@ -1805,11 +1815,13 @@ export async function connectAuthorizeNet(input: { client_id: number; api_login_
     if (connected.error) throw dbFailure(connected.error, "connect Authorize.net");
 
     // the default payment provider when it was Manual (or never set): an owner's other choice is never changed
-    const made = await db.upsert("payment_settings", { default_provider: "authorize_net" }, { onConflict: "client_id", ignoreDuplicates: true });
-    const chosen = made.error ? made : await db.update("payment_settings", { default_provider: "authorize_net" }).eq("default_provider", "manual");
+    // (review M1: the answer says when it switched)
+    const made = await db.upsert("payment_settings", { default_provider: "authorize_net" }, { onConflict: "client_id", ignoreDuplicates: true }).select("client_id");
+    const chosen = made.error ? made : await db.update("payment_settings", { default_provider: "authorize_net" }).eq("default_provider", "manual").select("client_id");
     if (chosen.error) console.error("authorize.net: not made the default", { code: `DB_${chosen.error.code}`, clientId: client }); // the owner can choose it
+    const madeDefault = !chosen.error && ((made.data?.length ?? 0) > 0 || (chosen.data?.length ?? 0) > 0);
     const woken = await db.rpc("engine_connection_restored", { p_provider: "authorize_net" });
     if (woken.error) console.error("authorize.net: held runs not woken", { code: `DB_${woken.error.code}`, clientId: client }); // they go on when their hold ends
-    return { ok: true, data: { webhook: byHand } };
+    return { ok: true, data: { webhook: byHand, madeDefault } };
   });
 }
