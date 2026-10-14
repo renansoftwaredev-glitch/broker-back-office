@@ -1,0 +1,119 @@
+# Task 89 report: release safety (lane 2; EN178, R1a)
+
+**Status: DONE_WITH_CONCERNS** (all five parts built and green; the whole e2e run had 4 failures that are not Task 89's, below).
+
+Checkout `C:\Users\Renan\Desktop\AI CRM Platform Worktrees\lane2`, branch `feat/lane2`. Not pushed. Staged by path only.
+
+## Step 0: lane 2 brought up to date
+
+- `git rebase feat/automation-engine` (head 17eb59b). Task 86's lane-2 commits dropped out as already applied (538d8da, 182d4f1). Task 31's
+  commits replayed with conflicts in `errors.ts`, `executors.ts`, `connections.ts` (action), the Connections page, `errors.test.ts`,
+  `gallery.test.ts`, `registry.test.ts`; each resolved keeping both sides (Stripe's codes, actions, triggers and imports and Task 31's GBP
+  ones; `startStripeConnect` and the GBP location actions both kept).
+- **Task 31's new commit ids: 9f8002f** (was 5a1cd1a, "reviews polled every 30 minutes…") and **bef236d** (was 97b43b8, fix round 1).
+- EN183 M2 re-stamp, `git mv`, content unchanged: `20261014020005_reviews.sql` → `20261014031600_reviews.sql`,
+  `20261014024745_reviews_fixes.sql` → `20261014031601_reviews_fixes.sql` (after the branch's newest, 20261014020655_invoice_sweep). No
+  function overlap with the main lane's 013557/020653/020655 migrations (checked). The fixes migration's header comment still names the old
+  file name of its parent (left as is: content unchanged per the brief).
+- `npm install` was needed (the branch added `stripe` 23.0.0; lane 2's node_modules lacked it; lockfile unchanged).
+- After `db reset`, `seed:packs`, `demo:seed`: gen:types no diff (line endings only), typecheck and lint clean, test:db 4632/89 files,
+  unit 4689/186 files, integration 438/45 files, all passing. **330c040** chore(lane2): rebase onto the engine branch; Task 31 migrations
+  re-stamped (EN183 M2). `demo:reset` after.
+
+## Commits (Task 89)
+
+| Commit | What |
+| --- | --- |
+| d903979 | feat(release): test-only base-URL overrides refused in production (part 2) |
+| 9225997 | feat(release): error capture, webhook outcomes, 15-minute health check, HQ Health and Errors (parts 3-4), migration `20261014033352_release_safety` |
+| 3d55346 | docs(release): go-live section 11 and `.env.example` (part 1) |
+| deca26c | fix(release): error caps per source (security S1), migration `20261014035944_release_safety_fixes` |
+| a96d85f | fix(release): a Stripe 400 counts as a refused webhook (security S2), migration `20261014041833_release_safety_stripe_refusal` |
+| 214e1e2 | docs(release): each provider's refusal answer in 11 (d) |
+
+## What was built, file by file
+
+**Part 1, go-live checklist.** `docs/go-live.md` new section 11 "Every release" (a) every environment variable the code reads, what it
+is, where to get it, which are test-only (never in production), PowerShell to make a random secret; (b) all 15 pg_cron jobs with schedule,
+meaning, and the query that checks each one's last run; (c) `seed:packs` after every push, with its check; (d) Stripe (platform webhook,
+Connect, restricted key permissions, failed-payment emails off), Twilio, Resend (per-client accounts, set by the app), Google (APIs, consent
+screen, redirect, test-user limits), naming the task reports; (e) rollback: `supabase db dump` (roles, schema, data) from the Staging
+folder into `Desktop\AI CRM Platform Backups\staging-db\<stamp>` before each push, the psql restore, and Vercel's Instant Rollback / Promote;
+(f) how to flip a module in `src/lib/proposals/modules.ts`; (g) the lane-2 re-stamp rule (EN170, EN183, and against staging after the first
+release); (h) Health and Errors, the alert client. Section 6 points to 11 (a). `.env.example` now lists every variable (LINK_TOKEN_SECRET,
+Google, Stripe and the six test-only overrides added). `tests/unit/docs/env-checklist.test.ts` fails when the code reads a variable that is
+missing from 11 (a) or from `.env.example`.
+
+**Part 2, overrides refused in production.** `src/lib/connectors/test-override.ts`: `testBase(name)` (used by Google OAuth/Gmail/Calendar/
+GBP via `googleUrl`, Twilio `twilioUrl`, A2P site read, Resend `resendUrl`, Stripe `stripeClient`, GHL client). In production (NODE_ENV or
+VERCEL_ENV) a value that is not exactly the vendor's own origin logs one plain line naming the variable (never its value) and throws
+`ProviderError("TEST_OVERRIDE_IN_PRODUCTION")`, added to PERMANENT_CODES and REASON_TEXT. `overrideProblems()` is logged at server start
+(`src/instrumentation.ts` register).
+
+**Part 3, error monitoring (dependency-free; no hosted service needed: client errors are captured).** `src/instrumentation.ts`
+`onRequestError` (Node.js runtime) → `src/lib/monitoring/record.ts` → `public.app_error_record`. `src/instrumentation-client.ts` (window
+`error` and `unhandledrejection`) and both `error.tsx` boundaries (errors without a digest) → `src/lib/monitoring/browser.ts` (5 reports a
+page load) → `POST /api/errors` (`src/app/api/errors/route.ts`: same origin, 8 KB, 204 whatever it keeps; excluded from the proxy so public
+link pages report too). `src/lib/monitoring/scrub.ts` keeps a route pattern, class name, plain code, digest and stack frames with origins,
+queries, numbers, tokens and email addresses removed; never the message, request, headers or body. The database scrubs again
+(`private.redact_text`, email pattern). One row per fingerprint with a count; at most 60 new rows a minute and 1,000 in all per source; daily
+`app-errors-trim` (30 days; newest 500 per source). Owners read it (RLS: `agency_ids_with_role(['owner'])`, aal2).
+
+**Part 4, health alert.** `private.health_check()` on job `health-check` every 15 minutes: a pg_cron job whose last run failed; a job not
+run within twice its schedule (`private.cron_interval` reads the schedules this app uses; a job with no history counts as late only once the
+check has watched that long); a provider's webhooks failing 5 times in a row (`private.webhook_health`, written by `public.webhook_outcome`
+from `src/lib/monitoring/webhooks.ts` `watched()`, wrapped around the Stripe ×2, Twilio ×3 and Resend routes; 5xx, a thrown error, 401/403,
+and Stripe's 400 count); the engine behind (a run the claim would take, due over 10 minutes ago; checked only once Vault holds
+`engine_url`). One open `public.health_problems` row per key; when one opens, one Task 82 alert (`notification_add`, engine key
+`health:<id>`) for each owner of each agency with an alert client; resolved when the check stops finding it. HQ (`src/app/(app)/hq/page.tsx`,
+`src/components/hq-health.tsx`, `src/lib/hq/health.ts`) shows owners "Health" (each problem in words with "What to do") under the numbers and
+"Errors" (last seen UTC, page, server/browser, kind and code, times) at the bottom; staff and admins see neither.
+
+**Part 5, security review.** `task-89-security.md`: no Critical; S1 and S2 (Important, Task 89's own) fixed; the override carry closed;
+nine Minors listed with owners (headers, CSP, a GET that logs a vault open, health spoofing, rate limits, `shadcn` in dependencies, platform
+rows visible to every agency's owners, local alerts, dump handling).
+
+## Tests
+
+TDD evidence (seen failing first): `test-override.test.ts` (module missing, then the permanent-code test); `scrub.test.ts` (module
+missing); pgTAP S1 (tests 23-25, 27 failed before `release_safety_fixes`) and S2 (test 33 failed before `release_safety_stripe_refusal`).
+The first pgTAP and integration files were written right after the first migration, not before it; their first failures were test-side
+(fixture runid privilege, digits in flood routes, alert repeats).
+
+Final gate (after `db reset` + `seed:packs` + `demo:seed`):
+- test:db: **4687 tests, 90 files, PASS** (release_safety.test.sql 55; rls and schema guards updated for the two new tables).
+- unit: **4718 passed, 189 files**.
+- integration: **441 passed, 1 failed of 442, 46 files** in the full run; the failure (`connectors-ghl-sms` "the poll reads every page…",
+  37 s) passed alone 19/19, a load timeout; `release-safety.test.ts` 4/4 (also after S2).
+- typecheck, lint clean; build OK (`/api/errors` listed; no Edge warnings after limiting instrumentation to Node.js).
+- gen:types: no diff.
+- e2e: `hq.spec.ts` **9/9** (new: owner sees Health with what to do and a browser error in Errors with no email; staff see neither).
+  Whole suite once: **285 passed, 4 failed, 21 did not run (310)**. The failures are not Task 89's: `connections.spec:239` expects 6 cards
+  and sees 7 (Task 26's Stripe card), `workflows.spec:1235` expects two gallery headings and sees "Job / estimate business" too (Task 26's
+  templates), `funding-money.spec:92` a status-locator collision (Task 86's owner form, named in Task 26's report); the main lane's working
+  tree holds edits to exactly these three specs. `proposals.spec:415` failed in the run and passed alone 16/16. The 21 not run follow the
+  failures in their serial blocks.
+- `npm run demo:reset` done.
+
+Untested: Vercel production behaviour of `after()` in the wrapped routes and of `instrumentation-client` on a real deployment; the `db dump`
+and restore commands (documented from Supabase's CLI guide, not run against staging); a real cron failure on a hosted project.
+
+## Concerns
+
+1. The three main-lane e2e failures above need the main lane's pending spec edits (Task 26), then a whole run on the merged branch.
+2. Stripe route files got a two-line wrapper (`watched`) while Task 26 is on the main lane: a cherry-pick may conflict there (the `POST`
+   export line only).
+3. Health alerts go only to agencies with an alert client; without one, problems show on HQ only (documented in 11 (h)).
+4. Locally the real `health-check` job runs every 15 minutes; forged-signature integration tests can open a "Twilio webhooks failing"
+   problem on a lane's stack (shows on that stack's HQ; resolves with the next good delivery).
+5. `describe.test.ts`'s code scan failed after d903979 alone (new code and variable names); fixed in 9225997. Bisecting onto d903979 shows it.
+
+## Release notes for Renan
+
+- Vercel: check Production has none of `GHL_BASE_URL`, `GOOGLE_BASE_URL`, `TWILIO_BASE_URL`, `RESEND_BASE_URL`, `STRIPE_BASE_URL`,
+  `A2P_SITE_BASE_URL`; add `LINK_TOKEN_SECRET` if missing (go-live 11 (a)).
+- Database push applies `20261014033352_release_safety`, `20261014035944_release_safety_fixes`, `20261014041833_release_safety_stripe_refusal`
+  (plus Task 31's re-stamped `20261014031600`/`031601`); check jobs `health-check` (`*/15 * * * *`) and `app-errors-trim` (`13 4 * * *`).
+- Before each push, the pg_dump copy of 11 (e). Choose the agency's alert client on its Connections page to get health alerts.
+- Optional (plan permitting): Vercel Firewall rule on `/api/errors`.
+- Account step: none required; no hosted error service was needed.
