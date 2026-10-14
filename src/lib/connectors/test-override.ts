@@ -25,6 +25,11 @@ export const TEST_OVERRIDES = {
   },
   RESEND_BASE_URL: { vendor: "Resend", origins: ["https://api.resend.com"] },
   STRIPE_BASE_URL: { vendor: "Stripe", origins: ["https://api.stripe.com"] },
+  // engine Task 41: the API host and the hosted payment form's host, production and sandbox (AUTHORIZENET_SANDBOX picks between them)
+  AUTHORIZENET_BASE_URL: {
+    vendor: "Authorize.net",
+    origins: ["https://api.authorize.net", "https://accept.authorize.net", "https://apitest.authorize.net", "https://test.authorize.net"],
+  },
   // the A2P website read goes through the address guard (safeGet) in production; there is no vendor address to point it at
   A2P_SITE_BASE_URL: { vendor: "A2P website review", origins: [] },
 } as const satisfies Record<string, { vendor: string; origins: readonly string[] }>;

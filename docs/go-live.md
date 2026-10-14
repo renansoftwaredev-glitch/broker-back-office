@@ -360,9 +360,10 @@ Vercel → the project → **Settings** → **Environment Variables** → **Prod
 | `STRIPE_WEBHOOK_SECRET` | Set with Stripe | The signing secret (`whsec_…`) of the platform webhook | Stripe → **Developers** → **Webhooks** → the `/api/hooks/stripe/platform` destination |
 | `STRIPE_CONNECT_CLIENT_ID` | Set with Stripe Connect | The Connect client id (`ca_…`; one for test, one for live) | Stripe → **Connect** → **Settings** → **OAuth** |
 | `STRIPE_CONNECT_WEBHOOK_SECRET` | Set with Stripe Connect | The signing secret of the connected-accounts webhook | Stripe → **Webhooks** → the `/api/hooks/stripe/connect` destination |
-| `GHL_BASE_URL`, `GOOGLE_BASE_URL`, `TWILIO_BASE_URL`, `RESEND_BASE_URL`, `STRIPE_BASE_URL`, `A2P_SITE_BASE_URL` | **Never in production** | Test-only: they point a connector at a mock | The tests set them. In production the app **refuses** to start that connector while one is set (anything but the vendor's own address): the step fails with "a test-only setting is on in production", and Vercel's log names the variable at start (Task 89) |
+| `AUTHORIZENET_SANDBOX` | `true` on staging only, never in production | `true` sends every Authorize.net call and the customer's hosted payment form to Authorize.net's sandbox; each client then connects a sandbox account. Unset means the real Authorize.net (Task 41) | — |
+| `GHL_BASE_URL`, `GOOGLE_BASE_URL`, `TWILIO_BASE_URL`, `RESEND_BASE_URL`, `STRIPE_BASE_URL`, `A2P_SITE_BASE_URL`, `AUTHORIZENET_BASE_URL` | **Never in production** | Test-only: they point a connector at a mock | The tests set them. In production the app **refuses** to start that connector while one is set (anything but the vendor's own address): the step fails with "a test-only setting is on in production", and Vercel's log names the variable at start (Task 89) |
 | `NODE_ENV`, `NEXT_RUNTIME`, `VERCEL_ENV` | Never set by hand | Set by Next and Vercel; the app reads them to know it is in production | — |
-| `PORT`, `MAILPIT_URL`, `GHL_MOCK_PORT`, `GOOGLE_MOCK_PORT`, `TWILIO_MOCK_PORT`, `RESEND_MOCK_PORT`, `STRIPE_MOCK_PORT` | **Never in production** | The local stack and the test runs only | — |
+| `PORT`, `MAILPIT_URL`, `GHL_MOCK_PORT`, `GOOGLE_MOCK_PORT`, `TWILIO_MOCK_PORT`, `RESEND_MOCK_PORT`, `STRIPE_MOCK_PORT`, `ANET_MOCK_PORT` | **Never in production** | The local stack and the test runs only | — |
 | `VAULT_KEK_V2` | Not read by the app yet | The vault's next key-encryption key: only the tests use it today. Rotating the vault's key will need it in production, set by the task that builds the rotation | — |
 
 Make a random value in PowerShell (32 bytes in base64; for hex use `-join ($b | ForEach-Object { $_.ToString("x2") })` instead of the last line):
@@ -390,11 +391,13 @@ Each job is listed once, `active` = `true`:
 | `alerts-trim` | `47 3 * * *` | Team alerts older than 13 months go |
 | `app-errors-trim` | `13 4 * * *` | Errors not seen for 30 days go (newest 500 kept); resolved health problems after 90 days |
 | `calls-trim` | `53 3 * * *` | Call records older than 13 months go (5 years for a funding or credit-repair client) |
+| `client-messages-trim` | `57 3 * * *` | Queued reminders to funding clients' customers older than 5 years go (Task 72) |
 | `client-purge` | `41 3 * * *` | Clients in Deleted for 30 days removed (section 10) |
 | `engine-maintenance` | `17 3 * * *` | The engine's nightly upkeep (section 3) |
 | `engine-tick` | `30 seconds` | Runs the engine (section 9) |
 | `health-check` | `*/15 * * * *` | The health check of step (h) |
 | `invoice-overdue-sweep` | `5 * * * *` | Starts the "Invoice overdue" workflows for invoices past their due date, hourly at :05 |
+| `messages-stuck` | `*/5 * * * *` | A one-off message stuck in sending for 15 minutes shows as unknown |
 | `reviews-purge` | `59 3 * * *` | Google reviews kept at most 30 days |
 | `signing-expire` | `17 * * * *` | Signing links past their end date expire |
 | `signing-stuck` | `47 * * * *` | A signing email stuck in sending for 15 minutes shows as unknown on its request |

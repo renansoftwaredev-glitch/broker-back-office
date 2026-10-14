@@ -91,6 +91,7 @@ const NOT_REASONS: Record<string, string> = {
   STRIPE_BASE_URL: "as above",
   TWILIO_BASE_URL: "as above",
   A2P_SITE_BASE_URL: "as above",
+  AUTHORIZENET_BASE_URL: "as above",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 

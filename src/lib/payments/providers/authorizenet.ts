@@ -11,6 +11,7 @@ import { appUrl } from "@/lib/app-url";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { providerFetch } from "@/lib/connectors/http";
 import { ANET_EVENTS } from "@/lib/connectors/authorizenet/spec";
+import { testBase } from "@/lib/connectors/test-override";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import type { PayContext, PaymentEvent, PaymentProvider } from "../provider";
 
@@ -20,9 +21,9 @@ export type AnetCredentials = { loginId: string; transactionKey: string; signatu
 
 // AUTHORIZENET_SANDBOX=true sends everything to the sandbox (a staging deployment with Authorize.net sandbox accounts); otherwise
 // production. AUTHORIZENET_BASE_URL (tests only: the mock) replaces the API host and the payment form's host; it carries no credential.
-// Read at call time.
+// Read at call time, through testBase: refused in production (Task 89).
 function hosts(): { api: string; form: string } {
-  const base = process.env.AUTHORIZENET_BASE_URL?.trim().replace(/\/+$/, "");
+  const base = testBase("AUTHORIZENET_BASE_URL");
   if (base) return { api: base, form: base };
   return process.env.AUTHORIZENET_SANDBOX === "true"
     ? { api: "https://apitest.authorize.net", form: "https://test.authorize.net" }
