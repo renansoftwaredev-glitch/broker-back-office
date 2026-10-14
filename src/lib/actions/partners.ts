@@ -1,0 +1,136 @@
+"use server";
+
+import { z } from "zod";
+import { requireFundingClient } from "@/lib/data/lenders";
+import { PARTNER_KINDS, PROGRAM_KINDS } from "@/lib/partners/auth";
+import { sendPartnerLink } from "@/lib/partners/mail";
+import { newLinkToken } from "@/lib/proposals/token";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { attempt, begin, dbFailure, fail, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
+import type { ActionResult } from "./result";
+
+// The partner portal's staff actions (Task 94a; spec §3, §5). Owners and admins of a funding client's agency run the program and its
+// partners; every change goes through a definer that checks the role again (CR007; aal2) and writes the audit row. "Send a sign-in link"
+// is the server's own (EN153: only the server holds a link's token): the role is checked here, then the service role stores the token's
+// hash (partner_link_issue, audited with the member) and the email goes through the client's own sender.
+
+const plain = (label: string, max: number) =>
+  requiredText(`Enter the ${label}`, max).refine((t) => !/[\u0000-\u001f\u007f]/.test(t), "Use letters, numbers and punctuation only");
+const kind = z.enum(PARTNER_KINDS.map(([k]) => k) as [string, ...string[]], { error: "Choose a type from the list" });
+const email = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .refine((t) => t.length <= 254 && z.email().safeParse(t).success, "Enter a valid email address");
+
+// What the email outcome reads as on the staff screens
+export type LinkOutcome = "sent" | "no_sender" | "failed";
+
+const programSchema = z.object({
+  client_id: recordId(),
+  name: plain("program's name", 120),
+  kind: z.enum(PROGRAM_KINDS.map(([k]) => k) as [string, ...string[]], { error: "Choose a program type from the list" }),
+});
+
+/** Starts the funding client's partner program, or changes its name or type. */
+export async function savePartnerProgram(input: z.input<typeof programSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(programSchema, input);
+    await requireFundingClient(supabase, data.client_id, "Partner programs are for clients on the funding pack.");
+    const { data: id, error } = await supabase.rpc("partner_program_save", { p_client_id: data.client_id, p_name: data.name, p_kind: data.kind });
+    if (error) throw dbFailure(error, "save the partner program");
+    return { ok: true, data: { id: id as number } };
+  });
+}
+
+// Issues a fresh sign-in link for the person (the service role, after the admin check) and emails it.
+async function emailLink(supabase: Supabase, clientId: number, userId: number, actor: string, invite: boolean): Promise<LinkOutcome> {
+  const { data: program, error: programError } = await supabase.from("partner_programs").select("code").eq("client_id", clientId).maybeSingle();
+  if (programError) throw dbFailure(programError, "read the partner program");
+  if (!program) throw fail("Start the partner program first.");
+  const { token, hash } = newLinkToken();
+  const { data, error } = await createAdminSupabase().rpc("partner_link_issue", { p_client_id: clientId, p_user_id: userId, p_token_hash: hash, p_actor: actor });
+  if (error) throw dbFailure(error, "make a sign-in link");
+  const issued = data as { to: string; name: string; program: string };
+  const mail = await sendPartnerLink({ clientId, to: issued.to, name: issued.name, program: issued.program, code: program.code, token, invite });
+  return mail.sent ? "sent" : mail.code === "NO_EMAIL_SENDER" ? "no_sender" : "failed";
+}
+
+const addSchema = z.object({
+  client_id: recordId(),
+  name: plain("partner's name", 200),
+  kind,
+  person: plain("person's name", 200),
+  email,
+});
+
+/** Adds a partner and the person who signs in for it, then emails that person a sign-in link. */
+export async function addPartner(input: z.input<typeof addSchema>): Promise<ActionResult<{ id: number; email: LinkOutcome }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(addSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const { data: made, error } = await supabase.rpc("partner_add", {
+      p_client_id: data.client_id,
+      p_name: data.name,
+      p_kind: data.kind,
+      p_person_name: data.person,
+      p_email: data.email,
+    });
+    if (error) throw dbFailure(error, "add the partner");
+    const ids = made as { partner_id: number; user_id: number };
+    let outcome: LinkOutcome;
+    try {
+      outcome = await emailLink(supabase, data.client_id, ids.user_id, userId, true);
+    } catch {
+      outcome = "failed"; // the partner is added; Send a sign-in link tries again
+    }
+    return { ok: true, data: { id: ids.partner_id, email: outcome } };
+  });
+}
+
+const updateSchema = z.object({ client_id: recordId(), id: recordId(), name: plain("partner's name", 200), kind });
+
+/** Renames a partner or changes its type. */
+export async function updatePartner(input: z.input<typeof updateSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(updateSchema, input);
+    const { error } = await supabase.rpc("partner_update", { p_client_id: data.client_id, p_partner_id: data.id, p_name: data.name, p_kind: data.kind });
+    if (error) throw dbFailure(error, "save the partner");
+    return { ok: true, data: { id: data.id } }; // data, never null: useSubmit reads null as a failure
+  });
+}
+
+const personSchema = z.object({ client_id: recordId(), id: recordId(), name: plain("person's name", 200), email });
+
+/** Changes the name or email of the person who signs in. A new email signs them out. */
+export async function updatePartnerPerson(input: z.input<typeof personSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(personSchema, input);
+    const { error } = await supabase.rpc("partner_user_update", { p_client_id: data.client_id, p_user_id: data.id, p_name: data.name, p_email: data.email });
+    if (error) throw dbFailure(error, "save the person");
+    return { ok: true, data: { id: data.id } }; // data, never null: useSubmit reads null as a failure
+  });
+}
+
+const statusSchema = z.object({ client_id: recordId(), id: recordId(), status: z.enum(["active", "paused"]) });
+
+/** Pauses a partner (everyone signed in for it is signed out) or resumes it. */
+export async function setPartnerStatus(input: z.input<typeof statusSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(statusSchema, input);
+    const { error } = await supabase.rpc("partner_set_status", { p_client_id: data.client_id, p_partner_id: data.id, p_status: data.status });
+    if (error) throw dbFailure(error, "change the partner's status");
+    return { ok: true, data: { id: data.id } }; // data, never null: useSubmit reads null as a failure
+  });
+}
+
+const linkSchema = z.object({ client_id: recordId(), user_id: recordId() });
+
+/** "Send a sign-in link": a fresh 15-minute link by email to the person. */
+export async function sendPartnerSignInLink(input: z.input<typeof linkSchema>): Promise<ActionResult<{ email: LinkOutcome }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(linkSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    return { ok: true, data: { email: await emailLink(supabase, data.client_id, data.user_id, userId, false) } };
+  });
+}

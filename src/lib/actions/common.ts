@@ -110,6 +110,12 @@ export const CODE_MESSAGES: Record<string, string> = {
   SG009: "It is not this signer's turn yet.",
   SG011: "A team member signs from their own email link.",
   SG012: "This team member no longer works on this client.",
+  // the partner portal (Task 94a)
+  PT001: "Start the partner program first.",
+  PT002: "Partner programs are for clients on the funding pack.",
+  PT003: "Someone in this program already uses that email.",
+  PT004: "This partner is paused. Resume them first.",
+  PT005: "This person already has 3 sign-in links that still work. Wait 15 minutes, then send another.",
   // Plans and entitlements codes (its plan's Error codes table, spec §9.3)
   // payments (engine Task 24): Stripe is never a funding or credit-repair client's default (EF4, EN3); no credit-repair invoice while
   // credit repair is on hold (EN7)

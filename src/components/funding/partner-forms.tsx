@@ -1,0 +1,292 @@
+"use client";
+
+import { CirclePause, CirclePlay, Copy, Send } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { type FormEvent, useRef, useState } from "react";
+import { useCloseCollapsible } from "@/components/collapsible";
+import { FormError, SelectField, TextField } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { useSubmit } from "@/components/use-submit";
+import { addPartner, type LinkOutcome, savePartnerProgram, sendPartnerSignInLink, setPartnerStatus, updatePartner, updatePartnerPerson } from "@/lib/actions/partners";
+import { PARTNER_KINDS, PROGRAM_KINDS } from "@/lib/partners/auth";
+
+// The partner portal's staff forms (Task 94a; mockups mock-partners-list and mock-partner-detail). Each says what happened in a status
+// line; the page refreshes from the server after a change.
+
+const text = (form: HTMLFormElement, name: string) => String(new FormData(form).get(name) ?? "");
+
+/** What the email outcome reads as. */
+export function linkWords(outcome: LinkOutcome, to: string): string {
+  if (outcome === "sent") return `We emailed ${to} a sign-in link. It works for 15 minutes.`;
+  if (outcome === "no_sender") return "No email went: connect an email account in Settings, Connections, then press Send a sign-in link.";
+  return "The email did not go. Press Send a sign-in link to try again.";
+}
+
+function Status({ message }: { message: string }) {
+  return (
+    <p role="status" className="min-h-5 text-sm">
+      {message}
+    </p>
+  );
+}
+
+/** Start the program, or change its name and type. */
+export function ProgramForm({ clientId, program }: { clientId: number; program: { name: string; kind: string; isNew: boolean } }) {
+  const router = useRouter();
+  const close = useCloseCollapsible();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    setStatus("");
+    const saved = await submit(() => savePartnerProgram({ client_id: clientId, name: text(form, "program_name"), kind: text(form, "program_kind") }));
+    if (!saved) return;
+    setStatus(program.isNew ? "" : "Program saved.");
+    if (!program.isNew) close();
+    router.refresh();
+  }
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} className="flex max-w-xl flex-col gap-4">
+      <TextField label="Program name" id="program_name" defaultValue={program.name} required maxLength={120} hint="Partners see this name when they sign in and in their emails." error={fieldErrors.name} />
+      <SelectField label="Program type" id="program_kind" defaultValue={program.kind} error={fieldErrors.kind}>
+        {PROGRAM_KINDS.map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </SelectField>
+      <FormError id="program-error" message={error} />
+      <div>
+        <Button type="submit" disabled={busy}>
+          {program.isNew ? "Start the program" : "Save program"}
+        </Button>
+      </div>
+      <Status message={status} />
+    </form>
+  );
+}
+
+/** Add a partner and the person who signs in; the person gets a sign-in link by email. */
+export function AddPartnerForm({ clientId }: { clientId: number }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    setStatus("");
+    const to = text(form, "partner_email").trim();
+    const added = await submit(() =>
+      addPartner({ client_id: clientId, name: text(form, "partner_name"), kind: text(form, "partner_kind"), person: text(form, "partner_person"), email: to }),
+    );
+    if (!added) return;
+    form.reset();
+    setStatus(`Partner added. ${linkWords(added.email, to)}`);
+    router.refresh();
+  }
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} className="grid max-w-3xl gap-4 sm:grid-cols-2">
+      <TextField label="Partner name" id="partner_name" required maxLength={200} hint="The firm, or the person if they work alone." error={fieldErrors.name} />
+      <SelectField label="Type" id="partner_kind" defaultValue="iso" error={fieldErrors.kind}>
+        {PARTNER_KINDS.map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </SelectField>
+      <TextField label="Person's name" id="partner_person" required maxLength={200} autoComplete="off" hint="The person who signs in." error={fieldErrors.person} />
+      <TextField label="Person's email" id="partner_email" type="email" required maxLength={254} autoComplete="off" error={fieldErrors.email} />
+      <div className="flex flex-col gap-3 sm:col-span-2">
+        <FormError id="add-partner-error" message={error} />
+        <div>
+          <Button type="submit" disabled={busy}>
+            <Send aria-hidden="true" />
+            Add and send sign-in link
+          </Button>
+        </div>
+        <Status message={status} />
+      </div>
+    </form>
+  );
+}
+
+/** Edit the partner's name and type. */
+export function PartnerDetailsForm({ clientId, partner }: { clientId: number; partner: { id: number; name: string; kind: string } }) {
+  const router = useRouter();
+  const close = useCloseCollapsible();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!(await submit(() => updatePartner({ client_id: clientId, id: partner.id, name: text(form, "details_name"), kind: text(form, "details_kind") })))) return;
+    close();
+    router.refresh();
+  }
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
+      <TextField label="Partner name" id="details_name" defaultValue={partner.name} required maxLength={200} error={fieldErrors.name} />
+      <SelectField label="Type" id="details_kind" defaultValue={partner.kind} error={fieldErrors.kind}>
+        {PARTNER_KINDS.map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </SelectField>
+      <FormError id="details-error" message={error} />
+      <div>
+        <Button type="submit" disabled={busy}>
+          Save details
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** Edit the person who signs in. A new email signs them out. */
+export function PersonForm({ clientId, person }: { clientId: number; person: { id: number; name: string; email: string } }) {
+  const router = useRouter();
+  const close = useCloseCollapsible();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!(await submit(() => updatePartnerPerson({ client_id: clientId, id: person.id, name: text(form, "person_name"), email: text(form, "person_email") })))) return;
+    close();
+    router.refresh();
+  }
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
+      <TextField label="Person's name" id="person_name" defaultValue={person.name} required maxLength={200} error={fieldErrors.name} />
+      <TextField
+        label="Person's email"
+        id="person_email"
+        type="email"
+        defaultValue={person.email}
+        required
+        maxLength={254}
+        hint="Changing the email signs them out. Their old sign-in links stop working."
+        error={fieldErrors.email}
+      />
+      <FormError id="person-error" message={error} />
+      <div>
+        <Button type="submit" disabled={busy}>
+          Save person
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** "Send a sign-in link" to the person (owners and admins). */
+export function SendLinkButton({ clientId, userId, email, paused }: { clientId: number; userId: number; email: string; paused: boolean }) {
+  const { busy, error, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setStatus("");
+    const sent = await submit(() => sendPartnerSignInLink({ client_id: clientId, user_id: userId }));
+    if (sent) setStatus(linkWords(sent.email, email));
+  }
+  return (
+    <form method="post" onSubmit={onSubmit} className="flex flex-col gap-2">
+      <div>
+        <Button type="submit" disabled={busy || paused} aria-describedby={paused ? "send-link-paused" : undefined}>
+          <Send aria-hidden="true" />
+          Send a sign-in link
+        </Button>
+      </div>
+      {paused && (
+        <p id="send-link-paused" className="meta">
+          Resume the partner to send a link.
+        </p>
+      )}
+      <FormError id="send-link-error" message={error} />
+      <Status message={status} />
+    </form>
+  );
+}
+
+/** Pause (after a confirm step) or resume a partner. */
+export function StatusButton({ clientId, partner }: { clientId: number; partner: { id: number; name: string; status: string } }) {
+  const router = useRouter();
+  const { busy, error, submit } = useSubmit();
+  const [asking, setAsking] = useState(false);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const paused = partner.status === "paused";
+  async function change() {
+    if (!(await submit(() => setPartnerStatus({ client_id: clientId, id: partner.id, status: paused ? "active" : "paused" })))) return;
+    setAsking(false);
+    router.refresh();
+  }
+  if (paused) {
+    return (
+      <div className="flex flex-col gap-2">
+        <div>
+          <Button type="button" variant="outline" disabled={busy} onClick={change}>
+            <CirclePlay aria-hidden="true" />
+            Resume partner
+          </Button>
+        </div>
+        <FormError id="status-error" message={error} />
+      </div>
+    );
+  }
+  if (!asking) {
+    return (
+      <div>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            setAsking(true);
+            requestAnimationFrame(() => confirmRef.current?.focus());
+          }}
+        >
+          <CirclePause aria-hidden="true" />
+          Pause partner
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <div role="group" aria-labelledby="pause-question" className="flex flex-col gap-2 rounded-lg border bg-card p-3">
+      <p id="pause-question" className="text-sm font-medium">{`Pause ${partner.name}? They are signed out and their sign-in links stop working.`}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button ref={confirmRef} type="button" disabled={busy} onClick={change}>
+          Pause
+        </Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => setAsking(false)}>
+          Cancel
+        </Button>
+      </div>
+      <FormError id="status-error" message={error} />
+    </div>
+  );
+}
+
+/** The program's sign-in address with a Copy button. */
+export function CopyAddress({ url }: { url: string }) {
+  const [copied, setCopied] = useState("");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied("Address copied.");
+    } catch {
+      setCopied("Could not copy. Select the address and copy it.");
+    }
+  }
+  return (
+    <div className="card flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+      <span className="meta">Partners sign in at</span>
+      <span className="text-sm font-medium break-all">{url}</span>
+      <Button type="button" variant="outline" size="sm" onClick={copy} aria-label="Copy the sign-in address">
+        <Copy aria-hidden="true" />
+        Copy
+      </Button>
+      <p role="status" className="meta w-full">
+        {copied}
+      </p>
+    </div>
+  );
+}

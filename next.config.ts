@@ -21,6 +21,11 @@ const SIGNING_DOCUMENT = [
   { key: "X-Content-Type-Options", value: "nosniff" },
 ];
 
+// The partner portal (/partners/<code>/..., Task 94a): as a private link, except the referrer policy: same-origin keeps the Origin header on
+// its form posts (no-referrer makes browsers send "Origin: null", which the Origin check refuses) and still never tells another site the
+// address (a sign-in link's token is in the path).
+const PARTNER_PAGES = [...PRIVATE_LINK.filter((h) => h.key !== "Referrer-Policy"), { key: "Referrer-Policy", value: "same-origin" }];
+
 const nextConfig: NextConfig = {
   // The proposal link (/p/<token>), the document link (/d/<token>) with its upload and authorization routes, the signer link
   // (/s/<token>) with its routes, and the invoice link (/i/<token>, Task 34a).
@@ -32,6 +37,7 @@ const nextConfig: NextConfig = {
       { source: "/s/:token/:action(view|consent|sign|paper|decline)", headers: PRIVATE_LINK },
       { source: "/s/:token/document", headers: SIGNING_DOCUMENT },
       { source: "/i/:token", headers: PRIVATE_LINK }, // the customer's invoice (Task 34a)
+      { source: "/partners/:path*", headers: PARTNER_PAGES }, // the partner portal (Task 94a)
     ];
   },
   // No "X-Powered-By: Next.js": a client's page says nothing about how it is built (spec §7).

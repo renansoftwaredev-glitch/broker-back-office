@@ -1551,3 +1551,21 @@ export async function runWaitAndVars(runId: number): Promise<{ wait: Record<stri
   const row = must(await adminClient().from("enrollments").select("wait, vars").eq("id", runId).single(), "read the run");
   return { wait: row.wait as Record<string, unknown>, vars: row.vars as Record<string, unknown> };
 }
+
+// ---- the partner portal (Task 94a)
+
+// The client sends its email through Resend (the mock's account `key`, From `from` on a domain the mock holds as verified), as an owner
+// connecting Resend on the Connections card would leave it.
+export async function seedEmailSender(clientId: number, resend: { key: string; from: string }): Promise<void> {
+  const admin = adminClient();
+  const name = `conn_resend_${clientId}`; // the name connectResend gives it (connection_secret_name_check)
+  const { error } = await admin.rpc("connection_secret_store", { p_client_id: clientId, p_name: name, p_secret: resend.key });
+  if (error) throw error;
+  must(await admin.from("connections").upsert({ client_id: clientId, provider: "resend", status: "connected", account_ref: resend.from, vault_secret_name: name }, { onConflict: "client_id,provider" }).select("id"), "connect Resend");
+  must(await admin.from("messaging_settings").upsert({ client_id: clientId, email_provider: "resend" }, { onConflict: "client_id" }).select("client_id"), "send email through Resend");
+}
+
+// Forgets the partner sign-in tries (10 per address per 15 minutes), so a run soon after another one starts clean.
+export async function clearPartnerSignInTries(): Promise<void> {
+  must(await adminClient().from("partner_sign_in_tries").delete().gte("id", 0).select("id"), "clear the partner sign-in tries");
+}

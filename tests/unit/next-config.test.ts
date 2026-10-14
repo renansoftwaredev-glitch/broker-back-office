@@ -21,7 +21,7 @@ const SIGNING_DOCUMENT = [
   { key: "X-Content-Type-Options", value: "nosniff" },
 ];
 
-test("the /p/, /d/, /s/ and /i/ routes send the privacy and no-framing headers, no x-powered-by, and dev logs no server-function arguments", async () => {
+test("the /p/, /d/, /s/, /i/ and /partners/ routes send the privacy and no-framing headers, no x-powered-by, and dev logs no server-function arguments", async () => {
   expect(await nextConfig.headers!()).toEqual([
     { source: "/p/:token", headers: PRIVATE },
     { source: "/d/:path*", headers: PRIVATE }, // the document link page and its routes (Funding Task 12)
@@ -29,6 +29,8 @@ test("the /p/, /d/, /s/ and /i/ routes send the privacy and no-framing headers, 
     { source: "/s/:token/:action(view|consent|sign|paper|decline)", headers: PRIVATE },
     { source: "/s/:token/document", headers: SIGNING_DOCUMENT }, // the PDF, framed by the signer page only
     { source: "/i/:token", headers: PRIVATE }, // the customer's invoice (Task 34a)
+    // the partner portal (Task 94a): same-origin, so its form posts keep their Origin header (no-referrer sends "Origin: null")
+    { source: "/partners/:path*", headers: [...PRIVATE.filter((h) => h.key !== "Referrer-Policy"), { key: "Referrer-Policy", value: "same-origin" }] },
   ]);
   expect(nextConfig.poweredByHeader).toBe(false);
   expect(nextConfig.logging).toMatchObject({ serverFunctions: false }); // F25: recordProposalView(token) would print the token

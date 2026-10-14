@@ -66,6 +66,14 @@ const ALLOWED = [
   // Task 89 (EN178): the error capture and the webhook outcomes, only through app_error_record and webhook_outcome (service role only,
   // each takes a scrubbed report or a provider and a status, nothing of any client)
   "src/lib/monitoring/record.ts",
+  // Task 94a: the partner portal has no CRM user (partners never get an auth row), like /s/; its pages and routes call the partner_* definers
+  // (service role only), which take the program code and a hash and filter by the signed-in partner inside SQL. The staff side reads and
+  // writes as the member; only "Send a sign-in link" (partner_link_issue, after requireClientAdmin; EN153) and the client's email sender
+  // (businessEmail, through scopedDb) use the service role
+  "src/app/(public)/partners/**",
+  "src/lib/partners/**",
+  "src/lib/actions/partners.ts",
+  "src/app/(app)/clients/*/funding/partners/page.tsx", // [clientId] reads as a glob class, so *: whether an email sender is connected
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 

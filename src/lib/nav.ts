@@ -1,5 +1,5 @@
 import {
-  BadgeCheck, Building2, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, House, Landmark, ListChecks, type LucideIcon, Package, Receipt, ScrollText,
+  BadgeCheck, Building2, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, Landmark, ListChecks, type LucideIcon, Package, Receipt, ScrollText,
   Settings, ShieldAlert, SquareKanban, Star, Tags, UserCog, Users, Workflow,
 } from "lucide-react";
 import type { ModuleKey } from "@/lib/proposals/modules";
@@ -37,6 +37,8 @@ export function clientMenu(clientId: number, { funding }: { funding: boolean }):
               { href: `${base}/funding/lenders`, label: "Lenders", icon: HandCoins, below: true, module: "lender_hub" as const },
               { href: `${base}/funding/programs`, label: "Programs", icon: Compass, below: true, module: "lender_hub" as const },
               { href: `${base}/funding/profile`, label: "Broker profile", icon: BadgeCheck, below: true, module: "lender_hub" as const },
+              // the partner portal's staff side (Task 94a): partners who refer businesses; not part of the lender hub's plan
+              { href: `${base}/funding/partners`, label: "Partners", icon: Handshake, below: true },
             ],
           },
         ]

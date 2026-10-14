@@ -1,0 +1,114 @@
+import { Plus, TriangleAlert, UsersRound } from "lucide-react";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Collapsible } from "@/components/collapsible";
+import { EmptyState } from "@/components/empty-state";
+import { AddPartnerForm, CopyAddress, ProgramForm } from "@/components/funding/partner-forms";
+import { type PartnerRow, PartnersTable } from "@/components/funding/partner-list";
+import { PageHeader } from "@/components/page-header";
+import { buttonVariants } from "@/components/ui/button";
+import { appUrl } from "@/lib/app-url";
+import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
+import { formatDateTime, plural } from "@/lib/format";
+import { partnerPath } from "@/lib/partners/auth";
+import { businessEmail } from "@/lib/signing/mail";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { createServerSupabase } from "@/lib/supabase/server";
+import { scopedDb } from "@/lib/sync/scoped-db";
+
+export const metadata = { title: "Partners" };
+
+const INTRO = "People and firms who send you businesses to fund. They sign in to their own portal with an email link.";
+
+// The partner portal's staff side (Task 94a; spec §5, mockup mock-partners-list): a funding client's partner program and its partners.
+// Funding clients only (EN182); any other client gets a 404. Whoever reaches the client reads; owners and admins start the program, add,
+// edit and pause partners and send sign-in links. A missing email sender is said in words, since partners then get no links.
+export default async function PartnersPage({ params }: PageProps<"/clients/[clientId]/funding/partners">) {
+  const client = await getClient(parseId((await params).clientId));
+  if (client.pack_key !== "funding") notFound();
+  const supabase = await createServerSupabase();
+  const [powers, program, partnerRows] = await Promise.all([
+    getClientPowers(client.id),
+    supabase.from("partner_programs").select("code, name, kind").eq("client_id", client.id).maybeSingle(),
+    supabase.from("partners").select("id, code, name, kind, status, partner_users(name, email, last_sign_in_at)").eq("client_id", client.id).order("name"),
+  ]);
+  const current = row(program, "load the partner program");
+
+  if (!current) {
+    return (
+      <div className="flex min-w-0 flex-col gap-6">
+        <PageHeader title="Partners" intro={INTRO} />
+        <section aria-labelledby="start-heading" className="card flex max-w-3xl flex-col gap-4 p-5">
+          <h2 id="start-heading" className="section-title">
+            Start your partner program
+          </h2>
+          <p className="max-w-prose text-sm text-muted-foreground">Partners get their own sign-in page on this app. Nothing is sent until you add a partner.</p>
+          {powers.admin ? (
+            <ProgramForm clientId={client.id} program={{ name: client.name, kind: "funding", isNew: true }} />
+          ) : (
+            <p className="text-sm">An owner or admin can start the program.</p>
+          )}
+        </section>
+      </div>
+    );
+  }
+
+  const partners: PartnerRow[] = rows(partnerRows, "load the partners").map(({ partner_users, ...p }) => {
+    const person = partner_users[0];
+    const lastSignIn = person?.last_sign_in_at ? formatDateTime(person.last_sign_in_at, client.timezone) : "Never";
+    return { ...p, person: person ? { name: person.name, email: person.email, lastSignIn } : null };
+  });
+  const active = partners.filter((p) => p.status === "active").length;
+  const { sender } = await businessEmail(scopedDb(createAdminSupabase(), client.id));
+
+  return (
+    <div className="flex min-w-0 flex-col gap-5">
+      <PageHeader
+        title="Partners"
+        intro={INTRO}
+        meta={partners.length > 0 ? `${plural(partners.length, "partner")} · ${active} active` : undefined}
+        actions={
+          powers.admin ? (
+            <a href="#add-partner" className={buttonVariants()}>
+              <Plus aria-hidden="true" />
+              Add a partner
+            </a>
+          ) : undefined
+        }
+      />
+      <CopyAddress url={appUrl(partnerPath(current.code, "/sign-in"))} />
+      {!sender && (
+        <p className="flex items-start gap-2 rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
+          <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          <span>
+            No email account is connected, so partners will not get their sign-in links.{" "}
+            <Link href={`/clients/${client.id}/settings/connections`} className="font-medium underline underline-offset-2">
+              Connect one in Settings
+            </Link>
+            .
+          </span>
+        </p>
+      )}
+      {partners.length > 0 ? (
+        <PartnersTable clientId={client.id} partners={partners} />
+      ) : (
+        <EmptyState icon={UsersRound} title="No partners yet">
+          {powers.admin ? "Add your first partner and we will email them a sign-in link." : "An owner or admin can add partners."}
+        </EmptyState>
+      )}
+      {powers.admin && (
+        <div className="flex max-w-4xl flex-col gap-4">
+          <section id="add-partner" aria-labelledby="add-heading" className="card flex scroll-mt-20 flex-col gap-4 p-5">
+            <h2 id="add-heading" className="section-title">
+              Add a partner
+            </h2>
+            <AddPartnerForm clientId={client.id} />
+          </section>
+          <Collapsible title="Program settings">
+            <ProgramForm clientId={client.id} program={{ name: current.name, kind: current.kind, isNew: false }} />
+          </Collapsible>
+        </div>
+      )}
+    </div>
+  );
+}

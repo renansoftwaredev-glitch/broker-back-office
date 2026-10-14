@@ -30,6 +30,8 @@ const CODES = [
   "plan.assigned", "plan.addon_added", "plan.addon_removed", "plan.ai_tier_set", "plan.internal_set",
   // Documents & Contracts (engine Tasks 84a, 84b and 85a)
   "signing.sent", "signing.signed", "signing.link_renewed", "signing.tamper_detected", "signing.voided", "signing.declined", "signing.in_person_started",
+  // the partner portal (Task 94a)
+  "partner.program_saved", "partner.added", "partner.updated", "partner.user_updated", "partner.paused", "partner.resumed", "partner.link_sent",
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

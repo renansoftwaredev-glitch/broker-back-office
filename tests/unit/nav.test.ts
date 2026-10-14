@@ -20,6 +20,7 @@ describe("clientMenu", () => {
       ["Lenders", "lender_hub"],
       ["Programs", "lender_hub"],
       ["Broker profile", "lender_hub"],
+      ["Partners", null], // Task 94a: the partner portal's staff side, not on the lender hub's plan
     ]);
   });
   it("never carries an agency admin item", () => {
