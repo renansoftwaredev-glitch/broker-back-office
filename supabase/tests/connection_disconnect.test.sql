@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(14);
+select plan(18);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -90,6 +90,24 @@ reset role;
 select is((select count(*) from connections where client_id = (select a from fx)), 0::bigint, 'no connection is left');
 select is((select array_agg(after ->> 'provider' order by id) from audit_log where action = 'connection.disconnected'), array['google', 'resend', 'stripe'],
   'one audit row per disconnect');
+
+-- ---------------------------------------------------------------- a client moved onto a funding pack after connecting Stripe (review M6)
+
+-- PY001 refuses a new or reconnected stripe row there, yet the server can still mark the old one stopped, and the owner can remove it.
+insert into clients (agency_id, name, created_at) select id, 'A2', now() - interval '1 day' from agencies where name = 'agency-1';
+insert into connections (client_id, provider, status, account_ref) select id, 'stripe', 'connected', 'acct_A2' from clients where name = 'A2';
+update clients set pack_key = 'funding' where name = 'A2';
+set local role service_role;
+select lives_ok($$update connections set status = 'invalid', last_error_code = 'STRIPE_DISCONNECTING' where provider = 'stripe' and account_ref = 'acct_A2'$$,
+  'the server marks a funding client''s old Stripe connection stopped');
+select throws_ok($$update connections set status = 'connected', last_error_code = null where provider = 'stripe' and account_ref = 'acct_A2'$$, 'PY001', null,
+  'but cannot connect it again');
+reset role;
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+select ok(connection_disconnect((select id from clients where name = 'A2'), 'stripe'), 'and the owner disconnects it');
+reset role;
+select is((select count(*) from connections where account_ref = 'acct_A2'), 0::bigint, 'nothing is left of it');
 
 select * from finish();
 rollback;
