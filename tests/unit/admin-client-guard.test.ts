@@ -146,13 +146,20 @@ test("the check and the globs catch what they must", () => {
 // (ruling 53's cross-client calls), or handing it to scopedDb or to run.ts's read of its run's client row; a `createAdminSupabase()` must
 // land in such a value or go straight to scopedDb. Anything else (another table or function, a name that is not a literal, passing it to
 // a step, an alias) is listed, and fails the test until it gets its own reviewed line.
-const ENGINE_FILES = ["src/lib/automation/**", "src/app/api/engine/**", "src/app/api/hooks/**", "src/app/api/oauth/**"];
+// Task 25: Trifecta's own Stripe account's webhook code is scanned too (the route hands it the client after the signature check).
+const ENGINE_FILES = ["src/lib/automation/**", "src/app/api/engine/**", "src/app/api/hooks/**", "src/app/api/oauth/**", "src/lib/connectors/stripe/**"];
 const ENGINE_DIRECT_CALLS = [
   // the owners' and admins' addresses for the daily alert, by user id, through the auth admin API in the engine route only (Task 21)
   "src/app/api/engine/route.ts: auth (not a literal name)",
   "src/app/api/engine/route.ts: getUserById (not a literal name)",
   "src/app/api/hooks/in/[publicId]/route.ts: rpc webhook_endpoint_resolve", // the endpoint and its client, by public id
   "src/app/api/hooks/resend/[publicId]/route.ts: from webhook_endpoints", // the Resend endpoint and its client, by public id (Task 58)
+  // Task 25: Trifecta's own Stripe account, after the signature check. Its event ids are Trifecta's, no client's; the event's object is
+  // re-fetched from Stripe, and then a client's billing row is found by its Stripe customer id, or a proposal by the id Trifecta put on its
+  // own payment link (whose client is then written through scopedDb only)
+  "src/app/api/hooks/stripe/platform/route.ts: handed to applyPlatformEvent",
+  "src/app/api/hooks/stripe/platform/route.ts: rpc stripe_event_done",
+  "src/app/api/hooks/stripe/platform/route.ts: rpc stripe_event_seen",
   "src/app/api/hooks/twilio/inbound/route.ts: from messaging_settings", // the client that owns the Messaging Service (Task 28)
   "src/app/api/hooks/twilio/status/route.ts: from messages", // the message's client, by our own message id (Task 27)
   "src/app/api/hooks/twilio/voice/[step]/route.ts: from calls", // the client of the call a recording or a forward leg is for (Task 83, C1)
@@ -164,6 +171,11 @@ const ENGINE_DIRECT_CALLS = [
   "src/lib/automation/run.ts: rpc engine_fire_schedules",
   "src/lib/automation/run.ts: rpc engine_match_round",
   "src/lib/automation/run.ts: rpc signing_due_reminders", // the signing reminders due across clients (Task 84b; claimed once each)
+  "src/lib/connectors/stripe/platform.ts: from proposals", // the proposal by the id on Trifecta's own payment link (Task 25)
+  "src/lib/connectors/stripe/platform.ts: handed to applySubscription", // a subscription event (Task 25)
+  "src/lib/connectors/stripe/platform.ts: handed to applySubscription", // an invoice event, by the invoice's subscription (Task 25)
+  "src/lib/connectors/stripe/platform.ts: handed to recordProposalPayment", // a Checkout Session event (Task 25)
+  "src/lib/connectors/stripe/platform.ts: rpc billing_from_stripe", // a client's billing row, by its Stripe customer id (Task 25)
 ];
 const HANDED_TO = new Set(["scopedDb", "readClient"]);
 
