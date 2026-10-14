@@ -124,7 +124,7 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
                       )}
                       <span className="meta">{`${r.first_name} ${r.last_name} · ${r.source === "link" ? "Sent their own details" : "Referred by the partner"} · ${added(r.created_at, client.timezone)}`}</span>
                     </div>
-                    <div className="flex flex-col items-end gap-0.5 text-sm">
+                    <div className="flex flex-col items-start gap-0.5 text-sm sm:items-end sm:text-right">
                       <span>{referralStage(r)}</span>
                       <span className="meta">{r.owner_consent_at ? "Owner agreed to be contacted" : r.outcome === "created" ? "Waiting for the owner to confirm" : "Owner has not confirmed"}</span>
                     </div>
