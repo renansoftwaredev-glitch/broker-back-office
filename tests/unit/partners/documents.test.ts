@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { clientCopyProblem } from "@/lib/automation/content";
-import { STARTER_KINDS, starterDocument, STARTER_TEXT } from "@/lib/partners/documents";
+import { canSendAgain, neededTemplate, STARTER_KINDS, starterDocument, STARTER_TEXT } from "@/lib/partners/documents";
 import { fieldsSchema, signersWithoutSignature } from "@/lib/signing/fields";
 import { checkPdf, stampSigned } from "@/lib/signing/pdf";
 
@@ -57,4 +57,33 @@ test("the agreement for a partner who earns no commission has no pay clause (EN2
   expect(text).toMatch(/does not pay you for referrals/);
   expect(text).not.toMatch(/commission|W-9|taxpayer/i);
   expect((await starterDocument("unpaid_agreement", "Trifecta Funding")).name).toBe("Partner agreement, no commission (starter)");
+});
+
+// Task 94c fix round 2 (re-review R1, R2): the template a document goes from, and when staff may send one again.
+const program = { agreement_template_id: 11, w9_template_id: 12, unpaid_agreement_template_id: 13 };
+
+test("the template is the one the database picks: the W-9, else the agreement with or without commission (R1)", () => {
+  expect(neededTemplate("w9", true, program)).toBe(12);
+  expect(neededTemplate("agreement", true, program)).toBe(11);
+  expect(neededTemplate("agreement", false, program)).toBe(13);
+  expect(neededTemplate("agreement", false, { ...program, unpaid_agreement_template_id: null })).toBeNull();
+  expect(neededTemplate("agreement", true, null)).toBeNull();
+});
+
+test("staff may send again when nothing was sent, it closed, it went to another person, or a signed one is the wrong version (R2)", () => {
+  const sent = (status: string, template_id = 11, email = "dana@example.com") => ({ status, template_id, signerEmail: email });
+  expect(canSendAgain(null, 11, "dana@example.com")).toBe(true);
+  for (const closed of ["declined", "voided", "expired", "paper_requested"]) expect(canSendAgain(sent(closed), 11, "dana@example.com")).toBe(true);
+  // waiting for the same person: Send again lives on the request
+  expect(canSendAgain(sent("sent"), 11, "dana@example.com")).toBe(false);
+  expect(canSendAgain(sent("viewed"), 11, "Dana@Example.com".toLowerCase())).toBe(false);
+  // signed by the same person, on the template now needed: done
+  expect(canSendAgain(sent("signed"), 11, "dana@example.com")).toBe(false);
+  // (a) the person changed (Dana -> Sam): signed or still open, Sam gets his own
+  expect(canSendAgain(sent("signed"), 11, "sam@example.com")).toBe(true);
+  expect(canSendAgain(sent("sent"), 11, "sam@example.com")).toBe(true);
+  // (b) signed the agreement without pay, now earns commission: the agreement with commission
+  expect(canSendAgain(sent("signed", 13), 11, "dana@example.com")).toBe(true);
+  // an open one on the old template waits: void it first (the database refuses a second open one to the same person)
+  expect(canSendAgain(sent("sent", 13), 11, "dana@example.com")).toBe(false);
 });

@@ -545,5 +545,22 @@ test.describe.serial("partner portal", () => {
     await dialog.getByLabel("Review").check();
     await dialog.getByRole("button", { name: "Reveal" }).click();
     await expect(dialog).toContainText("123456789");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    // signed documents stay done until the person changes; then each can go to the new person (fix round 2, R2)
+    await expect(documents.getByRole("button", { name: "Send a new one" })).toHaveCount(0);
+    const signIn = page.getByRole("region", { name: "Sign-in" });
+    await signIn.getByText("Edit person").click();
+    await signIn.getByLabel("Person's name").fill("Ana Ruiz");
+    await signIn.getByLabel("Person's email").fill("ana@northgate.example.net");
+    await signIn.getByRole("button", { name: "Save person" }).click();
+    await expect(signIn.getByRole("definition").filter({ hasText: "ana@northgate.example.net" })).toBeVisible();
+    await expect(agreementRow).toContainText(`by ${MARCUS}`);
+    await expect(agreementRow.getByRole("button", { name: "Send a new one" })).toBeVisible();
+    await expect(w9Row.getByRole("button", { name: "Send a new one" })).toBeVisible();
+    await shot94c(page, "staff-partner-documents-new-person-1440");
+    await agreementRow.getByRole("button", { name: "Send a new one" }).click();
+    await expect(agreementRow).toContainText("to ana@northgate.example.net");
+    await expect(agreementRow.getByRole("button", { name: "Send a new one" })).toHaveCount(0);
   });
 });

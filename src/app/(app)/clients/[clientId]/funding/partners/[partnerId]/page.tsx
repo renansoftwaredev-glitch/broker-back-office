@@ -10,7 +10,7 @@ import { partnerPath } from "@/lib/partners/auth";
 import { PageHeader } from "@/components/page-header";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
 import { formatDateTime } from "@/lib/format";
-import { DOCUMENT_KINDS, DOCUMENT_WORDS } from "@/lib/partners/documents";
+import { canSendAgain, DOCUMENT_KINDS, DOCUMENT_WORDS, neededTemplate } from "@/lib/partners/documents";
 import { VALUE_LABELS } from "@/lib/vault/files";
 import { kindWord } from "@/lib/partners/auth";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -55,7 +55,7 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
   const kinds = DOCUMENT_KINDS.filter((k) => earns || k === "agreement");
   const requestIds = [partner.agreement_request_id, earns ? partner.w9_request_id : null].filter((r): r is number => r !== null);
   const [requestRows, tinRows] = await Promise.all([
-    requestIds.length > 0 ? supabase.from("signing_requests").select("id, status, created_at, signed_at, signing_signers(email, position)").eq("client_id", client.id).in("id", requestIds) : null,
+    requestIds.length > 0 ? supabase.from("signing_requests").select("id, status, created_at, signed_at, template_id, signing_signers(email, position)").eq("client_id", client.id).in("id", requestIds) : null,
     partner.contact_id && earns
       ? supabase.from("vault_values").select("id, kind, last4").eq("client_id", client.id).eq("contact_id", partner.contact_id).in("kind", ["ssn", "ein"]).is("disposed_at", null).order("updated_at", { ascending: false }).limit(1)
       : null,
@@ -133,8 +133,13 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
               {kinds.map((kind) => {
                 const requestId = kind === "agreement" ? partner.agreement_request_id : partner.w9_request_id;
                 const request = requests.find((r) => r.id === requestId) ?? null;
-                const template = kind === "w9" ? programRow?.w9_template_id : earns ? programRow?.agreement_template_id : programRow?.unpaid_agreement_template_id;
-                const closed = !request || CLOSED.includes(request.status);
+                const template = neededTemplate(kind, earns, programRow ?? null);
+                // fix round 2 (R2): also after a change of person, or when the signed one is not the version now needed (No to Yes)
+                const sendable = canSendAgain(
+                  request && { status: request.status, template_id: request.template_id, signerEmail: request.signing_signers.find((s) => s.position === 1)?.email ?? null },
+                  template,
+                  person?.email ?? null,
+                );
                 return (
                   <li key={kind} className="flex flex-col gap-2 px-4 py-3 [overflow-wrap:anywhere] sm:flex-row sm:items-center sm:justify-between sm:gap-x-6">
                     <div className="flex min-w-0 flex-col gap-0.5">
@@ -147,7 +152,7 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
                           {`Open the ${kind === "agreement" ? "agreement" : "W-9"}`}
                         </AppLink>
                       )}
-                      {powers.admin && closed && template && !paused && (
+                      {powers.admin && sendable && template && !paused && (
                         <SendDocumentButton
                           clientId={client.id}
                           partnerId={partner.id}
@@ -243,8 +248,6 @@ function consentWords(r: { outcome: string; owner_consent_at: string | null; con
   return r.confirm_sent_at ? "Waiting for the owner to confirm" : "Confirmation email not sent";
 }
 
-// A signing request's states that are over without a signature: a new one may be sent.
-const CLOSED = ["declined", "voided", "expired", "paper_requested"];
 const REQUEST_WORDS: Record<string, string> = {
   sent: "Sent",
   viewed: "Opened, not signed",

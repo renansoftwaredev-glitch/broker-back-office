@@ -36,7 +36,7 @@ vi.mock("next/navigation", async (original) => ({
 import { POST as signDocument } from "@/app/(public)/partners/[code]/documents/[kind]/sign/route";
 import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
 import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
-import { setPartnerCommission } from "@/lib/actions/partners";
+import { setPartnerCommission, updatePartnerPerson } from "@/lib/actions/partners";
 import { addPartnerStarterDocuments, sendPartnerDocument } from "@/lib/actions/signing";
 import { csrfFor } from "@/lib/partners/auth";
 import { saveTaxpayerId } from "@/lib/partners/document-actions";
@@ -235,4 +235,44 @@ test("the taxpayer ID is in no email, log, event, alert, timeline or audit row (
   }
   const audit = ok(await admin.from("audit_log").select("action, after").eq("client_id", clientId).eq("action", "partner.tin_saved"), "read the audit");
   expect(audit).toEqual([{ action: "partner.tin_saved", after: { kind: "ein" } }]);
+});
+
+// Task 94c fix round 2 (re-review R1, R2)
+test("a partner on no commission gets the no-commission agreement when only that template is chosen, and its own file is the one checked (R1)", async () => {
+  const program = ok(await admin.from("partner_programs").select("agreement_template_id, w9_template_id, unpaid_agreement_template_id").eq("client_id", clientId).single(), "read the program");
+  ok(await admin.from("partner_programs").update({ agreement_template_id: null, w9_template_id: null }).eq("client_id", clientId).select("id"), "choose only the no-commission agreement");
+  const made = ok(await owner.client.rpc("partner_add", { p_client_id: clientId, p_name: "Meridian", p_kind: "accountant", p_person_name: "Priya Raman", p_email: `priya-${stamp}@example.test` }), "add") as {
+    partner_id: number;
+  };
+  const unpaid = ok(await admin.from("signing_templates").select("original_sha256").eq("id", program.unpaid_agreement_template_id!).single(), "read the hash").original_sha256;
+  // the no-commission template's own file is checked: a changed hash on it refuses the send
+  ok(await admin.from("signing_templates").update({ original_sha256: "\\x" + "00".repeat(32) }).eq("id", program.unpaid_agreement_template_id!).select("id"), "break the hash");
+  expect(await sendPartnerDocument({ client_id: clientId, partner_id: made.partner_id, kind: "agreement" })).toEqual({
+    ok: false,
+    error: "This template's document changed since it was saved. Ask an owner or admin to save the template again.",
+  });
+  ok(await admin.from("signing_templates").update({ original_sha256: unpaid }).eq("id", program.unpaid_agreement_template_id!).select("id"), "put the hash back");
+  mail.sent.length = 0;
+  const sent = await sendPartnerDocument({ client_id: clientId, partner_id: made.partner_id, kind: "agreement" });
+  if (!sent.ok) throw new Error(sent.error);
+  const request = ok(await admin.from("signing_requests").select("template_id, expires_in_days").eq("id", sent.data.request_id).single(), "read the request");
+  expect(request.template_id).toBe(program.unpaid_agreement_template_id);
+  ok(await admin.from("partner_programs").update({ agreement_template_id: program.agreement_template_id, w9_template_id: program.w9_template_id }).eq("client_id", clientId).select("id"), "choose all three again");
+
+  // R2 (b): she signs the agreement without pay; the partner then earns commission: the agreement with commission can go
+  const token = /\/s\/([A-Za-z0-9_-]{43})/.exec(mail.sent.find((m) => m.to === `priya-${stamp}@example.test`)!.body)![1]!;
+  expect((await signAt(token, { name: "Priya Raman", [`field-${await fieldId(sent.data.request_id, "Partner business name")}`]: "Meridian Books LLC" })).status).toBe(200);
+  expect(await setPartnerCommission({ client_id: clientId, id: made.partner_id, earns_commission: true })).toEqual({ ok: true, data: { id: made.partner_id } });
+  const again = await sendPartnerDocument({ client_id: clientId, partner_id: made.partner_id, kind: "agreement" });
+  if (!again.ok) throw new Error(again.error);
+  expect(ok(await admin.from("signing_requests").select("template_id").eq("id", again.data.request_id).single(), "read the new request").template_id).toBe(program.agreement_template_id);
+});
+
+test("a signed agreement goes again to the new person after the sign-in email changes (R2 a)", async () => {
+  const person = ok(await admin.from("partner_users").select("id").eq("partner_id", partnerId).single(), "read the person");
+  expect(await updatePartnerPerson({ client_id: clientId, id: person.id, name: "Sam Ortiz", email: `sam-${stamp}@example.test` })).toEqual({ ok: true, data: { id: person.id } });
+  const sent = await sendPartnerDocument({ client_id: clientId, partner_id: partnerId, kind: "agreement" });
+  if (!sent.ok) throw new Error(sent.error);
+  const signer = ok(await admin.from("signing_signers").select("email").eq("request_id", sent.data.request_id).eq("position", 1).single(), "read the signer");
+  expect(signer.email).toBe(`sam-${stamp}@example.test`);
 });

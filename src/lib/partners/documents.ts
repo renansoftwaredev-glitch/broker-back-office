@@ -154,3 +154,29 @@ export async function starterDocument(kind: StarterKind, program: string): Promi
   }
   return { name: STARTER_NAMES[kind], title, bytes: await doc.save(), fields };
 }
+
+// ---------------------------------------------------------------- which template, and when to send again (Task 94c fix round 2)
+
+type ProgramTemplates = { agreement_template_id: number | null; w9_template_id: number | null; unpaid_agreement_template_id: number | null };
+
+/** The template a partner's document goes from, as partner_document_send picks it (EN212): the W-9, else the agreement with commission or,
+ *  for a partner who earns none, without. Null when the program has none chosen. */
+export function neededTemplate(kind: DocumentKind, earnsCommission: boolean, program: ProgramTemplates | null): number | null {
+  if (!program) return null;
+  if (kind === "w9") return program.w9_template_id;
+  return earnsCommission ? program.agreement_template_id : program.unpaid_agreement_template_id;
+}
+
+// a request's states that are over without a signature
+const CLOSED = ["declined", "voided", "expired", "paper_requested"];
+
+/**
+ * Whether staff may send a partner's document again (re-review R2): nothing sent yet; the last one closed unsigned; it went to another
+ * person than the one who signs in now (the email changed); or the signed one is not the version now needed (signed without commission, and
+ * the partner now earns it). An open one to the same person waits (Send again lives on the request; the database refuses a second, PD004).
+ */
+export function canSendAgain(request: { status: string; template_id: number | null; signerEmail: string | null } | null, needed: number | null, currentEmail: string | null): boolean {
+  if (!request || CLOSED.includes(request.status)) return true;
+  if (currentEmail && (request.signerEmail ?? "").toLowerCase() !== currentEmail.toLowerCase()) return true;
+  return request.status === "signed" && needed !== null && request.template_id !== needed;
+}

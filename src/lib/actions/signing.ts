@@ -9,7 +9,7 @@ import { type Field, fieldsSchema, missingPrefill, prefillValues, signersWithout
 import { checkPdf, type StampField, stampSigned, textToPdf } from "@/lib/signing/pdf";
 import { type Roles, rolesSchema } from "@/lib/signing/signers";
 import { bytea, putSealed, readSealed, sha256Hex } from "@/lib/signing/store";
-import { DOCUMENT_KINDS, type DocumentKind, STARTER_KINDS, type StarterKind, starterDocument } from "@/lib/partners/documents";
+import { DOCUMENT_KINDS, type DocumentKind, neededTemplate, STARTER_KINDS, type StarterKind, starterDocument } from "@/lib/partners/documents";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { seal } from "@/lib/vault/crypto";
@@ -481,13 +481,16 @@ export async function sendPartnerDocument(input: { client_id: number; partner_id
     const admin = createAdminSupabase();
     const db = scopedDb(admin, data.client_id);
     if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
-    const { data: program, error: programError } = await supabase
-      .from("partner_programs")
-      .select("agreement_template_id, w9_template_id")
-      .eq("client_id", data.client_id)
-      .maybeSingle();
+    const [{ data: program, error: programError }, { data: partner, error: partnerError }] = await Promise.all([
+      supabase.from("partner_programs").select("agreement_template_id, w9_template_id, unpaid_agreement_template_id").eq("client_id", data.client_id).maybeSingle(),
+      supabase.from("partners").select("earns_commission").eq("client_id", data.client_id).eq("id", data.partner_id).maybeSingle(),
+    ]);
     if (programError) throw dbFailure(programError, "read the partner program");
-    const templateId = data.kind === "agreement" ? program?.agreement_template_id : program?.w9_template_id;
+    if (partnerError) throw dbFailure(partnerError, "read the partner");
+    if (!partner) throw fail("This partner was not found.");
+    if (data.kind === "w9" && !partner.earns_commission) throw fail(message("PD009"));
+    // fix round 2 (R1): the template partner_document_send will use, so its own file is the one checked and its link days apply
+    const templateId = neededTemplate(data.kind, partner.earns_commission, program);
     if (!templateId) throw fail(message("PD003"));
     const { data: template, error: templateError } = await supabase
       .from("signing_templates")
