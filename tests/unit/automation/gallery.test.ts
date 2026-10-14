@@ -2,7 +2,7 @@ import { expect, test, vi } from "vitest";
 import { listTriggers, triggerSpec } from "@/lib/automation/catalog";
 import { parseDefinition, walkNodes } from "@/lib/automation/definition";
 import {
-  describeDefinition, EVERY_BUSINESS, filterGallery, galleryCategories, galleryFor, galleryFrom, type GalleryPack, latestPacks, parseGalleryParams, recordNeeds, startsWords, stepCountWords,
+  describeDefinition, EVERY_BUSINESS, galleryFor, galleryFrom, type GalleryPack, latestPacks, recordNeeds, startsWords, stepCountWords, whenWords,
 } from "@/lib/automation/gallery";
 import { publishErrors } from "@/lib/automation/publish-check";
 import { TOOL_WORDS } from "@/lib/funding/claims";
@@ -66,7 +66,6 @@ test("a shared template appears once, under For every business", () => {
     ["AI agency", "Sales stage checklists"],
     ["Job / estimate business", "Payment link when a job is done"],
   ]);
-  expect(galleryCategories(gallery)).toEqual([EVERY_BUSINESS, "AI agency", "Job / estimate business"]);
 });
 
 test("an industry template is listed under its pack's name", () => {
@@ -359,18 +358,12 @@ test("Needs for this client name a pipeline, stage or field it lacks by the pack
   for (const line of recordNeeds(visit, { pipelines: [], fields: [] })) expect(line).not.toMatch(CODE);
 });
 
-test("the gallery's address holds a name search and a category only", () => {
-  expect(parseGalleryParams({ q: "  lead ", category: "AI agency", contact: "Wendy", page: "2" })).toEqual({ q: "lead", category: "AI agency" });
-  expect(parseGalleryParams({ q: "   ", category: "" })).toEqual({});
-  expect(parseGalleryParams({ q: "x".repeat(81) })).toEqual({});
-  expect(parseGalleryParams({ q: "x".repeat(80) })).toEqual({ q: "x".repeat(80) });
-  expect(parseGalleryParams({ q: ["lead", "x"], category: ["AI agency", "y"] })).toEqual({ q: "lead", category: "AI agency" });
-
-  const gallery = galleryFrom(filePacks());
-  expect(filterGallery(gallery, { q: "LEAD" }).map((t) => t.name)).toEqual(["Speed to lead"]);
-  expect(filterGallery(gallery, { category: "AI agency" }).map((t) => t.name)).toEqual(["A2P status on the onboarding deal", "Client payment failed: pay link, then a call", "Contract signed: deal won", "Onboarding stage checklists", "Sales stage checklists"]);
-  expect(filterGallery(gallery, { q: "sales", category: "AI agency" }).map((t) => t.name)).toEqual(["Sales stage checklists"]);
-  // a search reads template names only: a word of a step's text finds nothing
-  expect(filterGallery(gallery, { q: "shortly" })).toEqual([]);
-  expect(filterGallery(gallery, {})).toHaveLength(14);
+// Task 95b: a list row says what starts the workflow in one line, the "When …" part first, never a code
+test("a list row reads its triggers as one When sentence", () => {
+  expect(whenWords(["A new lead arrives"])).toBe("When a new lead arrives");
+  expect(whenWords(["A contact is created", "You start it from a contact"])).toBe("When a contact is created, or you start it from a contact");
+  expect(whenWords(["Every day at 7:00 AM"])).toBe("Every day at 7:00 AM");
+  expect(whenWords(["Every day at 7:00 AM", "A contact replies"])).toBe("Every day at 7:00 AM, or a contact replies");
+  expect(whenWords(["The A2P texting registration changes status."])).toBe("When the A2P texting registration changes status");
+  expect(whenWords([])).toBe("Nothing starts it yet");
 });

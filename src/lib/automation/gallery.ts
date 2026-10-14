@@ -135,30 +135,6 @@ export function galleryFor(packs: GalleryPack[], packKey: string | null): Galler
   return build(packs, packKey).filter((t) => !t.packKeys.every((key) => isStatusOnly(key)) || (packKey !== null && t.packKeys.includes(packKey)));
 }
 
-/** The categories, in the gallery's order. */
-export const galleryCategories = (templates: GalleryTemplate[]): string[] => [...new Set(templates.map((t) => t.category))];
-
-// ---------------------------------------------------------------- the address: a name search and a category only
-
-export type GalleryParams = { q?: string; category?: string };
-const first = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value) ?? "";
-
-/** `q` (1 to 80 characters) and `category` from the address; anything else is dropped. The page keeps a category only when it is one of
- *  the gallery's, so a made-up one is never echoed back. No contact data: the gallery searches template names only. */
-export function parseGalleryParams(searchParams: Record<string, string | string[] | undefined>): GalleryParams {
-  const params: GalleryParams = {};
-  const q = first(searchParams.q).trim();
-  if (q.length >= 1 && q.length <= 80) params.q = q;
-  const category = first(searchParams.category).trim();
-  if (category.length >= 1 && category.length <= 120) params.category = category;
-  return params;
-}
-
-export function filterGallery(templates: GalleryTemplate[], p: GalleryParams): GalleryTemplate[] {
-  const q = p.q?.toLocaleLowerCase("en-US");
-  return templates.filter((t) => (p.category === undefined || t.category === p.category) && (q === undefined || t.name.toLocaleLowerCase("en-US").includes(q)));
-}
-
 // ---------------------------------------------------------------- in sentences
 
 const lowerFirst = (text: string) => (/^[A-Z](?![A-Z])/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text); // a word in capitals stays
@@ -314,6 +290,16 @@ export function startsWords(sentences: string[]): string {
   if (said.every((sentence) => CLAUSE.test(sentence))) return `Starts when ${said.map(lowerFirst).join(", or ")}.`;
   if (said.length === 1) return `Trigger: ${said[0]}.`;
   return `Triggers, any one of them: ${said.map((sentence) => `${sentence}.`).join(" ")}`;
+}
+
+/** A list row's line for what starts it (Task 95b): "When a new lead arrives", "When a contact is created, or you start it from a contact";
+ *  a trigger that is not a clause stays as it reads ("Every day at 7:00 AM"). */
+const WHEN_CLAUSE = /^(?:A|An|Any|The|One|You|Someone|They)\s/;
+export function whenWords(sentences: string[]): string {
+  const said = sentences.map(bare).filter(Boolean);
+  if (!said.length) return "Nothing starts it yet";
+  const joined = said.map((sentence, i) => (i ? lowerFirst(sentence) : sentence)).join(", or ");
+  return WHEN_CLAUSE.test(said[0]!) ? `When ${lowerFirst(joined)}` : joined;
 }
 
 // The steps that hold steps of their own, as the step count names them (one, then many).

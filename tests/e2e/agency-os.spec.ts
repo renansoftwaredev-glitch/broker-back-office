@@ -62,9 +62,10 @@ test.describe.serial("agency os", () => {
     const rowOf = (name: string) => page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${name}`) }) });
     for (const name of ["Sales stage checklists", "Onboarding stage checklists", "Speed to lead", "Contract signed: deal won"]) {
       await expect(rowOf(name).getByRole("switch", { name: `${name} is off` })).not.toBeChecked();
-      await expect(rowOf(name).getByRole("cell").nth(1)).toHaveText("v1");
+      await expect(rowOf(name).getByRole("cell").first()).toHaveText("OffVersion 1");
     }
-    for (const name of ["Sales stage checklists", "Onboarding stage checklists", "Contract signed: deal won"]) await expect(rowOf(name).getByRole("cell").last()).toHaveText("Ready");
+    // the setup column (Task 95b: status, runs, setup, switch, menu)
+    for (const name of ["Sales stage checklists", "Onboarding stage checklists", "Contract signed: deal won"]) await expect(rowOf(name).getByRole("cell").nth(2)).toHaveText("Ready");
   });
 
   test("the checklist button adds the stage's tasks once", async ({ page }) => {

@@ -46,11 +46,12 @@ beforeEach(() => {
 test("a published workflow is described by its live version, and a changed draft is marked (EN54)", async () => {
   const [changed, draftOnly, same] = await loadWorkflows(7);
   // the live version: one trigger and an email step; the draft's second trigger and text step are not live yet
-  expect(changed).toMatchObject({ version: 2, triggers: ["Started from a contact"], needs: ["Connect Microsoft to send email"], unpublished: true });
+  expect(changed).toMatchObject({ version: 2, starts: "When you start it from a contact", steps: 1, needs: ["Connect Microsoft to send email"], unpublished: true });
   // never published: its draft, which is all there is
   expect(draftOnly).toMatchObject({
     version: null,
-    triggers: ["Started from a contact", "Tag added: vip"],
+    starts: 'When you start it from a contact, or the tag "vip" is added to a contact', // Task 95b: one line, the client's names
+    steps: 2,
     needs: ["Connect Microsoft to send email", "Connect Telnyx to send texts", "Texts wait for A2P approval"],
     unpublished: false,
   });

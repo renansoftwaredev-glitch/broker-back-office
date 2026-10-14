@@ -1,5 +1,6 @@
 "use client";
 
+import { Info } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
@@ -30,7 +31,8 @@ const SUBJECT_WORDS = { contact: "Contacts", opportunity: "Deals", invoice: "Inv
 const REENTRY_WORDS = { never: "Never", after_end: "After the last run ends", queue: "Queue one" } as const;
 const triggerCardId = (id: string) => `trigger-${id}`;
 
-export function WorkflowBuilder({ clientId, data }: { clientId: number; data: Data }) {
+// `added`: it was just added from a ready-made workflow (the start page, Task 95c); the page says it is a draft and what to do next.
+export function WorkflowBuilder({ clientId, data, added = false }: { clientId: number; data: Data; added?: boolean }) {
   const [parsed] = useState(() => parseDefinition(data.workflow.draft, "draft"));
   if (!parsed.ok)
     return (
@@ -40,10 +42,10 @@ export function WorkflowBuilder({ clientId, data }: { clientId: number; data: Da
         <Versions data={data} saved onRestored={() => window.location.reload()} />
       </div>
     );
-  return <Editor clientId={clientId} data={data} initial={parsed.def} />;
+  return <Editor clientId={clientId} data={data} initial={parsed.def} added={added} />;
 }
 
-function Editor({ clientId, data, initial }: { clientId: number; data: Data; initial: WorkflowDefinition }) {
+function Editor({ clientId, data, initial, added }: { clientId: number; data: Data; initial: WorkflowDefinition; added: boolean }) {
   const router = useRouter();
   const { workflow, canManage, options, counts, splits, client } = data;
   const names = useMemo(() => describeNames(options.fields, options.workflows, options.pipelines, options.templates), [options]);
@@ -175,6 +177,15 @@ function Editor({ clientId, data, initial }: { clientId: number; data: Data; ini
             )}
           </div>
         </div>
+
+        {added && (
+          <p className="flex items-start gap-2 rounded-lg border border-info/30 bg-info-soft px-4 py-3 text-sm">
+            <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-info" />
+            <span>
+              <b className="font-semibold">Added as a draft.</b> Read it, test it, then publish. Nothing runs until it is switched on.
+            </span>
+          </p>
+        )}
 
         <div className="max-w-xl">
           <TextField id="workflow-name" label="Workflow name" autoComplete="off" maxLength={120} value={name} onChange={(event) => setName(event.target.value)} />

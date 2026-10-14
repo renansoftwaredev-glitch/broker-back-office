@@ -290,6 +290,69 @@
     text-align: right;
     font-variant-numeric: tabular-nums;
   }
+  /* Task 95b: the workflows list. Rows of 68 px; under 768 px each row stacks (name, switch and menu; then status and setup) and the runs
+     column goes (the attention line names failed runs). The table keeps its roles; only its boxes change. */
+  .wf-table tbody tr {
+    height: 4.25rem;
+  }
+  .wf-table tbody tr:hover {
+    background: var(--surface-2);
+  }
+  @media (width < 48rem) {
+    .wf-table,
+    .wf-table tbody {
+      display: block;
+    }
+    .wf-table thead {
+      display: none;
+    }
+    .wf-table tbody tr:not(.wf-group) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      grid-template-areas: "main switch menu" "status setup setup";
+      align-items: center;
+      gap: 0.625rem 0.5rem;
+      height: auto;
+      padding: 0.875rem 1rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .wf-table tbody tr.wf-group {
+      display: block;
+    }
+    .wf-table tbody tr.wf-group > th {
+      display: block;
+    }
+    .wf-table tbody tr:not(.wf-group) > * {
+      padding: 0;
+      border-bottom-width: 0;
+    }
+    .wf-table tbody:last-child tr:last-child {
+      border-bottom-width: 0;
+    }
+    .wf-table .wf-main {
+      grid-area: main;
+    }
+    .wf-table .wf-status {
+      grid-area: status;
+    }
+    .wf-table .wf-setup {
+      grid-area: setup;
+      justify-self: end;
+      text-align: right;
+    }
+    .wf-table .wf-setup > div {
+      align-items: flex-end;
+    }
+    .wf-table .wf-switch {
+      grid-area: switch;
+    }
+    .wf-table .wf-menu {
+      grid-area: menu;
+    }
+    .wf-table .wf-runs {
+      display: none;
+    }
+  }
   .tab-link {
     @apply inline-flex items-center text-muted-foreground hover:text-foreground;
     height: 2.5rem;

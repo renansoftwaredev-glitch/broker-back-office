@@ -1,23 +1,30 @@
 "use client";
 
-import { CirclePause, Copy, EllipsisVertical, TriangleAlert, Workflow } from "lucide-react";
+import { CircleAlert, CircleCheck, CirclePause, EllipsisVertical, LayoutTemplate, Search, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { FormError, TextField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { useSubmit } from "@/components/use-submit";
-import { createWorkflow, deleteWorkflow, duplicateWorkflow, moveToFolder, restoreWorkflow, setWorkflowEnabled } from "@/lib/actions/workflows";
+import { Chip, chipClass } from "@/components/ui/chip";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuLinkItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { TriggerIcon } from "@/components/workflow-icons";
+import { deleteWorkflow, duplicateWorkflow, moveToFolder, restoreWorkflow, setWorkflowEnabled } from "@/lib/actions/workflows";
+import type { ListParams } from "@/lib/automation/list-filter";
 import type { WorkflowRow } from "@/lib/automation/load";
 import type { ProblemLine } from "@/lib/automation/problems";
 import { formatCount } from "@/lib/format";
 
-// The Workflows list (engine Task 13): a new workflow from a template (the gallery, Task 80) or blank by name, then every workflow with its
-// switch (owners and admins; staff see On or Off in words), version, run counts and what it still needs. Switching on asks once, because a
-// live workflow sends real messages.
+// The Workflows list (engine Task 13; laid out again in Task 95b, direction §2.1): every workflow as one row with an icon for what starts it,
+// its name, "When … · 6 steps", a status chip (On, Off or Draft), its runs, a setup chip ("2 to set up" opens the list of needs, or Ready),
+// the switch (owners and admins; staff see the chip only) and a menu. Under 768 px a row stacks (globals.css, .wf-table). A new workflow
+// starts on its own page (/workflows/new). Switching on asks once, because a live workflow sends real messages; a draft never published has
+// no switch to press, and says so.
 // Task 78: the rows sit under their folder's heading ("No folder" first); each row's menu moves it to a folder (whoever may edit it) and,
 // for owners and admins on a workflow that is off, deletes it after one question. The Deleted view lists the trash with Restore.
 
@@ -63,7 +70,7 @@ export function ConfirmDialog({
   );
 }
 
-const runsHref = (clientId: number, id: number) => `/clients/${clientId}/workflows/${id}/runs?status=failed`;
+const runsHref = (clientId: number, id: number, status?: string) => `/clients/${clientId}/workflows/${id}/runs${status ? `?status=${status}` : ""}`;
 
 // `focus`: the row that was acted on is gone or has moved, so focus goes to the sentence (fix round 1, M2: never lost to the page)
 type Say = (text: string, error?: boolean, focus?: boolean) => void;
@@ -71,9 +78,10 @@ type Say = (text: string, error?: boolean, focus?: boolean) => void;
 // `pausedReason`: the client's workflows are paused (Settings → Connections, Task 15; GHL row O16), and why.
 // `problems`: every reason Agency HQ's "Workflow failing" counts for this client, each with where to act (EN61; problemLines).
 // Task 78: `rows` are the ones the filters keep, `total` how many workflows the client has outside the trash, `deleted` the Deleted view,
-// `folders` the client's folder names (the menu's choices) and `filters` the search, selects and views the page renders above the list.
+// `folders` the client's folder names (the menu's choices) and `filters` the views, search and selects the page renders above the list.
+// Task 95b: `more` is the sentence under the list that leads to the start page (how many ready-made workflows the client has not added).
 export function WorkflowList({
-  clientId, rows, canManage, pausedReason = null, problems = [], total = rows.length, deleted = false, folders = [], filters = null,
+  clientId, rows, canManage, pausedReason = null, problems = [], total = rows.length, deleted = false, folders = [], filters = null, more = null,
 }: {
   clientId: number;
   rows: WorkflowRow[];
@@ -84,6 +92,7 @@ export function WorkflowList({
   deleted?: boolean;
   folders?: string[];
   filters?: ReactNode;
+  more?: string | null;
 }) {
   // one place where what happened is said (a refusal in red), kept while the rows below change
   const noticeRef = useRef<HTMLParagraphElement>(null);
@@ -93,16 +102,16 @@ export function WorkflowList({
     if (notice.focus) noticeRef.current?.focus();
   }, [notice.focus]);
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex min-w-0 flex-col gap-5">
       {pausedReason !== null && (
-        <section aria-label="Paused" className="card flex items-start gap-2 border-destructive p-4 text-sm">
+        <section aria-label="Paused" className="flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive-soft px-4 py-3.5 text-sm">
           <CirclePause aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
           <p className="[overflow-wrap:anywhere]">Workflows are paused for this client: {pausedReason}. Nothing runs until they are resumed.</p>
         </section>
       )}
       {problems.length > 0 && (
-        <section aria-label="Workflow problems" className="card flex items-start gap-2 border-destructive p-4 text-sm">
-          <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
+        <section aria-label="Workflow problems" className="flex items-start gap-3 rounded-lg border border-warning/30 bg-warning-soft px-4 py-3.5 text-sm">
+          <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
           <ul className="flex min-w-0 flex-col gap-1">
             {problems.map((line) => (
               <li key={line.key} className="[overflow-wrap:anywhere]">
@@ -110,7 +119,7 @@ export function WorkflowList({
                 {line.links.map((link, i) => (
                   <span key={link.href}>
                     {i > 0 && ", "}
-                    <AppLink href={link.href}>{link.text}</AppLink>
+                    <AppLink href={link.href} className="font-medium">{link.text}</AppLink>
                   </span>
                 ))}
                 {line.then}
@@ -119,17 +128,16 @@ export function WorkflowList({
           </ul>
         </section>
       )}
-      <NewWorkflowForm clientId={clientId} />
       {filters}
       <div className="flex flex-col gap-2">
-        <p ref={noticeRef} tabIndex={-1} aria-live="polite" className={`min-h-5 text-sm [overflow-wrap:anywhere] ${notice.error ? "text-destructive" : ""}`}>
+        <p ref={noticeRef} tabIndex={-1} aria-live="polite" className={`text-sm [overflow-wrap:anywhere] ${notice.error ? "text-destructive" : ""}`}>
           {notice.text}
         </p>
         {deleted ? (
           <DeletedTable rows={rows} canManage={canManage} say={say} />
         ) : total === 0 ? (
-          <EmptyState icon={Workflow} title="No workflows yet">
-            Browse templates above, or name one and press Create workflow.
+          <EmptyState icon={Workflow} title="Nothing runs on its own yet. Pick what should.">
+            Start from a ready-made workflow, or build your own from what starts it. Press New workflow.
           </EmptyState>
         ) : rows.length === 0 ? (
           <p className="meta">No workflows match. Change the search or the filters above.</p>
@@ -137,46 +145,123 @@ export function WorkflowList({
           <WorkflowTable clientId={clientId} rows={rows} canManage={canManage} folders={folders} say={say} />
         )}
       </div>
+      {more && !deleted && total > 0 && (
+        <section aria-labelledby="more-title" className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-lg border border-dashed border-flow-line bg-card px-5 py-4">
+          <div className="min-w-0">
+            <h2 id="more-title" className="font-semibold">Need another one?</h2>
+            <p className="meta">{more}</p>
+          </div>
+          <Link href={`/clients/${clientId}/workflows/new`} className={buttonVariants({ variant: "outline" })}>
+            <LayoutTemplate aria-hidden="true" />
+            Browse ready-made workflows
+          </Link>
+        </section>
+      )}
     </div>
   );
 }
 
-function NewWorkflowForm({ clientId }: { clientId: number }) {
+// The views (All, On, Off, Drafts, Needs attention, Deleted, each with how many it opens), a search that applies as you type and the folder
+// and trigger selects that apply on change. All of it lives in the address (names, statuses, folder names and trigger kinds only, never
+// contact data, Task 78), so a bookmark is a saved view. Without script the form still works: Enter sends it.
+export function ListFilters({
+  base, filters, views, folders, triggers,
+}: {
+  base: string;
+  filters: ListParams;
+  views: { status?: ListParams["status"]; words: string; count: number | null }[];
+  folders: string[];
+  triggers: { kind: string; label: string }[];
+}) {
   const router = useRouter();
-  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
-  const titleId = useId();
-
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const name = String(new FormData(event.currentTarget).get("workflow-name") ?? "");
-    const made = await submit(() => createWorkflow({ client_id: clientId, name }), true);
-    if (made) router.push(`/clients/${clientId}/workflows/${made.id}`);
-  }
-
-  // Two starts, as GoHighLevel's landing page offers: a ready-made template from the gallery (Task 80), or a blank workflow by name.
+  const formRef = useRef<HTMLFormElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const href = (next: ListParams) => {
+    const search = new URLSearchParams();
+    for (const key of ["q", "status", "folder", "trigger"] as const) {
+      const value = next[key];
+      if (value) search.set(key, value);
+    }
+    return search.size ? `${base}?${search}` : base;
+  };
+  const apply = (wait: number) => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      const form = formRef.current;
+      if (!form) return;
+      const data = new FormData(form);
+      const read = (key: string) => String(data.get(key) ?? "").trim() || undefined;
+      router.replace(href({ q: read("q"), status: filters.status, folder: read("folder"), trigger: read("trigger") }), { scroll: false });
+    }, wait);
+  };
+  const select = "h-9 min-w-0 flex-1 rounded-md border border-input bg-card px-2 text-sm md:flex-none";
   return (
-    <form ref={formRef} method="post" aria-labelledby={titleId} onSubmit={onSubmit} noValidate className="card flex flex-col gap-4 p-5">
-      <h2 id={titleId} className="section-title">New workflow</h2>
-      <div className="grid min-w-0 gap-x-8 gap-y-6 md:grid-cols-2">
-        <div className="flex min-w-0 flex-col items-start gap-2">
-          <h3 className="font-medium">Start from a template</h3>
-          <p className="meta">Ready-made workflows from every pack. One is added switched off, as a draft, for you to review.</p>
-          <Link href={`/clients/${clientId}/workflows/templates`} className={buttonVariants({ variant: "outline" })}>
-            Browse templates
-          </Link>
-        </div>
-        <div className="flex min-w-0 flex-col gap-2">
-          <h3 className="font-medium">Start blank</h3>
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="w-full max-w-sm">
-              <TextField id="workflow-name" label="Name" autoComplete="off" maxLength={120} error={fieldErrors.name} />
-            </div>
-            <Button type="submit" disabled={busy}>Create workflow</Button>
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-6 gap-y-3">
+        <nav aria-label="Workflow views" className="max-w-full min-w-0 overflow-x-auto">
+          <ul className="flex gap-5 border-b">
+            {views.map(({ status, words, count }) => (
+              <li key={words} className="shrink-0">
+                <Link
+                  href={href({ ...filters, status })}
+                  aria-current={filters.status === status ? "page" : undefined}
+                  className="tab-link -mb-px gap-1.5 text-sm font-medium whitespace-nowrap"
+                >
+                  {words}
+                  {count !== null && " "}
+                  {count !== null && <span className="text-xs font-normal text-muted-foreground tabular-nums">{formatCount(count)}</span>}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <form
+          ref={formRef}
+          role="search"
+          aria-label="Find workflows"
+          action={base}
+          method="get"
+          className="flex w-full min-w-0 flex-wrap gap-2 md:w-auto"
+          onSubmit={(event) => {
+            event.preventDefault();
+            apply(0);
+          }}
+        >
+          {filters.status && <input type="hidden" name="status" value={filters.status} />}
+          <div className="relative min-w-0 basis-full md:w-64 md:basis-auto">
+            <label htmlFor="q" className="sr-only">Search workflows</label>
+            <Search aria-hidden="true" className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
+            <input
+              id="q"
+              name="q"
+              type="search"
+              autoComplete="off"
+              maxLength={80}
+              placeholder="Search workflows"
+              defaultValue={filters.q ?? ""}
+              onChange={() => apply(300)}
+              className="h-9 w-full rounded-md border border-input bg-card pr-3 pl-8 text-sm placeholder:text-muted-foreground"
+            />
           </div>
-          <FormError id={`${titleId}-error`} message={error && !fieldErrors.name ? error : null} />
-        </div>
+          {folders.length > 0 && (
+            <>
+              <label htmlFor="folder" className="sr-only">Folder</label>
+              <select id="folder" name="folder" defaultValue={filters.folder ?? ""} onChange={() => apply(0)} className={select}>
+                <option value="">All folders</option>
+                {folders.map((name) => <option key={name} value={name}>{name}</option>)}
+              </select>
+            </>
+          )}
+          <label htmlFor="trigger" className="sr-only">Trigger</label>
+          <select id="trigger" name="trigger" defaultValue={filters.trigger ?? ""} onChange={() => apply(0)} className={select}>
+            <option value="">Any trigger</option>
+            {triggers.map(({ kind, label }) => <option key={kind} value={kind}>{label}</option>)}
+          </select>
+        </form>
       </div>
-    </form>
+      {filters.status === "attention" && <p className="meta">Needs attention: failed runs, or something it needs while on.</p>}
+    </div>
   );
 }
 
@@ -188,12 +273,80 @@ function byFolder(rows: WorkflowRow[]) {
   return [...groups].filter(([, list]) => list.length > 0);
 }
 
-// Owners and admins switch a workflow off at once and on after one question. A refusal (WF003: never published) says why, in the
-// question for on and above the table for off. They also copy one ("Duplicate", Task 18): the copy is off and unpublished, in the same
-// folder, and opens. Every member files a workflow in a folder from its menu; owners and admins delete one that is off from there too. After
-// a refusal, focus is back on that row's menu button; after a move or a delete (the row moves or goes), on the sentence that says so.
+// The status in words: On, Off (published, switched off) or Draft (never published), and the version under it.
+function StatusCell({ row, on }: { row: WorkflowRow; on: boolean }) {
+  return (
+    <div className="flex flex-col items-start gap-1">
+      {row.version === null ? (
+        <Chip tone="info" dot>Draft</Chip>
+      ) : on ? (
+        <Chip tone="success" dot>On</Chip>
+      ) : (
+        <Chip tone="neutral" dot>Off</Chip>
+      )}
+      <span className="meta whitespace-nowrap">{row.version === null ? "Not published" : `Version ${row.version}`}</span>
+      {row.unpublished && <span className="meta font-medium whitespace-nowrap text-foreground">Changes not published</span>}
+    </div>
+  );
+}
+
+// What it needs before it can do everything it says: "Ready" (with the notes that stop nothing), or "2 to set up", which opens the list.
+function SetupCell({ row, draftNoteId }: { row: WorkflowRow; draftNoteId: string }) {
+  return (
+    <div className="flex flex-col items-start gap-1">
+      {row.needs.length === 0 ? (
+        <span className="inline-flex h-6 items-center gap-1 text-[0.8125rem] font-medium text-success">
+          <CircleCheck aria-hidden="true" className="size-3.5" />
+          Ready
+        </span>
+      ) : (
+        <Popover>
+          <PopoverTrigger className={`${chipClass("warning")} cursor-pointer hover:brightness-95`}>
+            <CircleAlert aria-hidden="true" />
+            {formatCount(row.needs.length)} to set up<span className="sr-only"> for {row.name}</span>
+          </PopoverTrigger>
+          <PopoverContent align="start" className="w-80 max-w-[calc(100vw-2rem)] p-4">
+            <p className="font-medium [overflow-wrap:anywhere]">What {row.name} still needs</p>
+            <ul aria-label={`What ${row.name} still needs`} className="flex list-disc flex-col gap-1 pl-4 [overflow-wrap:anywhere]">
+              {row.needs.map((need) => <li key={need}>{need}</li>)}
+            </ul>
+          </PopoverContent>
+        </Popover>
+      )}
+      {row.needs.length === 0 && row.hints.map((hint) => <span key={hint} className="meta">{hint}</span>)}
+      {row.version === null && <span id={draftNoteId} className="meta">Publish to switch it on</span>}
+    </div>
+  );
+}
+
+function RunsCell({ clientId, row }: { clientId: number; row: WorkflowRow }) {
+  const now = [row.active > 0 && `${formatCount(row.active)} active`, row.waiting > 0 && `${formatCount(row.waiting)} waiting`].filter(Boolean).join(" · ");
+  if (!row.lastRun && !now && !row.failed) return <span className="text-muted-foreground">Not run yet</span>;
+  return (
+    <div className="flex flex-col">
+      {(now || row.failed > 0) && (
+        <span>
+          {now}
+          {now && row.failed > 0 && " · "}
+          {row.failed > 0 && (
+            <AppLink href={runsHref(clientId, row.id, "failed")} className="font-medium text-destructive">
+              {formatCount(row.failed)} failed<span className="sr-only"> runs of {row.name}</span>
+            </AppLink>
+          )}
+        </span>
+      )}
+      <span className="meta">{row.lastRun ? `Last run ${row.lastRun}` : "Not run yet"}</span>
+    </div>
+  );
+}
+
+// Owners and admins switch a workflow off at once and on after one question. A refusal says why, in the question for on and above the table
+// for off. They also copy one ("Duplicate", Task 18): the copy is off and unpublished, in the same folder, and opens. Every member files a
+// workflow in a folder from its menu; owners and admins delete one that is off from there too. After a refusal, focus is back on that row's
+// menu button; after a move or a delete (the row moves or goes), on the sentence that says so.
 function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: number; rows: WorkflowRow[]; canManage: boolean; folders: string[]; say: Say }) {
   const router = useRouter();
+  const ids = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const folderDialog = useRef<HTMLDialogElement>(null);
@@ -225,6 +378,7 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
   };
   const grouped = rows.some((row) => row.folder !== null);
   const inUse = (row: WorkflowRow) => row.active + row.failed; // what Delete ends (EN78): live runs that are not paused
+  const columns = canManage ? 6 : 5;
 
   async function turn(row: WorkflowRow, enabled: boolean) {
     setBusy(true);
@@ -249,6 +403,7 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
     if (result.ok) return router.push(`/clients/${clientId}/workflows/${result.data.id}`); // leaving: the table stays busy
     setBusy(false);
     say(`${row.name} was not copied: ${result.error}`);
+    focusMenu(row);
   }
 
   async function move(row: WorkflowRow, folder: string | null) {
@@ -288,37 +443,52 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
     ref.current?.showModal();
   }
 
-  const rowOf = (row: WorkflowRow) => (
-    <tr key={row.id}>
-      <th scope="row" className="min-w-48">
-        <AppLink href={`/clients/${clientId}/workflows/${row.id}`} className="font-medium [overflow-wrap:anywhere]">{row.name}</AppLink>
-        {row.triggers.length > 0 && <p className="meta [overflow-wrap:anywhere]">{row.triggers.join(" or ")}</p>}
-        {row.unpublished && <p className="meta font-medium">Has unpublished changes</p>}
-      </th>
-      <td>
-        <div className="flex items-center gap-2">
-          {canManage ? (
-            <>
-              <Switch
-                name={row.name}
-                on={isOn(row)}
-                busy={busy}
-                onClick={() => {
-                  if (isOn(row)) return void turn(row, false);
-                  setAsking(row);
-                  setError(null);
-                  dialog.current?.showModal();
-                }}
-              />
-              <Button type="button" variant="ghost" size="icon-sm" disabled={busy} aria-label={`Duplicate ${row.name}`} title={`Duplicate ${row.name}`} onClick={() => void copy(row)}>
-                <Copy aria-hidden="true" />
-              </Button>
-            </>
-          ) : isOn(row) ? (
-            "On"
-          ) : (
-            "Off"
-          )}
+  const rowOf = (row: WorkflowRow) => {
+    const draftNoteId = `${ids}-draft-${row.id}`;
+    return (
+      <tr key={row.id}>
+        <th scope="row" className="wf-main min-w-0">
+          <div className="flex min-w-0 items-center gap-3">
+            <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-primary">
+              <TriggerIcon kind={row.kinds[0]} className="size-[1.125rem]" />
+            </span>
+            <div className="flex min-w-0 flex-col">
+              <Link href={`/clients/${clientId}/workflows/${row.id}`} className="w-fit rounded-sm text-[0.9375rem] leading-5 font-semibold underline-offset-4 hover:underline [overflow-wrap:anywhere]">
+                {row.name}
+              </Link>
+              <span className="meta [overflow-wrap:anywhere]">
+                {row.starts} · {row.steps === 1 ? "1 step" : `${formatCount(row.steps)} steps`}
+              </span>
+            </div>
+          </div>
+        </th>
+        <td className="wf-status">
+          <StatusCell row={row} on={isOn(row)} />
+        </td>
+        <td className="wf-runs">
+          <RunsCell clientId={clientId} row={row} />
+        </td>
+        <td className="wf-setup">
+          <SetupCell row={row} draftNoteId={draftNoteId} />
+        </td>
+        {canManage && (
+          <td className="wf-switch">
+            <Switch
+              name={row.name}
+              on={isOn(row)}
+              busy={busy || row.version === null}
+              word={false}
+              describedBy={row.version === null ? draftNoteId : undefined}
+              onClick={() => {
+                if (isOn(row)) return void turn(row, false);
+                setAsking(row);
+                setError(null);
+                dialog.current?.showModal();
+              }}
+            />
+          </td>
+        )}
+        <td className="wf-menu">
           <DropdownMenu>
             <DropdownMenuTrigger
               ref={(el: HTMLElement | null) => {
@@ -332,6 +502,15 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
               <EllipsisVertical aria-hidden="true" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-60 max-w-(--available-width)">
+              <DropdownMenuGroup>
+                <DropdownMenuLinkItem render={<Link href={runsHref(clientId, row.id)} />}>Run log</DropdownMenuLinkItem>
+                {canManage && (
+                  <DropdownMenuItem disabled={busy} onClick={() => void copy(row)}>
+                    Duplicate
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
               <DropdownMenuGroup>
                 <DropdownMenuLabel>Move to folder</DropdownMenuLabel>
                 {folders.filter((folder) => folder !== row.folder).map((folder) => (
@@ -358,60 +537,34 @@ function WorkflowTable({ clientId, rows, canManage, folders, say }: { clientId: 
               )}
             </DropdownMenuContent>
           </DropdownMenu>
-        </div>
-      </td>
-      <td className="whitespace-nowrap">{row.version === null ? "Draft only" : `v${row.version}`}</td>
-      <td className="num">{row.active}</td>
-      <td className="num">{row.waiting}</td>
-      <td className="num">
-        {row.failed > 0 ? (
-          <AppLink href={runsHref(clientId, row.id)}>
-            {row.failed}
-            <span className="sr-only"> failed runs of {row.name}</span>
-          </AppLink>
-        ) : (
-          0
-        )}
-      </td>
-      <td className="whitespace-nowrap">{row.lastRun ?? "Never"}</td>
-      <td className="min-w-56">
-        {row.needs.length === 0 ? (
-          <>
-            Ready
-            {row.hints.map((hint) => <span key={hint} className="meta block">{hint}</span>)}
-          </>
-        ) : (
-          <ul className="flex list-disc flex-col gap-1 pl-4">
-            {row.needs.map((need) => <li key={need}>{need}</li>)}
-          </ul>
-        )}
-      </td>
-    </tr>
-  );
+        </td>
+      </tr>
+    );
+  };
 
   return (
     <>
-      {/* relative: the screen-reader text in a cell stays inside the scrolling card instead of widening the page */}
-      <div className="card relative overflow-x-auto">
-        <table className="data-table">
+      {/* relative: the screen-reader text in a cell stays inside the card instead of widening the page */}
+      <div className="card relative overflow-x-auto max-md:overflow-x-visible">
+        <table className="data-table wf-table">
           <caption className="sr-only">Workflows</caption>
           <thead>
             <tr>
-              <th scope="col">Name and triggers</th>
-              <th scope="col">On or off</th>
-              <th scope="col">Version</th>
-              <th scope="col" className="num">Active</th>
-              <th scope="col" className="num">Waiting</th>
-              <th scope="col" className="num">Failed</th>
-              <th scope="col">Last run</th>
-              <th scope="col">Needs</th>
+              <th scope="col">Workflow</th>
+              <th scope="col">Status</th>
+              <th scope="col">Runs</th>
+              <th scope="col">Setup</th>
+              {canManage && <th scope="col">On or off</th>}
+              <th scope="col">
+                <span className="sr-only">Actions</span>
+              </th>
             </tr>
           </thead>
           {byFolder(rows).map(([folder, list]) => (
             <tbody key={folder ?? ""}>
               {grouped && (
-                <tr>
-                  <th scope="rowgroup" colSpan={8} className="bg-muted/50 text-left font-semibold [overflow-wrap:anywhere]">
+                <tr className="wf-group">
+                  <th scope="rowgroup" colSpan={columns} className="bg-muted/50 text-left font-semibold [overflow-wrap:anywhere]">
                     {folder ?? "No folder"}
                   </th>
                 </tr>
@@ -552,8 +705,18 @@ function DeletedTable({ rows, canManage, say }: { rows: WorkflowRow[]; canManage
   );
 }
 
-// A 24 px switch: its name says the state in words ("Speed to lead is off"), and "On" or "Off" stands beside it.
-export function Switch({ name, on, busy, onClick }: { name: string; on: boolean; busy: boolean; onClick: () => void }) {
+// A 24 px switch: its name says the state in words ("Speed to lead is off"), and "On" or "Off" stands beside it unless the row says it
+// already (`word`: false, the list's status chip). `describedBy`: why it cannot be pressed (a draft never published).
+export function Switch({
+  name, on, busy, onClick, word = true, describedBy,
+}: {
+  name: string;
+  on: boolean;
+  busy: boolean;
+  onClick: () => void;
+  word?: boolean;
+  describedBy?: string;
+}) {
   return (
     <div className="flex items-center gap-2">
       <button
@@ -561,13 +724,14 @@ export function Switch({ name, on, busy, onClick }: { name: string; on: boolean;
         role="switch"
         aria-checked={on}
         aria-label={`${name} is ${on ? "on" : "off"}`}
+        aria-describedby={describedBy}
         disabled={busy}
         onClick={onClick}
         className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-transparent transition-colors disabled:opacity-50 ${on ? "bg-primary" : "bg-input"}`}
       >
         <span aria-hidden="true" className={`size-5 rounded-full bg-card shadow-xs transition-transform ${on ? "translate-x-5" : "translate-x-0"}`} />
       </button>
-      <span aria-hidden="true" className="text-sm">{on ? "On" : "Off"}</span>
+      {word && <span aria-hidden="true" className="text-sm">{on ? "On" : "Off"}</span>}
     </div>
   );
 }

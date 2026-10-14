@@ -40,6 +40,20 @@ async function addStep(page: Page, which: "first" | "last", step: string) {
   await page.getByRole("button", { name: "Add", exact: true }).click();
 }
 
+// Task 95c: "New workflow", then "Build your own" by what starts it ("You start it": started from a contact), then the name in the builder.
+async function newWorkflow(page: Page, name: string) {
+  await page.getByRole("main").getByRole("link", { name: "New workflow" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("What should happen on its own?");
+  await hydrated(page);
+  await page.getByRole("button", { name: "You start it" }).click();
+  await expect(page).toHaveURL(/\/workflows\/\d+$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Started by hand");
+  await hydrated(page);
+  await page.getByLabel("Workflow name").fill(name);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(name);
+  await saved(page);
+}
+
 // 1.5 s after the last edit, plus the save itself (the first save of a fresh dev server compiles the action first)
 const saved = (page: Page) => expect(page.getByRole("status")).toHaveText("Saved", { timeout: 15_000 });
 
@@ -65,13 +79,13 @@ test.describe.serial("workflows", () => {
     await open(page, `/clients/${clientId}/workflows`);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Speed to lead/ }) });
-    await expect(row.getByRole("rowheader")).toHaveText("Speed to leadNew lead");
+    await expect(row.getByRole("rowheader")).toHaveText("Speed to leadWhen a new lead arrives · 6 steps");
     await expect(row.getByRole("switch", { name: "Speed to lead is off" })).not.toBeChecked();
-    await expect(row.getByRole("cell").first()).toHaveText("Off");
-    await expect(row.getByRole("cell").nth(1)).toHaveText("v1");
+    await expect(row.getByRole("cell").first()).toHaveText("OffVersion 1");
     // a new client has no email sender chosen yet (EN55), no texting (its texts go by email until then, Task 30), no webhook and no
-    // business phone
-    await expect(row.getByRole("cell").last().getByRole("listitem")).toHaveText([
+    // business phone: the setup chip says how many, and opens the list (Task 95b)
+    await row.getByRole("button", { name: "5 to set up for Speed to lead" }).click();
+    await expect(page.getByRole("list", { name: "What Speed to lead still needs" }).getByRole("listitem")).toHaveText([
       "Choose an email sender in the sending settings",
       "Connect Twilio to send texts (email goes until then)",
       "Texts go by email until A2P is approved",
@@ -90,8 +104,9 @@ test.describe.serial("workflows", () => {
       await loginWithMfa(page, owner);
       await open(page, `/clients/${bareId}/workflows`);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
-      await expect(page.getByText("No workflows yet")).toBeVisible();
+      await expect(page.getByText("Nothing runs on its own yet. Pick what should.")).toBeVisible();
       await expect(page.getByRole("table")).toHaveCount(0);
+      await expect(page.getByRole("main").getByRole("link", { name: "New workflow" })).toHaveAttribute("href", `/clients/${bareId}/workflows/new`);
     } finally {
       await deleteClientsNamed(bare);
     }
@@ -104,9 +119,7 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
     await hydrated(page);
 
-    const form = page.getByRole("form", { name: "New workflow" });
-    await form.getByLabel("Name").fill("Lead follow-up");
-    await form.getByRole("button", { name: "Create workflow" }).click();
+    await newWorkflow(page, "Lead follow-up");
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows/\\d+$`));
     workflowId = Number(new URL(page.url()).pathname.split("/").pop());
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lead follow-up");
@@ -180,28 +193,30 @@ test.describe.serial("workflows", () => {
     await page.getByRole("link", { name: "All workflows" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Lead follow-up/ }) });
-    await expect(row.getByRole("rowheader")).toHaveText("Lead follow-upStarted from a contactHas unpublished changes");
+    await expect(row.getByRole("rowheader")).toHaveText("Lead follow-upWhen you start it from a contact · 2 steps");
+    await expect(row.getByRole("cell").first()).toHaveText("OffVersion 2Changes not published");
     await row.getByRole("link", { name: "Lead follow-up" }).click();
     await hydrated(page);
     await page.getByRole("button", { name: "Publish" }).click();
     await expect(page.getByText("Published version 3")).toBeVisible();
     await page.getByRole("link", { name: "All workflows" }).click();
-    await expect(row.getByRole("rowheader")).toHaveText("Lead follow-upStarted from a contact or Tag added: vip");
-    await expect(row.getByRole("cell")).toHaveText(["Off", "v3", "0", "0", "0", "Never", "Ready"]);
+    await expect(row.getByRole("rowheader")).toHaveText('Lead follow-upWhen you start it from a contact, or the tag "vip" is added to a contact · 2 steps');
+    await expect(row.getByRole("cell")).toHaveText(["OffVersion 3", "Not run yet", "Ready", "", ""]);
   });
 
   test("staff cannot see the switch or publish", async ({ page }) => {
     await loginWithMfa(page, staff);
     await open(page, `/clients/${clientId}/workflows`);
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Lead follow-up/ }) });
-    await expect(row.getByRole("cell").first()).toHaveText("Off");
+    await expect(row.getByRole("cell").first()).toHaveText("OffVersion 3");
     await expect(page.getByRole("switch")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /^Duplicate/ })).toHaveCount(0); // copying is for owners and admins too (Task 18)
+    await expect(page.getByRole("columnheader", { name: "On or off" })).toHaveCount(0);
+    await row.getByRole("button", { name: "Actions for Lead follow-up" }).click();
+    await expect(page.getByRole("menuitem", { name: "Duplicate" })).toHaveCount(0); // copying is for owners and admins too (Task 18)
+    await page.keyboard.press("Escape");
 
     // staff build drafts: a wait and a task after the trigger, saved with no Save button
-    const form = page.getByRole("form", { name: "New workflow" });
-    await form.getByLabel("Name").fill("Staff draft");
-    await form.getByRole("button", { name: "Create workflow" }).click();
+    await newWorkflow(page, "Staff draft");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Staff draft");
     await hydrated(page);
     await addStep(page, "first", "Wait");
@@ -234,12 +249,11 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("dialog", { name: "Turn on Lead follow-up?" })).toContainText("It will send real messages to customers who match.");
     await page.getByRole("button", { name: "Turn on" }).click();
     await expect(page.getByRole("switch", { name: "Lead follow-up is on" })).toBeChecked();
-    // a draft that was never published says why it cannot go on
-    await page.getByRole("switch", { name: "Staff draft is off" }).click();
-    await page.getByRole("button", { name: "Turn on" }).click();
-    await expect(page.getByRole("dialog")).toContainText("Publish the workflow before turning it on.");
-    await page.getByRole("button", { name: "Cancel" }).click();
-    await expect(page.getByRole("switch", { name: "Staff draft is off" })).not.toBeChecked();
+    // a draft that was never published cannot go on, and says why (Task 95b)
+    const draft = page.getByRole("switch", { name: "Staff draft is off" });
+    await expect(draft).toBeDisabled();
+    await expect(draft).toHaveAccessibleDescription("Publish to switch it on");
+    await expect(page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Staff draft/ }) }).getByRole("cell").first()).toHaveText("DraftNot published");
   });
 
   test("the list counts runs and names the workflows with failed runs", async ({ page }) => {
@@ -250,10 +264,9 @@ test.describe.serial("workflows", () => {
       "1 workflow has failed runs: Lead follow-up. Retry, skip or remove them in the run log.",
     );
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Lead follow-up/ }) });
-    await expect(row.getByRole("cell").nth(2)).toHaveText("1"); // active
-    await expect(row.getByRole("cell").nth(3)).toHaveText("1"); // waiting
+    await expect(row.getByRole("cell").nth(1)).toContainText("1 active · 1 waiting · 1 failed");
     await expect(row.getByRole("link", { name: "1 failed runs of Lead follow-up" })).toHaveAttribute("href", `/clients/${clientId}/workflows/${workflowId}/runs?status=failed`);
-    await expect(row.getByRole("cell").nth(5)).not.toHaveText("Never");
+    await expect(row.getByRole("cell").nth(1)).toContainText(/Last run [A-Z][a-z]{2} \d{1,2}, \d{4}/);
   });
 
   test("an owner restores an older version, edits it, publishes, and moves the running contacts to it", async ({ page }) => {
@@ -513,7 +526,8 @@ test.describe.serial("workflows", () => {
   test("an owner duplicates a workflow: the copy is off, never published, and open to edit", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);
-    await page.getByRole("button", { name: "Duplicate Lead follow-up", exact: true }).click();
+    await page.getByRole("button", { name: "Actions for Lead follow-up", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Duplicate" }).click();
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows/\\d+$`));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lead follow-up (copy)");
     expect(Number(new URL(page.url()).pathname.split("/").pop())).not.toBe(workflowId);
@@ -523,18 +537,15 @@ test.describe.serial("workflows", () => {
     await page.getByRole("link", { name: "All workflows" }).click();
     const copy = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Lead follow-up \(copy\)/ }) });
     await expect(copy.getByRole("switch", { name: "Lead follow-up (copy) is off" })).not.toBeChecked();
-    await expect(copy.getByRole("cell").nth(1)).toHaveText("Draft only");
-    await expect(copy.getByRole("cell").nth(2)).toHaveText("0"); // no run came across
-    await expect(copy.getByRole("cell").nth(5)).toHaveText("Never");
+    await expect(copy.getByRole("cell").first()).toHaveText("DraftNot published");
+    await expect(copy.getByRole("cell").nth(1)).toHaveText("Not run yet"); // no run came across
   });
 
   // Task 68: "Assign an owner" takes turns by shares, set on the card itself: tick two people and type 2 beside one of them.
   test("an owner sets a 2:1 split in the step card and the draft saves itself", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);
-    const form = page.getByRole("form", { name: "New workflow" });
-    await form.getByLabel("Name").fill("Lead sharing");
-    await form.getByRole("button", { name: "Create workflow" }).click();
+    await newWorkflow(page, "Lead sharing");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lead sharing");
     await hydrated(page);
     await addStep(page, "first", "Assign an owner");
@@ -573,9 +584,7 @@ test.describe.serial("workflows", () => {
   test("an owner builds a two-set condition and the card reads it back as a sentence", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);
-    const form = page.getByRole("form", { name: "New workflow" });
-    await form.getByLabel("Name").fill("Big deals");
-    await form.getByRole("button", { name: "Create workflow" }).click();
+    await newWorkflow(page, "Big deals");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Big deals");
     await hydrated(page);
     await addStep(page, "first", "If/else");
@@ -625,9 +634,7 @@ test.describe.serial("workflows", () => {
   test("an owner sets a Tuesday and Thursday 9 AM wait and the card reads it back", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);
-    const form = page.getByRole("form", { name: "New workflow" });
-    await form.getByLabel("Name").fill("Weekly check-in");
-    await form.getByRole("button", { name: "Create workflow" }).click();
+    await newWorkflow(page, "Weekly check-in");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Weekly check-in");
     await hydrated(page);
 
@@ -701,9 +708,7 @@ test.describe.serial("workflows", () => {
   test("an owner sets weekdays 9 to 5 and a from-name and the draft saves itself", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);
-    const form = page.getByRole("form", { name: "New workflow" });
-    await form.getByLabel("Name").fill("Weekday reviews");
-    await form.getByRole("button", { name: "Create workflow" }).click();
+    await newWorkflow(page, "Weekday reviews");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Weekday reviews");
     await hydrated(page);
 
@@ -742,9 +747,7 @@ test.describe.serial("workflows", () => {
   test("an owner picks Deal has not moved for 14 days in a stage and the card reads it back", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);
-    const form = page.getByRole("form", { name: "New workflow" });
-    await form.getByLabel("Name").fill("Estimate nudge");
-    await form.getByRole("button", { name: "Create workflow" }).click();
+    await newWorkflow(page, "Estimate nudge");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Estimate nudge");
     await hydrated(page);
 
@@ -775,9 +778,7 @@ test.describe.serial("workflows", () => {
   test("an owner splits 50/50 and sees the count per path", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);
-    const form = page.getByRole("form", { name: "New workflow" });
-    await form.getByLabel("Name").fill("Review wording");
-    await form.getByRole("button", { name: "Create workflow" }).click();
+    await newWorkflow(page, "Review wording");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Review wording");
     await hydrated(page);
     const splitWorkflowId = Number(new URL(page.url()).pathname.split("/").pop());
@@ -892,9 +893,7 @@ test.describe.serial("workflows", () => {
   test("a split is offered for contacts and deals, not for the whole business", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);
-    const form = page.getByRole("form", { name: "New workflow" });
-    await form.getByLabel("Name").fill("Split subjects");
-    await form.getByRole("button", { name: "Create workflow" }).click();
+    await newWorkflow(page, "Split subjects");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Split subjects");
     await hydrated(page);
     // what the add menu offers, opened and closed again
@@ -929,13 +928,10 @@ test.describe.serial("workflows", () => {
   test("an owner adds a step that removes the contact from the nurture workflow", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);
-    const form = page.getByRole("form", { name: "New workflow" });
-    await form.getByLabel("Name").fill("Nurture");
-    await form.getByRole("button", { name: "Create workflow" }).click();
+    await newWorkflow(page, "Nurture");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nurture");
     await open(page, `/clients/${clientId}/workflows`);
-    await form.getByLabel("Name").fill("Booked lead");
-    await form.getByRole("button", { name: "Create workflow" }).click();
+    await newWorkflow(page, "Booked lead");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Booked lead");
     await hydrated(page);
 
@@ -969,9 +965,7 @@ test.describe.serial("workflows", () => {
   test("an owner adds 6 months to Last service with three selects and a number", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);
-    const form = page.getByRole("form", { name: "New workflow" });
-    await form.getByLabel("Name").fill("Service due");
-    await form.getByRole("button", { name: "Create workflow" }).click();
+    await newWorkflow(page, "Service due");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Service due");
     await hydrated(page);
     await addStep(page, "first", "Calculate a value");
@@ -1099,9 +1093,9 @@ test.describe.serial("workflows", () => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/workflows`);
     const find = page.getByRole("search", { name: "Find workflows" });
-    await find.getByLabel("Search by name").fill("review ask");
-    await find.getByRole("button", { name: "Show" }).click();
-    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows\\?q=review\\+ask&`));
+    // the search applies as you type (Task 95b)
+    await find.getByLabel("Search workflows").fill("review ask");
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows\\?q=review\\+ask$`));
     await expect(workflowNames(page)).toHaveText(["Review ask"]);
 
     // a new folder from the row's menu
@@ -1120,30 +1114,28 @@ test.describe.serial("workflows", () => {
     await expect(page.getByText("Moved Not by hand to Sales.", { exact: true })).toBeVisible();
     await expect(workflowsTable(page).locator("th[scope=rowgroup]")).toHaveText(["No folder", "Sales"]);
 
-    // filtered by folder and status: the address holds the filters and nothing else
+    // filtered by folder (applies on change) and the Off view: the address holds the filters and nothing else
     await find.getByLabel("Folder").selectOption("Sales");
-    await find.getByLabel("Status").selectOption({ label: "Off" });
-    await find.getByRole("button", { name: "Show" }).click();
+    await expect(page).toHaveURL(/\?folder=Sales$/);
+    await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: /^Off \d+$/ }).click();
     await expect(workflowNames(page)).toHaveText(["Not by hand"]);
-    // the form sends its four fields, empty or not, and nothing else
     const url = new URL(page.url());
-    expect([...url.searchParams.keys()]).toEqual(["q", "status", "folder", "trigger"]);
-    expect([...url.searchParams.entries()].filter(([, value]) => value)).toEqual([["status", "off"], ["folder", "Sales"]]);
+    expect([...url.searchParams.entries()]).toEqual([["status", "off"], ["folder", "Sales"]]);
     // a bookmark of it is a saved view
     await open(page, url.pathname + url.search);
     await expect(workflowNames(page)).toHaveText(["Not by hand"]);
 
     // keys and values that are not the list's own are dropped, never echoed
     await open(page, `/clients/${clientId}/workflows?status=wendy&folder=Nowhere&contact=31`);
-    await expect(find.getByLabel("Status")).toHaveValue("");
     await expect(find.getByLabel("Folder")).toHaveValue("");
+    await expect(page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: /^All \d+$/ })).toHaveAttribute("aria-current", "page");
     await expect(workflowNames(page)).not.toHaveCount(0);
     expect(await page.locator("main").innerText()).not.toMatch(/wendy|Nowhere/);
 
     // Needs attention: the rule in words, and its count is the list it opens
     const views = page.getByRole("navigation", { name: "Workflow views" });
-    const attention = views.getByRole("link", { name: /^Needs attention \(\d+\)$/ });
-    const count = Number(/\((\d+)\)/.exec(await attention.innerText())![1]);
+    const attention = views.getByRole("link", { name: /^Needs attention \d+$/ });
+    const count = Number(/(\d+)$/.exec((await attention.innerText()).trim())![1]);
     expect(count).toBeGreaterThan(0); // Lead follow-up has failed runs
     await attention.click();
     await expect(page).toHaveURL(/\?status=attention$/);
@@ -1172,7 +1164,7 @@ test.describe.serial("workflows", () => {
     // a workflow that is on cannot be deleted from its menu
     await page.getByRole("button", { name: "Actions for Review ask" }).click();
     const menu = page.getByRole("menu");
-    await expect(menu.getByRole("menuitem")).toHaveText(["No folder", "New folder…"]); // it is in Sales already, and on: no Delete
+    await expect(menu.getByRole("menuitem")).toHaveText(["Run log", "Duplicate", "No folder", "New folder…"]); // it is in Sales already, and on: no Delete
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Actions for Review ask" })).toBeFocused();
@@ -1197,7 +1189,7 @@ test.describe.serial("workflows", () => {
     await expect(page.getByText("Deleted Old promo. You can restore it from Deleted for 90 days.", { exact: true })).toBeFocused();
     await expect(workflowNames(page).filter({ hasText: "Old promo" })).toHaveCount(0);
 
-    await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: "Deleted", exact: true }).click();
+    await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: /^Deleted/ }).click();
     await expect(page).toHaveURL(/\?status=deleted$/);
     const row = page.getByRole("table", { name: "Deleted workflows" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Old promo" }) });
     await expect(row.getByRole("cell").first()).toHaveText(/^Deleted [A-Z][a-z]{2} \d{1,2} · removed for good [A-Z][a-z]{2} \d{1,2}$/);
@@ -1213,67 +1205,55 @@ test.describe.serial("workflows", () => {
     await expect(page.getByText("Restored Old promo. It is off.", { exact: true })).toBeFocused();
     await expect(row).toHaveCount(0);
 
-    await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: "All", exact: true }).click();
+    await page.getByRole("navigation", { name: "Workflow views" }).getByRole("link", { name: /^All \d+$/ }).click();
     const back = workflowsTable(page).getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Old promo/ }) });
     await expect(back.getByRole("switch", { name: "Old promo is off" })).not.toBeChecked();
-    await expect(back.getByRole("cell").nth(1)).toHaveText("v1");
+    await expect(back.getByRole("cell").first()).toHaveText("OffVersion 1");
     // its history: the two runs the delete ended say why
     await open(page, `/clients/${clientId}/workflows/${promoId}/runs`);
     await expect(page.getByRole("cell", { name: "Ended: the workflow was deleted" })).toHaveCount(2);
   });
 
-  // ---- the template gallery (engine Task 80)
+  // ---- the start page (engine Task 80's gallery, Task 95c)
 
-  // Any member browses every pack's templates by name and category, reads one's steps as sentences, and adds it in one click: it lands Off,
-  // as a draft, for review. A template the client has says "Added" with a link; one in Deleted says so and offers a copy.
+  // Any member starts a workflow from a ready-made one for the client's industry, by goal, or builds their own from what starts it. A
+  // ready-made one lands Off, as a draft, and opens with "Added as a draft". One the client has says In use; one in Deleted says so and
+  // offers a copy.
   let galleryId = 0;
-  const gallery = (page: Page, id: number) => open(page, `/clients/${id}/workflows/templates`);
-  const templateCard = (page: Page, name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3, name, exact: true }) });
+  const startPage = (page: Page, id: number) => open(page, `/clients/${id}/workflows/new`);
+  const goalCard = (page: Page, title: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3, name: title, exact: true }) });
   // words, never codes; a value in quotes is the template's own text (a tag such as "web_lead", an email's subject), shown as written
   const codeFree = (text: string) => expect(text.replace(/"[^"]*"/g, '""')).not.toMatch(/\b[a-z]+_[a-z_]+\b|\b[a-z]+\.[a-z_]+\b|\b[A-Z]{2,}_[A-Z_]+\b|\{\{/);
-  const ADDED = (name: string) => `Added ${name}. It is off, as a draft: read it, then an owner or admin publishes it and turns it on.`;
+  const SPEED = "Answer every new lead right away";
 
-  test("a client with no workflows adds Speed to lead from the gallery and sees it Off in the list", async ({ page }) => {
+  test("a client with no workflows adds Speed to lead from the start page and it opens as a draft", async ({ page }) => {
     await deleteClientsNamed(GALLERY_CLIENT);
     galleryId = await createClientAsAdmin(GALLERY_CLIENT);
     await loginWithMfa(page, owner);
     await open(page, `/clients/${galleryId}/workflows`);
-    await expect(page.getByText("No workflows yet")).toBeVisible();
-    // "New workflow" offers both starts
-    const start = page.getByRole("form", { name: "New workflow" });
-    await expect(start.getByRole("heading", { level: 3 })).toHaveText(["Start from a template", "Start blank"]);
-    await start.getByRole("link", { name: "Browse templates" }).click();
-    await expect(page).toHaveURL(new RegExp(`/clients/${galleryId}/workflows/templates$`));
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflow templates");
-    await expect(page).toHaveTitle(/^Workflow templates/);
+    await expect(page.getByText("Nothing runs on its own yet. Pick what should.")).toBeVisible();
+    await page.getByRole("main").getByRole("link", { name: "New workflow" }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${galleryId}/workflows/new$`));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("What should happen on its own?");
+    await expect(page).toHaveTitle(/^New workflow/);
     await hydrated(page);
-    // For every business first, then each pack's own by its name
-    await expect(page.getByRole("heading", { level: 2 })).toHaveText(["For every business", "AI agency", "Job / estimate business"]);
-
-    // typing part of the name finds it; the address holds the search and the category, nothing else
-    const find = page.getByRole("search", { name: "Find templates" });
-    await find.getByLabel("Search by name").fill("lead");
-    await find.getByLabel("Search by name").press("Enter");
-    await expect(page).toHaveURL(new RegExp(`/clients/${galleryId}/workflows/templates\\?q=lead&category=$`));
-    await hydrated(page); // the search is a page load: the Add clicks below need React's handlers (Task 20's gate flake)
-    await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Speed to lead"]);
-    const speed = templateCard(page, "Speed to lead");
-    await expect(speed.getByText("Starts when a new lead arrives.", { exact: true })).toBeVisible();
-    // the count says the step that shares the wait's line in the preview
-    await expect(speed.getByText("6 steps, 1 of them inside a wait", { exact: true })).toBeVisible();
+    // a client on no pack: every pack's templates are its own; the goal cards first, then "Or build your own"
+    await expect(page.getByRole("heading", { level: 2 })).toHaveText([`Ready-made for ${GALLERY_CLIENT}`, "Or build your own"]);
+    const goals = page.getByRole("group", { name: "Show by goal" });
+    await expect(goals.getByRole("button")).toHaveText(["All", "Win new leads", "Keep appointments", "Get paid", "Get reviews", "Keep the team on track"]);
+    await goals.getByRole("button", { name: "Win new leads" }).click();
+    await expect(goals.getByRole("button", { name: "Win new leads" })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("region", { name: `Ready-made for ${GALLERY_CLIENT}` }).getByRole("heading", { level: 3 })).toHaveText(["Never lose a missed call", SPEED]);
+    const speed = goalCard(page, SPEED);
+    // the "When …" part first, in bold; the template's name and size under it
+    await expect(speed.locator("b")).toHaveText("When a new lead arrives");
+    await expect(speed.getByText("Speed to lead · 6 steps", { exact: true })).toBeVisible();
     // what it needs before it can work for this client: no email sender, no webhook, no location phone, no pipeline for its deal
-    await expect(speed.getByRole("list", { name: "Needs for this client" }).getByRole("listitem")).toHaveText([
-      "Choose an email sender in the sending settings",
-      "Connect Twilio to send texts (email goes until then)",
-      "Texts go by email until A2P is approved",
-      "Add a webhook for this client first",
-      "Add the business phone in Settings → Locations",
-      "Add a pipeline in Settings → Pipelines",
-    ]);
-    // its steps as sentences
-    const steps = speed.getByRole("list", { name: "Steps of Speed to lead" });
+    await expect(speed.getByText("6 to set up", { exact: true })).toBeVisible();
+    const steps = speed.getByRole("list", { name: `Steps of ${SPEED}` });
     await expect(steps).toBeHidden();
-    await speed.locator("summary").click();
+    await speed.getByRole("button", { name: `Preview: ${SPEED}` }).click();
+    await expect(speed.getByRole("button", { name: `Preview: ${SPEED}` })).toHaveAttribute("aria-expanded", "true");
     await expect(steps.getByRole("listitem")).toHaveText([
       'Create the deal "[Contact first name] web lead"',
       'Add the tag "web_lead"',
@@ -1281,28 +1261,36 @@ test.describe.serial("workflows", () => {
       'Wait up to 15 minutes for a reply. If it does not come: send the text "Hi [Contact first name], following up on…", or the email "Following up on your request" when a text cannot go',
       /^Create the task "Call \[Contact first name\] about their r.*", due in 1 hour$/,
     ]);
+    await expect(speed.getByRole("list", { name: "To set up for this business" }).getByRole("listitem")).toHaveText([
+      "Choose an email sender in the sending settings",
+      "Connect Twilio to send texts (email goes until then)",
+      "Texts go by email until A2P is approved",
+      "Add a webhook for this client first",
+      "Add the business phone in Settings → Locations",
+      "Add a pipeline in Settings → Pipelines",
+    ]);
 
-    // an add that does not get through is said on the card, and focus stays on its button
-    const add = speed.getByRole("button", { name: "Add to this client (Speed to lead)" });
+    // a use that does not get through is said on the card, and focus stays on its button
+    const use = speed.getByRole("button", { name: `Use this: ${SPEED}` });
     await page.route("**/*", offline);
-    await add.click();
-    await expect(speed.getByText(`Speed to lead was not added: ${UNREACHABLE}`, { exact: true })).toBeVisible();
-    await expect(add).toBeFocused();
+    await use.click();
+    await expect(speed.getByText(`${SPEED} was not added: ${UNREACHABLE}`, { exact: true })).toBeVisible();
+    await expect(use).toBeFocused();
     await page.unroute("**/*", offline);
-    // one click adds it; the card says so, with a link, and then reads Added
-    await add.click();
-    await expect(speed.getByText(ADDED("Speed to lead"), { exact: true })).toBeFocused();
-    await expect(speed.getByRole("link", { name: "Open Speed to lead" })).toHaveAttribute("href", new RegExp(`^/clients/${galleryId}/workflows/\\d+$`));
-    await expect(speed.getByText("Added", { exact: true })).toBeVisible();
-    await expect(speed.getByRole("button", { name: /^Add to this client/ })).toHaveCount(0);
+    // one click adds it and opens it, as a draft
+    await use.click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${galleryId}/workflows/\\d+\\?added=1$`));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Speed to lead");
+    await expect(page.getByText("Added as a draft.", { exact: true })).toBeVisible();
 
-    // the list: Off, a draft never published, with its Needs
+    // the list: a draft never published, with no switch to press, and what it needs behind its setup chip
     await page.getByRole("link", { name: "All workflows" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Speed to lead/ }) });
-    await expect(row.getByRole("switch", { name: "Speed to lead is off" })).not.toBeChecked();
-    await expect(row.getByRole("cell").nth(1)).toHaveText("Draft only");
-    await expect(row.getByRole("cell").last().getByRole("listitem")).toHaveText([
+    await expect(row.getByRole("switch", { name: "Speed to lead is off" })).toBeDisabled();
+    await expect(row.getByRole("cell").first()).toHaveText("DraftNot published");
+    await row.getByRole("button", { name: "5 to set up for Speed to lead" }).click();
+    await expect(page.getByRole("list", { name: "What Speed to lead still needs" }).getByRole("listitem")).toHaveText([
       "Choose an email sender in the sending settings",
       "Connect Twilio to send texts (email goes until then)",
       "Texts go by email until A2P is approved",
@@ -1311,24 +1299,41 @@ test.describe.serial("workflows", () => {
     ]);
   });
 
-  test("a template the client already has shows Added with a link", async ({ page }) => {
-    // staff reach the gallery too, and see what the HVAC pack installed
-    await loginWithMfa(page, staff);
-    await gallery(page, clientId);
-    const speed = templateCard(page, "Speed to lead");
-    await expect(speed.getByText("Added", { exact: true })).toBeVisible();
-    await expect(speed.getByRole("button", { name: /^Add/ })).toHaveCount(0);
-    const link = speed.getByRole("link", { name: "Open Speed to lead" });
-    await expect(link).toHaveAttribute("href", new RegExp(`^/clients/${clientId}/workflows/\\d+$`));
-    // every pack's templates are open to every client (EN82 keeps funding's and credit repair's to their own): staff add one in one click
-    const sales = templateCard(page, "Sales stage checklists");
-    await sales.getByRole("button", { name: "Add to this client (Sales stage checklists)" }).click();
-    await expect(sales.getByText(ADDED("Sales stage checklists"), { exact: true })).toBeFocused();
-    await link.click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Speed to lead");
+  // Task 95d: "Build your own" asks what starts it, by search over the words people use; the workflow starts from that trigger, named after it
+  test("build your own: choosing A new lead arrives creates a workflow that starts on a new lead", async ({ page }) => {
+    await loginWithMfa(page, staff); // any member who reaches the client
+    await startPage(page, clientId);
+    const build = page.getByRole("region", { name: "Or build your own" });
+    await build.getByLabel("Search what starts it").fill("form");
+    await expect(build.getByRole("button")).toHaveText([/^A new lead arrives/]);
+    await build.getByLabel("Search what starts it").fill("zzz");
+    await expect(build.getByText("Nothing starts a workflow that way. Try another word.")).toBeVisible();
+    await build.getByLabel("Search what starts it").fill("");
+    await build.getByRole("button", { name: "A new lead arrives" }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/workflows/\\d+$`));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("When a new lead arrives");
+    await hydrated(page);
+    await expect(page.getByRole("group", { name: "Trigger 1: New lead" })).toBeVisible();
+    await expect(page.getByRole("group", { name: /^Trigger/ })).toHaveCount(1);
   });
 
-  test("a template the client has in Deleted says so, links there and adds a copy", async ({ page }) => {
+  test("a ready-made workflow the client already has says In use and opens it", async ({ page }) => {
+    // staff reach the start page too, and see what the HVAC pack installed
+    await loginWithMfa(page, staff);
+    await startPage(page, clientId);
+    const speed = goalCard(page, SPEED);
+    await expect(speed.getByText("In use", { exact: true })).toBeVisible();
+    await expect(speed.getByRole("button", { name: /^Use this/ })).toHaveCount(0);
+    await expect(speed.getByRole("link", { name: `Open it: ${SPEED}` })).toHaveAttribute("href", new RegExp(`^/clients/${clientId}/workflows/\\d+$`));
+    // other industries' templates are open to every client (EN82 keeps funding's and credit repair's to their own): staff add one in one click
+    await page.getByText(/^From other industries \(\d+\)$/).click();
+    const sales = goalCard(page, "Give every sales stage its checklist");
+    await sales.getByRole("button", { name: "Use this: Give every sales stage its checklist" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sales stage checklists");
+    await expect(page.getByText("Added as a draft.", { exact: true })).toBeVisible();
+  });
+
+  test("a ready-made workflow the client has in Deleted says so, links there and adds a copy", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${galleryId}/workflows`);
     await page.getByRole("button", { name: "Actions for Speed to lead" }).click();
@@ -1336,46 +1341,46 @@ test.describe.serial("workflows", () => {
     await page.getByRole("dialog", { name: "Delete Speed to lead?" }).getByRole("button", { name: "Delete", exact: true }).click();
     await expect(page.getByText("Deleted Speed to lead. You can restore it from Deleted for 90 days.", { exact: true })).toBeFocused();
 
-    await gallery(page, galleryId);
-    const speed = templateCard(page, "Speed to lead");
+    await startPage(page, galleryId);
+    const speed = goalCard(page, SPEED);
     await expect(speed.getByText("In Deleted", { exact: true })).toBeVisible();
-    await expect(speed.getByRole("link", { name: "See it in Deleted (Speed to lead)" })).toHaveAttribute("href", `/clients/${galleryId}/workflows?status=deleted`);
-    await expect(speed.getByRole("button", { name: /^Add to this client/ })).toHaveCount(0);
-    await speed.getByRole("button", { name: "Add a copy (Speed to lead)" }).click();
-    await expect(speed.getByText(ADDED("Speed to lead (copy)"), { exact: true })).toBeFocused();
-    await speed.getByRole("link", { name: "Open Speed to lead (copy)" }).click();
+    await expect(speed.getByRole("link", { name: `See it in Deleted: ${SPEED}` })).toHaveAttribute("href", `/clients/${galleryId}/workflows?status=deleted`);
+    await expect(speed.getByRole("button", { name: /^Use this/ })).toHaveCount(0);
+    await speed.getByRole("button", { name: `Add a copy: ${SPEED}` }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Speed to lead (copy)");
   });
 
-  test("the gallery works at 375 px and passes axe", async ({ page }) => {
+  test("the start page works at 375 px and passes axe, and the old gallery address leads to it", async ({ page }) => {
     await loginWithMfa(page, owner);
     await page.setViewportSize({ width: 375, height: 812 });
-    await gallery(page, galleryId);
+    await startPage(page, galleryId);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(page);
     // every preview open
-    for (const summary of await page.locator("main summary").all()) await summary.click();
-    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(14); // Task 83 added "Answer a missed call", Task 84b "Contract signed: deal won", Task 25 "Client payment failed", Task 26 three payment templates
+    for (const preview of await page.getByRole("button", { name: /^Preview: / }).all()) await preview.click();
+    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(14); // a client on no pack: every pack's templates
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(page);
     codeFree(await page.locator("main").innerText());
-
-    // the category select narrows to one pack's templates
-    const find = page.getByRole("search", { name: "Find templates" });
-    await find.getByLabel("Category").selectOption({ label: "AI agency" });
-    await find.getByRole("button", { name: "Show" }).click();
-    await expect(page).toHaveURL(/\?q=&category=AI\+agency$/);
-    await expect(page.getByRole("heading", { level: 3 })).toHaveText(["A2P status on the onboarding deal", "Client payment failed: pay link, then a call", "Contract signed: deal won", "Onboarding stage checklists", "Sales stage checklists"]);
-    // anything that is not the gallery's own is dropped, never echoed back
-    await open(page, `/clients/${galleryId}/workflows/templates?category=Nowhere&q=${"x".repeat(81)}&contact=31`);
-    await expect(page.getByRole("heading", { level: 3 })).toHaveCount(14);
-    await expect(page.getByLabel("Search by name")).toHaveValue("");
-    await expect(page.getByLabel("Category")).toHaveValue("");
-    expect(await page.locator("main").innerText()).not.toMatch(/Nowhere|xxxxxxxx/);
-    // and the list's two starts fit too
-    await open(page, `/clients/${galleryId}/workflows`);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    // the old address and anything after it land on the start page
+    await open(page, `/clients/${galleryId}/workflows/templates?category=Nowhere&contact=31`);
+    await expect(page).toHaveURL(new RegExp(`/clients/${galleryId}/workflows/new$`));
+    expect(await page.locator("main").innerText()).not.toMatch(/Nowhere/);
+    // the list on a phone: every row's status and setup without sideways scroll (Task 95 acceptance 10)
+    await open(page, `/clients/${clientId}/workflows`);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= 390)).toBe(true);
+    for (const row of await workflowsTable(page).locator("tbody tr:not(.wf-group)").all()) {
+      for (const cell of [".wf-status", ".wf-setup"]) {
+        await expect(row.locator(cell)).toBeVisible();
+        expect(await row.locator(cell).evaluate((el) => el.getBoundingClientRect().right <= 390)).toBe(true);
+      }
+    }
     await axe(page);
+    // and the run log of a workflow still opens at its old address
+    const first = await workflowsTable(page).locator("tbody th[scope=row] a").first().getAttribute("href");
+    await open(page, `${first}/runs`);
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("Run log");
   });
 
   // Task 22: appointments on the contact and deal pages. One contact with two deals, an appointment on each and one of its own.

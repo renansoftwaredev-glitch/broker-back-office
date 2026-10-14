@@ -1,0 +1,85 @@
+import {
+  Bell, CalendarCheck, CalendarClock, CalendarPlus, CalendarX, Calculator, CircleCheck, CircleDollarSign, CircleStop, Clock, CreditCard, FileCheck, FileClock, FilePen, FileText,
+  FileX, GitBranch, Hand, Kanban, Link, ListChecks, type LucideIcon, Mail, MessageSquare, MessageSquareReply, Newspaper, PhoneMissed, Receipt, ReceiptText, Redo2,
+  RotateCcw, ShieldCheck, Split, Star, StickyNote, Tag, Tags, Timer, Undo2, UserCheck, UserPlus, UserRoundPlus, Webhook, Workflow, Zap,
+} from "lucide-react";
+import { createElement } from "react";
+import type { WorkflowNode } from "@/lib/automation/definition";
+
+// One icon per kind of trigger and step (Task 95, direction §4: lucide, stroke 2), the same on the list, the start page's step strips and
+// (Task 95f) the flow and the picker. A kind not in the maps gets the generic one.
+
+const TRIGGERS: Record<string, LucideIcon> = {
+  "lead.received": Zap,
+  "contact.created": UserRoundPlus,
+  "contact.tag_added": Tag,
+  "contact.tag_removed": Tags,
+  "task.completed": ListChecks,
+  "opportunity.stage_entered": Kanban,
+  "opportunity.stale": Timer,
+  "message.replied": MessageSquareReply,
+  "call.missed": PhoneMissed,
+  "appointment.booked": CalendarPlus,
+  "appointment.changed": CalendarClock,
+  "appointment.no_show": CalendarX,
+  "appointment.completed": CalendarCheck,
+  "document.sent": FileText,
+  "document.viewed": FileClock,
+  "document.signed": FileCheck,
+  "document.declined": FileX,
+  "payment.received": CircleDollarSign,
+  "payment.failed": CreditCard,
+  "payment.refunded": RotateCcw,
+  "invoice.sent": ReceiptText,
+  "invoice.viewed": ReceiptText,
+  "invoice.paid": Receipt,
+  "invoice.overdue": Receipt,
+  "invoice.voided": Receipt,
+  "agency.payment_failed": CreditCard,
+  "review.received": Star,
+  "webhook.received": Webhook,
+  "a2p.status_changed": ShieldCheck,
+  schedule: Clock,
+  manual: Hand,
+};
+
+const ACTIONS: Record<string, LucideIcon> = {
+  send_sms: MessageSquare,
+  send_email: Mail,
+  internal_notice: Bell,
+  "signing.send": FilePen,
+  "digest.send": Newspaper,
+  create_task: ListChecks,
+  add_stage_checklist: ListChecks,
+  add_note: StickyNote,
+  add_tag: Tag,
+  remove_tag: Tags,
+  "contact.set_dnd": CircleStop,
+  set_field: FilePen,
+  move_stage: Kanban,
+  create_deal: Kanban,
+  assign_owner: UserCheck,
+  "workflow.start": UserPlus,
+  "workflow.remove": Undo2,
+  calc: Calculator,
+  "webhook.send": Webhook,
+  "calendar.create_event": CalendarPlus,
+  "gbp.reply": Star,
+  "payment.create_link": Link,
+  "payment.refund": RotateCcw,
+  "stripe.invoice_pay_link": Link,
+};
+
+export const triggerIcon = (kind: string | undefined): LucideIcon => (kind && TRIGGERS[kind]) || Workflow;
+
+const TYPES: Record<string, LucideIcon> = { wait: Clock, if_else: GitBranch, split: Split, go_to: Redo2, approval: UserCheck, exit: CircleStop };
+
+/** What names a step's icon: an action's kind, else the step's type. A server page passes these to the browser (an icon cannot cross). */
+export const stepToken = (node: WorkflowNode): string => (node.type === "action" ? node.kind : node.type);
+
+export const stepIcon = (token: string): LucideIcon => ACTIONS[token] ?? TYPES[token] ?? CircleCheck;
+
+// As elements, so a page renders the looked-up icon without making a component during render (react-hooks/static-components).
+export const TriggerIcon = ({ kind, className }: { kind: string | undefined; className?: string }) =>
+  createElement(triggerIcon(kind), { "aria-hidden": true, className });
+export const StepIcon = ({ token, className }: { token: string; className?: string }) => createElement(stepIcon(token), { "aria-hidden": true, className });

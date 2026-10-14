@@ -9,7 +9,8 @@ const row = (over: Partial<WorkflowRow>): WorkflowRow => ({
   name: "Speed to lead",
   enabled: false,
   version: 1,
-  triggers: ["New lead"],
+  starts: "When a new lead arrives",
+  steps: 6,
   kinds: ["lead.received"],
   active: 0,
   waiting: 0,
@@ -58,7 +59,9 @@ test("filters combine: folder Sales and status off", () => {
     row({ id: 5, name: "New draft", folder: "Sales", version: null, kinds: ["contact.tag_added"] }),
   ];
   const ids = (p: Parameters<typeof filterWorkflows>[1]) => filterWorkflows(rows, p).map((r) => r.id);
-  expect(ids({ folder: "Sales", status: "off" })).toEqual([1, 5]);
+  // Task 95b: Off is published and switched off; a draft never published is under Drafts only, so the tabs add up to All
+  expect(ids({ folder: "Sales", status: "off" })).toEqual([1]);
+  expect(ids({ status: "off" })).toEqual([1, 3]);
   expect(ids({})).toEqual([1, 2, 3, 5]); // the trash only in its own view
   expect(ids({ status: "deleted" })).toEqual([4]);
   expect(ids({ status: "on" })).toEqual([2]);

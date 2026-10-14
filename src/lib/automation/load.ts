@@ -11,9 +11,12 @@ import { addDays, wallClockToIso } from "@/lib/time";
 import { triggerSpec } from "./catalog";
 import { isStatusOnly } from "./content";
 import { parseDefinition, type WorkflowDefinition, walkNodes } from "./definition";
-import { bulkState, describeEvent, FORMER_MEMBER, reasonText, reviewSubject, runStatus, startReason, stepLabel, stepName, triggerSummary } from "./describe";
+import { bulkState, describeEvent, FORMER_MEMBER, reasonText, reviewSubject, runStatus, startReason, stepLabel, stepName } from "./describe";
+import { type GalleryTemplate, galleryFor, latestPacks, recordNeeds, startsWords, whenWords } from "./gallery";
+import { GOALS, type Goal, templateGoal } from "./goals";
 import { connectionProviders, emailReady, type NeedsStatus, placeholderGaps, type Sending, workflowHints, workflowNeeds } from "./needs";
 import type { PlaceholderContext } from "./placeholders";
+import type { DescribeNames } from "./registry";
 
 // What the Workflows list and the builder read, through row-level security: a member sees the workflows of the clients they reach.
 // Decides what to show only; the database enforces who may publish and switch.
@@ -27,8 +30,9 @@ export type WorkflowRow = {
   name: string;
   enabled: boolean;
   version: number | null;
-  triggers: string[];
-  kinds: string[]; // the trigger kinds, for the list's Trigger filter (Task 78)
+  starts: string; // what starts it, in one line: "When a new lead arrives" (Task 95b, whenWords)
+  steps: number; // every step, inside branches and waits too
+  kinds: string[]; // the trigger kinds, for the list's Trigger filter (Task 78) and the row's icon (the first)
   active: number;
   waiting: number;
   failed: number;
@@ -118,12 +122,19 @@ const draftOf = (raw: unknown): WorkflowDefinition | null => {
 export async function loadWorkflows(clientId: number, { deleted = false }: { deleted?: boolean } = {}): Promise<WorkflowRow[]> {
   const supabase = await createServerSupabase();
   const query = supabase.from("workflows").select("id, name, enabled, draft, current_version_id, folder, deleted_at").eq("client_id", clientId);
-  const [client, workflowRows, countRows, facts] = await Promise.all([
+  const [client, workflowRows, countRows, facts, pipelineRows, stageRows] = await Promise.all([
     getClient(clientId),
     (deleted ? query : query.is("deleted_at", null)).order("name").order("id"),
     supabase.rpc("workflow_run_counts", { p_client_id: clientId }),
     clientFacts(supabase, clientId),
+    supabase.from("pipelines").select("id, key, name").eq("client_id", clientId),
+    supabase.from("pipeline_stages").select("pipeline_id, key, name").eq("client_id", clientId),
   ]);
+  // the client's own names for the pipelines and stages a trigger names ("A deal enters the stage Won in the Sales pipeline")
+  const stages = rows(stageRows, "load the stages");
+  const pipelines = rows(pipelineRows, "load the pipelines").map((p) => ({ key: p.key, name: p.name, stages: stages.filter((s) => s.pipeline_id === p.id) }));
+  const names: DescribeNames = { pipeline: (key) => pipelines.find((p) => p.key === key) };
+  const starts = (def: WorkflowDefinition) => whenWords(def.triggers.map((t) => triggerSpec(t.kind)?.describe(t.params, names) ?? "A trigger that is not available"));
   const workflows = rows(workflowRows, "load the workflows");
   const currentIds = workflows.flatMap((w) => (w.current_version_id === null ? [] : [w.current_version_id]));
   const versions = currentIds.length
@@ -140,7 +151,8 @@ export async function loadWorkflows(clientId: number, { deleted = false }: { del
       name: w.name,
       enabled: w.enabled,
       version: live?.version ?? null,
-      triggers: def ? def.triggers.map((t) => triggerSummary(t, facts.endpoints)) : [],
+      starts: def ? starts(def) : "Nothing starts it yet",
+      steps: def ? walkNodes(def).length : 0,
       kinds: def ? [...new Set(def.triggers.map((t) => t.kind))] : [],
       active: count?.active ?? 0,
       waiting: count?.waiting ?? 0,
@@ -154,6 +166,82 @@ export async function loadWorkflows(clientId: number, { deleted = false }: { del
       deleted: w.deleted_at ? deletedWords(w.deleted_at, client.timezone) : null,
     };
   });
+}
+
+/** Where the client stands with a template: not added, added (its workflow), or its workflow is in Deleted (it keeps its key for 90 days). */
+export type CardState = { kind: "new" } | { kind: "added"; id: number } | { kind: "deleted" };
+
+/** One ready-made workflow on the start page (Task 95c): its goal and words (goals.ts; else its name and "Starts when …"), its step strip
+ *  (the first trigger's kind, then each top-level step's icon token), the preview's sentences, what it needs for this client, and whether the
+ *  client has it. */
+export type ReadyMade = {
+  key: string;
+  name: string;
+  goal: Goal | null;
+  title: string;
+  when: string; // shown in bold, then `rest`; empty for a template with no goal words
+  rest: string;
+  size: string; // "6 steps"
+  trigger: string;
+  strip: string[];
+  steps: string[];
+  needs: string[];
+  state: CardState;
+};
+
+// The start page's ready-made workflows (Task 95c), from the newest version of each pack (EN64): `own` are those of the client's pack (every
+// template for a client on no pack), by goal; `other` every other pack's (EN82 keeps funding's and credit repair's to their own clients),
+// which any member may still add (EN81). Each says what it needs for this client: the connections and business values the list checks, and
+// the pipelines and fields it names that the client lacks.
+export async function loadReadyMade(clientId: number): Promise<{ packName: string | null; own: ReadyMade[]; other: ReadyMade[] }> {
+  const supabase = await createServerSupabase();
+  const [client, packRows, facts, pipelineRows, stageRows, fieldRows, keyedRows] = await Promise.all([
+    getClient(clientId),
+    supabase.from("packs").select("key, version, name, definition"),
+    clientFacts(supabase, clientId),
+    supabase.from("pipelines").select("id, key").eq("client_id", clientId),
+    supabase.from("pipeline_stages").select("pipeline_id, key").eq("client_id", clientId),
+    supabase.from("field_definitions").select("object, key").eq("client_id", clientId),
+    // the client's workflows made from a template, in Deleted too: a deleted workflow keeps its key for 90 days (Task 78)
+    supabase.from("workflows").select("id, key, deleted_at").eq("client_id", clientId).not("key", "is", null),
+  ]);
+  const packs = latestPacks(rows(packRows, "load the templates"));
+  const stages = rows(stageRows, "load the stages");
+  const records = {
+    pipelines: rows(pipelineRows, "load the pipelines").map((p) => ({ key: p.key, stages: stages.filter((s) => s.pipeline_id === p.id).map((s) => s.key) })),
+    fields: rows(fieldRows, "load the custom fields"),
+  };
+  const keyed = new Map(rows(keyedRows, "load the workflows").map((w) => [w.key, w]));
+  const stateOf = (key: string): CardState => {
+    const found = keyed.get(key);
+    return !found ? { kind: "new" } : found.deleted_at ? { kind: "deleted" } : { kind: "added", id: found.id };
+  };
+  const card = (t: GalleryTemplate): ReadyMade => {
+    const words = templateGoal(t.key);
+    const count = walkNodes(t.definition).length;
+    return {
+      key: t.key,
+      name: t.name,
+      goal: words?.goal ?? null,
+      title: words?.title ?? t.name,
+      when: words?.when ?? "",
+      rest: words?.rest ?? startsWords(t.triggers),
+      size: `${count} ${count === 1 ? "step" : "steps"}`,
+      trigger: t.definition.triggers[0]?.kind ?? "",
+      strip: t.definition.nodes.map((node) => (node.type === "action" ? node.kind : node.type)),
+      steps: t.steps,
+      needs: [...workflowNeeds(t.definition, { ...facts.status, gaps: placeholderGaps(t.definition, facts.context) }), ...recordNeeds(t, records)],
+      state: stateOf(t.key),
+    };
+  };
+  const templates = galleryFor(packs, client.pack_key);
+  const mine = (t: GalleryTemplate) => client.pack_key === null || t.packKeys.includes(client.pack_key);
+  const rank = (c: ReadyMade) => (c.goal ? GOALS.indexOf(c.goal) : GOALS.length);
+  return {
+    packName: packs.find((pack) => pack.key === client.pack_key)?.name ?? null,
+    own: templates.filter(mine).map(card).sort((a, b) => rank(a) - rank(b)),
+    other: templates.filter((t) => !mine(t)).map(card),
+  };
 }
 
 export type StepCounts = Record<string, { reached: number; held: number; failed: number }>;

@@ -34,7 +34,7 @@ export function filterWorkflows(rows: WorkflowRow[], p: ListParams): WorkflowRow
     (row) =>
       (p.status === "deleted") === (row.deleted !== null) &&
       (p.status !== "on" || row.enabled) &&
-      (p.status !== "off" || !row.enabled) &&
+      (p.status !== "off" || (!row.enabled && row.version !== null)) && // a draft never published is under Drafts only (Task 95b)
       (p.status !== "draft" || row.version === null) &&
       (p.status !== "attention" || needsAttention(row)) &&
       (p.folder === undefined || row.folder === p.folder) &&
