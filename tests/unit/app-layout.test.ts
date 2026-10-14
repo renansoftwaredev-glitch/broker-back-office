@@ -33,7 +33,8 @@ vi.mock("@/lib/data/load", () => ({
     if (read.rolesFail) throw new Error("boom");
     return [{ agency_id: 1, role: read.role }];
   },
-  canManageBilling: (roles: { role: string }[]) => roles.some((m) => m.role === "owner" || m.role === "admin"),
+  canManageBilling: (roles: { agency_id: number; role: string }[], agencyId?: number) =>
+    roles.some((m) => (agencyId === undefined || m.agency_id === agencyId) && (m.role === "owner" || m.role === "admin")),
 }));
 
 // The entitlements helper imports server-only, and this file's Supabase mock has no rpc: the read is mocked as a whole.
@@ -100,7 +101,7 @@ test("a failed pack read keeps the clients and names their packs by key", async 
   read.clients = { data: [{ id: 3, name: "Acme", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, status: "active" }], error: null };
   read.packs = { data: [], error: { code: "XX000", message: "boom" } };
   const tree = await AppLayout({ children: "page" });
-  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "hvac pack v1", packKey: "hvac", demo: false, approvals: 0 }]);
+  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "hvac pack v1", packKey: "hvac", demo: false, approvals: 0, admin: false }]);
 });
 
 test("with both reads working, nothing is logged and the clients come with their pack names", async () => {
@@ -108,7 +109,7 @@ test("with both reads working, nothing is logged and the clients come with their
   read.clients = { data: [{ id: 3, name: "Acme", timezone: "America/Chicago", pack_key: "hvac", pack_version: 1, status: "active" }], error: null };
   read.packs = { data: [{ key: "hvac", name: "HVAC" }], error: null };
   const tree = await AppLayout({ children: "page" });
-  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false, approvals: 0 }]);
+  expect(find(tree, AppSidebar)?.props.clients).toEqual([{ id: 3, name: "Acme", city: "Chicago", pack: "HVAC pack v1", packKey: "hvac", demo: false, approvals: 0, admin: false }]);
   expect(log).not.toHaveBeenCalled();
 });
 
@@ -213,4 +214,11 @@ test("the top bar gets the user's open tasks, and nothing when they cannot be co
   read.tasks = { count: null, error: { code: "XX000" } };
   expect(find(await AppLayout({ children: "page" }), TopBar)?.props.tasks).toBeNull();
   expect(log).toHaveBeenCalledWith("could not count the open tasks", { code: "XX000" });
+});
+
+test("each client says whether the user is an owner or admin of that client's own agency (Task 96 review M5)", async () => {
+  const row = { name: "A", timezone: "America/Chicago", pack_key: null, pack_version: null, status: "active" };
+  read.clients = { data: [{ ...row, id: 3, agency_id: 1 }, { ...row, id: 4, agency_id: 2 }], error: null };
+  const clients = find(await AppLayout({ children: "page" }), AppSidebar)?.props.clients as SidebarClient[];
+  expect(clients.map((c) => [c.id, c.admin])).toEqual([[3, true], [4, false]]);
 });

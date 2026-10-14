@@ -1,9 +1,9 @@
 import "server-only";
 import { cookies } from "next/headers";
-import { needsAttention } from "@/lib/automation/list-filter";
-import { clientFacts, loadWorkflows } from "@/lib/automation/load";
+import { clientFacts } from "@/lib/automation/load";
 import { getUserId, type MemberRole, row, rows } from "@/lib/data/load";
 import { isFundingPack } from "@/lib/funding/authorizations";
+import { attentionCount } from "@/lib/nav";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { agencyChecklist, type ClientFacts, clientChecklist, gettingStartedCookie, isHidden } from "./checklist";
 
@@ -12,16 +12,16 @@ const filled = (value: string | null | undefined) => !!value && value.trim() !==
 const LEAD_WORKFLOW = "speed_to_lead";
 
 // What Home adds to the dashboard (Task 96d): the Getting started checklist from the client's own data, whether this user hid it, the deals
-// waiting on them and the workflows needing attention. Read through row-level security; nothing new is stored.
+// waiting on them and the workflows needing attention. Read through row-level security, each source once (review M9); nothing new is stored.
 export async function loadHome(clientId: number, packKey: string | null) {
   const supabase = await createServerSupabase();
   const userId = await getUserId();
-  const [facts, contacts, workflowRows, mine, listed, jar] = await Promise.all([
+  const [facts, contacts, workflowRows, mine, problems, jar] = await Promise.all([
     clientFacts(supabase, clientId),
     supabase.from("contacts").select("id", { count: "exact", head: true }).eq("client_id", clientId),
     supabase.from("workflows").select("id, key, name, enabled").eq("client_id", clientId).is("deleted_at", null).order("id"),
     supabase.from("opportunities").select("id", { count: "exact", head: true }).match({ client_id: clientId, owner_user_id: userId, status: "open" }),
-    loadWorkflows(clientId),
+    supabase.rpc("workflow_problems", { p_client_id: clientId }),
     cookies(),
   ]);
   const workflows = rows(workflowRows, "load the workflows");
@@ -39,7 +39,7 @@ export async function loadHome(clientId: number, packKey: string | null) {
     checklist: clientChecklist(clientId, checklistFacts),
     hidden: isHidden(jar.get(gettingStartedCookie(clientId))?.value, userId),
     dealsMine: row({ data: mine.count, error: mine.error }, "count your deals") ?? 0,
-    attention: listed.filter(needsAttention).length,
+    attention: attentionCount(rows(problems, "count the workflows needing attention")),
   };
 }
 

@@ -1,7 +1,7 @@
 import { Search } from "lucide-react";
 import { OpenPaletteButton } from "@/components/command-palette";
 import { DuePanel, KeyNumbers, StagePanel } from "@/components/dashboard-panels";
-import { GettingStarted } from "@/components/getting-started";
+import { GettingStarted, ShowGettingStarted } from "@/components/getting-started";
 import { TodayCard, WhereThingsAre } from "@/components/home-panels";
 import { PageHeader } from "@/components/page-header";
 import { buttonVariants } from "@/components/ui/button";
@@ -43,10 +43,14 @@ export default async function ClientHomePage({ params }: PageProps<"/clients/[cl
         title={greeting(hour)}
         intro={`${client.name} · ${show({ weekday: "long", month: "long", day: "numeric" })} · ${show({ hour: "numeric", minute: "2-digit" })} in ${cityOf(timeZone)}`}
         actions={
-          <OpenPaletteButton kbd className={`${buttonVariants({ variant: "outline" })} max-md:hidden`}>
-            <Search aria-hidden="true" />
-            Find anything
-          </OpenPaletteButton>
+          <>
+            {/* a hidden checklist that is not done yet can come back (review M8) */}
+            {home.hidden && !home.checklist.complete && <ShowGettingStarted clientId={client.id} />}
+            <OpenPaletteButton kbd className={`${buttonVariants({ variant: "outline" })} max-md:hidden`}>
+              <Search aria-hidden="true" />
+              Find anything
+            </OpenPaletteButton>
+          </>
         }
       />
       {/* The allowance between 80% and 90% shows here and on Plan; from 90% the client layout shows it on every page (decision 3). */}

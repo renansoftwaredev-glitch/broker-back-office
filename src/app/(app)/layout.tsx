@@ -43,9 +43,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const approvals = new Map<number, number>();
   for (const { client_id } of waiting.data ?? []) approvals.set(client_id, (approvals.get(client_id) ?? 0) + 1);
   // The sidebar and the top bar are client components, so their props reach the browser: they get the module part only, never `usage`.
+  // owner or admin of each client's own agency (the palette's owner-and-admin settings, Task 96 review M5)
+  const agencyOf = new Map((clients.error ? [] : (clients.data ?? [])).map((c) => [c.id, c.agency_id]));
   const sidebarClients = listed.map((client) => {
     const own = entitlements.get(client.id);
-    const counted = { ...client, approvals: approvals.get(client.id) ?? 0 };
+    const agency = agencyOf.get(client.id);
+    const counted = { ...client, approvals: approvals.get(client.id) ?? 0, admin: agency !== undefined && canManageBilling(roles, agency) };
     return own ? { ...counted, entitlements: { all: own.all, modules: own.modules } } : counted;
   });
 

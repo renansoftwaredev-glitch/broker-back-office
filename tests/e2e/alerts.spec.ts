@@ -71,10 +71,15 @@ test.describe.serial("team alerts", () => {
     await page.goto("/alerts");
     await hydrated(page);
     await expect(page.getByRole("heading", { level: 1, name: "Alerts" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Alerts, 1 unread" })).toBeVisible();
-    const box = await page.getByRole("button", { name: "Alerts, 1 unread" }).boundingBox();
-    expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(24);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the page does not scroll sideways").toBe(true);
     await axe(page);
+    // below 768 px the bell is in the menu sheet (Task 96 review I1), with its count
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    const bell = page.getByRole("dialog", { name: "Navigation" }).getByRole("button", { name: "Alerts, 1 unread" });
+    await expect(bell).toBeVisible();
+    const box = await bell.boundingBox();
+    expect(Math.min(box!.width, box!.height)).toBeGreaterThanOrEqual(24);
+    await bell.click();
+    await expect(page.getByRole("dialog", { name: "Alerts" })).toBeVisible(); // the list opens inside the sheet
   });
 });

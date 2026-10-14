@@ -82,9 +82,12 @@ test.describe.serial("find your way", () => {
     const requests: { url: string; method: string; body: string }[] = [];
     page.on("request", (request) => requests.push({ url: request.url(), method: request.method(), body: request.postData() ?? "" }));
 
-    await page.keyboard.press("Control+k");
     const dialog = page.getByRole("dialog", { name: "Find anything" });
-    await expect(dialog).toBeVisible();
+    // the shortcut listens once the page's scripts have run
+    await expect(async () => {
+      await page.keyboard.press("Control+k");
+      await expect(dialog).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
     const box = dialog.getByRole("combobox", { name: "Find a contact, deal, workflow, page or action" });
     await expect(box).toBeFocused();
     await box.fill("mar");
@@ -119,6 +122,26 @@ test.describe.serial("find your way", () => {
     await page.keyboard.press("Escape");
   });
 
+  test("at 390 px the bar names the client in full; My tasks, the alerts and the account are in the menu sheet", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await loginWithMfa(page);
+    await page.goto(`/clients/${clientId}`);
+    await hydrated(page);
+    const bar = page.getByRole("banner");
+    const name = bar.locator('[data-slot="bar-client"]');
+    await expect(name).toHaveText(CLIENT);
+    expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true); // the whole name, never cut off
+    await expect(bar.getByRole("button", { name: "Find anything", exact: true })).toBeVisible();
+    for (const name of [/^My tasks/, /^Alerts/]) await expect(bar.getByRole(name.source.includes("tasks") ? "link" : "button", { name })).toHaveCount(0);
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    const sheet = page.getByRole("dialog", { name: "Navigation" });
+    await expect(sheet.getByRole("link", { name: /^My tasks/ })).toBeVisible();
+    await expect(sheet.getByRole("button", { name: /^Alerts/ })).toBeVisible();
+    await sheet.getByRole("button", { name: /e2e-owner/ }).click(); // the account menu opens inside the sheet
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+    await axe(page);
+  });
+
   test("Find anything works at 390 px, full screen, and passes axe", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await loginWithMfa(page);
@@ -129,6 +152,10 @@ test.describe.serial("find your way", () => {
     await expect(dialog).toBeVisible();
     const box = await dialog.boundingBox();
     expect(box?.width).toBe(390);
+    // a phone's close control says Close and is a 44 px target (review M10)
+    const closeBox = await dialog.getByRole("button", { name: "Close (Esc)" }).boundingBox();
+    expect(closeBox!.height).toBeGreaterThanOrEqual(44);
+    expect(await dialog.getByRole("button", { name: "Close (Esc)" }).innerText()).toBe("Close"); // the words on screen
     await dialog.getByRole("combobox").fill("marcus");
     await expect(dialog.getByRole("option", { name: /Marcus Lindqvist/ })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -136,6 +163,7 @@ test.describe.serial("find your way", () => {
   });
 
   test("Getting started reflects the client's own data and goes when done; Hide for now is for that user only", async ({ page, browser }) => {
+    test.setTimeout(90_000); // three people sign in
     await loginWithMfa(page);
     await page.goto(`/clients/${clientId}`);
     await expect(steps(page)).toHaveCount(5);
@@ -161,9 +189,15 @@ test.describe.serial("find your way", () => {
     await staffPage.reload();
     await expect(staffPage.getByRole("heading", { level: 1 })).toBeVisible();
     await expect(staffPage.getByRole("region", { name: /ready to run on its own$/ })).toHaveCount(0); // it stays hidden after a reload
-    await other.close();
     await page.reload();
     await expect(steps(page)).toHaveCount(5); // only for the person who hid it
+    // the staff member brings it back (review M8)
+    await hydrated(staffPage);
+    await staffPage.getByRole("button", { name: "Show the checklist" }).click();
+    await expect(staffPage.getByRole("region", { name: /ready to run on its own$/ })).toBeVisible();
+    await other.close();
+    // Deals waiting on you opens your own open deals (review M7)
+    await expect(page.getByRole("region", { name: "Today", exact: true }).getByRole("link", { name: /^Deals waiting on you/ })).toHaveAttribute("href", `/clients/${clientId}/pipelines?mine=1`);
 
     // all five done: the card is gone, and Today sits beside what is due
     sql(`insert into public.connections (client_id, provider, status, account_ref) values (${clientId}, 'resend', 'connected', 'hello@example.com')`);
@@ -202,6 +236,7 @@ test.describe.serial("find your way", () => {
   });
 
   test("the Settings home lists the groups, every old settings address still opens, and Connect opens the credential form", async ({ page }) => {
+    test.setTimeout(120_000); // sixteen pages
     await loginWithMfa(page);
     await page.goto(`/clients/${clientId}/settings`);
     await expect(page.getByRole("main").getByRole("heading", { level: 2 })).toHaveText([

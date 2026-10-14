@@ -40,7 +40,8 @@ type Item = { href: string; label: string; icon: NavItem["icon"]; current: Curre
 const refreshedFor = new Set<number>();
 
 // The client's workflows needing attention, read once per client and page for both sidebars (the rail and the sheet are both mounted),
-// through POST /api/shell (a fetch: it never holds up a save). A failed read shows no count, never a wrong one.
+// through POST /api/shell: one count-only read (workflow_problems), and a fetch, so it never holds up a save. A failed read shows no count,
+// never a wrong one.
 let attention: { key: string; count: Promise<number> } | null = null;
 function useAttention(id: number | undefined, pathname: string): number {
   const [count, setCount] = useState<{ id: number; n: number } | null>(null);

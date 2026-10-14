@@ -7,7 +7,7 @@ import { useState } from "react";
 import { cn } from "cn";
 import { FormError } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { hideGettingStarted } from "@/lib/actions/shell";
+import { hideGettingStarted, showGettingStarted } from "@/lib/actions/shell";
 import type { Checklist } from "@/lib/home/checklist";
 
 // The Getting started card (Task 96d, direction §3.2): the steps that get a client (or the agency) ready, each with one sentence, a time and
@@ -107,5 +107,29 @@ export function GettingStarted({ title, checklist, hideFor }: { title: string; c
         })}
       </ol>
     </section>
+  );
+}
+
+/** On Home while the card is hidden (review M8): brings it back. The button goes with it, so the focus moves to the page first. */
+export function ShowGettingStarted({ clientId }: { clientId: number }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  async function show() {
+    setBusy(true);
+    setProblem(null);
+    const result = await showGettingStarted(clientId).catch(() => ({ ok: false as const, error: "Could not show the checklist. Try again." }));
+    setBusy(false);
+    if (!result.ok) return setProblem(result.error);
+    document.getElementById("main")?.focus();
+    router.refresh();
+  }
+  return (
+    <>
+      <Button type="button" variant="ghost" disabled={busy} aria-describedby={problem ? "show-checklist-error" : undefined} onClick={show}>
+        Show the checklist
+      </Button>
+      <FormError id="show-checklist-error" message={problem} />
+    </>
   );
 }

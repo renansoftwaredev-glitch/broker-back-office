@@ -5,7 +5,7 @@ import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { PipelineBoard } from "@/components/pipeline-board";
 import { StatusBadge } from "@/components/status-badge";
-import { one, param, parseId, rows } from "@/lib/data/load";
+import { getUserId, one, param, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { contactName } from "@/lib/contacts/phone";
 import { formatMoney } from "@/lib/format";
@@ -24,21 +24,26 @@ const VIEWS = [
   { label: "List", list: true },
 ];
 
-// One pipeline at a time, as a board or a list. The pipeline and the view are ids and words, so they live in the URL.
+// One pipeline at a time, as a board or a list. The pipeline and the view are ids and words, so they live in the URL. `?mine=1` (Home's
+// "Deals waiting on you", Task 96 review M7): the list of the viewer's own open deals in every pipeline, the same set Home counts.
 export default async function PipelinesPage({ params, searchParams }: PageProps<"/clients/[clientId]/pipelines">) {
   const clientId = parseId((await params).clientId);
   const query = await searchParams;
-  const list = param(query.view) === "list";
+  const mine = param(query.mine) === "1";
+  const list = mine || param(query.view) === "list";
   const base = `/clients/${clientId}/pipelines`;
   const supabase = await createServerSupabase();
+  const userId = mine ? await getUserId() : null;
 
   const board = (pipelineId: number) =>
     Promise.all([
-      supabase.from("pipeline_stages").select("id, name, kind").match({ client_id: clientId, pipeline_id: pipelineId }).order("position").order("id"),
+      userId
+        ? supabase.from("pipeline_stages").select("id, name, kind").eq("client_id", clientId).order("position").order("id")
+        : supabase.from("pipeline_stages").select("id, name, kind").match({ client_id: clientId, pipeline_id: pipelineId }).order("position").order("id"),
       supabase
         .from("opportunities")
         .select("id, name, value_cents, status, stage_id, contact_id, owner_user_id, contacts(first_name, last_name, email, phone)")
-        .match({ client_id: clientId, pipeline_id: pipelineId })
+        .match(userId ? { client_id: clientId, owner_user_id: userId, status: "open" } : { client_id: clientId, pipeline_id: pipelineId })
         .order("id", { ascending: false })
         .limit(DEAL_LIMIT + 1), // one more than shown, to know whether there are more
     ]);
@@ -81,7 +86,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
           <ul className="flex flex-wrap gap-x-5">
             {pipelines.map((p) => (
               <li key={p.id} className="-mb-px">
-                {p.id === pipeline.id ? (
+                {p.id === pipeline.id && !mine ? (
                   <span aria-current="page" className="tab-link font-medium">{p.name}</span>
                 ) : (
                   <Link href={link(p.id, list)} className="tab-link rounded-sm">{p.name}</Link>
@@ -95,7 +100,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
           <ul className="flex gap-0.5 rounded-md border bg-muted p-0.5 text-sm">
             {VIEWS.map(({ label, list: asList }) => (
               <li key={label}>
-                {asList === list ? (
+                {asList === list && !mine ? (
                   <span aria-current="page" className="inline-flex h-7 items-center rounded-sm bg-card px-3 font-medium shadow-xs">{label}</span>
                 ) : (
                   <Link href={link(pipeline.id, asList)} className="inline-flex h-7 items-center rounded-sm px-3 text-muted-foreground hover:text-foreground">{label}</Link>
@@ -105,15 +110,22 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
           </ul>
         </nav>
       </div>
+      {mine && (
+        <p role="status" className="text-sm">
+          Your open deals, in every pipeline. <AppLink href={base}>Show every deal</AppLink>
+        </p>
+      )}
       {deals.length > 0 && <p className="meta">Add a deal from a contact&apos;s page.</p>}
       {list && found.length > DEAL_LIMIT && <p className="meta">Showing the newest {DEAL_LIMIT} deals.</p>}
 
       {deals.length === 0 ? (
-        <EmptyState icon={Kanban} title="No deals in this pipeline yet">Add a deal from a contact&apos;s page.</EmptyState>
+        <EmptyState icon={Kanban} title={mine ? "No open deals are yours" : "No deals in this pipeline yet"}>
+          {mine ? "Deals you own show here while they are open." : "Add a deal from a contact's page."}
+        </EmptyState>
       ) : list ? (
         <div className="overflow-x-auto">
           <table className="data-table">
-            <caption className="sr-only">Opportunities in {pipeline.name}</caption>
+            <caption className="sr-only">{mine ? "Your open deals" : `Opportunities in ${pipeline.name}`}</caption>
             <thead>
               <tr>
                 {["Name", "Contact", "Owner", "Stage", "Status", "Value"].map((heading) => <th key={heading} scope="col" className={heading === "Value" ? "num" : undefined}>{heading}</th>)}

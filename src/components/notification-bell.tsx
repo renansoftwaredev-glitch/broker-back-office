@@ -55,7 +55,8 @@ export function AlertLine({ alert }: { alert: AlertRow }) {
   );
 }
 
-export function NotificationBell() {
+// `container`: where the list opens (inside the phone menu sheet, Task 96 review I1).
+export function NotificationBell({ container }: { container?: React.RefObject<HTMLElement | null> } = {}) {
   const [unread, setUnread] = useState<number | null>(null);
   const [latest, setLatest] = useState<AlertRow[]>([]);
   const [failed, setFailed] = useState(false);
@@ -116,9 +117,10 @@ export function NotificationBell() {
           )}
         </PopoverTrigger>
         <PopoverContent
+          container={container}
           align="end"
           aria-label="Alerts"
-          className="w-80 max-w-[calc(100vw-2rem)] gap-3 p-3"
+          className="w-80 max-w-[min(calc(100vw-2rem),var(--available-width))] gap-3 p-3"
           // a link inside goes to another page: the list closes, as a click outside it would
           onClick={(event) => (event.target as HTMLElement).closest("a") && setOpen(false)}
         >

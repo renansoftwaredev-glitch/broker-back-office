@@ -3,7 +3,7 @@
 import { Check, ChevronDown, ListChecks, Menu, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SidebarContent } from "@/components/app-sidebar";
 import { CommandPalette } from "@/components/command-palette";
 import { NotificationBell } from "@/components/notification-bell";
@@ -18,44 +18,92 @@ import { currentClient, monogram, showDemoBadge, type SidebarClient } from "@/li
 // The neutral "Demo data" badge says in words that the page shows the demo workspace, so nobody takes the sample data for real
 // (showDemoBadge: the current client's agency on a client page; on HQ and the other agency pages, only when every listed client is demo).
 // Everywhere: Find anything (the palette, Task 96c) and My tasks with the user's open tasks (`tasks`; null when they could not be counted).
+// Below 768 px (Task 96 review I1) the bar holds the menu button, the client's whole name (it wraps, never cut: on a phone it is the only
+// sign of which client the page acts on), Find anything and the Demo data badge; My tasks, the alerts and the account move into the sheet.
+// Each of those is mounted once, where it is shown (useWide), so there is one alerts poll and one live region.
 export function TopBar({ email, clients, offer, owner, tasks }: { email: string; clients: SidebarClient[]; offer: boolean; owner: boolean; tasks: number | null }) {
   const pathname = usePathname();
   const demo = showDemoBadge(pathname, clients);
+  const wide = useWide();
   return (
-    <header className="flex h-16 shrink-0 items-center gap-2 border-b bg-card px-4 text-card-foreground md:gap-3 md:px-8">
-      <MobileNav clients={clients} offer={offer} owner={owner} />
-      {/* Below 768 px the sidebar (and its switcher) is in the sheet: the bar names the client the page belongs to. */}
-      <span className="min-w-0 flex-1 truncate font-semibold md:hidden">{currentClient(pathname, clients)?.name}</span>
+    <header className="flex min-h-16 shrink-0 items-center gap-2 border-b bg-card px-4 py-2 text-card-foreground md:h-16 md:gap-3 md:px-8 md:py-0">
+      <MobileNav clients={clients} offer={offer} owner={owner} tasks={tasks} email={email} wide={wide} />
+      <span data-slot="bar-client" className="min-w-0 flex-1 text-sm leading-5 font-semibold [overflow-wrap:anywhere] md:hidden">{currentClient(pathname, clients)?.name}</span>
       <CommandPalette clients={clients} offer={offer} owner={owner} />
-      <div className="ml-auto flex shrink-0 items-center gap-1 md:gap-2">
+      <div className="flex shrink-0 items-center gap-1 md:ml-auto md:gap-2">
         {demo && <StatusBadge status="Demo data" />}
-        <Link
-          href="/tasks"
-          aria-current={pathname === "/tasks" ? "page" : undefined}
-          className="flex h-9 items-center gap-2 rounded-md px-2 text-sm font-medium transition-colors hover:bg-accent aria-[current=page]:bg-accent"
-        >
-          <ListChecks aria-hidden="true" className="size-4 shrink-0" />
-          <span className="max-lg:sr-only">My tasks</span>
-          {!!tasks && (
-            <>
-              <span aria-hidden="true" className="min-w-5 rounded-full bg-brand-soft px-1.5 text-center text-xs leading-5 font-semibold text-brand-strong tabular-nums">
-                {tasks}
-              </span>
-              <span className="sr-only"> ({tasks} open)</span>
-            </>
-          )}
-        </Link>
-        <NotificationBell />
-        <UserMenu email={email} />
+        {wide && (
+          <>
+            <TasksLink tasks={tasks} />
+            <NotificationBell />
+            <UserMenu email={email} />
+          </>
+        )}
       </div>
     </header>
   );
 }
 
+// 768 px and up. The server draws the wide bar; a phone switches after hydration (useSyncExternalStore's server snapshot).
+const WIDE = "(min-width: 768px)";
+function useWide(): boolean {
+  return useSyncExternalStore(
+    (change) => {
+      const query = window.matchMedia(WIDE);
+      query.addEventListener("change", change);
+      return () => query.removeEventListener("change", change);
+    },
+    () => window.matchMedia(WIDE).matches,
+    () => true,
+  );
+}
+
+// My tasks with the open count; `ink`: drawn on the sidebar's ink (in the sheet).
+function TasksLink({ tasks, ink = false }: { tasks: number | null; ink?: boolean }) {
+  const pathname = usePathname();
+  return (
+    <Link
+      href="/tasks"
+      aria-current={pathname === "/tasks" ? "page" : undefined}
+      className={
+        ink
+          ? "flex h-11 flex-1 items-center gap-2 rounded-md px-3 text-sm font-medium hover:bg-sidebar-accent hover:text-sidebar-accent-foreground aria-[current=page]:bg-sidebar-accent"
+          : "flex h-9 items-center gap-2 rounded-md px-2 text-sm font-medium transition-colors hover:bg-accent aria-[current=page]:bg-accent"
+      }
+    >
+      <ListChecks aria-hidden="true" className="size-4 shrink-0" />
+      <span className={ink ? undefined : "max-lg:sr-only"}>My tasks</span>
+      {!!tasks && (
+        <>
+          <span aria-hidden="true" className="min-w-5 rounded-full bg-brand-soft px-1.5 text-center text-xs leading-5 font-semibold text-brand-strong tabular-nums">
+            {tasks}
+          </span>
+          <span className="sr-only"> ({tasks} open)</span>
+        </>
+      )}
+    </Link>
+  );
+}
+
 // Below 768 px the sidebar is not on the page; this button opens it as a sheet. A native modal <dialog> brings Escape, the focus trap and
 // the return of focus to this button. `open:flex` (never a plain display class) keeps the closed dialog out of the page.
-function MobileNav({ clients, offer, owner }: { clients: SidebarClient[]; offer: boolean; owner: boolean }) {
+function MobileNav({
+  clients,
+  offer,
+  owner,
+  tasks,
+  email,
+  wide,
+}: {
+  clients: SidebarClient[];
+  offer: boolean;
+  owner: boolean;
+  tasks: number | null;
+  email: string;
+  wide: boolean;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const foot = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
   useEffect(() => dialog.current?.close(), [pathname]);
   // The sheet is for narrow screens: a modal dialog left open while the window grows would keep the page behind it inert.
@@ -89,13 +137,23 @@ function MobileNav({ clients, offer, owner }: { clients: SidebarClient[]; offer:
         >
           <X aria-hidden="true" />
         </Button>
-        <SidebarContent clients={clients} rail={false} offer={offer} owner={owner} />
+        <div className="min-h-0 flex-1">
+          <SidebarContent clients={clients} rail={false} offer={offer} owner={owner} />
+        </div>
+        {/* below 768 px: My tasks, the alerts and the account live here; their popups open inside the sheet */}
+        {!wide && (
+          <div ref={foot} className="flex shrink-0 items-center gap-1 border-t border-sidebar-border px-3 py-3 [--ring:var(--sidebar-ring)] [&_[data-slot=popover-trigger]]:text-sidebar-foreground [&_[data-slot=popover-trigger]:hover]:bg-sidebar-accent">
+            <TasksLink tasks={tasks} ink />
+            <NotificationBell container={foot} />
+            <UserMenu email={email} container={foot} />
+          </div>
+        )}
       </dialog>
     </>
   );
 }
 
-function UserMenu({ email }: { email: string }) {
+function UserMenu({ email, container }: { email: string; container?: React.RefObject<HTMLElement | null> }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [dark, setDark] = useState(false);
@@ -140,7 +198,7 @@ function UserMenu({ email }: { email: string }) {
         <span className="max-w-48 truncate max-md:sr-only">{email}</span>
         <ChevronDown aria-hidden="true" className="size-4 text-muted-foreground max-md:hidden" />
       </PopoverTrigger>
-      <PopoverContent align="end" aria-label="Account" className="w-64 gap-3 p-3">
+      <PopoverContent container={container} align="end" aria-label="Account" className="w-64 gap-3 p-3">
         <p className="text-sm font-medium break-all">{email}</p>
         <div className="flex items-center justify-between gap-2">
           <span className="text-sm text-muted-foreground">Theme</span>

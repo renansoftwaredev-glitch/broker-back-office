@@ -6,11 +6,23 @@ import { cityOf } from "@/lib/time";
 // ("funding" shows the Lenders link). `demo`: the client's agency is the demo workspace (agencies.is_demo). `entitlements`: the
 // modules the client's plan turns on (never its usage counts: these props reach the browser), filled by the (app) layout; absent when it
 // could not be read, which leaves the core items only. `approvals`: the approvals waiting for this user in the client (engine Task 32).
-export type SidebarClient = { id: number; name: string; city: string; pack: string | null; packKey: string | null; demo: boolean; entitlements?: ModuleAccess; approvals?: number };
+// `admin`: the user is an owner or admin of this client's agency (the owner-and-admin settings, Task 96 review M5); filled by the layout.
+export type SidebarClient = {
+  id: number;
+  name: string;
+  city: string;
+  pack: string | null;
+  packKey: string | null;
+  demo: boolean;
+  entitlements?: ModuleAccess;
+  approvals?: number;
+  admin?: boolean;
+};
 
 // `agencies` is the `agencies(is_demo)` embed of the client list read (src/lib/data/load.ts): an object, or a list in the generated types.
 type ClientRow = {
   id: number;
+  agency_id?: number;
   name: string;
   timezone: string;
   pack_key: string | null;

@@ -133,7 +133,8 @@ export function CommandPalette({ clients, offer, owner }: { clients: SidebarClie
 
   const local = useMemo(
     () => [
-      ...pageEntries({ clientId, funding: client?.packKey === "funding", admin: offer, packKey: client?.packKey ?? null, offer, owner, access: client?.entitlements }),
+      // owner-and-admin settings only for an owner or admin of this client's agency (review M5); the agency's pages by role anywhere
+      ...pageEntries({ clientId, funding: client?.packKey === "funding", admin: client?.admin === true, packKey: client?.packKey ?? null, offer, owner, access: client?.entitlements }),
       ...(clientId !== null && workflows?.clientId === clientId ? workflowEntries(clientId, workflows.list) : []),
       ...(scope === null ? clientEntries(clients) : []),
     ],
@@ -213,6 +214,7 @@ export function CommandPalette({ clients, offer, owner }: { clients: SidebarClie
         aria-label="Find anything"
         onClose={() => {
           setOpen(false);
+          workflowsAsked.current = null; // read again on the next open: a workflow made or renamed meanwhile is found (review M3)
           setText("");
           // back where it was, or to whichever trigger is on screen when the palette opened from a shortcut with nothing focused
           const shown = [trigger.current, mobileTrigger.current].find((b) => b && b.offsetParent !== null);
@@ -245,8 +247,14 @@ export function CommandPalette({ clients, offer, owner }: { clients: SidebarClie
             onKeyDown={onKeyDown}
             className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground"
           />
-          <button type="button" onClick={close} aria-label="Close (Esc)" className="flex size-8 shrink-0 items-center justify-center rounded-md hover:bg-accent">
-            <Kbd>Esc</Kbd>
+          <button
+            type="button"
+            onClick={close}
+            aria-label="Close (Esc)"
+            className="-mr-2 flex h-11 shrink-0 items-center justify-center rounded-md px-3 text-sm font-medium hover:bg-accent md:mr-0 md:size-8 md:px-0"
+          >
+            <span className="md:hidden">Close</span>
+            <Kbd className="max-md:hidden">Esc</Kbd>
           </button>
         </div>
         <div id={listId} role={options.length ? "listbox" : undefined} aria-label={options.length ? "Results" : undefined} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">

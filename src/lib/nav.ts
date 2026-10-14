@@ -199,3 +199,10 @@ export function settingsFor({ admin, packKey }: { admin: boolean; packKey: strin
 
 // ---- Words (Task 96g, direction §3.6): one word per thing on screen. The menu never uses a word the glossary replaced.
 export const REPLACED_WORDS = ["Dashboard", "Pipelines", "Opportunities", "Opportunity", "Invoices", "Trigger", "Template", "Templates", "All clients", "Workspace"] as const;
+
+/** How many things need attention in a client's workflows, from public.workflow_problems (one read; the same sources Agency HQ's
+ *  "Workflow failing" counts and the workflow list's banner explains): each workflow with a problem once, and each stopped connection a
+ *  workflow that is on needs once. */
+export function attentionCount(rows: { workflow_id: number | null; reason: string; provider: string | null }[]): number {
+  return new Set(rows.map((r) => (r.workflow_id === null ? `${r.reason}:${r.provider ?? ""}` : `workflow:${r.workflow_id}`))).size;
+}
