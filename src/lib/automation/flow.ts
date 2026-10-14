@@ -38,6 +38,70 @@ export function valueParts(text: string): ValuePart[] {
   return parts;
 }
 
+// ---------------------------------------------------------------- the message editor (EN203)
+// The editor shows each value as a chip ("First name") and stores exactly the text it was given: a chip keeps its value as it was typed
+// ({{ contact.first_name }} with its spaces), and reading the editor back gives the stored text again.
+
+/** A piece of a text as the editor draws it: words, a value (as stored, with its label for the chip), or a line break. */
+export type ValuePiece = { text: string } | { value: string; label: string } | { br: true };
+
+export function valuePieces(text: string): ValuePiece[] {
+  const pieces: ValuePiece[] = [];
+  const words = (part: string) =>
+    part.split("\n").forEach((line, i) => {
+      if (i > 0) pieces.push({ br: true });
+      if (line) pieces.push({ text: line });
+    });
+  let at = 0;
+  for (const match of text.matchAll(VALUE)) {
+    words(text.slice(at, match.index));
+    pieces.push({ value: match[0], label: valueLabel((match[1] ?? "").trim()) || "Empty value" });
+    at = match.index + match[0].length;
+  }
+  words(text.slice(at));
+  return pieces;
+}
+
+export const piecesText = (pieces: ValuePiece[]): string => pieces.map((p) => ("br" in p ? "\n" : "value" in p ? p.value : p.text)).join("");
+
+/** The little of a DOM node the editor reads (a stand-in in unit tests). A chip is an element with data-value. */
+export type ValueNode = {
+  nodeType: number;
+  nodeName: string;
+  textContent: string | null;
+  childNodes: ArrayLike<ValueNode>;
+  getAttribute?(name: string): string | null;
+};
+
+/** The editor's nodes as the stored text. In the editor itself (`filler`, the default) its last <br> only holds an empty last line open
+ *  and is not part of the text; in a copied selection it is. <div> and <p> lines a browser made start a new line. */
+export function readValueNodes(root: ValueNode, { filler = true }: { filler?: boolean } = {}): string {
+  let out = "";
+  const read = (node: ValueNode, last: boolean) => {
+    if (node.nodeType === 3) {
+      out += (node.textContent ?? "").replace(/ /g, " ");
+      return;
+    }
+    if (node.nodeType !== 1 && node.nodeType !== 11) return;
+    const value = node.getAttribute?.("data-value");
+    if (value) {
+      out += value;
+      return;
+    }
+    if (node.nodeName === "BR") {
+      if (!(filler && last)) out += "\n";
+      return;
+    }
+    const block = node.nodeName === "DIV" || node.nodeName === "P";
+    if (block && out !== "" && !out.endsWith("\n")) out += "\n";
+    const kids = Array.from(node.childNodes);
+    kids.forEach((kid, i) => read(kid, i === kids.length - 1 && (block || last)));
+  };
+  const kids = Array.from(root.childNodes);
+  kids.forEach((kid, i) => read(kid, i === kids.length - 1));
+  return out;
+}
+
 /** {{key}} put in place of the selection from `start` to `end` (a caret past the end appends), and where the caret goes after it. */
 export function insertValue(text: string, start: number, end: number, key: string): { text: string; caret: number } {
   const from = Math.min(start, text.length);
