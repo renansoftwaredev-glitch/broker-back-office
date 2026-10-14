@@ -1,0 +1,1674 @@
+267e537 test(db): the sensitive guard runs on client_messages too
+7f18d76 feat(funding): Send a status update on funding deals; the step card asks a text's message type
+73e40b5 feat(funding): client messages sent by the engine through the gate, with the staff task as fallback
+ad6d513 feat(db): client messages: queue, claim, outcome with the staff task as fallback; one-off messages stuck in sending become unknown
+ .../opportunities/[opportunityId]/page.tsx         |   3 +
+ src/components/funding/status-update-button.tsx    |  35 ++++
+ src/components/step-card.tsx                       |   1 +
+ src/lib/actions/client-messages.ts                 |  34 ++++
+ src/lib/automation/describe.ts                     |   1 +
+ src/lib/automation/one-off.ts                      |  15 +-
+ src/lib/automation/run.ts                          |  34 +++-
+ src/lib/connectors/client-messages.ts              | 100 ++++++++++
+ src/lib/database.types.ts                          |  65 ++++++
+ src/lib/funding/templates.ts                       |  32 ++-
+ .../migrations/20261014055449_client_messages.sql  | 200 +++++++++++++++++++
+ supabase/tests/access.test.sql                     |   3 +
+ supabase/tests/client_messages.test.sql            | 167 ++++++++++++++++
+ supabase/tests/rls.test.sql                        |   5 +-
+ supabase/tests/schema.test.sql                     |   5 +-
+ supabase/tests/sensitive_guard.test.sql            |   4 +-
+ tests/e2e/client-messages.spec.ts                  |  76 ++++++++
+ tests/integration/client-messages.test.ts          | 217 +++++++++++++++++++++
+ tests/unit/admin-client-guard.test.ts              |   1 +
+ tests/unit/automation/polls.test.ts                |   4 +-
+ tests/unit/funding/templates.test.ts               |  40 ++++
+ 21 files changed, 1023 insertions(+), 19 deletions(-)
+diff --git a/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx b/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx
+index 311cf23..edaaa53 100644
+--- a/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx
++++ b/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx
+@@ -5,20 +5,21 @@ import { ContactAppointments } from "@/components/contact-appointments";
+ import { InvoiceList } from "@/components/invoice-list";
+ import { isStatusOnly } from "@/lib/automation/content";
+ import { TaskForm } from "@/components/contact-forms";
+ import { appointmentRows, Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
+ import { LenderMatchPanel } from "@/components/funding/lender-match-panel";
+ import { LinkPanel } from "@/components/funding/link-panel";
+ import { MarkFundedForm } from "@/components/funding/mark-funded-form";
+ import { MoneySection } from "@/components/funding/money-section";
+ import { OfferComparison } from "@/components/funding/offer-comparison";
+ import { ReadinessCard } from "@/components/funding/readiness-card";
++import { StatusUpdateButton } from "@/components/funding/status-update-button";
+ import { SubmissionsPanel } from "@/components/funding/submissions-panel";
+ import { type TradelineRow, TradelinesPanel } from "@/components/funding/tradelines-panel";
+ import { VaultPanel } from "@/components/funding/vault-panel";
+ import { MoveStageForm } from "@/components/move-stage-form";
+ import { EditOpportunity } from "@/components/opportunity-form";
+ import { OwnerForm } from "@/components/owner-form";
+ import { ProposalSection } from "@/components/proposal-section";
+ import { SendForSignatureForm } from "@/components/send-for-signature-form";
+ import { SigningTable } from "@/components/signing-events";
+ import { StatusBadge } from "@/components/status-badge";
+@@ -475,17 +476,19 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
+               opportunityId={id}
+               timeZone={client.timezone}
+               invoices={rows(invoices, "load the invoices")}
+               canSee={!isStatusOnly(client.pack_key) || payPowers.money}
+               billingHold={client.pack_key === "credit-repair"}
+               admin={payPowers.admin}
+             />
+           </Section>
+ 
+           <Section id="history" title="History">
++            {/* engine Task 72 (EN11): a funding deal's contact gets F's status update from the engine; the message then shows below */}
++            {client.pack_key === "funding" && deal.contact_id !== null && <StatusUpdateButton opportunityId={id} />}
+             <Timeline activities={historyRows} timeZone={client.timezone} stageNames={stageNames} messages={sentMessages} signings={signingTitles} clientId={clientId} />
+           </Section>
+         </div>
+       </div>
+     </div>
+   );
+ }
+diff --git a/src/components/funding/status-update-button.tsx b/src/components/funding/status-update-button.tsx
+new file mode 100644
+index 0000000..e04801b
+--- /dev/null
++++ b/src/components/funding/status-update-button.tsx
+@@ -0,0 +1,35 @@
++"use client";
++
++import { useRouter } from "next/navigation";
++import { type FormEvent, useState } from "react";
++import { FormError } from "@/components/text-field";
++import { Button } from "@/components/ui/button";
++import { useSubmit } from "@/components/use-submit";
++import { sendStatusUpdate } from "@/lib/actions/client-messages";
++
++// "Send a status update" on a funding deal (engine Task 72, EN11): queues F's "An update on your file" for the deal's contact. The engine
++// sends it by text, or by email when a text cannot go; when neither can, the sender gets the task to send it by hand.
++export function StatusUpdateButton({ opportunityId }: { opportunityId: number }) {
++  const router = useRouter();
++  const { busy, error, submit } = useSubmit();
++  const [result, setResult] = useState<string | null>(null);
++
++  async function onSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    setResult(null);
++    if (!(await submit(() => sendStatusUpdate({ opportunity_id: opportunityId })))) return;
++    setResult("Queued to send. It shows in History once sent. If it cannot go, you get a task to send it yourself.");
++    router.refresh();
++  }
++
++  return (
++    <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2">
++      <p className="meta">Sends &ldquo;An update on your file&rdquo; to the deal&rsquo;s contact: a text, or an email when a text cannot go.</p>
++      <div>
++        <Button type="submit" variant="secondary" disabled={busy}>Send a status update</Button>
++      </div>
++      <p role="status" className="text-sm">{result}</p>
++      <FormError id="status-update-error" message={error} />
++    </form>
++  );
++}
+diff --git a/src/components/step-card.tsx b/src/components/step-card.tsx
+index ef077fd..5b18cc6 100644
+--- a/src/components/step-card.tsx
++++ b/src/components/step-card.tsx
+@@ -1128,20 +1128,21 @@ function StepBody({ node, update }: { node: Node; update: (change: (node: Node)
+               <option value="">Choose one</option>
+               <option value="transactional">Transactional: about something they asked for</option>
+               {/* status-only clients never send marketing texts (FR80, gate 2a): the choice is not offered */}
+               {(!(statusOnly && spec.sends === "sms") || node.purpose === "marketing") && <option value="marketing">Marketing</option>}
+             </SelectField>
+           )}
+           {spec.sends && statusOnly && (
+             <SelectField
+               id={`${node.id}-class`}
+               label="Message type"
++              hint={spec.sends === "sms" && !node.content_class ? "Texts to this client's customers need a message type." : undefined}
+               value={node.content_class ?? ""}
+               onChange={(event) => set({ content_class: (event.target.value || undefined) as keyof typeof CONTENT_WORDS | undefined })}
+             >
+               <option value="">Choose one</option>
+               {Object.entries(CONTENT_WORDS).map(([value, words]) => <option key={value} value={value}>{words}</option>)}
+             </SelectField>
+           )}
+           <SelectField
+             id={`${node.id}-fail`}
+             label="What if it fails"
+diff --git a/src/lib/actions/client-messages.ts b/src/lib/actions/client-messages.ts
+new file mode 100644
+index 0000000..fe25050
+--- /dev/null
++++ b/src/lib/actions/client-messages.ts
+@@ -0,0 +1,34 @@
++"use server";
++
++// "Send a status update" on a funding deal (engine Task 72, EN11): F's status_update template ("An update on your file") to the deal's
++// contact, due now. queueClientMessage queues it for the engine, which texts it through GoHighLevel within the texting rules or emails it
++// at its next tick (within the minute); when neither can go, the assigned member (the sender) gets F's task "Send the client: An update on
++// your file". The deal's timeline shows the message once sent. Any member who reaches the client may send it.
++import { z } from "zod";
++import { requireFundingClient } from "@/lib/data/lenders";
++import { queueClientMessage } from "@/lib/funding/templates";
++import { attempt, begin, dbFailure, fail, recordId } from "./common";
++import type { ActionResult } from "./result";
++
++const schema = z.object({ opportunity_id: recordId("Choose a deal") });
++
++export async function sendStatusUpdate(input: { opportunity_id: number }): Promise<ActionResult<{ queued: boolean }>> {
++  return attempt(async () => {
++    const { data, supabase, userId } = await begin(schema, input);
++    const { data: deal, error } = await supabase.from("opportunities").select("client_id, contact_id").eq("id", data.opportunity_id).maybeSingle();
++    if (error) throw dbFailure(error, "read the deal");
++    if (!deal) throw fail("Deal not found.");
++    await requireFundingClient(supabase, deal.client_id, "Status updates are for deals of clients on the funding pack.");
++    if (deal.contact_id === null) throw fail("Add a contact to this deal to send a status update.");
++    await queueClientMessage(supabase, {
++      client_id: deal.client_id,
++      contact_id: deal.contact_id,
++      opportunity_id: data.opportunity_id,
++      template: "status_update",
++      values: {},
++      due_at: new Date().toISOString(),
++      assignee_user_id: userId,
++    });
++    return { ok: true, data: { queued: true } };
++  });
++}
+diff --git a/src/lib/automation/describe.ts b/src/lib/automation/describe.ts
+index 33c625b..988f09a 100644
+--- a/src/lib/automation/describe.ts
++++ b/src/lib/automation/describe.ts
+@@ -46,20 +46,21 @@ export const REASON_TEXT: Record<string, string> = {
+   NO_CONTACT: "the run has no contact to send it to",
+   NO_PHONE: "they have no phone number",
+   NO_EMAIL: "they have no email address",
+   // a one-off message's outcome (Task 38, one-off.ts): never stored, said in the form
+   SEND_FAILED: "the message was not sent",
+   SEND_UNKNOWN: "it is not known whether the message was sent",
+   ALREADY_FAILED: "this message was not sent; open the form again to send a new one",
+   MISSING_VALUE: "a value in the message is empty",
+   UNKNOWN_PLACEHOLDER: "the message names a value that does not exist",
+   CLIENT_COPY_CLAIM: "the message breaks the funding copy rules",
++  UNKNOWN_TEMPLATE: "the message's template no longer exists", // a queued funding or credit-repair client message (Task 72)
+   CARD_NUMBER: "the message holds a card or Social Security number",
+   REG_Z_TERM: "a marketing message cannot name payment terms",
+   REVENUE_PROMISE: "the message promises results",
+   TEXT_TOO_LONG: "the text is longer than 1,600 characters",
+   PURPOSE_MISSING: "the message is not marked marketing or transactional",
+   CONNECTION_MISSING: "nothing is connected to send this",
+   CONNECTION_INVALID: "the connection needs to be renewed",
+   TWILIO_21610: "they unsubscribed from texts",
+   // the client's own texting account (Task 27): the words name no provider (the run log is read by staff in client terms)
+   TWILIO_21211: "the phone number is not a valid number",
+diff --git a/src/lib/automation/one-off.ts b/src/lib/automation/one-off.ts
+index 9ccfcb4..6d515bf 100644
+--- a/src/lib/automation/one-off.ts
++++ b/src/lib/automation/one-off.ts
+@@ -5,20 +5,21 @@
+ // here, never messages.body (the stored copy is masked, and for a status-only client's payment request it leaves out the link and amount,
+ // EN10). Reads go through the member's own session (row-level security, aal2); only message_begin, the send and message_finish use the
+ // service role, through the scopedDb the caller gives.
+ import "server-only";
+ import { dbFailure, fail } from "@/lib/actions/common";
+ import type { ActionResult } from "@/lib/actions/result";
+ import { type EmailSender, emailSenderFor } from "@/lib/connectors/email";
+ import { type SmsSender, smsSenderFor } from "@/lib/connectors/sms";
+ import { recordCarrierOptOut } from "@/lib/connectors/twilio/sms";
+ import type { Json, Tables } from "@/lib/database.types";
++import type { ContentClass } from "@/lib/funding/templates";
+ import { formatDateTime } from "@/lib/format";
+ import type { createServerSupabase } from "@/lib/supabase/server";
+ import type { ScopedDb } from "@/lib/sync/scoped-db";
+ import { clientCopyProblem, contentCheck, isStatusOnly } from "./content";
+ import { reasonText } from "./describe";
+ import { classify, DbError, ProviderError } from "./errors";
+ import { connectionProviders } from "./needs";
+ import { type PlaceholderContext, renderText } from "./placeholders";
+ import { connectionFailed } from "./step";
+ 
+@@ -74,26 +75,30 @@ export async function recipientOf(supabase: Supabase, contactId: number): Promis
+   }
+   if (!to) throw fail("Contact not found.");
+   return to;
+ }
+ 
+ export type OneOff = {
+   channel: Channel;
+   subject: string; // email only
+   body: string; // authored: placeholders allowed, the same renderer as workflows
+   requestId: string;
+-  userId: string;
++  userId: string | null; // null: the engine's own send (Task 72), which is no team reply
+   // values the caller holds for this message only, read as {{event.<name>}} and {{invoice.pay_link}} (vars.pay_link); `masked` replaces
+   // them in the stored copy
+   values?: Record<string, string>;
+   masked?: Record<string, string>;
+-  contentClass?: "status"; // a status-only client's text (gate 2a): a status message
++  contentClass?: ContentClass; // a status-only client's text (gate 2a): status unless the caller says
++  // Task 72: subject and body are final text (F's templates, filled by renderTemplate): no placeholders are read and the copy rules are
++  // not run on them, since the caller checked the template and the staff-typed values (messageProblems, EF7), never a record's name
++  rendered?: boolean;
++  sendAnyway?: boolean; // default true (review M7: a member's own send); false: a closed day holds it too (Task 72)
+ };
+ 
+ /** sent: the sender took it (demo: a demo agency, nothing sent); a lost outcome is `unknown`. */
+ export type OneOffResult =
+   | { ok: true; status: string; messageId: number }
+   | { ok: false; code: string; key?: string; until?: string; emailInstead: boolean };
+ 
+ const refused = (code: string, extra: { key?: string; until?: string; emailInstead?: boolean } = {}): Extract<OneOffResult, { ok: false }> => ({ ok: false, code, emailInstead: false, ...extra });
+ 
+ function context(to: Recipient, values: Record<string, string>): PlaceholderContext {
+@@ -125,23 +130,23 @@ function render(texts: { subject: string; body: string }, ctx: PlaceholderContex
+ }
+ 
+ type Senders = { sms?: SmsSender | null; email?: EmailSender | null };
+ 
+ // Everything decided before the database is asked (review M1: requestPayment runs it with a stand-in link before it makes a real one): the
+ // copy rules, the placeholders, the content gate, the length and a connected sender.
+ function prepare(db: ScopedDb, to: Recipient, message: OneOff, senders: Senders) {
+   const { channel } = message;
+   const texts = { subject: channel === "email" ? message.subject : "", body: message.body };
+   const statusOnly = isStatusOnly(to.client.pack_key);
+-  if (statusOnly && Object.values(texts).some((text) => clientCopyProblem(text))) return refused("CLIENT_COPY_CLAIM");
++  if (statusOnly && !message.rendered && Object.values(texts).some((text) => clientCopyProblem(text))) return refused("CLIENT_COPY_CLAIM");
+   const values = message.values ?? {};
+-  const out = render(texts, context(to, values));
++  const out = message.rendered ? { ok: true as const, ...texts } : render(texts, context(to, values));
+   if (!out.ok) return refused(out.code, { key: out.key });
+   const stored = message.masked ? render(texts, context(to, { ...values, ...message.masked })) : out;
+   if (!stored.ok) return refused(stored.code, { key: stored.key });
+   const gate = { channel, purpose: "transactional" as const, firstSms: false, businessName: to.client.name };
+   for (const text of [out.subject, out.body]) {
+     const check = contentCheck(text, gate);
+     if (!check.ok) return refused(check.code);
+   }
+   if (channel === "sms" && out.body.length > SMS_MAX) return refused("TEXT_TOO_LONG");
+ 
+@@ -169,21 +174,21 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
+ 
+   const send = {
+     channel,
+     purpose: "transactional",
+     ...(statusOnly && channel === "sms" && { content_class: message.contentClass ?? "status" }),
+     provider: provider ?? "demo",
+     subject: channel === "email" ? stored.subject : null,
+     body: stored.body,
+     request_id: message.requestId,
+     user_id: message.userId,
+-    send_anyway: true, // review M7 (EN187): a member's own send is not held by a closed day; quiet hours, consent and caps still apply
++    send_anyway: message.sendAnyway ?? true, // review M7 (EN187): a member's own send is not held by a closed day; quiet hours, consent and caps still apply
+   };
+   const { data, error } = await db.rpc("message_begin", { p_contact_id: to.contactId, p_send: send as Json });
+   if (error) throw new DbError("check the sending rules", error.code);
+   const begun = data as { go?: boolean; existing?: string; message_id?: number; first_sms?: boolean; to?: string; decision?: string; reason?: string; until?: string; fallback?: string };
+   if (begun.existing === "failed") return refused("ALREADY_FAILED");
+   if (begun.existing === "unknown") return refused("SEND_UNKNOWN"); // review M3: a lost send is never "Sent."
+   if (begun.existing) return { ok: true, status: begun.existing, messageId: begun.message_id! };
+   if (!begun.go) {
+     const reason = begun.reason ?? "GATE_ERROR";
+     const offer = channel === "sms" && (begun.decision === "hold" ? HOLD_EMAIL_OK.has(reason) : begun.fallback === "email");
+diff --git a/src/lib/automation/run.ts b/src/lib/automation/run.ts
+index 6aac9a5..58dad6b 100644
+--- a/src/lib/automation/run.ts
++++ b/src/lib/automation/run.ts
+@@ -1,43 +1,46 @@
+ // The engine tick (spec 4.2): POST /api/engine (Task 10) and the kick call runEngine. Until its budget is used it matches queued events to
+ // workflows, fires due schedules, runs the connections' due polls (polls.ts, Task 20), claims due runs (a 120 s lease each, one run per
+ // contact) and walks each claimed run one step (step.ts). Each of those is its own short transaction: the claim never stays open across
+ // a step, and no step function stays open across a provider call. A round that claims, starts and polls nothing ends the tick.
+ // Not "server-only": the route and the integration tests import it. Service-role access is through scopedDb, one per run's or polled
+ // connection's client, except the cross-client claim functions (ruling 53: engine_match_round, engine_fire_schedules, engine_claim_polls,
+-// engine_claim, engine_due_alerts, signing_due_reminders) and the read of the run's client's own row by its id
++// engine_claim, engine_due_alerts, signing_due_reminders, engine_claim_client_messages) and the read of the run's client's own row by its id
+ // (tests/unit/admin-client-guard.test.ts pins this list).
+ import type { SupabaseClient } from "@supabase/supabase-js";
+ import type { Database, Tables } from "@/lib/database.types";
+ import type { CalendarProvider } from "@/lib/connectors/calendar";
+ import type { EmailSender } from "@/lib/connectors/email";
+ import type { SmsSender } from "@/lib/connectors/sms";
+ import type { PaymentRegistry } from "@/lib/payments/provider";
+ import { scopedDb, type ScopedDb } from "@/lib/sync/scoped-db";
+ import { isStatusOnly } from "./content";
+ import { parseDefinition, type WorkflowDefinition } from "./definition";
+ import { classify, DbError } from "./errors";
+ import { appUrl } from "@/lib/app-url";
+ import { emailSenderFor } from "@/lib/connectors/email";
+ import { remindSigner } from "@/lib/signing/mail";
++import { sendClientMessage } from "@/lib/connectors/client-messages";
+ import { type SafePost, safePost } from "./net";
+ import { POLL_BATCH, POLL_MIN_BUDGET_MS, pollSpec } from "./polls";
+ import { publishErrors, RUN_CHECKS } from "./publish-check";
+ import { type ClientFacts, connectionFailed, failRun, failureCode, runStep } from "./step";
+ 
+ // R46 budget, spec 4.2: the cron tick's budget, the kick's, runs claimed per round, events matched per round (the matcher's own cap,
+ // Task 7: a round that reads this many may have left more behind).
+ export const ENGINE_BUDGET_MS = 35_000;
+ export const KICK_BUDGET_MS = 8_000;
+ export const CLAIM_BATCH = 25;
+ export const EVENT_BATCH = 50;
+ export const REMINDER_BATCH = 20; // signing reminders claimed per tick [A]
++export const CLIENT_MESSAGE_BATCH = 10; // funding and credit-repair client messages claimed per tick (Task 72)
++const CLIENT_MESSAGE_TRIES = 5; // [A] claims of one message that end with no outcome before it becomes the staff task
+ const REMINDER_MS = 1_000; // the budget one reminder is given [A]: a tick claims no more than its time left allows
+ 
+ // The senders. Each connector task defines the interface it first needs: EmailSender lives in src/lib/connectors/email.ts (Task 21),
+ // SmsSender in src/lib/connectors/sms.ts (Task 27). A sender given here (tests) replaces the client's own.
+ export type { SmsSender } from "@/lib/connectors/sms";
+ // Calendar given here (tests) replaces the client's own (Google Calendar, Task 22); a payments registry the client's default provider (Task 24)
+ export type Providers = { email?: EmailSender; sms?: SmsSender; calendar?: CalendarProvider; payments?: PaymentRegistry };
+ 
+ export type EngineDeps = {
+   admin: SupabaseClient<Database>;
+@@ -175,24 +178,53 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
+     const claimed = await rows(admin.rpc("engine_claim", { p_limit: CLAIM_BATCH }), "claim runs");
+     totals.events += matched.length;
+     totals.started += matched.length + fired.length;
+     totals.steps += claimed.length;
+     await Promise.all(claimed.map(step));
+     // Runs just started may have been claimed by another tick, or be waiting on its claim lock: one more round, rather than leave them
+     // to the next tick. A full batch of events that started nothing (common: EN39) may hide a lead behind it, so a round that read one
+     // goes on too (speed to lead, CW-2.2). A poll may have queued events: one more round matches them.
+     if (claimed.length === 0 && matched.length === 0 && fired.length === 0 && polled.length === 0 && read < EVENT_BATCH) break;
+   }
++  if (Date.now() < deadline) await clientMessages();
+   if (Date.now() < deadline) await reminders();
+   if (alertEmails) await alerts(alertEmails);
+   return totals;
+ 
++  // Funding and credit-repair client messages (Task 72): the due ones claimed across clients (a 120 s lease each), then each sent through
++  // its client's own scoped client (connectors/client-messages.ts). A send that stops before its outcome is recorded keeps its lease and is
++  // tried again (message_begin answers a request already made, so nothing goes twice); after CLIENT_MESSAGE_TRIES it becomes the staff
++  // task. Logs are codes and ids.
++  async function clientMessages() {
++    let due: Tables<"client_messages">[];
++    try {
++      due = await rows(admin.rpc("engine_claim_client_messages", { p_limit: CLIENT_MESSAGE_BATCH }), "claim the client messages");
++    } catch (error) {
++      return log.error("engine: client messages could not be claimed", { code: failureCode(error) });
++    }
++    for (const row of due) {
++      if (Date.now() >= deadline) break; // the rest wait for their lease to run out
++      const db = scopedDb(admin, row.client_id);
++      const ids = { clientId: row.client_id, clientMessageId: row.id };
++      try {
++        const client = await once(clients, row.client_id, () => readClient(admin, db, row.client_id));
++        await sendClientMessage({ db, providers, client }, row);
++      } catch (error) {
++        const code = failureCode(error);
++        log.error("engine: a client message stopped", { code, ...ids });
++        if (row.attempts < CLIENT_MESSAGE_TRIES) continue;
++        const gave = await db.rpc("client_message_done", { p_id: row.id, p_lock: row.locked_until!, p_status: "task", p_message_id: null as never, p_reason: code });
++        if (gave.error) log.error("engine: a client message could not be given to staff", { code: `DB_${gave.error.code}`, ...ids });
++      }
++    }
++  }
++
+   // Documents & Contracts (Task 84b): the signing reminders due, claimed once each across clients (signing_due_reminders sets their time
+   // first, so each due slot is used at most once, even when the email does not go), then each sent through its client's own scoped client:
+   // a reminder, or the request email again when it was held. A client in the demo agency sends nothing. One reminder never fails the tick;
+   // logs are codes and ids, never the address, the name or the link.
+   async function reminders() {
+     const limit = Math.min(REMINDER_BATCH, Math.floor((deadline - Date.now()) / REMINDER_MS));
+     if (limit < 1) return;
+     let due: { client_id: number; signer_id: number }[];
+     try {
+       due = await rows(admin.rpc("signing_due_reminders", { p_limit: limit }), "claim the signing reminders");
+diff --git a/src/lib/connectors/client-messages.ts b/src/lib/connectors/client-messages.ts
+new file mode 100644
+index 0000000..5728dd2
+--- /dev/null
++++ b/src/lib/connectors/client-messages.ts
+@@ -0,0 +1,100 @@
++// A funding or credit-repair client's message to its customer, queued by F's queueClientMessage (src/lib/funding/templates.ts) and sent by
++// the engine's tick (engine Task 72). The order (EF7): F's claims check on the template and the staff-typed values (messageProblems, never
++// on the rendered text, so a contact named "Claude" still gets it), then renderTemplate with the business and the first name from the
++// records, then the one-off send (one-off.ts: the content gate on the rendered text, message_begin and the send gate, the send,
++// message_finish and the timeline line). A text first when the contact has a phone (gate 2a: GoHighLevel only, the message's content
++// class, a contact with a deal); a hold waits for the gate's time (quiet hours, closed days, caps); a refused text goes by email; when
++// neither can go the message becomes the same "Send the client: ..." task F gives staff. A lost outcome counts as sent and never goes again.
++import "server-only";
++import { createHash } from "node:crypto";
++import { type OneOff, type OneOffResult, type Recipient, sendOneOff } from "@/lib/automation/one-off";
++import { DbError } from "@/lib/automation/errors";
++import type { Providers } from "@/lib/automation/run";
++import type { ClientFacts } from "@/lib/automation/step";
++import type { Tables } from "@/lib/database.types";
++import { CLIENT_TEMPLATES, messageProblems, renderTemplate, type TemplateKey } from "@/lib/funding/templates";
++import type { ScopedDb } from "@/lib/sync/scoped-db";
++
++export type ClientMessageOutcome = "sent" | "held" | "task";
++type Row = Tables<"client_messages">;
++
++// One message per row and channel, whichever tick sends it: message_begin answers an earlier request instead of sending again.
++function requestId(row: Row, channel: "sms" | "email"): string {
++  const h = createHash("sha256").update(`client-message:${row.client_id}:${row.id}:${channel}`).digest("hex");
++  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${(8 | (parseInt(h[16]!, 16) & 3)).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
++}
++
++const strings = (values: unknown): Record<string, string> =>
++  typeof values === "object" && values !== null && !Array.isArray(values)
++    ? Object.fromEntries(Object.entries(values).filter((entry): entry is [string, string] => typeof entry[1] === "string"))
++    : {};
++
++/** Sends one claimed message (or holds it, or makes the task) and records the outcome under the claim's lease. */
++export async function sendClientMessage(
++  ctx: { db: ScopedDb; providers: Providers; client: ClientFacts & { demo: boolean } },
++  row: Row,
++): Promise<ClientMessageOutcome> {
++  const { db, providers, client } = ctx;
++  async function done(status: ClientMessageOutcome, messageId: number | null, reason: string | null, until?: string): Promise<ClientMessageOutcome> {
++    const { error } = await db.rpc("client_message_done", {
++      p_id: row.id,
++      p_lock: row.locked_until!,
++      p_status: status,
++      // the generated types call every argument required; these may be null
++      p_message_id: messageId as number,
++      p_reason: reason as string,
++      p_until: until,
++    });
++    if (error) throw new DbError("record the client message", error.code);
++    return status;
++  }
++
++  if (!Object.hasOwn(CLIENT_TEMPLATES, row.template)) return done("task", null, "UNKNOWN_TEMPLATE");
++  const template = row.template as TemplateKey;
++  const values = strings(row.values);
++  if (messageProblems(template, values).length > 0) return done("task", null, "CLIENT_COPY_CLAIM");
++
++  const { data: contact, error } = await db.select("contacts", "first_name, last_name, email, phone").eq("id", row.contact_id).maybeSingle();
++  if (error) throw new DbError("read the contact", error.code);
++  if (!contact) return done("task", null, "NO_CONTACT");
++  const person = contact as { first_name: string | null; last_name: string | null; email: string | null; phone: string | null };
++  let text: { subject: string; body: string };
++  try {
++    text = renderTemplate(template, { ...values, business: client.name, first_name: person.first_name?.trim() ?? "" });
++  } catch {
++    return done("task", null, "MISSING_VALUE");
++  }
++
++  const to: Recipient = {
++    clientId: row.client_id,
++    contactId: row.contact_id,
++    client: { name: client.name, timezone: client.timezone, booking_url: client.bookingUrl, review_url: client.reviewUrl, pack_key: client.packKey, demo: client.demo },
++    contact: { first_name: person.first_name, last_name: person.last_name, email: person.email?.trim() || null },
++    location: client.location,
++    settings: client.settings,
++  };
++  const message = (channel: "sms" | "email"): OneOff => ({
++    channel,
++    subject: text.subject,
++    body: text.body,
++    requestId: requestId(row, channel),
++    userId: null,
++    contentClass: row.content_class as OneOff["contentClass"],
++    rendered: true,
++    sendAnyway: false, // the engine's send waits for a closed day to end
++  });
++  // the outcome of one try, or null when the next way should be tried
++  const outcome = (result: OneOffResult, last: boolean): Promise<ClientMessageOutcome> | null => {
++    if (result.ok) return done("sent", result.messageId, null);
++    if (result.code === "SEND_UNKNOWN") return done("sent", null, "SEND_UNKNOWN"); // it may have gone: never sent again
++    // a text whose contact's zone is unknown would be held a day at a time for good: the email goes instead
++    if (result.until && result.code !== "ZONE_NEEDED") return done("held", null, result.code, result.until);
++    return last ? done("task", null, result.code) : null;
++  };
++
++  if (person.phone) {
++    const texted = outcome(await sendOneOff(db, to, message("sms"), { sms: providers.sms }), false);
++    if (texted) return texted;
++  }
++  return outcome(await sendOneOff(db, to, message("email"), { email: providers.email }), true)!;
++}
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index 76a4afa..39d18a1 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -418,20 +418,52 @@ isOneToOne: true
+       columns: ["client_id","user_id"]
+ isOneToOne: false
+       referencedRelation: "client_assignments"
+       referencedColumns: ["client_id","user_id"]
+     },{
+       foreignKeyName: "client_grants_client_id_fkey"
+       columns: ["client_id"]
+ isOneToOne: false
+       referencedRelation: "clients"
+       referencedColumns: ["id"]
++    }
++                  ]
++                },"client_messages": {
++                  Row: {
++                    "assignee_user_id": string | null,"attempts": number,"client_id": number,"contact_id": number,"content_class": string,"created_at": string,"due_at": string,"fallback_title": string,"id": number,"locked_until": string | null,"message_id": number | null,"opportunity_id": number | null,"reason_code": string | null,"status": string,"task_id": number | null,"template": string,"updated_at": string,"values": NonNullable<Json>
++                  }
++                  ComputedFields: never
++                  Insert: {
++                    "assignee_user_id"?: string | null,"attempts"?: number,"client_id": number,"contact_id": number,"content_class": string,"created_at"?: string,"due_at": string,"fallback_title": string,"id"?: never,"locked_until"?: string | null,"message_id"?: number | null,"opportunity_id"?: number | null,"reason_code"?: string | null,"status"?: string,"task_id"?: number | null,"template": string,"updated_at"?: string,"values"?: NonNullable<Json>
++                  }
++                  Update: {
++                    "assignee_user_id"?: string | null,"attempts"?: number,"client_id"?: number,"contact_id"?: number,"content_class"?: string,"created_at"?: string,"due_at"?: string,"fallback_title"?: string,"id"?: never,"locked_until"?: string | null,"message_id"?: number | null,"opportunity_id"?: number | null,"reason_code"?: string | null,"status"?: string,"task_id"?: number | null,"template"?: string,"updated_at"?: string,"values"?: NonNullable<Json>
++                  }
++                  Relationships: [
++                    {
++      foreignKeyName: "client_messages_client_id_contact_id_fkey"
++      columns: ["client_id","contact_id"]
++isOneToOne: false
++      referencedRelation: "contacts"
++      referencedColumns: ["client_id","id"]
++    },{
++      foreignKeyName: "client_messages_client_id_fkey"
++      columns: ["client_id"]
++isOneToOne: false
++      referencedRelation: "clients"
++      referencedColumns: ["id"]
++    },{
++      foreignKeyName: "client_messages_client_id_opportunity_id_fkey"
++      columns: ["client_id","opportunity_id"]
++isOneToOne: false
++      referencedRelation: "opportunities"
++      referencedColumns: ["client_id","id"]
+     }
+                   ]
+                 },"client_plans": {
+                   Row: {
+                     "addons": (string)[],"ai_tier": string | null,"client_id": number,"created_at": string,"internal": boolean,"plan_key": string | null,"updated_at": string,"updated_by": string | null
+                   }
+                   ComputedFields: never
+                   Insert: {
+                     "addons"?: (string)[],"ai_tier"?: string | null,"client_id": number,"created_at"?: string,"internal"?: boolean,"plan_key"?: string | null,"updated_at"?: string,"updated_by"?: string | null
+                   }
+@@ -2296,20 +2328,26 @@ isOneToOne: false
+ { Args: { "p_client_ids": (number)[] }; Returns: {
+               "all_modules": boolean,"client_id": number,"modules": (string)[],"usage": Json
+             }[]
+                            },
+ "client_fee_default_set":
+ { Args: { "p_client_id": number,"p_fee_bp": number }; Returns: undefined
+                            },
+ "client_internal_set":
+ { Args: { "p_client_id": number,"p_internal": boolean }; Returns: undefined
+                            },
++"client_message_done":
++{ Args: { "p_client_id": number,"p_id": number,"p_lock": string,"p_message_id": number,"p_reason": string,"p_status": string,"p_until"?: string }; Returns: boolean
++                           },
++"client_message_queue":
++{ Args: { "p_assignee": string,"p_client_id": number,"p_contact_id": number,"p_content_class": string,"p_due_at": string,"p_fallback_title": string,"p_opportunity_id": number,"p_template": string,"p_values": Json }; Returns: number
++                           },
+ "client_module_on":
+ { Args: { "p_client_id": number,"p_module": string }; Returns: boolean
+                            },
+ "client_plan_set":
+ { Args: { "p_addons": (string)[],"p_ai_tier": string,"p_client_id": number,"p_plan_key": string,"p_use_plan_fee": boolean }; Returns: boolean
+                            },
+ "client_powers":
+ { Args: { "p_client_id": number }; Returns: {
+               "admin": boolean,"money": boolean,"vault": boolean
+             }[]
+@@ -2450,20 +2488,47 @@ isOneToOne: false
+ "visit_no": number,
+ "wait": NonNullable<Json>,
+ "workflow_id": number
+             }[]
+                           SetofOptions: {
+         from: "*"
+         to: "enrollments"
+         isOneToOne: false
+         isSetofReturn: true
+       } },
++"engine_claim_client_messages":
++{ Args: { "p_limit": number }; Returns: {
++              "assignee_user_id": string | null,
++"attempts": number,
++"client_id": number,
++"contact_id": number,
++"content_class": string,
++"created_at": string,
++"due_at": string,
++"fallback_title": string,
++"id": number,
++"locked_until": string | null,
++"message_id": number | null,
++"opportunity_id": number | null,
++"reason_code": string | null,
++"status": string,
++"task_id": number | null,
++"template": string,
++"updated_at": string,
++"values": NonNullable<Json>
++            }[]
++                          SetofOptions: {
++        from: "*"
++        to: "client_messages"
++        isOneToOne: false
++        isSetofReturn: true
++      } },
+ "engine_claim_polls":
+ { Args: { "p_limit": number }; Returns: {
+               "account_ref": string | null,
+ "client_id": number,
+ "connected_by": string | null,
+ "created_at": string,
+ "id": number,
+ "last_error_code": string | null,
+ "next_poll_at": string | null,
+ "poll_cursor": string | null,
+diff --git a/src/lib/funding/templates.ts b/src/lib/funding/templates.ts
+index 3a2b58d..d098576 100644
+--- a/src/lib/funding/templates.ts
++++ b/src/lib/funding/templates.ts
+@@ -63,40 +63,60 @@ const STAFF_TYPED = ["stip"] as const;
+ export const messageProblems = (key: TemplateKey, values: Record<string, string>, ctx?: ClaimContext): string[] => {
+   const { subject, body } = CLIENT_TEMPLATES[key];
+   const texts = [subject, body, ...STAFF_TYPED.flatMap((name) => values[name] ?? [])];
+   return [...new Set(texts.flatMap((text) => claimProblems(text, ctx)))];
+ };
+ 
+ // The /d/ page's strings live in link-copy.ts, which imports nothing that holds the claims check's word lists, so the page's own script
+ // does not carry them; they are re-exported here for the server code and the claims test.
+ export { LINK_COPY } from "./link-copy";
+ 
+-// The seam (spec §2): until the automation engine ships, a client message is a dated task, and a person sends it from their own email or
+-// phone; the deal's link panel shows the body with a Copy button. Only the subject is filled, so the caller need not hold the link (its
+-// token is shown once and never stored) and the task title never carries it. A claims problem in the staff-typed values comes back
+-// as the action's failure, before anything is written. After the engine ships, this is where a send is queued
+-// (its plan's Task 72 changes this body only).
++// The seam (spec §2). A message whose template needs the document link, or that has no contact, is a dated task, and a person sends it from
++// their own email or phone; the deal's link panel shows the body with a Copy button (EN1: the link's token is shown once and never stored).
++// Every other message is queued for the automation engine (engine Task 72: client_message_queue, without any link), which sends it within
++// the texting rules and makes this same task when it cannot. Only the subject is filled, so the caller need not hold the link and the
++// task title never carries it. A claims problem in the staff-typed values comes back as the action's failure, before anything is written.
+ export async function queueClientMessage(
+   supabase: Supabase,
+   input: {
+     client_id: number;
+     contact_id: number | null;
+     opportunity_id: number | null;
+     template: TemplateKey;
+     values: Record<string, string>;
+     due_at: string;
+     assignee_user_id: string;
+   },
+ ): Promise<void> {
+   const problem = messageProblems(input.template, input.values)[0];
+   if (problem) throw fail(problem);
+-  const subject = fill(CLIENT_TEMPLATES[input.template].subject, input.values);
++  const template = CLIENT_TEMPLATES[input.template];
++  const subject = fill(template.subject, input.values);
++  if (input.contact_id !== null && !template.body.includes("{link}")) {
++    const values = Object.fromEntries(Object.entries(input.values).filter(([name]) => name !== "link"));
++    const { error } = await supabase.rpc("client_message_queue", {
++      p_client_id: input.client_id,
++      p_contact_id: input.contact_id,
++      p_opportunity_id: input.opportunity_id as number, // the generated types call every argument required; the deal may be none
++      p_template: input.template,
++      p_content_class: template.content_class,
++      p_values: values,
++      p_fallback_title: `Send the client: ${subject}`.slice(0, 200), // the column's limit
++      p_due_at: input.due_at,
++      p_assignee: input.assignee_user_id,
++    });
++    if (error) {
++      console.error("could not queue the client message", { code: error.code, message: error.message });
++      throw fail("Could not queue the message. Please try again.");
++    }
++    return;
++  }
+   const { error } = await supabase.from("tasks").insert({
+     client_id: input.client_id,
+     contact_id: input.contact_id,
+     opportunity_id: input.opportunity_id,
+     title: `Send the client: ${subject}`,
+     due_at: input.due_at,
+     assignee_user_id: input.assignee_user_id,
+   });
+   if (error) {
+     // Code and message only, as dbFailure logs them (that helper is server-only, see the top of this file).
+diff --git a/supabase/migrations/20261014055449_client_messages.sql b/supabase/migrations/20261014055449_client_messages.sql
+new file mode 100644
+index 0000000..3c24cc6
+--- /dev/null
++++ b/supabase/migrations/20261014055449_client_messages.sql
+@@ -0,0 +1,200 @@
++-- Automation engine Task 72: F's reminder seam goes live. queueClientMessage (src/lib/funding/templates.ts) queues a funding or
++-- credit-repair client's message here instead of adding a task, unless the template needs the document link (EN1: the link's token is
++-- never stored) or there is no contact; the engine sends it (text first through GoHighLevel within gate 2a, else email) through
++-- message_begin and message_finish (Task 38), and anything it cannot send becomes the same "Send the client: ..." task F gives staff.
++--  * public.client_messages: one queued message. values never hold a link (F returns the link once and keeps only its hash) nor a
++--    sensitive number (reject_sensitive); every row belongs to a status-only client, so rows are kept 5 years (EN2, EF47).
++--  * public.client_message_queue (members who reach the client, aal2).
++--  * public.engine_claim_client_messages / client_message_done (service role): the engine's claim (120 s lease, a paused or Deleted
++--    client skipped) and outcome (sent; held until a time; task, made once by engine_key 'client_message:<id>'). A sent message's
++--    timeline line goes on the deal too.
++--  * Task 38 review M4 (EN187): one-off messages left 'sending' (a process that died between message_begin and message_finish) become
++--    'unknown' after 15 minutes [A], every 5 minutes, 500 a run: never sent again, and still counted by the gate (they may have gone).
++-- private.send_gate and call_record are not touched.
++
++-- ---------------------------------------------------------------- the table
++
++create table public.client_messages (
++  id bigint generated always as identity primary key,
++  client_id bigint not null references public.clients (id) on delete cascade,
++  contact_id bigint not null,
++  opportunity_id bigint,
++  template text not null check (template ~ '^[a-z_]{1,40}$'),
++  content_class text not null check (content_class in ('status', 'document', 'stip', 'appointment')),
++  "values" jsonb not null default '{}'
++    check (jsonb_typeof("values") = 'object' and not "values" ? 'link' and octet_length("values"::text) <= 2000),
++  fallback_title text not null check (char_length(fallback_title) between 1 and 200),
++  assignee_user_id uuid references auth.users (id) on delete set null,
++  due_at timestamptz not null,
++  status text not null default 'queued' check (status in ('queued', 'sent', 'task')),
++  locked_until timestamptz,
++  -- claims since the last outcome: a send that keeps failing before any outcome becomes the task after 5 (TypeScript)
++  attempts int not null default 0,
++  message_id bigint,
++  task_id bigint,
++  reason_code text check (reason_code is null or reason_code ~ '^[A-Z0-9_]{1,64}$'),
++  created_at timestamptz not null default now(),
++  updated_at timestamptz not null default now(),
++  unique (client_id, id),
++  foreign key (client_id, contact_id) references public.contacts (client_id, id) on delete cascade,
++  foreign key (client_id, opportunity_id) references public.opportunities (client_id, id) on delete set null (opportunity_id)
++);
++comment on table public.client_messages is
++  'A funding or credit-repair client''s message the engine sends (Task 72): F''s templates, no link stored; the task is the fallback.';
++create index client_messages_due_idx on public.client_messages (due_at) where status = 'queued';
++create index client_messages_client_id_contact_id_idx on public.client_messages (client_id, contact_id);
++create index client_messages_client_id_opportunity_id_idx on public.client_messages (client_id, opportunity_id);
++create index client_messages_assignee_user_id_idx on public.client_messages (assignee_user_id);
++create trigger set_updated_at before update on public.client_messages for each row execute function private.set_updated_at();
++create trigger reject_sensitive before insert or update of "values" on public.client_messages
++  for each row execute function private.reject_sensitive('values');
++create trigger reject_sensitive_title before insert or update of fallback_title on public.client_messages
++  for each row execute function private.reject_sensitive('fallback_title');
++
++alter table public.client_messages enable row level security;
++revoke all on public.client_messages from anon, authenticated, service_role;
++grant select on public.client_messages to authenticated;
++grant select, insert, update, delete on public.client_messages to service_role;
++create policy client_messages_select on public.client_messages for select to authenticated
++  using (client_id = any (array(select private.accessible_client_ids())));
++
++-- ---------------------------------------------------------------- queue (members)
++
++-- A member who reaches the client queues one message for a contact of a status-only client; the assignee (of the fallback task) must
++-- work on the client (EN001). The template's text and values were checked by queueClientMessage (messageProblems) before this call.
++create function public.client_message_queue(p_client_id bigint, p_contact_id bigint, p_opportunity_id bigint, p_template text,
++                                            p_content_class text, p_values jsonb, p_fallback_title text, p_due_at timestamptz,
++                                            p_assignee uuid) returns bigint
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_id bigint;
++begin
++  perform private.require_client_access(p_client_id);
++  if (select auth.jwt() ->> 'aal') is distinct from 'aal2' then
++    raise exception 'MFA required' using errcode = '42501';
++  end if;
++  if not private.status_only_sms(p_client_id) then
++    raise exception 'client messages are for funding and credit-repair clients' using errcode = '22023';
++  end if;
++  if p_assignee is not null and p_client_id not in (select private.client_ids_of(p_assignee)) then
++    raise exception 'That person does not work on this client.' using errcode = 'EN001';
++  end if;
++  insert into public.client_messages (client_id, contact_id, opportunity_id, template, content_class, "values", fallback_title, assignee_user_id, due_at)
++  values (p_client_id, p_contact_id, p_opportunity_id, p_template, p_content_class, coalesce(p_values, '{}'), p_fallback_title, p_assignee, p_due_at)
++  returning id into v_id;
++  return v_id;
++end;
++$$;
++revoke execute on function public.client_message_queue(bigint, bigint, bigint, text, text, jsonb, text, timestamptz, uuid)
++  from public, anon, authenticated, service_role;
++grant execute on function public.client_message_queue(bigint, bigint, bigint, text, text, jsonb, text, timestamptz, uuid) to authenticated;
++
++-- ---------------------------------------------------------------- claim and outcome (service role)
++
++-- Due queued messages whose lease is free, of clients neither paused (messaging_settings.paused_reason) nor in Deleted (EN100), oldest
++-- first; each leased 120 s and its attempts counted. Cross-client (ruling 53): the engine route's tick only.
++create function public.engine_claim_client_messages(p_limit int) returns setof public.client_messages
++language plpgsql security definer set search_path = ''
++as $$
++begin
++  if p_limit is null or p_limit < 1 then
++    raise exception 'p_limit must be 1 or more' using errcode = '22023';
++  end if;
++  return query
++  with due as (
++    select m.id from public.client_messages m
++    where m.status = 'queued' and m.due_at <= now() and (m.locked_until is null or m.locked_until < now())
++      and not exists (select 1 from public.clients c where c.id = m.client_id and c.deleted_at is not null)
++      and not exists (select 1 from public.messaging_settings s where s.client_id = m.client_id and s.paused_reason is not null)
++    order by m.due_at, m.id
++    limit p_limit
++    for update of m skip locked
++  )
++  update public.client_messages m
++  set locked_until = now() + interval '120 seconds', attempts = m.attempts + 1
++  from due
++  where m.id = due.id
++  returning m.*;
++end;
++$$;
++revoke execute on function public.engine_claim_client_messages(int) from public, anon, authenticated, service_role;
++grant execute on function public.engine_claim_client_messages(int) to service_role;
++
++-- The outcome of one claimed message, under its lease (p_lock = the claimed locked_until; a stale lock changes nothing and answers false):
++-- 'sent' (p_message_id: the message; its timeline line goes on the deal too), 'held' (queued again for p_until), 'task' (the fallback
++-- task: fallback_title, due now, the assignee while they still work on the client, engine_key 'client_message:<id>', made once).
++create function public.client_message_done(p_client_id bigint, p_id bigint, p_lock timestamptz, p_status text, p_message_id bigint,
++                                           p_reason text, p_until timestamptz default null) returns boolean
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  m public.client_messages;
++  v_task bigint;
++begin
++  if p_status is null or p_status not in ('sent', 'held', 'task') or (p_status = 'held' and p_until is null) then
++    raise exception 'p_status must be sent, held (with p_until) or task' using errcode = '22023';
++  end if;
++  select * into m from public.client_messages x
++  where x.client_id = p_client_id and x.id = p_id and x.status = 'queued' and x.locked_until = p_lock
++  for update;
++  if not found then
++    return false;
++  end if;
++  if p_status = 'sent' then
++    update public.client_messages x set status = 'sent', message_id = p_message_id, reason_code = p_reason, locked_until = null
++    where x.id = m.id;
++    if p_message_id is not null and m.opportunity_id is not null then
++      update public.activities a set opportunity_id = m.opportunity_id
++      where a.client_id = p_client_id and a.contact_id = m.contact_id and a.type in ('sms', 'email') and a.opportunity_id is null
++        and a.body = jsonb_build_object('message_id', p_message_id);
++    end if;
++  elsif p_status = 'held' then
++    update public.client_messages x set due_at = p_until, reason_code = p_reason, locked_until = null, attempts = 0 where x.id = m.id;
++  else
++    insert into public.tasks (client_id, contact_id, opportunity_id, title, due_at, assignee_user_id, engine_key)
++    values (p_client_id, m.contact_id, m.opportunity_id, m.fallback_title, now(),
++            case when p_client_id in (select private.client_ids_of(m.assignee_user_id)) then m.assignee_user_id end,
++            'client_message:' || m.id)
++    on conflict (client_id, engine_key) do nothing
++    returning id into v_task;
++    if v_task is null then
++      select t.id into v_task from public.tasks t where t.client_id = p_client_id and t.engine_key = 'client_message:' || m.id;
++    end if;
++    update public.client_messages x set status = 'task', task_id = v_task, message_id = p_message_id, reason_code = p_reason, locked_until = null
++    where x.id = m.id;
++  end if;
++  return true;
++end;
++$$;
++revoke execute on function public.client_message_done(bigint, bigint, timestamptz, text, bigint, text, timestamptz)
++  from public, anon, authenticated, service_role;
++grant execute on function public.client_message_done(bigint, bigint, timestamptz, text, bigint, text, timestamptz) to service_role;
++
++-- ---------------------------------------------------------------- the daily trim (EN2, EF47)
++
++create function private.client_messages_trim() returns void
++language sql set search_path = ''
++as $$
++  delete from public.client_messages m where m.created_at < now() - interval '5 years';
++$$;
++revoke execute on function private.client_messages_trim() from public, anon, authenticated, service_role;
++select cron.schedule('client-messages-trim', '57 3 * * *', 'select private.client_messages_trim()');
++
++-- ---------------------------------------------------------------- Task 38 M4: one-off messages stuck in 'sending'
++
++create index messages_one_off_sending_idx on public.messages (created_at)
++  where status = 'sending' and enrollment_id is null and step_run_id is null;
++
++create function private.messages_stuck_sweep() returns void
++language sql set search_path = ''
++as $$
++  update public.messages m set status = 'unknown', error_code = 'INTERRUPTED'
++  where m.id in (select x.id from public.messages x
++                 where x.status = 'sending' and x.enrollment_id is null and x.step_run_id is null
++                   and x.created_at < now() - interval '15 minutes'
++                 order by x.created_at
++                 limit 500);
++$$;
++revoke execute on function private.messages_stuck_sweep() from public, anon, authenticated, service_role;
++select cron.schedule('messages-stuck', '*/5 * * * *', 'select private.messages_stuck_sweep()');
+diff --git a/supabase/tests/access.test.sql b/supabase/tests/access.test.sql
+index a730251..3eba050 100644
+--- a/supabase/tests/access.test.sql
++++ b/supabase/tests/access.test.sql
+@@ -121,20 +121,23 @@ insert into connections (client_id, provider) select id, 'google' from clients;
+ insert into messaging_settings (client_id) select id from clients;
+ -- the client's Twilio numbers (Task 27): one per client
+ insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+1312555' || lpad((id % 10000)::text, 4, '0'), 'PN' || md5(id::text) from clients;
+ -- calls (Task 83; written by call_record only): one per client, on its number
+ insert into calls (client_id, phone_number_id, provider, provider_call_id, direction) select client_id, id, 'twilio', 'CA' || md5(id::text), 'in' from phone_numbers;
+ -- Business Profile reviews (Task 31; written by the poll and the app's server code, the switch by review_auto_reply_set): a location, a
+ -- review and the switch per client
+ insert into review_locations (client_id, location_ref, title) select id, 'accounts/1/locations/' || id, 'Main St' from clients;
+ insert into reviews (client_id, location_ref, review_ref) select client_id, location_ref, location_ref || '/reviews/r' || id from review_locations;
+ insert into review_settings (client_id) select id from clients;
++-- client messages (Task 72; queued by client_message_queue, written by the engine): one per contact
++insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at)
++  select client_id, id, 'status_update', 'status', 'Send the client: An update on your file', now() from contacts;
+ -- do not disturb (Task 28b; written by contact_dnd_set, contact_dnd_auto and the opt-out functions only): one row per contact
+ insert into contact_dnd (client_id, contact_id, channel, source) select client_id, id, 'sms', 'manual' from contacts;
+ -- A2P registrations (Task 29; owners and admins write the form, the engine the rest): one per client
+ insert into a2p_registrations (client_id, form, brand_type) select id, '{}', 'standard' from clients;
+ -- team alerts (Task 82; a member reads only their own): A and B one each for SA, M and D (the staff, owner and admin checks), C one for M2
+ insert into notifications (client_id, user_id, text, engine_key)
+   select c.id, u.u::uuid, 'Alert', 'fixture:' || u.u from clients c
+   join (values ('A', '44444444-4444-4444-4444-444444444444'), ('A', '11111111-1111-1111-1111-111111111111'), ('A', '55555555-5555-5555-5555-555555555555'),
+                ('B', '44444444-4444-4444-4444-444444444444'), ('B', '11111111-1111-1111-1111-111111111111'), ('B', '55555555-5555-5555-5555-555555555555'),
+                ('C', '22222222-2222-2222-2222-222222222222')) u (n, u) on u.n = c.name;
+diff --git a/supabase/tests/client_messages.test.sql b/supabase/tests/client_messages.test.sql
+new file mode 100644
+index 0000000..d61f59e
+--- /dev/null
++++ b/supabase/tests/client_messages.test.sql
+@@ -0,0 +1,167 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(27);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
++-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
++-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
++-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Client messages (engine Task 72): the queue, the claim, the outcome, the trim and Task 38's stuck sweep. Fixtures (superuser; rolled
++-- back at the end), clients back-dated one day (EF10):
++-- M = owner of agency 1   S = staff of agency 1, assigned to F   S0 = staff of agency 1, assigned to nothing   O = outsider (no agency)
++-- F: funding client (pack funding), contact fk with a deal fd. P: funding client, paused, contact pk with one due message.
++-- A: a client on no pack (not status-only), contact ak.
++insert into auth.users (id) values
++  ('11111111-1111-1111-1111-111111111111'),
++  ('33333333-3333-3333-3333-333333333333'),
++  ('44444444-4444-4444-4444-444444444444'),
++  ('77777777-7777-7777-7777-777777777777');
++insert into agencies (name) values ('agency-1');
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, v.r from agencies a
++  join (values ('11111111-1111-1111-1111-111111111111', 'owner'), ('44444444-4444-4444-4444-444444444444', 'staff'),
++               ('77777777-7777-7777-7777-777777777777', 'staff')) v (u, r) on true;
++insert into clients (agency_id, name, pack_key, timezone, created_at)
++  select a.id, v.c, v.p, 'America/Chicago', now() - interval '1 day' from agencies a
++  join (values ('F', 'funding'), ('P', 'funding'), ('A', null)) v (c, p) on true;
++insert into client_assignments (agency_id, client_id, user_id)
++  select c.agency_id, c.id, '44444444-4444-4444-4444-444444444444' from clients c where c.name = 'F';
++insert into contacts (client_id, first_name, phone) select id, lower(name) || 'k', '+13125550111' from clients;
++insert into pipelines (client_id, key, name) select id, 'sales', 'Sales' from clients where name = 'F';
++insert into pipeline_stages (client_id, pipeline_id, key, name, kind, position) select client_id, id, 'new', 'New', 'open', 0 from pipelines;
++insert into opportunities (client_id, pipeline_id, stage_id, contact_id, name)
++  select s.client_id, s.pipeline_id, s.id, k.id, 'Deal' from pipeline_stages s join contacts k on k.client_id = s.client_id;
++insert into messaging_settings (client_id, paused_reason) select id, 'Paused for a check' from clients where name = 'P';
++insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at)
++  select client_id, id, 'status_update', 'status', 'Send the client: An update on your file', now() - interval '1 minute' from contacts where first_name = 'pk';
++
++create temp table fx as
++select (select id from clients where name = 'F') as f, (select id from clients where name = 'P') as p, (select id from clients where name = 'A') as a,
++       (select id from contacts where first_name = 'fk') as fk, (select id from contacts where first_name = 'ak') as ak,
++       (select id from opportunities) as fd;
++grant select on fx to authenticated, service_role;
++create temp table claimed (id bigint, client_id bigint, locked_until timestamptz);
++grant select, insert, delete on claimed to service_role;
++
++-- done_as_task(): client_message_done(..., 'task', ...) twice with the claimed lock; how many tasks carry the message's engine_key
++create function pg_temp.done_as_task() returns int language plpgsql as $$
++declare c claimed;
++begin
++  select * into c from claimed limit 1;
++  perform client_message_done(c.client_id, c.id, c.locked_until, 'task', null, 'NO_CONSENT');
++  perform client_message_done(c.client_id, c.id, c.locked_until, 'task', null, 'NO_CONSENT');
++  return (select count(*)::int from tasks t where t.engine_key = 'client_message:' || c.id);
++end;
++$$;
++grant execute on function pg_temp.done_as_task() to service_role;
++
++-- ---------------------------------------------------------------- the table
++
++select throws_ok($$insert into client_messages (client_id, contact_id, template, content_class, "values", fallback_title, due_at)
++                   select f, fk, 'status_update', 'status', '{"link":"https://x/d/t"}', 't', now() from fx$$,
++                 '23514', null, 'a stored client message can never hold a link');
++select throws_ok($$insert into client_messages (client_id, contact_id, template, content_class, "values", fallback_title, due_at)
++                   select f, fk, 'status_update', 'status', '{"stip":"SSN 123-45-6789"}', 't', now() from fx$$,
++                 'CR020', null, 'nor a sensitive number');
++select throws_ok($$insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at)
++                   select f, fk, 'status_update', 'offer', 't', now() from fx$$,
++                 '23514', null, 'a message is status, document, stip or appointment only (no offer by text, FR80)');
++
++-- ---------------------------------------------------------------- queue
++
++set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
++set local role authenticated;
++select ok(client_message_queue((select f from fx), (select fk from fx), (select fd from fx), 'status_update', 'status', '{}',
++                               'Send the client: An update on your file', now(), '44444444-4444-4444-4444-444444444444') is not null,
++          'staff on the client can queue');
++select is((select count(*) from client_messages), 1::bigint, 'staff read their client''s messages only');
++select throws_ok($$select client_message_queue((select f from fx), (select fk from fx), null, 'status_update', 'status', '{}', 't', now(),
++                                                '77777777-7777-7777-7777-777777777777')$$,
++                 'EN001', null, 'the fallback task goes only to someone who works on the client');
++select throws_ok($$insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at)
++                   select f, fk, 'status_update', 'status', 't', now() from fx$$, '42501', null, 'members write no rows directly');
++select throws_ok($$select engine_claim_client_messages(10)$$, '42501', null, 'members cannot claim');
++reset role;
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++set local role authenticated;
++select throws_ok($$select client_message_queue((select a from fx), (select ak from fx), null, 'status_update', 'status', '{}', 't', now(), null)$$,
++                 '22023', null, 'only a funding or credit-repair client has client messages');
++reset role;
++set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal1"}';
++set local role authenticated;
++select throws_ok($$select client_message_queue((select f from fx), (select fk from fx), null, 'status_update', 'status', '{}', 't', now(), null)$$,
++                 '42501', null, 'queueing needs MFA');
++reset role;
++set local request.jwt.claims = '{"sub":"33333333-3333-3333-3333-333333333333","aal":"aal2"}';
++set local role authenticated;
++select throws_ok($$select client_message_queue((select f from fx), (select fk from fx), null, 'status_update', 'status', '{}', 't', now(), null)$$,
++                 '42501', null, 'an outsider cannot');
++select is((select count(*) from client_messages), 0::bigint, 'an outsider reads none');
++reset role;
++
++-- ---------------------------------------------------------------- claim
++
++set local role service_role;
++insert into claimed select id, client_id, locked_until from engine_claim_client_messages(10);
++select is((select count(*) from claimed), 1::bigint, 'the claim takes due messages once and skips a paused client');
++select is((select count(*) from engine_claim_client_messages(10)), 0::bigint, 'a leased message is not claimed again');
++select is((select array[c.client_id, x.attempts::bigint] from claimed c join client_messages x on x.id = c.id), array[(select f from fx), 1::bigint],
++          'it is the funding client''s, leased once');
++select ok((select locked_until between now() + interval '119 seconds' and now() + interval '121 seconds' from claimed), 'for 120 seconds');
++
++-- ---------------------------------------------------------------- outcomes
++
++select is(client_message_done((select client_id from claimed), (select id from claimed), now(), 'sent', null, null), false,
++          'a stale lock changes nothing');
++select throws_ok($$select client_message_done((select client_id from claimed), (select id from claimed), (select locked_until from claimed), 'sending', null, null)$$,
++                 '22023', null, 'any other status is refused');
++select throws_ok($$select client_message_done((select client_id from claimed), (select id from claimed), (select locked_until from claimed), 'held', null, 'QUIET_HOURS')$$,
++                 '22023', null, 'a hold needs its time');
++select is(client_message_done((select client_id from claimed), (select id from claimed), (select locked_until from claimed), 'held', null, 'QUIET_HOURS',
++                              now() + interval '9 hours'), true, 'a held message is queued again');
++select is((select array[status, reason_code, (due_at = now() + interval '9 hours')::text, (locked_until is null)::text, attempts::text]
++           from client_messages where id = (select id from claimed)),
++          array['queued', 'QUIET_HOURS', 'true', 'true', '0'], '... for the gate''s time, with its lease freed');
++update client_messages set due_at = now() - interval '1 second' where id = (select id from claimed);
++delete from claimed;
++insert into claimed select id, client_id, locked_until from engine_claim_client_messages(10);
++select is(pg_temp.done_as_task(), 1, 'a fallback makes one task, even when called twice');
++select is((select array[t.title, t.contact_id::text, t.opportunity_id::text, t.assignee_user_id::text, (t.due_at <= now())::text, m.status, m.reason_code, (m.task_id = t.id)::text]
++           from tasks t join client_messages m on t.engine_key = 'client_message:' || m.id),
++          array['Send the client: An update on your file', (select fk from fx)::text, (select fd from fx)::text, '44444444-4444-4444-4444-444444444444',
++                'true', 'task', 'NO_CONSENT', 'true'],
++          'the task is F''s: its title, the contact and deal, the assignee, due now');
++reset role;
++
++-- a sent message's timeline line goes on the deal
++insert into messages (client_id, contact_id, channel, direction, purpose, status, body) select f, fk, 'sms', 'out', 'transactional', 'sent', 'Hi' from fx;
++insert into activities (client_id, contact_id, type, body) select client_id, contact_id, 'sms', jsonb_build_object('message_id', id) from messages;
++insert into client_messages (client_id, contact_id, opportunity_id, template, content_class, fallback_title, due_at)
++  select f, fk, fd, 'status_update', 'status', 'Send the client: An update on your file', now() - interval '2 hours' from fx;
++set local role service_role;
++delete from claimed;
++insert into claimed select id, client_id, locked_until from engine_claim_client_messages(1);
++select is(client_message_done((select client_id from claimed), (select id from claimed), (select locked_until from claimed), 'sent', (select id from messages), null),
++          true, 'a sent message is recorded');
++reset role;
++select is((select opportunity_id from activities), (select fd from fx), 'and the deal''s timeline shows it');
++
++-- ---------------------------------------------------------------- the trim and the stuck sweep
++
++select is((select schedule || ' ' || command from cron.job where jobname = 'client-messages-trim'), '57 3 * * * select private.client_messages_trim()',
++          'client messages are trimmed daily, after 5 years');
++insert into messages (client_id, contact_id, channel, direction, purpose, status, body, created_at)
++  select f, fk, 'sms', 'out', 'transactional', 'sending', 'Hi', now() - v.age from fx, (values (interval '16 minutes'), (interval '5 minutes')) v (age);
++select private.messages_stuck_sweep();
++select is((select array_agg(status || ':' || coalesce(error_code, '-') order by created_at) from messages where body = 'Hi' and status <> 'sent'),
++          array['unknown:INTERRUPTED', 'sending:-'], 'a one-off message still sending after 15 minutes becomes unknown; a newer one is left');
++
++select * from finish();
++rollback;
+diff --git a/supabase/tests/rls.test.sql b/supabase/tests/rls.test.sql
+index 6814a08..21b2160 100644
+--- a/supabase/tests/rls.test.sql
++++ b/supabase/tests/rls.test.sql
+@@ -132,20 +132,23 @@ insert into connections (client_id, provider) select id, 'google' from clients;
+ insert into messaging_settings (client_id) select id from clients;
+ -- the client's Twilio numbers (Task 27; written by the engine after the admin check): one per client
+ insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+1312555' || lpad((id % 10000)::text, 4, '0'), 'PN' || md5(id::text) from clients;
+ -- calls (Task 83; written by call_record only): one per client, on its number
+ insert into calls (client_id, phone_number_id, provider, provider_call_id, direction) select client_id, id, 'twilio', 'CA' || md5(id::text), 'in' from phone_numbers;
+ -- Business Profile reviews (Task 31; written by the poll and the app's server code, the switch by review_auto_reply_set): a location, a
+ -- review and the switch per client
+ insert into review_locations (client_id, location_ref, title) select id, 'accounts/1/locations/' || id, 'Main St' from clients;
+ insert into reviews (client_id, location_ref, review_ref) select client_id, location_ref, location_ref || '/reviews/r' || id from review_locations;
+ insert into review_settings (client_id) select id from clients;
++-- client messages (Task 72; queued by client_message_queue, written by the engine): one per contact
++insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at)
++  select client_id, id, 'status_update', 'status', 'Send the client: An update on your file', now() from contacts;
+ -- do not disturb (Task 28b; written by contact_dnd_set, contact_dnd_auto and the opt-out functions only): one row per contact
+ insert into contact_dnd (client_id, contact_id, channel, source) select client_id, id, 'sms', 'manual' from contacts;
+ -- A2P registrations (Task 29; owners and admins write the form, the engine the rest): one per client
+ insert into a2p_registrations (client_id, form, brand_type) select id, '{}', 'standard' from clients;
+ -- team alerts (Task 82; written by notification_add only, members read their own and mark them read): one of M's, in A
+ insert into notifications (client_id, user_id, text, engine_key) select id, '11111111-1111-1111-1111-111111111111', 'Alert', 'fixture' from clients where name = 'A';
+ -- signing (Task 84a; written by the signing functions only): a request per contact on the client's document, its signer and a sent event
+ insert into signing_requests (client_id, contact_id, title, source, original_document_id, original_sha256, page_count)
+   select k.client_id, k.id, 'Agreement', 'upload', d.id, sha256('x'::bytea), 1 from contacts k join vault_documents d on d.client_id = k.client_id;
+ insert into signing_signers (client_id, request_id, email, token_hash, expires_at)
+@@ -461,21 +464,21 @@ select is(
+   (select count(*) from pg_class c
+    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
+      and (select coalesce(string_agg(distinct p.cmd, ',' order by p.cmd), '')
+           from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname and p.permissive = 'PERMISSIVE')
+          <> case
+               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'audit_log', 'client_grants',
+                                  'vault_documents', 'vault_values', 'vault_access_log', 'authorizations', 'submissions', 'deal_fees', 'commissions',
+                                  'commission_events', 'client_fee_defaults', 'client_plans', 'usage_counters', 'workflow_versions', 'enrollments', 'step_runs',
+                                  'enrollment_events', 'messages', 'connections', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'calls',
+                                  'signing_requests', 'signing_signers', 'signing_events', 'invoices', 'payments', 'review_locations', 'reviews',
+-                                 'review_settings') then 'SELECT'
++                                 'review_settings', 'client_messages') then 'SELECT'
+               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents') then 'INSERT,SELECT'
+               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows',
+                                  'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings')
+                 then 'INSERT,SELECT,UPDATE'
+               when c.relname = 'tradeline_reports' then 'DELETE,INSERT,SELECT'
+               when c.relname = 'webhook_endpoints' then 'DELETE,SELECT,UPDATE'
+               when c.relname = 'notifications' then 'SELECT,UPDATE'
+               else 'DELETE,INSERT,SELECT,UPDATE'
+             end),
+   0::bigint, 'every table has exactly the policy verbs it is meant to allow');
+diff --git a/supabase/tests/schema.test.sql b/supabase/tests/schema.test.sql
+index dcebbfa..d1d04b9 100644
+--- a/supabase/tests/schema.test.sql
++++ b/supabase/tests/schema.test.sql
+@@ -153,36 +153,37 @@ select is(
+           from aclexplode(c.relacl) x join pg_roles g on g.oid = x.grantee
+           where g.rolname in ('anon', 'authenticated', 'service_role'))
+          <> case
+               when c.relname in ('audit_log', 'vault_access_log', 'signing_events') then 'authenticated:SELECT,service_role:SELECT'
+               when c.relname in ('authorizations', 'enrollment_events') then 'authenticated:SELECT,service_role:INSERT,service_role:SELECT'
+               when c.relname = 'authorization_texts' then 'authenticated:INSERT,authenticated:SELECT,service_role:INSERT,service_role:SELECT'
+               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'client_grants',
+                                  'vault_documents', 'vault_values', 'submissions', 'deal_fees', 'commissions', 'commission_events', 'client_fee_defaults',
+                                  'client_plans', 'usage_counters', 'workflows', 'workflow_versions', 'enrollments', 'step_runs', 'messages', 'connections',
+                                  'messaging_settings', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'a2p_registrations', 'notifications', 'calls',
+-                                 'payment_settings', 'invoices', 'payments', 'review_locations', 'reviews', 'review_settings')
++                                 'payment_settings', 'invoices', 'payments', 'review_locations', 'reviews', 'review_settings',
++                                 'client_messages')
+                 then 'authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname in ('signing_requests', 'signing_signers') then 'authenticated:SELECT,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname in ('sync_jobs', 'proposal_versions', 'consents')
+                 then 'authenticated:INSERT,authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'offers', 'clients')
+                 then 'authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname in ('document_links', 'document_requests')
+                 then 'authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname = 'tradeline_reports'
+                 then 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname = 'webhook_endpoints'
+                 then 'authenticated:DELETE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               else 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+             end),
+-  0::bigint, 'grant matrix: audit_log, vault_access_log and signing_events select-only for authenticated and service_role (append-only); authorizations and enrollment_events append-only (service_role inserts) and authorization_texts insert-only (published versions never change); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents, vault_values, submissions, deal_fees, commissions, commission_events, client_fee_defaults, client_plans, usage_counters, workflow_versions, enrollments, step_runs, messages, connections, enrollment_jobs, phone_numbers, contact_dnd, calls, invoices, payments, review_locations, reviews and review_settings (written by definer functions, the engine and server code); signing_requests and signing_signers read by members, never deleted by the service role, and workflows, messaging_settings, a2p_registrations, notifications and payment_settings (members write only through column grants), select and insert on sync_jobs, proposal_versions and consents (append-only for members, EN31), select, insert and update on client_billing, agency_offer, proposals and offers, and on clients (no member deletes a client row, EN101), and on document_links and document_requests (which not even the service role deletes); tradeline_reports never updated by members (a report is removed and recorded again); webhook_endpoints read (every column but url, EN59) and deleted by members, who edit only through column grants and create through webhook_endpoint_create; anon nothing');
++  0::bigint, 'grant matrix: audit_log, vault_access_log and signing_events select-only for authenticated and service_role (append-only); authorizations and enrollment_events append-only (service_role inserts) and authorization_texts insert-only (published versions never change); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents, vault_values, submissions, deal_fees, commissions, commission_events, client_fee_defaults, client_plans, usage_counters, workflow_versions, enrollments, step_runs, messages, connections, enrollment_jobs, phone_numbers, contact_dnd, calls, invoices, payments, review_locations, reviews, review_settings and client_messages (written by definer functions, the engine and server code); signing_requests and signing_signers read by members, never deleted by the service role, and workflows, messaging_settings, a2p_registrations, notifications and payment_settings (members write only through column grants), select and insert on sync_jobs, proposal_versions and consents (append-only for members, EN31), select, insert and update on client_billing, agency_offer, proposals and offers, and on clients (no member deletes a client row, EN101), and on document_links and document_requests (which not even the service role deletes); tradeline_reports never updated by members (a report is removed and recorded again); webhook_endpoints read (every column but url, EN59) and deleted by members, who edit only through column grants and create through webhook_endpoint_create; anon nothing');
+ select is(
+   (select has_schema_privilege('anon', 'private', 'usage') or has_schema_privilege('authenticated', 'private', 'usage')),
+   false, 'private schema is closed to API roles');
+ 
+ -- Documents & Contracts, several signers (engine Task 85a): the signer's new columns, a waiting signer has no link yet, and the new statuses
+ select is(
+   (select array_agg(column_name::text order by column_name) from information_schema.columns
+    where table_schema = 'public' and table_name = 'signing_signers'
+      and column_name in ('role', 'contact_id', 'user_id', 'declined_reason', 'in_person_token_hash', 'in_person_expires_at', 'in_person_host', 'signature_document_id')),
+   array['contact_id', 'declined_reason', 'in_person_expires_at', 'in_person_host', 'in_person_token_hash', 'role', 'signature_document_id', 'user_id'],
+diff --git a/supabase/tests/sensitive_guard.test.sql b/supabase/tests/sensitive_guard.test.sql
+index 841e5bc..3f3473a 100644
+--- a/supabase/tests/sensitive_guard.test.sql
++++ b/supabase/tests/sensitive_guard.test.sql
+@@ -125,22 +125,22 @@ begin
+ end $$;
+ select cmp_ok(pg_temp.check_ms(repeat('4111111111111112 x ', 8000) || repeat('12/27 ssn 666123456 x 123-00-4567 x ', 1500)), '<', 1000::numeric,
+   'a 200 KB digit-dense text is checked in under a second');
+ select is(array(select private.json_strings('{"a": "x", "b": [1, "y", {"c": "z"}], "d": null, "e": true}') order by 1), '{x,y,z}',
+   'json_strings returns every string value at any depth, and nothing else');
+ select is(array(select private.json_strings('"top"')), '{top}', 'json_strings returns a top-level string');
+ select is(array[private.luhn('79927398713'), private.luhn('79927398710'), private.luhn(''), private.luhn('12a4')], array[true, false, false, false],
+   'luhn: digits only, the standard check');
+ select is(
+   (select array_agg(tgrelid::regclass::text order by tgrelid::regclass::text) from pg_trigger where tgname = 'reject_sensitive' and not tgisinternal),
+-  '{activities,appointments,authorizations,companies,contacts,document_requests,invoices,opportunities,payments,tasks}',
+-  'the guard runs on activities, appointments (titles, engine Task 22), authorizations (revocation notes, Funding Task 10), companies, contacts, document_requests (titles; reasons have their own trigger, Funding Task 11), invoices (descriptions) and payments (notes, engine Task 24), opportunities and tasks');
++  '{activities,appointments,authorizations,client_messages,companies,contacts,document_requests,invoices,opportunities,payments,tasks}',
++  'the guard runs on activities, appointments (titles, engine Task 22), authorizations (revocation notes, Funding Task 10), client_messages (values; the title has its own trigger, engine Task 72), companies, contacts, document_requests (titles; reasons have their own trigger, Funding Task 11), invoices (descriptions) and payments (notes, engine Task 24), opportunities and tasks');
+ select is(
+   (select array_agg(p.proname::text order by p.proname) from pg_proc p
+    where p.pronamespace = 'private'::regnamespace and p.proname in ('luhn', 'sensitive_kind', 'json_strings', 'reject_sensitive')
+      and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute')
+           or has_function_privilege('service_role', p.oid, 'execute'))),
+   null, 'no API role can call the guard''s functions');
+ select ok((select prosecdef from pg_proc where oid = 'private.reject_sensitive()'::regprocedure), 'the trigger function is a definer');
+ 
+ -- ---------------------------------------------------------------- the shared case table
+ -- One table for both checks: tests/unit/funding/sensitive.test.ts reads the JSON array below (the only dollar-quoted "cases" string
+diff --git a/tests/e2e/client-messages.spec.ts b/tests/e2e/client-messages.spec.ts
+new file mode 100644
+index 0000000..78095b2
+--- /dev/null
++++ b/tests/e2e/client-messages.spec.ts
+@@ -0,0 +1,76 @@
++import { expect, test } from "@playwright/test";
++import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
++import { type MockGhl, startMockGhl } from "./mock-ghl";
++import { createPackClient, deleteClientsNamed, deleteUserByEmail, saveGhlConnection, seedDeal, signedUp } from "./users";
++
++// Funding client messages (engine Task 72, EN11): on a funding deal, "Send a status update" queues F's "An update on your file"; the engine's
++// tick texts it through the client's own GoHighLevel account (the mock of mock-ghl.ts; playwright.config.ts gives the app GHL_BASE_URL), and
++// the deal's History shows the text. The contact has a phone, SMS consent and this deal (gate 2a), in a zone where texts may go now.
++const ownerEmail = "e2e-client-messages-owner@example.com";
++const CLIENT = "E2E Client Messages";
++let owner: Credentials;
++let clientId = 0;
++let dealId = 0;
++let mock: MockGhl;
++
++const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
++const openZone = () => {
++  const hour = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
++  const zone = ZONES.find((z) => hour(z) >= 12 && hour(z) <= 18);
++  if (!zone) throw new Error("no zone is between 12:00 and 18:59 now");
++  return zone;
++};
++
++test.describe.serial("client messages", () => {
++  test.beforeAll(async () => {
++    await deleteClientsNamed(CLIENT); // left by an interrupted run
++    await deleteUserByEmail(ownerEmail);
++    mock = await startMockGhl();
++    owner = await signedUp(ownerEmail, { role: "owner" });
++    clientId = await createPackClient(owner, CLIENT, "funding");
++    await saveGhlConnection(clientId, "loc-e2e-client-messages", "pit-e2e-client-messages");
++    dealId = await seedDeal(clientId, {
++      name: "Ana's file", stageKey: "new_application", pipelineKey: "business_funding", custom: {}, company: "Ana Bakery", contactFirst: "Ana", contactLast: "File", ownerEmail,
++    });
++    localQuery(`
++      insert into public.messaging_settings (client_id, sms_provider, a2p_status, a2p_provider) values (${clientId}, 'ghl', 'approved', 'ghl')
++        on conflict (client_id) do update set sms_provider = 'ghl', a2p_status = 'approved', a2p_provider = 'ghl' returning client_id`);
++    // the texting switch on (Turn on in Connections), as ghl-texting.spec.ts turns it on through the screen
++    localQuery(`insert into public.connections (client_id, provider, status) values (${clientId}, 'ghl', 'connected') returning id`);
++    localQuery(`update public.contacts set phone = '+12125550199', timezone = '${openZone()}'
++        where id = (select contact_id from public.opportunities where id = ${dealId}) returning id`);
++    localQuery(`insert into public.consents (client_id, contact_id, channel, purpose, status, source, captured_at)
++        select client_id, contact_id, 'sms', 'transactional', 'granted', 'form', now() - interval '1 minute' from public.opportunities where id = ${dealId} returning id`);
++  });
++  test.afterAll(async () => {
++    await deleteClientsNamed(CLIENT);
++    await deleteUserByEmail(ownerEmail);
++    await mock?.close();
++  });
++
++  test("staff send a status update from a funding deal and the timeline shows it", async ({ page }) => {
++    await loginWithMfa(page, owner);
++    await page.goto(`/clients/${clientId}/opportunities/${dealId}`);
++    await hydrated(page);
++    const history = page.getByRole("region", { name: "History" });
++    await expect(history.getByText("Sends “An update on your file” to the deal’s contact: a text, or an email when a text cannot go.")).toBeVisible();
++    await history.getByRole("button", { name: "Send a status update" }).click();
++    await expect(history.getByRole("status")).toHaveText("Queued to send. It shows in History once sent. If it cannot go, you get a task to send it yourself.");
++    await axe(page);
++
++    // the engine's tick (the cron's, every 30 seconds) sends it
++    for (let i = 0; i < 4 && mock.sent.length === 0; i += 1) {
++      expect((await page.request.post("/api/engine", { headers: { Authorization: `Bearer ${process.env.WORKER_SECRET}` } })).status()).toBe(200);
++    }
++    expect(mock.sent).toHaveLength(1);
++    expect(mock.sent[0]!.message).toContain("Hi Ana, E2E Client Messages has an update on your file.");
++
++    await page.reload();
++    await hydrated(page);
++    const line = history.getByRole("listitem").filter({ hasText: "Text message" });
++    await expect(line).toContainText("Hi Ana");
++    await expect(line).toContainText("Sent");
++    await axe(page);
++    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.tasks where client_id = ${clientId} and title like 'Send the client:%'`)).toEqual([{ n: 0 }]);
++  });
++});
+diff --git a/tests/integration/client-messages.test.ts b/tests/integration/client-messages.test.ts
+new file mode 100644
+index 0000000..1f7e39d
+--- /dev/null
++++ b/tests/integration/client-messages.test.ts
+@@ -0,0 +1,217 @@
++// Funding and credit-repair client messages end to end against the local Supabase and the GHL mock (engine Task 72): "Send a status update"
++// on a funding deal queues F's status_update (queueClientMessage), and the engine's tick sends it: a text through the client's GoHighLevel
++// account to a contact with a deal and SMS consent (gate 2a), else an email; a hold waits for the gate's time; a message that breaks F's
++// copy rules becomes F's staff task; a lost send is never sent again. Nothing leaves: GHL_BASE_URL points at the mock, email and Twilio
++// texts go to fake senders. The actions run as the signed-in owner (createServerSupabase is that member's client here).
++import { randomUUID } from "node:crypto";
++import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
++
++const session = vi.hoisted(() => ({ client: null as unknown }));
++vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
++
++import { sendStatusUpdate } from "@/lib/actions/client-messages";
++import { confirmGhlA2p, enableGhlTexting } from "@/lib/actions/connections";
++import { queueClientMessage } from "@/lib/funding/templates";
++import { GHL_MOCK_URL, type MockGhl, startMockGhl } from "../e2e/mock-ghl";
++import { Fixture, localAdmin, type Member, ok } from "./db";
++import { fakeEmail, fakeSms, tick } from "./engine-fixture";
++
++const admin = localAdmin();
++const PHONE = "+12125550177";
++let fx: Fixture;
++let owner: Member;
++let ghl: MockGhl;
++
++const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
++const hourIn = (timeZone: string, at = new Date()) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(at));
++const zone = (open: boolean) => {
++  // texts go from 09:00 to 19:59 in the contact's zone (the default sending rules)
++  const found = ZONES.find((z) => (open ? hourIn(z) >= 12 && hourIn(z) <= 18 : hourIn(z) < 8 || hourIn(z) >= 21));
++  if (!found) throw new Error("no zone fits now");
++  return found;
++};
++
++// A funding (or credit-repair) client that emails through Gmail and texts through its own GoHighLevel account, its campaign confirmed.
++async function fundingClient(label: string, pack = "funding"): Promise<number> {
++  const client = await fx.client(`${label.replaceAll(" ", "-")}-${randomUUID().slice(0, 6)}`);
++  ok(await admin.from("clients").update({ pack_key: pack }).eq("id", client.id).select("id"), "set the pack");
++  session.client = owner.client;
++  expect(await enableGhlTexting({ client_id: client.id })).toEqual({ ok: true, data: { client_id: client.id } });
++  expect(await confirmGhlA2p({ client_id: client.id, approved: true })).toEqual({ ok: true, data: { approved: true } });
++  ok(await admin.from("messaging_settings").update({ email_provider: "gmail" }).eq("client_id", client.id).select("client_id"), "email through Gmail");
++  return client.id;
++}
++
++// A contact with a deal; SMS consent unless told otherwise.
++async function contactWithDeal(clientId: number, { consent = true, firstName = "Ana", timezone = zone(true) } = {}) {
++  const contactId = ok(
++    await admin.from("contacts").insert({ client_id: clientId, first_name: firstName, phone: PHONE, email: "ana.file@example.test", timezone }).select("id").single(),
++    "make a contact",
++  ).id;
++  if (consent) {
++    ok(
++      await admin
++        .from("consents")
++        .insert({ client_id: clientId, contact_id: contactId, channel: "sms", purpose: "transactional", status: "granted", source: "form", captured_at: new Date(Date.now() - 60_000).toISOString() })
++        .select("id"),
++      "record consent",
++    );
++  }
++  const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: `files_${randomUUID().slice(0, 6)}`, name: "Files" }).select("id").single(), "make a pipeline").id;
++  const stage = ok(await admin.from("pipeline_stages").insert({ client_id: clientId, pipeline_id: pipeline, key: "new", name: "New" }).select("id").single(), "make a stage").id;
++  const dealId = ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline, stage_id: stage, contact_id: contactId, name: "File" }).select("id").single(), "make a deal").id;
++  return { contactId, dealId };
++}
++
++const queuedOf = async (clientId: number) =>
++  ok(await admin.from("client_messages").select("status, reason_code, message_id, task_id, due_at").eq("client_id", clientId).order("id"), "read the client messages");
++const messagesOf = async (clientId: number) =>
++  ok(await admin.from("messages").select("id, channel, status, provider, body").eq("client_id", clientId).order("id"), "read the messages");
++const tasksOf = async (clientId: number) => ok(await admin.from("tasks").select("title, contact_id, opportunity_id").eq("client_id", clientId), "read the tasks");
++
++beforeAll(async () => {
++  ghl = await startMockGhl();
++  vi.stubEnv("GHL_BASE_URL", GHL_MOCK_URL);
++  fx = await Fixture.create(admin);
++  owner = await fx.owner();
++  for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) {
++    const { error } = await admin.rpc("engine_match_events", { p_limit: 50 });
++    if (error) throw new Error(`could not drain the event queue: ${error.code}`);
++  }
++});
++beforeEach(() => {
++  ghl.fail.length = 0;
++  ghl.calls.length = 0;
++  ghl.sent.length = 0;
++  ghl.contacts.clear();
++});
++afterEach(async () => {
++  await fx.resetClients();
++});
++afterAll(async () => {
++  await fx?.cleanup();
++  await ghl?.close();
++  vi.unstubAllEnvs();
++});
++
++test("a funding status update goes by text through GHL to a contact with a deal and SMS consent", async () => {
++  const c = await fundingClient("Funding text");
++  const { dealId } = await contactWithDeal(c);
++  const email = fakeEmail();
++  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: { queued: true } });
++  expect(await tasksOf(c)).toEqual([]); // no task while it can go
++
++  await tick({ providers: { email: email.sender } });
++  expect(ghl.sent).toHaveLength(1);
++  expect(ghl.sent[0]!.message).toContain("Hi Ana, Funding-text");
++  expect(ghl.sent[0]!.message).toContain("has an update on your file. Reply to this message or call us to go over it.");
++  expect(email.sent).toEqual([]);
++  const [message] = await messagesOf(c);
++  expect(message).toMatchObject({ channel: "sms", status: "sent", provider: "ghl" });
++  expect(await queuedOf(c)).toEqual([expect.objectContaining({ status: "sent", message_id: message!.id, task_id: null })]);
++  // the deal's timeline shows it
++  const lines = ok(await admin.from("activities").select("type, body").eq("client_id", c).eq("opportunity_id", dealId), "read the deal's timeline");
++  expect(lines).toEqual([{ type: "sms", body: { message_id: message!.id } }]);
++
++  await tick({ providers: { email: email.sender } });
++  expect(ghl.sent).toHaveLength(1); // sent once
++});
++
++test("the same message to a contact without SMS consent goes by email", async () => {
++  const c = await fundingClient("Funding email");
++  const { dealId } = await contactWithDeal(c, { consent: false });
++  const email = fakeEmail();
++  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: { queued: true } });
++  await tick({ providers: { email: email.sender } });
++  expect(ghl.sent).toEqual([]);
++  expect(email.sent).toEqual([{ to: "ana.file@example.test", subject: "An update on your file", body: expect.stringContaining("Hi Ana,") }]);
++  expect((await queuedOf(c))[0]).toMatchObject({ status: "sent" });
++  expect((await messagesOf(c)).map((m) => [m.channel, m.status])).toEqual([["email", "sent"]]);
++});
++
++test("a credit-repair client set to Twilio texts nothing and emails instead", async () => {
++  const c = await fundingClient("Credit text", "credit-repair");
++  ok(await admin.from("messaging_settings").update({ sms_provider: "twilio", a2p_status: "approved", a2p_provider: "twilio" }).eq("client_id", c).select("client_id"), "text through Twilio");
++  const { contactId, dealId } = await contactWithDeal(c);
++  const [sms, email] = [fakeSms(), fakeEmail()];
++  await queueClientMessage(owner.client as never, { client_id: c, contact_id: contactId, opportunity_id: dealId, template: "status_update", values: {}, due_at: new Date().toISOString(), assignee_user_id: owner.id });
++  await tick({ providers: { sms: sms.sender, email: email.sender } });
++  expect(sms.sent).toEqual([]);
++  expect(ghl.sent).toEqual([]);
++  expect(email.sent).toHaveLength(1);
++  expect((await queuedOf(c))[0]).toMatchObject({ status: "sent" });
++});
++
++test("a message naming AI or the CRM becomes a staff task and nothing is sent", async () => {
++  const c = await fundingClient("Funding claim");
++  const { contactId, dealId } = await contactWithDeal(c);
++  const email = fakeEmail();
++  // a stip a member typed (the seam refuses it; a row written another way is checked again before anything goes)
++  ok(
++    await admin
++      .from("client_messages")
++      .insert({ client_id: c, contact_id: contactId, opportunity_id: dealId, template: "stip_requested", content_class: "stip", values: { stip: "Your ChatGPT summary" },
++                fallback_title: "Send the client: One more item", assignee_user_id: owner.id, due_at: new Date().toISOString() })
++      .select("id"),
++    "queue a message",
++  );
++  await tick({ providers: { email: email.sender } });
++  expect(ghl.sent).toEqual([]);
++  expect(email.sent).toEqual([]);
++  expect(await messagesOf(c)).toEqual([]);
++  expect(await queuedOf(c)).toEqual([expect.objectContaining({ status: "task", reason_code: "CLIENT_COPY_CLAIM", task_id: expect.any(Number) })]);
++  expect(await tasksOf(c)).toEqual([{ title: "Send the client: One more item", contact_id: contactId, opportunity_id: dealId }]);
++});
++
++test("a text due at 21:00 local waits for 09:00", async () => {
++  const c = await fundingClient("Funding quiet");
++  const timezone = zone(false);
++  const { dealId } = await contactWithDeal(c, { timezone });
++  const email = fakeEmail();
++  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: { queued: true } });
++  await tick({ providers: { email: email.sender } });
++  expect(ghl.sent).toEqual([]);
++  expect(email.sent).toEqual([]); // held, not sent another way
++  const [row] = await queuedOf(c);
++  expect(row).toMatchObject({ status: "queued", reason_code: "QUIET_HOURS" });
++  const until = new Date(row!.due_at);
++  expect(until.getTime()).toBeGreaterThan(Date.now());
++  expect(new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(until)).toBe("09:00");
++  await tick({ providers: { email: email.sender } });
++  expect(ghl.sent).toEqual([]); // not due again before then
++});
++
++test("a lost send is never re-sent", async () => {
++  const c = await fundingClient("Funding lost");
++  const { dealId } = await contactWithDeal(c);
++  const email = fakeEmail();
++  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: { queued: true } });
++  ghl.fail.push({ match: /^POST \/conversations\/messages$/, status: "drop" });
++  const log = vi.spyOn(console, "error").mockImplementation(() => {});
++  await tick({ providers: { email: email.sender } });
++  await tick({ providers: { email: email.sender } });
++  log.mockRestore();
++  expect(ghl.calls.filter((call) => call.method === "POST" && call.path === "/conversations/messages")).toHaveLength(1);
++  expect(email.sent).toEqual([]);
++  expect((await messagesOf(c)).map((m) => [m.channel, m.status])).toEqual([["sms", "unknown"]]);
++  expect(await queuedOf(c)).toEqual([expect.objectContaining({ status: "sent", reason_code: "SEND_UNKNOWN" })]);
++  expect(await tasksOf(c)).toEqual([]);
++});
++
++test("a contact named Claude gets the status update", async () => {
++  const c = await fundingClient("Funding Claude");
++  const { dealId } = await contactWithDeal(c, { firstName: "Claude" });
++  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: true, data: { queued: true } });
++  await tick({ providers: { email: fakeEmail().sender } });
++  expect(ghl.sent).toHaveLength(1);
++  expect(ghl.sent[0]!.message).toContain("Hi Claude,");
++  expect((await queuedOf(c))[0]).toMatchObject({ status: "sent" });
++});
++
++test("a status update is for funding deals with a contact", async () => {
++  const c = await fx.client(`Plain-${randomUUID().slice(0, 6)}`);
++  const { dealId } = await contactWithDeal(c.id);
++  session.client = owner.client;
++  expect(await sendStatusUpdate({ opportunity_id: dealId })).toEqual({ ok: false, error: "Status updates are for deals of clients on the funding pack." });
++  expect(await queuedOf(c.id)).toEqual([]);
++});
+diff --git a/tests/unit/admin-client-guard.test.ts b/tests/unit/admin-client-guard.test.ts
+index c4c1a3e..2cee0ed 100644
+--- a/tests/unit/admin-client-guard.test.ts
++++ b/tests/unit/admin-client-guard.test.ts
+@@ -180,20 +180,21 @@ const ENGINE_DIRECT_CALLS = [
+   "src/app/api/hooks/stripe/connect/route.ts: rpc stripe_event_seen",
+   "src/app/api/hooks/stripe/platform/route.ts: handed to applyPlatformEvent",
+   "src/app/api/hooks/stripe/platform/route.ts: rpc stripe_event_done",
+   "src/app/api/hooks/stripe/platform/route.ts: rpc stripe_event_seen",
+   "src/app/api/hooks/twilio/inbound/route.ts: from messaging_settings", // the client that owns the Messaging Service (Task 28)
+   "src/app/api/hooks/twilio/status/route.ts: from messages", // the message's client, by our own message id (Task 27)
+   "src/app/api/hooks/twilio/voice/[step]/route.ts: from calls", // the client of the call a recording or a forward leg is for (Task 83, C1)
+   "src/app/api/hooks/twilio/voice/[step]/route.ts: from phone_numbers", // the client that owns the called number (Task 83)
+   "src/lib/automation/run.ts: from clients", // the run's client's own row, by its id
+   "src/lib/automation/run.ts: rpc engine_claim",
++  "src/lib/automation/run.ts: rpc engine_claim_client_messages", // funding and credit-repair client messages due across clients (Task 72)
+   "src/lib/automation/run.ts: rpc engine_claim_polls",
+   "src/lib/automation/run.ts: rpc engine_due_alerts", // the daily alert's workflows across clients (Task 21)
+   "src/lib/automation/run.ts: rpc engine_fire_schedules",
+   "src/lib/automation/run.ts: rpc engine_match_round",
+   "src/lib/automation/run.ts: rpc signing_due_reminders", // the signing reminders due across clients (Task 84b; claimed once each)
+   "src/lib/connectors/stripe/platform.ts: from proposals", // the proposal by the id on Trifecta's own payment link (Task 25)
+   "src/lib/connectors/stripe/platform.ts: handed to applySubscription", // a subscription event (Task 25)
+   "src/lib/connectors/stripe/platform.ts: handed to applySubscription", // an invoice event, by the invoice's subscription (Task 25)
+   "src/lib/connectors/stripe/platform.ts: handed to recordProposalPayment", // a Checkout Session event (Task 25)
+   "src/lib/connectors/stripe/platform.ts: rpc billing_from_stripe", // a client's billing row, by its Stripe customer id (Task 25)
+diff --git a/tests/unit/automation/polls.test.ts b/tests/unit/automation/polls.test.ts
+index 0490c94..b6c2944 100644
+--- a/tests/unit/automation/polls.test.ts
++++ b/tests/unit/automation/polls.test.ts
+@@ -106,22 +106,22 @@ test("a poll saves its outcome through the scoped client of its connection's cli
+   await runEngine({ admin, now: () => Date.parse("2026-10-12T06:00:00Z"), log: quiet });
+   expect(seen).toEqual(["c-0"]);
+   expect(scoped.calls).toEqual(["7:rpc:engine_poll_done"]);
+   const done = rpcs.filter((r) => r.name === "engine_poll_done");
+   expect(done).toEqual([
+     {
+       name: "engine_poll_done",
+       args: { p_client_id: 7, p_connection_id: 41, p_lock: LOCK, p_next_poll_at: "2026-10-12T06:01:00.000Z", p_cursor: "c-1", p_error_code: null },
+     },
+   ]);
+-  // the cross-client calls are the claims only (the signing reminders' too, Task 84b)
+-  expect([...new Set(rpcs.map((r) => r.name))].sort()).toEqual(["engine_claim", "engine_claim_polls", "engine_fire_schedules", "engine_match_round", "engine_poll_done", "signing_due_reminders"]);
++  // the cross-client calls are the claims only (the signing reminders' too, Task 84b; the client messages', Task 72)
++  expect([...new Set(rpcs.map((r) => r.name))].sort()).toEqual(["engine_claim", "engine_claim_client_messages", "engine_claim_polls", "engine_fire_schedules", "engine_match_round", "engine_poll_done", "signing_due_reminders"]);
+ });
+ 
+ test("a poll Google stopped marks its connection invalid under its lease, through the scoped client, and keeps its cursor", async () => {
+   spec = { provider: "google", everyMs: 60_000, run: () => Promise.reject(new ProviderError("GOOGLE_AUTH_REVOKED", 401, false, null)) };
+   POLLS.push(spec);
+   const { admin, rpcs, writes } = fakeAdmin();
+   const logged: unknown[][] = [];
+   await runEngine({ admin, now: () => Date.parse("2026-10-12T06:00:00Z"), log: { error: (...args: unknown[]) => void logged.push(args) } });
+   expect(scoped.calls).toEqual(["7:update:connections", "7:rpc:engine_poll_done"]);
+   expect(writes).toEqual([
+diff --git a/tests/unit/funding/templates.test.ts b/tests/unit/funding/templates.test.ts
+index 3cec93f..112fa1a 100644
+--- a/tests/unit/funding/templates.test.ts
++++ b/tests/unit/funding/templates.test.ts
+@@ -77,10 +77,50 @@ test("queueClientMessage turns a database error into the action's failure, loggi
+   const fake = new FakeSupabase();
+   fake.fail("tasks.insert", { code: "XX000", message: "boom" });
+   const log = vi.spyOn(console, "error").mockImplementation(() => {});
+   expect(await asAction(() => queueClientMessage(fake.client() as never, { ...stipInput, values: { business: "B", stip: "A voided check" } }))).toEqual({
+     ok: false,
+     error: "Could not add the reminder task. Please try again.",
+   });
+   expect(log).toHaveBeenCalledWith("could not add the reminder task", { code: "XX000", message: "boom" });
+   log.mockRestore();
+ });
++
++// Task 72: the seam goes live. A template whose body needs the document link stays a staff task (EN1: the token is never stored), as does a
++// message with no contact; every other one is queued for the engine with its content class and without any link.
++const queued = { client_id: 1, contact_id: 2, opportunity_id: 3, due_at: "2026-10-11T17:00:00Z", assignee_user_id: "user-1" };
++
++test("a template that needs the link stays a staff task", async () => {
++  const fake = new FakeSupabase();
++  await queueClientMessage(fake.client() as never, { ...queued, template: "documents_missing", values: { missing: "3", total: "5", link: "https://x/d/t" } });
++  expect(fake.one("tasks.insert").payload).toMatchObject({ title: "Send the client: Documents still missing: 3 of 5", contact_id: 2 });
++  expect(fake.calls.map((c) => c.key)).toEqual(["tasks.insert"]);
++});
++
++test("other templates are queued with their content class and no link", async () => {
++  const fake = new FakeSupabase();
++  fake.ok("rpc.client_message_queue", 7);
++  await queueClientMessage(fake.client() as never, { ...queued, template: "status_update", values: { business: "B", link: "https://x/d/t" } });
++  expect(fake.calls.map((c) => c.key)).toEqual(["rpc.client_message_queue"]);
++  expect(fake.one("rpc.client_message_queue").payload).toEqual({
++    p_client_id: 1, p_contact_id: 2, p_opportunity_id: 3, p_template: "status_update", p_content_class: "status", p_values: { business: "B" },
++    p_fallback_title: "Send the client: An update on your file", p_due_at: "2026-10-11T17:00:00Z", p_assignee: "user-1",
++  });
++});
++
++test("a message with no contact stays a staff task", async () => {
++  const fake = new FakeSupabase();
++  await queueClientMessage(fake.client() as never, { ...queued, contact_id: null, template: "status_update", values: {} });
++  expect(fake.calls.map((c) => c.key)).toEqual(["tasks.insert"]);
++});
++
++test("a queue the database refuses is the action's failure, logged by code and message only", async () => {
++  const fake = new FakeSupabase();
++  fake.fail("rpc.client_message_queue", { code: "XX000", message: "boom" });
++  const log = vi.spyOn(console, "error").mockImplementation(() => {});
++  expect(await asAction(() => queueClientMessage(fake.client() as never, { ...queued, template: "status_update", values: {} }))).toEqual({
++    ok: false,
++    error: "Could not queue the message. Please try again.",
++  });
++  expect(log).toHaveBeenCalledWith("could not queue the client message", { code: "XX000", message: "boom" });
++  log.mockRestore();
++});

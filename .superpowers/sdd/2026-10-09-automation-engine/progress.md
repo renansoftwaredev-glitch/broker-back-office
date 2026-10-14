@@ -1035,3 +1035,4 @@ Task 72 (R2, lane 1): brief and carries written; dispatch after Task 38's re-rev
 Task 38: re-review 1 Approved (task-38-re-review-1.md). M1, M2, M3, M5, M7 ADDRESSED. Carry → Task 93: keep send_gate's p_send_anyway meaning exactly (skips only the closed-day hold) — sent to the lane-2 implementer.
 Task 38: complete
 Task 72: implementer dispatched (lane 1).
+Task 72: implementer DONE_WITH_CONCERNS ad6d513, 73e40b5, 7f18d76, 267e537. test:db 4705/92 (signing #64 flaked once, passed on rerun), unit 4701/186, int 467/47, e2e 202, typecheck/lint/build clean, gen:types none, demo:reset. Concerns: unknown still counts toward caps (send_gate counts it on purpose); attempts column added; client details passed to sendClientMessage. Review (base 6745780).
