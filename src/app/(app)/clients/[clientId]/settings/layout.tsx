@@ -1,24 +1,24 @@
-import { SettingsSections } from "@/components/client-sections";
+import { SettingsNav } from "@/components/client-sections";
+import { PageHeader } from "@/components/page-header";
 import { canManageBilling, getClient, getMemberRoles, parseId } from "@/lib/data/load";
-import { isFundingPack } from "@/lib/funding/authorizations";
+import { settingsFor } from "@/lib/nav";
 
+// Settings (Task 96f, direction §3.5): one header, then the Settings home's grouped list, or a settings page with Settings' own menu beside it.
+// Owners and admins see every page of the client's pack; staff see the ones they may read (Access, Authorizations, the Vault log, Payments,
+// Fees, Billing and Plan are for owners and admins only, as before). The same check makes each settings page read-only (A21).
 export default async function SettingsLayout({ children, params }: LayoutProps<"/clients/[clientId]/settings">) {
   const clientId = parseId((await params).clientId);
   const [roles, client] = await Promise.all([getMemberRoles(), getClient(clientId)]);
-  const billing = canManageBilling(roles, client.agency_id); // owners and admins: the Access and Billing tabs
+  const admin = canManageBilling(roles, client.agency_id);
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="page-title">Settings</h1>
-      <SettingsSections
-        clientId={clientId}
-        billing={billing}
-        authorizations={billing && isFundingPack(client.pack_key)}
-        registrations={isFundingPack(client.pack_key)}
-        fees={billing && client.pack_key === "funding"}
-      />
-      {/* The same check makes each settings page read-only (A21); Sync stays usable by staff (spec §8.1). */}
-      {!billing && <p className="meta">You can view these settings and start or cancel a GHL sync. Only owners and admins can change them.</p>}
-      {children}
+      <PageHeader title="Settings" intro="How this business is set up: details, connections, team and plan." />
+      {/* Sync stays usable by staff (spec §8.1). */}
+      {!admin && <p className="meta">You can view these settings and start or cancel a GHL sync. Only owners and admins can change them.</p>}
+      <div className="flex min-w-0 flex-col gap-6 lg:flex-row lg:gap-10">
+        <SettingsNav clientId={clientId} groups={settingsFor({ admin, packKey: client.pack_key })} />
+        <div className="flex min-w-0 flex-1 flex-col gap-6">{children}</div>
+      </div>
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { ChevronDown } from "lucide-react";
 import { AuthorizeNetConnect, DisconnectControl, StripeConnect } from "@/components/connection-controls";
 import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
 import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
@@ -5,6 +6,7 @@ import { GhlTextingControls } from "@/components/ghl-texting-card";
 import { ResendControls } from "@/components/resend-card";
 import { NumberCallSettings } from "@/components/phone-number-settings";
 import { TwilioControls } from "@/components/twilio-card";
+import { Chip, type ChipTone } from "@/components/ui/chip";
 import { GHL_INVALID_WORDS, ghlTextingMissing } from "@/lib/connectors/ghl-sms/spec";
 import { ANET_INVALID_WORDS } from "@/lib/connectors/authorizenet/spec";
 import { allowedLine, INVALID_WORDS as GOOGLE_INVALID_WORDS, notAllowedLine } from "@/lib/connectors/google/spec";
@@ -41,6 +43,24 @@ const DISCONNECT_QUESTIONS: Readonly<Record<string, string>> = {
   stripe: "Disconnect Stripe? Payment links and invoices stop until it is connected again. Your payments stay in your Stripe account.",
   authorize_net: "Disconnect Authorize.net? Payment links and invoices stop until it is connected again. Your payments stay in your Authorize.net account.",
 };
+
+// The status chip's colour: a working connection, one that needs a person (stopped, or waiting for DNS), or none yet. Always with words.
+const statusTone = (status: string): ChipTone => (status === "Connected" ? "success" : status === "Not connected" ? "neutral" : "warning");
+
+// Task 96f (direction §3.5): a card whose controls take credentials (Twilio's SID and token, Resend's key, Authorize.net's keys) keeps them
+// closed until the owner asks: "Connect Twilio" (or "Manage Twilio" once there is a connection) opens them. Native <details>: keyboard
+// operable, and it stays open through the page's refresh after a save, so the next step (numbers, DNS records) is where the owner is.
+function Controls({ label, connected, children }: { label: string; connected: boolean; children: React.ReactNode }) {
+  return (
+    <details className="group mt-1">
+      <summary className="inline-flex h-9 cursor-pointer list-none items-center gap-1.5 rounded-md border bg-card px-3 text-sm font-medium shadow-xs hover:bg-accent [&::-webkit-details-marker]:hidden">
+        {connected ? `Manage ${label}` : `Connect ${label}`}
+        <ChevronDown aria-hidden="true" className="size-4 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" />
+      </summary>
+      <div className="mt-4 border-t pt-4">{children}</div>
+    </details>
+  );
+}
 
 // A webhook card counts as connected while the client has a switched-on webhook that way; any other card follows its connection row. A
 // connection the provider stopped says so plainly (INVALID_WORDS), never with its code.
@@ -86,7 +106,7 @@ export function ConnectionsPanel({ facts, clientId, admin, alerts }: { facts: Fa
 
 function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: number; admin: boolean }) {
   return (
-    <ul aria-label="Connections" className="grid gap-4 sm:grid-cols-2">
+    <ul aria-label="Connections" className="flex flex-col gap-3">
       {CONNECTOR_CARDS.filter((card) => !(facts.packKey && card.hiddenForPacks?.includes(facts.packKey))).map((card) => {
         const status = cardStatus(card, facts);
         const first = card.outsideWait ?? (isWebhookCard(card) ? ADD_A_WEBHOOK : null);
@@ -99,9 +119,11 @@ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: n
         const missing = card.key === "ghl" && connection?.status !== "invalid" ? ghlTextingMissing(ghlFacts) : null; // invalid: the status line says it
         return (
           <li key={card.key} className="card flex min-w-0 flex-col gap-2 p-5">
-            <h2 className="section-title">{card.label}</h2>
-            <p className="text-sm font-medium">{status}</p>
-            <p className="text-sm">{card.does}</p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h2 className="section-title">{card.label}</h2>
+              <Chip tone={statusTone(status)} dot>{status}</Chip>
+            </div>
+            <p className="max-w-prose text-sm">{card.does}</p>
             {allowed && <p className="text-sm">{allowed}</p>}
             {notAllowed && <p className="text-sm">{notAllowed}</p>}
             {card.billedBy && <p className="meta">{card.billedBy}</p>}
@@ -119,15 +141,27 @@ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: n
             {card.key === "resend" && connection?.account_ref && <p className="text-sm [overflow-wrap:anywhere]">Sends from {connection.account_ref}</p>}
             {card.key === "google" && admin && <GoogleConnect clientId={clientId} again={!!connection} />}
             {card.key === "stripe" && admin && <StripeConnect clientId={clientId} again={!!connection} />}
-            {card.key === "authorize_net" && admin && <AuthorizeNetConnect clientId={clientId} again={!!connection} />}
+            {card.key === "authorize_net" && admin && (
+              <Controls label={card.label} connected={!!connection}>
+                <AuthorizeNetConnect clientId={clientId} again={!!connection} />
+              </Controls>
+            )}
             {admin && Object.hasOwn(DISCONNECT_QUESTIONS, card.key) && (
               <DisconnectControl clientId={clientId} provider={card.key} name={card.label} connected={!!connection} question={DISCONNECT_QUESTIONS[card.key]!} />
             )}
             {card.key === "ghl" && admin && ghlFacts.ghl === "connected" && (
               <GhlTextingControls clientId={clientId} connection={connection ? (connection.status === "connected" ? "connected" : "invalid") : null} a2p={ghlFacts.a2p} />
             )}
-            {card.key === "resend" && admin && <ResendControls clientId={clientId} connection={(connection?.status as "connected" | "invalid" | "pending" | undefined) ?? null} />}
-            {card.key === "twilio" && admin && <TwilioControls clientId={clientId} connection={(connection?.status as "connected" | "invalid" | "pending" | undefined) ?? null} />}
+            {card.key === "resend" && admin && (
+              <Controls label={card.label} connected={!!connection}>
+                <ResendControls clientId={clientId} connection={(connection?.status as "connected" | "invalid" | "pending" | undefined) ?? null} />
+              </Controls>
+            )}
+            {card.key === "twilio" && admin && (
+              <Controls label={card.label} connected={!!connection}>
+                <TwilioControls clientId={clientId} connection={(connection?.status as "connected" | "invalid" | "pending" | undefined) ?? null} />
+              </Controls>
+            )}
           </li>
         );
       })}
