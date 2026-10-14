@@ -58,3 +58,25 @@
 6. A lost send (`unknown`) is not put on the timeline (same as engine_finish); the words say to ask the contact before sending again.
 7. If staff change the amount after a refused text and press Send again with the same request id, Stripe refuses the reused key with different values; the form then shows a generic error and starts a new request id (one more click). ponytail-level corner.
 8. `private.send_gate` and `call_record` were not touched; `engine_match_events` was not touched (generic matching handles `team.replied`).
+
+## Fix round 1 (review M1, M2, M3, M5, M7)
+
+**Status: DONE.** Commit 8a5b6cb fix(payments): Task 38 review M1, M2, M3, M5, M7 (EN187). No migration; send_gate, call_record and message_begin are untouched.
+
+- **M1:** `one-off.ts` splits the pre-database checks into `prepare` (copy rules, placeholders, content gate, length, connected sender); `oneOffProblem` runs them for an action. `requestPayment` runs them with a stand-in link of 85 characters (longer than Stripe's hosted link) before `createLink`, so a request refused for its words, a bad `{{`, its length or no sender makes no link or invoice. Gate refusals (consent, A2P, DND) still come after the link (carried to Task 34 by EN187).
+- **M2:** after a failed send, once the form is enabled again, focus goes to its Send button (next to the alert) when focus was lost (the "Send it by email" button removed).
+- **M3:** a repeated request whose message is `unknown` answers SEND_UNKNOWN: "It is not known whether the email was sent. Ask the contact before you send it again." (no empty "(no reason was given)").
+- **M5:** both forms show "Texts to this client's contacts are status updates only. Send offers by email." for a funding or credit-repair client's contact.
+- **M7:** `sendOneOff` passes `send_anyway: true` in `p_send`; message_begin already passes it to the gate, which skips only the closed-day hold. Quiet hours, consent and caps still apply.
+
+Tests added: integration `a payment request refused for its words makes no payment link (M1)`, `a repeated request whose first send was lost says it is not known, never Sent (M3)`, `a member's message goes on a closed day, and quiet hours still hold a text (M7)`. All three failed on the previous code (checked by putting the HEAD versions of `one-off.ts` and `payments.ts` back: 3 failed, 8 passed), then passed. e2e: the funding-client test now checks the M5 hint. M2 has no automated test (a failing "Send it by email" is not set up in e2e).
+
+Gate (each run once):
+- `npm run test:db`: 91 files, 4678 tests, PASS.
+- `npm test` (unit): 186 files, 4696 tests, PASS.
+- `npm run test:int`: 46 files, 459 tests, PASS.
+- typecheck clean; lint clean; build OK (30/30 pages); `gen:types` no diff.
+- e2e payments + clients-contacts: 14 passed.
+- `npm run demo:reset` run.
+
+Not this round (EN187): M4, M6 and the carries.
