@@ -117,8 +117,11 @@ export const CODE_MESSAGES: Record<string, string> = {
   PT004: "This partner is paused. Resume them first.",
   PT005: "This person already has 3 sign-in links that still work. Wait 15 minutes, then send another.",
   PT006: "The program's deal pipeline is missing. Apply the funding pack to this client first.",
-  PT007: "Choose the partner agreement and W-9 in Program settings on Partners first.",
-  PT008: "This document is still waiting to be signed. Open it to send the link again, or void it first.",
+  // partner agreement and W-9 (Task 94c): PD, since PostgREST reads PT and three digits as an HTTP status
+  PD001: "Start the partner program first.",
+  PD002: "This partner is paused. Resume them first.",
+  PD003: "Choose the templates under Partner agreement and W-9 on Partners first.",
+  PD004: "This document is still waiting to be signed. Open it to send the link again, or void it first.",
   // Plans and entitlements codes (its plan's Error codes table, spec §9.3)
   // payments (engine Task 24): Stripe is never a funding or credit-repair client's default (EF4, EN3); no credit-repair invoice while
   // credit repair is on hold (EN7)

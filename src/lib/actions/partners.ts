@@ -147,3 +147,20 @@ export async function decidePartnerClaim(input: z.input<typeof claimSchema>): Pr
     return { ok: true, data: { id: data.id } }; // data, never null: useSubmit reads null as a failure
   });
 }
+
+const documentsSchema = z.object({ client_id: recordId(), agreement_template_id: recordId().nullable(), w9_template_id: recordId().nullable() });
+
+/** The templates the program sends as the partner agreement and the W-9 (Task 94c): owners and admins; none leaves it unset. Audited. */
+export async function savePartnerDocuments(input: z.input<typeof documentsSchema>): Promise<ActionResult<{ saved: true }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(documentsSchema, input);
+    const { error } = await supabase.rpc("partner_documents_save", {
+      p_client_id: data.client_id,
+      p_agreement_template_id: data.agreement_template_id as number, // null unsets it (the generated type cannot say a bigint argument may be null)
+      p_w9_template_id: data.w9_template_id as number,
+    });
+    if (error?.code === "22023") throw fail("Choose one of this client's templates.");
+    if (error) throw dbFailure(error, "save the partner documents");
+    return { ok: true, data: { saved: true } };
+  });
+}

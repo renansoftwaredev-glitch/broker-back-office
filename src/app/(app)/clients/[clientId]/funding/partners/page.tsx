@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Collapsible } from "@/components/collapsible";
 import { EmptyState } from "@/components/empty-state";
-import { AddPartnerForm, type Claim, ClaimsSection, CopyAddress, ProgramForm } from "@/components/funding/partner-forms";
+import { AddPartnerForm, type Claim, ClaimsSection, CopyAddress, PartnerDocumentsForm, ProgramForm } from "@/components/funding/partner-forms";
 import { type PartnerRow, PartnersTable } from "@/components/funding/partner-list";
 import { PageHeader } from "@/components/page-header";
 import { buttonVariants } from "@/components/ui/button";
@@ -29,9 +29,9 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
   const supabase = await createServerSupabase();
-  const [powers, program, partnerRows, claimRows] = await Promise.all([
+  const [powers, program, partnerRows, claimRows, templateRows] = await Promise.all([
     getClientPowers(client.id),
-    supabase.from("partner_programs").select("code, name, kind").eq("client_id", client.id).maybeSingle(),
+    supabase.from("partner_programs").select("code, name, kind, agreement_template_id, w9_template_id").eq("client_id", client.id).maybeSingle(),
     supabase.from("partners").select("id, code, name, kind, status, partner_users(name, email, last_sign_in_at)").eq("client_id", client.id).order("name"),
     // referrals of contacts the client already had, oldest first (Task 94b)
     supabase
@@ -41,6 +41,8 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
       .eq("outcome", "existing_contact")
       .order("created_at")
       .limit(100),
+    // the client's live signing templates, for the partner agreement and the W-9 (Task 94c)
+    supabase.from("signing_templates").select("id, name").eq("client_id", client.id).is("archived_at", null).order("name"),
   ]);
   const current = row(program, "load the partner program");
 
@@ -136,6 +138,17 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
           </section>
           <Collapsible title="Program settings">
             <ProgramForm clientId={client.id} program={{ name: current.name, kind: current.kind, isNew: false }} />
+          </Collapsible>
+          <Collapsible title="Partner agreement and W-9">
+            <p className="max-w-prose text-sm text-muted-foreground">
+              The templates each partner gets to sign. Send them from a partner&apos;s page. Partners type their taxpayer ID into their portal, where it is
+              stored encrypted, never into the W-9.
+            </p>
+            <PartnerDocumentsForm
+              clientId={client.id}
+              templates={rows(templateRows, "load the templates")}
+              current={{ agreement: current.agreement_template_id, w9: current.w9_template_id }}
+            />
           </Collapsible>
         </div>
       )}

@@ -1,14 +1,17 @@
 "use client";
 
-import { CircleCheck, CirclePause, CirclePlay, CircleX, Copy, Send } from "lucide-react";
+import { CircleCheck, CirclePause, CirclePlay, CircleX, Copy, Eye, FilePlus2, Send } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { useCloseCollapsible } from "@/components/collapsible";
+import { VaultOpenDialog } from "@/components/funding/vault-open-dialog";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { addPartner, decidePartnerClaim, type LinkOutcome, savePartnerProgram, sendPartnerSignInLink, setPartnerStatus, updatePartner, updatePartnerPerson } from "@/lib/actions/partners";
+import { addPartner, decidePartnerClaim, type LinkOutcome, savePartnerDocuments, savePartnerProgram, sendPartnerSignInLink, setPartnerStatus, updatePartner, updatePartnerPerson } from "@/lib/actions/partners";
+import { addPartnerStarterDocuments, sendPartnerDocument } from "@/lib/actions/signing";
+import type { DocumentKind } from "@/lib/partners/documents";
 import { PARTNER_KINDS, PROGRAM_KINDS } from "@/lib/partners/auth";
 
 // The partner portal's staff forms (Task 94a; mockups mock-partners-list and mock-partner-detail). Each says what happened in a status
@@ -387,5 +390,126 @@ export function ClaimsSection({ clientId, claims, canDecide }: { clientId: numbe
         </ul>
       )}
     </section>
+  );
+}
+
+// ---------------------------------------------------------------- the agreement and the W-9 (Task 94c; spec §10.3)
+
+/** "Send the agreement" / "Send the W-9" (owners and admins): from the program's template, by email, through the e-sign. */
+export function SendDocumentButton({ clientId, partnerId, kind, label, again }: { clientId: number; partnerId: number; kind: DocumentKind; label: string; again: boolean }) {
+  const router = useRouter();
+  const { busy, error, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setStatus("");
+    const sent = await submit(() => sendPartnerDocument({ client_id: clientId, partner_id: partnerId, kind }));
+    if (!sent) return;
+    setStatus(sent.emailed ? "Sent. We emailed them a link to sign." : "Made, but the email did not go. Open it and press Send again.");
+    router.refresh();
+  }
+  return (
+    <form method="post" onSubmit={onSubmit} className="flex flex-col items-start gap-1.5 sm:items-end">
+      <Button type="submit" variant={again ? "outline" : "default"} size="sm" disabled={busy}>
+        <Send aria-hidden="true" />
+        {label}
+      </Button>
+      <FormError id={`send-${kind}-error`} message={error} />
+      <Status message={status} />
+    </form>
+  );
+}
+
+/** The taxpayer ID's Reveal: the vault's own dialog (a reason, a fresh code, logged). */
+export function TinReveal({ id, kind }: { id: number; kind: string }) {
+  const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLElement | null>(null);
+  return (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-label={`Reveal the ${kind}`}
+        onClick={(event) => {
+          opener.current = event.currentTarget;
+          setOpen(true);
+        }}
+      >
+        <Eye aria-hidden="true" />
+        Reveal
+      </Button>
+      {open && (
+        <VaultOpenDialog
+          item={{ kind: "value", id, name: kind }}
+          onClose={() => {
+            setOpen(false);
+            opener.current?.focus();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** Program settings: which templates go out as the partner agreement and the W-9, or Trifecta's starter ones in one click. */
+export function PartnerDocumentsForm({ clientId, templates, current }: { clientId: number; templates: { id: number; name: string }[]; current: { agreement: number | null; w9: number | null } }) {
+  const router = useRouter();
+  const { formRef, busy, error, submit } = useSubmit();
+  const starter = useSubmit();
+  const [status, setStatus] = useState("");
+  const id = (form: HTMLFormElement, name: string) => Number(text(form, name)) || null;
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    setStatus("");
+    const saved = await submit(() => savePartnerDocuments({ client_id: clientId, agreement_template_id: id(form, "agreement_template"), w9_template_id: id(form, "w9_template") }));
+    if (saved) {
+      setStatus("Partner documents saved.");
+      router.refresh();
+    }
+  }
+  async function addStarter() {
+    setStatus("");
+    const made = await starter.submit(() => addPartnerStarterDocuments({ client_id: clientId }));
+    if (made) {
+      setStatus("The starter agreement and W-9 were added as templates and chosen. Have your lawyer review them before you send them.");
+      router.refresh();
+    }
+  }
+  const select = (name: string, label: string, value: number | null) => (
+    <SelectField label={label} id={name} defaultValue={value ? String(value) : ""} key={`${name}-${value}`}>
+      <option value="">None chosen</option>
+      {templates.map((t) => (
+        <option key={t.id} value={t.id}>
+          {t.name}
+        </option>
+      ))}
+    </SelectField>
+  );
+  return (
+    <div className="flex max-w-xl flex-col gap-4">
+      <form ref={formRef} method="post" onSubmit={onSubmit} className="flex flex-col gap-4">
+        {select("agreement_template", "Partner agreement", current.agreement)}
+        {select("w9_template", "W-9", current.w9)}
+        <FormError id="partner-documents-error" message={error} />
+        <div>
+          <Button type="submit" disabled={busy}>
+            Save partner documents
+          </Button>
+        </div>
+      </form>
+      <div className="flex flex-col items-start gap-2 border-t pt-4">
+        <p className="text-sm text-muted-foreground">
+          No templates yet? Add Trifecta&apos;s starter agreement and W-9. They are placeholders: have your lawyer review them before you send them.
+        </p>
+        <Button type="button" variant="outline" disabled={starter.busy} onClick={addStarter}>
+          <FilePlus2 aria-hidden="true" />
+          Add the starter documents
+        </Button>
+        <FormError id="partner-starter-error" message={starter.error} />
+      </div>
+      <Status message={status} />
+    </div>
   );
 }

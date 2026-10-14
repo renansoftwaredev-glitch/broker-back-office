@@ -1,4 +1,4 @@
-import { ArrowRight, Inbox, Send } from "lucide-react";
+import { ArrowRight, FilePenLine, Inbox, Send } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -8,6 +8,7 @@ import { ReferralWord } from "@/components/partners/referral-word";
 import { buttonVariants } from "@/components/ui/button";
 import { appUrl } from "@/lib/app-url";
 import { partnerPath } from "@/lib/partners/auth";
+import { documentsToDo, partnerDocuments } from "@/lib/partners/documents-portal";
 import { cookieToken, programByCode, readSession, signInPath } from "@/lib/partners/portal";
 import { partnerReferrals } from "@/lib/partners/referrals";
 
@@ -23,13 +24,24 @@ export default async function PartnerHome({ params }: PageProps<"/partners/[code
   const program = (await programByCode(code)) ?? notFound();
   const session = await readSession(code);
   if (!session) redirect(signInPath(code));
-  const list = await partnerReferrals(code, await cookieToken(), { limit: 5 });
-  if (!list) redirect(signInPath(code));
+  const token = await cookieToken();
+  const [list, docs] = await Promise.all([partnerReferrals(code, token, { limit: 5 }), partnerDocuments(code, token)]);
+  if (!list || !docs) redirect(signInPath(code));
+  const toDo = documentsToDo(docs);
   const first = session.person.trim().split(/\s+/)[0] ?? session.person;
   return (
     <PortalFrame code={code} current="home" program={program.name} person={session.person} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
       <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">{`Welcome, ${first}`}</h1>
       <p className="mt-1 text-[0.9375rem] leading-6 text-muted-foreground">{`This is your partner portal for ${program.name}.`}</p>
+      {toDo > 0 && (
+        <p className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-brand-soft px-4 py-3 text-sm text-brand-strong">
+          <FilePenLine aria-hidden="true" className="size-4 shrink-0" />
+          <span>{toDo === 1 ? "You have a document to sign." : "You have 2 documents to sign."}</span>
+          <Link href={partnerPath(code, "/documents")} className="inline-flex min-h-6 items-center font-medium underline underline-offset-4">
+            Open your documents
+          </Link>
+        </p>
+      )}
       <div className="mt-7 grid items-start gap-6 md:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-6">
           <section aria-labelledby="refer-heading" className="card flex flex-col gap-4 p-5 md:p-6">

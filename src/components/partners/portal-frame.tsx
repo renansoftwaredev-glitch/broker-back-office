@@ -1,4 +1,4 @@
-import { House, List, Send } from "lucide-react";
+import { FilePenLine, House, List, Send } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -38,11 +38,12 @@ export function PublicFrame({ children }: { children: ReactNode }) {
   );
 }
 
-export type PortalPage = "home" | "refer" | "referrals";
+export type PortalPage = "home" | "refer" | "referrals" | "documents";
 const LINKS: [PortalPage, string, string, typeof House][] = [
   ["home", "Home", "", House],
   ["refer", "Refer a business", "/refer", Send],
   ["referrals", "My referrals", "/referrals", List],
+  ["documents", "Documents", "/documents", FilePenLine], // Task 94c
 ];
 
 /** A signed-in page: the header (logo, program, the person, Sign out), the portal's links, then the page. */

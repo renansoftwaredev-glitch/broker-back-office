@@ -15,6 +15,8 @@ const DOMAIN = "e2e-partners.example.test";
 const PARTNER_EMAIL = "dana@lakeshore.example.com";
 const SHOTS_DIR = "docs/screenshots/partners"; // untracked: never staged
 const SHOTS_94B = "docs/screenshots/partners-94b"; // untracked: never staged
+const SHOTS_94C = "docs/screenshots/partners-94c"; // untracked: never staged
+const MARCUS = "marcus@northgate.example.net";
 const PRIYA = "priya@meridianbooks.example.com";
 const MARIA = "maria@gonzalezlandscaping.example.com";
 const KNOWN_EMAIL = "kim@ortegaplumbing.example.com";
@@ -35,6 +37,11 @@ async function shot94b(page: Page, name: string) {
   mkdirSync(SHOTS_94B, { recursive: true });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await page.screenshot({ path: `${SHOTS_94B}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+}
+async function shot94c(page: Page, name: string) {
+  mkdirSync(SHOTS_94C, { recursive: true });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.screenshot({ path: `${SHOTS_94C}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
 const linkIn = (text: string) => /https?:\/\/\S+\/partners\/[a-z0-9]+\/sign-in\/[A-Za-z0-9_-]{43}/.exec(text)?.[0] ?? null;
 
@@ -364,5 +371,142 @@ test.describe.serial("partner portal", () => {
     await referrals.getByRole("link", { name: "Gonzalez Landscaping" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Gonzalez Landscaping");
     await expect(page.getByRole("link", { name: "Referred by Meridian Books" })).toBeVisible();
+  });
+
+  // Task 94c (spec §10): the starter agreement and W-9 become the client's templates; staff send both; the partner gives their taxpayer ID
+  // in the portal (never in a document) and signs both; staff see Signed and the last 4 only, and reveal it through the vault's dialog.
+  test("a partner signs the agreement and the W-9; the taxpayer ID goes only into the vault", async ({ page, browser }) => {
+    test.setTimeout(240_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/funding/partners`);
+    await hydrated(page);
+    await page.getByText("Partner agreement and W-9", { exact: true }).click();
+    await page.getByRole("button", { name: "Add the starter documents" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "starter agreement" })).toHaveText(
+      "The starter agreement and W-9 were added as templates and chosen. Have your lawyer review them before you send them.",
+    );
+    await expect(page.getByLabel("W-9", { exact: true }).locator("option:checked")).toHaveText("W-9 tax form (starter)");
+    await expect(page.getByLabel("Partner agreement", { exact: true }).locator("option:checked")).toHaveText("Partner agreement (starter)");
+    await axe(page);
+    await shot94c(page, "staff-partners-documents-1440");
+    const add = page.getByRole("region", { name: "Add a partner" });
+    await add.getByLabel("Partner name").fill("Northgate Growth");
+    await add.getByLabel("Type").selectOption({ label: "Agency or consultant" });
+    await add.getByLabel("Person's name").fill("Marcus Bell");
+    await add.getByLabel("Person's email").fill(MARCUS);
+    await add.getByRole("button", { name: "Add and send sign-in link" }).click();
+    await expect(add.getByRole("status")).toContainText("Partner added.");
+    const invite = account.emails.find((e) => e.to.includes(MARCUS))!;
+    const code = /\/partners\/([a-z0-9]+)\//.exec(invite.text)![1]!;
+
+    // staff send both
+    await page.getByRole("row").filter({ hasText: "Northgate Growth" }).getByRole("link", { name: "Northgate Growth" }).click();
+    await hydrated(page);
+    const documents = page.getByRole("region", { name: "Documents" });
+    const agreementRow = documents.getByRole("listitem").filter({ hasText: "Partner agreement" });
+    const w9Row = documents.getByRole("listitem").filter({ hasText: "W-9 tax form" });
+    await expect(agreementRow).toContainText("Not sent yet");
+    await documents.getByRole("button", { name: "Send the agreement" }).click();
+    await expect(agreementRow).toContainText("Sent ·");
+    await documents.getByRole("button", { name: "Send the W-9" }).click();
+    await expect(w9Row).toContainText("Sent ·");
+    await expect(documents).toContainText("Not given yet.");
+
+    // the partner, on a phone: home says what is waiting
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const phone = await context.newPage();
+    await phone.goto(linkIn(invite.text)!);
+    await phone.getByRole("button", { name: "Sign in" }).click();
+    await expect(phone.getByText("You have 2 documents to sign.")).toBeVisible();
+    await phone.getByRole("link", { name: "Open your documents" }).click();
+    await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Your documents");
+    await hydrated(phone);
+    await expect(phone.getByRole("region", { name: "Partner agreement" })).toContainText("Ready to sign");
+    await expect(phone.getByRole("region", { name: "W-9 tax form" })).toContainText("Save your taxpayer ID first.");
+    await axe(phone);
+    await fits(phone, 390);
+    await shot94c(phone, "partner-documents-390");
+    await phone.setViewportSize({ width: 1440, height: 900 });
+    await shot94c(phone, "partner-documents-1440");
+    await phone.setViewportSize({ width: 390, height: 844 });
+
+    // the agreement: signed through the e-sign
+    await phone.getByRole("button", { name: "Sign the agreement" }).click();
+    await expect(phone).toHaveURL(/\/s\/[A-Za-z0-9_-]{43}$/);
+    await hydrated(phone);
+    await shot94c(phone, "partner-sign-agreement-390");
+    await phone.getByLabel(/I agree to use electronic records/).check();
+    await phone.getByLabel(/^Partner business name, page \d+$/).fill("Northgate Growth LLC");
+    await phone.getByLabel("Type your name").fill("Marcus Bell");
+    await phone.getByRole("button", { name: "Sign and agree" }).click();
+    await expect(phone.getByRole("status").first()).toHaveText("Thank you. You signed this document.");
+
+    // the taxpayer ID: a refused one is not shown back; a saved one is never on the page
+    await phone.goto(`/partners/${code}/documents`);
+    await hydrated(phone);
+    await expect(phone.getByRole("region", { name: "Partner agreement" })).toContainText("Signed");
+    const w9 = phone.getByRole("region", { name: "W-9 tax form" });
+    await w9.getByLabel("Employer ID number (EIN)").check();
+    await w9.getByLabel("The number, 9 digits").fill("12-345");
+    await w9.getByRole("button", { name: "Save taxpayer ID" }).click();
+    await expect(w9.getByRole("alert")).toHaveText("Enter the 9 digits of the number.");
+    await expect(w9.getByLabel("The number, 9 digits")).toBeFocused();
+    await expect(w9.getByLabel("The number, 9 digits")).toHaveValue("");
+    await expect(w9.getByLabel("Employer ID number (EIN)")).toBeChecked();
+    await axe(phone);
+    await shot94c(phone, "partner-documents-tin-refused-390");
+    await w9.getByLabel("The number, 9 digits").fill("12-3456789");
+    await w9.getByRole("button", { name: "Save taxpayer ID" }).click();
+    await expect(phone.getByRole("status")).toHaveText("Taxpayer ID saved.");
+    expect(phone.url()).not.toMatch(/3456789/);
+    expect(await phone.content()).not.toMatch(/3456789|6789/);
+    await expect(w9).toContainText("On file (EIN), stored encrypted.");
+    await axe(phone);
+    await fits(phone, 390);
+    await shot94c(phone, "partner-documents-tin-saved-390");
+
+    // the W-9: signed, with no taxpayer ID on it
+    await w9.getByRole("button", { name: "Sign the W-9" }).click();
+    await expect(phone).toHaveURL(/\/s\/[A-Za-z0-9_-]{43}$/);
+    await hydrated(phone);
+    expect(await phone.content()).not.toMatch(/3456789/);
+    await shot94c(phone, "partner-sign-w9-390");
+    await phone.getByLabel(/I agree to use electronic records/).check();
+    await phone.getByLabel(/^Name as shown on your income tax return, page \d+$/).fill("Marcus Bell");
+    await phone.getByLabel(/^Tax classification: .*, page \d+$/).fill("LLC (S corporation)");
+    await phone.getByLabel(/^Address \(number, street, and apt\. or suite\), page \d+$/).fill("200 Harbor Way");
+    await phone.getByLabel(/^City, state and ZIP code, page \d+$/).fill("Miami, FL 33101");
+    await phone.getByLabel("Type your name").fill("Marcus Bell");
+    await phone.getByRole("button", { name: "Sign and agree" }).click();
+    await expect(phone.getByRole("status").first()).toHaveText("Thank you. You signed this document.");
+    await phone.goto(`/partners/${code}/documents`);
+    await expect(phone.getByRole("region", { name: "W-9 tax form" }).getByText("Signed", { exact: true })).toBeVisible();
+    expect(await phone.locator("main").innerText()).not.toMatch(/\$|%|\bfees?\b|\brates?\b/i); // no amounts, fees or rates
+    await axe(phone);
+    await fits(phone, 390);
+    await shot94c(phone, "partner-documents-done-390");
+    await phone.setViewportSize({ width: 1440, height: 900 });
+    await shot94c(phone, "partner-documents-done-1440");
+    await context.close();
+
+    // staff: both signed, the last 4 only, and the full number only through the vault's dialog
+    await page.reload();
+    await hydrated(page);
+    await expect(agreementRow).toContainText("Signed");
+    await expect(w9Row).toContainText("Signed");
+    await expect(documents).toContainText("EIN •••• 6789");
+    expect(await page.content()).not.toMatch(/3456789/);
+    await axe(page);
+    await shot94c(page, "staff-partner-documents-1440");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fits(page, 390);
+    await shot94c(page, "staff-partner-documents-390");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await documents.getByRole("button", { name: "Reveal the EIN" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Review").check();
+    await dialog.getByRole("button", { name: "Reveal" }).click();
+    await expect(dialog).toContainText("123456789");
   });
 });

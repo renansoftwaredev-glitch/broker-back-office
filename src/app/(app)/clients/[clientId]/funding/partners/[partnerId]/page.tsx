@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { Collapsible } from "@/components/collapsible";
 import { Details, Section } from "@/components/contact-sections";
-import { PartnerDetailsForm, PersonForm, SendLinkButton, StatusButton } from "@/components/funding/partner-forms";
+import { PartnerDetailsForm, PersonForm, SendDocumentButton, SendLinkButton, StatusButton, TinReveal } from "@/components/funding/partner-forms";
 import { PartnerStatus } from "@/components/funding/partner-list";
 import { AppLink } from "@/components/app-link";
 import { CopyLink } from "@/components/partners/copy-link";
@@ -10,6 +10,8 @@ import { partnerPath } from "@/lib/partners/auth";
 import { PageHeader } from "@/components/page-header";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
 import { formatDateTime } from "@/lib/format";
+import { DOCUMENT_KINDS, DOCUMENT_WORDS } from "@/lib/partners/documents";
+import { VALUE_LABELS } from "@/lib/vault/files";
 import { kindWord } from "@/lib/partners/auth";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -27,8 +29,13 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
   const supabase = await createServerSupabase();
   const [powers, result, program, referralRows] = await Promise.all([
     getClientPowers(client.id),
-    supabase.from("partners").select("id, code, name, kind, status, created_at, ref_code, partner_users(id, name, email, last_sign_in_at)").eq("client_id", client.id).eq("id", id).maybeSingle(),
-    supabase.from("partner_programs").select("code").eq("client_id", client.id).maybeSingle(),
+    supabase
+      .from("partners")
+      .select("id, code, name, kind, status, created_at, ref_code, contact_id, agreement_request_id, w9_request_id, partner_users(id, name, email, last_sign_in_at)")
+      .eq("client_id", client.id)
+      .eq("id", id)
+      .maybeSingle(),
+    supabase.from("partner_programs").select("code, agreement_template_id, w9_template_id").eq("client_id", client.id).maybeSingle(),
     // the partner's referrals, newest first (Task 94b): staff see the deal's real stage; the partner sees only a word
     supabase
       .from("referrals")
@@ -39,8 +46,19 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
       .limit(200),
   ]);
   const partner = row(result, "load the partner") ?? notFound();
-  const programCode = row(program, "load the partner program")?.code;
+  const programRow = row(program, "load the partner program");
+  const programCode = programRow?.code;
   const referrals = rows(referralRows, "load the referrals");
+  // the agreement and the W-9 (Task 94c): each one's newest request, and the taxpayer ID's kind and last 4 (never more)
+  const requestIds = [partner.agreement_request_id, partner.w9_request_id].filter((r): r is number => r !== null);
+  const [requestRows, tinRows] = await Promise.all([
+    requestIds.length > 0 ? supabase.from("signing_requests").select("id, status, created_at, signed_at").eq("client_id", client.id).in("id", requestIds) : null,
+    partner.contact_id
+      ? supabase.from("vault_values").select("id, kind, last4").eq("client_id", client.id).eq("contact_id", partner.contact_id).in("kind", ["ssn", "ein"]).is("disposed_at", null).order("updated_at", { ascending: false }).limit(1)
+      : null,
+  ]);
+  const requests = requestRows ? rows(requestRows, "load the partner's documents") : [];
+  const tin = tinRows ? (rows(tinRows, "load the taxpayer ID")[0] ?? null) : null;
   const person = partner.partner_users[0] ?? null;
   const paused = partner.status === "paused";
 
@@ -95,6 +113,64 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
             </Collapsible>
           )}
         </Section>
+        <div className="lg:col-span-2">
+          <Section id="documents" title="Documents">
+            <p className="meta">
+              {person ? `Sent through your e-sign to ${person.email}. Signed copies are kept in the vault.` : "Sent through your e-sign. Signed copies are kept in the vault."}
+            </p>
+            <ul aria-label={`${partner.name}'s documents`} className="divide-y rounded-lg border">
+              {DOCUMENT_KINDS.map((kind) => {
+                const requestId = kind === "agreement" ? partner.agreement_request_id : partner.w9_request_id;
+                const request = requests.find((r) => r.id === requestId) ?? null;
+                const template = kind === "agreement" ? programRow?.agreement_template_id : programRow?.w9_template_id;
+                const closed = !request || CLOSED.includes(request.status);
+                return (
+                  <li key={kind} className="flex flex-col gap-2 px-4 py-3 [overflow-wrap:anywhere] sm:flex-row sm:items-center sm:justify-between sm:gap-x-6">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span className="font-medium">{DOCUMENT_WORDS[kind]}</span>
+                      <span className="meta tabular-nums">{documentLine(request, client.timezone, !!template)}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      {request && (
+                        <AppLink href={`/clients/${client.id}/documents/${request.id}`} className="text-sm font-medium">
+                          {`Open the ${kind === "agreement" ? "agreement" : "W-9"}`}
+                        </AppLink>
+                      )}
+                      {powers.admin && closed && template && !paused && (
+                        <SendDocumentButton
+                          clientId={client.id}
+                          partnerId={partner.id}
+                          kind={kind}
+                          again={!!request}
+                          label={request ? "Send a new one" : `Send the ${kind === "agreement" ? "agreement" : "W-9"}`}
+                        />
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+              <li className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-x-6">
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <span className="font-medium">Taxpayer ID</span>
+                  <span className="meta">
+                    {tin
+                      ? "Typed by the partner in their portal. Opening it needs a reason and a fresh code, and is logged."
+                      : "Not given yet. The partner types it in their portal once the W-9 is sent."}
+                  </span>
+                </div>
+                {tin && (
+                  <div className="flex items-center gap-3 text-sm">
+                    <span>
+                      {`${VALUE_LABELS[tin.kind as "ssn" | "ein"]} `}
+                      <span className="font-medium tracking-wide tabular-nums">{tin.last4 ? `•••• ${tin.last4}` : "••••"}</span>
+                    </span>
+                    {powers.vault && <TinReveal id={tin.id} kind={VALUE_LABELS[tin.kind as "ssn" | "ein"]} />}
+                  </div>
+                )}
+              </li>
+            </ul>
+          </Section>
+        </div>
         <div className="lg:col-span-2">
           <Section id="referrals" title="Referrals">
             {programCode && (
@@ -152,4 +228,24 @@ function consentWords(r: { outcome: string; owner_consent_at: string | null; con
   if (r.owner_consent_at) return "Owner agreed to be contacted";
   if (r.outcome !== "created") return "Already a contact: no confirmation asked";
   return r.confirm_sent_at ? "Waiting for the owner to confirm" : "Confirmation email not sent";
+}
+
+// A signing request's states that are over without a signature: a new one may be sent.
+const CLOSED = ["declined", "voided", "expired", "paper_requested"];
+const REQUEST_WORDS: Record<string, string> = {
+  sent: "Sent",
+  viewed: "Opened, not signed",
+  partly_signed: "Partly signed",
+  signed: "Signed",
+  declined: "Declined",
+  voided: "Voided",
+  expired: "Expired",
+  paper_requested: "Asked for a paper copy",
+};
+
+// Where a partner's document stands, in words, with its date (Task 94c).
+function documentLine(request: { status: string; created_at: string; signed_at: string | null } | null, timeZone: string, hasTemplate: boolean): string {
+  if (!request) return hasTemplate ? "Not sent yet" : "Not sent yet. Choose its template under Partner agreement and W-9 on Partners.";
+  if (request.status === "signed" && request.signed_at) return `Signed ${added(request.signed_at, timeZone)}`;
+  return `${REQUEST_WORDS[request.status] ?? request.status} · sent ${added(request.created_at, timeZone)}`;
 }

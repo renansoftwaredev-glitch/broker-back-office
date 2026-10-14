@@ -9,6 +9,7 @@ import { type Field, fieldsSchema, missingPrefill, prefillValues, signersWithout
 import { checkPdf, type StampField, stampSigned, textToPdf } from "@/lib/signing/pdf";
 import { type Roles, rolesSchema } from "@/lib/signing/signers";
 import { bytea, putSealed, readSealed, sha256Hex } from "@/lib/signing/store";
+import { DOCUMENT_KINDS, type DocumentKind, starterDocument } from "@/lib/partners/documents";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { seal } from "@/lib/vault/crypto";
@@ -404,6 +405,18 @@ export async function archiveSigningTemplate(input: { client_id: number; templat
   });
 }
 
+// The template's file as it was when it was saved (signing_document_key: a live template's document, logged), else TEMPLATE_CHANGED (M8).
+async function checkTemplateFile(db: ReturnType<typeof scopedDb>, admin: ReturnType<typeof createAdminSupabase>, template: { document_id: number; original_sha256: string }, userId: string) {
+  let bytes: Uint8Array;
+  try {
+    bytes = await readSealed(db, admin, template.document_id, userId);
+  } catch (caught) {
+    if ((caught as { code?: unknown }).code === "SG002") throw fail(message("SG002"));
+    throw caught;
+  }
+  if (sha256Hex(bytes) !== template.original_sha256.replace(/^\\x/, "")) throw fail(TEMPLATE_CHANGED);
+}
+
 const fromTemplateSchema = z.object({
   client_id: recordId(),
   template_id: recordId("Choose a template"),
@@ -433,15 +446,7 @@ export async function sendFromTemplate(input: { client_id: number; template_id: 
     if (templateError) throw dbFailure(templateError, "read the template");
     if (!template) throw fail(TEMPLATE_GONE);
     await checkPrefill(supabase, client, data.contact_id, data.opportunity_id, template.signing_fields);
-    // the file as it was when the template was saved (signing_document_key: a live template's document, logged)
-    let bytes: Uint8Array;
-    try {
-      bytes = await readSealed(db, admin, template.document_id, userId);
-    } catch (caught) {
-      if ((caught as { code?: unknown }).code === "SG002") throw fail(message("SG002"));
-      throw caught;
-    }
-    if (sha256Hex(bytes) !== template.original_sha256.replace(/^\\x/, "")) throw fail(TEMPLATE_CHANGED);
+    await checkTemplateFile(db, admin, template, userId);
     // a minute over the chosen days, as a one-off send
     const expiresAt = new Date(Date.now() + template.expires_in_days * DAY + 60_000).toISOString();
     const { data: requestId, error } = await supabase.rpc("signing_create_from_template", {
@@ -456,5 +461,93 @@ export async function sendFromTemplate(input: { client_id: number; template_id: 
     if (error || requestId === null) throw sendRefused(error ?? {});
     const emailed = await emailLink(db, requestId, expiresAt, client, false);
     return { ok: true, data: { request_id: requestId, emailed } };
+  });
+}
+
+// ---------------------------------------------------------------- the partner program's documents (Task 94c; spec §10)
+
+const partnerDocumentSchema = z.object({ client_id: recordId(), partner_id: recordId(), kind: z.enum(DOCUMENT_KINDS, { error: "Choose the agreement or the W-9" }) });
+
+/**
+ * Sends a partner their agreement or W-9 (owners and admins): the program's template, checked as any template send, then
+ * partner_document_send (the partner's contact, found or made; signing_create_from_template; audited), then the server issues the link and
+ * emails it. PD002 paused, PD003 no template chosen, PD004 one still open.
+ */
+export async function sendPartnerDocument(input: { client_id: number; partner_id: number; kind: DocumentKind }): Promise<ActionResult<{ request_id: number; emailed: boolean }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(partnerDocumentSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const client = await memberClient(supabase, data.client_id);
+    const admin = createAdminSupabase();
+    const db = scopedDb(admin, data.client_id);
+    if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
+    const { data: program, error: programError } = await supabase
+      .from("partner_programs")
+      .select("agreement_template_id, w9_template_id")
+      .eq("client_id", data.client_id)
+      .maybeSingle();
+    if (programError) throw dbFailure(programError, "read the partner program");
+    const templateId = data.kind === "agreement" ? program?.agreement_template_id : program?.w9_template_id;
+    if (!templateId) throw fail(message("PD003"));
+    const { data: template, error: templateError } = await supabase
+      .from("signing_templates")
+      .select("expires_in_days, document_id, original_sha256")
+      .eq("id", templateId)
+      .eq("client_id", data.client_id)
+      .is("archived_at", null)
+      .maybeSingle();
+    if (templateError) throw dbFailure(templateError, "read the template");
+    if (!template) throw fail(TEMPLATE_GONE);
+    await checkTemplateFile(db, admin, template, userId);
+    const expiresAt = new Date(Date.now() + template.expires_in_days * DAY + 60_000).toISOString();
+    const { data: requestId, error } = await supabase.rpc("partner_document_send", {
+      p_client_id: data.client_id,
+      p_partner_id: data.partner_id,
+      p_kind: data.kind,
+      p_expires_at: expiresAt,
+    });
+    if (error || requestId === null) throw sendRefused(error ?? {});
+    const emailed = await emailLink(db, requestId, expiresAt, client, false);
+    return { ok: true, data: { request_id: requestId, emailed } };
+  });
+}
+
+const starterSchema = z.object({ client_id: recordId() });
+
+/**
+ * "Add the starter documents" (owners and admins): Trifecta's starter partner agreement and W-9 (placeholders for the client's lawyer to
+ * review) become two of the client's templates, through the same path as a typed document and a saved template, and the program's choice.
+ */
+export async function addPartnerStarterDocuments(input: { client_id: number }): Promise<ActionResult<{ agreement: number; w9: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(starterSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const { data: program, error: programError } = await supabase.from("partner_programs").select("name").eq("client_id", data.client_id).maybeSingle();
+    if (programError) throw dbFailure(programError, "read the partner program");
+    if (!program) throw fail(message("PT001"));
+    const admin = createAdminSupabase();
+    const ids: Partial<Record<DocumentKind, number>> = {};
+    for (const kind of DOCUMENT_KINDS) {
+      const doc = await starterDocument(kind, program.name);
+      // a template's file belongs to no contact or deal (the generated type cannot say a bigint argument may be null)
+      const documentId = await storeText(supabase, admin, { client_id: data.client_id, contact_id: null as unknown as number, opportunity_id: null }, doc.bytes);
+      const saved = await saveSigningTemplate({
+        client_id: data.client_id,
+        template_id: null,
+        name: doc.name,
+        title: doc.title,
+        document_id: documentId,
+        roles: [{ position: 1, role: "Partner", signer: "contact" }],
+        expires_in_days: 30,
+        remind_every_days: 3,
+        fields: doc.fields,
+        not_excluded: true, // a partner agreement and a W-9 are not documents the e-sign exclusions name
+      });
+      if (!saved.ok) return saved;
+      ids[kind] = saved.data.template_id;
+    }
+    const { error } = await supabase.rpc("partner_documents_save", { p_client_id: data.client_id, p_agreement_template_id: ids.agreement!, p_w9_template_id: ids.w9! });
+    if (error) throw dbFailure(error, "choose the partner documents");
+    return { ok: true, data: { agreement: ids.agreement!, w9: ids.w9! } };
   });
 }

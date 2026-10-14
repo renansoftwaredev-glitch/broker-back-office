@@ -1,0 +1,22 @@
+import "server-only";
+import { isLinkToken, tokenHash } from "@/lib/proposals/token";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { isProgramCode } from "./auth";
+
+// The partner's documents (Task 94c; spec §10), read through partner_documents_read: the session's own partner only. `tin` is the kind of
+// taxpayer ID on file ("ssn" or "ein"), never a digit of it. The ids are for the server (issuing a signing link, sealing the taxpayer ID
+// under the vault's context) and are never put in a page.
+
+export type DocumentState = { state: "not_sent" | "to_sign" | "signed" | "closed"; signed_at?: string | null; signer_id?: number; expires_at?: string };
+export type PartnerDocuments = { client_id: number; contact_id: number | null; agreement: DocumentState; w9: DocumentState; tin: "ssn" | "ein" | null };
+
+export async function partnerDocuments(code: string, sessionToken: string): Promise<PartnerDocuments | null> {
+  if (!isProgramCode(code) || !isLinkToken(sessionToken)) return null;
+  const { data, error } = await createAdminSupabase().rpc("partner_documents_read", { p_code: code, p_session_hash: tokenHash(sessionToken) });
+  if (error) throw Object.assign(new Error("Could not read the partner's documents"), { code: error.code });
+  return data as PartnerDocuments | null;
+}
+
+/** Documents waiting for the partner: to sign, or (the W-9) a taxpayer ID still to give. */
+export const documentsToDo = (d: PartnerDocuments): number =>
+  (d.agreement.state === "to_sign" ? 1 : 0) + (d.w9.state === "to_sign" || (d.w9.state !== "not_sent" && d.tin === null) ? 1 : 0);

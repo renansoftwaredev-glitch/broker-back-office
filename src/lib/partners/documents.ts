@@ -1,0 +1,121 @@
+import { PDFDocument, rgb, StandardFonts } from "@pdfme/pdf-lib";
+import type { Field } from "@/lib/signing/fields";
+import { textToPdf } from "@/lib/signing/pdf";
+
+// The partner program's two documents (Task 94c; spec §10): the starter partner agreement and the starter W-9 certification, which an owner
+// or admin adds as signing templates in one click. Both are TEMPLATE PLACEHOLDERS for the client's lawyer to review (lawyer packet), in
+// plain words, with no legal claim. The taxpayer ID is never a field here: the partner types it into the portal's vault form.
+
+export const DOCUMENT_KINDS = ["agreement", "w9"] as const;
+export type DocumentKind = (typeof DOCUMENT_KINDS)[number];
+export const DOCUMENT_WORDS: Record<DocumentKind, string> = { agreement: "Partner agreement", w9: "W-9 tax form" };
+
+const MARK = "TEMPLATE - have your lawyer review this before you use it.";
+
+export const STARTER_TEXT: Record<DocumentKind, (program: string) => string> = {
+  agreement: (program) =>
+    [
+      MARK,
+      "",
+      `This agreement is between ${program} and the partner who signs it (you). It says how you send business owners to ${program} and how you are paid for them.`,
+      "",
+      "1. Who you refer. You refer businesses whose owner asked to hear about funding for the business. You do not refer consumers.",
+      "",
+      `2. Consent. You refer an owner only after they agree that ${program} may contact them by email and phone. You never text an owner about funding, and you never send ${program} a Social Security, card or bank account number.`,
+      "",
+      `3. What you tell owners. You do not promise an owner that they will be approved, or any amount, rate or term. Only ${program} and its lenders decide those.`,
+      "",
+      `4. Commissions. ${program} tells you in writing how your commission is worked out. A commission is earned only when ${program} is paid its fee for a referral you sent, and is paid outside this app on the schedule ${program} sets. If a fee is refunded, the commission on it is taken back.`,
+      "",
+      `5. Before you are paid. ${program} pays commissions only after this agreement and your W-9 are signed.`,
+      "",
+      "6. Your own business. You work for yourself, not as an employee or agent of the other side, and you pay your own taxes and costs.",
+      "",
+      "7. Private information. You keep the details of the businesses you refer, and anything you learn about them from us, private.",
+      "",
+      "8. Ending. Either side can end this agreement by telling the other in writing. Commissions already earned are still paid.",
+    ].join("\n"),
+  w9: (program) =>
+    [
+      MARK,
+      "",
+      `Substitute Form W-9: request for taxpayer identification number and certification, for ${program}.`,
+      "",
+      "Your taxpayer identification number (your SSN or EIN) is not printed on this form. You typed it into your partner portal, where it is stored encrypted. The number below means that number.",
+      "",
+      "Under penalties of perjury, I certify that:",
+      "1. The taxpayer identification number I entered in the partner portal is my correct taxpayer identification number; and",
+      "2. I am not subject to backup withholding because: (a) I am exempt from backup withholding, or (b) I have not been notified by the Internal Revenue Service (IRS) that I am subject to backup withholding as a result of a failure to report all interest or dividends, or (c) the IRS has notified me that I am no longer subject to backup withholding; and",
+      "3. I am a U.S. citizen or other U.S. person; and",
+      "4. The FATCA code(s) entered on this form (if any) indicating that I am exempt from FATCA reporting is correct.",
+      "",
+      "If the IRS has told you that you are currently subject to backup withholding, tick the box on the next page.",
+    ].join("\n"),
+};
+
+// The signing page each document ends with: [label, kind, required]. Signature, name and date are filled by the signing itself.
+type Row = [label: string, kind: Field["kind"], required: boolean];
+const ROWS: Record<DocumentKind, Row[]> = {
+  agreement: [
+    ["Partner business name", "text", true],
+    ["Your title (optional)", "text", false],
+    ["Your name", "name", true],
+    ["Signature", "signature", true],
+    ["Date signed", "date_signed", true],
+  ],
+  w9: [
+    ["Name as shown on your income tax return", "text", true],
+    ["Business name, if different (optional)", "text", false],
+    ["Tax classification: individual, C corp, S corp, partnership, trust or LLC", "text", true],
+    ["Exemption codes, if any (optional)", "text", false],
+    ["Address (number, street, and apt. or suite)", "text", true],
+    ["City, state and ZIP code", "text", true],
+    ["Tick if the IRS told you that you are subject to backup withholding now", "checkbox", false],
+    ["Your name", "name", true],
+    ["Signature", "signature", true],
+    ["Date signed", "date_signed", true],
+  ],
+};
+
+const [W, H] = [612, 792];
+const MARGIN = 72;
+const BOX = 22;
+const fifth = (n: number) => Math.round(n * 1e5) / 1e5;
+
+/** A starter document: its template name and title, the PDF (the text, then a signing page) and the fields on that page for signer 1. */
+export async function starterDocument(kind: DocumentKind, program: string): Promise<{ name: string; title: string; bytes: Uint8Array; fields: Field[] }> {
+  const title = DOCUMENT_WORDS[kind];
+  const doc = await PDFDocument.load(await textToPdf(title, STARTER_TEXT[kind](program), program), { updateMetadata: false });
+  const regular = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const page = doc.addPage([W, H]);
+  page.drawText(`${title}: signing page`, { x: MARGIN, y: H - MARGIN, size: 14, font: bold, color: rgb(0, 0, 0) });
+  page.drawText(MARK, { x: MARGIN, y: H - MARGIN - 20, size: 9, font: regular, color: rgb(0.3, 0.3, 0.3) });
+  let top = MARGIN + 44; // from the top of the page
+  const fields: Field[] = [];
+  for (const [label, fieldKind, required] of ROWS[kind]) {
+    const checkbox = fieldKind === "checkbox";
+    // the label, wrapped to two lines at most at 9 pt
+    const words = label.split(" ");
+    const lines: string[] = [""];
+    for (const word of words) {
+      const next = lines.at(-1) ? `${lines.at(-1)} ${word}` : word;
+      if (regular.widthOfTextAtSize(next, 9) > W - 2 * MARGIN - (checkbox ? 24 : 0)) lines.push(word);
+      else lines[lines.length - 1] = next;
+    }
+    if (checkbox) {
+      page.drawRectangle({ x: MARGIN, y: H - top - 14, width: 14, height: 14, borderColor: rgb(0.45, 0.45, 0.45), borderWidth: 0.75 });
+      lines.forEach((line, i) => page.drawText(line, { x: MARGIN + 22, y: H - top - 10 - i * 11, size: 9, font: regular, color: rgb(0, 0, 0) }));
+      fields.push({ signer_position: 1, kind: fieldKind, page: doc.getPageCount(), x: fifth(MARGIN / W), y: fifth(top / H), w: fifth(14 / W), h: fifth(14 / H), required, label, prefill: null });
+      top += Math.max(14, lines.length * 11) + 16;
+      continue;
+    }
+    lines.forEach((line, i) => page.drawText(line, { x: MARGIN, y: H - top - 9 - i * 11, size: 9, font: regular, color: rgb(0, 0, 0) }));
+    top += lines.length * 11 + 4;
+    const height = fieldKind === "signature" ? 36 : BOX; // the field fills the space above its line
+    page.drawLine({ start: { x: MARGIN, y: H - top - height }, end: { x: W - MARGIN, y: H - top - height }, thickness: 0.75, color: rgb(0.45, 0.45, 0.45) });
+    fields.push({ signer_position: 1, kind: fieldKind, page: doc.getPageCount(), x: fifth(MARGIN / W), y: fifth(top / H), w: fifth((W - 2 * MARGIN) / W), h: fifth(height / H), required, label, prefill: null });
+    top += height + 16;
+  }
+  return { name: `${title} (starter)`, title, bytes: await doc.save(), fields };
+}
