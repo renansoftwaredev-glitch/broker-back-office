@@ -117,3 +117,67 @@ and restore commands (documented from Supabase's CLI guide, not run against stag
 - Before each push, the pg_dump copy of 11 (e). Choose the agency's alert client on its Connections page to get health alerts.
 - Optional (plan permitting): Vercel Firewall rule on `/api/errors`.
 - Account step: none required; no hosted error service was needed.
+
+## Fix round 1 (review I1, I2, M3–M8)
+
+**Status: DONE.** One commit, **36daa6a**, on feat/lane2. It adds migration `20261014050613_release_safety_review_fixes` (made with `migration new`; no committed migration was edited). Not pushed. M1 and M2 are left to the controller (EN185).
+
+- **I1. Every owner now gets the alert.** The alert's key is now `'health:' || id || ':' || user_id`. pgTAP has a second owner (M3) in the alert client's agency and checks that both owners get each alert, still deduped. The integration test checks the same with a second owner.
+- **I2. Webhook refusals can no longer be raised from outside.**
+  - **Routes now report refusals themselves.** The new `noteWebhook(provider, account, refused)` in `src/lib/monitoring/webhooks.ts` is called only where the route knows the account and a real check against its own secret failed:
+    - **Stripe:** a present `stripe-signature` that fails `constructEvent`. The account is `platform` or `connect`.
+    - **Twilio status and voice:** the client's own AccountSid matched, then a present signature failed against the client's Auth Token. The account is the client id.
+    - **Twilio inbound:** `receiveTwilioText` now returns `"forged"` for a signed mismatch.
+    - **Resend:** `receiveResendEvent` gets an `onCheck` callback. It counts only `BAD_SIGNATURE`; stale and unsigned deliveries don't count.
+  - **What never counts:** anonymous junk, unsigned posts, another account's AccountSid, and 503 "not set up yet". An accepted delivery clears its own account's streak and the provider's `app` streak, never another client's.
+  - **App failures:** `watched()` now counts only a 500 or a thrown error, under the provider's `app` account.
+  - **Database changes:**
+    - `private.webhook_health` now has one row per provider and account.
+    - `webhook_outcome(provider, status)` was dropped and replaced by `webhook_outcome(provider, account, refused)`.
+    - `health_check` was re-created from its newest body. Its words name the account (the client name for Twilio and Resend).
+  - **Per-provider "what to do":**
+    - **Stripe:** points at `STRIPE_WEBHOOK_SECRET` / `STRIPE_CONNECT_WEBHOOK_SECRET` in Vercel, and says that if Stripe shows its deliveries succeeded, these posts did not come from Stripe.
+    - **Twilio:** connect again with the current Auth Token on the client's Twilio card.
+    - **Resend:** connect again on the card; the app manages the secret.
+    - **App failures:** read Errors.
+  - **Cooldown:** a problem that cleared less than 6 hours ago [A] opens again on Agency HQ without a new alert.
+  - **go-live 11 (d) and (h):** rewritten to match.
+- **M3.** §11 (f) now says to update the pinned module entry in `tests/unit/proposals/modules.test.ts`.
+- **M4.** §11 (e) now lists three checks after a restore: `migration list`, the (b) job check, and (c) `seed:packs`.
+- **M5.** `VAULT_KEK_V2` has its own row: "Not read by the app yet; a key rotation will need it in production".
+- **M6.** §11 (h) says anyone can fill the browser part of Errors, that server errors are counted separately, and that the Firewall rule is the guard.
+- **M7.** The scrubber keeps only frame-shaped lines (`/^at\s.*:\d+:\d+\)?$/` or `fn@url:line:col`).
+- **M8.** `hq-health.tsx` is formatted with prettier (print width 150).
+
+**Tests seen failing first:**
+- pgTAP: the new `webhook_outcome(text, text, boolean)` did not exist before the migration, so 26 of 55 tests did not run.
+- Unit: three scrub tests failed on a message line that starts with "at" before the M7 filter.
+
+**Tests added:**
+- **pgTAP:** per-account streaks, another client's delivery leaves the streak alone, the app streak cleared by an accepted delivery, two owners, the cooldown (no alert within 6 hours, an alert after), and each provider's words and "what to do".
+- **Integration:**
+  - **Stripe, end to end:** 5 unsigned posts count 0; 5 bad signatures count 5 and raise one problem with Stripe's "what to do" and one alert per owner.
+  - **`watched()`:** a 503 is not counted; a 500 or a thrown error is; an accepted delivery clears it.
+  - **Twilio status, inbound and voice:** only signed refusals count; another AccountSid and unsigned posts do not; a real delivery clears the streak.
+  - **Resend:** a wrong secret counts; stale and unsigned deliveries do not.
+  - **Stripe platform:** the wrong secret and the changed body count.
+
+**Gate (after `db reset` + `seed:packs` + `demo:seed`):**
+
+| Check | Result |
+| --- | --- |
+| test:db | 4696 tests, 90 files, PASS (release_safety 64) |
+| unit | 4718 passed, 189 files |
+| integration | 443 passed, 46 files (no failures) |
+| typecheck, lint | clean |
+| build | OK |
+| gen:types | the new `webhook_outcome` arguments, committed; no further diff |
+| e2e `hq.spec` | 9/9 |
+| e2e twilio, resend, calls, payments (they use the changed webhook routes) | 15/15 |
+
+`npm run demo:reset` is done.
+
+**Concerns:**
+- **Twilio forgery remains possible.** A Twilio refusal can still be forged by someone who knows a client's AccountSid and a message id, the Messaging Service SID or a number. Such a post counts toward that client's streak; one real delivery clears it, and the cooldown limits re-alerts to one every 6 hours.
+- **Security file not updated.** `task-89-security.md` M4 still has the earlier wording; this round supersedes it.
+- **M2 release-note stamps.** The release notes name stamps that the controller re-stamps at the cherry-pick (M2), and this round adds a fourth lane-2 migration (`20261014050613`).
