@@ -1,0 +1,133 @@
+begin;
+create extension if not exists pgtap with schema extensions;
+select plan(29);
+
+-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
+-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
+-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
+-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
+do $$ begin
+  if statement_timestamp() = transaction_timestamp() then
+    raise exception 'run inside the test file''s transaction';
+  end if;
+  delete from public.agencies;
+end $$;
+
+-- State deadlines (engine Task 90): state_deadlines_due lists each funding client's dated state duties until a registration marks them
+-- done; the hourly job alerts every owner 60, 30 and 7 days before, once per mark and owner, and makes one task for the first owner.
+-- Fixtures (superuser; rolled back at the end), clients back-dated one day (EF10):
+-- M, M3 = owners of agency 1 (M first)   S = staff of agency 1, assigned to A   M2 = owner of agency 2
+-- A, B = funding clients of agency 1   P = a client of agency 1 with no pack   C = a funding client of agency 2
+insert into auth.users (id) values
+  ('11111111-1111-1111-1111-111111111111'),
+  ('22222222-2222-2222-2222-222222222222'),
+  ('44444444-4444-4444-4444-444444444444'),
+  ('55555555-5555-5555-5555-555555555555');
+insert into agencies (name) values ('agency-1'), ('agency-2');
+insert into agency_members (agency_id, user_id, role)
+  select a.id, v.u::uuid, v.r from agencies a
+  join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner', 1),
+               ('agency-1', '55555555-5555-5555-5555-555555555555', 'owner', 2),
+               ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff', 3),
+               ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner', 4)) v (n, u, r, o) on v.n = a.name
+  order by v.o;
+insert into clients (agency_id, name, pack_key, timezone, created_at)
+  select a.id, v.c, v.p, 'America/Chicago', now() - interval '1 day' from agencies a
+  join (values ('agency-1', 'A', 'funding'), ('agency-1', 'B', 'funding'), ('agency-1', 'P', null), ('agency-2', 'C', 'funding')) v (n, c, p) on v.n = a.name;
+insert into client_assignments (agency_id, client_id, user_id)
+  select c.agency_id, c.id, '44444444-4444-4444-4444-444444444444' from clients c where c.name = 'A';
+
+create temp table fx as
+select (select id from clients where name = 'A') as a, (select id from clients where name = 'B') as b,
+       (select id from clients where name = 'P') as p, (select id from clients where name = 'C') as c;
+grant select on fx to authenticated;
+
+create function pg_temp.as(p_user uuid, p_aal text) returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
+  perform set_config('role', 'authenticated', true);
+end $$;
+-- the deadlines of a client as "STATE due_on", soonest first
+create function pg_temp.due(p_client bigint, p_today date) returns text[] language sql as $$
+  select coalesce(array_agg(d.state || ' ' || d.due_on order by d.due_on, d.state), '{}') from public.state_deadlines_due(p_client, p_today) d;
+$$;
+-- the deadline alerts of client B
+create function pg_temp.alerts() returns text[] language sql as $$
+  select coalesce(array_agg(n.engine_key || ' ' || n.text order by n.engine_key), '{}') from public.notifications n
+  where n.client_id = (select b from fx) and n.engine_key like 'deadline:%';
+$$;
+
+-- ---------------------------------------------------------------- the reference rows and the job
+
+select is((select count(*) from state_deadlines), 5::bigint, 'five dated duties, as in state-rules.json');
+select is((select due_on from state_deadlines where state = 'TX'), '2026-12-31'::date, 'Texas: register by 2026-12-31');
+select is((select schedule from cron.job where jobname = 'state-deadlines'), '7 * * * *', 'the deadline job runs hourly');
+
+-- ---------------------------------------------------------------- the list, until done
+
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select is(pg_temp.due((select a from fx), '2026-10-14'), array['TX 2026-12-31', 'CA 2027-03-15'],
+  'a funding client owes Texas''s registration and California''s report; the renewals wait for a registration');
+select is((select what || ' | ' || source_url from state_deadlines_due((select a from fx), '2026-10-14') where state = 'TX'),
+  'register your business with the state | https://occc.texas.gov/industry/regulated-lenders/commercial-sales-based-finance/',
+  'each line has its words and its official source');
+select is((select count(*) from state_deadlines_due(null, '2026-10-14')), 4::bigint, 'an owner sees the lines of every funding client of the agency');
+select is(pg_temp.due((select p from fx), '2026-10-14'), '{}'::text[], 'a client with no funding pack owes none');
+select is(pg_temp.due((select c from fx), '2026-10-14'), '{}'::text[], 'another agency''s client is not listed');
+
+select lives_ok($$insert into registrations (client_id, state, kind, status) select a, 'TX', 'sales_based_broker', 'active' from fx$$,
+  'an owner marks Texas done by recording the registration');
+select is(pg_temp.due((select a from fx), '2026-10-14'), array['CA 2027-03-15'], 'Texas is no longer listed');
+select is((select updated_by from registrations where client_id = (select a from fx) and state = 'TX'), '11111111-1111-1111-1111-111111111111'::uuid,
+  'the record says who marked it, from the session');
+select is(pg_temp.due((select a from fx), '2027-02-01'), array['CA 2027-03-15'], 'and stays done after its date');
+
+-- a renewal is listed while the client holds the registration, until its renewal date is past this year's
+select lives_ok($$insert into registrations (client_id, state, kind, status) select a, 'VA', 'sales_based_broker', 'active' from fx$$,
+  'a Virginia registration is recorded with no renewal date');
+select is(pg_temp.due((select a from fx), '2026-10-14'), array['CA 2027-03-15', 'VA 2027-09-15'], 'its yearly fee is due by next Sept 15');
+update registrations set renews_on = '2028-09-15' where client_id = (select a from fx) and state = 'VA';
+select is(pg_temp.due((select a from fx), '2026-10-14'), array['CA 2027-03-15'], 'marked done for 2027: renews 2028-09-15');
+select is(pg_temp.due((select a from fx), '2027-09-16'), array['CA 2028-03-15', 'VA 2028-09-15'], 'a year on, the 2028 fee is due');
+update registrations set status = 'lapsed', renews_on = null where client_id = (select a from fx) and state = 'VA';
+select is(pg_temp.due((select a from fx), '2026-10-14'), array['CA 2027-03-15'], 'a lapsed registration has no renewal to remind');
+select lives_ok($$insert into registrations (client_id, state, kind, status, renews_on) select a, 'CA', 'annual_report', 'active', '2028-03-15' from fx$$,
+  'California''s report is recorded as filed for 2027');
+select is(pg_temp.due((select a from fx), '2026-10-14'), '{}'::text[], 'nothing is left for A');
+update registrations set status = 'lapsed' where client_id = (select a from fx) and state = 'TX';
+select is(pg_temp.due((select a from fx), '2026-10-14'), array['TX 2026-12-31'], 'a lapsed Texas registration is not done');
+reset role;
+
+-- staff read the lines of their clients but cannot mark them done; no MFA, no lines
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+select is(pg_temp.due((select a from fx), '2026-10-14'), array['TX 2026-12-31'], 'staff assigned to A see its lines');
+select throws_ok($$insert into registrations (client_id, state, kind, status) select b, 'TX', 'sales_based_broker', 'active' from fx$$,
+  '42501', null, 'staff cannot mark a deadline done');
+reset role;
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal1'); end $$;
+select is((select count(*) from state_deadlines_due(null, '2026-10-14')), 0::bigint, 'without MFA, no lines');
+reset role;
+
+-- ---------------------------------------------------------------- alerts at 60, 30 and 7 days (B owes Texas and California)
+
+select is(private.state_deadline_alerts('2026-10-31', (select b from fx)), 0, '61 days before: no alert');
+select is(private.state_deadline_alerts('2026-11-01', (select b from fx)), 2, '60 days before: one alert to each owner');
+select is(private.state_deadline_alerts('2026-11-01', (select b from fx)) + private.state_deadline_alerts('2026-11-15', (select b from fx)), 0,
+  'the same mark again, and days between marks: nothing (keys dedupe per user)');
+select is(private.state_deadline_alerts('2026-12-01', (select b from fx)) + private.state_deadline_alerts('2026-12-24', (select b from fx))
+          + private.state_deadline_alerts('2026-12-30', (select b from fx)), 4, 'the 30-day and the 7-day marks: one more alert each per owner');
+select is(pg_temp.alerts(), array[
+  'deadline:TX:sales_based_broker:2026-12-31:30:11111111-1111-1111-1111-111111111111 Texas: register your business with the state by Dec 31, 2026. 30 days left.',
+  'deadline:TX:sales_based_broker:2026-12-31:30:55555555-5555-5555-5555-555555555555 Texas: register your business with the state by Dec 31, 2026. 30 days left.',
+  'deadline:TX:sales_based_broker:2026-12-31:60:11111111-1111-1111-1111-111111111111 Texas: register your business with the state by Dec 31, 2026. 60 days left.',
+  'deadline:TX:sales_based_broker:2026-12-31:60:55555555-5555-5555-5555-555555555555 Texas: register your business with the state by Dec 31, 2026. 60 days left.',
+  'deadline:TX:sales_based_broker:2026-12-31:7:11111111-1111-1111-1111-111111111111 Texas: register your business with the state by Dec 31, 2026. 7 days left.',
+  'deadline:TX:sales_based_broker:2026-12-31:7:55555555-5555-5555-5555-555555555555 Texas: register your business with the state by Dec 31, 2026. 7 days left.'],
+  'six alerts in words, linking nowhere else than the client');
+select is((select array_agg(title || ' | ' || assignee_user_id || ' | ' || (due_at at time zone 'America/Chicago')) from tasks
+           where client_id = (select b from fx) and engine_key like 'deadline:%'),
+  array['Texas: register your business with the state by Dec 31, 2026 | 11111111-1111-1111-1111-111111111111 | 2026-12-31 17:00:00'],
+  'one task for the first owner, due that day');
+
+select * from finish();
+rollback;

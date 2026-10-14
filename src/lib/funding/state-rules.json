@@ -10,7 +10,16 @@
     "retention_years": 4,
     "source_url": "https://dfpi.ca.gov/regulated-industries/california-financing-law/about-california-financing-law/california-financing-law-commercial-financing-disclosures/",
     "last_verified_on": "2026-10-08",
-    "notes": "Products as listed: commercial loans, open-end credit, factoring, asset-based lending, sales-based financing, leases. Threshold and exemptions: offer of $500,000 or less (10 CCR 921). Applies to recipients principally directed or managed from California (draft 954). Statutory exemptions sit in Fin. Code 22801 (not read; statute pages blocked). Registration: none under SB 1235 found. Separate California Financing Law broker license (research section 4). Basis: V (the DFPI page and the Fourth Modified Text were read); 10 CCR 921 and 952 were read on a third-party mirror, Cornell LII (V/3P). Fin. Code 22800-22806 itself was not read (the statute pages were blocked); SB 362 rests on a third-party article (V/3P) and a search excerpt (S) only."
+    "notes": "Products as listed: commercial loans, open-end credit, factoring, asset-based lending, sales-based financing, leases. Threshold and exemptions: offer of $500,000 or less (10 CCR 921). Applies to recipients principally directed or managed from California (draft 954). Statutory exemptions sit in Fin. Code 22801 (not read; statute pages blocked). Registration: none under SB 1235 found. Separate California Financing Law broker license (research section 4). Basis: V (the DFPI page and the Fourth Modified Text were read); 10 CCR 921 and 952 were read on a third-party mirror, Cornell LII (V/3P). Fin. Code 22800-22806 itself was not read (the statute pages were blocked); SB 362 rests on a third-party article (V/3P) and a search excerpt (S) only.",
+    "deadlines": [
+      {
+        "kind": "annual_report",
+        "what": "file the commercial financing annual report",
+        "every_year": "03-15",
+        "applies_to": "Only for businesses this law covers: the source says who files.",
+        "source_url": "https://dfpi.ca.gov/rules-enforcement/laws-and-regulations/california-consumer-financial-protection-law/ccfpl-commercial-financing-annual-report-information/"
+      }
+    ]
   },
   {
     "state": "NY",
@@ -49,7 +58,16 @@
     "retention_years": null,
     "source_url": "https://law.lis.virginia.gov/vacodefull/title6.2/chapter22.1/",
     "last_verified_on": "2026-10-08",
-    "notes": "Products as listed: sales-based financing only. Threshold and exemptions: exempt: financial institutions; 5 or fewer transactions with a recipient in 12 months; a single transaction over $500,000. Recipient must have its principal place of business in Virginia. Registration: providers and brokers register with the SCC ($1,000 initial, $500 annual by Sept 15). Basis: V (the Code of Virginia text was read)."
+    "notes": "Products as listed: sales-based financing only. Threshold and exemptions: exempt: financial institutions; 5 or fewer transactions with a recipient in 12 months; a single transaction over $500,000. Recipient must have its principal place of business in Virginia. Registration: providers and brokers register with the SCC ($1,000 initial, $500 annual by Sept 15). Basis: V (the Code of Virginia text was read).",
+    "deadlines": [
+      {
+        "kind": "sales_based_broker",
+        "what": "pay the annual registration fee",
+        "every_year": "09-15",
+        "if_registered": true,
+        "source_url": "https://law.lis.virginia.gov/vacodefull/title6.2/chapter22.1/"
+      }
+    ]
   },
   {
     "state": "GA",
@@ -88,7 +106,16 @@
     "retention_years": null,
     "source_url": "https://www.cga.ct.gov/2023/act/Pa/pdf/2023PA-00201-R00SB-01032-PA.PDF",
     "last_verified_on": "2026-10-08",
-    "notes": "Products as listed: sales-based financing only. Threshold and exemptions: $250,000 or less; 5 or fewer transactions in 12 months exempt; bank, real-estate, lease exemptions. Registration: providers and brokers register with the Banking Commissioner through NMLS ($1,000 initial, $500 annual by Sept 15); due by 2024-10-01. Effective 2024-07-01. A pending 2026 bill (HB 5211) would delete the $250,000 limit and take effect 2027-07-01; only the bill file was read, so its enactment is unverified. Basis: V (Public Act 23-201 and the Department of Banking registration page were read)."
+    "notes": "Products as listed: sales-based financing only. Threshold and exemptions: $250,000 or less; 5 or fewer transactions in 12 months exempt; bank, real-estate, lease exemptions. Registration: providers and brokers register with the Banking Commissioner through NMLS ($1,000 initial, $500 annual by Sept 15); due by 2024-10-01. Effective 2024-07-01. A pending 2026 bill (HB 5211) would delete the $250,000 limit and take effect 2027-07-01; only the bill file was read, so its enactment is unverified. Basis: V (Public Act 23-201 and the Department of Banking registration page were read).",
+    "deadlines": [
+      {
+        "kind": "sales_based_broker",
+        "what": "renew your registration",
+        "every_year": "09-15",
+        "if_registered": true,
+        "source_url": "https://portal.ct.gov/dob/consumer-credit-licensing-info/consumer-credit-licensing-information/commercial-financing-provider-or-broker-registration-information"
+      }
+    ]
   },
   {
     "state": "KS",
@@ -114,7 +141,16 @@
     "retention_years": null,
     "source_url": "https://revisor.mo.gov/main/OneSection.aspx?section=427.300",
     "last_verified_on": "2026-10-08",
-    "notes": "Products as listed: commercial loans, accounts receivable purchases, commercial open-end credit. Threshold and exemptions: transactions over $500,000 exempt; bank, farm credit, money transmitter, premium finance exemptions. Registration: brokers register with the Division of Finance ($100 initial, $50 renewal by Jan 31), keep a $10,000 surety bond, disclose felony convictions of principals, name an in-state service agent. In force: six months after the Division of Finance finalizes rules, or 2025-02-28 if the Division does not plan rules; the Division's declaration was not found, so the in-force status is unverified. Basis: V (RSMo 427.300 was read on the Revisor's site)."
+    "notes": "Products as listed: commercial loans, accounts receivable purchases, commercial open-end credit. Threshold and exemptions: transactions over $500,000 exempt; bank, farm credit, money transmitter, premium finance exemptions. Registration: brokers register with the Division of Finance ($100 initial, $50 renewal by Jan 31), keep a $10,000 surety bond, disclose felony convictions of principals, name an in-state service agent. In force: six months after the Division of Finance finalizes rules, or 2025-02-28 if the Division does not plan rules; the Division's declaration was not found, so the in-force status is unverified. Basis: V (RSMo 427.300 was read on the Revisor's site).",
+    "deadlines": [
+      {
+        "kind": "commercial_broker",
+        "what": "renew your broker registration",
+        "every_year": "01-31",
+        "if_registered": true,
+        "source_url": "https://revisor.mo.gov/main/OneSection.aspx?section=427.300"
+      }
+    ]
   },
   {
     "state": "TX",
@@ -127,7 +163,15 @@
     "retention_years": null,
     "source_url": "https://capitol.texas.gov/tlodocs/89R/billtext/html/HB00700F.HTM",
     "last_verified_on": "2026-10-08",
-    "notes": "Products as listed: sales-based financing only (MCA-style). Threshold and exemptions: disclosure applies to offers of less than $1,000,000 in the enrolled text. Banks, credit unions, leases, real-estate-secured exempt. Registration: providers and brokers register with the OCCC through NMLS by 2026-12-31; $1,000 initial and annual fee under adopted rules. Basis: V (the enrolled HB 700, the OCCC page and the adopted rules were read)."
+    "notes": "Products as listed: sales-based financing only (MCA-style). Threshold and exemptions: disclosure applies to offers of less than $1,000,000 in the enrolled text. Banks, credit unions, leases, real-estate-secured exempt. Registration: providers and brokers register with the OCCC through NMLS by 2026-12-31; $1,000 initial and annual fee under adopted rules. Basis: V (the enrolled HB 700, the OCCC page and the adopted rules were read).",
+    "deadlines": [
+      {
+        "kind": "sales_based_broker",
+        "what": "register your business with the state",
+        "due_on": "2026-12-31",
+        "source_url": "https://occc.texas.gov/industry/regulated-lenders/commercial-sales-based-finance/"
+      }
+    ]
   },
   {
     "state": "LA",

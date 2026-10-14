@@ -1555,14 +1555,14 @@ isOneToOne: false
                   ]
                 },"registrations": {
                   Row: {
-                    "bond_cents": number | null,"bond_expires_on": string | null,"client_id": number,"created_at": string,"id": number,"kind": string,"number": string | null,"renews_on": string | null,"state": string,"status": string,"updated_at": string,"vault_document_id": number | null
+                    "bond_cents": number | null,"bond_expires_on": string | null,"client_id": number,"created_at": string,"id": number,"kind": string,"number": string | null,"renews_on": string | null,"state": string,"status": string,"updated_at": string,"updated_by": string | null,"vault_document_id": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "bond_cents"?: number | null,"bond_expires_on"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"kind": string,"number"?: string | null,"renews_on"?: string | null,"state": string,"status"?: string,"updated_at"?: string,"vault_document_id"?: number | null
+                    "bond_cents"?: number | null,"bond_expires_on"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"kind": string,"number"?: string | null,"renews_on"?: string | null,"state": string,"status"?: string,"updated_at"?: string,"updated_by"?: string | null,"vault_document_id"?: number | null
                   }
                   Update: {
-                    "bond_cents"?: number | null,"bond_expires_on"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"kind"?: string,"number"?: string | null,"renews_on"?: string | null,"state"?: string,"status"?: string,"updated_at"?: string,"vault_document_id"?: number | null
+                    "bond_cents"?: number | null,"bond_expires_on"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"kind"?: string,"number"?: string | null,"renews_on"?: string | null,"state"?: string,"status"?: string,"updated_at"?: string,"updated_by"?: string | null,"vault_document_id"?: number | null
                   }
                   Relationships: [
                     {
@@ -1856,6 +1856,20 @@ isOneToOne: false
       referencedRelation: "clients"
       referencedColumns: ["id"]
     }
+                  ]
+                },"state_deadlines": {
+                  Row: {
+                    "applies_to": string | null,"due_on": string | null,"every_year": string | null,"if_registered": boolean,"kind": string,"source_url": string,"state": string,"state_name": string,"what": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "applies_to"?: string | null,"due_on"?: string | null,"every_year"?: string | null,"if_registered"?: boolean,"kind": string,"source_url": string,"state": string,"state_name": string,"what": string
+                  }
+                  Update: {
+                    "applies_to"?: string | null,"due_on"?: string | null,"every_year"?: string | null,"if_registered"?: boolean,"kind"?: string,"source_url"?: string,"state"?: string,"state_name"?: string,"what"?: string
+                  }
+                  Relationships: [
+                    
                   ]
                 },"state_rules": {
                   Row: {
@@ -2974,6 +2988,11 @@ isOneToOne: false
                            },
 "sms_opt_out":
 { Args: { "p_client_id": number,"p_phone": string,"p_source": string }; Returns: boolean
+                           },
+"state_deadlines_due":
+{ Args: { "p_client_id"?: number,"p_today"?: string }; Returns: {
+              "agency_id": number,"applies_to": string,"client_id": number,"client_name": string,"due_on": string,"kind": string,"source_url": string,"state": string,"state_name": string,"what": string
+            }[]
                            },
 "stip_ask_client":
 { Args: { "p_due_at": string,"p_expires_at": string,"p_stip_id": number }; Returns: number

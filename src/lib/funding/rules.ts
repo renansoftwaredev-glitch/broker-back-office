@@ -42,8 +42,13 @@ export type StateRule = {
   notes: string | null;
 };
 
-// The machine copy of the research's state table (CD §3.1), checked against the research file by tests/unit/funding/rules.test.ts.
-export const STATE_RULES = rules as StateRule[];
+// The machine copy of the research's state table (CD §3.1), checked against the research file by tests/unit/funding/rules.test.ts. Each
+// rule's dated duties (`deadlines`) are read by deadlines.ts and are not a column of state_rules, so they are left out here.
+export const STATE_RULES: StateRule[] = rules.map((rule) => {
+  const copy: StateRule & { deadlines?: unknown } = { ...(rule as StateRule) };
+  delete copy.deadlines;
+  return copy;
+});
 
 const whole = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(cents / 100);
 
@@ -52,13 +57,15 @@ export const capText = (rule: Pick<StateRule, "max_amount_cents" | "max_inclusiv
   rule.max_amount_cents === null ? "No dollar cap" : rule.max_inclusive ? `${whole(rule.max_amount_cents)} or less` : `Less than ${whole(rule.max_amount_cents)}`;
 
 // A client's own state registrations (CD §11.4 D3); registrations.kind and .status check the same lists. Records only (ruling FR36).
-export const REGISTRATION_KINDS = ["commercial_broker", "sales_based_broker", "credit_services", "credit_services_bond"] as const;
+// annual_report (engine Task 90): a yearly filing, such as California's commercial financing annual report, marked done from the HQ deadlines.
+export const REGISTRATION_KINDS = ["commercial_broker", "sales_based_broker", "credit_services", "credit_services_bond", "annual_report"] as const;
 export type RegistrationKind = (typeof REGISTRATION_KINDS)[number];
 export const REGISTRATION_KIND_LABELS: Record<RegistrationKind, string> = {
   commercial_broker: "Commercial financing broker",
   sales_based_broker: "Sales-based financing broker",
   credit_services: "Credit services organization",
   credit_services_bond: "Credit services bond",
+  annual_report: "Annual report filed",
 };
 export const REGISTRATION_STATUSES = ["active", "pending", "lapsed"] as const;
 export type RegistrationStatus = (typeof REGISTRATION_STATUSES)[number];
