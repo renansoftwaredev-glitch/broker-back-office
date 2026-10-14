@@ -127,13 +127,14 @@ test.describe.serial("payments", () => {
     await open(page, `/clients/${clientId}/opportunities/${seeded.deals[0]}`);
     page.once("dialog", (dialog) => void dialog.accept());
     await page.getByRole("button", { name: `Remove the $1,250.00 payment on ${first}` }).click();
+    await expect(page.getByText(`${first}: the $1,250.00 payment was removed.`)).toBeFocused(); // the button is gone (Task 24 review, EN160c)
     await expect(page.getByRole("region", { name: "Invoices" })).toContainText("Open · $1,250.00 · paid $0.00");
     await expect(page.getByRole("region", { name: "History" })).toContainText("Payment removed: $1,250.00 (Manual), recorded by mistake");
   });
 
-  // Task 26: the owner chooses Stripe (connected on the client's own account) as the default in one select, then makes an invoice; Stripe's
-  // hosted page (made on that account) is its pay link on the contact page
-  test("an owner creates an invoice with Stripe as default and sees its pay link", async ({ page }) => {
+  // Task 26: the owner chooses Stripe (connected on the client's own account) as the default in one select, then makes an invoice. Task 34a:
+  // it is a draft until it is sent (the next test sends it), so nothing reaches Stripe yet
+  test("an owner chooses Stripe as default and makes an invoice, a draft until it is sent", async ({ page }) => {
     await connectStripeAccount(clientId, ACCOUNT);
     stripe.connected.add(ACCOUNT);
     await loginWithMfa(page, owner);
@@ -152,20 +153,18 @@ test.describe.serial("payments", () => {
     await newInvoice.getByLabel("What it is for").fill("Duct cleaning");
     await newInvoice.getByLabel("Amount", { exact: true }).fill("300");
     await newInvoice.getByRole("button", { name: "Make the invoice" }).click();
-    const pay = invoices.getByRole("link", { name: /^Pay link for INV-\d{4}/ });
-    await expect(pay).toBeVisible();
-    const made = [...stripe.invoices.values()].find((i) => i.account === ACCOUNT)!;
-    await expect(pay).toHaveAttribute("href", made.hosted_invoice_url!);
+    await expect(invoices.getByText("The invoice was made as a draft. Select Send when it is ready.")).toBeFocused();
     await expect(invoices).toContainText("Duct cleaning");
-    await expect(invoices).toContainText(`Stripe ${made.number}`);
-    expect(stripe.requests.filter((r) => r.method === "POST" && r.path.startsWith("/v1/")).every((r) => r.account === ACCOUNT)).toBe(true);
+    await expect(invoices).toContainText("Draft · $300.00");
+    await expect(invoices.getByRole("link", { name: /^Pay link for/ })).toHaveCount(0);
+    expect([...stripe.invoices.values()].filter((i) => i.account === ACCOUNT)).toEqual([]);
     await axe(page);
   });
 
   // Task 38: "Request a payment" is three fields and Send; the email carries the client's own Stripe payment link, and the timeline shows it.
   // "Send a message": a text the sending rules refuse (no SMS consent) says why and offers the email in one click. Email goes through the
   // Resend mock (the app was started with RESEND_BASE_URL pointing at it).
-  test("staff request a payment by email from the contact page", async ({ page }) => {
+  test("staff request a payment by email from the contact page", async ({ page, browser }) => {
     const resend = await startResendMock({ port: RESEND_MOCK_PORT });
     try {
       const domain = "mail.e2e-payments.example.test";
@@ -205,6 +204,37 @@ test.describe.serial("payments", () => {
       expect(account.emails.at(-1)).toMatchObject({ to: ["pia.payments@example.test"], subject: "Your duct sealing is booked for Friday." });
       await expect(timeline).toContainText("Your duct sealing is booked for Friday. · Sent");
       await axe(page);
+
+      // Task 34a: the Duct cleaning draft is sent by email: Stripe makes its page on the client's account, the email has the /i/ link, and
+      // the customer's page has the pay button
+      const draftRow = invoices.getByRole("listitem").filter({ hasText: "Duct cleaning" }).first();
+      const number = (await draftRow.textContent())!.match(/INV-\d{4}/)![0];
+      await draftRow.getByRole("button", { name: `Send ${number}`, exact: true }).click();
+      await expect(draftRow).toContainText("Sent by email: this contact has no phone number.");
+      await expect(draftRow.getByRole("button", { name: "Send", exact: true })).toBeFocused(); // the form opens on Send
+      await draftRow.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(invoices.getByText(`${number} was sent by email.`)).toBeFocused();
+      const made = [...stripe.invoices.values()].find((i) => i.account === ACCOUNT)!;
+      const pay = invoices.getByRole("link", { name: `Pay link for ${number}` });
+      await expect(pay).toHaveAttribute("href", made.hosted_invoice_url!);
+      await expect(invoices).toContainText(`Stripe ${made.number}`);
+      expect(stripe.requests.filter((r) => r.method === "POST" && r.path.startsWith("/v1/")).every((r) => r.account === ACCOUNT)).toBe(true);
+      const mail = account.emails.at(-1)!;
+      expect(mail.subject).toBe(`Invoice ${number} from ${CLIENT}`);
+      const invoiceLink = /https?:\/\/\S+\/i\/[A-Za-z0-9_-]{43}/.exec(mail.text)![0];
+      await expect(timeline).toContainText(`Invoice ${number} from ${CLIENT} · Sent`);
+      await expect(timeline).not.toContainText(invoiceLink); // stored copies mask the link (EN14; the integration test reads the stored body)
+      const fresh = await browser.newContext(); // no session: the token is the only check
+      const customer = await fresh.newPage(); // no session: the token is the only check
+      try {
+        await customer.goto(invoiceLink);
+        await expect(customer.getByRole("heading", { level: 1 })).toHaveText(`Invoice ${number}`);
+        await expect(customer.getByRole("link", { name: "Pay $300.00" })).toHaveAttribute("href", made.hosted_invoice_url!);
+        await expect(customer.getByRole("button", { name: "Print or save as PDF" })).toBeVisible();
+        await axe(customer);
+      } finally {
+        await fresh.close();
+      }
     } finally {
       await resend.close();
     }

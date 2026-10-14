@@ -1,0 +1,214 @@
+import { readFile } from "node:fs/promises";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, type Page, test } from "@playwright/test";
+import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
+import { RESEND_MOCK_PORT } from "./app-url";
+import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { addContact, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedFeeDeal, seedSigningSender } from "./users";
+
+// Invoices you can run (engine Task 34a). This spec's own owner and staff member join the suite's single agency, with an HVAC client (email
+// through the Resend mock) and a funding client. The owner sets the invoice defaults, gives the contact an address, makes an invoice (a
+// draft), changes it and sends it; the customer opens its page with no session; the Invoices page shows the totals, filters, exports and
+// lists the payment; a copy is made and voided; a funding fee line is invoiced in one click, and staff without the money permission see
+// none of it (EN10).
+const ownerEmail = "e2e-invoices-owner@example.com";
+const staffEmail = "e2e-invoices-staff@example.com";
+const CLIENT = "E2E Invoices";
+const FUNDING = "E2E Invoices Funding";
+const DOMAIN = "mail.e2e-invoices.example.test";
+let owner: Credentials;
+let staff: Credentials;
+let clientId = 0;
+let fundingId = 0;
+let contactId = 0;
+let resend: ResendMock;
+let account: MockResendAccount;
+let number = "";
+
+async function open(page: Page, path: string) {
+  await page.goto(path);
+  await hydrated(page);
+}
+async function axe(page: Page) {
+  const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
+  expect(violations.map((v) => v.id)).toEqual([]);
+}
+const invoicesOf = (page: Page) => page.getByRole("region", { name: "Invoices" });
+
+test.describe.serial("invoices", () => {
+  test.beforeAll(async () => {
+    await deleteClientsNamed(CLIENT);
+    await deleteClientsNamed(FUNDING);
+    resend = await startResendMock({ port: RESEND_MOCK_PORT });
+    account = resend.addAccount();
+    account.domains.push({ id: "00000000-0000-4000-8000-000000000341", name: DOMAIN, status: "verified", records: [], dnsAdded: true, verifyCalls: 0 });
+    const made = await createMember(ownerEmail, { role: "owner" });
+    owner = { email: ownerEmail, password: made.password, totpSecret: await enrollTotp(ownerEmail, made.password) };
+    clientId = await createPackClient(owner, CLIENT, "hvac");
+    fundingId = await createPackClient(owner, FUNDING, "funding");
+    const assigned = await createMember(staffEmail, { role: "staff", clientIds: [clientId, fundingId] });
+    staff = { email: staffEmail, password: assigned.password, totpSecret: await enrollTotp(staffEmail, assigned.password) };
+    contactId = await addContact(clientId, "Ivy", "Invoice");
+    await seedSigningSender(clientId, contactId, "ivy.invoice@example.test", { key: account.key, from: `billing@${DOMAIN}` });
+  });
+  test.afterAll(async () => {
+    await deleteClientsNamed(CLIENT);
+    await deleteClientsNamed(FUNDING);
+    await resend?.close();
+    await deleteUserByEmail(staffEmail);
+    await deleteUserByEmail(ownerEmail);
+  });
+
+  test("an owner sets the invoice defaults: a prefix for new numbers, days until due, terms and the business name", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/settings/payments`);
+    const form = page.locator("form").filter({ has: page.getByRole("heading", { name: "Invoices" }) });
+    await form.getByLabel("Number prefix").fill("acme-");
+    await form.getByLabel("Days until due").fill("14");
+    await form.getByLabel("Terms and notes (optional)").fill("Pay by check to Acme Heating.");
+    await form.getByLabel("Business name (optional)").fill("Acme Heating");
+    await form.getByRole("button", { name: "Save the invoice settings" }).click();
+    await expect(form.getByRole("status")).toHaveText("Saved.");
+    await page.reload();
+    await expect(form.getByLabel("Number prefix")).toHaveValue("ACME-");
+    await axe(page);
+  });
+
+  test("an owner gives the contact an address, then makes, changes and sends an invoice; the customer's page shows it", async ({ page, browser }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/contacts/${contactId}`);
+    const details = page.getByRole("region", { name: "Details" });
+    await details.locator("summary", { hasText: "Edit contact" }).click();
+    await details.getByLabel("Street").fill("9 Elm St");
+    await details.getByLabel("City").fill("Austin");
+    await details.getByLabel("State").fill("TX");
+    await details.getByLabel("ZIP code").fill("78701");
+    await details.getByRole("button", { name: "Save changes" }).click();
+    await expect(details).toContainText("9 Elm St, Austin, TX 78701");
+
+    const invoices = invoicesOf(page);
+    const newInvoice = invoices.locator("details", { has: page.locator("summary", { hasText: "New invoice" }) });
+    await newInvoice.locator("summary").click();
+    await newInvoice.getByLabel("What it is for").fill("Boiler service");
+    await newInvoice.getByLabel("Amount", { exact: true }).fill("450");
+    await newInvoice.getByRole("button", { name: "Make the invoice" }).click();
+    await expect(invoices.getByText("The invoice was made as a draft. Select Send when it is ready.")).toBeFocused();
+    const row = invoices.getByRole("listitem").filter({ hasText: "Boiler service" }).first();
+    number = (await row.textContent())!.match(/ACME-\d{4}/)![0]; // the new prefix, on the client's own sequence
+    await expect(row).toContainText("Draft · $450.00");
+    await axe(page);
+
+    // changed while a draft: 480
+    await row.getByRole("button", { name: `Change ${number}` }).click();
+    await expect(row.getByLabel("Title")).toBeFocused();
+    await row.getByLabel("Amount", { exact: true }).fill("480");
+    await row.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(invoices.getByText(`${number} saved.`)).toBeFocused();
+    await expect(row).toContainText("Draft · $480.00");
+
+    // sent by email (Ivy has no phone): the invoice opens, and the email holds its link
+    await row.getByRole("button", { name: `Send ${number}`, exact: true }).click();
+    await row.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(invoices.getByText(`${number} was sent by email.`)).toBeFocused();
+    await expect(row).toContainText("Open · $480.00");
+    await expect(row.getByRole("button", { name: `Change ${number}` })).toHaveCount(0); // sent: no longer changed
+    const mail = account.emails.at(-1)!;
+    expect(mail).toMatchObject({ to: ["ivy.invoice@example.test"], subject: `Invoice ${number} from ${CLIENT}` }); // {{business.name}}: the client's name, as every message
+    expect(mail.text).toContain("Boiler service: $480.00, due");
+    const link = /https?:\/\/\S+\/i\/[A-Za-z0-9_-]{43}/.exec(mail.text)![0];
+
+    // the customer, with no session
+    const fresh = await browser.newContext(); // no session: the token is the only check
+    const customer = await fresh.newPage();
+    try {
+      await customer.goto(link);
+      await expect(customer.getByRole("heading", { level: 1 })).toHaveText(`Invoice ${number}`);
+      const body = customer.locator("main");
+      for (const words of ["Acme Heating", "Ivy Invoice", "9 Elm St", "Austin, TX 78701", "Amount due$480.00", "Pay by check to Acme Heating.", "To pay, contact Acme Heating"]) {
+        await expect(body).toContainText(words);
+      }
+      await expect(customer.getByRole("link", { name: /^Pay / })).toHaveCount(0); // Manual: no pay button
+      await expect(customer.getByRole("button", { name: "Print or save as PDF" })).toBeVisible();
+      await axe(customer);
+    } finally {
+      await fresh.close();
+    }
+    // its first view is on the timeline
+    await expect.poll(async () => (await page.reload(), await page.getByRole("region", { name: "Notes and timeline" }).textContent())).toContain(`Invoice ${number} opened`);
+  });
+
+  test("the Invoices page shows the totals, filters, exports the list and shows the payment", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/contacts/${contactId}`);
+    const invoices = invoicesOf(page);
+    await invoices.getByRole("button", { name: `Record a payment on ${number}` }).click();
+    await invoices.getByLabel("Amount paid", { exact: true }).fill("100");
+    await invoices.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(invoices.getByText(`${number}: $100.00 recorded.`)).toBeVisible();
+
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Invoices" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Invoices");
+    const totals = page.getByRole("region", { name: "Totals" });
+    await expect(totals.getByRole("listitem").filter({ hasText: /^Due/ })).toContainText("$380.00");
+    await expect(totals.getByRole("listitem").filter({ hasText: /^Due/ })).toContainText("1 invoice");
+    await expect(totals.getByRole("listitem").filter({ hasText: "Received" })).toContainText("$100.00");
+    const list = page.getByRole("table", { name: "Invoices, newest first" });
+    await expect(list.getByRole("row").filter({ hasText: number })).toContainText("Partly paid");
+    await expect(page.getByRole("table", { name: "Payments, newest first, with refunds" })).toContainText("Manual, Cash");
+    await axe(page);
+
+    const filter = page.getByRole("form", { name: "Filter invoices" });
+    await filter.getByLabel("Status").selectOption({ label: "Overdue" });
+    await filter.getByRole("button", { name: "Apply" }).click();
+    await expect(page.getByText("No invoices match these filters")).toBeVisible();
+    await page.getByRole("link", { name: "Clear filters" }).click();
+    await expect(filter.getByLabel("Status")).toHaveValue(""); // the fields show what applies after the clear
+    await filter.getByLabel("Number or what it is for").fill("Boiler");
+    await filter.getByRole("button", { name: "Apply" }).click();
+    await expect(list.getByRole("row").filter({ hasText: number })).toBeVisible();
+
+    const download = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Export CSV" }).click();
+    const csv = await readFile((await (await download).path())!, "utf8");
+    expect(csv.split("\r\n")[0]).toBe("Number,Type,Customer,What it is for,Issued,Due,Total,Paid,Amount due,Status");
+    expect(csv).toContain(`${number},Invoice,Ivy Invoice,Boiler service,`);
+    expect(csv).toContain(",480.00,100.00,380.00,Partly paid");
+  });
+
+  test("a copy is a new draft, and a draft is voided in two clicks", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/contacts/${contactId}`);
+    const invoices = invoicesOf(page);
+    await invoices.getByRole("button", { name: `Make a copy of ${number}` }).click();
+    const copied = invoices.getByText(/^ACME-\d{4} was made as a draft from /);
+    await expect(copied).toBeFocused();
+    const copy = (await copied.textContent())!.match(/^ACME-\d{4}/)![0];
+    page.once("dialog", (dialog) => void dialog.accept());
+    await invoices.getByRole("button", { name: `Void ${copy}` }).click();
+    await expect(invoices.getByText(`${copy} is void.`)).toBeFocused();
+    await expect(invoices.getByRole("listitem").filter({ hasText: copy }).first()).toContainText("Void");
+    await axe(page);
+  });
+
+  test("a funding fee line is invoiced in one click; staff without the money permission see none of it", async ({ page }) => {
+    const { dealId } = await seedFeeDeal(fundingId, 2_500_000);
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${fundingId}/opportunities/${dealId}`);
+    const money = page.getByRole("region", { name: "Money" });
+    await money.getByRole("button", { name: "Invoice this fee" }).click();
+    await expect(money.getByText("A draft invoice was made for this fee. Send it from Invoices on this page.")).toBeVisible();
+    await expect(money).toContainText("Invoiced");
+    await expect(invoicesOf(page)).toContainText("Client fee");
+    await expect(invoicesOf(page)).toContainText("Draft · $2,500.00");
+    await expect(money.getByRole("button", { name: "Invoice this fee" })).toHaveCount(0);
+    await axe(page);
+
+    await page.context().clearCookies();
+    await loginWithMfa(page, staff);
+    await open(page, `/clients/${fundingId}/invoices`);
+    await expect(page.getByText("Only owners, admins and staff with the money permission see this client's invoices.")).toBeVisible();
+    await expect(page.locator("main")).not.toContainText("2,500");
+    const exported = await page.request.get(`/clients/${fundingId}/invoices/export`);
+    expect(exported.status()).toBe(403);
+  });
+});

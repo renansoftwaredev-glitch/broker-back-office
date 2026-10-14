@@ -129,7 +129,7 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
         )}
       </div>
       {panel === "send" && <SendInvoiceForm invoice={invoice} hasPhone={hasPhone} statusOnly={statusOnly} onCancel={close} onSent={(words) => (setPanel(null), onDone(words, "notice"))} />}
-      {panel === "edit" && <EditInvoiceForm invoice={invoice} onCancel={close} onSaved={() => (setPanel(null), onDone(`${name} saved.`, "notice"))} />}
+      {panel === "edit" && <EditInvoiceForm invoice={invoice} onCancel={close} onSaved={() => (setPanel(null), onDone(`${name} saved.`, "notice"), router.refresh())} />}
     </div>
   );
 }
@@ -139,7 +139,8 @@ function SendInvoiceForm({ invoice, hasPhone, statusOnly, onCancel, onSent }: { 
   const { formRef, busy, error, fieldErrors, offer, notice, status, send } = useOneOff();
   const [channel, setChannel] = useState<"sms" | "email">("email");
   const p = `send-${invoice.id}`;
-  useEffect(() => formRef.current?.querySelector<HTMLInputElement>("input:checked")?.focus(), [formRef]);
+  // the form opens on its first choice (the checked channel), else on Send (WCAG 2.4.3)
+  useEffect(() => formRef.current?.querySelector<HTMLElement>('input:checked, button[type="submit"]')?.focus(), [formRef]);
   async function go(by: "sms" | "email") {
     if (await send((request_id) => sendInvoice({ invoice_id: invoice.id, channel: by, request_id }))) onSent(`${invoice.number} was sent by ${by === "sms" ? "text" : "email"}.`);
   }

@@ -80,7 +80,8 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
         <p className="meta">Due and Overdue count what is still owed; Received counts what was paid. Overdue is past its due date today, {dayWords(today)}.</p>
       </section>
 
-      <form aria-label="Filter invoices" action={base} method="get" className="flex flex-wrap items-end gap-3">
+      {/* keyed by the filters, so after "Clear filters" (a client-side navigation) the fields show what applies, not what was typed */}
+      <form key={filterQuery(filters)} aria-label="Filter invoices" action={base} method="get" className="flex flex-wrap items-end gap-3">
         <TextField label="Made from" id="from" type="date" defaultValue={filters.from ?? ""} />
         <TextField label="Made to" id="to" type="date" defaultValue={filters.to ?? ""} />
         <SelectField label="Status" id="status" defaultValue={filters.status ?? ""}>
@@ -176,7 +177,7 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
                     <td>{who(p.contacts, p.contact_id)}</td>
                     <td className="whitespace-nowrap">{p.invoices?.number ?? "None"}</td>
                     <td>
-                      {isPaymentProvider(p.provider) ? PROVIDER_NAMES[p.provider] : p.provider}
+                      {p.provider === "manual" ? "Manual" : isPaymentProvider(p.provider) ? PROVIDER_NAMES[p.provider] : p.provider}
                       {p.method ? `, ${METHOD_WORDS[p.method] ?? p.method}` : ""}
                     </td>
                     <td className="num">{formatMoney(p.amount_cents)}</td>

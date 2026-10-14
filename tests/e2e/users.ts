@@ -1480,3 +1480,18 @@ export async function connectionOf(clientId: number, provider: string) {
   if (error) throw error;
   return data;
 }
+
+// Task 34a: a funding deal at Closing with a contact and a client fee line of 10% of `baseCents` (written as deal_mark_funded leaves it),
+// for "Invoice this fee".
+export async function seedFeeDeal(clientId: number, baseCents: number): Promise<{ dealId: number; contactId: number }> {
+  const admin = adminClient();
+  const pipeline = must(await admin.from("pipelines").select("id").match({ client_id: clientId, key: "business_funding" }).single(), "find the business funding pipeline");
+  const stage = must(await admin.from("pipeline_stages").select("id").match({ pipeline_id: pipeline.id, key: "closing" }).single(), "find the Closing stage");
+  const contactId = await addContact(clientId, "Fern", "Fee", "fern.fee@example.test");
+  const deal = must(
+    await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline.id, stage_id: stage.id, contact_id: contactId, name: "Fee deal" }).select("id").single(),
+    "make the deal",
+  );
+  must(await admin.from("deal_fees").insert({ client_id: clientId, opportunity_id: deal.id, base_cents: baseCents }).select("id").single(), "make the fee line");
+  return { dealId: deal.id, contactId };
+}
