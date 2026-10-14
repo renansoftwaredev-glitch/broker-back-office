@@ -1351,6 +1351,126 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"partner_login_links": {
+                  Row: {
+                    "client_id": number,"created_at": string,"expires_at": string,"id": number,"partner_user_id": number,"token_hash": string,"updated_at": string,"used_at": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"expires_at": string,"id"?: never,"partner_user_id": number,"token_hash": string,"updated_at"?: string,"used_at"?: string | null
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"expires_at"?: string,"id"?: never,"partner_user_id"?: number,"token_hash"?: string,"updated_at"?: string,"used_at"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "partner_login_links_client_id_partner_user_id_fkey"
+      columns: ["client_id","partner_user_id"]
+isOneToOne: false
+      referencedRelation: "partner_users"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"partner_programs": {
+                  Row: {
+                    "client_id": number,"code": string,"created_at": string,"id": number,"kind": string,"name": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "partner_programs_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: true
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"partner_sessions": {
+                  Row: {
+                    "client_id": number,"created_at": string,"expires_at": string,"id_hash": string,"partner_user_id": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"expires_at": string,"id_hash": string,"partner_user_id": number,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"expires_at"?: string,"id_hash"?: string,"partner_user_id"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "partner_sessions_client_id_partner_user_id_fkey"
+      columns: ["client_id","partner_user_id"]
+isOneToOne: false
+      referencedRelation: "partner_users"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"partner_sign_in_tries": {
+                  Row: {
+                    "at": string,"created_at": string,"id": number,"ip_hash": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "at"?: string,"created_at"?: string,"id"?: never,"ip_hash": string,"updated_at"?: string
+                  }
+                  Update: {
+                    "at"?: string,"created_at"?: string,"id"?: never,"ip_hash"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"partner_users": {
+                  Row: {
+                    "client_id": number,"created_at": string,"email": string,"id": number,"last_sign_in_at": string | null,"name": string,"partner_id": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"email": string,"id"?: never,"last_sign_in_at"?: string | null,"name": string,"partner_id": number,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"email"?: string,"id"?: never,"last_sign_in_at"?: string | null,"name"?: string,"partner_id"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "partner_users_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "partner_users_client_id_partner_id_fkey"
+      columns: ["client_id","partner_id"]
+isOneToOne: false
+      referencedRelation: "partners"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"partners": {
+                  Row: {
+                    "client_id": number,"code": string,"created_at": string,"id": number,"kind": string,"name": string,"status": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"code": string,"created_at"?: string,"id"?: never,"kind": string,"name": string,"status"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"code"?: string,"created_at"?: string,"id"?: never,"kind"?: string,"name"?: string,"status"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "partners_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"payment_settings": {
                   Row: {
                     "business_address": string | null,"business_name": string | null,"business_phone": string | null,"client_id": number,"created_at": string,"default_provider": string,"invoice_due_days": number,"invoice_prefix": string,"invoice_terms": string | null,"invoice_title": string,"logo_url": string | null,"updated_at": string
@@ -2849,6 +2969,36 @@ isOneToOne: false
 { Args: { "p_client_id"?: number,"p_q": string }; Returns: {
               "client_id": number,"client_name": string,"deal_name": string,"email": string,"first_name": string,"id": number,"kind": string,"last_name": string,"phone": string,"pipeline_name": string,"stage_name": string,"value_cents": number
             }[]
+                           },
+"partner_add":
+{ Args: { "p_client_id": number,"p_email": string,"p_kind": string,"p_name": string,"p_person_name": string }; Returns: Json
+                           },
+"partner_link_issue":
+{ Args: { "p_actor": string,"p_client_id": number,"p_token_hash": string,"p_user_id": number }; Returns: Json
+                           },
+"partner_program_save":
+{ Args: { "p_client_id": number,"p_kind": string,"p_name": string }; Returns: number
+                           },
+"partner_session_read":
+{ Args: { "p_code": string,"p_session_hash": string }; Returns: Json
+                           },
+"partner_set_status":
+{ Args: { "p_client_id": number,"p_partner_id": number,"p_status": string }; Returns: undefined
+                           },
+"partner_sign_in_confirm":
+{ Args: { "p_code": string,"p_session_hash": string,"p_token_hash": string }; Returns: boolean
+                           },
+"partner_sign_in_request":
+{ Args: { "p_code": string,"p_email": string,"p_ip": string,"p_token_hash": string }; Returns: Json
+                           },
+"partner_sign_out":
+{ Args: { "p_code": string,"p_session_hash": string }; Returns: undefined
+                           },
+"partner_update":
+{ Args: { "p_client_id": number,"p_kind": string,"p_name": string,"p_partner_id": number }; Returns: undefined
+                           },
+"partner_user_update":
+{ Args: { "p_client_id": number,"p_email": string,"p_name": string,"p_user_id": number }; Returns: undefined
                            },
 "payment_disputed":
 { Args: { "p_client_id": number,"p_provider": string,"p_provider_payment_id": string }; Returns: boolean

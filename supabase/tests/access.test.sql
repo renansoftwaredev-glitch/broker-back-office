@@ -132,6 +132,15 @@ insert into review_settings (client_id) select id from clients;
 -- client messages (Task 72; queued by client_message_queue, written by the engine): one per contact
 insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at)
   select client_id, id, 'status_update', 'status', 'Send the client: An update on your file', now() from contacts;
+-- the partner portal (Task 94a; written by its definer functions and the service role): a program, a partner, its person, a sign-in link
+-- and a session per client (links and sessions: the service role only)
+insert into partner_programs (client_id, name) select id, 'Program ' || name from clients;
+insert into partners (client_id, code, name, kind) select id, 'P-0001', 'Partner of ' || name, 'iso' from clients;
+insert into partner_users (client_id, partner_id, name, email) select client_id, id, 'Pat', 'pat-' || client_id || '@example.com' from partners;
+insert into partner_login_links (client_id, partner_user_id, token_hash, expires_at)
+  select client_id, id, extensions.digest('link-' || id, 'sha256'), now() + interval '15 minutes' from partner_users;
+insert into partner_sessions (id_hash, client_id, partner_user_id, expires_at)
+  select extensions.digest('session-' || id, 'sha256'), client_id, id, now() + interval '7 days' from partner_users;
 -- do not disturb (Task 28b; written by contact_dnd_set, contact_dnd_auto and the opt-out functions only): one row per contact
 insert into contact_dnd (client_id, contact_id, channel, source) select client_id, id, 'sms', 'manual' from contacts;
 -- A2P registrations (Task 29; owners and admins write the form, the engine the rest): one per client
@@ -216,6 +225,8 @@ begin
     select c.table_name::text as tname, 'client_id' as col
     from information_schema.columns c
     where c.table_schema = 'public' and c.column_name = 'client_id'
+      -- a table the role holds no privilege on (the partner portal's links and sessions, Task 94a) shows it nothing
+      and case when c.table_schema = 'public' then has_any_column_privilege(format('public.%I', c.table_name), 'SELECT') else false end
     union all
     select 'clients', 'id'
   loop

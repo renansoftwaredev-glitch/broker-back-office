@@ -140,6 +140,10 @@ insert into calls (client_id, phone_number_id, provider, provider_call_id, direc
 insert into review_locations (client_id, location_ref, title) select id, 'accounts/1/locations/' || id, 'Main St' from clients;
 insert into reviews (client_id, location_ref, review_ref) select client_id, location_ref, location_ref || '/reviews/r' || id from review_locations;
 insert into review_settings (client_id) select id from clients;
+-- the partner portal (Task 94a): a program, a partner and its person per client (its links, sessions and tries are the service role's only)
+insert into partner_programs (client_id, name) select id, 'Program' from clients;
+insert into partners (client_id, code, name, kind) select id, 'P-0001', 'Partner', 'iso' from clients;
+insert into partner_users (client_id, partner_id, name, email) select client_id, id, 'Pat', 'pat-' || client_id || '@example.com' from partners;
 -- client messages (Task 72; queued by client_message_queue, written by the engine): one per contact
 insert into client_messages (client_id, contact_id, template, content_class, fallback_title, due_at)
   select client_id, id, 'status_update', 'status', 'Send the client: An update on your file', now() from contacts;
@@ -200,7 +204,9 @@ create function pg_temp.visible_tables() returns text language sql as $$
   with t as materialized (select tablename::text as name from pg_tables where schemaname = 'public')
   select coalesce(string_agg(name, ',' order by name), '')
   from t
-  where (xpath('/row/c/text()',
+  -- a table the role holds no privilege on (the partner portal's links, sessions and tries, Task 94a) shows it nothing
+  where has_any_column_privilege(format('public.%I', name), 'SELECT')
+    and (xpath('/row/c/text()',
                query_to_xml(format('select count(*) as c from public.%I', name), false, true, '')))[1]::text::bigint > 0
 $$;
 
@@ -215,7 +221,8 @@ create function pg_temp.rows_of_client(p_client bigint) returns text language sq
     select 'clients', 'id')
   select coalesce(string_agg(name, ',' order by name), '')
   from t
-  where (xpath('/row/c/text()',
+  where has_any_column_privilege(format('public.%I', name), 'SELECT')
+    and (xpath('/row/c/text()',
                query_to_xml(format('select count(*) as c from public.%I where %I = %s', name, col, p_client),
                             false, true, '')))[1]::text::bigint > 0
 $$;
@@ -253,8 +260,8 @@ set local role authenticated;
 
 select is(
   pg_temp.visible_tables(),
-  (select string_agg(tablename, ',' order by tablename) from pg_tables where schemaname = 'public'),
-  'member with MFA sees rows in every public table');
+  (select string_agg(tablename, ',' order by tablename) from pg_tables where schemaname = 'public' and tablename not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries')),
+  'member with MFA sees rows in every public table (but the partner portal''s service-only tables, Task 94a)');
 select is((select count(*) from contacts), 1::bigint, 'member sees only their own agency''s contacts');
 select is(
   (select array[(select count(*) from agencies), (select count(*) from agency_members), (select count(*) from clients)]),
@@ -268,7 +275,8 @@ select is(
 select is(
   pg_temp.rows_of_client((select a from fx)),
   (select string_agg(tablename, ',' order by tablename) from pg_tables
-   where schemaname = 'public' and tablename not in ('agencies', 'agency_members', 'packs', 'agency_offer', 'state_rules', 'security_incidents', 'app_errors', 'health_problems')),
+   where schemaname = 'public' and tablename not in ('agencies', 'agency_members', 'packs', 'agency_offer', 'state_rules', 'security_incidents', 'app_errors', 'health_problems',
+                                                     'partner_login_links', 'partner_sessions', 'partner_sign_in_tries')),
   'the same check finds the member''s own client in every client table');
 
 -- cross-tenant writes
@@ -462,8 +470,9 @@ select is(
   (select count(*) from pg_class c
    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
      and not exists (select 1 from pg_policies p
-                     where p.schemaname = 'public' and p.tablename = c.relname and p.cmd = 'SELECT')),
-  0::bigint, 'every public table has a select policy');
+                     where p.schemaname = 'public' and p.tablename = c.relname and p.cmd = 'SELECT')
+     and c.relname not in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries')),
+  0::bigint, 'every public table has a select policy (but the partner portal''s links, sessions and tries: no privilege, no policy, Task 94a)');
 select is(
   (select count(*) from pg_class c
    where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p')
@@ -475,7 +484,9 @@ select is(
                                  'commission_events', 'client_fee_defaults', 'client_plans', 'usage_counters', 'workflow_versions', 'enrollments', 'step_runs',
                                  'enrollment_events', 'messages', 'connections', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'calls',
                                  'signing_requests', 'signing_signers', 'signing_events', 'invoices', 'payments', 'review_locations', 'reviews',
-                                 'review_settings', 'client_messages', 'app_errors', 'health_problems') then 'SELECT'
+                                 'review_settings', 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners',
+                                 'partner_users') then 'SELECT'
+              when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',
                                  'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings')
