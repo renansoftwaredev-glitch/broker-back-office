@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(56);
+select plan(57);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -234,6 +234,14 @@ select throws_ok($$select engine_poll_done((select a from fx), (select c1 from f
 select throws_ok($$select * from engine_claim_polls(0)$$, '22023', null, 'the batch is at least 1');
 reset role;
 select is((select poll_locked_until = now() + interval '1 minute' from connections where id = (select c1 from fx)), true, 'a refused call changes nothing');
+-- Task 34a item 0 (EN190): three polls due, a batch of 1 leases exactly one (the ids are claimed once, in a CTE)
+savepoint batch;
+update connections set poll_locked_until = null, next_poll_at = now() - interval '1 minute', status = 'connected'
+where client_id in (select a from fx union all select a2 from fx) and provider in ('google', 'microsoft');
+set local role service_role;
+select is((select count(*) from engine_claim_polls(1)), 1::bigint, 'three polls due and a batch of 1 lease exactly one');
+reset role;
+rollback to savepoint batch;
 
 -- members never claim or finish polls
 set local role authenticated;
