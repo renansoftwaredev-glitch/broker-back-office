@@ -183,6 +183,17 @@ test("a wider quiet window is refused before any write", async () => {
   expect(fake.all("agency_members.select")).toEqual([]); // refused before the role check
 });
 
+// Task 33: the monthly AI spending cap, in cents, saved with the other rules; left out keeps it
+test("the AI spending cap is a whole number of cents from $0 to $10,000, saved with the rules", async () => {
+  for (const value of [-1, 1.5, Number.NaN, 1_000_001])
+    expect(await saveSendingRules({ ...rules, ai_monthly_cap_cents: value }), String(value)).toMatchObject({ ok: false, fieldErrors: { ai_monthly_cap_cents: expect.any(String) } });
+  expect(writes()).toEqual([]);
+  fake.ok("workflows.select", [{ id: 11 }]);
+  fake.ok("messaging_settings.update", [{ client_id: 7 }]);
+  expect(await saveSendingRules({ ...rules, ai_monthly_cap_cents: 5_000 })).toEqual({ ok: true, data: { client_id: 7 } });
+  expect(fake.one("messaging_settings.update").payload).toMatchObject({ ai_monthly_cap_cents: 5_000 });
+});
+
 test("sending rules update the row, or make it the first time, with the holds; a workflow of another client is refused", async () => {
   fake.ok("workflows.select", [{ id: 11 }]);
   fake.ok("messaging_settings.update", [{ client_id: 7 }]);

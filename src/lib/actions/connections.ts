@@ -1549,6 +1549,8 @@ const rulesSchema = z
     sms_provider: z.enum(["twilio", "ghl"], "Choose how texts go out").optional(),
     // "Send email through" (Task 58); left out keeps the sender. Only an account that can send now (setEmailProvider's check).
     email_provider: z.enum(EMAIL_PROVIDERS, "Choose how email goes out").optional(),
+    // "AI spending cap" (Task 33): the cost guard on Trifecta's AI key, each month, in cents; left out keeps it. $10,000 at most [A].
+    ai_monthly_cap_cents: z.int("Enter an amount in dollars, like 20.00").min(0, "Use $0 or more").max(1_000_000, "Use $10,000 or less").optional(),
   })
   .superRefine((r, ctx) => {
     // Owners may narrow the window, never widen it (Decision 3): the law's 9 AM to 8 PM, from noon on Sundays, is the widest.
@@ -1600,6 +1602,7 @@ export async function saveSendingRules(input: {
   held_workflow_ids: number[];
   sms_provider?: string;
   email_provider?: string;
+  ai_monthly_cap_cents?: number;
 }): Promise<ActionResult<{ client_id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(rulesSchema, input);
@@ -1631,6 +1634,7 @@ export async function saveSendingRules(input: {
       holds: { all: data.hold_all, workflows: [...data.held_workflow_ids, ...kept] },
       ...(data.sms_provider ? { sms_provider: data.sms_provider } : {}),
       ...(data.email_provider ? { email_provider: data.email_provider } : {}),
+      ...(data.ai_monthly_cap_cents !== undefined && { ai_monthly_cap_cents: data.ai_monthly_cap_cents }),
     });
     return { ok: true, data: { client_id: data.client_id } };
   });

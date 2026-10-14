@@ -24,7 +24,7 @@ const isA2pStatus = (value: string): value is A2pStatus => (A2P_STATUSES as read
 // are shown at the top, and any other value shows nothing.
 
 // The defaults the gate reads when a client has no sending settings yet (messaging_settings' column defaults).
-const DEFAULT_RULES: SendingRules = { quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 3, sms_per_day: 5, hold_all: false, held_workflow_ids: [], sms_provider: "twilio", email_provider: null };
+const DEFAULT_RULES: SendingRules = { quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 3, sms_per_day: 5, hold_all: false, held_workflow_ids: [], sms_provider: "twilio", email_provider: null, ai_cap_cents: 2_000 };
 
 // The address senders post to, or null while APP_URL is not set (the card says so).
 const addressOf = (publicId: string) => {
@@ -55,7 +55,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
       .order("id"),
     supabase
       .from("messaging_settings")
-      .select("quiet_start, quiet_end, sunday_start, marketing_sms_per_day, sms_per_day, holds, paused_reason, a2p_status, a2p_provider, sms_provider, email_provider")
+      .select("quiet_start, quiet_end, sunday_start, marketing_sms_per_day, sms_per_day, holds, paused_reason, a2p_status, a2p_provider, sms_provider, email_provider, ai_monthly_cap_cents")
       .eq("client_id", clientId)
       .maybeSingle(),
     // live and in Deleted: a held workflow in Deleted keeps its hold (saveSendingRules), and the form says so (final review C-I1)
@@ -90,8 +90,13 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
         held_workflow_ids: Array.isArray(holds.workflows) ? holds.workflows.filter((id): id is number => typeof id === "number") : [],
         sms_provider: s.sms_provider,
         email_provider: s.email_provider,
+        ai_cap_cents: s.ai_monthly_cap_cents,
       }
     : DEFAULT_RULES;
+  // the AI spending cap's line (Task 33): this month's use, and the add-on's tier for owners and admins (ai_status); unread, no line
+  const ai = await supabase.rpc("ai_status", { p_client_id: clientId });
+  const aiStatus = ai.data as { addon: boolean; tier: string | null; used_microcents: number } | null;
+  const aiUse = aiStatus ? { addon: aiStatus.addon, tier: aiStatus.tier, usedCents: Math.ceil(aiStatus.used_microcents / 1_000_000) } : null;
   // "Send email through" (Task 58): the accounts that can send now, each with its line; a stored sender that cannot send now is named too
   const emailChoices = emailSenderChoices(connectionRows);
   if (rules.email_provider && !emailChoices.some((c) => c.provider === rules.email_provider)) {
@@ -191,6 +196,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
           heldInDeleted={heldInDeleted}
           admin={admin}
           statusOnly={isStatusOnly(client.pack_key)}
+          aiUse={aiUse}
         />
       </section>
 

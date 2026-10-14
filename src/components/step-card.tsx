@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, CircleAlert, Plus } from "lucide-react";
+import { ChevronDown, CircleAlert, Info, Lock, Plus } from "lucide-react";
 import { createContext, Fragment, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { TextWithValues } from "@/components/text-with-values";
@@ -12,11 +12,11 @@ import {
 } from "@/lib/automation/conditions";
 import { GOAL_EVENTS, LIMITS, newNodeId, newPathId, type OnFail, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
 import { duration, recurringWords, stepLabel, triggerSummary, WEEKDAYS } from "@/lib/automation/describe";
-import type { BuilderOptions, StepCounts } from "@/lib/automation/load";
+import type { BuilderAi, BuilderOptions, StepCounts } from "@/lib/automation/load";
 import { type ConnectorKey, type DescribeNames, OPTION_WORDS, type ParamField, textValue } from "@/lib/automation/registry";
 import { equalShares, SPLIT_PATHS, SPLIT_TOTAL_WORDS, splitNoun } from "@/lib/automation/split";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
-import { dollarsText, toCents } from "@/lib/money";
+import { dollarsText, formatMoney, toCents } from "@/lib/money";
 import type { SegmentFilter } from "@/lib/segments/schema";
 import { addDays, isoToWallClock as wallClock, localDate, wallClockToIso } from "@/lib/time";
 
@@ -166,6 +166,7 @@ export type Builder = {
   blank: boolean; // no steps and only "You start it", never chosen: the trigger card asks what starts it (Task 95m)
   test: { said: Record<string, string>; lane: Record<string, string | null>; warn: Record<string, true> } | null; // the last test run, drawn on the flow (Task 95j)
   choose(id: string): void; // opens "What starts this workflow?" for a trigger
+  ai: BuilderAi; // the AI steps: the add-on and this month's use against the cap (Task 33)
 };
 export const BuilderContext = createContext<Builder | null>(null);
 export const useBuilder = () => useContext(BuilderContext)!;
@@ -1051,6 +1052,40 @@ function PurposeField({ node, sends, set }: { node: Extract<Node, { type: "actio
 
 /** The fields of one step, as the side panel shows them. The steps a step holds (its paths, its timeout, its "if it fails") are drawn on the
  *  flow, not here. */
+// ---------------------------------------------------------------- the AI steps (Task 33)
+
+/** Why an AI step will not run for this client, in the words its card and panel show, or null when it can. */
+export const aiNeedWords = (ai: BuilderAi): string | null =>
+  ai?.access === "off" ? "AI steps are off for funding and credit clients" : ai?.access === "addon" ? "Needs the AI add-on" : null;
+
+// The top of an AI step's panel: what keeps it from running, or this month's AI spending against the cap (a native meter).
+function AiStatus({ id }: { id: string }) {
+  const { ai } = useBuilder();
+  const need = aiNeedWords(ai);
+  if (need)
+    return (
+      <p role="note" className="ai-note">
+        <Lock aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+        <span>
+          <b className="font-semibold">{need}.</b>{" "}
+          {ai?.access === "addon" ? "This step will not run until the client has the AI add-on (Settings, Plan). You can still build it." : "This step will not run for this client."}
+        </span>
+      </p>
+    );
+  if (!ai) return null;
+  const words = `${formatMoney(ai.usedCents)} of ${formatMoney(ai.capCents)}`;
+  return (
+    <div className="ai-use">
+      <p className="flex items-baseline justify-between gap-2 text-sm tabular-nums">
+        <span id={`${id}-ai-use`} className="font-medium">AI this month</span>
+        <span>{words}</span>
+      </p>
+      <meter className="ai-meter" min={0} max={Math.max(ai.capCents, 1)} high={Math.max(ai.capCents, 1) * 0.9} value={Math.min(ai.usedCents, ai.capCents)} aria-labelledby={`${id}-ai-use`} aria-valuetext={`${words} used`} />
+      <p className="text-xs leading-5 text-muted-foreground">At the cap, AI steps stop until the 1st of next month. The cap is in Sending rules.</p>
+    </div>
+  );
+}
+
 export function StepFields({ node }: { node: Node }) {
   const builder = useBuilder();
   const { statusOnly, timezone, def } = builder;
@@ -1068,10 +1103,17 @@ export function StepFields({ node }: { node: Node }) {
       const main = spec.fields.filter((f) => !f.key.startsWith("email_fallback."));
       return (
         <>
+          {spec.group === "AI" && <AiStatus id={node.id} />}
           {node.kind === "calc" ? (
             <CalcFields id={node.id} params={params} onChange={setParams} />
           ) : (
             <ParamFields id={node.id} fields={main} params={params} textFields={spec.textFields} sends={spec.sends} where="step" onChange={setParams} />
+          )}
+          {spec.group === "AI" && (
+            <p className="flex gap-2 text-sm leading-5 text-muted-foreground">
+              <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+              The AI never writes amounts, asks for card numbers or promises results, and reads only the values chosen here.
+            </p>
           )}
           {spec.sends && <PurposeField node={node} sends={spec.sends} set={(purpose) => set({ purpose })} />}
           {spec.sends && statusOnly && (

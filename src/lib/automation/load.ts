@@ -315,6 +315,16 @@ export async function isAgencyOwnClient(supabase: Supabase, clientId: number): P
   return (Array.isArray(agency) ? agency[0] : agency)?.alert_client_id === clientId;
 }
 
+/** What the builder says about the AI steps (Task 33): "off" for a funding or credit client, "addon" without the AI add-on, else "ready" with
+ *  this month's use against the cap (ai_status). Unread (null): the step says nothing, and the engine still checks when it runs. */
+export type BuilderAi = { access: "ready" | "addon" | "off"; usedCents: number; capCents: number } | null;
+export function builderAi(statusOnly: boolean, status: unknown): BuilderAi {
+  const s = status as { addon?: unknown; used_microcents?: unknown; cap_cents?: unknown } | null;
+  if (statusOnly) return { access: "off", usedCents: 0, capCents: 0 };
+  if (!s || typeof s.used_microcents !== "number" || typeof s.cap_cents !== "number") return null;
+  return { access: s.addon === true ? "ready" : "addon", usedCents: Math.ceil(s.used_microcents / 1_000_000), capCents: s.cap_cents };
+}
+
 // The builder: the draft as stored with the updated_at the next save must name, the versions, the step counts of the last 30 days, the
 // choices its fields offer, and for owners and admins how many live runs sit on an older version. A workflow of another client, one
 // in the trash or one that does not exist is a 404.
@@ -331,7 +341,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
         .maybeSingle(),
       "load the workflow",
     ) ?? notFound();
-  const [client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team, workflowRows, listRows, templateRows, liveRow, agencyOwn] = await Promise.all([
+  const [client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team, workflowRows, listRows, templateRows, liveRow, agencyOwn, aiRow] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     supabase.from("workflow_versions").select("id, version, published_at").eq("client_id", clientId).eq("workflow_id", workflowId).order("version", { ascending: false }),
@@ -349,6 +359,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
       ? null
       : supabase.from("workflow_versions").select("definition").eq("client_id", clientId).eq("id", workflow.current_version_id).maybeSingle(),
     isAgencyOwnClient(supabase, clientId),
+    supabase.rpc("ai_status", { p_client_id: clientId }),
   ]);
   const versions = rows(versionRows, "load the versions");
   const stages = rows(stageRows, "load the stages");
@@ -382,7 +393,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     counts: Object.fromEntries(rows(countRows, "load the step counts").map((c) => [c.node_id, { reached: c.reached, held: c.held, failed: c.failed }])) as StepCounts,
     canManage: powers.admin,
     olderRuns,
-    client: { name: client.name, timezone: client.timezone, statusOnly: isStatusOnly(client.pack_key), agencyOwn },
+    client: { name: client.name, timezone: client.timezone, statusOnly: isStatusOnly(client.pack_key), agencyOwn, ai: builderAi(isStatusOnly(client.pack_key), aiRow.data) },
     options,
     // what the workflow still needs, worked out in the builder as the draft changes (workflowNeeds, as the list reads it): the publish
     // dialog lists it (Task 95k)

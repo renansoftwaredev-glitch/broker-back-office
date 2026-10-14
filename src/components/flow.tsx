@@ -1,8 +1,8 @@
 "use client";
 
-import { Check, CircleAlert, Clock, Flag, Play, Redo2 } from "lucide-react";
+import { Check, CircleAlert, Clock, Flag, Lock, Play, Redo2 } from "lucide-react";
 import type { KeyboardEvent } from "react";
-import { AddStep, CardError, cardId, childList, type ListRef, paramsOf, stepsWords, useBuilder } from "@/components/step-card";
+import { AddStep, aiNeedWords, CardError, cardId, childList, type ListRef, paramsOf, stepsWords, useBuilder } from "@/components/step-card";
 import { ValueText } from "@/components/text-with-values";
 import { StepIcon, stepToken, TriggerIcon } from "@/components/workflow-icons";
 import { actionSpec, triggerSpec } from "@/lib/automation/catalog";
@@ -190,7 +190,9 @@ function FlowNode({ node, list, index }: { node: Node; list: ListRef; index: num
   const says = sentence(node, order, builder.names, builder.def.settings.timezone);
   // a test run's line for this step (Task 95j): what it would do, or that the test did not reach it
   const tested = builder.test ? (builder.test.said[node.id] ?? "Not reached in this test") : null;
-  const describedBy = [`${node.id}-says`, `${node.id}-count`, error ? `${node.id}-error` : "", tested ? `${node.id}-test` : ""].filter(Boolean).join(" ");
+  // Task 33: an AI step that will not run for this client says so on its card
+  const aiNeed = node.type === "action" && actionSpec(node.kind)?.group === "AI" ? aiNeedWords(builder.ai) : null;
+  const describedBy = [`${node.id}-says`, `${node.id}-count`, aiNeed ? `${node.id}-ai` : "", error ? `${node.id}-error` : "", tested ? `${node.id}-test` : ""].filter(Boolean).join(" ");
   const testLine = tested && (
     <span id={`${node.id}-test`} className="flow-test" data-missed={builder.test?.said[node.id] ? undefined : true} data-warn={builder.test?.warn[node.id]}>
       {builder.test?.warn[node.id] ? <CircleAlert aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" /> : <Play aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />}
@@ -247,6 +249,12 @@ function FlowNode({ node, list, index }: { node: Node; list: ListRef; index: num
             <span id={`${node.id}-says`} className="flow-says">
               <ValueText text={says} />
             </span>
+            {aiNeed && (
+              <span id={`${node.id}-ai`} className="flow-need">
+                <Lock aria-hidden="true" className="size-3.5 shrink-0" />
+                {aiNeed}
+              </span>
+            )}
             {testLine}
             {error && (
               <span id={`${node.id}-error`} className="mt-1 flex items-start gap-1.5 text-sm text-destructive">

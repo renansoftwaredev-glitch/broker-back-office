@@ -197,6 +197,7 @@ function Editor({
     def,
     options,
     statusOnly: client.statusOnly,
+    ai: client.ai,
     timezone: client.timezone,
     counts,
     splits,
@@ -279,8 +280,8 @@ function Editor({
 
   const steps = walkNodes(def);
   const stepChoices = useMemo(
-    () => stepPicks({ connected: options.connected, email: options.email, sms: options.sms, sending: options.sending, subject: def.settings.subject, agencyOwn: client.agencyOwn }),
-    [options, def.settings.subject, client.agencyOwn],
+    () => stepPicks({ connected: options.connected, email: options.email, sms: options.sms, sending: options.sending, subject: def.settings.subject, agencyOwn: client.agencyOwn, ai: client.ai?.access ?? "ready" }),
+    [options, def.settings.subject, client.agencyOwn, client.ai],
   );
   const stepItems: PickerItem[] = useMemo(
     () => stepChoices.map((p) => ({ id: p.choice, title: p.title, does: p.does, group: p.group, need: p.need, also: p.also, icon: <StepIcon token={p.choice.replace(/^action:/, "")} className="size-4" /> })),

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveMessageLinks, saveSendingRules, setClientPause } from "@/lib/actions/connections";
 import { STATUS_ONLY_TEXT_WORDS } from "@/lib/connectors/ghl-sms/spec";
+import { dollarsText, formatMoney, toCents } from "@/lib/money";
 
 // The Connections page's own settings (engine Task 15): the client's sending rules, pausing all of its workflows, and the links its
 // messages carry. Owners and admins get forms; everyone else reads the same settings in words.
@@ -21,7 +22,18 @@ export type SendingRules = {
   held_workflow_ids: number[];
   sms_provider: string; // "Text through" (Task 70): twilio or ghl
   email_provider: string | null; // "Send email through" (Task 58): gmail or resend, or none chosen yet
+  ai_cap_cents: number; // "AI spending cap" (Task 33): the most AI steps may cost a month on Trifecta's key
 };
+// This month's AI use (ai_status): whether the client has the AI add-on (or is the agency's own), its tier (owners and admins only).
+export type AiUse = { addon: boolean; tier: string | null; usedCents: number };
+
+// "$3.40 of $20.00 used this month. AI add-on: Growth." (GHL row G12), or why AI steps do not run for this client.
+export function aiCapLine(capCents: number, use: AiUse | null): string {
+  if (!use) return "";
+  const used = `${formatMoney(use.usedCents)} of ${formatMoney(capCents)} used this month.`;
+  if (!use.addon) return `${used} This client does not have the AI add-on, so AI steps do not run.`;
+  return use.tier ? `${used} AI add-on: ${use.tier.charAt(0).toUpperCase()}${use.tier.slice(1)}.` : used;
+}
 // An email sender the client can choose, with its line ("Resend: from mail.example.com, for workflows and bulk mail").
 export type EmailChoice = { provider: string; line: string };
 const NO_EMAIL = "No email account is connected yet. Connect Google or Resend above to send email.";
@@ -60,6 +72,7 @@ export function SendingRulesForm({
   admin,
   statusOnly = false,
   emailChoices = [],
+  aiUse = null,
 }: {
   clientId: number;
   rules: SendingRules;
@@ -68,10 +81,12 @@ export function SendingRulesForm({
   heldInDeleted: { id: number; name: string }[];
   admin: boolean;
   statusOnly?: boolean;
+  aiUse?: AiUse | null;
 }) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [status, setStatus] = useState("");
+  const capLine = aiCapLine(rules.ai_cap_cents, aiUse);
   const names = new Map([...workflows.map((w) => [w.id, w.name] as const), ...heldInDeleted.map((w) => [w.id, `${w.name} (in Deleted)`] as const)]);
   const alsoHeld = heldInDeleted.map((w) => `${w.name} (in Deleted)`).join(", ");
   const hours = `${clock(rules.quiet_start)} to ${clock(rules.quiet_end)}, from ${clock(rules.sunday_start)} on Sundays, in the contact's time zone`;
@@ -87,6 +102,7 @@ export function SendingRulesForm({
           ["Daily limits per contact", `${rules.marketing_sms_per_day} marketing texts, ${rules.sms_per_day} texts in all`],
           ["All messages", rules.hold_all ? "Paused by the owner" : "Not paused"],
           ["Held workflows", rules.held_workflow_ids.map((id) => names.get(id) ?? "A deleted workflow").join(", ") || "None"],
+          ...(statusOnly ? [] : ([["AI spending cap", `${formatMoney(rules.ai_cap_cents)} a month. ${capLine}`.trim()]] as [string, string][])),
         ]}
       />
     );
@@ -112,6 +128,8 @@ export function SendingRulesForm({
         sms_provider: text("sms_provider"),
         // only a change: a stored sender that cannot send now is shown, and saving the other rules keeps it
         ...(text("email_provider") && text("email_provider") !== rules.email_provider && { email_provider: text("email_provider") }),
+        // dollars in the box, cents saved; anything that is not an amount is refused in words (NaN)
+        ...(!statusOnly && { ai_monthly_cap_cents: toCents(text("ai_monthly_cap_cents")) ?? Number.NaN }),
       }),
     );
     if (!saved) return;
@@ -152,6 +170,19 @@ export function SendingRulesForm({
         <TextField label="Marketing texts per contact a day" type="number" min={0} max={3} {...field("marketing_sms_per_day")} defaultValue={rules.marketing_sms_per_day} />
         <TextField label="Texts per contact a day, in all" type="number" min={0} max={5} {...field("sms_per_day")} defaultValue={rules.sms_per_day} />
       </div>
+      {/* AI steps are off for funding and credit clients, so they have no cap to set */}
+      {!statusOnly && (
+        <div className="max-w-sm">
+          <TextField
+            label="AI spending cap each month, in dollars"
+            inputMode="decimal"
+            autoComplete="off"
+            {...field("ai_monthly_cap_cents")}
+            defaultValue={dollarsText(rules.ai_cap_cents)}
+            hint={`${capLine} At the cap, AI steps stop and take their "If this step fails" choice until the 1st of the month.`.trim()}
+          />
+        </div>
+      )}
       <label className="flex items-start gap-2 text-sm">
         <input type="checkbox" name="hold_all" defaultChecked={rules.hold_all} aria-describedby="hold_all-hint" className={`${box} mt-0.5`} />
         <span>

@@ -2,7 +2,7 @@ import {
   Bell, CalendarCheck, CalendarClock, CalendarPlus, CalendarX, Calculator, CircleCheck, CircleDollarSign, CircleStop, Clock, CreditCard, FileCheck, FileClock, FilePen, FileText,
   FileX, GitBranch, Hand, Handshake, Kanban, Link, ListChecks, type LucideIcon, Mail, MessageSquare, MessageSquareReply, Newspaper, PhoneMissed, Receipt, ReceiptText, Redo2,
   RotateCcw, ShieldCheck, Split, Star, StickyNote, Tag, Tags, Timer, Undo2, UserCheck, UserPlus, UserRoundPlus, Webhook, Workflow, Zap,
-  Hourglass, PencilLine, Plug, Send, Users,
+  Hourglass, PencilLine, Plug, Send, Users, Bot, ListFilter, NotebookPen,
 } from "lucide-react";
 import { createElement } from "react";
 import type { WorkflowNode } from "@/lib/automation/definition";
@@ -67,6 +67,9 @@ const ACTIONS: Record<string, LucideIcon> = {
   "webhook.send": Webhook,
   "calendar.create_event": CalendarPlus,
   "gbp.reply": Star,
+  ai_draft: MessageSquareReply,
+  ai_classify: ListFilter,
+  ai_summarize: NotebookPen,
   "payment.create_link": Link,
   "payment.refund": RotateCcw,
   "stripe.invoice_pay_link": Link,
@@ -94,6 +97,7 @@ const GROUPS: Record<string, LucideIcon> = {
   "Send a message": Send,
   "Wait or decide": Hourglass,
   "Update records": PencilLine,
+  "Use AI": Bot,
   "Get paid": CircleDollarSign,
   "Connected apps": Plug,
 };
