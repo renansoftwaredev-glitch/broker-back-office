@@ -370,11 +370,11 @@ export function ClaimsSection({ clientId, claims, canDecide }: { clientId: numbe
               </div>
               {canDecide ? (
                 <div className="flex flex-wrap gap-2">
-                  <Button type="button" size="sm" disabled={busy} onClick={() => decide(claim, true)}>
+                  <Button type="button" size="sm" disabled={busy} onClick={() => decide(claim, true)} aria-label={`Give ${claim.partner} credit for ${claim.business}`}>
                     <CircleCheck aria-hidden="true" />
                     Give credit
                   </Button>
-                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => decide(claim, false)}>
+                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => decide(claim, false)} aria-label={`No credit for ${claim.partner} on ${claim.business}`}>
                     <CircleX aria-hidden="true" />
                     No credit
                   </Button>

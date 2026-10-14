@@ -255,7 +255,7 @@ test.describe.serial("partner portal", () => {
     await phone.getByLabel(/^The owner asked me to refer them/).check();
     await phone.getByRole("button", { name: "Send referral" }).click();
     await expect(phone.getByRole("heading", { level: 1 })).toHaveText("My referrals");
-    await expect(phone.getByRole("status")).toHaveText("Referral sent. We'll email the owner to confirm they want to hear from us.");
+    await expect(phone.getByRole("status")).toHaveText("Referral sent. If we need the owner to confirm, we'll email them.");
     await expect(phone.getByRole("list", { name: "Referrals" })).toContainText("Gonzalez Landscaping");
     await expect(phone.getByRole("list", { name: "Referrals" })).toContainText("Received");
 
@@ -344,7 +344,8 @@ test.describe.serial("partner portal", () => {
     await hydrated(page);
     await axe(page);
     await shot94b(page, "staff-partners-claims-1440");
-    await claims.getByRole("button", { name: "Give credit" }).click();
+    await expect(page.getByText("Every referral alerts the owners and admins here in the app.")).toBeVisible();
+    await claims.getByRole("button", { name: "Give Meridian Books credit for Ortega Plumbing" }).click();
     await expect(claims.getByRole("status")).toHaveText("Meridian Books gets credit for Ortega Plumbing.");
     await expect(page.getByRole("heading", { name: "Referrals to check" })).toBeFocused();
     await expect(claims).toContainText("Nothing to check.");
@@ -352,6 +353,8 @@ test.describe.serial("partner portal", () => {
     const referrals = page.getByRole("list", { name: "Referrals from Meridian Books" });
     await expect(referrals.getByRole("listitem")).toHaveCount(3);
     await expect(referrals.getByRole("listitem").filter({ hasText: "Gonzalez Landscaping" })).toContainText("Owner agreed to be contacted");
+    await expect(referrals.getByRole("listitem").filter({ hasText: "Brightline Logistics" })).toContainText("Waiting for the owner to confirm"); // double opt-in (EN210)
+    await expect(referrals.getByRole("listitem").filter({ hasText: "Ortega Plumbing" })).toContainText("Already a contact: no confirmation asked");
     await axe(page);
     await shot94b(page, "staff-partner-referrals-1440");
     await page.setViewportSize({ width: 390, height: 844 });

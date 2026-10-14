@@ -32,7 +32,7 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
     // the partner's referrals, newest first (Task 94b): staff see the deal's real stage; the partner sees only a word
     supabase
       .from("referrals")
-      .select("id, created_at, first_name, last_name, business_name, source, outcome, owner_consent_at, funded_at, contact_id, opportunity_id, opportunities(name, pipeline_stages(name))")
+      .select("id, created_at, first_name, last_name, business_name, source, outcome, owner_consent_at, confirm_sent_at, funded_at, contact_id, opportunity_id, opportunities(name, pipeline_stages(name))")
       .eq("client_id", client.id)
       .eq("partner_id", id)
       .order("created_at", { ascending: false })
@@ -100,7 +100,7 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
             {programCode && (
               <div className="flex max-w-2xl flex-col gap-1.5">
                 <p className="text-sm font-medium">Their referral link</p>
-                <p className="meta">Business owners who open it send their own details and agree to hear from you.</p>
+                <p className="meta">Business owners who open it send their own details. We email new ones a button to confirm they want to hear from you.</p>
                 <CopyLink url={appUrl(partnerPath(programCode, `/r/${partner.ref_code}`))} label={`Copy ${partner.name}'s referral link`} />
               </div>
             )}
@@ -126,7 +126,7 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
                     </div>
                     <div className="flex flex-col items-start gap-0.5 text-sm sm:items-end sm:text-right">
                       <span>{referralStage(r)}</span>
-                      <span className="meta">{r.owner_consent_at ? "Owner agreed to be contacted" : r.outcome === "created" ? "Waiting for the owner to confirm" : "Owner has not confirmed"}</span>
+                      <span className="meta">{consentWords(r)}</span>
                     </div>
                   </li>
                 ))}
@@ -145,4 +145,11 @@ function referralStage(r: { outcome: string; funded_at: string | null; opportuni
   if (r.outcome === "claim_declined") return "Already a contact: no credit";
   if (r.funded_at) return "Funded";
   return r.opportunities?.pipeline_stages?.name ? `Stage: ${r.opportunities.pipeline_stages.name}` : "No deal";
+}
+
+// Whether the owner agreed to be contacted (double opt-in, EN210). A known contact is never emailed by a referral.
+function consentWords(r: { outcome: string; owner_consent_at: string | null; confirm_sent_at: string | null }): string {
+  if (r.owner_consent_at) return "Owner agreed to be contacted";
+  if (r.outcome !== "created") return "Already a contact: no confirmation asked";
+  return r.confirm_sent_at ? "Waiting for the owner to confirm" : "Confirmation email not sent";
 }

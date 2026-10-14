@@ -37,7 +37,7 @@ export default async function ReferralsPage({ params, searchParams }: PageProps<
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="flex max-w-[62ch] flex-col gap-1">
           <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">My referrals</h1>
-          <p className="text-[0.9375rem] leading-6 text-muted-foreground">Every business you referred and where it stands. This updates as the file moves.</p>
+          <p className="text-[0.9375rem] leading-6 text-muted-foreground">Every business you referred and where it stands. This updates as we work on each one.</p>
         </div>
         <Link href={partnerPath(code, "/refer")} className={buttonVariants() + " min-h-10"}>
           <Send aria-hidden="true" />
@@ -47,7 +47,7 @@ export default async function ReferralsPage({ params, searchParams }: PageProps<
       {query.sent === "1" && (
         <p role="status" className="mt-5 flex items-start gap-2 rounded-lg bg-success-soft px-4 py-3 text-sm text-success">
           <CircleCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-          {"Referral sent. We'll email the owner to confirm they want to hear from us."}
+          {"Referral sent. If we need the owner to confirm, we'll email them."}
         </p>
       )}
       <form method="get" action={partnerPath(code, "/referrals")} role="search" className="mt-6 flex max-w-xl gap-2">

@@ -173,6 +173,7 @@ test("the form: stored, the partner is told, the owner confirms by the emailed b
   expect((await yes(token, "https://evil.example")).status).toBe(403);
   expect((await yes(token, null)).status).toBe(403);
   expect(await consents()).toEqual([]);
+  expect(ok(await admin.from("referrals").select("confirm_sent_at").eq("contact_id", contact.id).single(), "read the referral").confirm_sent_at).not.toBeNull();
   const pressed = await yes(token);
   expect([pressed.status, pressed.headers.get("location")]).toEqual([303, `/partners/${code}/confirm/${token}?done=1`]);
   expect(await consents()).toEqual([
@@ -182,17 +183,21 @@ test("the form: stored, the partner is told, the owner confirms by the emailed b
   expect((await yes(token)).headers.get("location")).toBe(`/partners/${code}/confirm/${token}`); // once
 });
 
-test("the link: the owner's own consent at once, no confirmation email; a filled hidden field stores nothing", async () => {
+test("the link: double opt-in (EN210): the owner is emailed a button, and consent is recorded only when they press it; a filled hidden field stores nothing", async () => {
   const ownerEmail = `tom-${stamp}@example.test`;
   as("");
-  const sentBefore = account.emails.length;
   const done = await run(() => referFromLink(code, refCode, {}, referral(ownerEmail, { first_name: "Tom", last_name: "Brown", business_name: `Brightline ${stamp}` })));
   expect(done).toEqual({ to: `/partners/${code}/r/${refCode}?sent=1` });
   await settled();
-  expect(emailsTo(ownerEmail)).toEqual([]);
-  expect(account.emails.length).toBe(sentBefore + 1); // the partner's "Referral received" only
+  const asked = emailsTo(ownerEmail).at(-1)!;
+  expect(asked.subject).toBe("Please confirm you want to hear from Trifecta Funding");
+  expect(asked.text).toContain(`You asked Trifecta Funding about funding for Brightline ${stamp}, through a link from Lakeshore.`);
   const contact = ok(await admin.from("contacts").select("id").eq("client_id", clientId).eq("email", ownerEmail).single(), "read the contact");
-  expect(ok(await admin.from("consents").select("channel").eq("contact_id", contact.id).order("channel"), "read the consents").map((c) => c.channel)).toEqual(["email", "voice"]);
+  const channels = async () => ok(await admin.from("consents").select("channel").eq("contact_id", contact.id).order("channel"), "read the consents").map((c) => c.channel);
+  expect(await channels()).toEqual([]);
+  const pressed = await yes(confirmToken(asked.text)!);
+  expect(pressed.headers.get("location")).toContain("?done=1");
+  expect(await channels()).toEqual(["email", "voice"]);
 
   as("");
   const bot = await run(() => referFromLink(code, refCode, {}, referral(`bot-${stamp}@example.test`, { website: "http://spam.example" })));

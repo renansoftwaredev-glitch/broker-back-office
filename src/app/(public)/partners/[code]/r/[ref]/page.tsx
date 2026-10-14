@@ -10,8 +10,8 @@ import { referralLink } from "@/lib/partners/referrals";
 
 export const metadata: Metadata = { title: { absolute: "Business funding" }, robots: { index: false, follow: false } };
 
-// A partner's public referral link (Task 94b; spec §9.2, §9.7; mockup mock-referral-link): the business owner sends their own details and
-// gives their own consent (email and phone, never texts). No sign-in. A paused partner's link says it is not active. Nothing here mentions
+// A partner's public referral link (Task 94b; spec §9.2, §9.7; mockup mock-referral-link): the business owner sends their own details; their
+// consent (email and phone, never texts) is recorded only when they press the button in the confirmation email (double opt-in, EN210). No sign-in. A paused partner's link says it is not active. Nothing here mentions
 // rates, approval odds or AI.
 export default async function ReferralLinkPage({ params, searchParams }: PageProps<"/partners/[code]/r/[ref]">) {
   const { code, ref } = await params;
@@ -27,7 +27,7 @@ export default async function ReferralLinkPage({ params, searchParams }: PagePro
             <CircleCheck aria-hidden="true" className="size-5" />
           </span>
           <h1 className="page-title text-balance max-md:text-2xl max-md:leading-8">Thank you</h1>
-          <p role="status" className="text-[0.9375rem] leading-6">{`${program.name} has your details and will contact you by email or phone.`}</p>
+          <p role="status" className="text-[0.9375rem] leading-6">{`${program.name} has your details. If you get an email from ${program.name}, press the button in it to confirm they may contact you.`}</p>
         </section>
       </PublicFrame>
     );

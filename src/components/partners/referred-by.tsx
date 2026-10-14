@@ -17,7 +17,7 @@ export async function ReferredBy({ clientId, contactId, opportunityId }: { clien
         <Link
           key={id}
           href={`/clients/${clientId}/funding/partners/${id}`}
-          className="inline-flex min-h-6 items-center gap-1 rounded-full bg-brand-soft px-2.5 text-xs font-medium text-[oklch(0.42_0.09_70)] underline-offset-2 hover:underline"
+          className="inline-flex min-h-6 items-center gap-1 rounded-full bg-brand-soft px-2.5 text-xs font-medium text-brand-strong underline-offset-2 hover:underline"
         >
           <Handshake aria-hidden="true" className="size-3.5 shrink-0" />
           {`Referred by ${name}`}

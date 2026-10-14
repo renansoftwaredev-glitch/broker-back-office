@@ -5,7 +5,7 @@ import type { PartnerWord } from "@/lib/partners/referral-form";
 const LOOK: Record<PartnerWord, [LucideIcon, string]> = {
   Received: [CircleDot, "bg-secondary text-secondary-foreground"],
   "In review": [Hourglass, "bg-info-soft text-info"],
-  Approved: [BadgeCheck, "bg-brand-soft text-[oklch(0.42_0.09_70)]"],
+  Approved: [BadgeCheck, "bg-brand-soft text-brand-strong"],
   Funded: [CircleCheckBig, "bg-success-soft text-success"],
   "Not a fit": [CircleMinus, "bg-secondary text-muted-foreground"],
 };

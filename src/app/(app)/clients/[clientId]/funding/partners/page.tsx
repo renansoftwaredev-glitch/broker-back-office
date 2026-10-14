@@ -1,4 +1,4 @@
-import { Plus, TriangleAlert, UsersRound } from "lucide-react";
+import { BellRing, Plus, TriangleAlert, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Collapsible } from "@/components/collapsible";
@@ -108,6 +108,16 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
           </span>
         </p>
       )}
+      <p className="flex items-start gap-2 rounded-lg bg-info-soft px-4 py-3 text-sm text-info">
+        <BellRing aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+        <span>
+          {"Every referral alerts the owners and admins here in the app. To also give the team a call task due within the hour, switch on the "}
+          <Link href={`/clients/${client.id}/workflows`} className="font-medium underline underline-offset-2">
+            Partner referral received
+          </Link>
+          {" workflow."}
+        </span>
+      </p>
       <ClaimsSection clientId={client.id} claims={claims} canDecide={powers.admin} />
       {partners.length > 0 ? (
         <PartnersTable clientId={client.id} partners={partners} />

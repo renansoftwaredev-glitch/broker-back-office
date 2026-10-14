@@ -68,14 +68,16 @@ export function referralReceivedEmail(m: Omit<ReceivedMail, "clientId" | "to">):
 export const sendReferralReceived = (m: ReceivedMail) =>
   sendPlain(m.clientId, m.to, m.program, referralReceivedEmail(m), "partner referral email failed");
 
-// The owner's confirmation (a form referral of a new contact): who referred them, and a link to a page with one button. The send gate let
-// it go (partner_referral_submit). Not stored in messages: it carries a live link (EN14), like the sign-in email.
-export type ConfirmMail = { clientId: number; to: string; first: string; program: string; partner: string; business: string; code: string; token: string };
+// The owner's confirmation (a referral of a new contact, from the form or the partner's link: double opt-in, EN210): who referred them, and a
+// link to a page with one button. The send gate let it go (partner_referral_submit). Not stored in messages: it carries a live link (EN14), like the sign-in email.
+export type ConfirmMail = { clientId: number; to: string; first: string; program: string; partner: string; business: string; code: string; token: string; source: "form" | "link" };
 export function ownerConfirmEmail(m: Omit<ConfirmMail, "clientId" | "to">): { subject: string; body: string } {
   const body = [
     `Hello ${m.first.trim() || "there"},`,
     "",
-    `${m.partner} told us you would like to hear from ${m.program} about funding for ${m.business}.`,
+    m.source === "link"
+      ? `You asked ${m.program} about funding for ${m.business}, through a link from ${m.partner}.`
+      : `${m.partner} told us you would like to hear from ${m.program} about funding for ${m.business}.`,
     "",
     "To confirm that we may contact you by email and phone, open this page and press the button:",
     "",
@@ -85,6 +87,6 @@ export function ownerConfirmEmail(m: Omit<ConfirmMail, "clientId" | "to">): { su
     "",
     m.program,
   ].join("\n");
-  return { subject: `Please confirm: ${m.partner} referred you to ${m.program}`, body };
+  return { subject: m.source === "link" ? `Please confirm you want to hear from ${m.program}` : `Please confirm: ${m.partner} referred you to ${m.program}`, body };
 }
 export const sendOwnerConfirm = (m: ConfirmMail) => sendPlain(m.clientId, m.to, m.program, ownerConfirmEmail(m), "referral confirmation email failed");

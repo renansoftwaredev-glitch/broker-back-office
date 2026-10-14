@@ -32,7 +32,8 @@ export async function submitReferral(input: SubmitInput): Promise<SubmitOutcome>
     return keep({ error: source === "form" ? "Your session has ended. Sign in again, then send the referral." : NOT_ACTIVE });
   }
   const ticks = consentTicks(input.program, source);
-  const confirm = source === "form" ? newLinkToken() : null;
+  // the owner's confirmation link, from either source (double opt-in, EN210); the database keeps its hash only for a new contact
+  const confirm = newLinkToken();
   const { data: f } = parsed;
   const { data, error } = await createAdminSupabase().rpc("partner_referral_submit", {
     p_code: input.code,
@@ -40,7 +41,7 @@ export async function submitReferral(input: SubmitInput): Promise<SubmitOutcome>
     p_ref_code: (input.refCode ?? null) as unknown as string,
     p_referral: { first_name: f.first_name, last_name: f.last_name, business_name: f.business_name, email: f.email, phone: f.phone, purpose: f.purpose, notes: f.notes },
     p_consent: { version: CONSENT_VERSION, sha256: consentSha(ticks.owner, ticks.consent), ip: input.ip ?? "unknown", user_agent: (input.userAgent ?? "").slice(0, 500) },
-    p_confirm_hash: (confirm?.hash ?? null) as unknown as string,
+    p_confirm_hash: confirm.hash,
   });
   if (error) {
     if (error.code === "CR020") return keep({ error: "Some details need a fix. Look at the fields marked below.", fields: { notes: "Take out the Social Security, card or account number. Never put one in the notes." } });
@@ -55,6 +56,7 @@ export async function submitReferral(input: SubmitInput): Promise<SubmitOutcome>
     partner_to?: string | null;
     partner_person?: string | null;
     owner_to?: string | null;
+    referral_id?: number;
     owner_first?: string;
   };
   if (result.result === "none") return keep({ error: source === "form" ? "Your session has ended. Sign in again, then send the referral." : NOT_ACTIVE });
@@ -64,8 +66,14 @@ export async function submitReferral(input: SubmitInput): Promise<SubmitOutcome>
     ok: true,
     mail: async () => {
       if (r.partner_to) await sendReferralReceived({ clientId: r.client_id, to: r.partner_to, name: r.partner_person ?? "", program: r.program, code: input.code, business: f.business_name });
-      if (r.owner_to && confirm)
-        await sendOwnerConfirm({ clientId: r.client_id, to: r.owner_to, first: r.owner_first, program: r.program, partner: r.partner, business: f.business_name, code: input.code, token: confirm.token });
+      if (r.owner_to) {
+        const sent = await sendOwnerConfirm({ clientId: r.client_id, to: r.owner_to, first: r.owner_first, program: r.program, partner: r.partner, business: f.business_name, code: input.code, token: confirm.token, source });
+        // staff see "Confirmation email not sent" until this is set (review minor 4)
+        if (sent.sent) {
+          const { error: marked } = await createAdminSupabase().rpc("partner_referral_confirm_sent", { p_referral_id: r.referral_id });
+          if (marked) console.error("partner referral confirmation not marked sent", { code: marked.code });
+        }
+      }
     },
   };
 }
