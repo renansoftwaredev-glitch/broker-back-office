@@ -134,6 +134,23 @@ export async function markDeadlineDone(input: { client_id: number; state: string
   });
 }
 
+// Says that one of a funding client's state deadlines does not apply to it (`skip` true), or undoes that (false), from Funding HQ or Agency
+// HQ (ruling EN196). Owners and admins; the database records who and when, checks the role again (state_deadline_skip) and writes no
+// registration. A skipped deadline is not listed and gets no alert or task. `changed` is false when it already was so.
+export async function setDeadlineSkip(input: { client_id: number; state: string; kind: RegistrationKind; skip: boolean }): Promise<ActionResult<{ changed: boolean }>> {
+  return attempt<{ changed: boolean }>(async () => {
+    const { data, supabase, userId } = await begin(
+      z.object({ client_id: recordId(), state, kind: z.enum(REGISTRATION_KINDS, { error: "Choose a kind from the list" }), skip: z.boolean() }),
+      input,
+    );
+    await requireFundingClient(supabase, data.client_id);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const { data: changed, error } = await supabase.rpc("state_deadline_skip", { p_client_id: data.client_id, p_state: data.state, p_kind: data.kind, p_skip: data.skip });
+    if (error) throw dbFailure(error, "save whether the deadline applies");
+    return { ok: true, data: { changed: changed === true } };
+  });
+}
+
 // ---------------------------------------------------------------- the incident register (owners only)
 
 const OWNER_ONLY = "Only owners can do this.";

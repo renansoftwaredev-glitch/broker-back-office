@@ -1,7 +1,7 @@
 // State deadlines (engine Task 90): the dated duties of state-rules.json (a registration by a date, a yearly renewal or report), each with
-// the official source it came from. public.state_deadlines holds the same rows (tests/integration/deadlines.test.ts checks they match);
-// public.state_deadlines_due lists the ones a funding client has not marked done, and the daily job alerts the owners 60, 30 and 7 days
-// before. Nothing here touches the database.
+// the official source it came from. private.state_deadlines holds the same rows (tests/integration/deadlines.test.ts checks they match);
+// public.state_deadlines_due lists the ones a funding client has neither marked done nor marked as not applying, and the hourly job
+// (private.state_deadline_alerts) alerts the owners 60, 30 and 7 days before. Nothing here touches the database.
 import { z } from "zod";
 import { dayWords } from "@/lib/format";
 import rules from "./state-rules.json" with { type: "json" };
@@ -12,7 +12,15 @@ const deadlineSchema = z
     kind: z.enum(REGISTRATION_KINDS),
     what: z.string().min(1).max(120), // plain words, lower case first: "register your business with the state"
     due_on: z.iso.date().optional(), // a one-time date
-    every_year: z.string().regex(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/).optional(), // a yearly date, "MM-DD"
+    // a yearly date, "MM-DD", that exists in every year (no 02-29, no 04-31); the table checks the same
+    every_year: z
+      .string()
+      .regex(/^\d\d-\d\d$/)
+      .refine((md) => {
+        const day = new Date(`2001-${md}T00:00:00Z`); // 2001: not a leap year
+        return !Number.isNaN(day.getTime()) && day.toISOString().slice(5, 10) === md;
+      }, "a date that exists in every year")
+      .optional(),
     if_registered: z.boolean().default(false), // a renewal: shown only while the client holds that registration
     applies_to: z.string().min(1).max(200).optional(), // who the duty is for, when the law does not cover every broker
     source_url: z.url({ protocol: /^https$/ }).max(500),
@@ -69,3 +77,16 @@ export function deadlineLine(
     canMark,
   };
 }
+
+// A row of public.state_deadlines_skipped as the HQ pages show it (ruling EN196): "Texas: register your business with the state".
+export const skippedLine = (
+  row: { client_id: number; client_name: string; state: string; state_name: string; kind: string; what: string },
+  { canMark, named }: { canMark: boolean; named: boolean },
+) => ({
+  clientId: row.client_id,
+  clientName: named ? row.client_name : null,
+  state: row.state,
+  kind: row.kind as StateDeadline["kind"],
+  text: `${row.state_name}: ${row.what}`,
+  canMark,
+});

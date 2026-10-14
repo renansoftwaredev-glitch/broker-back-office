@@ -5,7 +5,7 @@ import { StateDeadlines } from "@/components/funding/deadlines";
 import { HqErrors, HqHealth } from "@/components/hq-health";
 import { HqNumbers, HqTable } from "@/components/hq-panels";
 import { canManageBilling, getMemberRoles, rows } from "@/lib/data/load";
-import { deadlineLine } from "@/lib/funding/deadlines";
+import { deadlineLine, skippedLine } from "@/lib/funding/deadlines";
 import { loadHealth } from "@/lib/hq/health";
 import { loadHq } from "@/lib/hq/load";
 import { filterHq, parseShow } from "@/lib/hq/summary";
@@ -16,19 +16,24 @@ export const metadata = { title: "HQ" };
 
 const SHOWING = { attention: "clients that need attention", renewals: "renewals due", billed: "billed clients" } as const;
 
-// The whole agency at a glance: the numbers, the state deadlines of its funding clients (engine Task 90; shown only when there are some),
+// The whole agency at a glance: the numbers, the state deadlines of its funding clients (engine Task 90; shown while it has a funding client),
 // then one row per client with its flags. The tiles link here with ?show= (words only, no ids).
 export default async function HqPage({ searchParams }: PageProps<"/hq">) {
-  const [{ clients, tiles, money }, roles, deadlineRows] = await Promise.all([
+  const supabase = await createServerSupabase();
+  const [{ clients, tiles, money }, roles, deadlineRows, skippedRows] = await Promise.all([
     loadHq(),
     getMemberRoles(),
-    createServerSupabase().then((supabase) => supabase.rpc("state_deadlines_due")),
+    supabase.rpc("state_deadlines_due"),
+    supabase.rpc("state_deadlines_skipped"),
   ]);
   const now = new Date();
   const zones = new Map(clients.map((c) => [c.client_id, c.timezone]));
   const deadlines = rows(deadlineRows, "load the state deadlines").map((r) =>
     deadlineLine(r, { today: localDate(now, zones.get(r.client_id) ?? "UTC"), canMark: canManageBilling(roles, r.agency_id), named: true }),
   );
+  const skipped = rows(skippedRows, "load the deadlines that do not apply").map((r) => skippedLine(r, { canMark: canManageBilling(roles, r.agency_id), named: true }));
+  // review M2: mounted while a funding client is in view, so the last line marked done keeps its status line and focus
+  const funding = clients.some((c) => c.pack_key === "funding");
   // Health and Errors (Task 89) are for agency owners; the database shows them to nobody else
   const health = roles.some((member) => member.role === "owner") ? await loadHealth() : null;
   const requested = parseShow((await searchParams).show);
@@ -44,7 +49,7 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
       </div>
       <HqNumbers tiles={tiles} money={money} />
       {health && <HqHealth problems={health.problems} />}
-      {deadlines.length > 0 && <StateDeadlines lines={deadlines} />}
+      {funding && <StateDeadlines lines={deadlines} skipped={skipped} />}
       <section aria-labelledby="clients-heading" id="clients" className="flex flex-col gap-3">
         <div>
           <h2 id="clients-heading" className="section-title">Clients</h2>

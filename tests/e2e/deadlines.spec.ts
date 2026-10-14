@@ -47,6 +47,22 @@ test.describe.serial("state deadlines", () => {
     await region.getByRole("button", { name: `Mark as done: ${TEXAS}, ${CLIENT}` }).click();
     await expect(region.getByRole("status")).toHaveText(`Marked done: ${TEXAS}.`);
     await expect(region.getByText(TEXAS, { exact: true })).toHaveCount(0);
+    await expect(region.getByRole("heading", { name: "State deadlines" })).toBeFocused(); // review M2: the line went, focus did not
+
+    // "Does not apply" (ruling EN196) hides California's line without a registration; Undo brings it back
+    const california = /^California: file the commercial financing annual report by Mar 15, 20\d\d$/;
+    const line = region.getByRole("listitem").filter({ has: page.getByText(california) });
+    const caText = (await line.locator("p.font-medium").innerText()).trim();
+    await line.getByRole("button", { name: `Does not apply: ${caText}, ${CLIENT}` }).click();
+    await expect(region.getByRole("status")).toHaveText(`Marked as not applying, ${CLIENT}: ${caText}. Undo is under Not applying.`);
+    await expect(region.getByText(california)).toHaveCount(0);
+    await expect(region.getByText("Nothing due.")).toBeVisible(); // the region stays with its status (review M2)
+    await expect(region.getByRole("heading", { name: "State deadlines" })).toBeFocused();
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.registrations where client_id = ${Number(clientId)} and state = 'CA'`)).toEqual([{ n: 0 }]);
+    await axe(page);
+    await region.getByRole("button", { name: `Undo: California: file the commercial financing annual report, ${CLIENT}` }).click();
+    await expect(region.getByRole("status")).toHaveText(`Applies again, ${CLIENT}: California: file the commercial financing annual report.`);
+    await expect(region.getByText(california)).toBeVisible();
     expect(localQuery<{ status: string; by: boolean }>(
       `select r.status, r.updated_by = (select id from auth.users where email = '${ownerEmail}') as by from public.registrations r where r.client_id = ${Number(clientId)} and r.state = 'TX'`,
     )).toEqual([{ status: "active", by: true }]);

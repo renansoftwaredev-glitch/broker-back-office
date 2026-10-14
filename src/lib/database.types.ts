@@ -2975,9 +2975,17 @@ isOneToOne: false
 "sms_opt_out":
 { Args: { "p_client_id": number,"p_phone": string,"p_source": string }; Returns: boolean
                            },
+"state_deadline_skip":
+{ Args: { "p_client_id": number,"p_kind": string,"p_skip": boolean,"p_state": string }; Returns: boolean
+                           },
 "state_deadlines_due":
 { Args: { "p_client_id"?: number,"p_today"?: string }; Returns: {
               "agency_id": number,"applies_to": string,"client_id": number,"client_name": string,"due_on": string,"kind": string,"source_url": string,"state": string,"state_name": string,"what": string
+            }[]
+                           },
+"state_deadlines_skipped":
+{ Args: { "p_client_id"?: number }; Returns: {
+              "agency_id": number,"client_id": number,"client_name": string,"kind": string,"skipped_at": string,"skipped_by": string,"state": string,"state_name": string,"what": string
             }[]
                            },
 "stip_ask_client":

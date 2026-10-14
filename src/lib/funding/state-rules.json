@@ -169,6 +169,7 @@
         "kind": "sales_based_broker",
         "what": "register your business with the state",
         "due_on": "2026-12-31",
+        "applies_to": "Only for businesses that broker sales-based financing, such as merchant cash advances.",
         "source_url": "https://occc.texas.gov/industry/regulated-lenders/commercial-sales-based-finance/"
       }
     ]

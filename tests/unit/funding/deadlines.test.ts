@@ -27,6 +27,9 @@ describe("state deadlines from state-rules.json", () => {
     expect(research).toContain("Registration lapses if the annual $500 is not paid by Sept 15.");
     expect(research).toContain("Providers and brokers register with the Banking Commissioner through NMLS ($1,000 initial, $500 annual by Sept 15)");
     expect(research).toContain("Brokers register with the Division of Finance ($100 initial, $50 renewal by Jan 31)");
+    // Texas covers sales-based financing only (MCA-style), and its line says so (review M1)
+    expect(research).toContain("Sales-based financing only (MCA-style)");
+    expect(STATE_DEADLINES.find((d) => d.state === "TX")!.applies_to).toBe("Only for businesses that broker sales-based financing, such as merchant cash advances.");
   });
 
   test("a deadline without a source, or without exactly one date, is refused", () => {
@@ -39,6 +42,8 @@ describe("state deadlines from state-rules.json", () => {
     expect(() => parseDeadlines(rule({ ...good, due_on: undefined }))).toThrow();
     expect(() => parseDeadlines(rule({ ...good, kind: "something_else" }))).toThrow();
     expect(() => parseDeadlines(rule({ ...good, due_on: undefined, every_year: "13-01" }))).toThrow();
+    for (const md of ["02-29", "02-30", "02-31", "04-31", "00-10", "12-00"]) expect(() => parseDeadlines(rule({ ...good, due_on: undefined, every_year: md })), md).toThrow();
+    for (const md of ["02-28", "01-31", "12-31", "09-30"]) expect(parseDeadlines(rule({ ...good, due_on: undefined, every_year: md })), md).toHaveLength(1);
   });
 
   test("plain words: Texas: register your business with the state by Dec 31, 2026", () => {

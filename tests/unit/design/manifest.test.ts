@@ -6,7 +6,7 @@ import manifest from "@/app/manifest";
 // installers ask for.
 const css = readFileSync(new URL("../../../src/app/globals.css", import.meta.url), "utf8");
 const root = /:root(?:,\s*\.light)?\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
-const token = (name: string) => new RegExp(`--${name}\s*:\s*([^;]+);`).exec(root)?.[1]?.trim() ?? "";
+const token = (name: string) => new RegExp(String.raw`--${name}\s*:\s*([^;]+);`).exec(root)?.[1]?.trim() ?? "";
 
 /** `oklch(L C H)` -> `#rrggbb` (CSS Color 4: OKLCH -> OKLab -> linear sRGB -> sRGB, clamped). */
 function hex(color: string): string {

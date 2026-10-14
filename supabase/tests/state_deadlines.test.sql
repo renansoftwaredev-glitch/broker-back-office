@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(30);
+select plan(49);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -129,6 +129,46 @@ select is((select array_agg(title || ' | ' || assignee_user_id || ' | ' || (due_
            where client_id = (select b from fx) and engine_key like 'deadline:%'),
   array['Texas: register your business with the state by Dec 31, 2026 | 11111111-1111-1111-1111-111111111111 | 2026-12-31 17:00:00'],
   'one task for the first owner, due that day');
+
+-- ---------------------------------------------------------------- does not apply (ruling EN196)
+
+select is((select applies_to from private.state_deadlines where state = 'TX'),
+  'Only for businesses that broker sales-based financing, such as merchant cash advances.', 'the Texas line says whom it covers (M1)');
+select throws_ok($$insert into private.state_deadlines (state, state_name, kind, what, every_year, source_url)
+  values ('NY', 'New York', 'commercial_broker', 'x', '02-29', 'https://example.gov/')$$, '23514', null, 'a yearly 02-29 is refused (M4)');
+select throws_ok($$insert into private.state_deadlines (state, state_name, kind, what, every_year, source_url)
+  values ('NY', 'New York', 'commercial_broker', 'x', '04-31', 'https://example.gov/')$$, '23514', null, 'a yearly 04-31 is refused (M4)');
+
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+select throws_ok($$select state_deadline_skip((select a from fx), 'TX', 'sales_based_broker', true)$$, 'CR007', null,
+  'staff cannot say a deadline does not apply');
+reset role;
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal1'); end $$;
+select throws_ok($$select state_deadline_skip((select a from fx), 'TX', 'sales_based_broker', true)$$, '42501', null, 'nor an owner without MFA');
+reset role;
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select throws_ok($$select state_deadline_skip((select p from fx), 'TX', 'sales_based_broker', true)$$, '22023', null, 'only for a funding client');
+select throws_ok($$select state_deadline_skip((select a from fx), 'NY', 'sales_based_broker', true)$$, '22023', null, 'only for a deadline that exists');
+select is(state_deadline_skip((select a from fx), 'TX', 'sales_based_broker', true), true, 'an owner says Texas does not apply to A');
+select is(state_deadline_skip((select a from fx), 'TX', 'sales_based_broker', true), false, 'saying it again changes nothing');
+select is(pg_temp.due((select a from fx), '2026-10-14'), '{}'::text[], 'the line is hidden');
+select is((select state || ' ' || skipped_by from state_deadlines_skipped((select a from fx))), 'TX 11111111-1111-1111-1111-111111111111',
+  'the skip is listed with who');
+select is((select status from registrations where client_id = (select a from fx) and state = 'TX'), 'lapsed', 'no registration is written');
+reset role;
+select is(private.state_deadline_alerts('2026-11-01', (select a from fx)), 0, 'a skipped deadline gets no alert');
+select is((select count(*) from tasks where client_id = (select a from fx) and engine_key like 'deadline:%'), 0::bigint, 'and no task');
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+select is((select count(*) from state_deadlines_skipped((select a from fx))), 1::bigint, 'staff of the client read the skip');
+reset role;
+do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
+select is((select count(*) from state_deadlines_skipped(null)), 0::bigint, 'another agency does not');
+reset role;
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select is(state_deadline_skip((select a from fx), 'TX', 'sales_based_broker', false), true, 'Undo');
+select is(pg_temp.due((select a from fx), '2026-10-14'), array['TX 2026-12-31'], 'the line is back');
+reset role;
+select is(private.state_deadline_alerts('2026-11-01', (select a from fx)), 2, 'and so are its alerts');
 
 select * from finish();
 rollback;
