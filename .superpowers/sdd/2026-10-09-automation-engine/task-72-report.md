@@ -92,3 +92,53 @@
 6. Engine-sent messages are not team replies (`sent_by` null), matching Task 38 concern 1.
 7. `client_message_queue` refuses non-status-only clients. Every row is therefore a 5-year row (EN2), and the trim deletes only at 5 years.
 8. Credit repair (EN7) is on hold. Nothing new was built for it beyond the seam, which works for credit-repair clients too (the integration test queues one through `queueClientMessage`).
+
+## Fix round 1 (review m1–m5, m7)
+
+**Status: DONE_WITH_CONCERNS.** Every fix is in and its tests pass. One full `test:db` check fails: `signing.test.sql` #64, a signing test this task does not touch (concern 1). Commit: 5bcde4a fix(funding): Task 72 review m1-m5, m7 (EN189). New migration: `20261014063632_client_messages_one_status_update.sql`. No function was re-created; send_gate, call_record and message_begin are untouched.
+
+- **m1:** in `run.ts`, the give-up after 5 claims now passes the failure code only when it matches `/^[A-Z0-9_]{1,64}$/`, else `UNEXPECTED`. New unit test `tests/unit/automation/client-messages-run.test.ts`: a claim on the 4th try that throws a database error with no code is left to its lease; the same on the 5th try becomes `client_message_done(task, UNEXPECTED)`.
+- **m2:** when `message_begin` answers `existing: "sending"`, the row is recorded `sent` with reason `SEND_UNKNOWN`. Every unknown outcome now keeps the message's id. To do this, `one-off.ts`'s refusal carries `messageId` for `SEND_UNKNOWN`, from both a new unknown and the `existing: "unknown"` answer; it is never put in an action's result. Tests: unit (sending → SEND_UNKNOWN with the id; unknown → the id, no email after it); the integration test "a lost send is never re-sent" now checks `message_id`.
+- **m3:** the seam's queue branch refuses `offer_ready` explicitly (it stays F's task). Unit test: with the `{link}` taken out of `offer_ready`'s body for the test, it still makes only `tasks.insert`.
+- **m4:** at send time, `contentClass` comes from `CLIENT_TEMPLATES[template].content_class`, never from the row. `claimProblems` runs on every row value except `business` and `first_name`, which the records fill; the rendered text is still never checked (EF7). Unit tests: a row whose class says `appointment` is sent as `status`; `{when: "with our AI assistant"}` becomes the task (CLIENT_COPY_CLAIM) and nothing is sent; values naming "Claude" in `business`/`first_name` still send.
+- **m5:** a partial unique index allows one queued `status_update` per (client, deal); a held message is still queued. The seam turns 23505 into "A status update is already waiting to go.", which the button shows through `FormError`. Tests: pgTAP (a second queue for the same deal gives 23505); unit (the words); integration "a second status update while one waits is refused in words (review m5)".
+- **m7:** the deal-page hint has an id, and the button points to it with `aria-describedby`.
+
+### Gate (each run once unless stated)
+- `npm run test:db`: 92 files, 4706 tests. 4705 pass and 1 fails: `signing.test.sql` #64, "the expire job takes at most its batch per run": expected 1, got 2. It failed in 3 more runs of that file alone. `client_messages.test.sql`: 28/28 pass.
+- `npm test` (unit): 188 files, 4708 tests, PASS.
+- `npm run test:int`: 47 files, 468 tests, PASS.
+- typecheck clean; lint clean; build OK (30/30 pages); `gen:types` no diff.
+- e2e: client-messages plus the funding specs (business-credit, document-link, funding-hq, funding-money, submissions, vault, lenders, authorizations): 51 passed.
+- `npm run demo:reset` run.
+
+### Seen failing first
+- Unit: the 7 new tests (m1, m2 ×2, m3, m4 ×2, m5) all failed before the code.
+- pgTAP: the m5 test failed before the migration.
+- The 2 integration changes (m2's `message_id`, m5's refusal) were added after the code, so they were not seen failing.
+
+### Concerns
+1. `signing.test.sql` #64 is not this task's and was not touched here. It failed once in round 1's first full run and passed on the rerun, before this round's migration. It now fails every time. `private.signing_expire` (20261013154314_signing_fixes.sql) updates `where x.id in (select … limit p_limit for update of y skip locked)`. Postgres may run that subquery more than once, and `skip locked` then skips the rows it locked itself and takes the next ones, so more than `p_limit` rows change. Whether it happens depends on the plan, which matches the flaky-then-steady failure. A fix is a CTE (`with due as (select … for update skip locked) update … from due`), the shape `engine_claim_client_messages` uses. It belongs to the signing owner (Task 92 or the controller), not Task 72.
+2. `messages_stuck_sweep` uses `in (select … limit 500)` without `skip locked`, so a second run of its subquery picks the same rows and the batch cap holds. It could still take the CTE shape later for uniformity.
+
+## Fix round 2 (EN190 signing_expire batch)
+
+**Status: DONE.** Commit: e886425 fix(db): signing_expire and the stuck-message sweep claim their batch once (EN190). New migration: `20261014065218_signing_expire_batch.sql`.
+
+- `private.signing_expire(p_limit int default 500)` is re-created from its newest body. The only definitions are in 20261013144804_signing.sql and 20261013154314_signing_fixes.sql, and the second is the newest. The batch is now claimed in a CTE (`order by y.id limit … for update of y skip locked`), followed by `update … where x.id in (select claimed.id from claimed)`. A CTE with FOR UPDATE is evaluated once, so the cap holds. The loop, event, timeline and return value are unchanged. Same signature (no overload); the revoke is restated; cron `signing-expire` is unchanged.
+- `private.messages_stuck_sweep()` gets the same pattern: a CTE with `limit 500 for update skip locked`, then the update. The revoke is restated; cron `messages-stuck` is unchanged.
+- pgTAP:
+  - New `supabase/tests/signing_expire_batch.test.sql` (5 tests): 3 due signers, batch 1 → 1, then 1 (2 expired), then 1, then 0.
+  - `client_messages.test.sql` (29 tests): 501 stuck messages → one sweep changes 500 and leaves 1.
+  - `signing.test.sql` #64 passes.
+- Seen failing first: `signing.test.sql` #64 (expected 1, got 2) failed on every run before the migration. The new batch file and the sweep-cap test passed on the old bodies too: whether the subquery runs more than once depends on the query plan, and their small fixtures did not trigger it.
+
+### Gate
+- `npm run test:db`, full, twice: run 1: 93 files, 4712 tests, PASS. Run 2: 93 files, 4712 tests, PASS.
+- `npm test` (unit): 188 files, 4709 tests, PASS.
+- Integration (signing, signing-staff, signing-signers, signing-fields, client-messages): 5 files, 42 tests, PASS.
+- typecheck clean; lint clean; `gen:types` no diff (private functions only).
+- `npm run demo:reset` run.
+
+### Concerns
+- None new. Other functions in the repo may use the same `in (select … limit … skip locked)` shape. I did not search for them; a grep in the final review would find them.
