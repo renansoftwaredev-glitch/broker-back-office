@@ -1,5 +1,6 @@
 import { Plus } from "lucide-react";
 import Link from "next/link";
+import { PageHeader } from "@/components/page-header";
 import { buttonVariants } from "@/components/ui/button";
 import { ListFilters, WorkflowList } from "@/components/workflow-list";
 import { triggerSpec } from "@/lib/automation/catalog";
@@ -60,22 +61,20 @@ export default async function WorkflowsPage({ params, searchParams }: PageProps<
   const base = `/clients/${clientId}/workflows`;
   return (
     <div className="flex min-w-0 flex-col gap-6 max-md:pb-20">
-      <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="page-title">Workflows</h1>
-          <p className="max-w-[62ch] text-[0.9375rem] leading-6 text-muted-foreground">
-            Workflows do your follow-up on their own: texts, emails, tasks and reminders that run when something happens.
-          </p>
-        </div>
-        <Link
-          href={`${base}/new`}
-          data-pinned-bar
-          className={`${buttonVariants()} max-md:fixed max-md:inset-x-4 max-md:bottom-4 max-md:z-20 max-md:h-12 max-md:shadow-md`}
-        >
-          <Plus aria-hidden="true" />
-          New workflow
-        </Link>
-      </header>
+      <PageHeader
+        title="Workflows"
+        intro="Workflows do your follow-up on their own: texts, emails, tasks and reminders that run when something happens."
+        actions={
+          <Link
+            href={`${base}/new`}
+            data-pinned-bar
+            className={`${buttonVariants()} max-md:fixed max-md:inset-x-4 max-md:bottom-4 max-md:z-20 max-md:h-12 max-md:shadow-md`}
+          >
+            <Plus aria-hidden="true" />
+            New workflow
+          </Link>
+        }
+      />
       <WorkflowList
         clientId={clientId}
         rows={shown}

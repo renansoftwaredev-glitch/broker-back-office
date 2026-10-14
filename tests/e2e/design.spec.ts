@@ -430,8 +430,9 @@ test.describe.serial("design pass", () => {
     await page.goto(`/clients/${clientA}/contacts`);
     const nav = page.getByRole("navigation", { name: "Main" });
     // Task 96: inside a client the menu holds the client's jobs, grouped, with Settings and Agency HQ pinned; no agency item
+    // Workflows' name carries its needs-attention count once there is one (Task 96 review M11)
     for (const name of ["Home", "Contacts", "Deals", "Reviews", "Workflows", "Approvals", "Payments", "Documents", "Settings", "Agency HQ"])
-      await expect(nav.getByRole("link", { name, exact: true })).toBeVisible();
+      await expect(nav.getByRole("link", name === "Workflows" ? { name: /^Workflows/ } : { name, exact: true })).toBeVisible();
     for (const name of ["HQ", "Clients", "My tasks", "Industry packs", "Plans and prices", "Team", "Audit log", "State rules", "Incidents"])
       await expect(nav.getByRole("link", { name, exact: true })).toHaveCount(0);
     await expect(nav.getByRole("link", { name: "Contacts", exact: true })).toHaveAttribute("aria-current", "page");

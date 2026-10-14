@@ -4,7 +4,7 @@ import { contactName } from "@/lib/contacts/phone";
 import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
 import { getClient, getClientPowers, one, row, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, relativeTime } from "@/lib/format";
 import { CAPABILITIES, isPaymentProvider } from "@/lib/payments/capabilities";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { addDays, wallClockToIso } from "@/lib/time";
@@ -472,7 +472,21 @@ type RunRecord = {
 };
 type EventRecord = { id: number; kind: string; reason_code: string | null; detail: unknown; node_id: string | null; created_at: string; test: boolean };
 
-export type RunRow = { id: number; contact: string; status: string; reason: string; step: string; nextAt: string; updated: string; started: string; test: boolean };
+// Each time as people say it ("5 minutes ago", "in 2 hours"; Task 95l) with the full date and time beside it (`…Full`) for its tooltip.
+export type RunRow = {
+  id: number;
+  contact: string;
+  status: string;
+  reason: string;
+  step: string;
+  nextAt: string;
+  nextFull: string | null;
+  updated: string;
+  updatedFull: string;
+  started: string;
+  startedFull: string;
+  test: boolean;
+};
 export type LogLine = { id: number; when: string; text: string; by: string | null };
 // A bulk add in the run log (Task 77): its list, its counts (started + skipped + waiting + cancelled = contacts), the next batch's time
 // and where it stands, in words.
@@ -651,9 +665,13 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
       status: r.test ? "Test finished: nothing was sent" : runStatus(r, now),
       reason: startReason(r, def, memberName, (id) => labels.get(id)),
       step: ["active", "paused", "failed"].includes(r.status) ? stepNames(def).title(r.node_id) : "—",
-      nextAt: r.status === "active" && r.next_run_at ? when(r.next_run_at) : "—",
-      updated: when(r.updated_at),
-      started: when(r.started_at),
+      // a next step whose time has come is due now (the engine takes it on its next minute)
+      nextAt: r.status === "active" && r.next_run_at ? (Date.parse(r.next_run_at) <= now ? "Due now" : relativeTime(r.next_run_at, now, zone)) : "—",
+      nextFull: r.status === "active" && r.next_run_at ? when(r.next_run_at) : null,
+      updated: relativeTime(r.updated_at, now, zone),
+      updatedFull: when(r.updated_at),
+      started: relativeTime(r.started_at, now, zone),
+      startedFull: when(r.started_at),
       test: r.test,
     };
   };

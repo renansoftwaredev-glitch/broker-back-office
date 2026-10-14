@@ -16,7 +16,7 @@ describe("pageEntries", () => {
   it("lists the client's pages, its settings and the things to do, from the menu", () => {
     expect(labels).toEqual(expect.arrayContaining(["Home", "Contacts", "Deals", "Workflows", "Payments", "Settings", "Tags", "Connections", "New workflow", "Add a contact"]));
     expect(client.find((e) => e.label === "Tags")).toMatchObject({ group: "Pages and settings", detail: "Settings · Sales setup", href: "/clients/5/settings/tags" });
-    expect(client.find((e) => e.label === "New workflow")).toMatchObject({ group: "Do something", href: "/clients/5/workflows/templates" });
+    expect(client.find((e) => e.label === "New workflow")).toMatchObject({ group: "Do something", href: "/clients/5/workflows/new" });
   });
   it("leaves out what the member cannot open", () => {
     expect(labels).not.toContain("Billing"); // owners and admins only

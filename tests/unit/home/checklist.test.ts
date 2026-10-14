@@ -37,7 +37,7 @@ describe("clientChecklist", () => {
       contacts: "/clients/7/contacts/import",
       texting: "/clients/7/settings/connections",
       email: "/clients/7/settings/connections",
-      workflow: "/clients/7/workflows/templates",
+      workflow: "/clients/7/workflows/new",
     });
     const lead = clientChecklist(7, { ...none, leadWorkflow: { id: 12, name: "Speed to lead" } }).steps[4]!;
     expect(lead.action).toEqual({ label: "Open Speed to lead", href: "/clients/7/workflows/12" });

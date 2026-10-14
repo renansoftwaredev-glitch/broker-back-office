@@ -66,7 +66,7 @@ export function pageEntries(ctx: PageContext): PaletteEntry[] {
     ),
   );
   const actions: PaletteEntry[] = [
-    { id: "do:new-workflow", group: "Do something", label: "New workflow", detail: "Start from a ready-made workflow or build your own", href: `${base}/workflows/templates`, icon: "plus" },
+    { id: "do:new-workflow", group: "Do something", label: "New workflow", detail: "Start from a ready-made workflow or build your own", href: `${base}/workflows/new`, icon: "plus" },
     { id: "do:add-contact", group: "Do something", label: "Add a contact", href: `${base}/contacts/new`, icon: "plus" },
     { id: "do:import", group: "Do something", label: "Import contacts", detail: "From a spreadsheet (CSV)", href: `${base}/contacts/import`, icon: "upload" },
     { id: "do:texting", group: "Do something", label: "Set up texting", detail: "Settings · Connections", href: `${base}/settings/connections`, icon: "message", keywords: "twilio sms connect" },

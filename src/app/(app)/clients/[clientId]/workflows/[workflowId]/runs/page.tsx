@@ -1,9 +1,12 @@
+import { Play } from "lucide-react";
+import Link from "next/link";
 import { AppLink } from "@/components/app-link";
+import { PageHeader } from "@/components/page-header";
 import { MarkReplied } from "@/components/contact-automations";
 import { BulkAdds, FindRuns, RunTable } from "@/components/run-log";
 import { StatusBadge } from "@/components/status-badge";
 import { SelectField, TextField } from "@/components/text-field";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { loadRunLog, PAGE_SIZES, parseRunFilters, RUN_STATUSES, type RunLogFilters, STEP_RESULTS } from "@/lib/automation/load";
 import { getClient, parseId } from "@/lib/data/load";
 
@@ -14,6 +17,7 @@ const RESULT_WORDS: Record<keyof typeof STEP_RESULTS, string> = { done: "Done", 
 // One workflow's run log (engine Task 14): its runs, newest first, with why each started, the step it is at and when its next step runs;
 // or (?view=steps) every step result. The filters live in the address (codes, numbers and dates only, never contact data); finding a
 // contact's runs posts its words instead. Owners and admins retry, skip or remove runs in bulk. A run's timeline opens with ?run=<id>.
+// Task 95l: a tab of the workflow (the builder's Build, Settings, Run log and Versions), under the page header every page has (Task 96).
 export default async function RunLogPage({ params, searchParams }: PageProps<"/clients/[clientId]/workflows/[workflowId]/runs">) {
   const route = await params;
   const clientId = parseId(route.clientId);
@@ -37,14 +41,32 @@ export default async function RunLogPage({ params, searchParams }: PageProps<"/c
     return search.size ? `${base}?${search}` : base;
   };
   const tab = (current: boolean) => (current ? "font-semibold no-underline" : "");
+  const builder = `/clients/${clientId}/workflows/${workflowId}`;
+  const filtered = filters.status !== null || filters.version !== null || filters.from !== null || filters.to !== null;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <AppLink href={`/clients/${clientId}/workflows/${workflowId}`} className="w-fit text-sm">
-          Back to the workflow
-        </AppLink>
-        <h1 className="page-title [overflow-wrap:anywhere]">Run log: {data.workflow.name}</h1>
+      <div className="-mx-4 flex flex-col gap-3 border-b px-4 md:-mx-8 md:px-8">
+        <PageHeader
+          back={{ href: `/clients/${clientId}/workflows`, label: "Workflows" }}
+          title={data.workflow.name}
+          intro="Everyone this workflow started for: where each one is now, and every step it took."
+        />
+        {/* the workflow's tabs, as the builder shows them; Run log is this page */}
+        <nav aria-label="Workflow" className="-mb-px flex gap-5 overflow-x-auto">
+          <AppLink href={builder} className="tab-link shrink-0 font-medium no-underline">
+            Build
+          </AppLink>
+          <AppLink href={`${builder}?tab=settings`} className="tab-link shrink-0 font-medium no-underline">
+            Settings
+          </AppLink>
+          <AppLink href={base} aria-current="page" className="tab-link shrink-0 font-medium no-underline">
+            Run log
+          </AppLink>
+          <AppLink href={`${builder}?tab=versions`} className="tab-link shrink-0 font-medium no-underline">
+            Versions
+          </AppLink>
+        </nav>
       </div>
 
       <nav aria-label="Run log views" className="flex flex-wrap gap-4 text-sm">
@@ -143,7 +165,24 @@ export default async function RunLogPage({ params, searchParams }: PageProps<"/c
               client&apos;s time zone.
             </p>
           )}
-          <RunTable rows={data.runs} canManage={data.canManage} enabled={data.workflow.enabled} link={href({ run: null })} />
+          <RunTable
+            rows={data.runs}
+            canManage={data.canManage}
+            enabled={data.workflow.enabled}
+            link={href({ run: null })}
+            empty={
+              filtered ? undefined : (
+                // Task 95m: nobody has gone through it yet; a test shows what would happen
+                <div data-slot="empty-state" className="card flex flex-col items-center gap-3 px-6 py-10 text-center">
+                  <p className="max-w-[46ch] font-medium text-balance">No one has gone through this workflow yet. Test it with a contact to see what would happen.</p>
+                  <Link href={`${builder}?test=1`} className={buttonVariants({ variant: "outline" })}>
+                    <Play aria-hidden="true" />
+                    Test with a contact
+                  </Link>
+                </div>
+              )
+            }
+          />
           <FindRuns workflowId={workflowId} labels={data.labels} zone={client.timezone} link={href({ run: null })} />
         </section>
       ) : (

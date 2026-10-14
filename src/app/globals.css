@@ -364,6 +364,74 @@
       display: none;
     }
   }
+  /* Task 95l: the run log. Under 768 px each run is one block: the tick and contact with its status, then where it is now and when it
+     started ("Now: …", said before the words there). The table keeps its roles (given in the markup); only its boxes change. */
+  @media (width < 48rem) {
+    .run-table,
+    .run-table tbody {
+      display: block;
+    }
+    .run-table thead {
+      display: none;
+    }
+    .run-table tbody tr {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-areas: "pick contact status" "pick step step" "pick next started";
+      gap: 0.25rem 0.75rem;
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .run-table tbody tr:last-child {
+      border-bottom-width: 0;
+    }
+    .run-table tbody tr > * {
+      min-width: 0;
+      padding: 0;
+      border-bottom-width: 0;
+      white-space: normal;
+    }
+    .run-table .run-pick {
+      grid-area: pick;
+    }
+    .run-table .run-contact {
+      grid-area: contact;
+    }
+    .run-table .run-status {
+      grid-area: status;
+      justify-self: end;
+      text-align: right;
+      font-size: 0.8125rem;
+    }
+    .run-table .run-step {
+      grid-area: step;
+      &::before {
+        content: "Now: ";
+        color: var(--muted-foreground);
+      }
+    }
+    .run-table .run-next {
+      grid-area: next;
+      color: var(--muted-foreground);
+      font-size: 0.8125rem;
+      &::before {
+        content: "Next step: ";
+      }
+    }
+    .run-table .run-started {
+      grid-area: started;
+      justify-self: end;
+      color: var(--muted-foreground);
+      font-size: 0.8125rem;
+      &::before {
+        content: "Started ";
+      }
+    }
+    .run-table .run-reason,
+    .run-table .run-updated {
+      display: none;
+    }
+  }
   .tab-link {
     @apply inline-flex items-center text-muted-foreground hover:text-foreground;
     height: 2.5rem;

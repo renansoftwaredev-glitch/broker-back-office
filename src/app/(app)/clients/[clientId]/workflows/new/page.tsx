@@ -1,5 +1,4 @@
-import { ArrowLeft } from "lucide-react";
-import Link from "next/link";
+import { PageHeader } from "@/components/page-header";
 import { TemplateGallery } from "@/components/template-gallery";
 import { TriggerPicker } from "@/components/trigger-picker";
 import { isAgencyOwnClient, loadReadyMade } from "@/lib/automation/load";
@@ -16,19 +15,11 @@ export default async function NewWorkflowPage({ params }: PageProps<"/clients/[c
   const industry = ready.packName ? `for ${ready.packName} businesses` : "for your business";
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <div className="flex min-w-0 flex-col gap-1">
-        <Link
-          href={`/clients/${clientId}/workflows`}
-          className="mb-2 inline-flex w-fit items-center gap-1.5 rounded-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <ArrowLeft aria-hidden="true" className="size-4" />
-          Workflows
-        </Link>
-        <h1 className="page-title text-balance max-md:text-2xl">What should happen on its own?</h1>
-        <p className="max-w-[62ch] text-[0.9375rem] leading-6 text-muted-foreground">
-          Start from a ready-made workflow {industry}, or build your own one step at a time. Nothing runs until you switch it on.
-        </p>
-      </div>
+      <PageHeader
+        back={{ href: `/clients/${clientId}/workflows`, label: "Workflows" }}
+        title="What should happen on its own?"
+        intro={`Start from a ready-made workflow ${industry}, or build your own one step at a time. Nothing runs until you switch it on.`}
+      />
       <div className="grid min-w-0 items-start gap-8 min-[1100px]:grid-cols-[minmax(0,1fr)_23rem]">
         <TemplateGallery clientId={clientId} heading={`Ready-made for ${client.name}`} own={ready.own} other={ready.other} />
         <TriggerPicker clientId={clientId} agencyOwn={agencyOwn} />

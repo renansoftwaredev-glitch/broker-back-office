@@ -23,16 +23,7 @@ export function PageHeader({
 }) {
   return (
     <header data-slot="page-header" className={cn("flex flex-col gap-2", className)}>
-      {back && (
-        <Link
-          href={back.href}
-          aria-label={`Back to ${back.label}`}
-          className="-ml-1 inline-flex min-h-6 w-fit items-center gap-1 rounded-sm px-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
-        >
-          <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
-          {back.label}
-        </Link>
-      )}
+      {back && <BackLink {...back} />}
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="flex max-w-[62ch] min-w-0 flex-col gap-1">
           <h1 className="page-title text-balance [overflow-wrap:anywhere] max-md:text-2xl max-md:leading-8">{title}</h1>
@@ -42,5 +33,19 @@ export function PageHeader({
         {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
     </header>
+  );
+}
+
+/** "← Workflows": the back link of a page header, also on the workflow builder's own header (Task 95-3). */
+export function BackLink({ href, label }: { href: string; label: string }) {
+  return (
+    <Link
+      href={href}
+      aria-label={`Back to ${label}`}
+      className="-ml-1 inline-flex min-h-6 w-fit items-center gap-1 rounded-sm px-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
+    >
+      <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
+      {label}
+    </Link>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState, useTransition } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState, useTransition } from "react";
 import { AppLink } from "@/components/app-link";
 import { StatusBadge } from "@/components/status-badge";
 import { FormError, TextField } from "@/components/text-field";
@@ -11,8 +11,9 @@ import { cancelBulkAdd, findContactRuns, removeRuns, retryRuns, skipRuns } from 
 import type { BulkRow, RunRow } from "@/lib/automation/load";
 import { formatCount, formatDateTime } from "@/lib/format";
 
-// The run log's table (engine Task 14). Owners and admins select runs (or every run on the page) and Retry, Skip this step or Remove
-// them, each after one question that states the count; the result is announced and takes focus. Everyone opens a run's timeline from
+// The run log's table (engine Task 14; Task 95l). Owners and admins tick runs (or every run on the page, in the header) and, once one is
+// ticked, Retry, Skip this step or Remove them, each after one question that states the count; the result is announced and takes focus.
+// Times read as people say them ("5 minutes ago"), with the full date and time as their tooltip. Everyone opens a run's timeline from
 // its contact, and finds a contact's runs by name in a box that posts (the words typed never reach an address).
 
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
@@ -51,7 +52,8 @@ const ACTS: Record<Act, { label: string; call: typeof retryRuns; title: (n: numb
 // `link` is the run log's address with its filters; a run's timeline opens with run=<id> added.
 const withRun = (link: string, id: number) => `${link}${link.includes("?") ? "&" : "?"}run=${id}#timeline`;
 
-export function RunTable({ rows, canManage, enabled, link }: { rows: RunRow[]; canManage: boolean; enabled: boolean; link: string }) {
+// `empty`: what shows when there is no run at all (the page says what to do first); "No runs match." otherwise.
+export function RunTable({ rows, canManage, enabled, link, empty }: { rows: RunRow[]; canManage: boolean; enabled: boolean; link: string; empty?: ReactNode }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const noticeRef = useRef<HTMLParagraphElement>(null);
@@ -93,21 +95,20 @@ export function RunTable({ rows, canManage, enabled, link }: { rows: RunRow[]; c
     router.refresh();
   }
 
+  const some = selected.size > 0 && !all;
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {canManage && rows.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={() => setSelected(all ? new Set() : new Set(rows.map((row) => row.id)))}>
-            {all ? "Clear the selection" : "Select all on this page"}
-          </Button>
-          <span className="meta">{selected.size} selected</span>
+      {/* Task 95l: the bulk actions show once a run is ticked */}
+      {canManage && selected.size > 0 && (
+        <div role="group" aria-label="Selected runs" className="flex flex-wrap items-center gap-2 rounded-lg border bg-surface-2 px-3 py-2">
+          <span className="text-sm font-medium tabular-nums">{selected.size} selected</span>
           {(Object.keys(ACTS) as Act[]).map((key) => (
             <Button
               key={key}
               type="button"
               variant={key === "remove" ? "destructive" : "outline"}
               size="sm"
-              disabled={selected.size === 0 || busy}
+              disabled={busy}
               onClick={() => {
                 setAct(key);
                 setError(null);
@@ -117,47 +118,62 @@ export function RunTable({ rows, canManage, enabled, link }: { rows: RunRow[]; c
               {ACTS[key].label}
             </Button>
           ))}
+          <Button type="button" variant="ghost" size="sm" className="ml-auto" onClick={() => setSelected(new Set())}>
+            Clear the selection
+          </Button>
         </div>
       )}
-      <p ref={noticeRef} tabIndex={-1} role="status" aria-live="polite" className="min-h-5 text-sm font-medium outline-offset-2">
+      <p ref={noticeRef} tabIndex={-1} role="status" aria-live="polite" className="min-h-5 text-sm font-medium outline-offset-2 empty:min-h-0">
         {notice}
       </p>
       {/* kept on the page when no row is left, so the result of an action stays announced */}
       {rows.length === 0 ? (
-        <p className="meta">No runs match.</p>
+        (empty ?? <p className="meta">No runs match.</p>)
       ) : (
-        /* relative: the screen-reader text in a cell stays inside the scrolling card */
+        /* relative: the screen-reader text in a cell stays inside the scrolling card; under 768 px each run stacks (globals.css .run-table)
+           and the table keeps its roles (they are given, not left to the browser) */
         <div className="card relative overflow-x-auto">
-          <table className="data-table">
+          <table role="table" className="data-table run-table">
             <caption className="sr-only">Runs</caption>
-            <thead>
-              <tr>
+            <thead role="rowgroup">
+              <tr role="row">
                 {canManage && (
-                  <th scope="col">
-                    <span className="sr-only">Selected</span>
+                  <th role="columnheader" scope="col" className="run-pick">
+                    <label className="flex size-6 items-center justify-center">
+                      <input
+                        type="checkbox"
+                        className="size-4"
+                        checked={all}
+                        ref={(el) => {
+                          if (el) el.indeterminate = some;
+                        }}
+                        onChange={() => setSelected(all ? new Set() : new Set(rows.map((row) => row.id)))}
+                      />
+                      <span className="sr-only">Select all runs on this page</span>
+                    </label>
                   </th>
                 )}
-                <th scope="col">Contact</th>
-                <th scope="col">Status</th>
-                <th scope="col">Why it started</th>
-                <th scope="col">Step now</th>
-                <th scope="col">Next step at</th>
-                <th scope="col">Last update</th>
-                <th scope="col">Started</th>
+                <th role="columnheader" scope="col">Contact</th>
+                <th role="columnheader" scope="col">Status</th>
+                <th role="columnheader" scope="col">Why it started</th>
+                <th role="columnheader" scope="col">Step now</th>
+                <th role="columnheader" scope="col">Next step</th>
+                <th role="columnheader" scope="col">Last update</th>
+                <th role="columnheader" scope="col">Started</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody role="rowgroup">
               {rows.map((row) => (
-                <tr key={row.id}>
+                <tr key={row.id} role="row">
                   {canManage && (
-                    <td>
+                    <td role="cell" className="run-pick">
                       <label className="flex size-6 items-center justify-center">
                         <input type="checkbox" className="size-4" checked={selected.has(row.id)} onChange={() => toggle(row.id)} />
                         <span className="sr-only">Select the run of {row.contact}</span>
                       </label>
                     </td>
                   )}
-                  <th scope="row" className="min-w-40 [overflow-wrap:anywhere]">
+                  <th role="rowheader" scope="row" className="run-contact md:min-w-40 [overflow-wrap:anywhere]">
                     <AppLink href={withRun(link, row.id)}>{row.contact}</AppLink>
                     {row.test && (
                       <span className="ml-2 align-middle">
@@ -165,12 +181,20 @@ export function RunTable({ rows, canManage, enabled, link }: { rows: RunRow[]; c
                       </span>
                     )}
                   </th>
-                  <td className="min-w-40">{row.status}</td>
-                  <td className="min-w-48">{row.reason}</td>
-                  <td className="min-w-48">{row.step}</td>
-                  <td className="whitespace-nowrap">{row.nextAt}</td>
-                  <td className="whitespace-nowrap">{row.updated}</td>
-                  <td className="whitespace-nowrap">{row.started}</td>
+                  <td role="cell" className="run-status md:min-w-40">{row.status}</td>
+                  <td role="cell" className="run-reason md:min-w-48">{row.reason}</td>
+                  <td role="cell" className="run-step md:min-w-48">
+                    {row.step}
+                  </td>
+                  <td role="cell" className="run-next whitespace-nowrap">
+                    {row.nextFull ? <time title={row.nextFull}>{row.nextAt}</time> : row.nextAt}
+                  </td>
+                  <td role="cell" className="run-updated whitespace-nowrap">
+                    <time title={row.updatedFull}>{row.updated}</time>
+                  </td>
+                  <td role="cell" className="run-started whitespace-nowrap">
+                    <time title={row.startedFull}>{row.started}</time>
+                  </td>
                 </tr>
               ))}
             </tbody>

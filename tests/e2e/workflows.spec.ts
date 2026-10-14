@@ -53,7 +53,7 @@ async function openCard(page: Page, name: string) {
 const cardNames = (page: Page) => page.getByRole("button", { name: /^(Step|Trigger) \d+: / }).evaluateAll((cards) => cards.map((c) => c.getAttribute("aria-label")));
 // the builder's tabs (Task 95e) and its back link
 const builderTab = (page: Page, name: "Build" | "Settings" | "Run log" | "Versions") => page.getByRole("navigation", { name: "Workflow" }).getByRole("link", { name, exact: true }).click();
-const backToList = (page: Page) => page.getByRole("main").getByRole("link", { name: "Workflows", exact: true }).click();
+const backToList = (page: Page) => page.getByRole("main").getByRole("link", { name: "Back to Workflows", exact: true }).click();
 
 // Task 95c: "New workflow", then "Build your own" by what starts it ("You start it": started from a contact), then the name in the builder.
 async function newWorkflow(page: Page, name: string) {
@@ -143,7 +143,8 @@ test.describe.serial("workflows", () => {
   test("an owner creates a workflow, adds two steps, and the draft saves itself", async ({ page }) => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
-    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Workflows", exact: true }).click();
+    // the menu item's name carries its needs-attention count when there is one (Task 96 review M11)
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Workflows/ }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
     await hydrated(page);
 
@@ -473,8 +474,10 @@ test.describe.serial("workflows", () => {
     expect(page.url()).not.toContain("Wen");
 
     // the test is in the run log, marked Test, and nothing happened to Wendy
-    await page.getByRole("link", { name: "Run log" }).click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Run log: Lead follow-up");
+    await page.getByRole("link", { name: "Run log", exact: true }).click();
+    // Task 95l: the run log is a tab of the workflow, under its name
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lead follow-up");
+    await expect(page.getByRole("navigation", { name: "Workflow" }).getByRole("link", { name: "Run log" })).toHaveAttribute("aria-current", "page");
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /Wendy Tester/ }) });
     await expect(row.getByRole("rowheader")).toHaveText("Wendy TesterTest");
     await expect(row.getByRole("cell").nth(1)).toHaveText("Test finished: nothing was sent");
@@ -516,7 +519,10 @@ test.describe.serial("workflows", () => {
     const wendy = rowOf(/^Wendy Tester$/);
     await expect(wendy.getByRole("cell").nth(2)).toHaveText("Started by hand by e2e-workflows-owner@example.com");
     await expect(wendy.getByRole("cell").nth(3)).toHaveText("Step 1: Wait");
-    await expect(wendy.getByRole("cell").nth(4)).toHaveText(/^\w{3} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M C[DS]T$/); // due now, in the client's zone
+    // Task 95l: times as people say them, with the full time in the client's zone as the tooltip
+    await expect(wendy.getByRole("cell").nth(4)).toHaveText("Due now");
+    await expect(wendy.getByRole("cell").nth(4).locator("time")).toHaveAttribute("title", /^\w{3} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M C[DS]T$/);
+    await expect(wendy.getByRole("cell").nth(6)).toHaveText(/^(just now|\d+ (minute|hour)s? ago)$/);
     await expect(rowOf(/^Vic Tagged/).getByRole("cell").nth(2)).toHaveText("Started when: Tag added: vip");
     const waiting = rowOf(/^Waiting/);
     await expect(waiting.getByRole("cell").nth(1)).toHaveText("Waiting");
@@ -545,8 +551,10 @@ test.describe.serial("workflows", () => {
     await seedFailedRuns(clientId, workflowId, 3);
     await page.reload();
     await hydrated(page);
-    // three clicks: the Failed filter (already open), Select all, Retry; then the confirmation
-    await page.getByRole("button", { name: "Select all on this page" }).click();
+    // three clicks: the Failed filter (already open), Select all, Retry; then the confirmation. The actions show once a run is ticked.
+    await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    await page.getByRole("checkbox", { name: "Select all runs on this page" }).check();
+    await expect(page.getByRole("group", { name: "Selected runs" })).toContainText("3 selected");
     await page.getByRole("button", { name: "Retry" }).click();
     const retrying = page.getByRole("dialog", { name: "Retry 3 runs?" });
     await expect(retrying).toContainText("never done twice");
@@ -559,7 +567,7 @@ test.describe.serial("workflows", () => {
   test("finding a contact's runs keeps the name out of the URL", async ({ page }) => {
     await loginWithMfa(page, staff);
     await open(page, `/clients/${clientId}/workflows/${workflowId}/runs`);
-    await expect(page.getByRole("button", { name: "Select all on this page" })).toHaveCount(0); // staff do not retry, skip or remove
+    await expect(page.getByRole("checkbox", { name: "Select all runs on this page" })).toHaveCount(0); // staff do not retry, skip or remove
     const find = page.getByRole("region", { name: "Find a contact's runs" });
     await find.getByLabel("Contact", { exact: true }).fill("Wendy");
     await find.getByRole("button", { name: "Find runs" }).click();
@@ -998,7 +1006,7 @@ test.describe.serial("workflows", () => {
     await expect(tester.getByRole("listitem")).toHaveCount(2); // neither path has a step now: the split, then the end
     await expect(tester.getByText("Nothing was sent or changed.")).toBeVisible();
     // the run log reads the test's line like a live split line, by the name the path has now
-    await page.getByRole("link", { name: "Run log" }).click();
+    await page.getByRole("link", { name: "Run log", exact: true }).click();
     await page.getByRole("link", { name: "Wendy Tester" }).first().click();
     await expect(page.getByRole("region", { name: /^Timeline: Wendy Tester/ }).getByText(/^Split: took «(Long email|Path C)»$/)).toBeVisible();
     await page.goBack();
@@ -1303,7 +1311,7 @@ test.describe.serial("workflows", () => {
 
     // the engine's next tick starts the first batch; the one already in is skipped
     await matchEvents();
-    await page.getByRole("link", { name: "Run log" }).click();
+    await page.getByRole("link", { name: "Run log", exact: true }).click();
     await hydrated(page);
     const bulk = page.getByRole("region", { name: "Bulk adds" });
     const row = bulk.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Last year's customers" }) });
@@ -1835,7 +1843,7 @@ test.describe.serial("workflows", () => {
     // and the run log of a workflow still opens at its old address
     const first = await workflowsTable(page).locator("tbody th[scope=row] a").first().getAttribute("href");
     await open(page, `${first}/runs`);
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("Run log");
+    await expect(page.getByRole("navigation", { name: "Workflow" }).getByRole("link", { name: "Run log" })).toHaveAttribute("aria-current", "page");
   });
 
   // Task 22: appointments on the contact and deal pages. One contact with two deals, an appointment on each and one of its own.

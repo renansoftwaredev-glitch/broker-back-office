@@ -30,3 +30,19 @@ export function stageChangeText(body: unknown, names: ReadonlyMap<number, string
   const sentence = from && to ? `Moved from ${from} to ${to}` : to ? `Moved to ${to}` : "The opportunity moved to another stage.";
   return deal ? `${deal}: ${sentence}` : sentence;
 }
+
+// "5 minutes ago", "in 2 hours", "3 days ago" (Task 95l: the run log's times); past a week, the date in the client's zone ("Sep 29", with the
+// year when it is not this year's).
+export function relativeTime(iso: string, now: number, timeZone: string): string {
+  const diff = Date.parse(iso) - now;
+  const minutes = Math.floor(Math.abs(diff) / 60_000);
+  if (minutes < 1) return "just now";
+  const [n, unit] = minutes < 60 ? [minutes, "minute"] : minutes < 1_440 ? [Math.floor(minutes / 60), "hour"] : [Math.floor(minutes / 1_440), "day"];
+  if (unit === "day" && n >= 7) {
+    const year = (ms: number) => new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone }).format(new Date(ms));
+    const sameYear = year(Date.parse(iso)) === year(now);
+    return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }), timeZone }).format(new Date(iso));
+  }
+  const words = `${n} ${unit}${n === 1 ? "" : "s"}`;
+  return diff < 0 ? `${words} ago` : `in ${words}`;
+}

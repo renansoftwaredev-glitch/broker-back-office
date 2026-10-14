@@ -76,7 +76,7 @@ export function clientChecklist(clientId: number, facts: ClientFacts): Checklist
       done: facts.workflowOn,
       action: facts.leadWorkflow
         ? { label: `Open ${facts.leadWorkflow.name}`, href: `${base}/workflows/${facts.leadWorkflow.id}` }
-        : { label: "Choose a workflow", href: `${base}/workflows/templates` },
+        : { label: "Choose a workflow", href: `${base}/workflows/new` },
     },
   ]);
 }

@@ -49,3 +49,27 @@ describe("formatDateTime", () => {
     expect(formatDateTime("2026-10-07T18:30:00Z", "America/New_York")).toBe("Oct 7, 2026, 2:30 PM EDT");
   });
 });
+
+// Task 95l: the run log's times read as people say them ("5 minutes ago", "in 2 hours"); a date past a week.
+describe("relativeTime", async () => {
+  const { relativeTime } = await import("@/lib/format");
+  const now = Date.parse("2026-10-14T15:00:00Z");
+  const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
+  it("says the past and the future in words", () => {
+    expect(relativeTime(at(0), now, "UTC")).toBe("just now");
+    expect(relativeTime(at(-0.5), now, "UTC")).toBe("just now");
+    expect(relativeTime(at(-1), now, "UTC")).toBe("1 minute ago");
+    expect(relativeTime(at(-59), now, "UTC")).toBe("59 minutes ago");
+    expect(relativeTime(at(-60), now, "UTC")).toBe("1 hour ago");
+    expect(relativeTime(at(-23 * 60), now, "UTC")).toBe("23 hours ago");
+    expect(relativeTime(at(-24 * 60), now, "UTC")).toBe("1 day ago");
+    expect(relativeTime(at(-6 * 24 * 60), now, "UTC")).toBe("6 days ago");
+    expect(relativeTime(at(5), now, "UTC")).toBe("in 5 minutes");
+    expect(relativeTime(at(120), now, "UTC")).toBe("in 2 hours");
+    expect(relativeTime(at(3 * 24 * 60), now, "UTC")).toBe("in 3 days");
+  });
+  it("gives the date past a week, in the client's time zone", () => {
+    expect(relativeTime("2026-09-30T02:00:00Z", now, "America/Chicago")).toBe("Sep 29");
+    expect(relativeTime("2025-12-30T12:00:00Z", now, "UTC")).toBe("Dec 30, 2025");
+  });
+});

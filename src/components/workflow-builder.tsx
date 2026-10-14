@@ -1,10 +1,11 @@
 "use client";
 
-import { ArrowLeft, Check, CircleAlert, EllipsisVertical, Info, Pencil, Play } from "lucide-react";
+import { Check, CircleAlert, EllipsisVertical, Info, Pencil, Play } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { BulkAdd } from "@/components/bulk-add";
+import { BackLink } from "@/components/page-header";
 import { EndMarker, FlowList, TriggerCard, triggerCardId } from "@/components/flow";
 import {
   addButtonId, agreed, type Builder, BuilderContext, CardError, cardId, CONNECTOR_SUFFIX, editList, editNode, FilterRows, findPlace, type ListRef, newStep, NumberField, ParamFields, paramsOf,
@@ -61,7 +62,9 @@ const sampleOf = (business: string) => ({ "contact.first_name": "Jordan", "conta
 
 // `added`: it was just added from a ready-made workflow (the start page, Task 95c); the page says it is a draft and what to do next.
 // `started`: it was just made on the start page from what starts it (Task 95d), so the step picker opens at once (Task 95i).
-export function WorkflowBuilder({ clientId, data, added = false, started = false }: { clientId: number; data: Data; added?: boolean; started?: boolean }) {
+export function WorkflowBuilder({
+  clientId, data, added = false, started = false, testing = false,
+}: { clientId: number; data: Data; added?: boolean; started?: boolean; testing?: boolean }) {
   const [parsed] = useState(() => parseDefinition(data.workflow.draft, "draft"));
   if (!parsed.ok)
     return (
@@ -71,7 +74,7 @@ export function WorkflowBuilder({ clientId, data, added = false, started = false
         <Versions data={data} saved onRestored={() => window.location.reload()} />
       </div>
     );
-  return <Editor clientId={clientId} data={data} initial={parsed.def} added={added} started={started} />;
+  return <Editor clientId={clientId} data={data} initial={parsed.def} added={added} started={started} testing={testing} />;
 }
 
 // The status in words: "Draft, not published", "On, version 3", "Off, version 3", or "On, with changes not published".
@@ -80,7 +83,9 @@ function statusOf(version: number | null, on: boolean, changed: boolean): { tone
   return { tone: on ? "success" : "neutral", words: `${on ? "On" : "Off"}, ${changed ? "with changes not published" : `version ${version}`}` };
 }
 
-function Editor({ clientId, data, initial, added, started }: { clientId: number; data: Data; initial: WorkflowDefinition; added: boolean; started: boolean }) {
+function Editor({
+  clientId, data, initial, added, started, testing,
+}: { clientId: number; data: Data; initial: WorkflowDefinition; added: boolean; started: boolean; testing: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
@@ -100,7 +105,8 @@ function Editor({ clientId, data, initial, added, started }: { clientId: number;
   const [announcement, setAnnouncement] = useState("");
   const [published, setPublished] = useState("");
   const [publishing, setPublishing] = useState(false);
-  const [view, setView] = useState<View | null>(null);
+  // the run log's "Test with a contact" opens the builder on the test (Task 95m)
+  const [view, setView] = useState<View | null>(testing ? { kind: "test" } : null);
   const seq = useRef(0);
   // what starts it was chosen (on the start page, or in this builder): a workflow with no steps and only "You start it" is otherwise a
   // blank draft that asks what starts it (Task 95m)
@@ -111,7 +117,7 @@ function Editor({ clientId, data, initial, added, started }: { clientId: number;
   const wide = useWide();
   const base = useRef(workflow.updatedAt);
   const focusNext = useRef<string | null>(null);
-  const focusPanel = useRef(false);
+  const focusPanel = useRef(testing);
   const summaryRef = useRef<HTMLDivElement>(null);
   const panelHeading = useRef<HTMLHeadingElement>(null);
   const head = useRef<HTMLDivElement>(null);
@@ -162,7 +168,7 @@ function Editor({ clientId, data, initial, added, started }: { clientId: number;
   useEffect(() => {
     if (opened.current) return;
     opened.current = true;
-    if (wide && !blank && initial.nodes.length === 0 && tab === "build") pick({ parent: null, slot: "nodes" }, 0, "Right after the trigger.");
+    if (wide && !testing && !blank && initial.nodes.length === 0 && tab === "build") pick({ parent: null, slot: "nodes" }, 0, "Right after the trigger.");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on the first load
   }, []);
 
@@ -697,10 +703,7 @@ function BuilderHeader({
 
   return (
     <div ref={headRef} data-builder-head className="sticky top-0 z-20 -mx-4 border-b bg-card px-4 pt-3 md:-mx-8 md:px-8">
-      <AppLink href={`/clients/${clientId}/workflows`} className="inline-flex w-fit items-center gap-1 text-[0.8125rem] font-medium text-muted-foreground no-underline hover:text-foreground">
-        <ArrowLeft aria-hidden="true" className="size-3.5" />
-        Workflows
-      </AppLink>
+      <BackLink href={`/clients/${clientId}/workflows`} label="Workflows" />
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 pt-1 pb-3">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1.5 max-md:basis-full">
           <span className="flex min-w-0 items-start gap-1.5">
