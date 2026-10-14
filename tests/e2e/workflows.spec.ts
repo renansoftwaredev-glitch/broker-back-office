@@ -1813,6 +1813,21 @@ test.describe.serial("workflows", () => {
     await expect(page.getByLabel("Who it runs for")).toBeVisible();
   });
 
+  // 95-2 review m5: a lane that ends the run or jumps back says so, instead of a line that joins the flow again
+  test("a lane ending in End the workflow says Stop here; one ending in Go back says where", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/workflows`);
+    await newWorkflow(page, "Lane ends");
+    await addStep(page, "first", "If / else");
+    await page.getByRole("list", { name: "Steps of Path 1" }).getByRole("button", { name: /^Add a step/ }).click();
+    await pickStep(page, "End the workflow");
+    await page.getByRole("list", { name: "Steps of Everyone else" }).getByRole("button", { name: /^Add a step/ }).click();
+    await pickStep(page, "Go back to an earlier step");
+    await expect(page.getByRole("group", { name: "Path 1, 1 step" })).toContainText("Stop here");
+    await expect(page.getByRole("group", { name: "Everyone else, 1 step" })).toContainText("Goes back to Step 1");
+    await saved(page);
+  });
+
   test("the start page works at 375 px and passes axe, and the old gallery address leads to it", async ({ page }) => {
     await loginWithMfa(page, owner);
     await page.setViewportSize({ width: 375, height: 812 });

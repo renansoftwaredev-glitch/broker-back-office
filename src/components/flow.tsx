@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, CircleAlert, Clock, Flag, Play } from "lucide-react";
+import { Check, CircleAlert, Clock, Flag, Play, Redo2 } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { AddStep, CardError, cardId, childList, type ListRef, paramsOf, stepsWords, useBuilder } from "@/components/step-card";
 import { ValueText } from "@/components/text-with-values";
@@ -124,7 +124,8 @@ function sentence(node: Node, order: Node[], names: Parameters<NonNullable<Retur
       if (!spec) return "This step is not available any more.";
       // a message by its own words, whole (the card clamps it to two lines): the name above already says what kind it is
       const params = paramsOf(node.params);
-      const words = spec.sends === "sms" ? params.body : spec.sends === "email" ? params.subject : undefined;
+      // a task by its whole title too (95-2 review m8): the card's clamp cuts it, never the sentence
+      const words = spec.sends === "sms" ? params.body : spec.sends === "email" ? params.subject : node.kind === "create_task" ? params.title : undefined;
       if (typeof words === "string" && words.trim()) return `“${words.trim()}”${spec.sends === "sms" && params.email_fallback ? ", or an email when a text cannot go" : ""}`;
       const said = spec.describe(node.params, names);
       return said === spec.label ? "Not filled in yet" : said;
@@ -264,7 +265,7 @@ function FlowNode({ node, list, index }: { node: Node; list: ListRef; index: num
 // The lanes under a step, each a labelled group. A lane with no list of its own (`slot` null) is the line going on after the step ("They
 // replied"). Every lane joins the line again below, except an approval's, whose end ends the run (Task 32).
 function Lanes({ node, lanes }: { node: Node; lanes: Lane[] }) {
-  const { splits, test } = useBuilder();
+  const { splits, test, def } = useBuilder();
   const runs = node.type === "split" ? splits[node.id] : undefined;
   // the lane a test run took (Task 95j) says so
   const took = test && node.id in test.lane ? test.lane[node.id] : undefined;
@@ -279,6 +280,9 @@ function Lanes({ node, lanes }: { node: Node; lanes: Lane[] }) {
             const path = node.type === "split" ? node.paths[i] : undefined;
             const taken = path && runs ? ` · ${formatCount(runs[path.id] ?? 0)} in 30 days` : "";
             const closes = node.type === "approval";
+            // a lane whose last step ends the run or jumps back does not join the line again (95-2 review m5)
+            const last = nodes.at(-1);
+            const back = last?.type === "go_to" ? walkNodes(def).findIndex(({ node: n }) => n.id === last.target) : -1;
             return (
               <div
                 key={lane.slot ?? "next"}
@@ -298,7 +302,17 @@ function Lanes({ node, lanes }: { node: Node; lanes: Lane[] }) {
                   </p>
                 )}
                 {lane.slot ? <FlowList list={{ parent: node.id, slot: lane.slot }} nodes={nodes} label={`Steps of ${lane.label}`} lane={lane.label} /> : null}
-                {closes ? (
+                {last?.type === "exit" ? (
+                  <>
+                    <span aria-hidden="true" className="flow-line" />
+                    <EndMarker words="Stop here" />
+                  </>
+                ) : last?.type === "go_to" ? (
+                  <>
+                    <span aria-hidden="true" className="flow-line" />
+                    <EndMarker words={back >= 0 ? `Goes back to Step ${back + 1}` : "Goes back to an earlier step"} back />
+                  </>
+                ) : closes ? (
                   <>
                     <span aria-hidden="true" className="flow-line" />
                     <EndMarker />
@@ -316,11 +330,12 @@ function Lanes({ node, lanes }: { node: Node; lanes: Lane[] }) {
   );
 }
 
-export function EndMarker() {
+/** Where a path stops: "End", "Stop here" (a lane that ends the run), or "Goes back to Step n" (`back`: a lane that jumps back). */
+export function EndMarker({ words = "End", back = false }: { words?: string; back?: boolean }) {
   return (
     <p className="flow-end">
-      <Flag aria-hidden="true" className="size-3.5" />
-      End
+      {back ? <Redo2 aria-hidden="true" className="size-3.5" /> : <Flag aria-hidden="true" className="size-3.5" />}
+      {words}
     </p>
   );
 }
