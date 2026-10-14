@@ -63,10 +63,14 @@ test("version 2 applied to a client on version 1 adds only the templates and the
   expect(client.pack_version).toBe(2);
   expect(client.tag_options.at(-1)).toBe("web_lead");
 
-  // every template installed, each switched off (Task 23's four with Speed to lead, and Task 83's missed-call template)
+  // every template installed, each switched off (Task 23's four with Speed to lead, Task 83's missed-call template, and Task 26's invoice
+  // chaser, payment receipt and payment link when a job is done)
   const all = await installed(clientId);
   expect(all.map((w) => [w.key, w.enabled])).toEqual(
-    ["appointment_reminders", "daily_digest", "missed_call_text_back", "no_show_rebook", "review_request", "speed_to_lead"].map((key) => [key, false]),
+    [
+      "appointment_reminders", "daily_digest", "invoice_chaser", "missed_call_text_back", "no_show_rebook", "payment_link_on_complete", "payment_receipt", "review_request",
+      "speed_to_lead",
+    ].map((key) => [key, false]),
   );
   const speed = all.find((w) => w.key === "speed_to_lead");
   const version = speed!.version;
