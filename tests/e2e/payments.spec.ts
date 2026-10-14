@@ -1,12 +1,13 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { startGoogleMock } from "../integration/mocks/google";
+import { type MockResendAccount, startResendMock } from "../integration/mocks/resend";
 import { startStripeMock, type StripeMock } from "../integration/mocks/stripe";
-import { GOOGLE_MOCK_PORT, GOOGLE_TEST_CLIENT, STRIPE_MOCK_PORT, STRIPE_TEST } from "./app-url";
+import { GOOGLE_MOCK_PORT, GOOGLE_TEST_CLIENT, RESEND_MOCK_PORT, STRIPE_MOCK_PORT, STRIPE_TEST } from "./app-url";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
   connectGoogleWithToken, connectionOf, connectStripeAccount, createMember, createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, enrollTotp, paymentDefault,
-  seedInvoicedDeals,
+  seedInvoicedDeals, seedSigningSender,
 } from "./users";
 
 // Invoices and payments by hand (engine Task 24). This spec's own owner and staff member (each with a TOTP factor of their own) join the
@@ -146,10 +147,11 @@ test.describe.serial("payments", () => {
 
     await open(page, `/clients/${clientId}/contacts/${seeded.contactId}`);
     const invoices = page.getByRole("region", { name: "Invoices" });
-    await invoices.locator("summary", { hasText: "New invoice" }).click();
-    await invoices.getByLabel("What it is for").fill("Duct cleaning");
-    await invoices.getByLabel("Amount", { exact: true }).fill("300");
-    await invoices.getByRole("button", { name: "Make the invoice" }).click();
+    const newInvoice = invoices.locator("details", { has: page.locator("summary", { hasText: "New invoice" }) }); // "Request a payment" has the same labels
+    await newInvoice.locator("summary").click();
+    await newInvoice.getByLabel("What it is for").fill("Duct cleaning");
+    await newInvoice.getByLabel("Amount", { exact: true }).fill("300");
+    await newInvoice.getByRole("button", { name: "Make the invoice" }).click();
     const pay = invoices.getByRole("link", { name: /^Pay link for INV-\d{4}/ });
     await expect(pay).toBeVisible();
     const made = [...stripe.invoices.values()].find((i) => i.account === ACCOUNT)!;
@@ -158,6 +160,53 @@ test.describe.serial("payments", () => {
     await expect(invoices).toContainText(`Stripe ${made.number}`);
     expect(stripe.requests.filter((r) => r.method === "POST" && r.path.startsWith("/v1/")).every((r) => r.account === ACCOUNT)).toBe(true);
     await axe(page);
+  });
+
+  // Task 38: "Request a payment" is three fields and Send; the email carries the client's own Stripe payment link, and the timeline shows it.
+  // "Send a message": a text the sending rules refuse (no SMS consent) says why and offers the email in one click. Email goes through the
+  // Resend mock (the app was started with RESEND_BASE_URL pointing at it).
+  test("staff request a payment by email from the contact page", async ({ page }) => {
+    const resend = await startResendMock({ port: RESEND_MOCK_PORT });
+    try {
+      const domain = "mail.e2e-payments.example.test";
+      const account: MockResendAccount = resend.addAccount();
+      account.domains.push({ id: "00000000-0000-4000-8000-000000000038", name: domain, status: "verified", records: [], dnsAdded: true, verifyCalls: 0 });
+      await seedSigningSender(clientId, seeded.contactId, "pia.payments@example.test", { key: account.key, from: `billing@${domain}` });
+      await loginWithMfa(page, staff);
+      await open(page, `/clients/${clientId}/contacts/${seeded.contactId}`);
+
+      const invoices = page.getByRole("region", { name: "Invoices" });
+      const request = invoices.locator("details", { has: page.locator("summary", { hasText: "Request a payment" }) });
+      await request.locator("summary").click();
+      await request.getByLabel("Amount", { exact: true }).fill("75");
+      await request.getByLabel("What it is for").fill("Duct sealing");
+      await expect(request.getByRole("radio", { name: "Email" })).toBeChecked(); // Pia has no phone number: email is chosen
+      await request.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(request.getByRole("status")).toHaveText("Sent.");
+      const link = [...stripe.links.values()].find((l) => l.account === ACCOUNT)!;
+      expect(account.emails.at(-1)).toMatchObject({ to: ["pia.payments@example.test"], subject: "Payment request: Duct sealing" });
+      expect(account.emails.at(-1)!.text).toContain(link.url);
+      expect(account.emails.at(-1)!.text).toContain("$75.00");
+      const timeline = page.getByRole("region", { name: "Notes and timeline" });
+      await expect(timeline).toContainText("Payment request: Duct sealing · Sent");
+      await expect(invoices).toContainText("Duct sealing");
+      await axe(page);
+
+      // a text with no SMS consent: the reason, and the email in one click
+      const message = timeline.locator("details", { has: page.locator("summary", { hasText: "Send a message" }) });
+      await message.locator("summary").click();
+      await message.getByRole("radio", { name: "Text" }).check();
+      await message.getByLabel("Message").fill("Your duct sealing is booked for Friday.");
+      await message.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(message.getByRole("alert")).toHaveText("This contact has not agreed to texts. Send it by email instead?");
+      await message.getByRole("button", { name: "Send it by email" }).click();
+      await expect(message.getByRole("status")).toHaveText("Sent.");
+      expect(account.emails.at(-1)).toMatchObject({ to: ["pia.payments@example.test"], subject: "Your duct sealing is booked for Friday." });
+      await expect(timeline).toContainText("Your duct sealing is booked for Friday. · Sent");
+      await axe(page);
+    } finally {
+      await resend.close();
+    }
   });
 
   // EN3, A7: Stripe is never offered to a funding or credit-repair client, so there is nothing wrong to pick
