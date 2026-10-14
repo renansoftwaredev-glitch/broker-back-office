@@ -430,7 +430,7 @@ Done once per mode (test, then live) and checked at each release that touches th
 - **Resend** (each client's own account; Task 58): the app adds the domain and the webhook in the client's Resend account when the client connects; the client adds the DNS records the card lists. Nothing in a Trifecta dashboard.
 - **Google** (one Google Cloud project for the app; Tasks 20, 30, 31, `task-31-report.md` "Release notes"): **APIs & Services** → enable the Gmail API and the Google Calendar API (and, after Google approves Business Profile access, the Business Profile APIs). **OAuth consent screen**: the live domain, privacy policy and terms, scopes `gmail.send`, `calendar.events`, `openid`, `email` (and `business.manage` once approved). **Credentials** → OAuth client (Web) with the redirect `https://<app>/api/oauth/google/callback`. While the app is in Testing at most 100 test users can connect and their sign-ins expire after 7 days; production needs Google's verification.
 
-When a webhook's signing secret is changed in a dashboard, copy it into Vercel and redeploy at once: until then every delivery is refused (401/403) and the health check (h) raises "webhooks failed 5 times in a row".
+When a webhook's signing secret is changed in a dashboard, copy it into Vercel and redeploy at once: until then every delivery is refused (403 from Twilio, 401 from Resend, 400 from Stripe) and the health check (h) raises "webhooks failed 5 times in a row".
 
 ### (e) Rollback: a database copy before each push, and the previous deploy
 
