@@ -40,9 +40,16 @@ such variable at start (instrumentation `register`).
   cookies, a cross-site link opened by a member whose MFA is under 5 minutes old logs an open they did not mean and downloads the file to
   their own browser (nothing leaves). Audit noise only. Fix: check `Sec-Fetch-Site: same-origin` or make it a POST form. The two other
   member download routes (voicemail, template PDF) have the same shape; only the signed copy logs an open.
-- **M4 Health alert spoofing.** Forged posts to the Twilio status or voice routes with a wrong AccountSid answer 403, which counts toward
-  "Twilio webhooks failed 5 times in a row". Effect: one deduped false alert; a real delivery clears it. Accepted; the Vercel Firewall rule
-  on `/api/hooks/*` (go-live section 6) limits it.
+- **M4 Health alert spoofing (final behaviour after fix rounds 1 and 2, EN185/EN186).** A webhook counts as refused only after its route
+  has identified the provider account and a real signature check against that account's own secret failed; each account keeps its own
+  streak, cleared only by its own accepted delivery. Unsigned posts, anonymous junk, another account's AccountSid and 503 "not set up yet"
+  never count. **Twilio and Resend** cannot be raised from outside: a counted Twilio refusal needs the client's AccountSid plus its Messaging
+  Service SID, a message id or its number; a Resend one needs the endpoint's public id and a timely signed post. **Stripe's can**: any post
+  with a non-empty `stripe-signature` header to `/api/hooks/stripe/platform` or `/connect` fails `constructEvent` and counts (the endpoint is
+  the account). Its "what to do" says how to tell: if Stripe's dashboard shows its own deliveries succeeding, the refused posts were not
+  Stripe's. Failures inside the app (a 500 or a thrown error) count under the provider's `app` streak, cleared only by a 2xx answer. A
+  problem alerts at most once every 6 hours per key (from its last alert), and every owner gets it. Residual: a forged Stripe episode can
+  send one alert every 6 hours; the Vercel Firewall rule on `/api/hooks/*` (go-live section 6) limits it.
 - **M5 Rate limiting.** No in-app rate limit on the public endpoints (`/api/hooks/*`, `/api/errors`, `/u/`, `/r/`, `/s/`, `/d/`, `/p/`);
   they rely on their signatures or tokens, body caps, database caps, and Vercel Firewall rules (go-live sections 6 and 11 (h)), which need
   a plan that offers them. Before production (Vercel Pro), add the rules.

@@ -181,3 +181,38 @@ and restore commands (documented from Supabase's CLI guide, not run against stag
 - **Twilio forgery remains possible.** A Twilio refusal can still be forged by someone who knows a client's AccountSid and a message id, the Messaging Service SID or a number. Such a post counts toward that client's streak; one real delivery clears it, and the cooldown limits re-alerts to one every 6 hours.
 - **Security file not updated.** `task-89-security.md` M4 still has the earlier wording; this round supersedes it.
 - **M2 release-note stamps.** The release notes name stamps that the controller re-stamps at the cherry-pick (M2), and this round adds a fourth lane-2 migration (`20261014050613`).
+
+## Fix round 2 (re-review I2-a, N1–N3)
+
+**Status: DONE.** One commit, **d215182**, on feat/lane2. It adds migration `20261014052825_release_safety_review_fixes_2` (made with `migration new`; no committed migration was edited; `webhook_outcome` and `health_check` were re-created from their newest bodies with grants restated). Not pushed. There are now five lane-2 migrations to re-stamp at the cherry-pick (M2): 033352, 035944, 041833, 050613, 052825.
+
+- **I2-a. Failures inside the app now raise the alert again.**
+  - An account's accepted call happens before processing, so `webhook_outcome(..., false)` now clears only its own account (`w.account = p_account`).
+  - `watched()` handles the provider's `app` streak: a 2xx answer clears it, a 500 or a thrown error adds 1, and any other answer (a refusal, a 503 "not set up yet") leaves it alone.
+  - Real-route integration tests: five well-signed Stripe platform deliveries that fail while being processed (the invoice re-fetch hits a closed port) answer 500 and raise "Stripe webhooks failed inside the app 5 times in a row". Five well-signed Twilio status callbacks whose database step fails (a `vi.mock` switch around `applyTwilioStatus`) raise the Twilio one, and the next 2xx clears it.
+- **N1. Stripe wording corrected.** `webhooks.ts` and go-live 11 (d) now say Twilio's and Resend's alert cannot be raised from outside. Stripe's can (any non-empty `stripe-signature` header counts), and its "what to do" says how to tell: Stripe's dashboard shows its own deliveries.
+- **N2. Cooldown runs from the last alert.** A new column, `health_problems.alerted_at`, is set when a problem sends its alert. The 6-hour cooldown now runs from the key's last alert, not from when it last cleared. pgTAP covers both cases:
+  - Flapping: the last alert went out 7 hours ago and the problem cleared a moment ago; it alerts again.
+  - A real failure after a long forged Stripe episode (alert 9 hours ago, cleared a minute ago): it alerts.
+- **N3. Orphan streaks removed.** `health_check` first deletes Twilio and Resend streak rows whose client is gone or whose connection was removed. pgTAP covers three cases: no client, another client's row with no connection, and a deleted Twilio connection. No problem stays open for them.
+- **Security file.** M4 in `task-89-security.md` is rewritten to the final behaviour, including the Stripe residual (a forged Stripe episode can alert at most once every 6 hours; the Firewall rule limits it).
+
+**Tests seen failing first:** pgTAP before the migration: test 34 (an account's accepted delivery left the `app` streak at 0, wanted 1) and the missing `alerted_at` column. The real-route integration tests were written with the fix and were not run against the old code.
+
+**Gate (after `db reset` + `seed:packs` + `demo:seed`):**
+
+| Check | Result |
+| --- | --- |
+| test:db | 4701 tests, 90 files, PASS (release_safety 69) |
+| unit | 4718 passed |
+| integration | 445 passed, 46 files |
+| typecheck, lint | clean |
+| build | OK |
+| gen:types | `health_problems.alerted_at` committed; no further diff |
+| e2e hq, twilio, resend, calls, payments | 24/24 |
+
+`npm run demo:reset` is done.
+
+**Concerns:**
+- The cherry-pick conflict in `stripe/connect/route.ts` (M1) is unchanged.
+- The Twilio real-route test mocks one module function inside `connectors-twilio.test.ts` behind a switch that is off for every other test.
