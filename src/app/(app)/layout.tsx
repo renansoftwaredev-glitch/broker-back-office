@@ -34,7 +34,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       console.error("could not load the plans of the listed clients", { code: error instanceof Error ? error.name : "UNKNOWN" });
       return new Map<number, Entitlements>();
     }),
-    supabase.rpc("approvals_waiting", { p_client_id: null as unknown as number }).select("client_id"),
+    supabase.rpc("approvals_waiting", {}).select("client_id"),
   ]);
   if (waiting.error) console.error("could not count the approvals", { code: waiting.error.code });
   const approvals = new Map<number, number>();

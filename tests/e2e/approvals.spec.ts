@@ -15,6 +15,7 @@ let owner: Credentials;
 let staff: Credentials;
 let clientId = 0;
 let runId = 0;
+let anaId = 0;
 
 async function axe(page: Page) {
   const { violations } = await new AxeBuilder({ page }).exclude("nextjs-portal").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]).analyze();
@@ -34,8 +35,8 @@ test.describe.serial("approvals", () => {
     clientId = await createClientAsAdmin(CLIENT);
     const assigned = await createMember(staffEmail, { role: "staff", clientIds: [clientId] });
     staff = { email: staffEmail, password: assigned.password, totpSecret: await enrollTotp(staffEmail, assigned.password) };
-    const ana = await addContact(clientId, "Ana", "Approves", "ana@example.test");
-    runId = await seedApprovalWait(clientId, ana, DRAFT);
+    anaId = await addContact(clientId, "Ana", "Approves", "ana@example.test");
+    runId = await seedApprovalWait(clientId, anaId, DRAFT);
   });
   test.afterAll(async () => {
     await deleteClientsNamed(CLIENT);
@@ -48,10 +49,16 @@ test.describe.serial("approvals", () => {
     await open(page, `/clients/${clientId}/approvals`);
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Approvals", exact: true })).toBeVisible();
     await expect(page.getByText("Nothing waiting for approval", { exact: true })).toBeVisible();
+    // review M7: the contact page offers Approvals only to someone who can decide the run's approval
+    await open(page, `/clients/${clientId}/contacts/${anaId}`);
+    await expect(page.getByRole("list", { name: "Workflow runs" })).toContainText("Reply with approval");
+    await expect(page.getByRole("link", { name: "Waiting for approval: open Approvals" })).toHaveCount(0);
   });
 
   test("an owner approves a waiting message from the Approvals page", async ({ page }) => {
     await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/contacts/${anaId}`);
+    await expect(page.getByRole("link", { name: "Waiting for approval: open Approvals" })).toHaveAttribute("href", `/clients/${clientId}/approvals`);
     await open(page, `/clients/${clientId}`);
     const nav = page.getByRole("navigation", { name: "Main" });
     // the sidebar count tells them something is waiting

@@ -44,7 +44,8 @@ export default async function ApprovalsPage({ params }: PageProps<"/clients/[cli
           : review
             ? { line: `Review from ${review.reviewed_at ? when(review.reviewed_at) : "a date not given"}, ${ratingWords(review.rating)}`, comment: review.comment, gone: false }
             : { line: "A review", comment: null, gone: true },
-      since: a.since ? when(a.since) : null,
+      since: a.since,
+      waitingSince: a.since ? when(a.since) : null,
       decideBy: when(a.timeout_at),
       drafts: Object.entries(drafts).flatMap(([name, text]) => (typeof text === "string" ? [{ name, text }] : [])),
     };

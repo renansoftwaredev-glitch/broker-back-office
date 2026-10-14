@@ -50,9 +50,10 @@ async function waiting(name: string, nodes: WorkflowNode[], values: Partial<Tabl
 }
 const runOf = async (id: number) => ok(await admin.from("enrollments").select("*").eq("id", id).single(), "read the run");
 const tasksOf = async (clientId: number) => ok(await admin.from("tasks").select("title, done_at").eq("client_id", clientId).order("id"), "read the tasks");
+const since = async (runId: number) => ((await runOf(runId)).wait as { since: string }).since;
 const history = async (runId: number) => ok(await admin.from("enrollment_events").select("kind, reason_code").eq("enrollment_id", runId).order("id"), "read the history");
 const decide = async (runId: number, approve: boolean, edits: Record<string, string> = {}) => {
-  const { error } = await owner.client.rpc("enrollment_approve", { p_enrollment_id: runId, p_node_id: "n_appr0001", p_approve: approve, p_edits: edits });
+  const { error } = await owner.client.rpc("enrollment_approve", { p_enrollment_id: runId, p_node_id: "n_appr0001", p_since: await since(runId), p_approve: approve, p_edits: edits });
   if (error) throw new Error(`could not decide: ${error.code}`);
 };
 // Nobody decided: the run is claimed at its time (the claim reads the database's clock).
@@ -119,6 +120,11 @@ test("a timed-out approval never sends and makes an escalation task", async () =
   const run = await runOf(runId);
   expect([run.status, run.error_code]).toEqual(["exited", "APPROVAL_TIMEOUT"]);
   expect((await tasksOf(c.id)).map((t) => t.title)).toEqual(["Approve a message for Ana", "Approval timed out: nothing was sent"]);
+  // review M2: the escalation task is the client's owner's, and every owner and admin gets one alert in the app
+  const escalation = ok(await admin.from("tasks").select("assignee_user_id").eq("client_id", c.id).like("engine_key", "approval-timeout:%").single(), "read the task");
+  expect(escalation.assignee_user_id).toBe(owner.id);
+  const alerts = ok(await admin.from("notifications").select("user_id, text").eq("client_id", c.id), "read the alerts");
+  expect(alerts).toEqual([{ user_id: owner.id, text: "Approval timed out: nothing was sent" }]);
 });
 
 test("a timed-out approval's own steps end the run, never rejoining the send after it (ledger l.58)", async () => {
@@ -152,4 +158,15 @@ test("an approved edit for a funding client still passes the copy rules", async 
   expect(mail.sent).toHaveLength(0);
   expect((await history(runId)).some((e) => e.kind === "step_failed" && e.reason_code === "CLIENT_COPY_CLAIM")).toBe(true);
   expect(await admin.from("messages").select("id").eq("client_id", c.id)).toMatchObject({ data: [] });
+});
+
+test("a page left open from an earlier wait decides nothing (review I1)", async () => {
+  const { runId } = await waiting("Stale page", [approval(), email("n_mail0001", "{{draft.reply}}")]);
+  const seen = await since(runId);
+  // the run came back to the step later (a go_to loop): a new wait, with its own time
+  const { wait } = await runOf(runId);
+  ok(await admin.from("enrollments").update({ wait: { ...(wait as Record<string, Json>), since: new Date(Date.parse(seen) + 60_000).toISOString() } }).eq("id", runId).select("id"), "wait again");
+  const { error } = await owner.client.rpc("enrollment_approve", { p_enrollment_id: runId, p_node_id: "n_appr0001", p_since: seen, p_approve: true, p_edits: { reply: DRAFT } });
+  expect(error?.code).toBe("AP001");
+  expect((await runOf(runId)).vars).not.toHaveProperty("approved");
 });

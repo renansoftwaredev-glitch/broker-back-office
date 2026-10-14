@@ -611,7 +611,8 @@ async function passed(ctx: StepContext, node: WaitNode) {
 // The approval step (Task 32, spec section 8). On arrival the run waits for a person's decision until timeout_hours from now, with a task
 // for the approver (the person the step names, else unassigned for the client's owners and admins). enrollment_approve decides: approved,
 // it writes the approved texts into vars and marks the wait decided, and the run goes on to the next step; rejected, it marks the wait to
-// stop (REJECTED, step 2 above). Nobody in time: a task says nothing was sent, then the step's own timeout steps, which end the run
+// stop (REJECTED, step 2 above). Nobody in time: the client's owner gets a task and every owner and admin an alert, both saying nothing
+// was sent, then the step's own timeout steps, which end the run
 // (nextNodeId never takes them back to the main line); with none, the run ends (APPROVAL_TIMEOUT). A run for a review that is no longer kept
 // ends at once (REVIEW_GONE, Task 31b). The decision itself writes the history line and the audit row; texts never go into history.
 const APPROVAL = "approval.decided";
@@ -646,14 +647,21 @@ async function runApproval(ctx: StepContext, node: ApprovalNode, wait: RunWait) 
   if ((ms(run.next_run_at) ?? Number.POSITIVE_INFINITY) < Date.parse(timeout)) {
     return void (await apply(ctx, NONE, { node_id: node.id, next_run_at: timeout, wait: { node: node.id, event: APPROVAL, timeout_at: timeout, ...(wait.since && { since: wait.since }) } }));
   }
-  // nobody decided in time: the approver's task is closed and a task says so; nothing is sent
+  // nobody decided in time: the approver's task is closed, the client's owner gets a task and every owner and admin an alert (review M2,
+  // each once per run, visit and person); nothing is sent
   const { error } = await ctx.db.update("tasks", { done_at: iso(ctx.now) }).like("engine_key", `approval:${run.id}:%`).is("done_at", null);
   if (error) throw new DbError("close the approval task", error.code);
+  const title = "Approval timed out: nothing was sent";
+  const key = `approval-timeout:${run.id}:${run.visit_no}`;
+  for (const user of await call<string[] | null>(ctx, "engine_owners_and_admins", {}) ?? []) {
+    await call(ctx, "notification_add", { p_user_id: user, p_text: title, p_link: `/clients/${run.client_id}/workflows/${run.workflow_id}/runs?run=${run.id}`, p_engine_key: `${key}:${user}`, p_workflow_id: run.workflow_id });
+  }
+  const owner = await call<string | null>(ctx, "engine_client_owner", {});
   line(ctx, "resumed", "APPROVAL_TIMEOUT");
   const first = node.on_timeout[0]?.id;
   await apply(
     ctx,
-    { kind: "task_create", title: "Approval timed out: nothing was sent", due_at: iso(ctx.now), engine_key: `approval-timeout:${run.id}:${run.visit_no}` },
+    { kind: "task_create", title, due_at: iso(ctx.now), engine_key: key, ...(owner && { assignee_user_id: owner }) },
     first ? { node_id: first } : { node_id: node.id, wait: { stop: "APPROVAL_TIMEOUT" } },
   );
 }

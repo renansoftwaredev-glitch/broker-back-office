@@ -2314,7 +2314,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_pack_key": string,"p_pack_version": number }; Returns: Json
                            },
 "approvals_waiting":
-{ Args: { "p_client_id": number }; Returns: {
+{ Args: { "p_client_id"?: number }; Returns: {
               "client_id": number,"contact_id": number,"drafts": Json,"enrollment_id": number,"node_id": string,"reviews": Json,"since": string,"subject_id": number,"subject_type": string,"timeout_at": string,"workflow_id": number
             }[]
                            },
@@ -2599,6 +2599,9 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"engine_client_owner":
+{ Args: { "p_client_id": number }; Returns: string
+                           },
 "engine_closed_until":
 { Args: { "p_at": string,"p_client_id": number }; Returns: string
                            },
@@ -2650,7 +2653,7 @@ isOneToOne: false
 { Args: { "p_at": string,"p_client_id": number,"p_window": Json,"p_zone": string }; Returns: string
                            },
 "enrollment_approve":
-{ Args: { "p_approve": boolean,"p_edits": Json,"p_enrollment_id": number,"p_node_id": string }; Returns: undefined
+{ Args: { "p_approve": boolean,"p_edits": Json,"p_enrollment_id": number,"p_node_id": string,"p_since": string }; Returns: undefined
                            },
 "enrollment_job_cancel":
 { Args: { "p_job_id": number }; Returns: number

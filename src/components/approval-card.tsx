@@ -22,7 +22,8 @@ export type Approval = {
   contact: { name: string; href: string } | null;
   workflow: string;
   review: { line: string; comment: string | null; gone: boolean } | null;
-  since: string | null;
+  since: string; // the wait's own time (ISO), which the decision names (review I1)
+  waitingSince: string | null; // in words
   decideBy: string;
   drafts: { name: string; text: string }[];
 };
@@ -53,14 +54,10 @@ function ApprovalCard({ approval, onDone }: { approval: Approval; onDone: (statu
   async function decide(approve: boolean, form: HTMLFormElement) {
     onDone("");
     const values = new FormData(form);
-    // only the drafts a person changed are edits
-    const edits = Object.fromEntries(
-      approval.drafts.flatMap((draft) => {
-        const text = String(values.get(`draft-${draft.name}`) ?? "");
-        return text.replace(/\r\n?/g, "\n") === draft.text ? [] : [[draft.name, text]];
-      }),
-    );
-    if (!(await submit(() => decideApproval({ enrollment_id: approval.enrollmentId, node_id: approval.nodeId, approve, edits: approve ? edits : {} })))) return;
+    // every draft as it reads on screen, so the text approved is exactly the one the person saw (review I1)
+    const edits = Object.fromEntries(approval.drafts.map((draft) => [draft.name, String(values.get(`draft-${draft.name}`) ?? "")]));
+    const input = { enrollment_id: approval.enrollmentId, node_id: approval.nodeId, since: approval.since, approve, edits: approve ? edits : {} };
+    if (!(await submit(() => decideApproval(input)))) return;
     onDone(approve ? `Approved: the message for ${who} goes out within a minute.` : `Rejected: nothing will be sent to ${who}.`);
     router.refresh();
   }
@@ -84,7 +81,7 @@ function ApprovalCard({ approval, onDone }: { approval: Approval; onDone: (statu
         </h3>
         <p className="meta">
           Workflow: {approval.workflow}
-          {approval.since ? ` · Waiting since ${approval.since}` : ""} · Decide by {approval.decideBy}, or nothing is sent
+          {approval.waitingSince ? ` · Waiting since ${approval.waitingSince}` : ""} · Decide by {approval.decideBy}, or nothing is sent
         </p>
       </div>
       {approval.review && (

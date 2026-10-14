@@ -608,6 +608,10 @@ export async function loadContactRuns(clientId: number, contactId: number) {
   ]);
   const runs = rows(runResult, "load the contact's runs");
   rows(liveResult, "count the contact's live runs"); // a failed count is an error page, as every read here
+  // Task 32 (review M7): "open Approvals" only on a run this person can decide (approvals_waiting), read only when a run waits for one
+  const decides = runs.some((r) => r.status === "active" && waitsForApproval(r.wait))
+    ? new Set(rows(await supabase.rpc("approvals_waiting", { p_client_id: clientId }).select("enrollment_id"), "load the approvals").map((a) => a.enrollment_id))
+    : new Set<number>();
   const workflows = rows(workflowRows, "load the workflows");
   const versionIds = [...new Set(runs.flatMap((r) => (r.version_id === null ? [] : [r.version_id])))];
   const versionRows = versionIds.length ? rows(await supabase.from("workflow_versions").select("id, definition").eq("client_id", clientId).in("id", versionIds), "load the versions") : [];
@@ -624,7 +628,7 @@ export async function loadContactRuns(clientId: number, contactId: number) {
       step: ["active", "paused", "failed"].includes(r.status) ? stepNames(r.version_id === null ? null : (defs.get(r.version_id) ?? null)).title(r.node_id) : "—",
       href: trashed.has(r.workflow_id) ? `/clients/${clientId}/workflows?status=deleted` : `/clients/${clientId}/workflows/${r.workflow_id}/runs?run=${r.id}`,
       // Task 32: a run waiting for someone to approve its message links to the Approvals page
-      approval: r.status === "active" && waitsForApproval(r.wait) ? `/clients/${clientId}/approvals` : null,
+      approval: decides.has(r.id) ? `/clients/${clientId}/approvals` : null,
     })),
     startable: workflows.filter((w) => w.enabled && w.deleted_at === null && w.trigger_kinds.includes("manual")).map((w) => ({ id: w.id, name: w.name })),
     // Task 23: "Mark replied" shows while any of their runs is still going

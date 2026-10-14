@@ -12,8 +12,10 @@ const MAX = 1_600;
 const schema = z.object({
   enrollment_id: recordId("Choose a message"),
   node_id: z.string().regex(/^n_[a-z0-9]{6,16}$/, "Choose a message"),
+  // the wait the page read (approvals_waiting's `since`): a page left open from an earlier visit of the step decides nothing (review I1)
+  since: z.iso.datetime({ offset: true, error: "Reload the page and try again" }),
   approve: z.boolean("Choose approve or reject"),
-  // the drafts a person changed, by name; a textarea sends CRLF line breaks, stored as LF
+  // every draft the page showed, by name, as it read on screen; a textarea sends CRLF line breaks, stored as LF
   edits: z.record(
     z.string().regex(/^[A-Za-z0-9_]{1,60}$/),
     z
@@ -23,12 +25,13 @@ const schema = z.object({
   ),
 });
 
-export async function decideApproval(input: { enrollment_id: number; node_id: string; approve: boolean; edits: Record<string, string> }): Promise<ActionResult<true>> {
+export async function decideApproval(input: { enrollment_id: number; node_id: string; since: string; approve: boolean; edits: Record<string, string> }): Promise<ActionResult<true>> {
   return attempt(async () => {
     const { data, supabase } = await begin(schema, input);
     const { error } = await supabase.rpc("enrollment_approve", {
       p_enrollment_id: data.enrollment_id,
       p_node_id: data.node_id,
+      p_since: data.since,
       p_approve: data.approve,
       p_edits: data.approve ? data.edits : {},
     });
