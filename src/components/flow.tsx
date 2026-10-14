@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, CircleAlert, Clock, Flag } from "lucide-react";
+import { Check, CircleAlert, Clock, Flag, Play } from "lucide-react";
 import type { KeyboardEvent } from "react";
 import { AddStep, CardError, cardId, childList, type ListRef, paramsOf, stepsWords, useBuilder } from "@/components/step-card";
 import { ValueText } from "@/components/text-with-values";
@@ -187,7 +187,15 @@ function FlowNode({ node, list, index }: { node: Node; list: ListRef; index: num
   const chosen = builder.selected === node.id;
   const tally = builder.counts[node.id] ?? { reached: 0, held: 0, failed: 0 };
   const says = sentence(node, order, builder.names, builder.def.settings.timezone);
-  const describedBy = [`${node.id}-says`, `${node.id}-count`, error ? `${node.id}-error` : ""].filter(Boolean).join(" ");
+  // a test run's line for this step (Task 95j): what it would do, or that the test did not reach it
+  const tested = builder.test ? (builder.test.said[node.id] ?? "Not reached in this test") : null;
+  const describedBy = [`${node.id}-says`, `${node.id}-count`, error ? `${node.id}-error` : "", tested ? `${node.id}-test` : ""].filter(Boolean).join(" ");
+  const testLine = tested && (
+    <span id={`${node.id}-test`} className="flow-test" data-missed={builder.test?.said[node.id] ? undefined : true}>
+      <Play aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+      <span className="line-clamp-3 min-w-0">{tested}</span>
+    </span>
+  );
   const keys = (event: KeyboardEvent) => {
     if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
     event.preventDefault();
@@ -222,6 +230,7 @@ function FlowNode({ node, list, index }: { node: Node; list: ListRef; index: num
             <span id={`${node.id}-says`}>{says}</span>
             <span className="sr-only">{count}</span>
           </button>
+          {testLine}
           <CardError id={`${node.id}-error`} message={error} />
         </div>
       ) : (
@@ -237,6 +246,7 @@ function FlowNode({ node, list, index }: { node: Node; list: ListRef; index: num
             <span id={`${node.id}-says`} className="flow-says">
               <ValueText text={says} />
             </span>
+            {testLine}
             {error && (
               <span id={`${node.id}-error`} className="mt-1 flex items-start gap-1.5 text-sm text-destructive">
                 <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
@@ -254,8 +264,10 @@ function FlowNode({ node, list, index }: { node: Node; list: ListRef; index: num
 // The lanes under a step, each a labelled group. A lane with no list of its own (`slot` null) is the line going on after the step ("They
 // replied"). Every lane joins the line again below, except an approval's, whose end ends the run (Task 32).
 function Lanes({ node, lanes }: { node: Node; lanes: Lane[] }) {
-  const { splits } = useBuilder();
+  const { splits, test } = useBuilder();
   const runs = node.type === "split" ? splits[node.id] : undefined;
+  // the lane a test run took (Task 95j) says so
+  const took = test && node.id in test.lane ? test.lane[node.id] : undefined;
   return (
     <>
       <span aria-hidden="true" className="flow-line" />
@@ -268,12 +280,23 @@ function Lanes({ node, lanes }: { node: Node; lanes: Lane[] }) {
             const taken = path && runs ? ` · ${formatCount(runs[path.id] ?? 0)} in 30 days` : "";
             const closes = node.type === "approval";
             return (
-              <div key={lane.slot ?? "next"} role="group" aria-label={`${lane.label}${taken}, ${lane.slot ? stepsWords(inside) : "goes on to the next step"}`} className="flow-lane">
+              <div
+                key={lane.slot ?? "next"}
+                role="group"
+                aria-label={`${lane.label}${taken}, ${lane.slot ? stepsWords(inside) : "goes on to the next step"}`}
+                className="flow-lane"
+              >
                 <span aria-hidden="true" className="flow-lane-label" data-tone={lane.tone}>
                   {lane.tone === "yes" ? <Check className="size-3.5" /> : lane.tone === "no" ? <Clock className="size-3.5" /> : null}
                   {lane.label}
                   {taken}
                 </span>
+                {took !== undefined && took === lane.slot && (
+                  <p className="flow-test mt-1.5">
+                    <Play aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+                    Takes the {lane.label} lane
+                  </p>
+                )}
                 {lane.slot ? <FlowList list={{ parent: node.id, slot: lane.slot }} nodes={nodes} label={`Steps of ${lane.label}`} lane={lane.label} /> : null}
                 {closes ? (
                   <>

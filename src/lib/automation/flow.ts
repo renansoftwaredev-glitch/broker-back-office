@@ -211,3 +211,33 @@ const sorted = (value: unknown): unknown =>
 
 /** Whether two definitions say the same, whatever order their keys are in (an edit can put a key back last). */
 export const sameDefinition = (a: unknown, b: unknown): boolean => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+
+// ---------------------------------------------------------------- a test run on the flow (Task 95j)
+
+type TestLine = { nodeId: string; kind: string; text: string; reason?: string; detail?: Record<string, string | number | boolean>; rendered?: { subject?: string; body: string } };
+
+/** A test run drawn on the flow: what each step would do (its first visit; a message by its own words) and, for a step that splits the
+ *  line, the lane the test took (a lane's slot, null for the line going on: "They replied", "The conditions are met"). */
+export function testOverlay(steps: TestLine[]): { said: Record<string, string>; lane: Record<string, string | null> } {
+  const said: Record<string, string> = {};
+  const lane: Record<string, string | null> = {};
+  for (const step of steps) {
+    if (!step.nodeId) continue;
+    if (!(step.nodeId in said))
+      said[step.nodeId] =
+        step.kind === "step_done" && step.rendered
+          ? step.rendered.subject !== undefined
+            ? `Would send the email “${step.rendered.subject}”`
+            : `Would send: ${step.rendered.body}`
+          : step.text;
+    if (step.nodeId in lane) continue;
+    const branch = step.detail?.branch;
+    if (step.kind === "resumed" && step.reason === "WAIT_TIMEOUT") lane[step.nodeId] = "on_timeout";
+    else if (step.kind === "resumed" && step.reason === "CONDITION_WAIT") lane[step.nodeId] = null;
+    else if (step.kind === "branch" && step.detail?.split === true && typeof branch === "number") lane[step.nodeId] = `path:${branch}`;
+    else if (step.kind === "branch" && typeof branch === "number") lane[step.nodeId] = `branch:${branch}`;
+    else if (step.kind === "branch" && branch === "else") lane[step.nodeId] = "else";
+    else if (step.kind === "step_failed" && step.detail?.then === "path") lane[step.nodeId] = "on_fail";
+  }
+  return { said, lane };
+}

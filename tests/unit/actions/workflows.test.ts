@@ -283,6 +283,8 @@ test("a test run walks the draft with the contact's data, asks the gate, logs co
   expect(steps.map((s) => s.kind)).toEqual(["waiting", "step_done", "step_done", "completed"]);
   expect(steps[1]).toMatchObject({ rendered: { subject: "Thanks", body: "Hi Wendy" } });
   expect(steps[2]!.text).toBe('Would create the task "Call Wendy"');
+  // the test's entry in the run log, for "Open in run log" (Task 95j)
+  expect(result.ok && result.data.run).toBe(99);
   // the gate is asked as the member, for the time the wait leads to, with the step's send anyway
   const gate = fake.one("rpc.send_gate_preview").payload as Record<string, unknown>;
   expect(gate).toMatchObject({ p_client_id: 7, p_contact_id: 31, p_channel: "email", p_purpose: "transactional", p_workflow_id: 5, p_send_anyway: true });

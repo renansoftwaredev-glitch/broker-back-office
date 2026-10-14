@@ -12,7 +12,7 @@ import {
 } from "@/components/step-card";
 import { PanelHead, SidePanel, StepPanel, useWide } from "@/components/step-panel";
 import { Picker, type PickerItem } from "@/components/step-picker";
-import { TestRunPanel } from "@/components/test-run";
+import { type TestResult, TestRunPanel } from "@/components/test-run";
 import { SelectField, TextField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip, type ChipTone } from "@/components/ui/chip";
@@ -26,7 +26,7 @@ import {
 import { FROM_NAME, listTriggers, REPLY_TO, triggerSpec } from "@/lib/automation/catalog";
 import { fitSubject, newTriggerId, parseDefinition, TIME_OF_DAY, type WorkflowDefinition, type WorkflowNode, type WorkflowTrigger, walkNodes } from "@/lib/automation/definition";
 import { stepLabel, WEEKDAYS, windowWords } from "@/lib/automation/describe";
-import { sameDefinition } from "@/lib/automation/flow";
+import { sameDefinition, testOverlay } from "@/lib/automation/flow";
 import { AGENCY_ONLY, choiceOf, oftenNext, STEP_GROUPS, stepPicks } from "@/lib/automation/step-picker";
 import { newTriggerParams, TRIGGER_GROUPS, triggerPicks } from "@/lib/automation/trigger-picker";
 import type { loadWorkflow } from "@/lib/automation/load";
@@ -104,6 +104,9 @@ function Editor({ clientId, data, initial, added, started }: { clientId: number;
   // what starts it was chosen (on the start page, or in this builder): a workflow with no steps and only "You start it" is otherwise a
   // blank draft that asks what starts it (Task 95m)
   const [chose, setChose] = useState(started);
+  // the last test run, drawn on the flow until the draft changes (Task 95j)
+  const [tested, setTested] = useState<{ result: TestResult; def: WorkflowDefinition } | null>(null);
+  const overlay = useMemo(() => (tested && tested.def === def ? testOverlay(tested.result.steps) : null), [tested, def]);
   const wide = useWide();
   const base = useRef(workflow.updatedAt);
   const focusNext = useRef<string | null>(null);
@@ -197,6 +200,7 @@ function Editor({ clientId, data, initial, added, started }: { clientId: number;
     picking: view?.kind === "pick" ? addButtonId(view.list, view.index) : null,
     blank,
     choose: (id) => setView({ kind: "choose", id }),
+    test: overlay,
     announce: setAnnouncement,
     insert(list, index, node) {
       setNodes((nodes) => editList(nodes, list, (items) => [...items.slice(0, index), node, ...items.slice(index)]));
@@ -410,7 +414,7 @@ function Editor({ clientId, data, initial, added, started }: { clientId: number;
         <>
           <PanelHead icon={<Play className="size-4" />} title="Test with a contact" sub="Nothing is sent or changed" headingRef={panelHeading} onClose={closePanel} />
           <div className="px-5 py-5">
-            <TestRunPanel clientId={clientId} workflowId={workflow.id} enqueue={enqueue} plain />
+            <TestRunPanel clientId={clientId} workflowId={workflow.id} enqueue={enqueue} plain onResult={(result) => setTested({ result, def })} />
           </div>
         </>
       ),
@@ -513,6 +517,20 @@ function Editor({ clientId, data, initial, added, started }: { clientId: number;
                     <b className="font-semibold">Added as a draft.</b> Read it, test it, then publish. Nothing runs until it is switched on.
                   </span>
                 </p>
+              )}
+              {overlay && tested && (
+                <section aria-label="Test result" className="mx-auto flex w-full max-w-[44rem] flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-info/30 bg-info-soft px-4 py-3 text-sm">
+                  <Play aria-hidden="true" className="size-4 shrink-0 text-info" />
+                  <p className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                    <b className="font-semibold">Test with {tested.result.name}.</b> Each step says what it would do. Nothing was sent or changed.
+                  </p>
+                  <AppLink href={`/clients/${clientId}/workflows/${workflow.id}/runs?run=${tested.result.run}#timeline`} className="font-medium">
+                    Open in run log
+                  </AppLink>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setTested(null)}>
+                    Clear the test
+                  </Button>
+                </section>
               )}
               <div className="flow">
                 <CardError id="workflow-error" message={errors.workflow} />

@@ -576,6 +576,26 @@
       user-select: all;
     }
   }
+  /* A test run's line on a card, a wait or a lane (Task 95j); a step the test did not reach says so in grey. */
+  .flow-test {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.375rem;
+    margin-top: 0.375rem;
+    padding: 0.25rem 0.5rem;
+    border-radius: calc(var(--radius) * 0.75);
+    background: var(--info-soft);
+    color: var(--info);
+    font-size: 0.8125rem;
+    line-height: 1.25rem;
+    font-weight: 500;
+    overflow-wrap: anywhere;
+    &[data-missed] {
+      background: var(--secondary);
+      color: var(--muted-foreground);
+      font-weight: 400;
+    }
+  }
   .flow-end {
     display: inline-flex;
     align-items: center;

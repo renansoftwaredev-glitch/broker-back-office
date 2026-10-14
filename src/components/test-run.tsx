@@ -1,6 +1,7 @@
 "use client";
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { AppLink } from "@/components/app-link";
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { searchContacts } from "@/lib/actions/contacts";
@@ -15,12 +16,14 @@ import type { ContactListRow } from "@/lib/contacts/search";
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 
 // `plain`: inside the builder's side panel (Task 95e), which has its own head: no card, and the heading for screen readers only.
+// `onResult`: the builder draws the result on the flow too (Task 95j).
+export type TestResult = { name: string; steps: TestStep[]; deal?: string | null; run: number };
 export function TestRunPanel({
-  clientId, workflowId, enqueue, plain = false,
-}: { clientId: number; workflowId: number; enqueue: <R>(task: () => Promise<R>) => Promise<R>; plain?: boolean }) {
+  clientId, workflowId, enqueue, plain = false, onResult,
+}: { clientId: number; workflowId: number; enqueue: <R>(task: () => Promise<R>) => Promise<R>; plain?: boolean; onResult?: (result: TestResult) => void }) {
   const [found, setFound] = useState<ContactListRow[] | null>(null);
   const [chosen, setChosen] = useState<ContactListRow | null>(null);
-  const [result, setResult] = useState<{ name: string; steps: TestStep[]; deal?: string | null } | null>(null);
+  const [result, setResult] = useState<TestResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const resultRef = useRef<HTMLDivElement>(null);
@@ -50,7 +53,9 @@ export function TestRunPanel({
     const answer = await enqueue(() => runWorkflowTest({ id: workflowId, contact_id: chosen.id })).catch(() => ({ ok: false as const, error: OFFLINE }));
     setBusy(false);
     if (!answer.ok) return setError(answer.error);
-    setResult({ name: chosen.name, steps: answer.data.steps, deal: answer.data.deal });
+    const next = { name: chosen.name, steps: answer.data.steps, deal: answer.data.deal, run: answer.data.run };
+    setResult(next);
+    onResult?.(next);
   }
 
   return (
@@ -118,6 +123,9 @@ export function TestRunPanel({
               ))}
             </ol>
             <p className="font-medium">Nothing was sent or changed.</p>
+            <AppLink href={`/clients/${clientId}/workflows/${workflowId}/runs?run=${result.run}#timeline`} className="w-fit text-sm font-medium">
+              Open in run log
+            </AppLink>
           </div>
         )}
       </div>

@@ -371,7 +371,8 @@ export async function moveToFolder(input: { id: number; folder: string | null })
 // waits are fast-forwarded. Nothing is applied and nothing is sent. The steps are logged as a test run (workflow_test_log): codes and
 // times only; the rendered messages go back to the page and are never stored.
 // `deal` (a deal workflow only): the name of the deal the test read, null when the contact has none.
-export async function runWorkflowTest(input: { id: number; contact_id: number }): Promise<ActionResult<{ steps: TestStep[]; deal?: string | null }>> {
+// `run`: the test's entry in the run log (Task 95j: "Open in run log").
+export async function runWorkflowTest(input: { id: number; contact_id: number }): Promise<ActionResult<{ steps: TestStep[]; deal?: string | null; run: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ id: workflowId, contact_id: recordId("Choose a contact") }), input);
     const row = await readWorkflow(supabase, data.id);
@@ -458,9 +459,9 @@ export async function runWorkflowTest(input: { id: number; contact_id: number })
     });
 
     const logged = steps.map((step) => ({ node_id: step.nodeId || null, kind: step.kind, reason_code: step.reason ?? null, detail: step.detail ?? {} }));
-    const { error: logError } = await supabase.rpc("workflow_test_log", { p_workflow_id: data.id, p_contact_id: contact.id, p_steps: logged as unknown as Json });
+    const { data: run, error: logError } = await supabase.rpc("workflow_test_log", { p_workflow_id: data.id, p_contact_id: contact.id, p_steps: logged as unknown as Json });
     if (logError) throw dbFailure(logError, "save the test run");
-    return { ok: true, data: { steps, ...(deal === undefined ? {} : { deal }) } };
+    return { ok: true, data: { steps, run, ...(deal === undefined ? {} : { deal }) } };
   });
 }
 

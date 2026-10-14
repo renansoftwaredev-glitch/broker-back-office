@@ -164,6 +164,7 @@ export type Builder = {
   pick(list: ListRef, index: number, place: string): void; // opens the step picker for this place in the side panel
   picking: string | null; // the id of the "+" whose picker is open
   blank: boolean; // no steps and only "You start it", never chosen: the trigger card asks what starts it (Task 95m)
+  test: { said: Record<string, string>; lane: Record<string, string | null> } | null; // the last test run, drawn on the flow (Task 95j)
   choose(id: string): void; // opens "What starts this workflow?" for a trigger
 };
 export const BuilderContext = createContext<Builder | null>(null);
