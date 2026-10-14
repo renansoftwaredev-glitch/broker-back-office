@@ -24,3 +24,7 @@ Connector task: Stripe facts in task-26-verify.md (DIFFERS / NOT FOUND rows win 
 17. **Newest bodies:** re-created functions start from their NEWEST body; grants restated; no overloads.
 18. **E3 gate** is part of this task (as the plan says): run it fully and record it.
 19. **Machine/rules:** LEDGER\pc-context.md; NODE_OPTIONS=--max-old-space-size=4096 for integration and e2e; never call real Stripe (mock only); load `stripe-best-practices`; WCAG; facts-only copy; never touch C:\Users\Renan\Desktop\AI CRM Platform Worktrees\ or ports 543xx/3000/3200/563xx.
+
+## From Task 25 re-review (EN171b)
+20. **A paid setup fee must never be dropped:** `recordProposalPayment` (platform.ts:402-408) returns silently when the proposal is no longer in the agency's alert client. Record the payment against the proposal's own client whenever that proposal version carries a link Trifecta issued (its stored payment-link id matches the session's link); otherwise log an error with proposal and session ids (codes only) and keep the event retryable. Test both.
+21. **Billing status guard in the database:** for a row with `stripe_customer_id` set, a member write that changes `billing_status` is refused (or ignored) in the database, not only in the app.
