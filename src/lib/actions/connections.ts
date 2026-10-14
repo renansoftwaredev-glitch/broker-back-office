@@ -9,7 +9,7 @@ import { ProviderError } from "@/lib/automation/errors";
 import { mappingSchema, PRESETS } from "@/lib/automation/webhooks";
 import { countGhlRequests, type GhlTexting, ghlTexting, toProviderError } from "@/lib/connectors/ghl-sms/sms";
 import { CONNECT_GHL_FIRST } from "@/lib/connectors/ghl-sms/spec";
-import { googleAuthUrl, googleConfigured, googleRedirectUri, stateParam } from "@/lib/connectors/google/oauth";
+import { googleAuthUrl, googleConfigured, googleRedirectUri, revokeGoogle, stateParam } from "@/lib/connectors/google/oauth";
 import { GOOGLE_SCOPE_KEYS, GOOGLE_SCOPES, type GoogleScopeKey } from "@/lib/connectors/google/spec";
 import { pollA2p, readSite, readStep, REGISTRATION_COLUMNS, type Registration, registrationStatus, statusLabel, type StepDone, stepRefusal, stepsOf } from "@/lib/connectors/twilio/a2p";
 import {
@@ -48,6 +48,7 @@ import { dmarcProblem, dmarcRecords, organizationalDomain } from "@/lib/connecto
 import { resendKey } from "@/lib/connectors/resend/client";
 import { domainIdOf, ensureWebhook, findOrAddDomain, readDomain, verifyDomain } from "@/lib/connectors/resend/domains";
 import { type DomainView, EMAIL_PROVIDER_WORDS, emailSenderChoices, keyWords } from "@/lib/connectors/resend/spec";
+import { deauthorizeStripe, stripeAuthorizeUrl, stripeConnectConfigured, stripeRedirectUri } from "@/lib/connectors/stripe/connect";
 import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
 import type { Json, TablesInsert } from "@/lib/database.types";
 import { GhlAuthError } from "@/lib/ghl/types";
@@ -312,6 +313,42 @@ export async function startGoogleConnect(input: { client_id: number; scopes: Goo
   });
   if (!started.ok) return started;
   // outside the try (Next's redirect throws): the browser leaves for Google's page
+  redirect(started.data.url);
+}
+
+// ---------------------------------------------------------------- Connect Stripe (engine Task 26)
+
+const STRIPE_NOT_SET_UP = "Stripe is not set up yet, so it cannot be connected. Ask whoever runs the app.";
+const STRIPE_NO_APP_URL = "This app's web address is not set up yet, so Stripe cannot be connected. Ask whoever runs the app.";
+const stripeConnectSchema = z.object({ client_id: clientId });
+
+/**
+ * The first of the two clicks: the client's own Stripe account through Stripe's OAuth page (EN28 11, EN168), where the second click
+ * is Stripe's Connect. A funding or credit-repair client is refused with PY001's words before anything is made (EN3, A7; the callback
+ * and the connections trigger refuse it too). Payments and invoices come with every package, so no package is checked (FR66). A single-use
+ * state bound to this owner or admin and the client (oauth_state_create: staff, a demo client and a session without MFA are refused), then
+ * Stripe's page. Answers only when it refuses, in words.
+ */
+export async function startStripeConnect(input: { client_id: number }): Promise<ActionResult<never>> {
+  const started = await attempt<{ url: string }>(async () => {
+    const { data, supabase, userId } = await begin(stripeConnectSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const { data: client, error: clientError } = await supabase.from("clients").select("pack_key").eq("id", data.client_id).maybeSingle();
+    if (clientError) throw dbFailure(clientError, "read the client");
+    if (isStatusOnly(client?.pack_key ?? null)) throw fail(CODE_MESSAGES.PY001!);
+    if (!stripeConnectConfigured()) throw fail(STRIPE_NOT_SET_UP);
+    try {
+      stripeRedirectUri();
+    } catch {
+      throw fail(STRIPE_NO_APP_URL);
+    }
+    const { data: state, error } = await supabase.rpc("oauth_state_create", { p_client_id: data.client_id, p_provider: "stripe", p_scopes: ["read_write"] });
+    if (error) throw dbFailure(error, "start the Stripe connection");
+    if (!state) throw fail("Could not start the Stripe connection. Please try again.");
+    return { ok: true, data: { url: stripeAuthorizeUrl(stateParam(data.client_id, state)) } };
+  });
+  if (!started.ok) return started;
+  // outside the try (Next's redirect throws): the browser leaves for Stripe's page
   redirect(started.data.url);
 }
 
@@ -1091,10 +1128,35 @@ async function restoreCalls(client: number, calls: CallsToRestore) {
 const DISCONNECTABLE: string[] = CONNECTOR_CARDS.filter((card) => card.afterDisconnect).map((card) => card.key);
 const disconnectSchema = z.object({ client_id: clientId, provider: z.string().refine((key) => DISCONNECTABLE.includes(key), "Choose a connection") });
 
+// Before the row goes (Task 26): Stripe is told (POST /oauth/deauthorize with the account id), then the row is marked so
+// connection_disconnect lets it go (PY003 otherwise: Task 27 review M9); Google's refresh token is revoked at Google (Task 20's carry).
+// A provider's failure is logged as a code and never stops the local delete.
+async function tellProvider(client: number, provider: string) {
+  const db = clientDb(client);
+  try {
+    if (provider === "google") await revokeGoogle(db);
+    if (provider !== "stripe") return;
+    const { data, error } = await db.select("connections", "status, account_ref").eq("provider", "stripe").maybeSingle();
+    if (error) throw dbFailure(error, "read the Stripe connection");
+    const row = data as { status: string; account_ref: string | null } | null;
+    if (row?.status !== "connected" || !row.account_ref) return;
+    try {
+      await deauthorizeStripe(row.account_ref);
+    } catch (failure) {
+      console.error("stripe: not deauthorized", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+    }
+    const { error: markError } = await db.update("connections", { status: "invalid", last_error_code: "STRIPE_DISCONNECTING" }).eq("provider", "stripe");
+    if (markError) throw dbFailure(markError, "disconnect Stripe");
+  } catch (failure) {
+    if (provider === "stripe") throw failure; // the row was not marked: connection_disconnect would refuse it
+    console.error(`${provider}: not revoked`, { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+  }
+}
+
 /**
  * Disconnects a provider for the client (EN28 16): connection_disconnect (owners and admins, after MFA) deletes the connection, and with
  * it the saved secret in the same transaction, and audits it with the provider only. The answer is the card's sentence on what to change
- * at the provider. Task 26 adds Stripe's own deauthorize call before it.
+ * at the provider. Stripe and Google are told first (tellProvider).
  */
 export async function disconnectProvider(input: { client_id: number; provider: string }): Promise<ActionResult<{ message: string }>> {
   return attempt(async () => {
@@ -1102,6 +1164,7 @@ export async function disconnectProvider(input: { client_id: number; provider: s
     await requireClientAdmin(supabase, userId, data.client_id);
     const card = CONNECTOR_CARDS.find((c) => c.key === data.provider)!;
     const calls = data.provider === "twilio" ? await callsToRestore(data.client_id) : null; // Task 83
+    await tellProvider(data.client_id, data.provider);
     const { data: deleted, error } = await supabase.rpc("connection_disconnect", { p_client_id: data.client_id, p_provider: data.provider });
     if (error) throw dbFailure(error, `disconnect ${card.label}`);
     if (!deleted) throw fail(`${card.label} is not connected.`);

@@ -6,6 +6,14 @@
 //   GET  /v1/checkout/sessions/{id}       a Checkout Session (payment_status, amount_total, metadata, payment_link)
 //   POST /v1/payment_links                a payment link (line_items with price or price_data, restrictions, metadata)
 //   POST /v1/prices                       a price (recorded; Trifecta creates none today)
+// and, for a client's own connected account (Task 26; the Stripe-Account header names it, and an object made on one account is not found
+// from another or from the platform; an account not connected answers 403 account_invalid):
+//   GET/POST /v1/customers                list by email (case-sensitive, as Stripe), create
+//   POST /v1/invoices, /v1/invoiceitems, /v1/invoices/{id}/finalize    a hosted invoice: draft, its item on it, then open with its page
+//   POST /v1/payment_links/{id}           active=false (a superseded link)
+//   POST /v1/refunds; GET /v1/charges/{id}, /v1/disputes/{id}
+//   POST /oauth/token                     a code from `codes`, once: a second use answers invalid_grant and revokes the account (row 11)
+//   POST /oauth/deauthorize               a connected account answers its id; any other invalid_client (row 13)
 // Every request needs `Authorization: Bearer <the mock's key>` (else 401). An Idempotency-Key used again with the same body gets the first
 // answer; with another body 400 idempotency_error (verify row 36). `failNext` answers the next requests instead (409
 // idempotency_key_in_use, 423, 5xx). Every price the app creates, on its own or inline in a payment link's line item, is in `prices` as
@@ -25,9 +33,28 @@ export type MockInvoice = {
   attempt_count: number;
   hosted_invoice_url: string | null;
   parent: { type: "subscription_details"; subscription_details: { subscription: string } } | null;
+  account?: string; // a connected account's (Task 26)
+  number?: string | null;
+  amount_due?: number;
+  amount_paid?: number;
+  payments?: { object: "list"; data: { status: string; payment: { type: string; payment_intent: string } }[]; has_more: false };
+  form?: Record<string, string>;
 };
-export type MockSession = { id: string; object: "checkout.session"; payment_status: string; status: string; amount_total: number; metadata: Record<string, string>; payment_link: string | null };
-export type MockLink = { id: string; object: "payment_link"; url: string; active: boolean; metadata: Record<string, string>; form: Record<string, string> };
+export type MockSession = {
+  id: string;
+  object: "checkout.session";
+  payment_status: string;
+  status: string;
+  amount_total: number;
+  metadata: Record<string, string>;
+  payment_link: string | null;
+  payment_intent?: string | null;
+  account?: string;
+};
+export type MockLink = { id: string; object: "payment_link"; url: string; active: boolean; metadata: Record<string, string>; form: Record<string, string>; account?: string };
+export type MockCharge = { id: string; object: "charge"; amount: number; amount_refunded: number; payment_intent: string | null; account?: string };
+export type MockDispute = { id: string; object: "dispute"; amount: number; charge: string; payment_intent: string | null; status: string; account?: string };
+export type MockCustomer = { id: string; object: "customer"; email: string | null; name: string | null; account?: string };
 export type MockAnswer = { status: number; body: unknown };
 
 export type StripeMock = {
@@ -39,8 +66,14 @@ export type StripeMock = {
   links: Map<string, MockLink>;
   /** Every price created: POST /v1/prices bodies and each payment link line item's price_data, as flattened form fields. */
   prices: Record<string, string>[];
-  /** Every request: method, path (with its query), the Idempotency-Key header and the form body. */
-  requests: { method: string; path: string; idempotencyKey: string | null; form: Record<string, string> }[];
+  charges: Map<string, MockCharge>;
+  disputes: Map<string, MockDispute>;
+  customers: Map<string, MockCustomer>;
+  /** OAuth codes Stripe would give the owner, each for one account; `connected`: the accounts connected to the platform (Task 26). */
+  codes: Map<string, string>;
+  connected: Set<string>;
+  /** Every request: method, path (with its query), the Idempotency-Key and Stripe-Account headers and the form body. */
+  requests: { method: string; path: string; idempotencyKey: string | null; account: string | null; form: Record<string, string> }[];
   /** The next answers instead of the real ones, one per request, in order. */
   failNext: MockAnswer[];
   /** A subscription item for a price, with its metadata (the AI add-on prices carry trifecta_addon). */
@@ -68,8 +101,9 @@ async function readForm(request: IncomingMessage): Promise<{ raw: string; form: 
 const under = (form: Record<string, string>, prefix: string) =>
   Object.fromEntries(Object.entries(form).filter(([k]) => k.startsWith(`${prefix}[`)).map(([k, v]) => [k.slice(prefix.length).replace(/^\[|\]$/g, "").replace(/\]\[/g, "."), v]));
 
-export async function startStripeMock(): Promise<StripeMock> {
-  const key = `rk_test_${randomBytes(16).toString("hex")}`;
+// E2E (Task 26): a fixed port and key, the ones the app was started with (playwright.config.ts).
+export async function startStripeMock({ port = 0, key: fixedKey }: { port?: number; key?: string } = {}): Promise<StripeMock> {
+  const key = fixedKey ?? `rk_test_${randomBytes(16).toString("hex")}`;
   const idempotent = new Map<string, { raw: string; answer: MockAnswer }>();
   const mock: StripeMock = {
     url: "",
@@ -78,6 +112,11 @@ export async function startStripeMock(): Promise<StripeMock> {
     invoices: new Map(),
     sessions: new Map(),
     links: new Map(),
+    charges: new Map(),
+    disputes: new Map(),
+    customers: new Map(),
+    codes: new Map(),
+    connected: new Set(),
     prices: [],
     requests: [],
     failNext: [],
@@ -86,10 +125,87 @@ export async function startStripeMock(): Promise<StripeMock> {
   };
   const subscriptionBody = (s: MockSubscription) => ({ ...s, items: { ...list(s.items, `/v1/subscription_items?subscription=${s.id}`) } });
 
-  function answer(method: string, path: string, form: Record<string, string>): MockAnswer {
+  // an object on another account (or the platform's, asked for on an account) is not there
+  const mine = <T extends { account?: string }>(found: T | undefined, account: string | null): T | undefined => ((found?.account ?? null) === account ? found : undefined);
+  const missing = ERROR(404, "invalid_request_error", "resource_missing");
+  const oauthError = (status: number, error: string) => ({ status, body: { error, error_description: error } });
+
+  function answer(method: string, path: string, form: Record<string, string>, account: string | null): MockAnswer {
     const [pathname = "", query = ""] = path.split("?");
     const params = new URLSearchParams(query);
     let match: RegExpExecArray | null;
+    if (method === "POST" && pathname === "/oauth/token") {
+      const owner = mock.codes.get(form.code ?? "");
+      const reused = mock.codes.get(`used:${form.code}`);
+      if (reused) mock.connected.delete(reused); // a code used twice revokes the connection (verify row 11)
+      if (!owner || form.grant_type !== "authorization_code") return oauthError(400, "invalid_grant");
+      mock.codes.delete(form.code!);
+      mock.codes.set(`used:${form.code}`, owner);
+      mock.connected.add(owner);
+      return { status: 200, body: { stripe_user_id: owner, livemode: false, scope: "read_write", token_type: "bearer", access_token: "sk_test_never_kept", refresh_token: "rt_never_kept", stripe_publishable_key: "pk_test_never_kept" } };
+    }
+    if (method === "POST" && pathname === "/oauth/deauthorize") {
+      const owner = form.stripe_user_id ?? "";
+      if (!form.client_id || !mock.connected.has(owner)) return oauthError(401, "invalid_client");
+      mock.connected.delete(owner);
+      return { status: 200, body: { stripe_user_id: owner } };
+    }
+    if (account && !mock.connected.has(account)) return ERROR(403, "invalid_request_error", "account_invalid");
+    if (method === "GET" && pathname === "/v1/customers") {
+      const data = [...mock.customers.values()].filter((c) => (c.account ?? null) === account && c.email === params.get("email"));
+      return { status: 200, body: list(data.slice(0, Number(params.get("limit") ?? 10)), "/v1/customers") };
+    }
+    if (method === "POST" && pathname === "/v1/customers") {
+      const customer: MockCustomer = { id: id("cus"), object: "customer", email: form.email ?? null, name: form.name ?? null, ...(account && { account }) };
+      mock.customers.set(customer.id, customer);
+      return { status: 200, body: customer };
+    }
+    if (method === "POST" && pathname === "/v1/invoices") {
+      if (!mine(mock.customers.get(form.customer ?? ""), account)) return ERROR(400, "invalid_request_error", "resource_missing");
+      const invoice: MockInvoice = {
+        id: id("in"), object: "invoice", customer: form.customer!, status: "draft", attempt_count: 0, hosted_invoice_url: null, parent: null, number: null, amount_due: 0, amount_paid: 0, form,
+        ...(account && { account }),
+      };
+      mock.invoices.set(invoice.id, invoice);
+      return { status: 200, body: invoice };
+    }
+    if (method === "POST" && pathname === "/v1/invoiceitems") {
+      const invoice = mine(mock.invoices.get(form.invoice ?? ""), account);
+      if (!invoice || invoice.status !== "draft") return ERROR(400, "invalid_request_error", "resource_missing");
+      invoice.amount_due = (invoice.amount_due ?? 0) + Number(form.amount ?? 0);
+      return { status: 200, body: { id: id("ii"), object: "invoiceitem", invoice: invoice.id, amount: Number(form.amount ?? 0) } };
+    }
+    if (method === "POST" && (match = /^\/v1\/invoices\/([A-Za-z0-9_]+)\/finalize$/.exec(pathname))) {
+      const invoice = mine(mock.invoices.get(match[1]!), account);
+      if (!invoice) return missing;
+      if (invoice.status === "draft") {
+        invoice.status = "open";
+        invoice.number = `MOCK-${String(mock.invoices.size).padStart(4, "0")}`;
+        invoice.hosted_invoice_url = `https://invoice.stripe.com/i/${account ?? "platform"}/${invoice.id}`;
+      }
+      return { status: 200, body: invoice };
+    }
+    if (method === "GET" && (match = /^\/v1\/payment_links\/([A-Za-z0-9_]+)$/.exec(pathname))) {
+      const link = mine(mock.links.get(match[1]!), account);
+      return link ? { status: 200, body: { id: link.id, object: link.object, url: link.url, active: link.active, metadata: link.metadata } } : missing;
+    }
+    if (method === "POST" && (match = /^\/v1\/payment_links\/([A-Za-z0-9_]+)$/.exec(pathname))) {
+      const link = mine(mock.links.get(match[1]!), account);
+      if (!link) return missing;
+      if (form.active !== undefined) link.active = form.active === "true";
+      return { status: 200, body: { id: link.id, object: link.object, url: link.url, active: link.active, metadata: link.metadata } };
+    }
+    if (method === "POST" && pathname === "/v1/refunds") {
+      return { status: 200, body: { id: id("re"), object: "refund", payment_intent: form.payment_intent ?? null, amount: Number(form.amount ?? 0), status: "succeeded" } };
+    }
+    if (method === "GET" && (match = /^\/v1\/charges\/([A-Za-z0-9_]+)$/.exec(pathname))) {
+      const charge = mine(mock.charges.get(match[1]!), account);
+      return charge ? { status: 200, body: charge } : missing;
+    }
+    if (method === "GET" && (match = /^\/v1\/disputes\/([A-Za-z0-9_]+)$/.exec(pathname))) {
+      const dispute = mine(mock.disputes.get(match[1]!), account);
+      return dispute ? { status: 200, body: dispute } : missing;
+    }
     if (method === "GET" && (match = /^\/v1\/subscriptions\/([A-Za-z0-9_]+)$/.exec(pathname))) {
       const s = mock.subscriptions.get(match[1]!);
       return s ? { status: 200, body: subscriptionBody(s) } : ERROR(404, "invalid_request_error", "resource_missing");
@@ -99,11 +215,11 @@ export async function startStripeMock(): Promise<StripeMock> {
       return s ? { status: 200, body: list(s.items, "/v1/subscription_items") } : ERROR(404, "invalid_request_error", "resource_missing");
     }
     if (method === "GET" && (match = /^\/v1\/invoices\/([A-Za-z0-9_]+)$/.exec(pathname))) {
-      const i = mock.invoices.get(match[1]!);
+      const i = mine(mock.invoices.get(match[1]!), account);
       return i ? { status: 200, body: i } : ERROR(404, "invalid_request_error", "resource_missing");
     }
     if (method === "GET" && (match = /^\/v1\/checkout\/sessions\/([A-Za-z0-9_]+)$/.exec(pathname))) {
-      const s = mock.sessions.get(match[1]!);
+      const s = mine(mock.sessions.get(match[1]!), account);
       return s ? { status: 200, body: s } : ERROR(404, "invalid_request_error", "resource_missing");
     }
     if (method === "POST" && pathname === "/v1/prices") {
@@ -116,7 +232,7 @@ export async function startStripeMock(): Promise<StripeMock> {
         if (Object.keys(inline).length > 0) mock.prices.push(inline);
       }
       if (!Object.keys(form).some((k) => /^line_items\[0\]\[(price|price_data)/.test(k))) return ERROR(400, "invalid_request_error", "parameter_missing");
-      const link: MockLink = { id: id("plink"), object: "payment_link", url: `https://buy.stripe.com/test_${randomBytes(8).toString("hex")}`, active: true, metadata: under(form, "metadata"), form };
+      const link: MockLink = { id: id("plink"), object: "payment_link", url: `https://buy.stripe.com/test_${randomBytes(8).toString("hex")}`, active: true, metadata: under(form, "metadata"), form, ...(account && { account }) };
       mock.links.set(link.id, link);
       return { status: 200, body: { id: link.id, object: link.object, url: link.url, active: link.active, metadata: link.metadata } };
     }
@@ -129,7 +245,8 @@ export async function startStripeMock(): Promise<StripeMock> {
       const method = request.method ?? "GET";
       const path = request.url ?? "/";
       const idempotencyKey = (request.headers["idempotency-key"] as string | undefined) ?? null;
-      mock.requests.push({ method, path, idempotencyKey, form });
+      const account = (request.headers["stripe-account"] as string | undefined) ?? null;
+      mock.requests.push({ method, path, idempotencyKey, account, form });
       let result: MockAnswer;
       if (request.headers.authorization !== `Bearer ${key}`) result = ERROR(401, "invalid_request_error");
       else if (mock.failNext.length > 0) result = mock.failNext.shift()!;
@@ -137,14 +254,14 @@ export async function startStripeMock(): Promise<StripeMock> {
         const first = idempotent.get(idempotencyKey)!;
         result = first.raw === raw ? first.answer : ERROR(400, "idempotency_error");
       } else {
-        result = answer(method, path, form);
+        result = answer(method, path, form, account);
         if (idempotencyKey && method === "POST" && result.status < 500) idempotent.set(idempotencyKey, { raw, answer: result });
       }
       response.writeHead(result.status, { "content-type": "application/json", "request-id": id("req") });
       response.end(JSON.stringify(result.body));
     })();
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
   mock.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const before = { base: process.env.STRIPE_BASE_URL, key: process.env.STRIPE_SECRET_KEY };
   process.env.STRIPE_BASE_URL = mock.url;

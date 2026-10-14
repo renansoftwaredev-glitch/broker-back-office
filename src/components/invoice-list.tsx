@@ -27,6 +27,8 @@ export type InvoiceRecord = {
   total_cents: number;
   amount_paid_cents: number;
   due_on: string | null;
+  hosted_url?: string | null; // the provider's page where the customer pays (Task 26: Stripe's hosted invoice or payment link)
+  provider_number?: string | null; // the provider's own number (EN169)
   payments: InvoicePayment[];
 };
 
@@ -99,7 +101,14 @@ export function InvoiceList(props: {
                   {INVOICE_WORDS[invoice.status] ?? invoice.status} · {formatMoney(invoice.total_cents)}
                   {invoice.due_on ? ` · due ${dueWords(invoice.due_on)}` : ""} · paid {formatMoney(invoice.amount_paid_cents)}
                   {isPaymentProvider(invoice.provider) && invoice.provider !== "manual" ? ` · ${PROVIDER_NAMES[invoice.provider]}` : ""}
+                  {invoice.provider_number ? ` ${invoice.provider_number}` : ""}
                 </span>
+                {invoice.hosted_url?.startsWith("https://") && OPEN.has(invoice.status) && (
+                  <a href={invoice.hosted_url} target="_blank" rel="noopener noreferrer" className="w-fit text-sm underline underline-offset-2">
+                    Pay link for {name}
+                    <span className="sr-only"> (opens in a new tab)</span>
+                  </a>
+                )}
                 {counted.length > 0 && (
                   <ul aria-label={`Payments on ${name}`} className="flex flex-col gap-1">
                     {counted.map((payment) => (

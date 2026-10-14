@@ -72,7 +72,8 @@ export type PlanOption = {
   live_by_note: string | null;
 };
 // Task 25 (EF46): "pay" is the setup fee's payment link (Trifecta's Stripe account), made by the send when asked; card details stay on Stripe.
-export type Action = { kind: "book_call"; label: string; url: string } | { kind: "reply"; label: string; mailto: string } | { kind: "pay"; label: string; url: string };
+// link_id (Task 26): the Payment Link's id, so a payment is matched to the version that offered it and a newer version can turn it off.
+export type Action = { kind: "book_call"; label: string; url: string } | { kind: "reply"; label: string; mailto: string } | { kind: "pay"; label: string; url: string; link_id?: string };
 export type ProposalContent = {
   v: 1;
   number: number;
@@ -105,7 +106,7 @@ export type ProposalContent = {
   proposal_targets: { money: { key: string; need: string; base_cents: number }[]; money_total_base_cents: number | null; hours_base: number | null };
 };
 // `payUrl`: the setup fee's payment link when the send made one (Task 25); a proposal with options then offers it first.
-export type BuildInput = { number: number; draft: ProposalDraft; pack: RoiPack | null; offer: AgencyOffer | null; agencyName: string; catalog: readonly CatalogRow[]; modules: ModuleRegistry; today: string; payUrl?: string | null };
+export type BuildInput = { number: number; draft: ProposalDraft; pack: RoiPack | null; offer: AgencyOffer | null; agencyName: string; catalog: readonly CatalogRow[]; modules: ModuleRegistry; today: string; payUrl?: string | null; payLinkId?: string | null };
 export type BuildResult = { content: ProposalContent | null; warnings: string[]; blockers: string[]; figureErrors: Record<string, string> };
 
 const mapRange = (r: Range, f: (l: Labelled, c: "conservative" | "base") => Labelled): Range => ({ conservative: f(r.conservative, "conservative"), base: f(r.base, "base") });
@@ -154,7 +155,7 @@ export function planOption(
   };
 }
 
-export function buildProposal({ number, draft, pack, offer, agencyName, catalog, modules, today, payUrl }: BuildInput): BuildResult {
+export function buildProposal({ number, draft, pack, offer, agencyName, catalog, modules, today, payUrl, payLinkId }: BuildInput): BuildResult {
   const mode = draft.include_options ? "proposal" : "breakdown";
   const proposal = mode === "proposal";
   const { plans, guarantee: promise, terms, annual_discount_bp } = offer ?? DEFAULT_OFFER;
@@ -371,7 +372,7 @@ export function buildProposal({ number, draft, pack, offer, agencyName, catalog,
       text: [`Onboarding: live within ${terms.onboarding_days} days of the kickoff call.${inboxLive ? ` ${TEXTING_WAIT}` : ""}`, `Pilot: ${terms.pilot_days} days, then you decide whether to continue.`],
       actions: proposal
         ? [
-            ...(payUrl ? [{ kind: "pay" as const, label: "Pay the setup fee", url: payUrl }] : []),
+            ...(payUrl ? [{ kind: "pay" as const, label: "Pay the setup fee", url: payUrl, ...(payLinkId && { link_id: payLinkId }) }] : []),
             { kind: "book_call", label: "Book a call", url: terms.booking_url },
             { kind: "reply", label: "Reply to accept", mailto: `mailto:${terms.reply_email}?subject=${encodeURIComponent(`Proposal P-${number}: I'd like to go ahead`)}` },
           ]

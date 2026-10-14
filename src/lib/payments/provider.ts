@@ -1,12 +1,13 @@
 // The payment seam (engine Task 24): one interface every payment provider fills, the client's default provider, and the providers a
-// client may be offered. Card numbers never touch Trifecta: a provider makes hosted links and invoices only. No server imports, so the
-// settings form reads paymentProvidersFor too; the registry reads the client's rows through the scopedDb it is given.
+// client may be offered. Card numbers never touch Trifecta: a provider makes hosted links and invoices only. Server code only (Stripe's
+// provider, Task 26, is server-only); the registry reads the client's rows through the scopedDb it is given.
 import { STATUS_ONLY_PACKS } from "@/lib/automation/content";
 import { DbError } from "@/lib/automation/errors";
 import { CREDIT_REPAIR_PROVIDERS } from "@/lib/funding/thresholds";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { isPaymentProvider, PAYMENT_PROVIDERS, type PaymentProviderKey } from "./capabilities";
 import { manualProvider } from "./providers/manual";
+import { stripeProvider } from "./providers/stripe";
 
 /** A provider's payment as its webhook says it, mapped by the provider's parseWebhook (payment_record adds the provider). Cents only. */
 export type PaymentEvent = {
@@ -41,8 +42,8 @@ export type PaymentProvider = {
   parseWebhook(raw: string, headers: Headers, secret: string, now: number): Promise<PaymentEvent[] | null>;
 };
 
-// The providers built so far; each provider task adds its line (Stripe: Task 26).
-const BUILT: Partial<Record<PaymentProviderKey, PaymentProvider>> = { manual: manualProvider };
+// The providers built so far; each provider task adds its line.
+const BUILT: Partial<Record<PaymentProviderKey, PaymentProvider>> = { manual: manualProvider, stripe: stripeProvider /* Task 26 */ };
 
 /** The provider behind a key, or null while it is not built. */
 export const paymentProvider = (key: PaymentProviderKey): PaymentProvider | null => BUILT[key] ?? null;
@@ -60,7 +61,9 @@ export function paymentProvidersFor(packKey: string | null, connected: readonly 
 export type PaymentRegistry = { forClient(db: ScopedDb, packKey: string | null): Promise<PaymentProvider | null> };
 
 /** The client's default provider (payment_settings; Manual with no row), or null when it is not one the client may use now (not
- *  connected any more, Stripe on a client now on a status-only pack) or not built: the caller fails closed, never falls back. */
+ *  connected any more, Stripe on a client now on a status-only pack) or not built: the caller fails closed, never falls back. A
+ *  connection the provider stopped (invalid) still counts: the provider's call then fails as auth, so the step holds for a reconnect
+ *  (CONNECTION_INVALID, Task 9) instead of failing. */
 export const paymentRegistry: PaymentRegistry = {
   async forClient(db, packKey) {
     const settings = await db.select("payment_settings", "default_provider").maybeSingle();
@@ -68,7 +71,7 @@ export const paymentRegistry: PaymentRegistry = {
     const key = (settings.data as { default_provider: string } | null)?.default_provider ?? "manual";
     if (!isPaymentProvider(key)) return null;
     if (key !== "manual") {
-      const live = await db.select("connections", "provider").eq("status", "connected");
+      const live = await db.select("connections", "provider").in("status", ["connected", "invalid"]);
       if (live.error) throw new DbError("read the connections", live.error.code);
       const connected = ((live.data ?? []) as { provider: string }[]).map((row) => row.provider);
       if (!paymentProvidersFor(packKey, connected).includes(key)) return null;

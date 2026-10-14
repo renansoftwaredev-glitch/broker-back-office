@@ -100,6 +100,7 @@ const EVENT_WORDS: Record<string, string> = {
   "appointment.cancelled": "Their appointment is cancelled",
   "appointment.reschedule_requested": "They ask for a new time",
   "payment.disputed": "They dispute a payment",
+  "invoice.voided": "The invoice is voided",
 };
 const ON_FAIL_WORDS: Record<OnFail["mode"], string> = { stop: "Stop the run", continue: "Go on to the next step", task: "Create a task", path: "Run these steps" };
 const CONTENT_WORDS = { status: "Status update", document: "Document request", stip: "Stipulation request", appointment: "Appointment" } as const;

@@ -1,0 +1,182 @@
+// Stripe on the client's own account (engine Task 26): payment links, hosted invoices and refunds, all made with Trifecta's platform key
+// plus the Stripe-Account header of the client's connected account (direct charges: the payment, its fees, refunds and disputes are the
+// client's own, verify rows 7, 32, 36, 42). No create ever sets application_fee_amount or application_fee_percent: Trifecta takes nothing
+// from a client's payments (FR66, PR5; rows 40-41). Every create carries an idempotency key, the step key plus a suffix, so a re-sent
+// create returns the first result for 24 hours (spec 4.3; row 39). Facts: task-26-verify.md; rulings EN168, EN169.
+import "server-only";
+import Stripe from "stripe";
+import { DbError, ProviderError } from "@/lib/automation/errors";
+import { stripeClient, stripeFailure } from "@/lib/connectors/stripe/client";
+import { STRIPE_ACCOUNT } from "@/lib/connectors/stripe/connect";
+import type { PayContext, PaymentEvent, PaymentProvider } from "../provider";
+
+/**
+ * The client's connected account: a missing connection (or one that never finished) is CONNECTION_MISSING; one Stripe stopped (or a
+ * disconnect in progress) is auth, so a payment step holds with CONNECTION_INVALID until the owner connects again (Task 9).
+ */
+export async function connectedAccount(ctx: PayContext): Promise<string> {
+  const { data, error } = await ctx.db.select("connections", "status, account_ref, last_error_code").eq("provider", "stripe").maybeSingle();
+  if (error) throw new DbError("read the Stripe connection", error.code);
+  const row = data as { status: string; account_ref: string | null; last_error_code: string | null } | null;
+  if (!row || row.status === "pending" || !row.account_ref || !STRIPE_ACCOUNT.test(row.account_ref)) throw new ProviderError("CONNECTION_MISSING", 400, false, null);
+  if (row.status !== "connected") throw new ProviderError(row.last_error_code === "STRIPE_DISCONNECTING" ? "STRIPE_DISCONNECTING" : "STRIPE_DEAUTHORIZED", 401, false, null);
+  return row.account_ref;
+}
+
+// A call on a connected account. Its access gone (401, or 403 account_invalid) is STRIPE_DEAUTHORIZED with status 401 (auth); anything
+// else as client.ts says (409 key in use and 423 are transient).
+async function onAccount<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof Stripe.errors.StripeError && (error.statusCode === 401 || (error.statusCode === 403 && error.code === "account_invalid")))
+      throw new ProviderError("STRIPE_DEAUTHORIZED", 401, false, null);
+    throw stripeFailure(error);
+  }
+}
+
+
+export const stripeProvider: PaymentProvider = {
+  key: "stripe",
+
+  // One Payment Link with an inline one-time price (no Price object, nothing metered; EN162), paid once at most. Its id is the invoice's
+  // provider_invoice_id, which the Checkout Session names when it is paid.
+  async createLink(ctx, input, key) {
+    const account = await connectedAccount(ctx);
+    const link = await onAccount(() =>
+      stripeClient().paymentLinks.create(
+        {
+          line_items: [{ price_data: { currency: "usd", unit_amount: input.amountCents, product_data: { name: input.description } }, quantity: 1 }],
+          restrictions: { completed_sessions: { limit: 1 } },
+        },
+        { stripeAccount: account, idempotencyKey: `${key}:link` },
+      ),
+    );
+    return { providerInvoiceId: link.id, url: link.url };
+  },
+
+  // EN168 (row 33): the invoice first (pay by its link: send_invoice with a due date), then its item on that invoice, then finalize; the
+  // hosted page exists only after that. The customer is found by the contact's email (a case-sensitive filter, row 35: emails are kept
+  // lower-cased) or made; a contact without one gets a customer by name only.
+  async createInvoice(ctx, input, key) {
+    const account = await connectedAccount(ctx);
+    const stripe = stripeClient();
+    const options = (suffix: string) => ({ stripeAccount: account, idempotencyKey: `${key}:${suffix}` });
+    const email = input.contact.email?.trim().toLowerCase() || null;
+    const found = email ? await onAccount(() => stripe.customers.list({ email, limit: 1 }, { stripeAccount: account })) : null;
+    const customer =
+      found?.data[0]?.id ??
+      (await onAccount(() => stripe.customers.create({ ...(email && { email }), ...(input.contact.name && { name: input.contact.name }) }, options("customer")))).id;
+    // Stripe takes a due date in the future only; a due date already past gets one day [A]
+    const due = input.dueOn ? Math.floor(Date.parse(`${input.dueOn}T23:59:59Z`) / 1000) : null;
+    const when = due !== null && due > Date.now() / 1000 + 60 ? { due_date: due } : { days_until_due: due === null ? 30 : 1 }; // [A]
+    const invoice = await onAccount(() => stripe.invoices.create({ customer, collection_method: "send_invoice", ...when, description: input.description }, options("invoice")));
+    await onAccount(() =>
+      stripe.invoiceItems.create({ customer, invoice: invoice.id, amount: input.amountCents, currency: "usd", description: input.description }, options("item")),
+    );
+    const final = await onAccount(() => stripe.invoices.finalizeInvoice(invoice.id!, {}, options("finalize")));
+    if (!final.hosted_invoice_url) throw new ProviderError("STRIPE_NO_PAY_LINK", null, true, null);
+    return { providerInvoiceId: invoice.id!, url: final.hosted_invoice_url, number: final.number ?? "" };
+  },
+
+  // A refund of a payment recorded by its PaymentIntent id (a partial one when `cents` is less than the payment).
+  async refund(ctx, providerPaymentId, cents, key) {
+    const account = await connectedAccount(ctx);
+    if (!/^pi_[A-Za-z0-9]{1,250}$/.test(providerPaymentId)) throw new ProviderError("REFUND_NOT_SUPPORTED", 400, false, null);
+    await onAccount(() => stripeClient().refunds.create({ payment_intent: providerPaymentId, amount: cents }, { stripeAccount: account, idempotencyKey: `${key}:refund` }));
+  },
+
+  // The interface's webhook reader: the event checked on its exact text, then connectEffects on its account. The Connect route
+  // (api/hooks/stripe/connect) does the same with its event-id dedupe and the client lookup around it.
+  async parseWebhook(raw, headers, secret) {
+    const signature = headers.get("stripe-signature");
+    if (!signature) return null;
+    let event: Stripe.Event;
+    try {
+      event = stripeClient().webhooks.constructEvent(raw, signature, secret);
+    } catch {
+      return null;
+    }
+    if (!event.account || !STRIPE_ACCOUNT.test(event.account)) return null;
+    return (await connectEffects(stripeClient(), event, event.account)).payments;
+  },
+};
+
+// ---------------------------------------------------------------- what a Connect event changes
+
+/** What one Connect event changes for its client: payments to record, a dispute, an invoice closed at Stripe, or the access removed. */
+export type ConnectEffects = {
+  payments: PaymentEvent[];
+  disputed?: string; // the disputed payment's PaymentIntent id
+  closed?: { providerInvoiceId: string; status: "void" | "uncollectible" };
+  deauthorized?: true;
+};
+
+const NOTHING: ConnectEffects = { payments: [] };
+const idOf = (value: string | { id: string } | null | undefined): string | null => (typeof value === "string" ? value : (value?.id ?? null));
+const at = (seconds: number | null | undefined) => new Date((seconds ?? Date.now() / 1000) * 1000).toISOString();
+
+/**
+ * The object behind an event, re-fetched on the event's account before anything is written (EN168; Stripe sends events out of order and
+ * twice). account.application.deauthorized is not re-fetched (its object is the application and the access is gone, row 16). A re-fetch
+ * Stripe refuses for access (an account just disconnected) or cannot find is "nothing to do", never a retry (carry 3). Payments are keyed
+ * on their PaymentIntent (a refund and a dispute name it too); a checkout counts as paid only when its payment_status is paid (EN162).
+ * payment_intent.* events change nothing here: the session and invoice events carry the invoice they pay.
+ */
+export async function connectEffects(stripe: Stripe, event: Stripe.Event, account: string): Promise<ConnectEffects> {
+  if (event.type === "account.application.deauthorized") return { payments: [], deauthorized: true };
+  const opts = { stripeAccount: account };
+  const object = event.data.object as { id?: string };
+  const id = typeof object.id === "string" ? object.id : null;
+  if (!id) return NOTHING;
+  try {
+    switch (event.type) {
+      case "checkout.session.completed":
+      case "checkout.session.async_payment_succeeded": {
+        const session = await stripe.checkout.sessions.retrieve(id, {}, opts);
+        const link = idOf(session.payment_link);
+        if (session.payment_status !== "paid" || !link || !session.amount_total) return NOTHING;
+        const paymentId = idOf(session.payment_intent) ?? session.id;
+        return { payments: [{ type: "succeeded", providerPaymentId: paymentId, providerInvoiceId: link, amountCents: session.amount_total, method: "other", occurredAt: at(session.created) }] };
+      }
+      case "invoice.paid": {
+        const invoice = await stripe.invoices.retrieve(id, { expand: ["payments"] }, opts);
+        if (invoice.status !== "paid") return NOTHING;
+        const paid = invoice.payments?.data.find((p) => p.status === "paid");
+        const paymentId = idOf(paid?.payment?.payment_intent) ?? `${id}:paid`; // marked paid out of band: no PaymentIntent
+        return { payments: [{ type: "succeeded", providerPaymentId: paymentId, providerInvoiceId: id, amountCents: invoice.amount_paid, method: "other", occurredAt: at(invoice.status_transitions?.paid_at) }] };
+      }
+      case "invoice.payment_failed": {
+        const invoice = await stripe.invoices.retrieve(id, {}, opts);
+        if (invoice.status !== "open" || invoice.attempt_count < 1) return NOTHING;
+        return {
+          payments: [{ type: "failed", providerPaymentId: `${id}:attempt:${invoice.attempt_count}`, providerInvoiceId: id, amountCents: invoice.amount_due, method: "other", failureCode: "STRIPE_PAYMENT_FAILED", occurredAt: at(event.created) }],
+        };
+      }
+      case "invoice.voided":
+      case "invoice.marked_uncollectible": {
+        const invoice = await stripe.invoices.retrieve(id, {}, opts);
+        return invoice.status === "void" || invoice.status === "uncollectible" ? { payments: [], closed: { providerInvoiceId: id, status: invoice.status as "void" | "uncollectible" } } : NOTHING;
+      }
+      case "charge.refunded": {
+        const charge = await stripe.charges.retrieve(id, {}, opts);
+        const paymentId = idOf(charge.payment_intent);
+        if (!paymentId || charge.amount_refunded <= 0) return NOTHING;
+        return {
+          payments: [{ type: "refunded", providerPaymentId: paymentId, providerInvoiceId: null, amountCents: charge.amount, refundedCents: charge.amount_refunded, method: "other", occurredAt: at(event.created) }],
+        };
+      }
+      case "charge.dispute.created": {
+        const dispute = await stripe.disputes.retrieve(id, {}, opts);
+        const paymentId = idOf(dispute.payment_intent);
+        return paymentId ? { payments: [], disputed: paymentId } : NOTHING;
+      }
+      default:
+        // payment_intent.*, charge.dispute.closed and anything else: accepted, nothing to change (see above)
+        return NOTHING;
+    }
+  } catch (error) {
+    if (error instanceof Stripe.errors.StripeError && [401, 403, 404].includes(error.statusCode ?? 0)) return NOTHING;
+    throw stripeFailure(error);
+  }
+}

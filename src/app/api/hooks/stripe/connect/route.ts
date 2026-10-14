@@ -1,0 +1,103 @@
+import type Stripe from "stripe";
+import { DbError } from "@/lib/automation/errors";
+import { stripeClient } from "@/lib/connectors/stripe/client";
+import { STRIPE_ACCOUNT } from "@/lib/connectors/stripe/connect";
+import { readEvent } from "@/lib/connectors/resend/webhook";
+import { connectEffects } from "@/lib/payments/providers/stripe";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { failureCode } from "@/lib/sync/worker";
+
+// The connected-accounts webhook (engine Task 26): POST /api/hooks/stripe/connect, a Snapshot destination on the pinned API version for
+// events from the clients' own Stripe accounts (@accounts; task-26-verify.md rows 17-19). As the platform route (Task 25): the raw body
+// with a 1 MB cap, the Stripe-Signature checked on exactly that text, an event id applied once (private.stripe_events), never cached,
+// codes and ids only in logs. Then, in order:
+//   1. an event whose livemode is not the key's mode is ignored (one production URL gets live and test events, row 19);
+//   2. the event's top-level `account` must be the account_ref of one client's stripe connection (the one cross-client lookup, ruling 53);
+//      any other account, or a client in Deleted, is ignored: 200, nothing written;
+//   3. account.application.deauthorized marks that connection invalid (STRIPE_DEAUTHORIZED), with no re-fetch (row 16); payment steps then
+//      hold with CONNECTION_INVALID (Task 9);
+//   4. anything else is re-fetched on that account (connectEffects) and written for that client only (scopedDb): payments through
+//      payment_record with the provider added (Task 24 concern), but only for a payment link or invoice Trifecta made, or a refund of a
+//      payment it recorded (the client's own other Stripe sales are not ours); a dispute through payment_disputed; an invoice voided or
+//      marked uncollectible through invoice_closed_by_provider.
+// A failure answers 500 and Stripe tries again.
+export const maxDuration = 20;
+
+const MAX_EVENT_BYTES = 1_048_576;
+const reply = (status: number) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
+const liveKey = (key: string) => /^(sk|rk)_live_/.test(key);
+
+export async function POST(request: Request) {
+  const secret = process.env.STRIPE_CONNECT_WEBHOOK_SECRET;
+  const key = process.env.STRIPE_SECRET_KEY;
+  if (!secret || !key) return reply(503); // not set up: Stripe tries again later
+  let eventId: string | undefined;
+  try {
+    const raw = await readEvent(request, MAX_EVENT_BYTES);
+    if (raw === null) return reply(413);
+    const signature = request.headers.get("stripe-signature");
+    if (!signature) return reply(400);
+    const stripe = stripeClient();
+    let event: Stripe.Event;
+    try {
+      event = stripe.webhooks.constructEvent(raw, signature, secret);
+    } catch {
+      return reply(400);
+    }
+    eventId = event.id;
+    if (!/^evt_[A-Za-z0-9]{1,250}$/.test(event.id)) return reply(400);
+    if (event.livemode !== liveKey(key)) return reply(200);
+    const account = event.account;
+    if (!account || !STRIPE_ACCOUNT.test(account)) return reply(200);
+    const admin = createAdminSupabase();
+    const { data: seen, error } = await admin.rpc("stripe_event_seen", { p_event_id: event.id });
+    if (error) throw new DbError("check the event", error.code);
+    if (seen) return reply(200);
+    const { data: found, error: findError } = await admin
+      .from("connections")
+      .select("client_id, clients(deleted_at)")
+      .eq("provider", "stripe")
+      .eq("account_ref", account)
+      .maybeSingle();
+    if (findError) throw new DbError("find the account's client", findError.code);
+    if (found && found.clients?.deleted_at == null) await apply(scopedDb(admin, found.client_id), stripe, event, account);
+    const { error: doneError } = await admin.rpc("stripe_event_done", { p_event_id: event.id });
+    if (doneError) throw new DbError("mark the event", doneError.code);
+    return reply(200);
+  } catch (error) {
+    console.error("stripe connect event failed", { code: failureCode(error), eventId });
+    return reply(500);
+  }
+}
+
+async function apply(db: ReturnType<typeof scopedDb>, stripe: Stripe, event: Stripe.Event, account: string) {
+  const effects = await connectEffects(stripe, event, account);
+  if (effects.deauthorized) {
+    const { error } = await db.update("connections", { status: "invalid", last_error_code: "STRIPE_DEAUTHORIZED" }).eq("provider", "stripe").eq("account_ref", account);
+    if (error) throw new DbError("mark the Stripe connection", error.code);
+    return;
+  }
+  for (const payment of effects.payments) {
+    // only what Trifecta made: the invoice or link it kept, or for a refund the payment it recorded
+    const ours = payment.providerInvoiceId
+      ? await db.select("invoices", "id").eq("provider", "stripe").eq("provider_invoice_id", payment.providerInvoiceId).maybeSingle()
+      : await db.select("payments", "id").eq("provider", "stripe").eq("provider_payment_id", payment.providerPaymentId).maybeSingle();
+    if (ours.error) throw new DbError("find what the payment is for", ours.error.code);
+    if (!ours.data) continue;
+    const { error } = await db.rpc("payment_record", { p_event: { ...payment, provider: "stripe" } });
+    if (error) throw new DbError("record the payment", error.code);
+  }
+  if (effects.disputed) {
+    const { error } = await db.rpc("payment_disputed", { p_provider: "stripe", p_provider_payment_id: effects.disputed });
+    if (error) throw new DbError("record the dispute", error.code);
+  }
+  if (effects.closed) {
+    const { error } = await db.rpc("invoice_closed_by_provider", { p_provider: "stripe", p_provider_invoice_id: effects.closed.providerInvoiceId, p_status: effects.closed.status });
+    if (error) throw new DbError("close the invoice", error.code);
+  }
+}
+
+export function GET() {
+  return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });
+}

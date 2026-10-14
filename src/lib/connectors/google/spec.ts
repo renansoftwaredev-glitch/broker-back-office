@@ -52,6 +52,9 @@ export const googleCard: ConnectorCard = {
   does: "Sends workflow emails from the client's own Gmail. Google lets a personal Gmail account send 500 emails a day and a Google Workspace user 2,000, counted together with their own email. An email that bounces comes back to that inbox, not to this app. Bookings in the client's Google Calendar come in as appointments within about 5 minutes when a guest is one of the client's contacts; other events stay private. Events a workflow adds to the calendar send the guest no Google invite.",
   outsideWait: null,
   billedBy: "Google does not charge for this.",
+  // Task 26 (EN28 16): the saved refresh token is deleted here and revoked at Google (Task 20's carry); the person's Google account still
+  // lists the app until Google drops it
+  afterDisconnect: "Disconnected. We deleted the saved Google access. To remove Trifecta completely, check third-party access in your Google account.",
 };
 
 // A connection Google stopped (a revoked or expired refresh token: verify row 5a; a Testing app's tokens last 7 days, row 5b).

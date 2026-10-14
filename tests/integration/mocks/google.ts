@@ -7,6 +7,7 @@
 //                            "page" shows a page with Google's own two buttons, Allow and Cancel (the e2e specs click them).
 //   POST /token              grant_type=authorization_code (a code is used once, for the redirect_uri it was given to) and
 //                            grant_type=refresh_token (a revoked token answers 400 invalid_grant, as Google does).
+//   POST /revoke             token=<a refresh token>: revoked (Disconnect, Task 26); an unknown one answers 400 invalid_token.
 // Integration tests: startGoogleMock() listens on port 0 and points GOOGLE_BASE_URL at itself. E2E: the spec passes the port that
 // playwright.config.ts gave the app (GOOGLE_MOCK_PORT), and the app was started with GOOGLE_BASE_URL already set.
 import { randomBytes } from "node:crypto";
@@ -19,6 +20,8 @@ export type GoogleMock = {
   authorizations: Record<string, string>[];
   /** Every token request's form body, in order (the client secret replaced by "<secret>" once it was checked). */
   tokenRequests: Record<string, string>[];
+  /** Every token POST /revoke was asked to revoke, in order (Task 26). */
+  revocations: string[];
   /** The refresh tokens handed out, oldest first. */
   refreshTokens: string[];
   /** The access tokens handed out, oldest first. */
@@ -33,6 +36,8 @@ export type GoogleMock = {
   omitRefreshToken: boolean;
   /** Google stops a refresh token (the person revoked access, or a Testing app's 7 days ran out). */
   revoke(refreshToken: string): void;
+  /** Whether a refresh token was revoked (by revoke() or POST /revoke). */
+  revoked(refreshToken: string): boolean;
   /** The next sign-in is by a Google account that never allowed this app anything (include_granted_scopes adds nothing). */
   newAccount(): void;
   close(): Promise<void>;
@@ -60,6 +65,7 @@ export async function startGoogleMock({ port = 0, clientId, clientSecret, route 
     url: "",
     authorizations: [],
     tokenRequests: [],
+    revocations: [],
     refreshTokens: [],
     accessTokens: [],
     accountEmail: "owner@client.example.test",
@@ -70,6 +76,7 @@ export async function startGoogleMock({ port = 0, clientId, clientSecret, route 
       const known = refreshes.get(refreshToken);
       if (known) known.revoked = true;
     },
+    revoked: (refreshToken) => refreshes.get(refreshToken)?.revoked === true,
     newAccount() {
       granted.clear();
     },
@@ -117,6 +124,14 @@ export async function startGoogleMock({ port = 0, clientId, clientSecret, route 
         response.writeHead(302, { location: (mock.consent === "deny" ? denied : allow).toString() });
         response.end();
         return;
+      }
+      if (request.method === "POST" && url.pathname === "/revoke") {
+        const form = await readForm(request);
+        mock.revocations.push(form.token ?? "");
+        const known = refreshes.get(form.token ?? "");
+        if (!known) return json(400, { error: "invalid_token" });
+        known.revoked = true;
+        return json(200, {});
       }
       if (request.method === "POST" && url.pathname === "/token") {
         if (!/^application\/x-www-form-urlencoded/.test(request.headers["content-type"] ?? "")) return json(400, { error: "invalid_request" });

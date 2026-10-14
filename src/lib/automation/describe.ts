@@ -242,6 +242,10 @@ export const REASON_TEXT: Record<string, string> = {
   STRIPE_NO_PAY_LINK: "Stripe has no pay page for this invoice",
   STRIPE_KEY_IN_USE: "Stripe was still working on an earlier try, so it tries again",
   STRIPE_LOCKED: "Stripe was busy with this record, so it tries again",
+  // Task 26: the client's own Stripe account
+  STRIPE_DEAUTHORIZED: "Stripe access was removed in the client's Stripe account; it waits for Stripe to be connected again",
+  STRIPE_DISCONNECTING: "Stripe is being disconnected for this client",
+  STRIPE_ANSWER_INVALID: "Stripe's answer could not be read",
   // publish checks (Task 2), should a version that breaks one ever run
   INVALID_STRUCTURE: "the workflow's steps cannot be read",
   INVALID_PARAMS: "a step's settings are not filled in right",

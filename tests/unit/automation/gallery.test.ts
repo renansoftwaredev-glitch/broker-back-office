@@ -54,7 +54,9 @@ test("a shared template appears once, under For every business", () => {
     [EVERY_BUSINESS, "Answer a missed call"],
     [EVERY_BUSINESS, "Appointment reminders"],
     [EVERY_BUSINESS, "Daily summary"],
+    [EVERY_BUSINESS, "Invoice chaser"],
     [EVERY_BUSINESS, "No-show rebook"],
+    [EVERY_BUSINESS, "Payment receipt"],
     [EVERY_BUSINESS, "Review request"],
     [EVERY_BUSINESS, "Speed to lead"],
     ["AI agency", "A2P status on the onboarding deal"],
@@ -62,8 +64,9 @@ test("a shared template appears once, under For every business", () => {
     ["AI agency", "Contract signed: deal won"],
     ["AI agency", "Onboarding stage checklists"],
     ["AI agency", "Sales stage checklists"],
+    ["Job / estimate business", "Payment link when a job is done"],
   ]);
-  expect(galleryCategories(gallery)).toEqual([EVERY_BUSINESS, "AI agency"]);
+  expect(galleryCategories(gallery)).toEqual([EVERY_BUSINESS, "AI agency", "Job / estimate business"]);
 });
 
 test("an industry template is listed under its pack's name", () => {
@@ -172,6 +175,8 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "payment.refunded": { params: {}, reads: "Starts when a payment is refunded." },
   "invoice.paid": { params: {}, reads: "Starts when an invoice is paid in full." },
   "invoice.sent": { params: {}, reads: "Starts when an invoice is sent." },
+  "invoice.overdue": { params: {}, reads: "Starts when an invoice is past its due date (checked every hour)." },
+  "invoice.voided": { params: {}, reads: "Starts when an invoice is voided or marked uncollectible at the payment provider." },
   "agency.payment_failed": { params: {}, reads: "Starts when a client's subscription payment to the agency fails." },
 };
 
@@ -273,7 +278,10 @@ test("the funding and credit repair templates show only for clients on that pack
   expect(keys("credit-repair")).toContain("dispute_check");
   expect(keys("credit-repair")).not.toContain("funding_status_check");
   for (const other of ["hvac", "ai-agency", null]) {
-    expect(keys(other)).toEqual(["missed_call_text_back", "appointment_reminders", "daily_digest", "no_show_rebook", "review_request", "speed_to_lead", "agency_a2p_status", "agency_dunning", "agency_contract_signed", "agency_onboarding_checklists", "agency_sales_checklists"]);
+    expect(keys(other)).toEqual([
+      "missed_call_text_back", "appointment_reminders", "daily_digest", "invoice_chaser", "no_show_rebook", "payment_receipt", "review_request", "speed_to_lead", "agency_a2p_status",
+      "agency_dunning", "agency_contract_signed", "agency_onboarding_checklists", "agency_sales_checklists", "payment_link_on_complete",
+    ]);
   }
   expect(galleryFor(packs, "funding").find((t) => t.key === "funding_status_check")?.category).toBe("Funding brokerage");
 });
@@ -362,5 +370,5 @@ test("the gallery's address holds a name search and a category only", () => {
   expect(filterGallery(gallery, { q: "sales", category: "AI agency" }).map((t) => t.name)).toEqual(["Sales stage checklists"]);
   // a search reads template names only: a word of a step's text finds nothing
   expect(filterGallery(gallery, { q: "shortly" })).toEqual([]);
-  expect(filterGallery(gallery, {})).toHaveLength(11);
+  expect(filterGallery(gallery, {})).toHaveLength(14);
 });

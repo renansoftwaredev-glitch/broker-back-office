@@ -769,15 +769,18 @@ test("every pack's templates pass the strict schema and publish checks", () => {
 });
 
 // Task 23 adds the E2 templates to the shared file.
-// Task 83 adds the missed-call template.
-const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest", "missed_call_text_back"];
+// Task 83 adds the missed-call template; Task 26 the invoice chaser and the payment receipt (ghl-gaps #8).
+const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest", "missed_call_text_back", "invoice_chaser", "payment_receipt"];
+// Task 26: the job-estimate base (and the overlays on it) add the payment link when a job is done
+const JOB_ESTIMATE = (key: string) => pack(key).archetype === "job-estimate";
 
 test("every base pack inherits the shared templates; ai-agency adds its two checklist workflows, the A2P status step and the contract step", () => {
   const shared = JSON.parse(readFileSync(join("packs", "shared", "workflows.json"), "utf8")) as Record<string, unknown>;
   expect(Object.keys(shared)).toEqual(SHARED_KEYS);
   for (const p of packs) expect(Object.keys(p.workflows ?? {}), p.key).toEqual(expect.arrayContaining(Object.keys(shared)));
   expect(Object.keys(pack("ai-agency").workflows!).sort()).toEqual([...SHARED_KEYS, "agency_a2p_status", "agency_contract_signed", "agency_dunning", "agency_onboarding_checklists", "agency_sales_checklists"].sort());
-  for (const p of packs.filter((x) => x.key !== "ai-agency")) expect(Object.keys(p.workflows!), p.key).toEqual(SHARED_KEYS);
+  for (const p of packs.filter((x) => x.key !== "ai-agency")) expect(Object.keys(p.workflows!), p.key).toEqual(JOB_ESTIMATE(p.key) ? [...SHARED_KEYS, "payment_link_on_complete"] : SHARED_KEYS);
+  expect(packs.filter((p) => p.workflows?.payment_link_on_complete).map((p) => p.key).sort()).toEqual(["hvac", "job-estimate", "plumbing", "roofing"]);
 });
 
 // Task 23 (EF43, FR14, EN11, EN15): the appointment templates' send steps carry the appointment class, so gate 2a lets a status-only
@@ -1049,5 +1052,58 @@ test("every text in the shared templates has an email fallback with a subject an
       }
     }
   }
-  expect(texts).toBe(packs.length * 7);
+  expect(texts).toBe(packs.length * 10); // Task 26: the invoice chaser's three
+});
+
+// Task 26 (CW-1.2, EN141): an invoice past its due date (the hourly sweep) gets a text on days 1, 7 and 14, each with its email in its
+// place, then a call task on day 30; a payment, a dispute, a reply or the invoice voided at the provider ends it, and it never starts twice
+// for one invoice.
+test("invoice chaser: texts on days 1, 7 and 14 with email fallbacks, a day-30 call task, and four goals that end it", () => {
+  const t = pack("hvac").workflows!.invoice_chaser!;
+  const parsed = parseDefinition(t.definition, "strict");
+  if (!parsed.ok) throw new Error("invoice_chaser does not parse");
+  expect(publishErrors(parsed.def)).toEqual([]);
+  expect(parsed.def.triggers.map((x) => [x.kind, x.params])).toEqual([["invoice.overdue", {}]]);
+  expect(parsed.def.settings).toMatchObject({ subject: "invoice", reentry: "never" });
+  expect(parsed.def.goals.map((g) => [g.on, g.then])).toEqual([["payment.received", { exit: true }], ["payment.disputed", { exit: true }], ["message.replied", { exit: true }], ["invoice.voided", { exit: true }]]);
+  const nodes = parsed.def.nodes;
+  expect(nodes.map((n) => (n.type === "wait" ? `wait ${(n.wait as { minutes: number }).minutes / 1_440}` : n.type === "action" ? n.kind : n.type))).toEqual([
+    "send_sms", "wait 6", "send_sms", "wait 7", "send_sms", "wait 16", "create_task",
+  ]); // days 1, 7, 14 and 30 [A]
+  for (const node of nodes.filter((n) => n.type === "action" && n.kind === "send_sms")) {
+    expect(node).toMatchObject({ purpose: "transactional", params: { body: expect.stringContaining("{{invoice.pay_link}}"), email_fallback: { subject: expect.stringContaining("{{invoice.number}}"), body: expect.stringContaining("{{invoice.pay_link}}") } } });
+  }
+  expect(nodes.at(-1)).toMatchObject({ kind: "create_task", params: { title: "Call about invoice {{invoice.number}}" } });
+  // it sends a pay link, so it needs a payment provider that makes one (the Workflows list says Connect a payment provider until then)
+  expect(t.needs).toEqual(expect.arrayContaining(["sms_provider", "email_provider", "payment_provider"]));
+  expect(JSON.stringify(t.definition)).not.toMatch(/card|late fee|interest|collections/i);
+});
+
+test("payment receipt: a thank-you email for the invoice when a payment comes in, with no amount", () => {
+  const t = pack("hvac").workflows!.payment_receipt!;
+  const parsed = parseDefinition(t.definition, "strict");
+  if (!parsed.ok) throw new Error("payment_receipt does not parse");
+  expect(publishErrors(parsed.def)).toEqual([]);
+  expect(parsed.def.triggers.map((x) => x.kind)).toEqual(["payment.received"]);
+  expect(parsed.def.nodes).toMatchObject([{ type: "action", kind: "send_email", purpose: "transactional", params: { subject: "Payment received for invoice {{invoice.number}}" } }]);
+  expect(JSON.stringify(t.definition)).not.toMatch(/\$|amount|value/); // EN10: no amount for any client's customer
+});
+
+// Task 26 (CW-1.1): a job moved to Completed in Delivery gets a payment link for the deal's value by email, the deal moves to Invoiced,
+// and a task follows when nothing is paid in 7 days.
+test("payment link when a job is done: link for the deal value, an email with it, Invoiced, a task after 7 days without payment", () => {
+  const t = pack("job-estimate").workflows!.payment_link_on_complete!;
+  const parsed = parseDefinition(t.definition, "strict");
+  if (!parsed.ok) throw new Error("payment_link_on_complete does not parse");
+  expect(publishErrors(parsed.def)).toEqual([]);
+  expect(parsed.def.triggers.map((x) => [x.kind, x.params])).toEqual([["opportunity.stage_entered", { pipeline_key: "delivery", stage_key: "completed" }]]);
+  expect(parsed.def.nodes).toMatchObject([
+    { type: "action", kind: "payment.create_link", params: { amount: "deal_value" } },
+    { type: "action", kind: "send_email", purpose: "transactional", params: { body: expect.stringContaining("{{invoice.pay_link}}") } },
+    { type: "action", kind: "move_stage", params: { pipeline_key: "delivery", stage_key: "invoiced" } },
+    { type: "wait", wait: { kind: "event", event: "payment.received", timeout_minutes: 7 * 1_440, on_timeout: [{ type: "action", kind: "create_task" }] } },
+  ]);
+  const stages = pack("job-estimate").pipelines.find((p) => p.key === "delivery")!.stages.map((s) => s.key);
+  expect(stages).toEqual(expect.arrayContaining(["completed", "invoiced"]));
+  expect(t.needs).toEqual(expect.arrayContaining(["payment_provider", "email_provider"]));
 });

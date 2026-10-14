@@ -12,6 +12,11 @@ test("credit repair is offered Authorize.net and NMI and never Stripe", () => {
   expect(paymentProvidersFor(null, [])).toEqual(["manual"]);
 });
 
+test("Stripe says what Trifecta does through it: links, invoices and refunds, nothing unbuilt", () => {
+  expect(CAPABILITIES.stripe).toMatchObject({ links: true, invoices: true, refunds: true, partialRefunds: true, recurring: false, offSessionRetry: false, cancelSubscription: false });
+  expect(providerActions("stripe")).toEqual(["record", "refund"]);
+});
+
 test("a provider without refunds shows no Refund action", () => {
   expect(CAPABILITIES.manual.refunds).toBe(false);
   expect(providerActions("manual")).not.toContain("refund"); // the invoice row has no Refund button
@@ -32,5 +37,6 @@ test("every provider has a row in the capability matrix, and the manual provider
   expect(manual.key).toBe("manual");
   await expect(manual.createLink({ clientId: 1 } as never, { amountCents: 100, description: "x", contact: { email: null, name: null } }, "k")).rejects.toMatchObject({ code: "NO_PAY_LINKS" });
   expect(await manual.parseWebhook("{}", new Headers(), "", 0)).toBeNull();
-  expect(paymentProvider("stripe")).toBeNull(); // Task 26 builds it
+  expect(paymentProvider("stripe")?.key).toBe("stripe"); // Task 26
+  expect(paymentProvider("square")).toBeNull(); // not built yet
 });

@@ -8,7 +8,9 @@ import { CONNECTOR_KEYS, type ConnectorKey, type Needs, textValue } from "./regi
 type Def = Pick<WorkflowDefinition, "triggers" | "nodes">;
 
 // The client's sending settings (messaging_settings), or null when it has none yet.
-export type Sending = { email_provider: string | null; sms_provider: string | null } | null;
+// payment_provider: the client's default payment provider (payment_settings), where the caller read it (Task 26: a published version
+// depends on its connection).
+export type Sending = { email_provider: string | null; sms_provider: string | null; payment_provider?: string | null } | null;
 
 // What the client has, read by the list: whether email and texts can go (and through which provider its settings name), the A2P status,
 // the other providers, the connectors it set up (a webhook of its own counts for "webhooks") and the placeholderGaps of the workflow.
@@ -39,6 +41,8 @@ export function neededConnectors(def: Def): Needs[] {
   for (const node of actions(def)) {
     const spec = actionSpec(node.kind);
     if (spec?.needs) needs.add(spec.needs);
+    // Task 26: a text that sends the pay link needs a provider that makes one (the invoice chaser)
+    if ((spec?.textFields ?? []).some((field) => placeholderKeys(textValue(node.params, field) ?? "").includes("invoice.pay_link"))) needs.add("payment_provider");
     if (hasFallback(node)) needs.add("email_provider"); // a text's email fallback sends through the email sender (Task 30)
     add(spec?.connector);
   }
@@ -138,12 +142,16 @@ const EMAIL_CONNECTIONS: Record<string, string> = { gmail: "google", microsoft: 
 const NOT_CONNECTIONS = new Set<string>(["core", "webhooks"]);
 
 // The connection providers a version needs (workflow_publish's p_needs; Task 16 flags an invalid one), from the workflow's needs and
-// the client's sending settings. Payments and calendars are added by the tasks that build them (documents are signed in the app, Task 84b).
+// the client's sending settings. Payments (Task 26) name the default provider; calendars are added by the task that builds them (documents are signed in the app, Task 84b).
 export function connectionProviders(needs: Needs[], settings: Sending): string[] {
   const providers = new Set<string>();
   for (const need of needs) {
     if (need === "email_provider") providers.add(EMAIL_CONNECTIONS[settings?.email_provider ?? "gmail"] ?? "google");
     else if (need === "sms_provider") providers.add(settings?.sms_provider ?? "twilio");
+    // Task 26 (carry 9): the default payment provider's connection; Manual has none
+    else if (need === "payment_provider") {
+      if (settings?.payment_provider && settings.payment_provider !== "manual") providers.add(settings.payment_provider);
+    }
     else if ((CONNECTOR_KEYS as readonly string[]).includes(need) && !NOT_CONNECTIONS.has(need)) providers.add(need);
   }
   return [...providers].sort();

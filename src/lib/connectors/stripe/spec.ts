@@ -3,6 +3,7 @@
 // Facts from task-25-verify.md (checked 2026-10-13); rulings EN161–EN164.
 import type Stripe from "stripe";
 import { z } from "zod";
+import type { ConnectorCard } from "@/lib/automation/catalog";
 import { type ActionSpec, defineAction, defineTrigger, type TriggerSpec } from "@/lib/automation/registry";
 import type { BillingStatus } from "@/lib/hq/flags";
 
@@ -83,3 +84,59 @@ export const stripeTriggers: TriggerSpec[] = [
     describe: () => "A client's subscription payment to the agency fails",
   }),
 ];
+
+// ---------------------------------------------------------------- Stripe Connect: the client's own Stripe account (Task 26)
+
+// A client connects the Stripe account it already has through Stripe's OAuth (EN28 11, EN168: the only documented way to attach an
+// existing Standard account; Stripe calls OAuth "not recommended for new platforms", task-26-verify.md row 2). Every link, invoice and
+// refund is made on that account (Stripe-Account header, direct charges): the client pays Stripe's fees to Stripe and Trifecta sets no
+// application fee anywhere (FR66, PR5; rows 40-42). Facts: task-26-verify.md (checked 2026-10-13).
+export const stripeCard: ConnectorCard = {
+  key: "stripe",
+  label: "Stripe",
+  does: "Takes card payments for this client's invoices and payment links on the client's own Stripe account.",
+  // verify row 3: an account another platform controls cannot be connected; Stripe then asks for a new account
+  outsideWait: "First: a Stripe account of the client's own. If another app made that account, Stripe asks you to make a new one here.",
+  billedBy: "Card fees are charged by Stripe to your Stripe account. Trifecta takes no fee.",
+  hiddenForPacks: ["funding", "credit-repair"], // EN3, A7: PY001
+  afterDisconnect: "Disconnected. To remove Trifecta completely, check the connected apps in your Stripe dashboard.",
+};
+
+// The card's status for a connection Stripe stopped (account.application.deauthorized), or a disconnect that did not finish.
+export const STRIPE_INVALID_WORDS: Readonly<Record<string, string>> = {
+  STRIPE_DEAUTHORIZED: "Stripe access was removed in Stripe. Connect again to take payments.",
+  STRIPE_HTTP_401: "Stripe access was removed in Stripe. Connect again to take payments.",
+  STRIPE_DISCONNECTING: "Disconnecting did not finish. Select Disconnect again.",
+};
+
+// The events of the connected-accounts webhook destination (@accounts): the brief's list plus EN168's four.
+export const CONNECT_EVENTS = [
+  "checkout.session.completed",
+  "checkout.session.async_payment_succeeded",
+  "payment_intent.succeeded",
+  "payment_intent.payment_failed",
+  "invoice.paid",
+  "invoice.payment_failed",
+  "invoice.voided",
+  "invoice.marked_uncollectible",
+  "charge.refunded",
+  "charge.dispute.created",
+  "charge.dispute.closed",
+  "account.application.deauthorized",
+] as const;
+
+// Where Stripe's OAuth page sends the owner back: the Connections page with ?connected=stripe or ?error=stripe_<kind>.
+const RETURN_ERRORS = {
+  stripe_state: "That Stripe sign-in expired or was already used, so nothing was saved. Select Connect Stripe to try again.",
+  stripe_denied: "Stripe was not connected: access was not allowed on Stripe's page, so nothing was saved. Select Connect Stripe to try again.",
+  stripe_failed: "Stripe did not finish connecting, so nothing was saved. Select Connect Stripe to try again.",
+  stripe_not_allowed: "Stripe cannot be used for funding or credit repair clients, so nothing was saved.",
+  stripe_in_use: "That Stripe account is already connected to another client here, so nothing was saved. Connect a different Stripe account.",
+} as const;
+export type StripeReturnError = keyof typeof RETURN_ERRORS;
+
+export function stripeReturnNotice(query: { connected?: unknown; error?: unknown }): { kind: "status" | "alert"; text: string } | null {
+  if (query.connected === "stripe") return { kind: "status", text: "Stripe connected." };
+  if (typeof query.error === "string" && Object.hasOwn(RETURN_ERRORS, query.error)) return { kind: "alert", text: RETURN_ERRORS[query.error as StripeReturnError] };
+  return null;
+}

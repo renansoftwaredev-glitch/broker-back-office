@@ -7,7 +7,7 @@ import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type D
 import { googleActions, googleCard, googleTriggers } from "@/lib/connectors/google/spec";
 import { ghlTextingCard } from "@/lib/connectors/ghl-sms/spec";
 import { resendCard } from "@/lib/connectors/resend/spec";
-import { stripeActions, stripeTriggers } from "@/lib/connectors/stripe/spec";
+import { stripeActions, stripeCard, stripeTriggers } from "@/lib/connectors/stripe/spec";
 import { twilioCard } from "@/lib/connectors/twilio/spec";
 import { webhookActions, webhookTriggers } from "@/lib/connectors/webhooks/spec";
 import { paymentActions, paymentTriggers } from "@/lib/payments/spec";
@@ -647,10 +647,10 @@ export const listTriggers = (): TriggerSpec[] => [...TRIGGERS];
 // never in the page (Task 15).
 // `hiddenForPacks`: the packs whose clients never see the card (Task 26's interface; Twilio for funding and credit repair, whose texts go
 // through GoHighLevel only, gate 2a); `afterDisconnect`: the sentence shown after "Disconnect" (EN28 16), and a card with one has the
-// button. Twilio and GoHighLevel texting and Resend email are cards, not step connectors: "Send text" and "Send email" are core steps whose
+// button. Twilio and GoHighLevel texting, Resend email and Stripe (Task 26) are cards, not step connectors: "Send text" and "Send email" are core steps whose
 // sender the sending settings name (Tasks 27, 70 and 58).
 export type ConnectorCard = {
-  key: ConnectorKey | "webhooks_in" | "webhooks_out" | "twilio" | "ghl" | "resend";
+  key: ConnectorKey | "webhooks_in" | "webhooks_out" | "twilio" | "ghl" | "resend" | "stripe";
   label: string;
   does: string;
   outsideWait: string | null;
@@ -665,4 +665,5 @@ export const CONNECTOR_CARDS: readonly ConnectorCard[] = [
   twilioCard,
   ghlTextingCard,
   resendCard,
+  stripeCard,
 ];

@@ -161,3 +161,23 @@ async function refreshAccess(db: ScopedDb): Promise<string> {
   }
 }
 
+
+/**
+ * Disconnect (Task 26; Task 20's carry: the refresh token otherwise stays valid at Google): the saved refresh token is revoked at Google's
+ * revoke endpoint, read from Vault for this one call, before the connection and its secret are deleted. Best effort: the caller logs a
+ * failure by code and deletes anyway. No token or answer leaves this function.
+ */
+export async function revokeGoogle(db: ScopedDb): Promise<void> {
+  const { data: connection, error } = await db.select("connections", "vault_secret_name").eq("provider", "google").maybeSingle();
+  if (error) throw new DbError("read the Google connection", error.code);
+  const name = (connection as { vault_secret_name: string | null } | null)?.vault_secret_name;
+  if (!name) return;
+  const { data: secret, error: readError } = await db.rpc("connection_secret_read", { p_name: name });
+  if (readError) throw new DbError("read the Google token", readError.code);
+  if (!secret) return;
+  await providerFetch("google", googleUrl(TOKENS, "/revoke"), {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ token: secret }),
+  });
+}

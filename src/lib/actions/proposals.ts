@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { ProviderError } from "@/lib/automation/errors";
 import { stripeClient, stripeConfigured } from "@/lib/connectors/stripe/client";
-import { setupFeeLink } from "@/lib/connectors/stripe/platform";
+import { retireSetupFeeLink, setupFeeLink } from "@/lib/connectors/stripe/platform";
 import { NO_STRIPE_PACKS } from "@/lib/payments/provider";
 import { buildProposal, factsCheck } from "@/lib/proposals/build";
 import { CATALOG } from "@/lib/proposals/catalog";
@@ -47,6 +47,7 @@ const LINK_FAILED = "The payment link could not be made, so nothing was sent. Tr
 const NOT_AGENCY_CLIENT =
   "Card payments go to the agency's own account, so they are offered only on proposals made in the agency's own client. Untick the payment button to send without it.";
 const LINK_BUSY = "Stripe is still making the payment link, so nothing was sent. Press Send proposal again in a moment.";
+const OLD_LINK_ON = "The earlier version's payment link could not be turned off, so nothing was sent. Try again in a minute.";
 
 // Saves the deal's draft, making the proposal on the first save. The author is the session's user, never the input.
 export async function saveProposalDraft(input: { client_id: number; opportunity_id: number; draft: ProposalDraft }): Promise<ActionResult<{ id: number }>> {
@@ -89,10 +90,23 @@ export async function sendProposal(input: {
     if (!draft.success) throw fail("Open the editor and save the proposal again.");
     const [packs, offer] = await Promise.all([loadRoiPacks(supabase), loadOffer(supabase, row.clients.agency_id)]);
     const pack = packs.find((p) => p.key === draft.data.pack_key) ?? null;
-    const build = (payUrl: string | null) =>
-      buildProposal({ number: row.id, draft: draft.data, pack, offer, agencyName: row.clients.agencies.name, catalog: CATALOG, modules: MODULES, today, payUrl });
+    const build = (pay: { id: string; url: string } | null) =>
+      buildProposal({ number: row.id, draft: draft.data, pack, offer, agencyName: row.clients.agencies.name, catalog: CATALOG, modules: MODULES, today, payUrl: pay?.url ?? null, payLinkId: pay?.id ?? null });
     let { content, blockers } = build(null);
     if (blockers[0] || !content) throw fail(blockers[0] ?? "Open the editor and save the proposal again.");
+    // carry 12 (Task 25 review M4): the newest version sent so far loses its payment link before a new version is made, so a superseded
+    // version can no longer be paid; if Stripe cannot turn it off, nothing is sent
+    const { data: newest, error: newestError } = await supabase.from("proposal_versions").select("content").eq("proposal_id", row.id).order("version", { ascending: false }).limit(1).maybeSingle();
+    if (newestError) throw dbFailure(newestError, "read the proposal's versions");
+    if (newest && stripeConfigured()) {
+      try {
+        await retireSetupFeeLink(stripeClient(), row.id, newest.content);
+      } catch (error) {
+        const code = error instanceof ProviderError ? error.code : "UNEXPECTED";
+        console.error("proposal payment link not turned off", { code, proposalId: row.id });
+        throw fail(code === "STRIPE_KEY_IN_USE" || code === "STRIPE_LOCKED" ? LINK_BUSY : OLD_LINK_ON);
+      }
+    }
     if (data.take_payment) {
       const cents = content.options?.a.prices.setup_all ?? 0;
       // review M5 (EN167): Trifecta's Stripe account takes payment only for the agency's own client for alerts, never another client's
@@ -102,7 +116,7 @@ export async function sendProposal(input: {
       // the version this send will be (proposal_send numbers it the same way); a repeat of a send that failed makes the same link
       const { data: last, error: versionError } = await supabase.from("proposal_versions").select("version").eq("proposal_id", row.id).order("version", { ascending: false }).limit(1);
       if (versionError) throw dbFailure(versionError, "read the proposal's versions");
-      let url: string;
+      let url: { id: string; url: string };
       try {
         url = await setupFeeLink(stripeClient(), row.id, (last?.[0]?.version ?? 0) + 1, cents);
       } catch (error) {

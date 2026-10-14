@@ -307,10 +307,13 @@ const signingSend: Executor = async (ctx, node, key, step) => {
 
 // ---------------------------------------------------------------- payments (Task 24)
 
-// The client's default provider (a test hands in its own registry), or NO_PAYMENT_PROVIDER: never a fallback to another provider.
-async function payProvider(ctx: StepContext) {
+// The client's default provider (a test hands in its own registry): never a fallback to another provider. None the client may use now
+// (its connection gone, Task 26) is CONNECTION_MISSING (Task 9). The step names the provider's connection, so a call it refuses for access
+// (Stripe access removed) marks that connection and holds the step with CONNECTION_INVALID until the owner connects again.
+async function payProvider(ctx: StepContext, step: ExecutorStep) {
   const provider = await (ctx.providers.payments ?? paymentRegistry).forClient(ctx.db, ctx.client.packKey);
-  if (!provider) throw new ProviderError("NO_PAYMENT_PROVIDER", 400, false, null);
+  if (!provider) throw new ProviderError("CONNECTION_MISSING", 400, false, null);
+  if (provider.key !== "manual") step.connection = provider.key;
   return provider;
 }
 const payContext = (ctx: StepContext): PayContext => ({ clientId: ctx.run.client_id, db: ctx.db });
@@ -333,14 +336,14 @@ async function runDeal(ctx: StepContext): Promise<{ id: number; value_cents: num
 // is kept as the client's invoice (an unlinked invoice it was made for takes it; otherwise a payment-link invoice of the run's contact and
 // deal), so its payment finds the deal (payment_record). {{invoice.pay_link}} reads vars.pay_link (step.ts keeps none for a status-only
 // client, EN10: the run's invoice still carries the link).
-const createLink: Executor = async (ctx, node, key) => {
+const createLink: Executor = async (ctx, node, key, step) => {
   if (ctx.client.packKey === "credit-repair") throw new ProviderError("CREDIT_REPAIR_CHARGE_ONLY", 400, false, null);
   const { amount, description } = node.params as { amount: PayAmount; description: string };
   const invoice = amount === "invoice_total" ? await loadInvoice(ctx.db, ctx.run) : null;
   const deal = amount === "invoice_total" ? null : await runDeal(ctx);
   const cents = typeof amount === "object" ? amount.cents : amount === "invoice_total" ? (invoice?.total_cents ?? 0) : (deal?.value_cents ?? 0);
   if (cents <= 0) throw new ProviderError("NO_AMOUNT", 400, false, null);
-  const provider = await payProvider(ctx);
+  const provider = await payProvider(ctx, step);
   let contact: { email: string | null; name: string | null } = { email: null, name: null };
   if (ctx.run.contact_id !== null) {
     const { data, error } = await ctx.db.select("contacts", "first_name, last_name, email").eq("id", ctx.run.contact_id).maybeSingle();
@@ -353,7 +356,10 @@ const createLink: Executor = async (ctx, node, key) => {
     const { error } = await ctx.db.update("invoices", { provider: provider.key, provider_invoice_id: link.providerInvoiceId, hosted_url: link.url }).eq("id", invoice.id);
     if (error) throw new DbError("keep the payment link", error.code);
   } else {
-    const { error } = await ctx.db.upsert(
+    // EN160a: a retry finds the invoice its first try kept (by provider and the provider's id) before inserting, so it takes no number
+    const { data: kept, error: keptError } = await ctx.db.select("invoices", "id").eq("provider", provider.key).eq("provider_invoice_id", link.providerInvoiceId).maybeSingle();
+    if (keptError) throw new DbError("find the payment link", keptError.code);
+    const { error } = kept ? { error: null } : await ctx.db.upsert(
       "invoices",
       {
         contact_id: ctx.run.contact_id,
@@ -375,7 +381,7 @@ const createLink: Executor = async (ctx, node, key) => {
 
 // "Refund the payment": the newest counted payment of the run's invoice, refunded in full for what is left, through its own provider when
 // that provider refunds (CAPABILITIES) and is the client's provider now. The provider's webhook then records the refund (payment_record).
-const refundPayment: Executor = async (ctx, _node, key) => {
+const refundPayment: Executor = async (ctx, _node, key, step) => {
   const invoice = await loadInvoice(ctx.db, ctx.run);
   if (!invoice) throw new ProviderError("NO_INVOICE", 400, false, null);
   const { data, error } = await ctx.db
@@ -388,7 +394,7 @@ const refundPayment: Executor = async (ctx, _node, key) => {
   if (error) throw new DbError("read the payment", error.code);
   const payment = data as { provider: string; provider_payment_id: string; amount_cents: number; refunded_cents: number } | null;
   if (!payment) throw new ProviderError("NO_PAYMENT", 400, false, null);
-  const provider = await payProvider(ctx);
+  const provider = await payProvider(ctx, step);
   if (provider.key !== payment.provider || !provider.refund || !isPaymentProvider(provider.key) || !CAPABILITIES[provider.key].refunds)
     throw new ProviderError("REFUND_NOT_SUPPORTED", 400, false, null);
   await provider.refund(payContext(ctx), payment.provider_payment_id, payment.amount_cents - payment.refunded_cents, key);

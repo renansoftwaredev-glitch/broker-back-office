@@ -8,7 +8,7 @@ const ctx = (): PlaceholderContext => ({
   contact: { first_name: "Ana", last_name: "Ruiz", email: "ana@example.com" },
   opportunity: { name: "Kitchen remodel", value_cents: 1250000 },
   appointment: { starts_at: "2026-10-13T14:00:00Z" },
-  invoice: { hosted_url: "https://invoice.example/i/123" },
+  invoice: { hosted_url: "https://invoice.example/i/123", number: "INV-0007" },
   owner: { name: "Maria Lopez" },
   drafts: {},
   event: {},
@@ -35,6 +35,7 @@ describe("PLACEHOLDERS", () => {
         "opportunity.name",
         "opportunity.value",
         "invoice.pay_link",
+        "invoice.number", // Task 26
         "review.link", // Task 21
         "unsubscribe.link", // Task 21
       ].sort(),
@@ -65,6 +66,7 @@ describe("PLACEHOLDERS", () => {
       "opportunity.value": "$12,500.00",
       "appointment.when": "Tue, Oct 13 at 9:00 AM",
       "invoice.pay_link": "https://invoice.example/i/123",
+      "invoice.number": "INV-0007",
       "review.link": "https://app.example/r/eyJjIjoxLCJrIjoyfQ.tag",
       "unsubscribe.link": "https://app.example/u/eyJjIjoxLCJrIjoyfQ.tag",
     };

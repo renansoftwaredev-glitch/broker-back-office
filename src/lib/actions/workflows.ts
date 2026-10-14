@@ -262,10 +262,13 @@ export async function publishWorkflow(input: { id: number; base_updated_at: stri
 
     const { data: settings, error: settingsError } = await supabase.from("messaging_settings").select("email_provider, sms_provider").eq("client_id", row.client_id).maybeSingle();
     if (settingsError) throw dbFailure(settingsError, "read the sending settings");
+    // Task 26 (carry 9): the default payment provider's connection joins what the version needs
+    const { data: payment, error: paymentError } = await supabase.from("payment_settings").select("default_provider").eq("client_id", row.client_id).maybeSingle();
+    if (paymentError) throw dbFailure(paymentError, "read the payment settings");
     const { data: version, error } = await supabase.rpc("workflow_publish", {
       p_workflow_id: data.id,
       p_expected_updated_at: row.updated_at,
-      p_needs: connectionProviders(neededConnectors(strict.def), settings),
+      p_needs: connectionProviders(neededConnectors(strict.def), { email_provider: settings?.email_provider ?? null, sms_provider: settings?.sms_provider ?? null, payment_provider: payment?.default_provider ?? null }),
     });
     if (error) throw dbFailure(error, "publish the workflow");
     return { ok: true, data: { version, updated_at: await readStamp(supabase, data.id) } };

@@ -308,9 +308,10 @@ export async function loadAppointmentById(db: Db, clientId: number, id: number):
   return (data as RunAppointment | null) ?? null;
 }
 
-const INVOICE_COLUMNS = "id, contact_id, opportunity_id, provider, provider_invoice_id, kind, status, total_cents, amount_paid_cents, due_on, hosted_url";
+const INVOICE_COLUMNS = "id, number, contact_id, opportunity_id, provider, provider_invoice_id, kind, status, total_cents, amount_paid_cents, due_on, hosted_url";
 export type RunInvoice = {
   id: number;
+  number: string | null; // INV-0001 (Task 26: {{invoice.number}})
   contact_id: number | null;
   opportunity_id: number | null;
   provider: string;

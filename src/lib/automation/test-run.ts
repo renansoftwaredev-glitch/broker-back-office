@@ -68,6 +68,7 @@ const NO_EVENT: Record<string, string> = {
   "appointment.cancelled": "Not cancelled",
   "appointment.reschedule_requested": "No request for a new time",
   "payment.disputed": "No dispute",
+  "invoice.voided": "Not voided",
 };
 const EVENT_WORDS: Record<string, string> = {
   "message.replied": "a reply",
@@ -80,6 +81,7 @@ const EVENT_WORDS: Record<string, string> = {
   "appointment.cancelled": "a cancellation",
   "appointment.reschedule_requested": "a request for a new time",
   "payment.disputed": "a dispute",
+  "invoice.voided": "the invoice to be voided",
 };
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);

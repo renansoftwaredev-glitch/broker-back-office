@@ -6,6 +6,7 @@ import { isStatusOnly } from "@/lib/automation/content";
 import { deliveryWords } from "@/lib/automation/describe";
 import { type AuthMode, mappingSchema, PRESETS } from "@/lib/automation/webhooks";
 import { googleReturnNotice } from "@/lib/connectors/google/spec";
+import { stripeReturnNotice } from "@/lib/connectors/stripe/spec";
 import { EMAIL_PROVIDER_WORDS, emailSenderChoices } from "@/lib/connectors/resend/spec";
 import { A2P_STATUSES, type A2pStatus } from "@/lib/connectors/twilio/a2p-checks";
 import { getClient, getClientPowers, getUserId, one, parseId, row, rows } from "@/lib/data/load";
@@ -17,7 +18,8 @@ const isA2pStatus = (value: string): value is A2pStatus => (A2P_STATUSES as read
 
 // A client's connections (engine Task 15): the connection cards, its webhooks, its sending rules, pausing its workflows, and the links its
 // messages carry. Every member who reaches the client reads all of it; owners and admins change it (EF21). The Google sign-in comes back
-// here with ?connected=google or ?error=<kind> (Task 20): the words for it are shown at the top, and any other value shows nothing.
+// here with ?connected=google or ?error=<kind> (Task 20), Stripe with ?connected=stripe or ?error=stripe_<kind> (Task 26): the words for it
+// are shown at the top, and any other value shows nothing.
 
 // The defaults the gate reads when a client has no sending settings yet (messaging_settings' column defaults).
 const DEFAULT_RULES: SendingRules = { quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 3, sms_per_day: 5, hold_all: false, held_workflow_ids: [], sms_provider: "twilio", email_provider: null };
@@ -33,7 +35,8 @@ const addressOf = (publicId: string) => {
 
 export default async function ConnectionsPage({ params, searchParams }: PageProps<"/clients/[clientId]/settings/connections">) {
   const clientId = parseId((await params).clientId);
-  const returned = googleReturnNotice(await searchParams);
+  const query = await searchParams;
+  const returned = googleReturnNotice(query) ?? stripeReturnNotice(query); // Google (Task 20) or Stripe (Task 26) sent the owner back
   const supabase = await createServerSupabase();
   const [client, powers, userId, links, connections, endpoints, settings, workflows, numbers, ghl] = await Promise.all([
     getClient(clientId),

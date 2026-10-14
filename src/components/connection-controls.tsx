@@ -1,0 +1,107 @@
+"use client";
+
+import { unstable_rethrow, useRouter } from "next/navigation";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { FormError } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { useSubmit } from "@/components/use-submit";
+import { disconnectProvider, startStripeConnect } from "@/lib/actions/connections";
+
+// "Connect Stripe" on the Stripe card (engine Task 26), for owners and admins: the first of two clicks. The action sends the browser to
+// Stripe's own page (the second click is Stripe's Connect) and answers only when it refuses, in words shown here. Its redirect is Next's
+// to finish, so it is rethrown inside the transition rather than read as a failure (as GoogleConnect).
+export function StripeConnect({ clientId, again }: { clientId: number; again: boolean }) {
+  const errorId = useId();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setPending(true);
+    try {
+      const refused = await startStripeConnect({ client_id: clientId });
+      if (!refused.ok) setError(refused.error);
+    } catch (thrown) {
+      unstable_rethrow(thrown); // the redirect to Stripe's page
+      setError("Could not reach the server. Check your connection and try again.");
+    }
+    setPending(false);
+  }
+
+  return (
+    <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2">
+      <div>
+        <Button type="submit" disabled={pending} aria-describedby={error ? errorId : undefined}>
+          {pending ? "Opening Stripe…" : again ? "Connect Stripe again" : "Connect Stripe"}
+        </Button>
+      </div>
+      <FormError id={errorId} message={error} />
+    </form>
+  );
+}
+
+// "Disconnect" with a confirm (EN28 16), for owners and admins, on a card that has no controls of its own for it (Google, Stripe): one
+// button, then "Yes, disconnect <name>". After it the button goes with the connection; the card's one sentence on what to check at the
+// provider stays here and takes focus (WCAG 2.4.3), so this control stays mounted while the page refreshes.
+export function DisconnectControl({ clientId, provider, name, connected, question }: { clientId: number; provider: string; name: string; connected: boolean; question: string }) {
+  const router = useRouter();
+  const { formRef, busy, error, submit } = useSubmit();
+  const [notice, setNotice] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const errorId = useId();
+  const yesRef = useRef<HTMLButtonElement>(null);
+  const disconnectRef = useRef<HTMLButtonElement>(null);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  const asked = useRef(false);
+  useEffect(() => {
+    if (confirming) yesRef.current?.focus();
+    else if (asked.current) disconnectRef.current?.focus();
+  }, [confirming]);
+  const described = error ? errorId : undefined;
+
+  async function disconnect() {
+    const done = await submit(() => disconnectProvider({ client_id: clientId, provider }));
+    if (!done) return setConfirming(false);
+    asked.current = false;
+    setConfirming(false);
+    setNotice(done.message);
+    noticeRef.current?.focus();
+    router.refresh();
+  }
+
+  return (
+    <form ref={formRef} method="post" onSubmit={(event) => event.preventDefault()} noValidate className="flex flex-col gap-2" aria-label={`${name} connection`}>
+      {connected && !confirming && (
+        <div>
+          <Button
+            ref={disconnectRef}
+            type="button"
+            variant="outline"
+            disabled={busy}
+            aria-describedby={described}
+            onClick={() => {
+              asked.current = true;
+              setConfirming(true);
+            }}
+          >
+            Disconnect
+          </Button>
+        </div>
+      )}
+      {connected && confirming && (
+        <div className="flex flex-col gap-2">
+          <p className="text-sm">{question}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button ref={yesRef} type="button" variant="destructive" disabled={busy} onClick={disconnect} aria-describedby={described}>
+              Yes, disconnect {name}
+            </Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirming(false)}>Cancel</Button>
+          </div>
+        </div>
+      )}
+      <FormError id={errorId} message={error} />
+      <p ref={noticeRef} tabIndex={-1} role="status" className="min-h-5 text-sm outline-none">{notice}</p>
+    </form>
+  );
+}

@@ -5,7 +5,7 @@
 // row themselves. Payments go through the database's own functions (payment_record_manual, payment_void_manual) in the member's name.
 import { z } from "zod";
 import { isStatusOnly } from "@/lib/automation/content";
-import { DbError } from "@/lib/automation/errors";
+import { DbError, ProviderError } from "@/lib/automation/errors";
 import { MAX_VALUE_CENTS, formatMoney, toCents } from "@/lib/money";
 import { PAYMENT_PROVIDERS, PROVIDER_NAMES } from "@/lib/payments/capabilities";
 import { paymentProvidersFor, paymentRegistry } from "@/lib/payments/provider";
@@ -73,14 +73,14 @@ export async function createInvoice(input: {
     } catch (error) {
       throw dbFailure({ code: error instanceof DbError ? error.code : undefined }, "read the payment settings");
     }
-    // ponytail: Manual only; a provider's hosted invoice (createInvoice) comes with the first provider that has one (Stripe, Task 26)
-    if (provider?.key !== "manual") throw fail(NOT_CONNECTED);
+    if (!provider || (provider.key !== "manual" && !provider.createInvoice)) throw fail(NOT_CONNECTED);
+    const hosted = provider.key !== "manual";
     const { data: row, error } = await db
       .insert("invoices", {
         contact_id: data.contact_id,
         opportunity_id: data.opportunity_id ?? null,
-        provider: "manual",
-        status: "open",
+        provider: provider.key,
+        status: hosted ? "draft" : "open", // a hosted invoice is open once the provider made its page (below)
         kind: "invoice",
         total_cents: data.amount,
         due_on: data.due_on,
@@ -90,8 +90,41 @@ export async function createInvoice(input: {
       .select("id")
       .single();
     if (error) throw dbFailure(error, "make the invoice");
-    return { ok: true, data: { id: (row as { id: number }).id } };
+    const id = (row as { id: number }).id;
+    if (hosted) await hostInvoice(db, data.client_id, id, provider, { amountCents: data.amount, description: data.description, dueOn: data.due_on ?? null, contactId: data.contact_id });
+    return { ok: true, data: { id } };
   });
+}
+
+// Task 26: the provider's own hosted invoice (Stripe, on the client's own account) for our invoice row: its page becomes the row's pay link,
+// its number goes to provider_number (EN169; ours stays the only number), and the row opens. The key is the row's, so a repeat of the
+// same row makes nothing twice. If the provider makes nothing, the draft row is removed and the member is told in words.
+// ponytail: a removed draft leaves a gap in the INV- numbers; a retry queue would keep them dense if gaps ever matter.
+async function hostInvoice(
+  db: ReturnType<typeof scopedDb>,
+  clientId: number,
+  id: number,
+  provider: NonNullable<Awaited<ReturnType<typeof paymentRegistry.forClient>>>,
+  input: { amountCents: number; description: string; dueOn: string | null; contactId: number },
+) {
+  try {
+    const { data: who, error: whoError } = await db.select("contacts", "first_name, last_name, email").eq("id", input.contactId).maybeSingle();
+    if (whoError) throw new DbError("read the contact", whoError.code);
+    const person = who as { first_name: string | null; last_name: string | null; email: string | null } | null;
+    const contact = { email: person?.email?.trim() || null, name: [person?.first_name, person?.last_name].filter(Boolean).join(" ").trim() || null };
+    const made = await provider.createInvoice!({ clientId, db }, { amountCents: input.amountCents, description: input.description, dueOn: input.dueOn, contact }, `invoice:${clientId}:${id}`);
+    const { error } = await db
+      .update("invoices", { provider_invoice_id: made.providerInvoiceId, hosted_url: made.url, provider_number: made.number || null, status: "open" })
+      .eq("id", id);
+    if (error) throw new DbError("keep the invoice's page", error.code);
+  } catch (failure) {
+    await db.delete("invoices").eq("id", id).eq("status", "draft");
+    const code = failure instanceof ProviderError ? failure.code : failure instanceof DbError ? "DB" : "UNEXPECTED";
+    console.error("invoice: not hosted", { code, clientId, invoiceId: id });
+    if (code === "CONNECTION_MISSING") throw fail(NOT_CONNECTED);
+    if (code === "STRIPE_DEAUTHORIZED" || code === "STRIPE_DISCONNECTING") throw fail(`${PROVIDER_NAMES[provider.key]} access was removed. Connect it again on the Connections page.`);
+    throw fail(`${PROVIDER_NAMES[provider.key]} did not make the invoice, so nothing was saved. Try again in a minute.`);
+  }
 }
 
 // ---------------------------------------------------------------- payments

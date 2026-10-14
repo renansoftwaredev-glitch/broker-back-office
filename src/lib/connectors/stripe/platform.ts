@@ -8,7 +8,6 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type Stripe from "stripe";
 import { DbError } from "@/lib/automation/errors";
 import type { Database } from "@/lib/database.types";
-import { NO_STRIPE_PACKS } from "@/lib/payments/provider";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { stripeFailure } from "./client";
 import { stripeAddon, stripeStatusWord } from "./spec";
@@ -88,6 +87,10 @@ async function applySubscription(admin: SupabaseClient<Database>, stripe: Stripe
 // async_payment_succeeded). The payment is keyed on the session id, so two events for one payment record it once; its invoice (the
 // payment link's, in the proposal's client on its deal) is looked up by provider and link id before one is made, so a retried event uses
 // no invoice number (carry 6, EN160a). payment_record then marks the invoice paid and moves the deal to won.
+// Task 26 (carry 20, EN174): money Stripe took is never dropped. The payment is recorded against the proposal's own client whenever one
+// of its versions offered this very link (its pay action's link_id), even if the agency chose another client for alerts since. A session
+// for a link no version offered is logged (codes and ids) and thrown, so the event stays retryable and the error is seen.
+const MAX_VERSIONS = 50; // [A] versions read to find the one that offered the link
 async function recordProposalPayment(admin: SupabaseClient<Database>, stripe: Stripe, sessionId: string): Promise<void> {
   const session = await call(() => stripe.checkout.sessions.retrieve(sessionId));
   if (session.payment_status !== "paid") return;
@@ -98,18 +101,19 @@ async function recordProposalPayment(admin: SupabaseClient<Database>, stripe: St
   // the one cross-client lookup: the proposal by the id Trifecta put on its own link
   const { data: proposal, error } = await admin
     .from("proposals")
-    .select("id, client_id, opportunity_id, clients(deleted_at, pack_key, agencies!clients_agency_id_fkey(alert_client_id)), opportunities(contact_id)")
+    .select("id, client_id, opportunity_id, opportunities(contact_id), proposal_versions(version, content)")
     .eq("id", Number(proposalId))
+    .order("version", { referencedTable: "proposal_versions", ascending: false })
+    .limit(MAX_VERSIONS, { referencedTable: "proposal_versions" })
     .maybeSingle();
   if (error) throw new DbError("find the proposal", error.code);
-  // review M5: only the agency's own client for alerts takes payment into Trifecta's account (sendProposal makes no link elsewhere)
-  if (
-    !proposal ||
-    proposal.clients.deleted_at !== null ||
-    proposal.clients.agencies.alert_client_id !== proposal.client_id ||
-    (NO_STRIPE_PACKS as readonly string[]).includes(proposal.clients.pack_key ?? "")
-  )
-    return;
+  // review M5 still holds at send time (sendProposal makes links only in the agency's own client); here the version that offered the link
+  // decides, so a payment already taken is recorded wherever its proposal lives
+  const offered = (proposal?.proposal_versions ?? []).some((v) => payLinkOf(v.content) === link);
+  if (!proposal || !offered) {
+    console.error("stripe platform: a paid session for a link no proposal version offered", { code: "STRIPE_LINK_UNKNOWN", proposalId, sessionId });
+    throw new DbError("match the payment to its proposal", "STRIPE_LINK_UNKNOWN");
+  }
   const db = scopedDb(admin, proposal.client_id);
   const { data: invoice, error: invoiceError } = await db.select("invoices", "id").eq("provider", "stripe").eq("provider_invoice_id", link).maybeSingle();
   if (invoiceError) throw new DbError("find the setup fee's invoice", invoiceError.code);
@@ -137,13 +141,32 @@ async function recordProposalPayment(admin: SupabaseClient<Database>, stripe: St
   if (payError) throw new DbError("record the setup fee", payError.code);
 }
 
+// The pay action's Payment Link id in a version's content, if it has one.
+function payLinkOf(content: unknown): string | null {
+  const actions = (content as { next_steps?: { actions?: { kind?: string; link_id?: unknown }[] } } | null)?.next_steps?.actions ?? [];
+  const pay = actions.find((a) => a.kind === "pay");
+  return typeof pay?.link_id === "string" ? pay.link_id : null;
+}
+
+/**
+ * Task 25 review M4 (carry 12): a proposal sent again as a new version turns off the earlier version's payment link, so only the newest
+ * version can be paid. Only a link Trifecta made for this proposal (its metadata says so) is turned off, whatever a stored version holds.
+ */
+export async function retireSetupFeeLink(stripe: Stripe, proposalId: number, content: unknown): Promise<void> {
+  const linkId = payLinkOf(content);
+  if (!linkId || !/^plink_[A-Za-z0-9]{1,250}$/.test(linkId)) return;
+  const link = await call(() => stripe.paymentLinks.retrieve(linkId));
+  if (link.metadata?.proposal_id !== String(proposalId) || !link.active) return;
+  await call(() => stripe.paymentLinks.update(linkId, { active: false }, { idempotencyKey: `proposal:${proposalId}:${linkId}:off` }));
+}
+
 /**
  * The setup fee's payment link for one version of a proposal (EN162): one inline one-time price (no Price object, nothing metered, FR66),
  * paid once at most, the proposal's id in its metadata (copied to its Checkout Session, verify row 33). The idempotency key is the version's
  * and the amount's (EN162 as amended by EN167, review M3): a repeat of the same send gets the same link, and a fee edited after a failed
  * send gets a new one instead of Stripe's refusal of a key with other parameters (verify rows 35–36).
  */
-export async function setupFeeLink(stripe: Stripe, proposalId: number, version: number, cents: number): Promise<string> {
+export async function setupFeeLink(stripe: Stripe, proposalId: number, version: number, cents: number): Promise<{ id: string; url: string }> {
   const link = await call(() =>
     stripe.paymentLinks.create(
       {
@@ -154,5 +177,5 @@ export async function setupFeeLink(stripe: Stripe, proposalId: number, version: 
       { idempotencyKey: `proposal:${proposalId}:v${version}:${cents}:link` },
     ),
   );
-  return link.url;
+  return { id: link.id, url: link.url };
 }

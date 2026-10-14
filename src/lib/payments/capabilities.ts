@@ -36,7 +36,9 @@ const NOTHING: Capabilities = {
 // Manual is a record of cash, a check or another offline payment: no link, no hosted invoice, nothing to refund through a provider.
 export const CAPABILITIES: Record<PaymentProviderKey, Capabilities> = {
   manual: NOTHING,
-  stripe: NOTHING, // Task 26
+  // Task 26, what Trifecta does through Stripe today (task-26-verify.md rows 33, 36, 38): links, hosted invoices, full and partial refunds.
+  // Subscriptions, saved-card retries and the rest come with their own tasks, so they stay false until built.
+  stripe: { ...NOTHING, links: true, invoices: true, refunds: true, partialRefunds: true },
   square: NOTHING, // Task 39
   paypal: NOTHING, // Task 40
   authorize_net: NOTHING, // Task 41

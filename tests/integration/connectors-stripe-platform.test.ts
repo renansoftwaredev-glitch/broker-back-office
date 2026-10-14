@@ -252,7 +252,7 @@ test("a proposal sent with take payment carries a pay action, and paying moves t
 
   // review M3 (EN167): an earlier send at another fee made its link and then failed; the fee was edited since. The key carries the amount,
   // so this send makes a new link instead of meeting Stripe's refusal of the same key with other parameters (verify row 36).
-  const orphan = await setupFeeLink(stripeClient(), proposalId, 1, 199_900);
+  const orphan = (await setupFeeLink(stripeClient(), proposalId, 1, 199_900)).url;
 
   // carry 4: Stripe still holding the key (409 idempotency_key_in_use) is "try again", and nothing is sent
   const busy = { status: 409, body: { error: { type: "idempotency_error", code: "idempotency_key_in_use", message: "in use" } } };
@@ -281,7 +281,7 @@ test("a proposal sent with take payment carries a pay action, and paying moves t
   expect(stripe.requests.filter((r) => r.path === "/v1/payment_links" && r.idempotencyKey === `proposal:${proposalId}:v1:250000:link`).length).toBeGreaterThan(0);
   const [version] = ok(await admin.from("proposal_versions").select("version, content").eq("proposal_id", proposalId), "read the version");
   const content = version!.content as unknown as ProposalContent;
-  expect(content.next_steps.actions[0]).toEqual({ kind: "pay", label: "Pay the setup fee", url: link!.url });
+  expect(content.next_steps.actions[0]).toEqual({ kind: "pay", label: "Pay the setup fee", url: link!.url, link_id: link!.id });
 
   // a delayed method completes unpaid (EN162): nothing is recorded until it succeeds
   const cs = sid("cs_test");
@@ -312,4 +312,63 @@ test("no price Trifecta creates is metered", () => {
     expect(Object.keys(price).some((k) => k.startsWith("recurring"))).toBe(false);
   }
   expect(stripe.requests.filter((r) => /meter|usage_record/.test(r.path))).toEqual([]);
+});
+
+// Task 26, carry 20 (EN174): money Stripe took is never dropped. The payment goes to the proposal's own client whenever one of its versions
+// offered that link, even after the agency chose another client for alerts; a paid session for a link no version offered answers 500 (Stripe
+// tries again) and logs codes and ids only.
+// The agency's own client for alerts, made for one test (its own Sales pipeline), and put back to hq after it.
+async function alertClient(name: string): Promise<number> {
+  const id = (await fx.client(`${name} ${randomUUID().slice(0, 6)}`, { connect: false })).id;
+  ok(await admin.from("agencies").update({ alert_client_id: id }).eq("id", fx.agencyId).select("id"), "choose the alert client");
+  return id;
+}
+
+test("a paid setup fee is recorded on the proposal's own client even after the alert client changed; an unknown link stays retryable", async () => {
+  ok(await admin.from("agency_offer").upsert({ agency_id: fx.agencyId, ...offer } as never, { onConflict: "agency_id" }).select("agency_id"), "save the plans and prices");
+  const own = await alertClient("Stripe HQ carry 20");
+  const { proposalId } = await proposalDeal(own);
+  const sent = await sendProposal({ proposal_id: proposalId, valid_until: addDays(localDate(new Date(), "UTC"), 10), take_payment: true });
+  if (!sent.ok) throw new Error(sent.error);
+  const link = [...stripe.links.values()].find((l) => l.metadata.proposal_id === String(proposalId))!;
+  ok(await admin.from("agencies").update({ alert_client_id: hq }).eq("id", fx.agencyId).select("id"), "choose another alert client");
+  try {
+    const cs = sid("cs_test");
+    stripe.sessions.set(cs, { id: cs, object: "checkout.session", payment_status: "paid", status: "complete", amount_total: 250_000, metadata: { proposal_id: String(proposalId) }, payment_link: link.id });
+    expect((await deliver(event("checkout.session.completed", { id: cs, object: "checkout.session" }))).status).toBe(200);
+    expect(ok(await admin.from("payments").select("provider_payment_id").eq("client_id", own).eq("provider_payment_id", cs), "read the payment")).toHaveLength(1);
+
+    const logged: unknown[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
+    const stray = sid("cs_test");
+    stripe.sessions.set(stray, { id: stray, object: "checkout.session", payment_status: "paid", status: "complete", amount_total: 250_000, metadata: { proposal_id: String(proposalId) }, payment_link: sid("plink") });
+    const strayEvent = event("checkout.session.completed", { id: stray, object: "checkout.session" });
+    expect((await deliver(strayEvent)).status).toBe(500);
+    spy.mockRestore();
+    expect(ok(await admin.from("payments").select("id").eq("provider_payment_id", stray), "read the payments")).toEqual([]);
+    expect(JSON.stringify(logged)).toContain("STRIPE_LINK_UNKNOWN");
+    const { data: seen } = await admin.rpc("stripe_event_seen", { p_event_id: strayEvent.id });
+    expect(seen).toBe(false); // not marked done: Stripe sends it again
+  } finally {
+    ok(await admin.from("agencies").update({ alert_client_id: hq }).eq("id", fx.agencyId).select("id"), "put the alert client back");
+  }
+});
+
+// Task 26, carry 12 (Task 25 review M4): a proposal sent again turns off the earlier version's payment link, so only the newest version can
+// be paid; a version sent without payment turns off the one before it too.
+test("a new version of a proposal turns off the earlier version's payment link", async () => {
+  ok(await admin.from("agency_offer").upsert({ agency_id: fx.agencyId, ...offer } as never, { onConflict: "agency_id" }).select("agency_id"), "save the plans and prices");
+  const own = await alertClient("Stripe HQ carry 12");
+  const { proposalId } = await proposalDeal(own);
+  const validUntil = addDays(localDate(new Date(), "UTC"), 10);
+  const links = () => [...stripe.links.values()].filter((l) => l.metadata.proposal_id === String(proposalId));
+  const send = async (take_payment: boolean) => {
+    const sent = await sendProposal({ proposal_id: proposalId, valid_until: validUntil, take_payment });
+    if (!sent.ok) throw new Error(sent.error);
+    return links().map((l) => l.active);
+  };
+  expect(await send(true)).toEqual([true]);
+  expect(await send(true)).toEqual([false, true]); // version 2 is the only one that can be paid
+  expect(await send(false)).toEqual([false, false]); // version 3 offers no payment, and version 2 can no longer be paid
+  ok(await admin.from("agencies").update({ alert_client_id: hq }).eq("id", fx.agencyId).select("id"), "put the alert client back");
 });

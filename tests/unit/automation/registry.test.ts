@@ -62,6 +62,8 @@ const PAYMENT_TRIGGERS = {
   "payment.refunded": "Payment refunded",
   "invoice.paid": "Invoice paid",
   "invoice.sent": "Invoice sent",
+  "invoice.overdue": "Invoice overdue",
+  "invoice.voided": "Invoice voided",
 };
 // Task 25: the agency's Stripe dunning
 const STRIPE_ACTIONS = { "stripe.invoice_pay_link": "Get the failed invoice's pay link" };
@@ -467,6 +469,8 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["payment.refunded", {}],
   ["invoice.paid", {}],
   ["invoice.sent", {}],
+  ["invoice.overdue", {}],
+  ["invoice.voided", {}],
   ["agency.payment_failed", {}], // Task 25
 ];
 
