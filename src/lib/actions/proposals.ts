@@ -44,6 +44,8 @@ const sendInput = z.object({ proposal_id: recordId(), valid_until: z.iso.date({ 
 // Task 25: why "Pay the setup fee" cannot be added, in words; nothing is sent then, so the owner can send again with or without it.
 const NO_CARD_PAYMENTS = "Card payments are not set up yet, so nothing was sent. Untick the payment button to send without it.";
 const LINK_FAILED = "The payment link could not be made, so nothing was sent. Try again, or untick the payment button.";
+const NOT_AGENCY_CLIENT =
+  "Card payments go to the agency's own account, so they are offered only on proposals made in the agency's own client. Untick the payment button to send without it.";
 const LINK_BUSY = "Stripe is still making the payment link, so nothing was sent. Press Send proposal again in a moment.";
 
 // Saves the deal's draft, making the proposal on the first save. The author is the session's user, never the input.
@@ -74,7 +76,7 @@ export async function sendProposal(input: {
     const { data, supabase } = await begin(sendInput, input);
     const { data: row, error } = await supabase
       .from("proposals")
-      .select("id, client_id, opportunity_id, draft, link_token_hash, link_revoked_at, clients(agency_id, timezone, pack_key, agencies!clients_agency_id_fkey(name))")
+      .select("id, client_id, opportunity_id, draft, link_token_hash, link_revoked_at, clients(agency_id, timezone, pack_key, agencies!clients_agency_id_fkey(name, alert_client_id))")
       .eq("id", data.proposal_id)
       .maybeSingle();
     if (error) throw dbFailure(error, "load the proposal");
@@ -93,6 +95,8 @@ export async function sendProposal(input: {
     if (blockers[0] || !content) throw fail(blockers[0] ?? "Open the editor and save the proposal again.");
     if (data.take_payment) {
       const cents = content.options?.a.prices.setup_all ?? 0;
+      // review M5 (EN167): Trifecta's Stripe account takes payment only for the agency's own client for alerts, never another client's
+      if (row.clients.agencies.alert_client_id !== row.client_id) throw fail(NOT_AGENCY_CLIENT);
       if (!stripeConfigured() || (NO_STRIPE_PACKS as readonly string[]).includes(row.clients.pack_key ?? "")) throw fail(NO_CARD_PAYMENTS);
       if (cents <= 0) throw fail("Option A has no setup fee, so nothing was sent. Untick the payment button to send without it.");
       // the version this send will be (proposal_send numbers it the same way); a repeat of a send that failed makes the same link

@@ -28,13 +28,14 @@ export default async function ProposalEditorPage({ params }: PageProps<"/clients
   const [dealResult, proposalResult, agencyResult, packs, offer] = await Promise.all([
     supabase.from("opportunities").select("name, custom, companies(name), contacts(first_name, last_name)").match({ ...mine, id }).maybeSingle(),
     supabase.from("proposals").select("id, draft, proposal_versions(version, sent_at, valid_until, content)").match({ ...mine, opportunity_id: id }).maybeSingle(),
-    supabase.from("agencies").select("name").eq("id", client.agency_id).maybeSingle(),
+    supabase.from("agencies").select("name, alert_client_id").eq("id", client.agency_id).maybeSingle(),
     loadRoiPacks(supabase),
     loadOffer(supabase, client.agency_id),
   ]);
   const deal = row(dealResult, "load the opportunity") ?? notFound();
   const proposal = row(proposalResult, "load the proposal");
-  const agencyName = row(agencyResult, "load the agency")?.name ?? "";
+  const agency = row(agencyResult, "load the agency");
+  const agencyName = agency?.name ?? "";
 
   // The client's own day, so the preview's live-by date and valid-until match what a send would freeze.
   const today = localDate(new Date(), client.timezone);
@@ -64,7 +65,7 @@ export default async function ProposalEditorPage({ params }: PageProps<"/clients
         offer={offer}
         agencyName={agencyName}
         today={today}
-        cardPayments={stripeConfigured()}
+        cardPayments={stripeConfigured() && agency?.alert_client_id === clientId} // review M5: the agency's own client only
       />
 
       <section aria-labelledby="sent-versions-heading" className="flex flex-col gap-3">

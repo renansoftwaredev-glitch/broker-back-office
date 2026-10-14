@@ -21,6 +21,8 @@ import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { ProviderError } from "@/lib/automation/errors";
 import { EXECUTORS } from "@/lib/automation/executors";
 import type { ProposalContent } from "@/lib/proposals/build";
+import { stripeClient } from "@/lib/connectors/stripe/client";
+import { setupFeeLink } from "@/lib/connectors/stripe/platform";
 import { STRIPE_API_VERSION } from "@/lib/connectors/stripe/spec";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
@@ -208,25 +210,49 @@ test("a failed payment starts agency dunning: card-update email, then a task on 
   await expect(EXECUTORS["stripe.invoice_pay_link"]!(ctx(hq, "not an invoice") as never, node as never, "k3", step)).rejects.toBeInstanceOf(ProviderError);
 });
 
-test("a proposal sent with take payment carries a pay action, and paying moves the deal to won", async () => {
-  const agency = (await fx.client("Stripe Sales", { connect: false })).id;
-  ok(await admin.from("agency_offer").upsert({ agency_id: fx.agencyId, ...offer } as never, { onConflict: "agency_id" }).select("agency_id"), "save the plans and prices");
-  const pipeline = ok(await admin.from("pipelines").insert({ client_id: agency, key: "sales", name: "Sales" }).select("id").single(), "add a pipeline").id;
+// A deal and its saved proposal draft in one client (a Sales pipeline with open, won and lost stages).
+async function proposalDeal(clientId: number) {
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: clientId, key: "sales", name: "Sales" }).select("id").single(), "add a pipeline").id;
   const stages = ok(
     await admin.from("pipeline_stages").insert([
-      { client_id: agency, pipeline_id: pipeline, key: "discovery_held", name: "Discovery held", kind: "open", position: 1 },
-      { client_id: agency, pipeline_id: pipeline, key: "won", name: "Won", kind: "won", position: 2 },
-      { client_id: agency, pipeline_id: pipeline, key: "lost", name: "Lost", kind: "lost", position: 3 },
+      { client_id: clientId, pipeline_id: pipeline, key: "discovery_held", name: "Discovery held", kind: "open", position: 1 },
+      { client_id: clientId, pipeline_id: pipeline, key: "won", name: "Won", kind: "won", position: 2 },
+      { client_id: clientId, pipeline_id: pipeline, key: "lost", name: "Lost", kind: "lost", position: 3 },
     ]).select("id, key"),
     "add the stages",
   );
-  const contact = ok(await admin.from("contacts").insert({ client_id: agency, first_name: "Pat", last_name: "Hartley" }).select("id").single(), "add the prospect").id;
-  const deal = ok(await admin.from("opportunities").insert({ client_id: agency, pipeline_id: pipeline, stage_id: stages[0]!.id, contact_id: contact, name: "Hartley HVAC" }).select("id").single(), "add the deal").id;
+  const contact = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Pat", last_name: "Hartley" }).select("id").single(), "add the prospect").id;
+  const deal = ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline, stage_id: stages[0]!.id, contact_id: contact, name: "Hartley HVAC" }).select("id").single(), "add the deal").id;
   session.client = owner.client;
-  const saved = await saveProposalDraft({ client_id: agency, opportunity_id: deal, draft });
+  const saved = await saveProposalDraft({ client_id: clientId, opportunity_id: deal, draft });
   if (!saved.ok) throw new Error(saved.error);
-  const proposalId = saved.data.id;
+  return { deal, stages, proposalId: saved.data.id };
+}
+
+// Review M5 (EN167): the money goes to Trifecta's own Stripe account, so only a proposal made in the agency's own client for alerts gets a
+// Trifecta Stripe link; any other client's proposal is refused before Stripe is called, and nothing is sent.
+test("a proposal of any client but the agency's own gets no Trifecta payment link", async () => {
+  ok(await admin.from("agency_offer").upsert({ agency_id: fx.agencyId, ...offer } as never, { onConflict: "agency_id" }).select("agency_id"), "save the plans and prices");
+  const other = (await fx.client("Stripe Sold Agency", { connect: false })).id;
+  const { proposalId } = await proposalDeal(other);
+  const before = stripe.requests.length;
+  expect(await sendProposal({ proposal_id: proposalId, valid_until: addDays(localDate(new Date(), "UTC"), 10), take_payment: true })).toEqual({
+    ok: false,
+    error: "Card payments go to the agency's own account, so they are offered only on proposals made in the agency's own client. Untick the payment button to send without it.",
+  });
+  expect(stripe.requests.length).toBe(before);
+  expect(ok(await admin.from("proposal_versions").select("id").eq("proposal_id", proposalId), "read the versions")).toEqual([]);
+});
+
+test("a proposal sent with take payment carries a pay action, and paying moves the deal to won", async () => {
+  const agency = hq; // the agency's own client for alerts (review M5)
+  ok(await admin.from("agency_offer").upsert({ agency_id: fx.agencyId, ...offer } as never, { onConflict: "agency_id" }).select("agency_id"), "save the plans and prices");
+  const { deal, stages, proposalId } = await proposalDeal(agency);
   const validUntil = addDays(localDate(new Date(), "UTC"), 10);
+
+  // review M3 (EN167): an earlier send at another fee made its link and then failed; the fee was edited since. The key carries the amount,
+  // so this send makes a new link instead of meeting Stripe's refusal of the same key with other parameters (verify row 36).
+  const orphan = await setupFeeLink(stripeClient(), proposalId, 1, 199_900);
 
   // carry 4: Stripe still holding the key (409 idempotency_key_in_use) is "try again", and nothing is sent
   const busy = { status: 409, body: { error: { type: "idempotency_error", code: "idempotency_key_in_use", message: "in use" } } };
@@ -240,7 +266,10 @@ test("a proposal sent with take payment carries a pay action, and paying moves t
 
   const sent = await sendProposal({ proposal_id: proposalId, valid_until: validUntil, take_payment: true });
   if (!sent.ok) throw new Error(sent.error);
-  const [link] = [...stripe.links.values()].filter((l) => l.metadata.proposal_id === String(proposalId));
+  const links = [...stripe.links.values()].filter((l) => l.metadata.proposal_id === String(proposalId));
+  expect(links.map((l) => l.form["line_items[0][price_data][unit_amount]"])).toEqual(["199900", "250000"]);
+  const link = links[1];
+  expect(link!.url).not.toBe(orphan);
   expect(link).toBeDefined();
   expect(link!.form).toMatchObject({
     "line_items[0][price_data][currency]": "usd",
@@ -249,7 +278,7 @@ test("a proposal sent with take payment carries a pay action, and paying moves t
     "restrictions[completed_sessions][limit]": "1",
     "metadata[proposal_id]": String(proposalId),
   });
-  expect(stripe.requests.filter((r) => r.path === "/v1/payment_links" && r.idempotencyKey === `proposal:${proposalId}:v1:link`).length).toBeGreaterThan(0);
+  expect(stripe.requests.filter((r) => r.path === "/v1/payment_links" && r.idempotencyKey === `proposal:${proposalId}:v1:250000:link`).length).toBeGreaterThan(0);
   const [version] = ok(await admin.from("proposal_versions").select("version, content").eq("proposal_id", proposalId), "read the version");
   const content = version!.content as unknown as ProposalContent;
   expect(content.next_steps.actions[0]).toEqual({ kind: "pay", label: "Pay the setup fee", url: link!.url });

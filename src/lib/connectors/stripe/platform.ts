@@ -98,11 +98,18 @@ async function recordProposalPayment(admin: SupabaseClient<Database>, stripe: St
   // the one cross-client lookup: the proposal by the id Trifecta put on its own link
   const { data: proposal, error } = await admin
     .from("proposals")
-    .select("id, client_id, opportunity_id, clients(deleted_at, pack_key), opportunities(contact_id)")
+    .select("id, client_id, opportunity_id, clients(deleted_at, pack_key, agencies!clients_agency_id_fkey(alert_client_id)), opportunities(contact_id)")
     .eq("id", Number(proposalId))
     .maybeSingle();
   if (error) throw new DbError("find the proposal", error.code);
-  if (!proposal || proposal.clients.deleted_at !== null || (NO_STRIPE_PACKS as readonly string[]).includes(proposal.clients.pack_key ?? "")) return;
+  // review M5: only the agency's own client for alerts takes payment into Trifecta's account (sendProposal makes no link elsewhere)
+  if (
+    !proposal ||
+    proposal.clients.deleted_at !== null ||
+    proposal.clients.agencies.alert_client_id !== proposal.client_id ||
+    (NO_STRIPE_PACKS as readonly string[]).includes(proposal.clients.pack_key ?? "")
+  )
+    return;
   const db = scopedDb(admin, proposal.client_id);
   const { data: invoice, error: invoiceError } = await db.select("invoices", "id").eq("provider", "stripe").eq("provider_invoice_id", link).maybeSingle();
   if (invoiceError) throw new DbError("find the setup fee's invoice", invoiceError.code);
@@ -132,8 +139,9 @@ async function recordProposalPayment(admin: SupabaseClient<Database>, stripe: St
 
 /**
  * The setup fee's payment link for one version of a proposal (EN162): one inline one-time price (no Price object, nothing metered, FR66),
- * paid once at most, the proposal's id in its metadata (copied to its Checkout Session, verify row 33). One idempotency key per version, so
- * a repeat of the same send gets the same link and a new version (perhaps a new amount) a new one (verify rows 35–36).
+ * paid once at most, the proposal's id in its metadata (copied to its Checkout Session, verify row 33). The idempotency key is the version's
+ * and the amount's (EN162 as amended by EN167, review M3): a repeat of the same send gets the same link, and a fee edited after a failed
+ * send gets a new one instead of Stripe's refusal of a key with other parameters (verify rows 35–36).
  */
 export async function setupFeeLink(stripe: Stripe, proposalId: number, version: number, cents: number): Promise<string> {
   const link = await call(() =>
@@ -143,7 +151,7 @@ export async function setupFeeLink(stripe: Stripe, proposalId: number, version: 
         restrictions: { completed_sessions: { limit: 1 } },
         metadata: { proposal_id: String(proposalId) },
       },
-      { idempotencyKey: `proposal:${proposalId}:v${version}:link` },
+      { idempotencyKey: `proposal:${proposalId}:v${version}:${cents}:link` },
     ),
   );
   return link.url;
