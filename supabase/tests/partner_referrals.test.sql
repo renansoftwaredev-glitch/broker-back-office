@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(68);
+select plan(78);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -146,15 +146,33 @@ select is(public.partner_referral_link_read((select code2 from fx), (select ref1
 select is(public.partner_referral_submit((select code from fx), null, (select ref3 from fx), pg_temp.r('Al', 'Bo', 'Bo Co', 'al@example.com', '+13125550111'), pg_temp.k(), null) ->> 'result',
   'none', 'a paused partner''s link takes no referral');
 create temp table l1 as select public.partner_referral_submit((select code from fx), null, (select ref1 from fx),
-  pg_temp.r('Tom', 'Brown', 'Brightline Logistics', 'tom@example.com', '+13125550102'), pg_temp.k('203.0.113.9'), pg_temp.h('ignored')) as r;
+  pg_temp.r('Tom', 'Brown', 'Brightline Logistics', 'tom@example.com', '+13125550102'), pg_temp.k('203.0.113.9'), pg_temp.h('l1')) as r;
 reset role;
-select is((select array[r ->> 'result', r ->> 'partner_to', coalesce(r ->> 'owner_to', 'none')] from l1), array['ok', 'dana@example.com', 'none'],
-  'a link referral: the partner''s person is emailed, and the owner needs no confirmation');
-select is((select array[x.source, x.outcome, (x.partner_user_id is null)::text, x.owner_ip, (x.owner_consent_at is not null)::text, (x.confirm_hash is null)::text]
+select is((select array[r ->> 'result', r ->> 'partner_to', coalesce(r ->> 'owner_to', 'none'), r ->> 'source'] from l1),
+  array['ok', 'dana@example.com', 'tom@example.com', 'link'], 'a link referral: the partner''s person is told, and the owner gets the confirmation email too (EN210)');
+select is((select array[x.source, x.outcome, (x.partner_user_id is null)::text, x.owner_ip, (x.owner_consent_at is null)::text, (x.confirm_hash = pg_temp.h('l1'))::text]
            from referrals x join contacts k on k.id = x.contact_id where k.email = 'tom@example.com'),
-  array['link', 'created', 'true', '203.0.113.9', 'true', 'true'], 'the owner''s consent is recorded at once');
+  array['link', 'created', 'true', '203.0.113.9', 'true', 'true'], 'no consent yet: the link referral keeps the confirmation link''s hash');
+select is((select count(*) from consents c join contacts k on k.id = c.contact_id where k.email = 'tom@example.com'), 0::bigint,
+  'a link referral writes no consent by itself: double opt-in (EN210)');
+set local role service_role;
+select ok(public.partner_referral_owner_confirm((select code from fx), pg_temp.h('l1'), pg_temp.k('203.0.113.10')), 'the owner confirms with the emailed button');
+reset role;
 select is((select array_agg(c.channel order by c.channel) from consents c join contacts k on k.id = c.contact_id where k.email = 'tom@example.com'),
-  array['email', 'voice'], 'email and voice consent rows, no sms');
+  array['email', 'voice'], 'then email and voice consent rows, no sms');
+
+-- ---------------------------------------------------------------- every referral alerts the owners and admins in the app (EN209)
+
+select is((select count(*) from notifications where engine_key = 'referral:' || (select referral from m) || ':11111111-1111-1111-1111-111111111111'), 1::bigint,
+  'the owner is alerted in the app for the referral, outside any workflow');
+select is((select array[text, link] from notifications where engine_key like 'referral:' || (select referral from m) || ':%'),
+  array['Lakeshore referred Gonzalez Landscaping. Call the business owner soon.', '/clients/' || (select a from fx) || '/opportunities/' || (select deal from m)],
+  'naming the partner and the business, linking to the deal');
+select ok((select bool_and(text !~ '@|555') from notifications), 'never the owner''s email or phone');
+select is((select count(*) from notifications where user_id in ('44444444-4444-4444-4444-444444444444', '22222222-2222-2222-2222-222222222222')), 0::bigint,
+  'staff and another agency are not alerted');
+select private.referral_alert((select a from fx), (select referral from m), 'Again', '/clients/' || (select a from fx) || '/funding/partners');
+select is((select count(*) from notifications where engine_key like 'referral:' || (select referral from m) || ':%'), 1::bigint, 'a retry adds nothing');
 
 -- ---------------------------------------------------------------- an existing contact: a claim
 
@@ -285,6 +303,27 @@ select is((select array_agg(outcome || ' ' || (opportunity_id is not null)::text
   array['claim_approved true', 'claim_declined false'], 'credit links a deal (a new one: Maria''s only deal is another partner''s); no credit links none');
 select is((select array[action, actor_user_id::text] from audit_log order by id desc limit 1), array['partner.claim_declined', '11111111-1111-1111-1111-111111111111'],
   'each decision is audited with the member');
+
+-- ---------------------------------------------------------------- I1: credit is never consent, and an opt-out stays
+
+insert into contacts (client_id, first_name, email, phone) select a, 'Ruth', 'ruth@example.com', '+13125550177' from fx;
+insert into consents (client_id, contact_id, channel, purpose, status, source, captured_at)
+  select k.client_id, k.id, 'email', 'marketing', 'revoked', 'unsubscribe', now() - interval '1 day' from contacts k where k.email = 'ruth@example.com';
+set local role service_role;
+create temp table rv as select public.partner_referral_submit((select code from fx), null, (select ref_code from partners where code = 'P-0002'),
+  pg_temp.r('Ruth', 'Lee', 'Lee Bakery', 'ruth@example.com', '+13125550177'), pg_temp.k('203.0.113.50'), pg_temp.h('rv')) as r;
+reset role;
+grant select on rv to authenticated;
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local role authenticated;
+select lives_ok($$select public.partner_claim_decide((select a from fx), (select (r ->> 'referral_id')::bigint from rv), true)$$,
+  'the owner gives credit for a link referral of a contact who unsubscribed');
+reset role;
+select is((select array_agg(channel || ' ' || status order by id) from consents where contact_id = (select id from contacts where email = 'ruth@example.com')),
+  array['email revoked'], 'giving credit writes no consent: the opt-out stays (I1)');
+select private.referral_consent((select a from fx), (select id from contacts where email = 'ruth@example.com'), 0, '{}');
+select is((select array_agg(channel || ' ' || status order by id) from consents where contact_id = (select id from contacts where email = 'ruth@example.com')),
+  array['email revoked', 'voice granted'], 'and the consent helper never grants a channel whose newest row is revoked');
 
 -- ---------------------------------------------------------------- grants
 

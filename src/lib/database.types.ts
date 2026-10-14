@@ -1675,14 +1675,14 @@ isOneToOne: false
                   ]
                 },"referrals": {
                   Row: {
-                    "business_name": string,"client_id": number,"confirm_expires_at": string | null,"confirm_hash": string | null,"consent_sha256": string,"consent_version": string,"contact_id": number | null,"created_at": string,"decided_at": string | null,"decided_by": string | null,"first_name": string,"funded_at": string | null,"id": number,"last_name": string,"notes": string | null,"opportunity_id": number | null,"outcome": string,"owner_consent_at": string | null,"owner_ip": string | null,"owner_user_agent": string | null,"partner_id": number,"partner_user_id": number | null,"purpose": string,"source": string,"updated_at": string
+                    "business_name": string,"client_id": number,"confirm_expires_at": string | null,"confirm_hash": string | null,"confirm_sent_at": string | null,"consent_sha256": string,"consent_version": string,"contact_id": number | null,"created_at": string,"decided_at": string | null,"decided_by": string | null,"first_name": string,"funded_at": string | null,"id": number,"last_name": string,"notes": string | null,"opportunity_id": number | null,"outcome": string,"owner_consent_at": string | null,"owner_ip": string | null,"owner_user_agent": string | null,"partner_id": number,"partner_user_id": number | null,"purpose": string,"source": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "business_name": string,"client_id": number,"confirm_expires_at"?: string | null,"confirm_hash"?: string | null,"consent_sha256": string,"consent_version": string,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"first_name": string,"funded_at"?: string | null,"id"?: never,"last_name": string,"notes"?: string | null,"opportunity_id"?: number | null,"outcome": string,"owner_consent_at"?: string | null,"owner_ip"?: string | null,"owner_user_agent"?: string | null,"partner_id": number,"partner_user_id"?: number | null,"purpose": string,"source": string,"updated_at"?: string
+                    "business_name": string,"client_id": number,"confirm_expires_at"?: string | null,"confirm_hash"?: string | null,"confirm_sent_at"?: string | null,"consent_sha256": string,"consent_version": string,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"first_name": string,"funded_at"?: string | null,"id"?: never,"last_name": string,"notes"?: string | null,"opportunity_id"?: number | null,"outcome": string,"owner_consent_at"?: string | null,"owner_ip"?: string | null,"owner_user_agent"?: string | null,"partner_id": number,"partner_user_id"?: number | null,"purpose": string,"source": string,"updated_at"?: string
                   }
                   Update: {
-                    "business_name"?: string,"client_id"?: number,"confirm_expires_at"?: string | null,"confirm_hash"?: string | null,"consent_sha256"?: string,"consent_version"?: string,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"first_name"?: string,"funded_at"?: string | null,"id"?: never,"last_name"?: string,"notes"?: string | null,"opportunity_id"?: number | null,"outcome"?: string,"owner_consent_at"?: string | null,"owner_ip"?: string | null,"owner_user_agent"?: string | null,"partner_id"?: number,"partner_user_id"?: number | null,"purpose"?: string,"source"?: string,"updated_at"?: string
+                    "business_name"?: string,"client_id"?: number,"confirm_expires_at"?: string | null,"confirm_hash"?: string | null,"confirm_sent_at"?: string | null,"consent_sha256"?: string,"consent_version"?: string,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"first_name"?: string,"funded_at"?: string | null,"id"?: never,"last_name"?: string,"notes"?: string | null,"opportunity_id"?: number | null,"outcome"?: string,"owner_consent_at"?: string | null,"owner_ip"?: string | null,"owner_user_agent"?: string | null,"partner_id"?: number,"partner_user_id"?: number | null,"purpose"?: string,"source"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -3028,6 +3028,9 @@ isOneToOne: false
                            },
 "partner_referral_confirm_read":
 { Args: { "p_code": string,"p_token_hash": string }; Returns: Json
+                           },
+"partner_referral_confirm_sent":
+{ Args: { "p_referral_id": number }; Returns: undefined
                            },
 "partner_referral_link_read":
 { Args: { "p_code": string,"p_ref_code": string }; Returns: Json
