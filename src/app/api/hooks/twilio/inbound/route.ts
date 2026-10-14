@@ -46,6 +46,7 @@ async function receive(request: Request) {
     if (outcome !== "refused") noteWebhook("twilio", String(found.client_id), outcome === "forged"); // unsigned or no token: neither
     if (outcome === "refused" || outcome === "forged") return refused();
     if (outcome === "reply") kickEngine(); // a reply resumes or stops runs within the minute
+    noteWebhook("twilio", "app", false); // handled: the app's own success return clears its streak (R2-1)
     return twiml();
   } catch (error) {
     console.error("twilio inbound failed", { code: failureCode(error), clientId });
@@ -54,7 +55,7 @@ async function receive(request: Request) {
 }
 
 // A delivery that fails inside the app counts toward the health check's "webhooks failing" problem (Task 89); refusals are reported above.
-export const POST = watched("twilio", receive);
+export const POST = watched("twilio", receive, false);
 
 export function GET() {
   return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });

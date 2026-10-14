@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(69);
+select plan(72);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -251,6 +251,20 @@ select ok((select words like 'Stripe webhooks for connected accounts%6 times%' a
 select ok((select words = 'Twilio webhooks failed inside the app 5 times in a row.' and todo like 'Read Errors below%'
            from health_problems where key = 'webhook_failing:twilio.app' and resolved_at is null),
   'a failure inside the app points at Errors');
+delete from private.webhook_health;
+
+-- re-review 2 R2-2 (Task 93): a problem the cooldown held back alerts on a later check once the cooldown has passed, while it is open
+update health_problems set alerted_at = now() - interval '2 hours' where key = 'webhook_failing:stripe.connect';
+select private.health_check(); -- the streak is gone: the problem clears
+insert into private.webhook_health (provider, account, failures_in_row) values ('stripe', 'connect', 5);
+create temp table r22 as select pg_temp.health_alerts() as n;
+select private.health_check();
+select is(pg_temp.health_alerts() - (select n from r22), 0::bigint, 'opened again 2 hours after its last alert: held back');
+update health_problems set alerted_at = now() - interval '7 hours' where key = 'webhook_failing:stripe.connect' and alerted_at is not null;
+select private.health_check();
+select is(pg_temp.health_alerts() - (select n from r22), 1::bigint, 'still open once the cooldown has passed: it alerts on the next check');
+select private.health_check();
+select is(pg_temp.health_alerts() - (select n from r22), 1::bigint, 'and only once');
 delete from private.webhook_health;
 
 -- late: an hourly job that last ran 3 hours ago; a job with no run is late only once the check has watched for twice its schedule

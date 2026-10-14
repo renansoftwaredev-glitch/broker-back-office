@@ -7,6 +7,9 @@ import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { POST as reportError } from "@/app/api/errors/route";
 import { onRequestError } from "@/instrumentation";
 import { POST as stripePlatform } from "@/app/api/hooks/stripe/platform/route";
+import { POST as twilioInbound } from "@/app/api/hooks/twilio/inbound/route";
+import { POST as twilioStatus } from "@/app/api/hooks/twilio/status/route";
+import { POST as twilioVoice } from "@/app/api/hooks/twilio/voice/[step]/route";
 import { noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailures } from "./db";
 
@@ -107,6 +110,23 @@ test("a delivery that fails inside the app counts under the provider's app accou
   expect(await webhookFailures("resend", "app")).toBe(2);
   await watched("resend", async () => new Response(null, { status: 200 }))(); // a delivery the app answered 2xx
   expect(await webhookFailures("resend", "app", 0)).toBe(0);
+});
+
+test("Twilio: junk posts the routes answer 200 leave the \"failed inside the app\" streak alone (re-review 2 R2-1)", async () => {
+  superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
+  superuserExec("insert into private.webhook_health (provider, account, failures_in_row) values ('twilio', 'app', 3)");
+  try {
+    const form = (body: string) => ({ method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body });
+    // no Messaging Service, a status callback for no message of ours, the voice fallback: each answered 200, none handled anything
+    expect((await twilioInbound(new Request("http://localhost:3200/api/hooks/twilio/inbound", form("Body=hi")))).status).toBe(200);
+    expect((await twilioStatus(new Request("http://localhost:3200/api/hooks/twilio/status?m=x", form("MessageStatus=sent")))).status).toBe(200);
+    const fallback = await twilioVoice(new Request("http://localhost:3200/api/hooks/twilio/voice/fallback", form("CallSid=x")), { params: Promise.resolve({ step: "fallback" }) });
+    expect(fallback.status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await webhookFailures("twilio", "app")).toBe(3);
+  } finally {
+    superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
+  }
 });
 
 test("a real route: five Stripe deliveries with a valid signature that fail while being processed raise \"failed inside the app\" (re-review I2-a)", async () => {

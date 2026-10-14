@@ -18,6 +18,11 @@ export const maxDuration = 20;
 const MAX_BODY = 16_384; // a status callback is a few hundred bytes
 const ID = /^[1-9][0-9]{0,17}$/;
 const ok = () => new Response(null, { status: 200, headers: { "Cache-Control": "no-store" } });
+// a signed callback handled to the end: the app's own success return clears its streak (R2-1); the early 200s for junk do not
+const handled = () => {
+  noteWebhook("twilio", "app", false);
+  return ok();
+};
 const refused = () => new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
 
 async function receive(request: Request) {
@@ -58,14 +63,14 @@ async function receive(request: Request) {
     const message = await db.select("messages", "id, status, contact_id, provider_id").eq("id", messageId).maybeSingle();
     if (message.error) throw new DbError("read the message", message.error.code);
     const row = message.data as { id: number; status: string; contact_id: number | null; provider_id: string | null } | null;
-    if (!row?.provider_id || row.provider_id !== params.MessageSid) return ok();
+    if (!row?.provider_id || row.provider_id !== params.MessageSid) return handled();
     await applyTwilioStatus(db, row, params.MessageStatus ?? "", params.ErrorCode ?? null, params.To ?? null);
     // 30002: Twilio suspended the account after it queued the text (EN111): the connection waits for the owner like any "not active"
     if (params.ErrorCode === "30002") {
       const marked = await db.update("connections", { status: "invalid", last_error_code: "TWILIO_ACCOUNT_INACTIVE" }).eq("provider", "twilio").neq("status", "invalid");
       if (marked.error) throw new DbError("mark the connection", marked.error.code);
     }
-    return ok();
+    return handled();
   } catch (error) {
     console.error("twilio status failed", { code: failureCode(error), clientId });
     return new Response(null, { status: 500, headers: { "Cache-Control": "no-store" } });
@@ -73,7 +78,7 @@ async function receive(request: Request) {
 }
 
 // A delivery that fails inside the app counts toward the health check's "webhooks failing" problem (Task 89); refusals are reported above.
-export const POST = watched("twilio", receive);
+export const POST = watched("twilio", receive, false);
 
 export function GET() {
   return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });

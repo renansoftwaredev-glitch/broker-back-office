@@ -110,39 +110,44 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
       const saved = await db.rpc("call_record", { p_call: { ...call, ...fields } });
       if (saved.error) throw new DbError("record the call", saved.error.code);
     };
-    switch (step) {
-      case "in": {
-        if (!number) return refused();
-        const from = E164.test(params.From ?? "") ? params.From! : null; // a withheld caller (anonymous, restricted …) makes no contact
-        const contact = from ? await contactFor(db, from, "Phone call") : null;
-        await record({ contact_id: contact?.id ?? null, started_at: new Date().toISOString() });
-        return xml(voiceAnswer(number, business, voiceUrls()));
-      }
-      case "after": {
-        const answered = params.DialCallStatus === "completed";
-        await record({ answered });
-        if (answered) return xml(HANG_UP);
-        kickEngine(); // a missed call starts its workflows within the minute
-        return xml(voicemailTwiml(number?.voicemail_greeting ?? defaultGreeting(business), voiceUrls()));
-      }
-      case "recorded":
-        return xml(HANG_UP);
-      case "leg":
-        if (params.CallStatus === "in-progress") await record({ answered: true }); // the "answered" event (Twilio's CallStatus in-progress)
-        return xml(twiml(""));
-      case "recording":
-        if (params.RecordingStatus === "completed" && RECORDING.test(params.RecordingSid ?? "")) {
-          await record({ voicemail_ref: params.RecordingSid!, voicemail_seconds: seconds(params.RecordingDuration) ?? null });
+    // a step handled to the end clears the app's streak (R2-1); the early answers above (junk, refusals, a Deleted client) do not
+    const answer = await (async () => {
+      switch (step) {
+        case "in": {
+          if (!number) return refused();
+          const from = E164.test(params.From ?? "") ? params.From! : null; // a withheld caller (anonymous, restricted …) makes no contact
+          const contact = from ? await contactFor(db, from, "Phone call") : null;
+          await record({ contact_id: contact?.id ?? null, started_at: new Date().toISOString() });
+          return xml(voiceAnswer(number, business, voiceUrls()));
         }
-        return xml(twiml(""));
-      case "status":
-        if (ENDED.has(params.CallStatus ?? "")) {
-          // a call never marked answered by `after` was not picked up (no forward number, or the caller hung up at the greeting)
-          await record({ duration_seconds: seconds(params.CallDuration) ?? null, answered: false });
-          kickEngine();
+        case "after": {
+          const answered = params.DialCallStatus === "completed";
+          await record({ answered });
+          if (answered) return xml(HANG_UP);
+          kickEngine(); // a missed call starts its workflows within the minute
+          return xml(voicemailTwiml(number?.voicemail_greeting ?? defaultGreeting(business), voiceUrls()));
         }
-        return xml(twiml(""));
-    }
+        case "recorded":
+          return xml(HANG_UP);
+        case "leg":
+          if (params.CallStatus === "in-progress") await record({ answered: true }); // the "answered" event (Twilio's CallStatus in-progress)
+          return xml(twiml(""));
+        case "recording":
+          if (params.RecordingStatus === "completed" && RECORDING.test(params.RecordingSid ?? "")) {
+            await record({ voicemail_ref: params.RecordingSid!, voicemail_seconds: seconds(params.RecordingDuration) ?? null });
+          }
+          return xml(twiml(""));
+        case "status":
+          if (ENDED.has(params.CallStatus ?? "")) {
+            // a call never marked answered by `after` was not picked up (no forward number, or the caller hung up at the greeting)
+            await record({ duration_seconds: seconds(params.CallDuration) ?? null, answered: false });
+            kickEngine();
+          }
+          return xml(twiml(""));
+      }
+    })();
+    if (answer.status === 200) noteWebhook("twilio", "app", false);
+    return answer;
   } catch (failure) {
     console.error("twilio voice failed", { code: failureCode(failure), clientId, step });
     return new Response(null, { status: 500, headers: { "Cache-Control": "no-store" } });
@@ -150,7 +155,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
 }
 
 // A delivery that fails inside the app counts toward the health check's "webhooks failing" problem (Task 89); refusals are reported above.
-export const POST = watched("twilio", receive);
+export const POST = watched("twilio", receive, false);
 
 export function GET() {
   return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });
