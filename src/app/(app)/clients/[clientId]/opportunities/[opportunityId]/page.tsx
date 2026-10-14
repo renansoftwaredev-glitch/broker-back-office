@@ -17,6 +17,7 @@ import { type TradelineRow, TradelinesPanel } from "@/components/funding/tradeli
 import { VaultPanel } from "@/components/funding/vault-panel";
 import { MoveStageForm } from "@/components/move-stage-form";
 import { EditOpportunity } from "@/components/opportunity-form";
+import { OwnerForm } from "@/components/owner-form";
 import { ProposalSection } from "@/components/proposal-section";
 import { SendForSignatureForm } from "@/components/send-for-signature-form";
 import { SigningTable } from "@/components/signing-events";
@@ -104,13 +105,13 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     supabase
       .from("opportunities")
       .select(
-        "id, name, value_cents, status, closed_at, created_at, custom, pipeline_id, stage_id, contact_id, pipelines(name, key), contacts(first_name, last_name, email, phone), companies(name)",
+        "id, name, value_cents, status, closed_at, created_at, custom, pipeline_id, stage_id, contact_id, owner_user_id, pipelines(name, key), contacts(first_name, last_name, email, phone), companies(name)",
       )
       .match({ ...mine, id })
       .maybeSingle(),
     supabase.from("pipeline_stages").select("id, name, key, kind, pipeline_id, checklist").match(mine).order("position").order("id"),
     supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "opportunity" }).order("position"),
-    supabase.from("tasks").select("id, title, due_at, done_at").match({ ...mine, opportunity_id: id }).order("due_at", { nullsFirst: false }),
+    supabase.from("tasks").select("id, title, due_at, done_at, assignee_user_id").match({ ...mine, opportunity_id: id }).order("due_at", { nullsFirst: false }),
     supabase.from("activities").select("id, type, body, created_at").match({ ...mine, opportunity_id: id }).order("created_at", { ascending: false }).limit(HISTORY_LIMIT),
     // Owners and admins only: row-level security gives anyone else no row (spec §3).
     supabase.from("proposals").select("id, link_expires_at, link_revoked_at, visit_count, proposal_versions(version, sent_at, valid_until, option_a:content->options->a->>key)").match({ ...mine, opportunity_id: id }).maybeSingle(),
@@ -130,7 +131,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     timelineMessages(supabase, historyRows),
     timelineSignings(supabase, clientId, historyRows),
     getClientPowers(clientId).then((p) => signingContracts(supabase, clientId, p.vault, userId)),
-    getClientTeam(clientId),
+    getClientTeam(clientId), // also who may own the deal or take a task (Task 86)
     signingTemplates(supabase, clientId), // the saved templates (Task 85b)
   ]);
   // The vault belongs to the funding and credit-repair packs; see the contact page.
@@ -199,6 +200,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     proposals && proposal && proposal.proposal_versions.length > 0 ? loadOffer(supabase, client.agency_id) : null,
   ]);
   const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const teamOptions = signTeam.map((m) => ({ userId: m.userId, email: m.email }));
   const stages = rows(stageRows, "load the stages").filter((s) => s.pipeline_id === deal.pipeline_id);
   const stageNames = new Map(stages.map((s) => [s.id, s.name]));
   const contact = one(deal.contacts);
@@ -310,6 +312,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 ["Added", when(deal.created_at)],
               ]}
             />
+            <OwnerForm clientId={clientId} record={{ dealId: id }} owner={deal.owner_user_id} team={teamOptions} />
             <MoveStageForm id={id} stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} wonByMarkFunded={lenderDeal} />
             {lenderDeal && (
               <MarkFundedForm opportunityId={id} state={mark.state} lenders={lenderHub ? mark.lenders : null} preselected={mark.preselected} today={today} fee={feeDefault} />
@@ -332,7 +335,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                   dealId={id}
                   contracts={contracts}
                   excluded={EXCLUDED_KINDS}
-                  team={signTeam.map((m) => ({ userId: m.userId, email: m.email }))}
+                  team={teamOptions}
                   templates={templates}
                 />
               </Collapsible>
@@ -449,7 +452,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           <Section id="tasks" title="Tasks">
             {checklist.length > 0 &&
               (tierLock ? <p className="meta">{tierLock}</p> : <ChecklistButton key={deal.stage_id} opportunityId={id} stageId={deal.stage_id} count={checklist.length} />)}
-            <TaskList tasks={rows(taskRows, "load the tasks")} timeZone={client.timezone} empty="No tasks for this opportunity." />
+            <TaskList tasks={rows(taskRows, "load the tasks")} timeZone={client.timezone} empty="No tasks for this opportunity." clientId={clientId} team={teamOptions} />
             <Collapsible flat title="New task">
               <TaskForm clientId={clientId} contactId={deal.contact_id} opportunityId={id} timeZone={client.timezone} userId={userId} />
             </Collapsible>

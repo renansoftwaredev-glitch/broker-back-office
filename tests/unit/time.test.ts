@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { addDays, cityOf, daysBetween, localDate, localPeriod, wallClockToIso } from "@/lib/time";
+import { describe, expect, it, test } from "vitest";
+import { addDays, cityOf, daysBetween, isoToWallClock, localDate, localPeriod, wallClockToIso } from "@/lib/time";
 
 const NY = "America/New_York";
 
@@ -242,4 +242,11 @@ describe("localDate", () => {
   it("zero-pads the month and day", () => {
     expect(localDate(new Date("2026-01-02T12:00:00Z"), "UTC")).toBe("2026-01-02");
   });
+});
+
+// Task 86: the task edit form fills its due-date box with the stored instant in the client's zone, and reads it back the same.
+test("isoToWallClock shows an instant as a datetime-local value in a zone, and wallClockToIso reads it back", () => {
+  expect(isoToWallClock("2026-12-01T14:00:00.000Z", "America/New_York")).toBe("2026-12-01T09:00");
+  expect(wallClockToIso(isoToWallClock("2026-07-04T23:30:00.000Z", "Asia/Tokyo"), "Asia/Tokyo")).toBe("2026-07-04T23:30:00.000Z");
+  expect(isoToWallClock("not a date", "UTC")).toBe("");
 });

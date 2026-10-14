@@ -8,8 +8,9 @@ import { SelectField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { searchContacts } from "@/lib/actions/contacts";
 import { listSegmentContacts } from "@/lib/actions/segments";
-import { type ContactListRow, TAG_FILTER, toListRow } from "@/lib/contacts/search";
-import { getClient, param, parseId, rows } from "@/lib/data/load";
+import { type ContactListRow, NO_OWNER, TAG_FILTER, toListRow } from "@/lib/contacts/search";
+import { getClient, getUserId, param, parseId, rows } from "@/lib/data/load";
+import { getClientTeam } from "@/lib/data/team";
 import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -26,6 +27,9 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
   const segmentId = positiveInt(param(query.segment));
   const page = (positiveInt(param(query.page)) ?? 1) - 1; // the URL counts pages from 1
   const base = `/clients/${clientId}/contacts`;
+  // The owner filter (Task 86): "mine", "none" or a person's user id in the URL; "mine" is the signed-in member's own id here.
+  const ownerParam = param(query.owner);
+  const owner = ownerParam === "mine" ? await getUserId() : ownerParam;
 
   // A page of contacts: a segment's (it carries its own filter, so the tag is not applied), or the client's, by tag.
   async function loadContacts(): Promise<{ contacts: ContactListRow[]; hasMore: boolean; problem: string | null }> {
@@ -34,24 +38,29 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
       if (!result.ok) return { contacts: [], hasMore: false, problem: result.error };
       return { contacts: result.data.contacts.map(toListRow), hasMore: result.data.hasMore, problem: null };
     }
-    const result = await searchContacts(clientId, "", tag, page);
+    const result = await searchContacts(clientId, "", tag, page, owner);
     if (!result.ok) return { contacts: [], hasMore: false, problem: result.error };
     return { ...result.data, problem: null };
   }
 
   const supabase = await createServerSupabase();
-  const [client, segmentRows, { contacts, hasMore, problem }] = await Promise.all([
+  const [client, team, segmentRows, { contacts, hasMore, problem }] = await Promise.all([
     getClient(clientId),
+    getClientTeam(clientId),
     supabase.from("segments").select("id, name").eq("client_id", clientId).order("name"),
     loadContacts(),
   ]);
   const segments = rows(segmentRows, "load the segments");
-  const filtered = Boolean(tag || segmentId);
+  const owners = Object.fromEntries(team.map((m) => [m.userId, m.email]));
+  const filtered = Boolean(tag || segmentId || ownerParam);
   const tagChoices = [...new Set([...client.tag_options, ...(tag ? [tag] : [])])];
   const pageLink = (to: number) => {
     const next = new URLSearchParams();
     if (segmentId) next.set("segment", String(segmentId));
-    else if (tag) next.set("tag", tag);
+    else {
+      if (tag) next.set("tag", tag);
+      if (ownerParam) next.set("owner", ownerParam);
+    }
     next.set("page", String(to + 1));
     return `${base}?${next}`;
   };
@@ -63,6 +72,18 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
         <option value="">Any tag</option>
         {tagChoices.map((t) => (
           <option key={t} value={t}>{t}</option>
+        ))}
+      </SelectField>
+      <SelectField label="Owner" id="owner" defaultValue={ownerParam}>
+        <option value="">Anyone</option>
+        <option value="mine">Mine</option>
+        <option value={NO_OWNER}>No owner</option>
+        {/* a link that names someone who has since left the client still says whose contacts these are */}
+        {ownerParam && ownerParam !== "mine" && ownerParam !== NO_OWNER && !Object.hasOwn(owners, ownerParam) && (
+          <option value={ownerParam}>Someone no longer on this client</option>
+        )}
+        {team.map((m) => (
+          <option key={m.userId} value={m.userId}>{m.email}</option>
         ))}
       </SelectField>
       <SelectField label="Segment" id="segment" defaultValue={segmentId ? String(segmentId) : ""}>
@@ -90,18 +111,18 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
         </div>
       </div>
 
-      {segmentId && tag && <p role="status" className="text-sm">The tag does not apply while a segment is chosen.</p>}
+      {segmentId && (tag || ownerParam) && <p role="status" className="text-sm">The tag and owner do not apply while a segment is chosen.</p>}
       {problem && <p role="alert" className="text-destructive">{problem}</p>}
 
-      <ContactList clientId={clientId} tag={segmentId ? "" : tag} canSearch={!segmentId} focusSearch={param(query.search) === "1"} filters={filterForm}>
+      <ContactList clientId={clientId} tag={segmentId ? "" : tag} owner={segmentId ? "" : owner} owners={owners} canSearch={!segmentId} focusSearch={param(query.search) === "1"} filters={filterForm}>
         {contacts.length === 0 ? (
           problem ? null : filtered ? (
-            <EmptyState icon={SearchX} title="No contacts match these filters">Change the tag or segment, or clear the filters.</EmptyState>
+            <EmptyState icon={SearchX} title="No contacts match these filters">Change the tag, owner or segment, or clear the filters.</EmptyState>
           ) : (
             <EmptyState icon={Users} title="No contacts yet">Add one or import a CSV file.</EmptyState>
           )
         ) : (
-          <ContactTable base={base} contacts={contacts} />
+          <ContactTable base={base} contacts={contacts} owners={owners} />
         )}
         {(page > 0 || hasMore) && (
           <nav aria-label="Pages" className="flex items-center gap-4 border-t px-4 py-3 text-sm">

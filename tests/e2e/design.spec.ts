@@ -268,7 +268,7 @@ test.describe.serial("design pass", () => {
 
     await page.goto(`/clients/${clientA}/contacts?tag=no_such_tag`);
     await expect(page.getByText("No contacts match these filters", { exact: true })).toBeVisible();
-    await expect(page.getByText("Change the tag or segment, or clear the filters.")).toBeVisible();
+    await expect(page.getByText("Change the tag, owner or segment, or clear the filters.")).toBeVisible();
   });
 
   test("contact detail at 1440 shows three columns", async ({ page }) => {

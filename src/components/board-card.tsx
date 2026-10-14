@@ -43,9 +43,18 @@ export function DealCard({ clientId, card, stages, pending, onMove, onDragStart,
       {card.contact && <span className="text-[0.78125rem] leading-5 text-muted-foreground">{card.contact}</span>}
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <span className="text-sm font-semibold tabular-nums">{card.value}</span>
-        <span>
-          <span className="sr-only">Status: </span>
-          <StatusBadge status={card.status} />
+        <span className="flex items-center gap-1.5">
+          {/* the owner's initials; the email is the accessible name, and the tooltip on hover (Task 86) */}
+          {card.owner && (
+            <span title={card.owner.email} className="inline-flex size-6 items-center justify-center rounded-full bg-muted text-[0.6875rem] font-semibold">
+              <span aria-hidden="true">{card.owner.initials}</span>
+              <span className="sr-only">Owner: {card.owner.email}</span>
+            </span>
+          )}
+          <span>
+            <span className="sr-only">Status: </span>
+            <StatusBadge status={card.status} />
+          </span>
         </span>
       </div>
       <form

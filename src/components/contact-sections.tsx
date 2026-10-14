@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
 import { AppLink } from "@/components/app-link";
-import { DoneButton } from "@/components/contact-forms";
+import { Collapsible } from "@/components/collapsible";
+import { DoneButton, TaskEditForm } from "@/components/contact-forms";
+import type { TeamOption } from "@/components/owner-form";
 import type { TimelineCall, TimelineMessage } from "@/lib/data/load";
 import { EmptyFields } from "@/components/empty-fields";
 import { formatCustomValue } from "@/lib/contacts/phone";
@@ -55,9 +57,9 @@ export function CustomFields({ defs, values }: { defs: FieldDef[]; values: Recor
   );
 }
 
-export { Collapsible } from "@/components/collapsible";
+export { Collapsible };
 
-type TaskRow = { id: number; title: string; due_at: string | null; done_at: string | null };
+type TaskRow = { id: number; title: string; due_at: string | null; done_at: string | null; assignee_user_id: string | null };
 
 /** The rows "Appointments" shows (engine Task 22), from rows read in start order: upcoming ones (not ended yet) soonest first, then past
  *  ones latest first, each with its time in the client's zone. */
@@ -66,10 +68,13 @@ export function appointmentRows(rows: { id: number; title: string; starts_at: st
   return [...shown.filter((a) => a.upcoming), ...shown.filter((a) => !a.upcoming).reverse()];
 }
 
-// Open tasks first, then the done ones. Due times are shown in the client's time zone.
-export function TaskList({ tasks, timeZone, empty }: { tasks: TaskRow[]; timeZone: string; empty: string }) {
+// Open tasks first, then the done ones. Due times are shown in the client's time zone. Each open task can be edited (Task 86): its
+// assignee is chosen from `team`, the people who reach the client.
+export function TaskList({ tasks, timeZone, empty, clientId, team }: { tasks: TaskRow[]; timeZone: string; empty: string; clientId: number; team: TeamOption[] }) {
   if (tasks.length === 0) return <p className="meta">{empty}</p>;
   const when = (iso: string) => formatDateTime(iso, timeZone);
+  const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const assigned = (user: string | null) => (user ? `Assigned to ${emails.get(user) ?? "someone no longer on this client"}` : "Nobody assigned");
   return (
     <ul className="flex flex-col">
       {[...tasks.filter((t) => !t.done_at), ...tasks.filter((t) => t.done_at)].map((task) => (
@@ -77,6 +82,12 @@ export function TaskList({ tasks, timeZone, empty }: { tasks: TaskRow[]; timeZon
           <div className="flex min-w-0 flex-col gap-0.5">
             <span className={`font-medium break-words ${task.done_at ? "line-through" : ""}`}>{task.title}</span>
             <span className="meta">{task.done_at ? `Done ${when(task.done_at)}` : task.due_at ? `Due ${when(task.due_at)}` : "No due date"}</span>
+            {!task.done_at && <span className="meta break-words">{assigned(task.assignee_user_id)}</span>}
+            {!task.done_at && (
+              <Collapsible flat title="Edit">
+                <TaskEditForm clientId={clientId} task={task} timeZone={timeZone} team={team} />
+              </Collapsible>
+            )}
           </div>
           {!task.done_at && (
             <div className="flex shrink-0 flex-col items-end gap-1">

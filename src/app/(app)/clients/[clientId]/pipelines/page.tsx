@@ -5,9 +5,11 @@ import { EmptyState } from "@/components/empty-state";
 import { PipelineBoard } from "@/components/pipeline-board";
 import { StatusBadge } from "@/components/status-badge";
 import { one, param, parseId, rows } from "@/lib/data/load";
+import { getClientTeam } from "@/lib/data/team";
 import { contactName } from "@/lib/contacts/phone";
 import { formatMoney } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
+import { ownerInitials } from "@/lib/pipelines/board";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Pipelines" };
@@ -31,7 +33,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
       supabase.from("pipeline_stages").select("id, name, kind").match({ client_id: clientId, pipeline_id: pipelineId }).order("position").order("id"),
       supabase
         .from("opportunities")
-        .select("id, name, value_cents, status, stage_id, contact_id, contacts(first_name, last_name, email, phone)")
+        .select("id, name, value_cents, status, stage_id, contact_id, owner_user_id, contacts(first_name, last_name, email, phone)")
         .match({ client_id: clientId, pipeline_id: pipelineId })
         .order("id", { ascending: false })
         .limit(DEAL_LIMIT + 1), // one more than shown, to know whether there are more
@@ -54,12 +56,15 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
     );
   }
 
-  const [stageRows, dealRows] = early && pipeline.id === wanted ? early : await board(pipeline.id);
+  const [[stageRows, dealRows], team] = await Promise.all([early && pipeline.id === wanted ? early : board(pipeline.id), getClientTeam(clientId)]);
   const stages = rows(stageRows, "load the stages");
   const found = rows(dealRows, "load the opportunities");
+  // the owner by email from the client's team (Task 86); one who has left the client is named as such
+  const emails = new Map(team.map((m) => [m.userId, m.email]));
+  const ownerOf = (user: string | null) => (user ? (emails.get(user) ?? "Someone no longer on this client") : null);
   const deals = found.slice(0, DEAL_LIMIT).map((deal) => {
     const contact = one(deal.contacts);
-    return { ...deal, contact: contact ? contactName(contact) : null };
+    return { ...deal, contact: contact ? contactName(contact) : null, owner: ownerOf(deal.owner_user_id) };
   });
   const stageName = new Map(stages.map((s) => [s.id, s.name]));
   const link = (id: number, asList: boolean) => `${base}?pipeline=${id}${asList ? "&view=list" : ""}`;
@@ -107,7 +112,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
             <caption className="sr-only">Opportunities in {pipeline.name}</caption>
             <thead>
               <tr>
-                {["Name", "Contact", "Stage", "Status", "Value"].map((heading) => <th key={heading} scope="col" className={heading === "Value" ? "num" : undefined}>{heading}</th>)}
+                {["Name", "Contact", "Owner", "Stage", "Status", "Value"].map((heading) => <th key={heading} scope="col" className={heading === "Value" ? "num" : undefined}>{heading}</th>)}
               </tr>
             </thead>
             <tbody>
@@ -119,6 +124,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
                   <td>
                     {deal.contact_id && deal.contact ? <AppLink href={`/clients/${clientId}/contacts/${deal.contact_id}`}>{deal.contact}</AppLink> : "None"}
                   </td>
+                  <td className="[overflow-wrap:anywhere]">{deal.owner ?? "No owner"}</td>
                   <td>{stageName.get(deal.stage_id)}</td>
                   <td><StatusBadge status={deal.status} /></td>
                   <td className="num">{formatMoney(deal.value_cents)}</td>
@@ -142,6 +148,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
             status: deal.status,
             stage_id: deal.stage_id,
             contact: deal.contact,
+            owner: deal.owner ? { email: deal.owner, initials: emails.has(deal.owner_user_id ?? "") ? ownerInitials(deal.owner) : "?" } : null,
           }))}
         />
       )}

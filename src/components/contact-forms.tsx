@@ -2,14 +2,16 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
+import { useCloseCollapsible } from "@/components/collapsible";
+import type { TeamOption } from "@/components/owner-form";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
 import { addNote } from "@/lib/actions/activities";
 import { saveContactTimezone } from "@/lib/actions/connections";
 import { recordConsent } from "@/lib/actions/consents";
-import { completeTask, createTask } from "@/lib/actions/tasks";
-import { NO_CONTACT_ZONE, wallClockToIso } from "@/lib/time";
+import { completeTask, createTask, updateTask } from "@/lib/actions/tasks";
+import { isoToWallClock, NO_CONTACT_ZONE, wallClockToIso } from "@/lib/time";
 
 // The small forms on a contact's page. Each sends one action, then refreshes the page's server data in place.
 
@@ -80,6 +82,61 @@ export function TaskForm({ clientId, contactId, opportunityId, timeZone, userId 
       </label>
       <Button type="submit" disabled={busy} className="mt-6">Add task</Button>
       <FormError id="task-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
+    </form>
+  );
+}
+
+export type EditableTask = { id: number; title: string; due_at: string | null; assignee_user_id: string | null };
+
+// Task 86: an open task's title, due date (in the client's time zone) and assignee. Only what changed is sent; the database writes the
+// timeline line. It sits in a disclosure, which closes once the change is saved. Field ids carry the task's id: a list shows several.
+export function TaskEditForm({ clientId, task, timeZone, team }: { clientId: number; task: EditableTask; timeZone: string; team: TeamOption[] }) {
+  const router = useRouter();
+  const close = useCloseCollapsible();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const at = (name: string) => `task-${task.id}-${name}`;
+  const due = task.due_at ? isoToWallClock(task.due_at, timeZone) : "";
+  const left = task.assignee_user_id !== null && !team.some((m) => m.userId === task.assignee_user_id);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const title = String(data.get(at("title")) ?? "");
+    const dueText = String(data.get(at("due")) ?? "");
+    const assignee = String(data.get(at("assignee")) ?? "") || null;
+    const dueAt = dueText ? wallClockToIso(dueText, timeZone) : null;
+    const saved = await submit(async () => {
+      if (dueText && !dueAt) return { ok: false, error: "Check the highlighted fields.", fieldErrors: { due_at: "Enter a valid date and time" } };
+      return updateTask({
+        client_id: clientId,
+        id: task.id,
+        ...(title.trim() !== task.title ? { title } : {}),
+        ...(dueText !== due ? { due_at: dueAt } : {}),
+        ...(assignee !== task.assignee_user_id ? { assignee_user_id: assignee } : {}),
+      });
+    });
+    if (saved) {
+      close();
+      router.refresh();
+    }
+  }
+
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
+      {/* labels unlike the New task form's, so each field keeps a name of its own on a page that shows both */}
+      <TextField label="Title" id={at("title")} defaultValue={task.title} autoComplete="off" error={fieldErrors.title} />
+      <TextField label={`Due date (optional, ${timeZone} time)`} id={at("due")} type="datetime-local" defaultValue={due} error={fieldErrors.due_at} />
+      <SelectField label="Assigned to" id={at("assignee")} defaultValue={task.assignee_user_id ?? ""} error={fieldErrors.assignee_user_id}>
+        <option value="">Nobody</option>
+        {left && <option value={task.assignee_user_id ?? ""}>Someone no longer on this client</option>}
+        {team.map((m) => (
+          <option key={m.userId} value={m.userId}>{m.email}</option>
+        ))}
+      </SelectField>
+      <FormError id={at("error")} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
+      <div>
+        <Button type="submit" disabled={busy}>Save task</Button>
+      </div>
     </form>
   );
 }

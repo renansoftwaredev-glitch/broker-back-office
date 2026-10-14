@@ -20,6 +20,8 @@ const flat = "[&>[data-slot=empty-state]]:rounded-none [&>[data-slot=empty-state
 export function ContactList({
   clientId,
   tag,
+  owner = "",
+  owners,
   canSearch,
   focusSearch = false,
   filters,
@@ -27,6 +29,8 @@ export function ContactList({
 }: {
   clientId: number;
   tag: string;
+  owner?: string; // the owner filter the search applies too: blank, NO_OWNER or a user id (Task 86)
+  owners: Record<string, string>; // each owner's email by user id, for the Owner column
   canSearch: boolean;
   focusSearch?: boolean; // the search field takes focus when the page opens
   filters?: ReactNode; // the page's filter form, shown after the search form in the toolbar
@@ -36,7 +40,7 @@ export function ContactList({
   const [shown, setShown] = useState<Shown | null>(null);
 
   async function run(q: string, page: number) {
-    const data = await submit(() => searchContacts(clientId, q, tag, page));
+    const data = await submit(() => searchContacts(clientId, q, tag, page, owner));
     if (data) setShown({ q, page, ...data });
   }
 
@@ -79,7 +83,7 @@ export function ContactList({
         <div className={`flex flex-col ${flat}`}>{children}</div>
       ) : (
         <>
-          {shown.contacts.length > 0 && <ContactTable base={base} contacts={shown.contacts} />}
+          {shown.contacts.length > 0 && <ContactTable base={base} contacts={shown.contacts} owners={owners} />}
           {(shown.page > 0 || shown.hasMore) && (
             <div className="flex items-center gap-3 border-t px-4 py-3 text-sm">
               {shown.page > 0 && (

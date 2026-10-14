@@ -2632,8 +2632,8 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_contact_id": number,"p_inputs": Json }; Returns: number
                            },
 "search_contacts":
-{ Args: { "p_client_id": number,"p_page": number,"p_q": string,"p_tag": string }; Returns: {
-              "email": string,"first_name": string,"id": number,"last_name": string,"phone": string,"source": string,"tags": (string)[]
+{ Args: { "p_client_id": number,"p_no_owner"?: boolean,"p_owner"?: string,"p_page": number,"p_q": string,"p_tag": string }; Returns: {
+              "email": string,"first_name": string,"id": number,"last_name": string,"owner_user_id": string,"phone": string,"source": string,"tags": (string)[]
             }[]
                            },
 "send_gate_preview":

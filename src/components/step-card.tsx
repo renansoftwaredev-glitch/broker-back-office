@@ -19,7 +19,7 @@ import { equalShares, SPLIT_PATHS, SPLIT_TOTAL_WORDS, splitNoun } from "@/lib/au
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
 import { dollarsText, toCents } from "@/lib/money";
 import type { SegmentFilter } from "@/lib/segments/schema";
-import { addDays, localDate, wallClockToIso } from "@/lib/time";
+import { addDays, isoToWallClock as wallClock, localDate, wallClockToIso } from "@/lib/time";
 
 // The builder's step list: one card per step, in order, with "Add a step here" between them. Branches, an on_fail path and an event or
 // condition wait's timeout list are lists of their own, indented under their step. Everything works from the keyboard: steps move with
@@ -134,18 +134,6 @@ const PATH_LETTERS = "ABCDE";
 const newPath = (n: number) => ({ label: `Path ${n}`, when: { any: [{ all: [] }] }, nodes: [] });
 
 const tomorrowNine = (zone: string) => wallClockToIso(`${addDays(localDate(new Date(), zone), 1)}T09:00`, zone) ?? new Date(Date.now() + 86_400_000).toISOString();
-
-// An instant as <input type="datetime-local"> shows it, in the client's zone.
-function wallClock(iso: string, zone: string): string {
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return "";
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
-      .formatToParts(at)
-      .map((part) => [part.type, part.value]),
-  );
-  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
-}
 
 // ---------------------------------------------------------------- the builder's state, shared with every card
 

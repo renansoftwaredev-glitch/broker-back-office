@@ -196,6 +196,15 @@ test("null and blank clear a field", async () => {
   expect(fake.one("contacts.update").payload).toEqual({ phone: null, email: null, first_name: null, owner_user_id: null });
 });
 
+// Task 86: the Owner picker sends the owner alone; the database's own refusal (owner_guard, CR038) is shown in plain words.
+test("the owner can be changed alone, and the database's refusal of a non-member reads in plain words", async () => {
+  expect(await updateContact({ client_id: 7, id: 5, owner_user_id: ME })).toEqual({ ok: true, data: { id: 5 } });
+  expect(fake.one("contacts.update").payload).toEqual({ owner_user_id: ME });
+  fake.fail("contacts.update", { code: "CR038", message: "database text" });
+  expect(await updateContact({ client_id: 7, id: 5, owner_user_id: ME })).toEqual({ ok: false, error: "Choose someone who works on this client." });
+  expect(await updateContact({ client_id: 7, id: 5, owner_user_id: "not-a-person" })).toMatchObject({ ok: false, fieldErrors: { owner_user_id: "Not a team member" } });
+});
+
 test("custom is merged over the stored values: unsent keys stay, and stored money is not converted again", async () => {
   fake.ok("field_definitions.select", [systemType, jobValue]);
   fake.ok("contacts.select", { custom: { system_type: "ac", job_value: 750050 } });
@@ -301,7 +310,7 @@ test("delete refuses a bad id and a signed-out caller before any query", async (
 
 // ---------------------------------------------------------------- searchContacts
 
-const person = (id: number) => ({ id, first_name: "Pat", last_name: `P${id}`, email: null, phone: "+12124567890", source: null, tags: ["vip"] });
+const person = (id: number) => ({ id, first_name: "Pat", last_name: `P${id}`, email: null, phone: "+12124567890", source: null, tags: ["vip"], owner_user_id: null });
 
 // Ruling 48: the search runs in the database function search_contacts (pgTAP: supabase/tests/search_contacts.test.sql), called
 // with rpc, a POST, so the text is in the request body and never in a URL. The action only sends the arguments as they are.
@@ -312,21 +321,36 @@ test("searches one client's contacts through the search_contacts function and re
     ok: true,
     data: {
       contacts: [
-        { id: 1, name: "Pat P1", email: null, phone: "(212) 456-7890", source: null, tags: ["vip"] },
-        { id: 2, name: "Pat P2", email: null, phone: "(212) 456-7890", source: null, tags: ["vip"] },
+        { id: 1, name: "Pat P1", email: null, phone: "(212) 456-7890", source: null, tags: ["vip"], ownerId: null },
+        { id: 2, name: "Pat P2", email: null, phone: "(212) 456-7890", source: null, tags: ["vip"], ownerId: null },
       ],
       hasMore: false,
     },
   });
   expect(fake.calls.map((c) => c.key)).toEqual(["rpc.search_contacts"]); // no table read, whose filter would sit in the URL
-  expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: "pat riv", p_tag: "", p_page: 0 });
+  expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: "pat riv", p_tag: "", p_page: 0, p_no_owner: false });
 });
 
 test("the text, tag and page reach the function unchanged, quotes and wildcards included", async () => {
   fake.ok("rpc.search_contacts", []);
   await searchContacts(7, 'x),id.gt.0,(y"%_', "vip", 2);
-  expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: 'x),id.gt.0,(y"%_', p_tag: "vip", p_page: 2 });
+  expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: 'x),id.gt.0,(y"%_', p_tag: "vip", p_page: 2, p_no_owner: false });
   expect(fake.one("rpc.search_contacts").filters).toEqual([]);
+});
+
+// Task 86: the owner filter is one person's id, "none" (no owner) or blank (anyone's); each row carries its owner's id.
+test("the owner filter reaches the function as one person or as no owner", async () => {
+  const OWNER = "44444444-4444-4444-4444-444444444444";
+  fake.ok("rpc.search_contacts", [{ ...person(1), owner_user_id: OWNER }]);
+  const result = await searchContacts(7, "", "", 0, OWNER);
+  expect(fake.one("rpc.search_contacts").payload).toMatchObject({ p_owner: OWNER, p_no_owner: false });
+  expect(result).toMatchObject({ ok: true, data: { contacts: [{ id: 1, ownerId: OWNER }] } });
+  fake.reset();
+  fake.user = { id: OWNER };
+  fake.ok("rpc.search_contacts", []);
+  await searchContacts(7, "", "", 0, "none");
+  expect(fake.one("rpc.search_contacts").payload).toEqual({ p_client_id: 7, p_q: "", p_tag: "", p_page: 0, p_no_owner: true }); // and no p_owner
+  expect(await searchContacts(7, "", "", 0, "mine")).toMatchObject({ ok: false, fieldErrors: { owner: "Choose an owner from the list" } });
 });
 
 test("the 51st row only says there is another page", async () => {

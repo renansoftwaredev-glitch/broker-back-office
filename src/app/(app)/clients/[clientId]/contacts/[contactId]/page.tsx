@@ -13,6 +13,7 @@ import { AuthorizationsGiven } from "@/components/funding/link-panel";
 import { ReadinessCard } from "@/components/funding/readiness-card";
 import { VaultPanel } from "@/components/funding/vault-panel";
 import { OpportunityForm, type StageGroup } from "@/components/opportunity-form";
+import { OwnerForm } from "@/components/owner-form";
 import { SendForSignatureForm } from "@/components/send-for-signature-form";
 import { SigningTable } from "@/components/signing-events";
 import { StatusBadge } from "@/components/status-badge";
@@ -68,7 +69,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     contactRead,
     supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "contact" }).order("position"),
     supabase.from("activities").select("id, type, body, created_at, opportunity_id").match({ ...mine, contact_id: contactId }).order("created_at", { ascending: false }).limit(TIMELINE_LIMIT),
-    supabase.from("tasks").select("id, title, due_at, done_at").match({ ...mine, contact_id: contactId }).order("due_at", { nullsFirst: false }),
+    supabase.from("tasks").select("id, title, due_at, done_at, assignee_user_id").match({ ...mine, contact_id: contactId }).order("due_at", { nullsFirst: false }),
     supabase.from("opportunities").select("id, name, status, value_cents, stage_id").match({ ...mine, contact_id: contactId }).order("id"),
     supabase.from("consents").select("id, channel, purpose, status, source, captured_at").match({ ...mine, contact_id: contactId }).order("captured_at", { ascending: false }).order("id", { ascending: false }),
     supabase.from("pipelines").select("id, name").match(mine).order("position").order("id"),
@@ -107,9 +108,10 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     timelineCalls(supabase, clientId, timeline), // its calls (Task 83)
     timelineSignings(supabase, clientId, timeline), // its documents sent for signature (Task 84b)
     signingContracts(supabase, clientId, clientPowers.vault, userId),
-    getClientTeam(clientId), // who may countersign (Task 85a)
+    getClientTeam(clientId), // who may countersign (Task 85a), own the contact or take a task (Task 86)
     signingTemplates(supabase, clientId), // the saved templates (Task 85b)
   ]);
+  const teamOptions = signTeam.map((m) => ({ userId: m.userId, email: m.email }));
   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
   const opportunityRows = rows(opportunities, "load the opportunities");
   const stages = rows(stageRows, "load the stages");
@@ -144,6 +146,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 min-[1400px]:grid-cols-[316px_minmax(0,1fr)_328px]">
         <div className="flex min-w-0 flex-col gap-6">
           <Section id="details" title="Details">
+            <OwnerForm clientId={clientId} record={{ contactId }} owner={contact.owner_user_id} team={teamOptions} />
             <Details
               items={[
                 ["Email", contact.email],
@@ -262,7 +265,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
 
         <div className="flex min-w-0 flex-col gap-6">
           <Section id="tasks" title="Tasks">
-            <TaskList tasks={rows(tasks, "load the tasks")} timeZone={client.timezone} empty="No tasks for this contact." />
+            <TaskList tasks={rows(tasks, "load the tasks")} timeZone={client.timezone} empty="No tasks for this contact." clientId={clientId} team={teamOptions} />
             <Collapsible flat title="New task">
               <TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} userId={userId} />
             </Collapsible>
@@ -343,7 +346,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                 dealId={null}
                 contracts={contracts}
                 excluded={EXCLUDED_KINDS}
-                team={signTeam.map((m) => ({ userId: m.userId, email: m.email }))}
+                team={teamOptions}
                 templates={templates}
               />
             </Collapsible>

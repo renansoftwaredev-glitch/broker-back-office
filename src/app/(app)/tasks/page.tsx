@@ -1,11 +1,13 @@
 import { ListChecks } from "lucide-react";
 import { AppLink } from "@/components/app-link";
-import { DoneButton } from "@/components/contact-forms";
+import { Collapsible } from "@/components/collapsible";
+import { DoneButton, TaskEditForm } from "@/components/contact-forms";
 import { EmptyState } from "@/components/empty-state";
 import { StatusBadge } from "@/components/status-badge";
 import { SelectField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { getUserId, one, param, rows } from "@/lib/data/load";
+import { getClientTeam } from "@/lib/data/team";
 import { contactName } from "@/lib/contacts/phone";
 import { formatDateTime } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
@@ -25,7 +27,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
 
   let tasksQuery = supabase
     .from("tasks")
-    .select("id, title, due_at, client_id, contact_id, opportunity_id, clients(name, timezone), contacts(first_name, last_name, email, phone), opportunities(name)")
+    .select("id, title, due_at, assignee_user_id, client_id, contact_id, opportunity_id, clients(name, timezone), contacts(first_name, last_name, email, phone), opportunities(name)")
     .eq("assignee_user_id", userId)
     .is("done_at", null);
   if (clientId) tasksQuery = tasksQuery.eq("client_id", clientId);
@@ -36,6 +38,11 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
   const clients = rows(clientRows, "load the clients");
   const found = rows(taskRows, "load the tasks");
   const tasks = found.slice(0, TASK_LIMIT);
+  // Each task can be edited (Task 86) and handed to someone else on its client's team: one team read per client in the list.
+  const clientIds = [...new Set(tasks.map((t) => t.client_id))];
+  const teams = new Map(
+    (await Promise.all(clientIds.map(getClientTeam))).map((team, i) => [clientIds[i]!, team.map((m) => ({ userId: m.userId, email: m.email }))]),
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -75,6 +82,9 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
                     {contact && task.contact_id && <AppLink href={`/clients/${task.client_id}/contacts/${task.contact_id}`} className="break-words">{contactName(contact)}</AppLink>}
                     {deal && task.opportunity_id && <AppLink href={`/clients/${task.client_id}/opportunities/${task.opportunity_id}`} className="break-words">{deal.name}</AppLink>}
                   </p>
+                  <Collapsible flat title="Edit">
+                    <TaskEditForm clientId={task.client_id} task={task} timeZone={client?.timezone ?? "UTC"} team={teams.get(task.client_id) ?? []} />
+                  </Collapsible>
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1">
                   <DoneButton taskId={task.id} title={task.title} />

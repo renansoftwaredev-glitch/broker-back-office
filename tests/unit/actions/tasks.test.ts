@@ -5,7 +5,7 @@ vi.mock("@/lib/supabase/server", async () => {
   return { createServerSupabase: async () => fake.client() };
 });
 
-import { completeTask, createTask } from "@/lib/actions/tasks";
+import { completeTask, createTask, updateTask } from "@/lib/actions/tasks";
 import { fake } from "./fake-supabase";
 
 const ME = "11111111-1111-1111-1111-111111111111";
@@ -95,4 +95,46 @@ test("complete refuses a bad id and a signed-out caller before any query", async
   fake.user = null;
   expect(await completeTask(31)).toEqual({ ok: false, error: "Sign in to continue." });
   expect(fake.calls).toHaveLength(0);
+});
+
+// ---------------------------------------------------------------- updateTask (Task 86)
+
+test("edits an open task: only the given fields, scoped to the client, never a done task", async () => {
+  expect(await updateTask({ client_id: 7, id: 31, title: " Call back ", due_at: "2026-12-01T09:00:00-05:00" })).toEqual({ ok: true, data: { id: 31 } });
+  const call = fake.one("tasks.update");
+  expect(call.payload).toEqual({ title: "Call back", due_at: "2026-12-01T09:00:00-05:00" });
+  expect(call.filters).toEqual(expect.arrayContaining([["eq", "client_id", 7], ["eq", "id", 31], ["is", "done_at", null]]));
+  expect(fake.all("agency_members.select")).toHaveLength(0); // no assignee given, so no team lookup
+});
+
+test("the due date and the assignee can be cleared", async () => {
+  await updateTask({ client_id: 7, id: 31, due_at: null, assignee_user_id: null });
+  expect(fake.one("tasks.update").payload).toEqual({ due_at: null, assignee_user_id: null });
+});
+
+test("an edit checks its input and its assignee before any write", async () => {
+  expect(await updateTask({ client_id: 7, id: 31, title: " ", due_at: "2026-12-01" })).toMatchObject({
+    ok: false,
+    fieldErrors: { title: "Enter a title", due_at: "Use a date and time with a time zone" },
+  });
+  expect(await updateTask({ client_id: 7, id: 31 })).toEqual({ ok: false, error: "Nothing to change." });
+  fake.ok("clients.select", { agency_id: 3 });
+  fake.ok("agency_members.select", []);
+  expect(await updateTask({ client_id: 7, id: 31, assignee_user_id: STRANGER })).toEqual({
+    ok: false,
+    error: "Check the highlighted fields.",
+    fieldErrors: { assignee_user_id: "Not a team member for this client" },
+  });
+  expect(fake.all("tasks.update")).toHaveLength(0);
+});
+
+test("an edit maps refusals to plain words", async () => {
+  fake.ok("tasks.update", []);
+  expect(await updateTask({ client_id: 7, id: 31, title: "x" })).toEqual({ ok: false, error: "Task not found or already completed." });
+  fake.fail("tasks.update", { code: "CR038", message: "database text" });
+  expect(await updateTask({ client_id: 7, id: 31, assignee_user_id: ME })).toEqual({ ok: false, error: "Choose someone who works on this client." });
+  fake.fail("tasks.update", { code: "CR020", message: "database text" });
+  expect(await updateTask({ client_id: 7, id: 31, title: "4111 1111 1111 1111" })).toEqual({ ok: false, error: "Sensitive number: store it in the vault" });
+  fake.user = null;
+  expect(await updateTask({ client_id: 7, id: 31, title: "x" })).toEqual({ ok: false, error: "Sign in to continue." });
 });

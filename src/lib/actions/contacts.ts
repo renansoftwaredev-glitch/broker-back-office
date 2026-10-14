@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { type ContactListRow, TAG_FILTER, toListRow } from "@/lib/contacts/search";
+import { type ContactListRow, NO_OWNER, TAG_FILTER, toListRow } from "@/lib/contacts/search";
 import {
   attempt, begin, changes, checkReferences, customInput, dbFailure, email, fail, idOnly, optionalText, phone, recordId, tagList, teamMember, writtenId,
 } from "./common";
@@ -78,10 +78,12 @@ const searchSchema = z.object({
   q: z.string().max(200, "Use 200 characters or fewer"),
   tag: z.string().refine((tag) => tag === "" || TAG_FILTER.test(tag), "Tag not valid"),
   page: z.int().min(0),
+  owner: z.union([z.literal(""), z.literal(NO_OWNER), z.guid({ error: "Choose an owner from the list" })]),
 });
 
 // One page (50 contacts, `page` counts from 0) of a client's contacts in id order: those matching the search text
-// (name, "first last", email or phone; blank matches all) that carry the tag (blank = any tag). The search runs in the
+// (name, "first last", email or phone; blank matches all) that carry the tag (blank = any tag) and have the owner (blank = anyone's,
+// NO_OWNER = none, else that person's user id; Task 86). The search runs in the
 // database function search_contacts, called with rpc, which is a POST: the search text travels in the request body and
 // never in a URL, so it stays out of the API logs (ruling 48).
 export async function searchContacts(
@@ -89,11 +91,19 @@ export async function searchContacts(
   q: string,
   tag: string,
   page: number,
+  owner = "",
 ): Promise<ActionResult<{ contacts: ContactListRow[]; hasMore: boolean }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(searchSchema, { clientId, q, tag, page });
+    const { data, supabase } = await begin(searchSchema, { clientId, q, tag, page, owner });
     // The function returns one row more than the page: it tells whether another page follows.
-    const { data: rows, error } = await supabase.rpc("search_contacts", { p_client_id: data.clientId, p_q: data.q, p_tag: data.tag, p_page: data.page });
+    const { data: rows, error } = await supabase.rpc("search_contacts", {
+      p_client_id: data.clientId,
+      p_q: data.q,
+      p_tag: data.tag,
+      p_page: data.page,
+      p_owner: data.owner === "" || data.owner === NO_OWNER ? undefined : data.owner,
+      p_no_owner: data.owner === NO_OWNER,
+    });
     // Code only: an error message can echo the arguments, which hold the search text, and that must not reach the log.
     if (error) throw dbFailure({ code: error.code }, "search the contacts");
     const found = rows ?? [];

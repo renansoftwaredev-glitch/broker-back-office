@@ -64,6 +64,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   // turning off a Do not disturb switch the contact set by opting out, unconfirmed (contact_dnd_set, Task 28b review M2); setDnd turns it
   // into the card's confirm step, so these words show only to another caller
   CR037: "They opted out themselves. Confirm to turn this off.",
+  // an owner of a contact or deal, or a task's new assignee, who does not reach the client (private.owner_guard, Task 86)
+  CR038: "Choose someone who works on this client.",
   // a vault item under legal hold blocks its change or delete, and the delete of its contact, client or agency (Task 7, FR22)
   "55000": "This item is under legal hold.",
   // the automation engine's workflow functions (engine Tasks 4 and 13); WF001 is also use-auto-save.ts's CONFLICT_MESSAGE

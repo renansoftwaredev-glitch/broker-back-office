@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { stageChangeText } from "@/lib/format";
-import { type BoardCard, type Moves, moveCard, stageTotals, stillPending, withMoves, without } from "@/lib/pipelines/board";
+import { type BoardCard, type Moves, moveCard, ownerInitials, stageTotals, stillPending, withMoves, without } from "@/lib/pipelines/board";
 
-const card = (id: number, stage_id: number): BoardCard => ({ id, name: `Deal ${id}`, value: "$1.00", value_cents: 100, status: "open", stage_id, contact: null });
+const card = (id: number, stage_id: number): BoardCard => ({ id, name: `Deal ${id}`, value: "$1.00", value_cents: 100, status: "open", stage_id, contact: null, owner: null });
 const sold = { id: 12, name: "Sold", kind: "won" };
 const fresh = { id: 10, name: "New", kind: "open" };
 
@@ -78,5 +78,15 @@ describe("stageTotals", () => {
   });
   it("leaves out a deal whose stage is not listed", () => {
     expect(stageTotals([stage(1)], [{ stage_id: 9, value_cents: 500 }])).toEqual([{ stage_id: 1, deals: 0, value_cents: 0 }]);
+  });
+});
+
+describe("ownerInitials (Task 86)", () => {
+  it("takes up to two letters from the words of an email's name, by code points", () => {
+    expect(ownerInitials("jane.doe@example.com")).toBe("JD");
+    expect(ownerInitials("renan@example.com")).toBe("R");
+    expect(ownerInitials("a_b-c+d@example.com")).toBe("AB");
+    expect(ownerInitials("élodie.😀x@example.com")).toBe("É😀");
+    expect(ownerInitials("")).toBe("?");
   });
 });

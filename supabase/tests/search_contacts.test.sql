@@ -93,12 +93,12 @@ select is((select count(*) from search_contacts((select a from fx), '', '', 0)),
 -- ---------------------------------------------------------------- catalog
 reset role;
 select is(
-  (select array_agg(has_function_privilege(r.role, 'public.search_contacts(bigint, text, text, int)', 'execute') order by r.role)
+  (select array_agg(has_function_privilege(r.role, 'public.search_contacts(bigint, text, text, int, uuid, boolean)', 'execute') order by r.role)
    from (values ('anon'), ('authenticated')) r (role)),
   array[false, true], 'search_contacts is executable by authenticated, not anon');
 select is(
   (select count(*) from pg_proc
-   where oid = 'public.search_contacts(bigint, text, text, int)'::regprocedure
+   where oid = 'public.search_contacts(bigint, text, text, int, uuid, boolean)'::regprocedure
      and not prosecdef and proconfig @> array['search_path=""']),
   1::bigint, 'search_contacts is security invoker with an empty search_path');
 

@@ -11,7 +11,19 @@ export type BoardCard = {
   stage_id: number;
   /** The contact's name, if the deal has one. */
   contact: string | null;
+  /** The deal's owner (Task 86): their email, and the initials the card shows. */
+  owner: { email: string; initials: string } | null;
 };
+
+// Up to two initials from the words of an email's name ("jane.doe@…" is JD), by code points; "?" when there is none.
+export const ownerInitials = (email: string): string =>
+  email
+    .split("@")[0]!
+    .split(/[._+-]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => Array.from(word)[0]!.toUpperCase())
+    .join("") || "?";
 
 // The deal in its new stage. Its status follows the stage kind, the way public.move_opportunity sets it.
 export const moveCard = (card: BoardCard, stage: BoardStage): BoardCard => ({ ...card, stage_id: stage.id, status: stage.kind });

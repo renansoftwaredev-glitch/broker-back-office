@@ -1,8 +1,9 @@
 import { expect, type Locator, test, type Page } from "@playwright/test";
 import { createClientInUi, type Credentials, hydrated, loginWithMfa, script } from "./helpers";
-import { deleteClientsNamed, deleteOpportunitiesNamed, deleteUserByEmail, signedUp } from "./users";
+import { createMember, deleteClientsNamed, deleteOpportunitiesNamed, deleteUserByEmail, signedUp } from "./users";
 
 const memberEmail = "e2e-pipelines@example.com"; // this spec's own member, with its own TOTP factor
+const colleagueEmail = "e2e-pipelines-colleague@example.com"; // an admin of the same agency, who can own records and take tasks (Task 86)
 const stamp = Date.now();
 const clientName = `E2E Pipelines ${stamp}`;
 const otherClientName = `E2E Other ${stamp}`;
@@ -70,11 +71,13 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
   test.beforeAll(async () => {
     script("seed-packs");
     member = await signedUp(memberEmail);
+    await createMember(colleagueEmail, { role: "admin" });
   });
   test.afterAll(async () => {
     await deleteClientsNamed(clientName);
     await deleteClientsNamed(otherClientName);
     await deleteUserByEmail(memberEmail);
+    await deleteUserByEmail(colleagueEmail);
   });
   test.beforeEach(async ({ page }) => {
     await loginWithMfa(page, member);
@@ -251,5 +254,73 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await page.getByRole("button", { name: "Mark done: Send Pat the quote" }).click();
     await expect(tasks.getByText("Send Pat the quote")).toHaveCount(0);
     await expect(tasks.getByText("Order the filter")).toBeVisible();
+  });
+  // Task 86: owners you can see and change, and tasks you can edit
+  test("sets and clears a contact's owner; the timeline and the contacts list show it", async ({ page }) => {
+    await open(page, contactUrl);
+    const details = page.getByRole("region", { name: "Details" });
+    await expect(details.getByLabel("Owner", { exact: true })).toHaveValue(""); // No owner
+    await details.getByLabel("Owner", { exact: true }).selectOption({ label: memberEmail });
+    await details.getByRole("button", { name: "Save owner" }).click();
+    await expect(details.getByRole("status")).toHaveText(`Owner saved: ${memberEmail}`);
+    const timeline = page.getByRole("region", { name: "Notes and timeline" });
+    await expect(timeline).toContainText(`Owner changed to ${memberEmail}`);
+
+    // the list shows the owner, and "Mine" and "No owner" filter by it
+    const contactsUrl = contactUrl.replace(/\/\d+$/, "");
+    await open(page, contactsUrl);
+    await expect(page.getByRole("row", { name: /Pat/ })).toContainText(memberEmail);
+    await page.getByLabel("Owner", { exact: true }).selectOption({ label: "No owner" });
+    await page.getByRole("button", { name: "Apply" }).click();
+    await expect(page).toHaveURL(/[?&]owner=none/);
+    await expect(page.getByText("No contacts match these filters")).toBeVisible();
+    await page.getByLabel("Owner", { exact: true }).selectOption({ label: "Mine" });
+    await page.getByRole("button", { name: "Apply" }).click();
+    await expect(page).toHaveURL(/[?&]owner=mine/);
+    await expect(page.getByRole("row", { name: /Pat/ })).toBeVisible();
+
+    await open(page, contactUrl);
+    await details.getByLabel("Owner", { exact: true }).selectOption({ label: "No owner" });
+    await details.getByRole("button", { name: "Save owner" }).click();
+    await expect(details.getByRole("status")).toHaveText("Owner removed.");
+    await expect(timeline).toContainText("Owner removed");
+  });
+
+  test("sets a deal's owner and shows it on the board card", async ({ page }) => {
+    await page.goto(`${pipelinesUrl}?view=list`);
+    await page.getByRole("table", { name: "Opportunities" }).getByRole("link", { name: keyboardDeal }).click();
+    await expect(page.getByRole("heading", { name: keyboardDeal })).toBeVisible();
+    await hydrated(page);
+    await page.getByLabel("Owner", { exact: true }).selectOption({ label: colleagueEmail });
+    await page.getByRole("button", { name: "Save owner" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Owner saved" })).toHaveText(`Owner saved: ${colleagueEmail}`);
+    await expect(page.getByRole("region", { name: "History" })).toContainText(`Deal owner changed to ${colleagueEmail}`);
+
+    await open(page, pipelinesUrl);
+    const owned = card(page, "Dispatched / Diagnostic Booked", keyboardDeal);
+    await expect(owned.getByText("EP", { exact: true })).toBeVisible(); // e2e-pipelines-colleague: the initials
+    await expect(owned.getByTitle(colleagueEmail)).toBeVisible(); // the email on hover
+    await expect(owned).toContainText(`Owner: ${colleagueEmail}`); // and for a screen reader (the initials are hidden from it)
+    await expect(card(page, "New Lead", failingDeal)).not.toContainText("Owner:"); // no owner, no badge
+  });
+
+  test("edits an open task's due date and assignee", async ({ page }) => {
+    await open(page, contactUrl);
+    const task = page.getByRole("region", { name: "Tasks" }).getByRole("listitem").filter({ hasText: "Order the filter" });
+    await expect(task).toContainText(`Assigned to ${memberEmail}`);
+    await task.getByText("Edit", { exact: true }).click();
+    await task.getByLabel(/^Due date/).fill("2026-12-03T08:30");
+    await task.getByLabel("Assigned to").selectOption({ label: colleagueEmail });
+    await task.getByRole("button", { name: "Save task" }).click();
+    await expect(task).toContainText("Due Dec 3, 2026, 8:30 AM EST");
+    await expect(task).toContainText(`Assigned to ${colleagueEmail}`);
+    await expect(page.getByRole("region", { name: "Notes and timeline" })).toContainText(
+      `Task edited: Order the filter (due date changed, assigned to ${colleagueEmail})`,
+    );
+
+    // no longer the member's, so it leaves My tasks
+    await open(page, "/tasks");
+    await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+    await expect(page.getByText("Order the filter")).toHaveCount(0);
   });
 });

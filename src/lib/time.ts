@@ -55,6 +55,18 @@ export function wallClockToIso(local: string, timeZone: string): string | null {
   return new Date(hi).toISOString();
 }
 
+// An instant as <input type="datetime-local"> shows it, in `timeZone` (wallClockToIso the other way); "" for a bad instant.
+export function isoToWallClock(iso: string, timeZone: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "";
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+      .formatToParts(at)
+      .map((part) => [part.type, part.value]),
+  );
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+}
+
 // A "YYYY-MM-DD" date as the instant of its UTC midnight. Throws a RangeError for anything else, including a day that does not
 // exist ("2026-02-30"), so a bad value cannot become NaN and quietly make a comparison false.
 function dateMs(date: string): number {
