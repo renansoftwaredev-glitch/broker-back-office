@@ -475,7 +475,8 @@ test.describe.serial("workflows", () => {
 
     // the test is in the run log, marked Test, and nothing happened to Wendy
     await page.getByRole("link", { name: "Run log", exact: true }).click();
-    // Task 95l: the run log is a tab of the workflow, under its name
+    // Task 95l: the run log is a tab of the workflow, under its name (the builder has the same h1: wait for the run log's address)
+    await expect(page).toHaveURL(/\/runs$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lead follow-up");
     await expect(page.getByRole("navigation", { name: "Workflow" }).getByRole("link", { name: "Run log" })).toHaveAttribute("aria-current", "page");
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /Wendy Tester/ }) });
