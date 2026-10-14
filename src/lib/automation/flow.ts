@@ -77,23 +77,34 @@ export type ValueNode = {
  *  and is not part of the text; in a copied selection it is. <div> and <p> lines a browser made start a new line. */
 export function readValueNodes(root: ValueNode, { filler = true }: { filler?: boolean } = {}): string {
   let out = "";
+  let broke = false; // the last thing read was a <br>'s line break: a <div> line right after it starts no further line
   const read = (node: ValueNode, last: boolean) => {
     if (node.nodeType === 3) {
-      out += (node.textContent ?? "").replace(/ /g, " ");
+      if (node.textContent) broke = false;
+      // a browser's own line break in a pre-wrap field is "\n" text; at the very end it adds one more to hold the new line open, as a
+      // <br> would (the filler rule). The no-break space a browser types for a space is a space.
+      const words = (node.textContent ?? "").replace(/\u00a0/g, " ");
+      out += filler && last && words.endsWith("\n") ? words.slice(0, -1) : words;
       return;
     }
     if (node.nodeType !== 1 && node.nodeType !== 11) return;
     const value = node.getAttribute?.("data-value");
     if (value) {
       out += value;
+      broke = false;
       return;
     }
     if (node.nodeName === "BR") {
-      if (!(filler && last)) out += "\n";
+      if (!(filler && last)) {
+        out += "\n";
+        broke = true;
+      }
       return;
     }
+    // each <div> or <p> line a browser made is a line of its own, an empty one (<div><br></div>) too (review I1)
     const block = ["div", "p"].includes(node.nodeName.toLowerCase());
-    if (block && out !== "" && !out.endsWith("\n")) out += "\n";
+    if (block && out !== "" && !broke) out += "\n";
+    if (block) broke = false;
     const kids = Array.from(node.childNodes);
     kids.forEach((kid, i) => read(kid, i === kids.length - 1 && (block || last)));
   };

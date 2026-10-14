@@ -47,6 +47,16 @@ test("the editor's nodes read back as the stored text: chips as {{key}}, never t
   expect(readValueNodes(root(el("BR")))).toBe("");
   // lines a browser wrapped in <div>s
   expect(readValueNodes(root(t("a"), el("DIV", t("b")), el("DIV", el("BR"))))).toBe("a\nb\n");
+  // a blank line a browser drew as an empty <div> line is a line (review I1: a pasted blank line must be kept)
+  expect(readValueNodes(root(t("a"), el("DIV", el("BR")), el("DIV", t("b"))))).toBe("a\n\nb");
+  expect(readValueNodes(root(el("DIV", t("x")), el("DIV", el("BR")), el("DIV", t("Thanks"))))).toBe("x\n\nThanks");
+  expect(readValueNodes(root(el("DIV", t("a")), el("DIV", t("b"))))).toBe("a\nb");
+  // Enter in a pre-wrap field writes "\n" text; at the very end one more holds the new line open, as a <br> would
+  expect(readValueNodes(root(t("a\n\n")))).toBe("a\n");
+  expect(readValueNodes(root(t("a\nb")))).toBe("a\nb");
+  expect(readValueNodes(root(t("a\n\n")), { filler: false })).toBe("a\n\n");
+  // a <br> just before a new <div> line ends that line: no blank line
+  expect(readValueNodes(root(t("a"), el("BR"), el("DIV", t("b"))))).toBe("a\nb");
   // a no-break space a browser puts in for a typed space is a space
   expect(readValueNodes(root(t("a b")))).toBe("a b");
   // a fragment (a copied selection) keeps a final <br>: it is a real break there

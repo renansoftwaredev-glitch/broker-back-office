@@ -35,7 +35,8 @@ export function ValueText({ text }: { text: string }) {
 // field stored: {{key}} for a value (flow.ts readValueNodes / valuePieces, unit-tested both ways). It is a contenteditable textbox (role
 // textbox, multiline, named by its label), so a screen reader reads the chips' words in the sentence ("Hi First name, welcome"). The
 // browser's own editing does the typing, the arrows and Backspace (a chip goes as one); this code only keeps the text plain: Enter is a
-// line break, a paste or drop is plain text, formatting keys do nothing, a copy carries the stored form so a paste here gives chips back,
+// line break (an Android Enter too), a paste is plain text put in through the stored text (blank lines kept), dragging text is refused,
+// formatting keys do nothing, a copy carries the stored form so a paste here gives chips back,
 // and a value typed in full ({{contact.first_name}}) becomes a chip. ponytail: undo after a chip is put in is the browser's own (it may
 // skip that step); a custom undo stack waits until owners ask for it.
 
@@ -139,6 +140,16 @@ function ValueComposer({
     placeCaret(el, to);
   };
 
+  // words put in place of the selection through the stored text, then drawn again: what is on screen is exactly what is saved, blank
+  // lines included (review I1; a browser's own insertText draws a pasted line break as a <div> line)
+  const splice = (words: string) => {
+    const el = root.current;
+    if (!el) return;
+    const text = readValueNodes(el as unknown as ValueNode);
+    const [start, end] = caretIn(el) ?? [text.length, text.length];
+    replace(text.slice(0, start) + words + text.slice(end), start + words.length);
+  };
+
   useImperativeHandle(handle, () => ({
     put(key) {
       const [start, end] = caret.current ?? [shown.current?.length ?? 0, shown.current?.length ?? 0];
@@ -148,16 +159,22 @@ function ValueComposer({
     },
   }));
 
-  // formatting (Ctrl+B and the like) and dropped content have no place in a message
+  // formatting (Ctrl+B and the like) has no place in a message; dragging text in or within it is refused (a move would first delete the
+  // words, review m6); a new paragraph (an Android keyboard's Enter, no keydown) is a line break put in through the stored text (I1).
+  // Attached again on every render, so it calls this render's splice (and through it the latest onChange).
   useEffect(() => {
     const el = root.current;
     if (!el) return;
     const before = (event: InputEvent) => {
-      if (event.inputType.startsWith("format") || event.inputType === "insertFromDrop") event.preventDefault();
+      if (event.inputType.startsWith("format") || event.inputType === "insertFromDrop" || event.inputType === "deleteByDrag") event.preventDefault();
+      else if (event.inputType === "insertParagraph" && !event.isComposing) {
+        event.preventDefault();
+        splice("\n");
+      }
     };
     el.addEventListener("beforeinput", before);
     return () => el.removeEventListener("beforeinput", before);
-  }, []);
+  });
 
   return (
     <div
@@ -190,21 +207,25 @@ function ValueComposer({
       }}
       onPaste={(event) => {
         event.preventDefault();
-        document.execCommand("insertText", false, event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n"));
+        // a pasted value ({{…}}) is a chip once drawn
+        splice(event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n"));
       }}
+      onDragStart={(event) => event.preventDefault()}
+      onDrop={(event) => event.preventDefault()}
+      // a selection to the end of a line takes that line's <br> with it: like a native field, the copy leaves that last break out
       onCopy={(event) => {
         const el = root.current;
         const selection = document.getSelection();
         if (!el || !selection?.rangeCount || selection.isCollapsed) return;
         event.preventDefault();
-        event.clipboardData.setData("text/plain", readValueNodes(selection.getRangeAt(0).cloneContents() as unknown as ValueNode, { filler: false }));
+        event.clipboardData.setData("text/plain", readValueNodes(selection.getRangeAt(0).cloneContents() as unknown as ValueNode));
       }}
       onCut={(event) => {
         const el = root.current;
         const selection = document.getSelection();
         if (!el || !selection?.rangeCount || selection.isCollapsed) return;
         event.preventDefault();
-        event.clipboardData.setData("text/plain", readValueNodes(selection.getRangeAt(0).cloneContents() as unknown as ValueNode, { filler: false }));
+        event.clipboardData.setData("text/plain", readValueNodes(selection.getRangeAt(0).cloneContents() as unknown as ValueNode));
         document.execCommand("delete");
       }}
       onBlur={() => {

@@ -1191,14 +1191,27 @@ test.describe.serial("workflows", () => {
     await page.keyboard.press("Control+v");
     await expect(body).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.\nReply STOP to opt out.\nHi {{contact.first_name}}, welcome.");
     await expect(body.locator(".value-chip")).toHaveCount(2);
+    // a pasted message with a blank line keeps it, exactly (review I1)
+    await page.evaluate(() => navigator.clipboard.writeText("x\n\nThanks"));
+    await page.keyboard.press("Control+End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Control+v");
+    await expect(body).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.\nReply STOP to opt out.\nHi {{contact.first_name}}, welcome.\nx\n\nThanks");
+    // dragging words inside the field neither moves nor deletes them (review m6)
+    const words = body.getByText("Reply STOP to opt out.");
+    await words.selectText();
+    await words.dragTo(body, { targetPosition: { x: 4, y: 4 } });
+    await expect(body).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.\nReply STOP to opt out.\nHi {{contact.first_name}}, welcome.\nx\n\nThanks");
     await saved(page);
     await axe(page);
     // the stored draft keeps the codes after a reload, and the field shows chips again
     await page.reload();
     await hydrated(page);
     const again = (await openCard(page, "Step 1: Send text")).getByRole("textbox", { name: "Message", exact: true });
-    await expect(again).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.\nReply STOP to opt out.\nHi {{contact.first_name}}, welcome.");
-    await expect(again).toHaveText("Hi First name, welcome.Reply STOP to opt out.Hi First name, welcome.");
+    await expect(again).toHaveAttribute("data-value", "Hi {{contact.first_name}}, welcome.\nReply STOP to opt out.\nHi {{contact.first_name}}, welcome.\nx\n\nThanks");
+    await expect(again).toHaveText("Hi First name, welcome.Reply STOP to opt out.Hi First name, welcome.xThanks");
+    // the blank line is drawn again too: two line breaks in a row
+    expect(await again.evaluate((el) => el.innerHTML)).toContain("x<br><br>Thanks");
     // the card reads the message with its chip (acceptance 6)
     await expect(card(page, "Step 1: Send text").locator(".value-chip").first()).toHaveText("First name");
   });
