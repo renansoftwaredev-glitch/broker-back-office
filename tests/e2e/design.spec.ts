@@ -81,7 +81,7 @@ test("a form error names the problem with an icon", async ({ page }) => {
 
 // The address of every link on a client page carries ids only: each path segment is a number or one of the app's route words, and each
 // query key is one of the app's own. Returns what is wrong with `href`, or null. (A name, an email or a phone number cannot pass.)
-const ROUTE_WORDS = new Set(["hq", "clients", "contacts", "pipelines", "workflows", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags", "agency", "offer", "team", "audit", "state-rules", "incidents", "documents", "invoices"]);
+const ROUTE_WORDS = new Set(["hq", "clients", "contacts", "pipelines", "workflows", "settings", "tasks", "opportunities", "packs", "import", "sync", "ghl", "fields", "locations", "tags", "agency", "offer", "team", "audit", "state-rules", "incidents", "documents", "invoices", "approvals"]);
 const QUERY_KEYS = new Set(["view", "search", "segment", "tag", "page", "pipeline", "client"]);
 function hrefProblem(href: string): string | null {
   const [path = "", query, ...more] = href.split("?");
