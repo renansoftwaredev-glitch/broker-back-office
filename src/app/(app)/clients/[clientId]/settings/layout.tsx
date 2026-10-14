@@ -14,7 +14,7 @@ export default async function SettingsLayout({ children, params }: LayoutProps<"
     <div className="flex flex-col gap-6">
       <PageHeader title="Settings" intro="How this business is set up: details, connections, team and plan." />
       {/* Sync stays usable by staff (spec §8.1). */}
-      {!admin && <p className="meta">You can view these settings and start or cancel a GHL sync. Only owners and admins can change them.</p>}
+      {!admin && <p className="meta">You can view these settings and start or cancel a GoHighLevel sync. Only owners and admins can change them.</p>}
       <div className="flex min-w-0 flex-col gap-6 lg:flex-row lg:gap-10">
         <SettingsNav clientId={clientId} groups={settingsFor({ admin, packKey: client.pack_key })} />
         <div className="flex min-w-0 flex-1 flex-col gap-6">{children}</div>

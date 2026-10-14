@@ -33,13 +33,13 @@ export function fieldsPhase({ ghl, store, mode }: ImportCtx): Phase<FieldItem> {
     async handle({ field, model }) {
       if ((await store.getLocalId("field", field.id)) !== null) return "skipped";
       const label = nameOf(field.name, "");
-      if (label === "") throw new RecordError("The GHL field has no name");
+      if (label === "") throw new RecordError("The GoHighLevel field has no name");
       locals ??= (await readAll(store, "field_definitions")).map(({ id, object, key, type }) => ({ id, object, key, type }));
 
       const wanted = fromGhlType(field.dataType);
       const hasChoices = wanted === "dropdown" || wanted === "multi-select";
       const choices = hasChoices ? (field.picklistOptions ?? []).filter((o): o is string => typeof o === "string") : [];
-      const type = hasChoices && choices.length === 0 ? "text" : wanted; // a list GHL gave no choices for would refuse every value
+      const type = hasChoices && choices.length === 0 ? "text" : wanted; // a list GoHighLevel gave no choices for would refuse every value
       const options = choices.length > 0 ? choices : null;
 
       // A field of ours with exactly the key this name gives is the same field when it has the same type and no GHL field is mapped to
@@ -134,7 +134,7 @@ export function pipelinesPhase({ ghl, store }: ImportCtx): Phase<GhlPipeline> {
         const key = keyFromName(name, keys);
         keys.add(key);
         await store.insertStage({ pipeline_id: localId, key, name, position: position++, kind });
-        await store.logError("pipeline", p.id, `Added a "${name}" stage: the GHL pipeline has no ${kind} stage`);
+        await store.logError("pipeline", p.id, `Added a "${name}" stage: the GoHighLevel pipeline has no ${kind} stage`);
         changed = true;
       }
       return isNew ? "created" : changed ? "updated" : "skipped";

@@ -23,14 +23,14 @@ test.each([
   [new GhlRequestError(400, "", "30034"), "GHL_A2P_UNREGISTERED", "auth"],
   // review M1: only a 4xx refusal is the hold; a 502 that happens to carry 30034 is still an unclear outcome
   [new GhlRequestError(502, "Message from an Unregistered Number (30034)"), "GHL_HTTP_502", "unknown"],
-])("a GHL error %o maps to %s and its engine class %s", (error, code, kind) => {
+])("a GoHighLevel error %o maps to %s and its engine class %s", (error, code, kind) => {
   const mapped = toProviderError(error);
   expect(mapped.code).toBe(code);
   expect(classify(mapped, "at_most_once")).toBe(kind);
   expect(mapped.message).toBe(code); // only the code is kept: GHL's own words never travel on
 });
 
-test("a rate limit keeps GHL's wait", () => {
+test("a rate limit keeps GoHighLevel's wait", () => {
   expect(toProviderError(new GhlRateLimitError(5_000)).retryAfterMs).toBe(5_000);
 });
 
@@ -62,7 +62,7 @@ function ghlWith(answers: Response[]) {
 }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-test("sendSms posts the v3 body the official page requires and returns GHL's message id", async () => {
+test("sendSms posts the v3 body the official page requires and returns GoHighLevel's message id", async () => {
   const { client, calls } = ghlWith([json({ conversationId: "conv1", messageId: "msg1" })]);
   expect(await client.sendSms({ contactId: "gc1", message: "Your visit is set.", toNumber: "+12125550166" })).toEqual({ messageId: "msg1" });
   expect(calls).toEqual([
@@ -82,7 +82,7 @@ test("sendSms is tried once: a 5xx or a lost answer is never sent again", async 
   await expect(empty.client.sendSms({ contactId: "gc1", message: "x" })).rejects.toMatchObject({ status: 200 });
 });
 
-test("exportMessages reads the location's texts oldest first from a start date, one bounded page with GHL's next cursor", async () => {
+test("exportMessages reads the location's texts oldest first from a start date, one bounded page with GoHighLevel's next cursor", async () => {
   const { client, calls } = ghlWith([json({ messages: [{ id: "m1", direction: "inbound", body: "hi", from: "+12125550166", dateAdded: "2026-10-13T10:00:00.000Z" }], nextCursor: "n2", total: 2 })]);
   const page = await client.exportMessages({ startDate: "2026-10-13T09:58:00.000Z", limit: 5_000 });
   expect(page).toEqual({ messages: [expect.objectContaining({ id: "m1" })], nextCursor: "n2" });
@@ -106,7 +106,7 @@ test("the GoHighLevel texting card says what it does, who bills it, and one sent
     billedBy: "Texts are billed by GoHighLevel to your GoHighLevel account.",
   });
   expect(ghlTextingCard.outsideWait).toBe("Needs the GoHighLevel connection with the Conversations permission, and this account's own approved texting campaign");
-  expect(ghlTextingMissing({ ghl: "none", texting: null, a2p: false })).toBe("Connect GoHighLevel first, in Settings → GHL.");
+  expect(ghlTextingMissing({ ghl: "none", texting: null, a2p: false })).toBe("Connect GoHighLevel first, in Settings → GoHighLevel.");
   expect(ghlTextingMissing({ ghl: "connected", texting: null, a2p: false })).toBe("Add the Conversations permissions (send and read) to the GoHighLevel key, then turn texting on.");
   expect(ghlTextingMissing({ ghl: "connected", texting: { status: "connected", code: null }, a2p: false })).toBe(
     "Confirm below that this client's own GoHighLevel account shows an approved texting campaign.",

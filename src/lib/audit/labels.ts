@@ -31,7 +31,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "client.deleted": "Removed a client for good", // the client-purge job (EN100); no member deletes a client row (EN101)
   "client.delete": "Moved a client to Deleted", // client_delete and client_restore (EN100)
   "client.restore": "Restored a client from Deleted",
-  "ghl.connection_saved": "Saved the GHL connection",
+  "ghl.connection_saved": "Saved the GoHighLevel connection",
   "settings.agency_offer.insert": "Added plans and prices",
   "settings.agency_offer.update": "Changed plans and prices",
   "grant.added": "Gave access",

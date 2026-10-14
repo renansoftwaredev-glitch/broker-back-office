@@ -9,8 +9,8 @@ import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, 
 // funding or credit-repair client's owner is never offered Twilio. GoHighLevel is the mock of mock-ghl.ts (playwright.config.ts gives the
 // app GHL_BASE_URL); replies come by a poll, so there is no address or key to copy (EN131).
 const ownerEmail = "e2e-ghl-texting-owner@example.com";
-const CLIENT = "E2E GHL texting";
-const CREDIT = "E2E GHL texting credit";
+const CLIENT = "E2E GoHighLevel texting";
+const CREDIT = "E2E GoHighLevel texting credit";
 const TOKEN = "pit-e2e-ghl-texting";
 let owner: Credentials;
 let clientId = 0;
@@ -38,7 +38,7 @@ test.describe.serial("ghl texting", () => {
     await mock.close();
   });
 
-  test("an owner turns on GHL texting in 2 clicks, confirms the client's own campaign, and the card says what is still missing", async ({ page }) => {
+  test("an owner turns on GoHighLevel texting in 2 clicks, confirms the client's own campaign, and the card says what is still missing", async ({ page }) => {
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${clientId}/settings/connections`);
     await hydrated(page);
@@ -80,7 +80,7 @@ test.describe.serial("ghl texting", () => {
     await expect(page.getByText("Funding and credit texts go through GoHighLevel only, and only for status, document, stip and appointment messages.")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Twilio texting", exact: true })).toHaveCount(0);
     // with no GHL connection yet, the card says where to connect it
-    await expect(card(page)).toContainText("Still needed: Connect GoHighLevel first, in Settings → GHL.");
+    await expect(card(page)).toContainText("Still needed: Connect GoHighLevel first, in Settings → GoHighLevel.");
     await expect(card(page).getByRole("button")).toHaveCount(0);
   });
 });

@@ -14,7 +14,7 @@ export class GhlAuthError extends Error {
     readonly status: number,
     detail = "",
   ) {
-    super(`GHL rejected the token (HTTP ${status})${detail ? `: ${detail}` : ""}`);
+    super(`GoHighLevel rejected the token (HTTP ${status})${detail ? `: ${detail}` : ""}`);
     this.name = "GhlAuthError";
   }
 }
@@ -22,7 +22,7 @@ export class GhlAuthError extends Error {
 /** 429: too many requests. `retryAfterMs` is GHL's Retry-After in milliseconds (10 000 when GHL gave none). */
 export class GhlRateLimitError extends Error {
   constructor(readonly retryAfterMs: number) {
-    super(`GHL rate limit reached; retry after ${Math.ceil(retryAfterMs / 1000)} s`);
+    super(`GoHighLevel rate limit reached; retry after ${Math.ceil(retryAfterMs / 1000)} s`);
     this.name = "GhlRateLimitError";
   }
 }
@@ -40,7 +40,7 @@ export class GhlRequestError extends Error {
     readonly ghlCode?: string,
     readonly repeatable = false,
   ) {
-    super(`GHL request failed (${status ? `HTTP ${status}` : "no response"})${detail ? `: ${detail}` : ""}`);
+    super(`GoHighLevel request failed (${status ? `HTTP ${status}` : "no response"})${detail ? `: ${detail}` : ""}`);
     this.name = "GhlRequestError";
   }
 }
@@ -54,7 +54,7 @@ export type GhlDataType =
   | "LARGE_TEXT"
   | "NUMERICAL"
   | "PHONE"
-  | "MONETORY" // GHL's spelling
+  | "MONETORY" // GoHighLevel's spelling
   | "CHECKBOX"
   | "SINGLE_OPTIONS"
   | "MULTIPLE_OPTIONS"

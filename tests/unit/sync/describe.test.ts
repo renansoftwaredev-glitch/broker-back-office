@@ -4,8 +4,8 @@ import { countsSummary, directionLabel, modeLabel, phaseLabel, statusLabel } fro
 // How the Sync screen words a job: pure text from the job's columns.
 
 test("labels", () => {
-  expect(directionLabel("export")).toBe("Export to GHL");
-  expect(directionLabel("import")).toBe("Import from GHL");
+  expect(directionLabel("export")).toBe("Export to GoHighLevel");
+  expect(directionLabel("import")).toBe("Import from GoHighLevel");
   expect(modeLabel("contacts_only")).toBe("Contacts only");
   expect(modeLabel("full")).toBe("Full");
   expect(statusLabel("queued")).toBe("Queued");

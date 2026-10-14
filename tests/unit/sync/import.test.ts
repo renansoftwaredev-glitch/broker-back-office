@@ -74,7 +74,7 @@ test("what was corrected here after the first import survives the second: only b
   expect(counts.contacts).toEqual(n({ updated: 1, skipped: 2 }));
 });
 
-test("a GHL contact whose email matches an existing local contact updates it instead of inserting", async () => {
+test("a GoHighLevel contact whose email matches an existing local contact updates it instead of inserting", async () => {
   store.contacts.push(contact({ id: 10, first_name: "Annie", email: "A@X.com", tags: ["old"], custom: { kept: "yes" } }));
   const { counts } = await runToEnd();
 
@@ -101,7 +101,7 @@ test("contacts_only imports the contact fields and the contacts and nothing else
   expect(store.fieldDefs.some((f) => f.object === "opportunity")).toBe(false);
 });
 
-test("the import only reads GHL: the client type it takes has read calls only", async () => {
+test("the import only reads GoHighLevel: the client type it takes has read calls only", async () => {
   await runToEnd();
   expect([...new Set(ghl.calls)].sort()).toEqual(["listCustomFields", "listNotes", "listPipelines", "listTasks", "searchContacts", "searchOpportunities"]);
 
@@ -138,7 +138,7 @@ test("a batch stops at its deadline, mid-page, and the next one continues there 
   expect(ghl.argsOf("searchContacts")).toEqual([[{ startAfterId: null, limit: 100 }], [{ startAfterId: null, limit: 100 }]]); // the page is read again, its first contact is not
 });
 
-test("a batch continues after the last finished record, not at a position: a contact GHL added before it does not make it run again", async () => {
+test("a batch continues after the last finished record, not at a position: a contact GoHighLevel added before it does not make it run again", async () => {
   const importContacts = store.importContacts.bind(store);
   store.importContacts = async (rows) => (tick(), importContacts(rows));
   const first = await runImportBatch(ctx(), { mode: "contacts_only", cursor: null, counts: undefined }, 3); // gc1 is done
@@ -157,7 +157,7 @@ test("when the last finished record is gone from its page, the page starts again
   store.importContacts = async (rows) => (tick(), importContacts(rows));
   const first = await runImportBatch(ctx(), { mode: "contacts_only", cursor: null, counts: undefined }, 4); // gc1 and gc2 are done
   expect(first.cursor.afterId).toBe(JSON.stringify(["gc2", null]));
-  ghl.contacts = ghl.contacts.filter((c) => c.id !== "gc2"); // deleted in GHL after it was imported
+  ghl.contacts = ghl.contacts.filter((c) => c.id !== "gc2"); // deleted in GoHighLevel after it was imported
   const second = await runImportBatch(ctx(), { mode: "contacts_only", cursor: first.cursor, counts: first.counts }, Infinity);
 
   expect(second.done).toBe(true);
@@ -185,7 +185,7 @@ test("a call the deadline cuts off is not a failed record: the batch stops befor
   const second = await runImportBatch(ctx(), { mode: "full", cursor: first.cursor, counts: first.counts }, Infinity);
   expect(second.done).toBe(true);
   expect([store.tasks.length, store.notes.length]).toEqual([3, 1]); // nothing twice, nothing missing
-  expect(store.errors.filter((e) => e.type === "task" || e.type === "note" || e.message.includes("GHL"))).toEqual([]);
+  expect(store.errors.filter((e) => e.type === "task" || e.type === "note" || e.message.includes("GoHighLevel"))).toEqual([]);
   expect(second.counts.tasks_notes?.failed).toBe(0);
 });
 
@@ -196,7 +196,7 @@ test("a record whose call always hangs: the third batch in a row fails it, with 
   ghl.listNotes = async (contactId) => {
     if (contactId !== "gc1") return listNotes(contactId);
     while (Date.now() < deadline) tick(); // never answers
-    throw new GhlRequestError(0, "could not reach GHL", undefined, true); // a read gives the same result when repeated
+    throw new GhlRequestError(0, "could not reach GoHighLevel", undefined, true); // a read gives the same result when repeated
   };
   const batch = (previous?: { cursor: SyncCursor; counts: unknown }) => {
     deadline = Date.now() + 50;
@@ -213,7 +213,7 @@ test("a record whose call always hangs: the third batch in a row fails it, with 
   expect(three.done).toBe(false);
   expect(three.cursor).toEqual({ phase: "tasks_notes", afterId: JSON.stringify(["gc1", null]) }); // past Ann, and the counter is gone
   expect(three.counts.tasks_notes).toEqual(n({ failed: 1 }));
-  expect(store.errors.filter((e) => e.message === "GHL did not answer in time")).toEqual([{ type: "contact", recordId: "gc1", message: "GHL did not answer in time" }]);
+  expect(store.errors.filter((e) => e.message === "GoHighLevel did not answer in time")).toEqual([{ type: "contact", recordId: "gc1", message: "GoHighLevel did not answer in time" }]);
 
   const four = await runImportBatch(ctx(), { mode: "full", cursor: three.cursor, counts: three.counts }, Infinity);
   expect(four.done).toBe(true); // the job went on to the other contacts
@@ -225,7 +225,7 @@ test("a status 0 that is not repeatable is the record's failure even after the d
   const DEADLINE = 7;
   ghl.onCall = () => {
     tick();
-    if (Date.now() >= DEADLINE) throw new GhlRequestError(0, "could not reach GHL"); // sent and lost, and not safe to repeat
+    if (Date.now() >= DEADLINE) throw new GhlRequestError(0, "could not reach GoHighLevel"); // sent and lost, and not safe to repeat
   };
   const result = await runImportBatch(ctx(), { mode: "full", cursor: null, counts: undefined }, DEADLINE);
 
@@ -238,7 +238,7 @@ test("a call that fails with status 0 before the deadline is still that record's
   const { counts } = await runToEnd();
 
   expect(counts.tasks_notes?.failed).toBe(3); // all three contacts, whose notes could not be read; the deadline is Infinity
-  expect(store.errors.filter((e) => e.type === "contact" && e.message.startsWith("GHL request failed")).map((e) => e.recordId)).toEqual(["gc1", "gc2", "gc3"]);
+  expect(store.errors.filter((e) => e.type === "contact" && e.message.startsWith("GoHighLevel request failed")).map((e) => e.recordId)).toEqual(["gc1", "gc2", "gc3"]);
 });
 
 test("a rate limit hands the worker the progress, and continuing from it repeats nothing", async () => {

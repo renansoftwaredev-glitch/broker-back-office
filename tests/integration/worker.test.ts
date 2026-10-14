@@ -98,7 +98,7 @@ test("runs an import job through the import", async () => {
 });
 
 // Engine Task 6 (EN35): an import's contacts, deals, tasks and the tags a later import fills in start no automations.
-test("a GHL import, and a later one that adds a contact's tags, queue no automation events", async () => {
+test("a GoHighLevel import, and a later one that adds a contact's tags, queue no automation events", async () => {
   const { client, id } = await jobFor(0, { direction: "import", mode: "full" });
   importFake.pipelines = [{ id: "gp1", name: "Sales", stages: [{ id: "gs1", name: "Lead", position: 0 }, { id: "gs2", name: "Won", position: 1 }] }];
   importFake.contacts = [{ id: "g1", firstName: "Gail", email: "gail@example.com", tags: ["vip"] }];
@@ -124,7 +124,7 @@ test("a GHL import, and a later one that adds a contact's tags, queue no automat
 });
 
 // Funding Task 2: the database refuses a card number in a note (CR020); the import strips it first, so the note and the job go through.
-test("a GHL note with a card number is imported without it and the job logs it", async () => {
+test("a GoHighLevel note with a card number is imported without it and the job logs it", async () => {
   const { client, id } = await jobFor(0, { direction: "import", mode: "full" });
   importFake.contacts = [{ id: "g1", firstName: "Gail", email: "gail@example.com" }];
   importFake.notes = [{ id: "n1", contactId: "g1", body: "Paid with 4111 1111 1111 1111 today" }];
@@ -173,7 +173,7 @@ test("a rejected token fails the job, marks the connection invalid and stops the
   expect(await runWorker(deps())).toEqual({ processed: 1 });
 
   const job = await fx.jobRow(id);
-  expect(job).toMatchObject({ status: "failed", error: "GHL rejected the token", locked_until: null });
+  expect(job).toMatchObject({ status: "failed", error: "GoHighLevel rejected the token", locked_until: null });
   expect(job.finished_at).not.toBeNull();
   expect(job.counts).toMatchObject({ contacts: { created: 1 } }); // what was done before the token was refused is kept
   expect((await fx.connectionRow(client)).status).toBe("invalid");
@@ -184,7 +184,7 @@ test("a connection without a saved token fails the job and is marked invalid", a
   const client = await fx.client("NoToken", { vault: false });
   const id = await fx.job(client);
   expect(await runWorker(deps())).toEqual({ processed: 0 }); // it failed before any batch ran
-  expect(await fx.jobRow(id)).toMatchObject({ status: "failed", error: "No GHL token is saved for this client" });
+  expect(await fx.jobRow(id)).toMatchObject({ status: "failed", error: "No GoHighLevel token is saved for this client" });
   expect((await fx.connectionRow(client)).status).toBe("invalid");
   expect(batches).toEqual([]); // no GHL client was made
 });
@@ -245,7 +245,7 @@ test("two clients' jobs take turns, one batch each", async () => {
 test.each([
   ["finishes", () => undefined],
   ["is rate limited", (fake: FakeGhl) => fake.rateLimitAfter(1)],
-  ["is refused by GHL", (fake: FakeGhl) => fake.revokeAfter(1)],
+  ["is refused by GoHighLevel", (fake: FakeGhl) => fake.revokeAfter(1)],
   ["stops on an unexpected error", (fake: FakeGhl) => {
     fake.upsertContact = async () => {
       throw new Error("boom");
@@ -385,7 +385,7 @@ test("a job paused by the cap does not hold up the others", async () => {
 
 // ---------------------------------------------------------------- bounded batches and a lock that is not lost
 
-test("a GHL that never answers: the batch ends within the budget plus 25 s, the cut-off record is not failed and not passed, and the lock is released", async () => {
+test("a GoHighLevel that never answers: the batch ends within the budget plus 25 s, the cut-off record is not failed and not passed, and the lock is released", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   const { client, id } = await jobFor(3);
   // A fetch that waits until the client's timeout aborts it. The client is the real one, given the batch deadline.
@@ -431,7 +431,7 @@ test("a record whose call always hangs: the third batch in a row fails it and th
   fake.upsertContact = async (input) => {
     if (input.email !== hangingEmail) return upsert(input);
     while (Date.now() < deadline) await sleep(20); // never answers
-    throw new GhlRequestError(0, "could not reach GHL", undefined, true); // an upsert gives the same result when repeated
+    throw new GhlRequestError(0, "could not reach GoHighLevel", undefined, true); // an upsert gives the same result when repeated
   };
   const createGhl: WorkerDeps["createGhl"] = (_token, _locationId, batch) => {
     deadline = batch.deadline;
@@ -451,7 +451,7 @@ test("a record whose call always hangs: the third batch in a row fails it and th
   const third = await fx.jobRow(id);
   expect(third).toMatchObject({ status: "running", failures: 0, counts: { contacts: { failed: 1, created: 0 } } });
   expect(third.cursor).toEqual({ phase: "contacts", afterId: expect.any(Number) }); // past the record, no counter
-  expect((await errors()).data).toEqual([{ record_type: "contact", message: "GHL did not answer in time" }]);
+  expect((await errors()).data).toEqual([{ record_type: "contact", message: "GoHighLevel did not answer in time" }]);
 
   expect(await run()).toEqual({ processed: 1 });
   expect(await fx.jobRow(id)).toMatchObject({ status: "done", counts: { contacts: { created: 2, failed: 1 } } });
@@ -523,7 +523,7 @@ test("a token saved again during a batch is not marked invalid because the old o
   const before = await fx.connectionRow(client);
   await runWorker(deps());
 
-  expect(await fx.jobRow(id)).toMatchObject({ status: "failed", error: "GHL rejected the token" });
+  expect(await fx.jobRow(id)).toMatchObject({ status: "failed", error: "GoHighLevel rejected the token" });
   const after = await fx.connectionRow(client);
   expect(after.status).toBe("connected"); // the new token has not been tried yet
   expect(after.last_checked_at).not.toBe(before.last_checked_at);

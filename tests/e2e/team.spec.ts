@@ -11,7 +11,7 @@ const staffEmail = "e2e-team-staff@example.com";
 const zeroEmail = "e2e-team-zero@example.com";
 const CLIENT_A = "E2E Team A";
 const CLIENT_B = "E2E Team B";
-const LOCATION = `e2eTeam${Date.now()}`; // run-stamped: a GHL location belongs to one client only
+const LOCATION = `e2eTeam${Date.now()}`; // run-stamped: a GoHighLevel location belongs to one client only
 const TOKEN = "e2e-fake-token-0123456789";
 let admin: Credentials;
 let zero: Credentials;
@@ -66,7 +66,7 @@ test.describe.serial("team and audit log", () => {
     await expect(open).toBeFocused();
   });
 
-  test("admin creates two clients, renames a pipeline of the first and connects it to GHL", async ({ page }) => {
+  test("admin creates two clients, renames a pipeline of the first and connects it to GoHighLevel", async ({ page }) => {
     await loginWithMfa(page, admin);
     for (const name of [CLIENT_A, CLIENT_B]) {
       await page.goto("/clients/new");
@@ -142,7 +142,7 @@ test.describe.serial("team and audit log", () => {
     await expect(page.getByText(LOCATION, { exact: true })).toBeVisible();
     await noControls(page);
     await page.goto(`/clients/${clientA}/settings/sync`);
-    await expect(page.getByText("Start export to GHL", { exact: true })).toBeVisible();
+    await expect(page.getByText("Start export to GoHighLevel", { exact: true })).toBeVisible();
   });
 
   test("staff with no assignment sees the empty state", async ({ page }) => {

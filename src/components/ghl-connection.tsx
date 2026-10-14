@@ -49,7 +49,7 @@ export function GhlConnection({
     if (locationId && newLocation && newLocation !== locationId && warnedLocation !== newLocation) {
       setWarnedLocation(newLocation);
       setNotice(
-        `Changing the location starts the sync from scratch: what was matched with the old GHL sub-account is forgotten here, and nothing in GHL is deleted. Select ${testing ? "Test connection" : "Save connection"} again to change it.`,
+        `Changing the location starts the sync from scratch: what was matched with the old GoHighLevel sub-account is forgotten here, and nothing in GoHighLevel is deleted. Select ${testing ? "Test connection" : "Save connection"} again to change it.`,
       );
       return;
     }
@@ -79,14 +79,14 @@ export function GhlConnection({
       {readOnly && locationId && <p>Location ID: <span className="break-all">{locationId}</span></p>}
       {status === "invalid" && (
         <p className="text-sm">
-          GHL rejected the saved token, so syncing stopped.{" "}
+          GoHighLevel rejected the saved token, so syncing stopped.{" "}
           {readOnly ? "An owner or admin needs to enter a new token." : "Enter a new token to connect again, then start a new sync."}
         </p>
       )}
       {!readOnly && (
         <>
           <p className="text-sm text-muted-foreground">
-            Paste a Private Integration Token for this client&apos;s GHL sub-account. It is stored encrypted and is never shown again, so to change the
+            Paste a Private Integration Token for this client&apos;s GoHighLevel sub-account. It is stored encrypted and is never shown again, so to change the
             location ID, enter the token again. Changing the location starts the sync from scratch, and a location can belong to one client only.
           </p>
           <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">

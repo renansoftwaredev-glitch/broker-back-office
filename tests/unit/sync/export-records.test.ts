@@ -7,7 +7,7 @@ setupExportFixture();
 
 // ---------------------------------------------------------------- what is sent
 
-test("custom fields are created with the right GHL type, options and model; company fields are skipped", async () => {
+test("custom fields are created with the right GoHighLevel type, options and model; company fields are skipped", async () => {
   await runToEnd();
   expect(ghl.argsOf("createCustomField").map((a) => a[0])).toEqual([
     { name: "Plan", dataType: "TEXT", model: "contact" },
@@ -20,7 +20,7 @@ test("custom fields are created with the right GHL type, options and model; comp
   expect(store.map.has("field:7")).toBe(false);
 });
 
-test("a GHL field with the same name is mapped, not created", async () => {
+test("a GoHighLevel field with the same name is mapped, not created", async () => {
   ghl.fields.push({ id: "gf", name: "plan", dataType: "TEXT", model: "contact" });
   const { counts } = await runToEnd();
   expect(store.map.get("field:1")).toBe("gf");
@@ -60,10 +60,10 @@ test("tags are added through the tags call, never in the upsert", async () => {
   expect(ghl.contacts.get(ghlContactId("a@x.com"))!.tags).toEqual(["vip", "hot"]);
 });
 
-test("a contact with neither email nor phone is reported, not sent (GHL could not match it again and would duplicate it)", async () => {
+test("a contact with neither email nor phone is reported, not sent (GoHighLevel could not match it again and would duplicate it)", async () => {
   store.contacts.push(contact({ id: 13, first_name: "Nobody" }));
   const { counts } = await runToEnd("contacts_only");
-  expect(store.errors).toEqual([{ type: "contact", recordId: "13", message: "GHL needs an email or a phone number to match the contact" }]);
+  expect(store.errors).toEqual([{ type: "contact", recordId: "13", message: "GoHighLevel needs an email or a phone number to match the contact" }]);
   expect(ghl.contacts.size).toBe(3);
   expect(counts.contacts).toEqual(n({ created: 3, failed: 1 }));
 });
@@ -92,7 +92,7 @@ test("the same phone number counts as sharing too", async () => {
   expect(counts.contacts).toEqual(n({ created: 2, skipped: 2 }));
 });
 
-test("a contact added later with the same email never overwrites the one already in GHL", async () => {
+test("a contact added later with the same email never overwrites the one already in GoHighLevel", async () => {
   await runToEnd("contacts_only");
   const ann = ghlContactId("a@x.com");
   store.contacts.push(contact({ id: 13, first_name: "Imposter", email: "A@X.com", phone: "+15559990000" }));
@@ -107,7 +107,7 @@ test("a contact added later with the same email never overwrites the one already
 });
 
 // Ruling 39: a contact that was exported is updated by its GHL id.
-test("an exported contact is updated by its id: a changed email does not make a second GHL contact", async () => {
+test("an exported contact is updated by its id: a changed email does not make a second GoHighLevel contact", async () => {
   await runToEnd("contacts_only");
   const ann = ghlContactId("a@x.com");
   store.contacts.find((c) => c.id === 10)!.email = "ann.new@x.com";
@@ -162,7 +162,7 @@ test("a mapped deal is updated with its new stage and status", async () => {
 test("a deal without a contact is logged and the rest export", async () => {
   store.opportunities.push(opportunity({ id: 42, pipeline_id: 20, stage_id: 30, name: "Orphan" }));
   const { counts } = await runToEnd();
-  expect(store.errors).toEqual([{ type: "opportunity", recordId: "42", message: "GHL requires a contact" }]);
+  expect(store.errors).toEqual([{ type: "opportunity", recordId: "42", message: "GoHighLevel requires a contact" }]);
   expect(counts.opportunities).toEqual(n({ created: 2, failed: 1 }));
 });
 
@@ -173,7 +173,7 @@ test("a deal whose contact failed to export is logged", async () => {
   expect(counts.opportunities).toEqual(n({ created: 1, failed: 1 }));
 });
 
-test("a deal in a stage that is not in GHL is logged", async () => {
+test("a deal in a stage that is not in GoHighLevel is logged", async () => {
   ghl.pipelines.push({ id: "gp", name: "Sales", stages: [{ id: "gs1", name: "Lead" }, { id: "gs3", name: "Lost" }] });
   await runToEnd();
   expect(store.errors.map((e) => [e.type, e.recordId])).toEqual([["stage", "31"], ["opportunity", "41"]]);
@@ -192,13 +192,13 @@ test("tasks and notes are created with their text and done state", async () => {
   expect([ghl.count("createTask"), ghl.count("createNote")]).toEqual([2, 1]); // not created again
 });
 
-test("a task GHL cannot hold (no contact, no due date) and an empty note are not sent", async () => {
+test("a task GoHighLevel cannot hold (no contact, no due date) and an empty note are not sent", async () => {
   store.tasks.push(task({ id: 52, title: "Floating" }), task({ id: 53, title: "Someday", contact_id: 10 }));
   store.notes.push(note({ id: 61, contact_id: 10, text: "  " }));
   const { counts } = await runToEnd();
   expect(store.errors).toEqual([
-    { type: "task", recordId: "52", message: "GHL requires a contact" },
-    { type: "task", recordId: "53", message: "GHL requires a due date" },
+    { type: "task", recordId: "52", message: "GoHighLevel requires a contact" },
+    { type: "task", recordId: "53", message: "GoHighLevel requires a due date" },
   ]);
   expect(counts.tasks).toEqual(n({ created: 2, failed: 2 }));
   expect(counts.notes).toEqual(n({ created: 1, skipped: 1 }));
@@ -234,7 +234,7 @@ test.each([
   ["opportunity", "opportunities", 40],
   ["task", "tasks", 50],
   ["note", "notes", 60],
-] as const)("a %s that was deleted in GHL is forgotten, reported, and made again on the next run", async (type, phase, localId) => {
+] as const)("a %s that was deleted in GoHighLevel is forgotten, reported, and made again on the next run", async (type, phase, localId) => {
   await runToEnd();
   const key = `${type}:${localId}`;
   const gone = store.map.get(key)!;
@@ -244,7 +244,7 @@ test.each([
 
   const second = await runToEnd();
   expect(ghl.count({ opportunity: "getOpportunity", task: "getTask", note: "getNote" }[type])).toBe(1); // the 404 was checked by reading the record
-  expect(store.errors).toEqual([{ type, recordId: String(localId), message: "Deleted in GHL; it will be recreated on the next run" }]);
+  expect(store.errors).toEqual([{ type, recordId: String(localId), message: "Deleted in GoHighLevel; it will be recreated on the next run" }]);
   expect(store.map.has(key)).toBe(false);
   expect(second.counts[phase]!.failed).toBe(1);
 
@@ -256,14 +256,14 @@ test.each([
   expect(store.errors).toEqual([]);
 });
 
-test("a contact that was deleted in GHL is forgotten, reported, and made again on the next run", async () => {
+test("a contact that was deleted in GoHighLevel is forgotten, reported, and made again on the next run", async () => {
   await runToEnd("contacts_only");
   const gone = ghlContactId("a@x.com");
   ghl.contacts.delete(gone);
 
   const second = await runToEnd("contacts_only");
   expect(ghl.count("getContact")).toBe(1);
-  expect(store.errors).toEqual([{ type: "contact", recordId: "10", message: "Deleted in GHL; it will be recreated on the next run" }]);
+  expect(store.errors).toEqual([{ type: "contact", recordId: "10", message: "Deleted in GoHighLevel; it will be recreated on the next run" }]);
   expect(store.map.has("contact:10")).toBe(false);
   expect(second.counts.contacts).toEqual(n({ updated: 2, failed: 1 }));
 
@@ -293,13 +293,13 @@ test.each([
 });
 
 // Ruling 41: a 404 on an update is believed only when reading the record also says 404.
-const STILL_THERE = "GHL answered 404 to an update but the record still exists; check the integration";
+const STILL_THERE = "GoHighLevel answered 404 to an update but the record still exists; check the integration";
 
 test.each([
   ["opportunity", "updateOpportunity", "getOpportunity", "opportunities", 2],
   ["task", "updateTask", "getTask", "tasks", 2],
   ["note", "updateNote", "getNote", "notes", 1],
-] as const)("a 404 on the update of a %s that GHL still has keeps the mapping and reports it", async (type, update, read, phase, total) => {
+] as const)("a 404 on the update of a %s that GoHighLevel still has keeps the mapping and reports it", async (type, update, read, phase, total) => {
   await runToEnd();
   const mappings = new Map(store.map);
   const inGhl = { opportunity: ghl.opportunities, task: ghl.tasks, note: ghl.notes }[type];
@@ -320,7 +320,7 @@ test.each([
   expect(inGhl.size).toBe(total); // and nothing was made twice
 });
 
-test("a 404 on the update of a contact that GHL still has keeps the mapping and reports it", async () => {
+test("a 404 on the update of a contact that GoHighLevel still has keeps the mapping and reports it", async () => {
   await runToEnd("contacts_only");
   const mappings = new Map(store.map);
   ghl.answerWith("updateContact", 404);
@@ -342,7 +342,7 @@ test("when reading the record after a 404 fails some other way, the mapping stay
   ghl.answerWith("getContact", 500);
 
   await runToEnd("contacts_only");
-  expect(store.errors.map((e) => e.message)).toEqual(Array(3).fill("GHL request failed (HTTP 500): failed"));
+  expect(store.errors.map((e) => e.message)).toEqual(Array(3).fill("GoHighLevel request failed (HTTP 500): failed"));
   expect(store.map).toEqual(mappings);
 });
 
@@ -358,7 +358,7 @@ test("an exported contact that lost its email and phone is still updated by its 
 
 // ---------------------------------------------------------------- ruling 37: no duplicate deal after an ambiguous failure
 
-test("a deal that GHL made but did not confirm is found and mapped on the next run, not created again", async () => {
+test("a deal that GoHighLevel made but did not confirm is found and mapped on the next run, not created again", async () => {
   ghl.failAfterCreating("createOpportunity");
   await runToEnd();
   expect(store.errors).toEqual([{ type: "opportunity", recordId: "40", message: expect.stringContaining("HTTP 503") }]);
@@ -370,10 +370,10 @@ test("a deal that GHL made but did not confirm is found and mapped on the next r
   expect(ghl.opportunities.size).toBe(2);
   expect(store.map.has("opportunity:40")).toBe(true);
   expect(second.counts.opportunities).toEqual(n({ mapped: 1, updated: 1 }));
-  expect(ghl.count("updateOpportunity")).toBe(2); // the deal found in GHL is brought up to date right after it is mapped, and deal 41
+  expect(ghl.count("updateOpportunity")).toBe(2); // the deal found in GoHighLevel is brought up to date right after it is mapped, and deal 41
 });
 
-test("the same deal name on another contact does not match, and a GHL deal is never mapped to two local deals", async () => {
+test("the same deal name on another contact does not match, and a GoHighLevel deal is never mapped to two local deals", async () => {
   const ann = ghl.seedContact({ email: "a@x.com" });
   const other = ghl.seedContact({ email: "other@x.com" });
   ghl.seedOpportunity({ name: "Roof job", contactId: other }); // same name, someone else's
@@ -386,7 +386,7 @@ test("the same deal name on another contact does not match, and a GHL deal is ne
   expect(ghl.argsOf("searchOpportunities")[0]).toEqual([{ contactId: ann, limit: 100, startAfterId: null }]);
 });
 
-test("a deal of another contact is not taken, even when GHL ignores the contact filter", async () => {
+test("a deal of another contact is not taken, even when GoHighLevel ignores the contact filter", async () => {
   ghl.ignoreContactFilter = true;
   ghl.seedOpportunity({ name: "Roof job", contactId: ghl.seedContact({ email: "other@x.com" }) });
   const { counts } = await runToEnd();

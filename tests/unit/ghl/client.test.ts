@@ -86,7 +86,7 @@ test("every request carries a timeout signal", async () => {
   expect(calls[0]!.signal).toBeInstanceOf(AbortSignal);
 });
 
-test("ids from GHL are escaped in the path", async () => {
+test("ids from GoHighLevel are escaped in the path", async () => {
   const { client, calls } = setup([json({ tags: [] })]);
   await client.addContactTags("a/b?c", ["x"]);
   expect(calls[0]!.url.pathname).toBe("/contacts/a%2Fb%3Fc/tags");
@@ -168,7 +168,7 @@ test("403 throws GhlAuthError without retry", async () => {
   expect(fetchFn).toHaveBeenCalledTimes(1);
 });
 
-test("other 4xx throw GhlRequestError with the status and GHL's message, without retry", async () => {
+test("other 4xx throw GhlRequestError with the status and GoHighLevel's message, without retry", async () => {
   const { client, fetchFn } = setup([json({ message: ["email must be an email", "phone invalid"], error: "Unprocessable Entity" }, { status: 422 })]);
   const error = await client.getLocation().catch((e: unknown) => e);
   expect(error).toBeInstanceOf(GhlRequestError);
@@ -178,7 +178,7 @@ test("other 4xx throw GhlRequestError with the status and GHL's message, without
   expect(fetchFn).toHaveBeenCalledTimes(1);
 });
 
-test("GHL's error code is cut to 300 characters and the token is cut out of it", async () => {
+test("GoHighLevel's error code is cut to 300 characters and the token is cut out of it", async () => {
   const { client } = setup([json({ message: "bad", error: `Invalid token ${TOKEN} / Bearer ${TOKEN} ${"x".repeat(500)}` }, { status: 422 })]);
   const error = (await client.getLocation().catch((e: unknown) => e)) as GhlRequestError;
   expect(error).toBeInstanceOf(GhlRequestError);
@@ -338,7 +338,7 @@ test("updateContact: 404 is a GhlRequestError the caller can recognise", async (
   expect((error as GhlRequestError).status).toBe(404);
 });
 
-test("upsertContact fails when GHL returns no contact id", async () => {
+test("upsertContact fails when GoHighLevel returns no contact id", async () => {
   await expect(setup([json({ new: true, contact: {} })]).client.upsertContact({ email: "a@x.com" })).rejects.toBeInstanceOf(GhlRequestError);
 });
 
@@ -508,7 +508,7 @@ test("createNote and listNotes use /contacts/:id/notes", async () => {
   expect(calls[2]!.url.pathname).toBe("/contacts/c1/notes");
 });
 
-test("the base URL is the option, else GHL_BASE_URL, else the real GHL address", async () => {
+test("the base URL is the option, else GHL_BASE_URL, else the real GoHighLevel address", async () => {
   const originOf = async (opts: { baseUrl?: string }) => {
     const fetchFn = vi.fn<typeof fetch>(async () => json({ location: { id: "loc1", name: "A" } }));
     await createGhlClient({ token: TOKEN, locationId: "loc1", fetchFn, ...opts }).getLocation();

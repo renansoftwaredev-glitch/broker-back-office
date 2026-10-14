@@ -60,7 +60,7 @@ export const cutOffByDeadline = (error: unknown, deadline: number) =>
 /** How many batches in a row may end at the same place, cut off by the deadline, before the record there is counted failed (ruling 51). */
 export const MAX_CUT_OFFS = 3;
 /** What goes on the error list for a record that was cut off MAX_CUT_OFFS times in a row. It names no contact data. */
-export const NO_ANSWER_IN_TIME = "GHL did not answer in time";
+export const NO_ANSWER_IN_TIME = "GoHighLevel did not answer in time";
 
 /**
  * The cursor a batch ends with when the deadline cut off the record after `position` (where the batch had got to): `position` with
@@ -124,8 +124,8 @@ export async function updateMapped<T>(store: SyncStore, type: RecordType, localI
     } catch (readError) {
       if (!isNotFound(readError)) throw readError;
       await store.clearMap(type, localId);
-      throw new RecordError("Deleted in GHL; it will be recreated on the next run");
+      throw new RecordError("Deleted in GoHighLevel; it will be recreated on the next run");
     }
-    throw new RecordError("GHL answered 404 to an update but the record still exists; check the integration");
+    throw new RecordError("GoHighLevel answered 404 to an update but the record still exists; check the integration");
   }
 }

@@ -24,12 +24,12 @@ async function open(page: Page, path: string) {
 }
 
 // The newest export job's row on the Sync screen (jobs are listed newest first).
-const newestJob = (page: Page) => page.getByRole("row").filter({ hasText: "Export to GHL" }).first();
+const newestJob = (page: Page) => page.getByRole("row").filter({ hasText: "Export to GoHighLevel" }).first();
 
 // Starts a contacts-only export from the Sync screen and waits until it is queued.
 async function startExport(page: Page) {
   await open(page, `${clientUrl}/settings/sync`);
-  const form = await expand(page, "Start export to GHL");
+  const form = await expand(page, "Start export to GoHighLevel");
   await form.getByLabel("What to include").selectOption("contacts_only");
   await form.getByRole("button", { name: "Start export" }).click();
   await expect(newestJob(page)).toContainText("Queued");
@@ -50,7 +50,7 @@ async function runWorkerUntilDone(page: Page, request: APIRequestContext) {
   throw new Error("The export was not done after 10 worker calls");
 }
 
-test.describe.serial("full CRM flow with a mocked GHL export", () => {
+test.describe.serial("full CRM flow with a mocked GoHighLevel export", () => {
   test.beforeAll(async () => {
     script("seed-packs");
     mock = await startMockGhl();
@@ -103,7 +103,7 @@ test.describe.serial("full CRM flow with a mocked GHL export", () => {
     await expect(won).toContainText("Status: Won");
   });
 
-  test("the GHL connection is saved", async ({ page }) => {
+  test("the GoHighLevel connection is saved", async ({ page }) => {
     await open(page, `${clientUrl}/settings/ghl`);
     await page.getByLabel("Location ID (required)").fill(LOCATION);
     await page.getByLabel("Private integration token (required)").fill(TOKEN);
@@ -113,7 +113,7 @@ test.describe.serial("full CRM flow with a mocked GHL export", () => {
     await page.waitForLoadState("networkidle"); // let the save's router.refresh() finish before the page closes
   });
 
-  test("the first export makes the contact in GHL once", async ({ page, request }) => {
+  test("the first export makes the contact in GoHighLevel once", async ({ page, request }) => {
     const before = mock.calls.length;
     await startExport(page);
     await runWorkerUntilDone(page, request);
@@ -127,7 +127,7 @@ test.describe.serial("full CRM flow with a mocked GHL export", () => {
     // what GHL was asked: the contact fields, one upsert, then the tags; nothing of a deal (a contacts-only export)
     const calls = mock.calls.slice(before);
     const fieldsMade = calls.filter((call) => call.method === "POST" && call.path === `/locations/${LOCATION}/customFields`);
-    expect(fieldsMade.length, "the HVAC pack's contact fields were made in GHL").toBeGreaterThan(0);
+    expect(fieldsMade.length, "the HVAC pack's contact fields were made in GoHighLevel").toBeGreaterThan(0);
     const [contact] = [...mock.contacts.values()];
     expect(mock.contacts.size).toBe(1);
     expect(calls.filter((call) => !fieldsMade.includes(call)).map((call) => `${call.method} ${call.path}`)).toEqual([
@@ -152,7 +152,7 @@ test.describe.serial("full CRM flow with a mocked GHL export", () => {
     await expect(job).toContainText("Done");
     await expect(job).toContainText("Contacts: 1 updated");
     await expect(job).not.toContainText("created");
-    await expect(page.getByRole("row").filter({ hasText: "Export to GHL" })).toHaveCount(2); // the first job is still listed
+    await expect(page.getByRole("row").filter({ hasText: "Export to GoHighLevel" })).toHaveCount(2); // the first job is still listed
 
     expect(mock.calls.slice(before).map((call) => `${call.method} ${call.path}`)).toEqual([
       `PUT /contacts/${contact!.id}`, // by the id saved in the first export, never matched again by email

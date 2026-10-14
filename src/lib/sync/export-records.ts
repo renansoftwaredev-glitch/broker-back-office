@@ -12,7 +12,7 @@ const text = (value: string | null) => (value !== null && value.trim() !== "" ? 
 // Our stored value of a custom field as GHL wants it. Nothing (undefined) when there is no usable value.
 function toGhlValue(type: string, raw: unknown): GhlFieldValue | undefined {
   switch (type) {
-    case "money": // stored as integer cents, GHL takes dollars
+    case "money": // stored as integer cents, GoHighLevel takes dollars
       return typeof raw === "number" ? raw / 100 : undefined;
     case "number":
       return typeof raw === "number" ? raw : undefined;
@@ -54,9 +54,9 @@ function customFieldsOf(fields: MappedField[], custom: unknown): GhlCustomFieldI
 
 // The GHL id of a record's contact. GHL attaches deals, tasks and notes to a contact, so a record without one cannot be sent.
 async function ghlContact(store: SyncStore, localId: number | null): Promise<string> {
-  if (localId === null) throw new RecordError("GHL requires a contact");
+  if (localId === null) throw new RecordError("GoHighLevel requires a contact");
   const ghlId = await store.getGhlId("contact", localId);
-  if (ghlId === null) throw new RecordError("The contact has not been exported to GHL");
+  if (ghlId === null) throw new RecordError("The contact has not been exported to GoHighLevel");
   return ghlId;
 }
 
@@ -89,7 +89,7 @@ export function contactsPhase({ ghl, store }: ExportCtx) {
       await updateMapped(store, "contact", c.id, () => ghl.updateContact(mapped, fieldsToSend), () => ghl.getContact(mapped));
     } else {
       // GHL matches a contact by email, then phone. With neither it could not match it on the next run and would make a new one each time.
-      if (text(c.email) === undefined && text(c.phone) === undefined) throw new RecordError("GHL needs an email or a phone number to match the contact");
+      if (text(c.email) === undefined && text(c.phone) === undefined) throw new RecordError("GoHighLevel needs an email or a phone number to match the contact");
       // Ruling 38: GHL's upsert merges contacts with the same email or phone into one, and two local contacts would overwrite
       // each other in it on every run. Such contacts wait until they are merged here.
       const other = await store.findSharedContact(c.id, c.email, c.phone);
@@ -100,7 +100,7 @@ export function contactsPhase({ ghl, store }: ExportCtx) {
       const company = c.company_id === null ? undefined : companyNames.get(c.company_id);
       const upserted = await ghl.upsertContact({ ...fieldsToSend, companyName: company });
       if (!(await claim(store, "contact", c.id, upserted.id))) {
-        throw new RecordError("Another contact is already mapped to the GHL contact with this email or phone");
+        throw new RecordError("Another contact is already mapped to the GoHighLevel contact with this email or phone");
       }
       ghlId = upserted.id;
       isNew = upserted.isNew;
@@ -142,9 +142,9 @@ export function opportunitiesPhase({ ghl, store }: ExportCtx) {
   return async (o: PageRow<"opportunities">): Promise<Outcome> => {
     const contactId = await ghlContact(store, o.contact_id);
     const pipelineId = await store.getGhlId("pipeline", o.pipeline_id);
-    if (pipelineId === null) throw new RecordError("The pipeline is not in GHL");
+    if (pipelineId === null) throw new RecordError("The pipeline is not in GoHighLevel");
     const pipelineStageId = await store.getGhlId("stage", o.stage_id);
-    if (pipelineStageId === null) throw new RecordError("The stage is not in the GHL pipeline");
+    if (pipelineStageId === null) throw new RecordError("The stage is not in the GoHighLevel pipeline");
 
     fields ??= await mappedFields(store, "opportunity");
     const customFields = customFieldsOf(fields, o.custom);
@@ -190,7 +190,7 @@ export function tasksPhase({ ghl, store }: ExportCtx) {
       await updateMapped(store, "task", t.id, () => ghl.updateTask(contactId, known, changes), () => ghl.getTask(contactId, known));
       return "updated";
     }
-    if (t.due_at === null) throw new RecordError("GHL requires a due date");
+    if (t.due_at === null) throw new RecordError("GoHighLevel requires a due date");
     const created = await ghl.createTask(contactId, { title: t.title, dueDate: t.due_at, completed: t.done_at !== null });
     await store.setMap("task", t.id, created.id);
     return "created";

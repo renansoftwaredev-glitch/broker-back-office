@@ -3,7 +3,7 @@ import { canManageBilling, getClient, getMemberRoles, parseId, row } from "@/lib
 import { formatDateTime } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
 
-export const metadata = { title: "GHL settings" };
+export const metadata = { title: "GoHighLevel settings" };
 
 export default async function GhlSettingsPage({ params }: PageProps<"/clients/[clientId]/settings/ghl">) {
   const [client, roles] = await Promise.all([getClient(parseId((await params).clientId)), getMemberRoles()]);
@@ -11,7 +11,7 @@ export default async function GhlSettingsPage({ params }: PageProps<"/clients/[c
   // Never the token: it is in Vault, and this page has no way to read it.
   const connection = row(
     await supabase.from("ghl_connections").select("ghl_location_id, status, last_checked_at").eq("client_id", client.id).maybeSingle(),
-    "load the GHL connection",
+    "load the GoHighLevel connection",
   );
   return (
     <GhlConnection

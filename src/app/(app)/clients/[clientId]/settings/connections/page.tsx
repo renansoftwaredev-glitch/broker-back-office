@@ -155,7 +155,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
           // the A2P status through Twilio (Task 29), in words for every member
           a2p: s?.a2p_provider === "twilio" && isA2pStatus(s.a2p_status) ? s.a2p_status : "not_started",
           // GoHighLevel texting (Task 70): the core connection and the owner's confirmation of this client's own campaign
-          ghl: { sync: row(ghl, "load the GHL connection")?.status ?? "none", a2p: s?.a2p_provider === "ghl" && s.a2p_status === "approved" },
+          ghl: { sync: row(ghl, "load the GoHighLevel connection")?.status ?? "none", a2p: s?.a2p_provider === "ghl" && s.a2p_status === "approved" },
         }}
         clientId={clientId}
         admin={admin}

@@ -19,9 +19,9 @@ import type { ActionResult } from "./result";
 
 const connectSchema = z.object({
   clientId: recordId(),
-  locationId: z.string().trim().regex(/^[A-Za-z0-9_-]{4,64}$/, "Enter the location ID from GHL"),
+  locationId: z.string().trim().regex(/^[A-Za-z0-9_-]{4,64}$/, "Enter the location ID from GoHighLevel"),
   // Printable characters without spaces: the token becomes an HTTP header.
-  token: z.string().trim().regex(/^[\x21-\x7e]{8,2000}$/, "Enter the private integration token from GHL"),
+  token: z.string().trim().regex(/^[\x21-\x7e]{8,2000}$/, "Enter the private integration token from GoHighLevel"),
 });
 
 const startSchema = z.object({
@@ -32,11 +32,11 @@ const startSchema = z.object({
 
 // What a failed GHL call means for the person connecting. Anything that is not a GHL error is a bug and stays one.
 function ghlFailure(error: unknown) {
-  if (error instanceof GhlAuthError) return fail("GHL rejected this token");
-  if (error instanceof GhlRateLimitError) return fail("GHL is busy right now. Try again in a minute.");
+  if (error instanceof GhlAuthError) return fail("GoHighLevel rejected this token");
+  if (error instanceof GhlRateLimitError) return fail("GoHighLevel is busy right now. Try again in a minute.");
   if (error instanceof GhlRequestError) {
-    if (error.status === 400 || error.status === 404 || error.status === 422) return fail("GHL could not find this location. Check the location ID.");
-    return fail("Could not reach GHL. Please try again.");
+    if (error.status === 400 || error.status === 404 || error.status === 422) return fail("GoHighLevel could not find this location. Check the location ID.");
+    return fail("Could not reach GoHighLevel. Please try again.");
   }
   return error;
 }
@@ -73,12 +73,12 @@ export async function saveGhlConnection(
     });
     if (saveError?.code === "CR003") throw fail("Client not found");
     // One GHL location belongs to one client (ruling 47): a unique index refuses a location another client is connected to.
-    if (saveError?.code === "23505") throw fail("This GHL location is already connected to another client");
+    if (saveError?.code === "23505") throw fail("This GoHighLevel location is already connected to another client");
     // A new location clears the client's GHL mapping, which a queued or running job is still working from.
     if (saveError?.code === "CR004") throw fail("A sync job is queued or running. Cancel it or let it finish before changing the location.");
     if (saveError) {
-      console.error("could not save the GHL connection", { code: saveError.code }); // the code only: never the message
-      throw fail("Could not save the GHL connection. Please try again.");
+      console.error("could not save the GoHighLevel connection", { code: saveError.code }); // the code only: never the message
+      throw fail("Could not save the GoHighLevel connection. Please try again.");
     }
     return { ok: true, data: { locationName: location.name } };
   });
@@ -94,8 +94,8 @@ export async function startSyncJob(
   return attempt(async () => {
     const { data, supabase, userId } = await begin(startSchema, { clientId, direction, mode });
     const { data: connection, error } = await supabase.from("ghl_connections").select("status").eq("client_id", data.clientId).maybeSingle();
-    if (error) throw dbFailure(error, "check the GHL connection");
-    if (connection?.status !== "connected") throw fail("Connect GHL first");
+    if (error) throw dbFailure(error, "check the GoHighLevel connection");
+    if (connection?.status !== "connected") throw fail("Connect GoHighLevel first");
 
     const { data: rows, error: insertError } = await supabase
       .from("sync_jobs")

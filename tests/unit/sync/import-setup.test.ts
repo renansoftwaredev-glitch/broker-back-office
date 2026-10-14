@@ -9,7 +9,7 @@ const stagesOf = (pipelineId: number) => store.stages.filter((s) => s.pipeline_i
 
 // ---------------------------------------------------------------- fields
 
-test("a GHL field becomes a field definition: the key is the name as a snake_case slug, the type comes from fromGhlType", async () => {
+test("a GoHighLevel field becomes a field definition: the key is the name as a snake_case slug, the type comes from fromGhlType", async () => {
   ghl.fields.push({ id: "gf6", name: "Café  Ñandú — Level 2!", dataType: "FLOAT", model: "contact" }, { id: "gf7", name: "Notes", dataType: "LARGE_TEXT", model: "contact" }, { id: "gf8", name: "???", dataType: "TIME", model: "contact" });
   await runToEnd();
 
@@ -42,14 +42,14 @@ test("keys follow the app's key rule (a letter first, a-z 0-9 _, 64 characters a
   expect(store.stages.filter((x) => x.pipeline_id === 2).map((x) => x.key)).toEqual(["x_1st_contact", "won", "lost"]);
 });
 
-test("a dropdown and a multi-select keep the options GHL has; a deal field is imported in a full import", async () => {
+test("a dropdown and a multi-select keep the options GoHighLevel has; a deal field is imported in a full import", async () => {
   await runToEnd();
 
   expect(store.fieldDefs.find((d) => d.key === "interests")).toMatchObject({ object: "contact", type: "multi-select", options: ["A", "B"] });
   expect(store.fieldDefs.find((d) => d.key === "priority")).toMatchObject({ object: "opportunity", type: "dropdown", options: ["High", "Low"] });
 });
 
-test("a list GHL gave no choices for is imported as text, with its values", async () => {
+test("a list GoHighLevel gave no choices for is imported as text, with its values", async () => {
   ghl.fields.push({ id: "gf6", name: "Source type", dataType: "SINGLE_OPTIONS", model: "contact" }, { id: "gf7", name: "Channels", dataType: "MULTIPLE_OPTIONS", model: "contact", picklistOptions: [] });
   ghl.contacts[1]!.customFields = [{ id: "gf6", value: "Referral" }, { id: "gf7", value: ["Phone", "Email"] }];
   await runToEnd("contacts_only");
@@ -67,7 +67,7 @@ test("a key that another field already has gets _2, _3; a field of the same type
     fieldDef({ id: 3, key: "interests", label: "Interests", type: "multi-select", options: ["A", "B", "C"] }), // same key and type: the same field
     fieldDef({ id: 4, key: "budget", label: "Budget", type: "money" }),
   );
-  store.map.set("field:4", "other-ghl-field"); // already belongs to another GHL field
+  store.map.set("field:4", "other-ghl-field"); // already belongs to another GoHighLevel field
   const { counts } = await runToEnd("contacts_only");
 
   expect(counts.fields).toEqual(n({ created: 3, mapped: 1 }));
@@ -84,13 +84,13 @@ test("fields are created after the existing ones (position), and an unnamed fiel
   const { counts } = await runToEnd("contacts_only");
 
   expect(counts.fields).toEqual(n({ created: 4, failed: 1 }));
-  expect(messages()).toContain("field gf9: The GHL field has no name");
+  expect(messages()).toContain("field gf9: The GoHighLevel field has no name");
   expect(store.fieldDefs.filter((d) => d.id !== 1).map((d) => d.position)).toEqual([1, 2, 3, 4]);
 });
 
 // ---------------------------------------------------------------- pipelines
 
-test("a GHL pipeline becomes a pipeline with its stages in GHL's order, and every stage is mapped", async () => {
+test("a GoHighLevel pipeline becomes a pipeline with its stages in GoHighLevel's order, and every stage is mapped", async () => {
   ghl.pipelines[0]!.stages = [
     { id: "gs3", name: "Closed Won", position: 2 },
     { id: "gs1", name: "Lead", position: 0 },
@@ -134,10 +134,10 @@ test("a pipeline without a won or a lost stage gets a Won and a Lost stage, and 
 
   expect(stagesOf(1).map((s) => [s.name, s.kind, s.position])).toEqual([["Lead", "open", 0], ["Quoted", "open", 1], ["Won", "won", 2], ["Lost", "lost", 3]]);
   expect(messages().filter((m) => m.startsWith("pipeline"))).toEqual([
-    'pipeline gp1: Added a "Won" stage: the GHL pipeline has no won stage',
-    'pipeline gp1: Added a "Lost" stage: the GHL pipeline has no lost stage',
+    'pipeline gp1: Added a "Won" stage: the GoHighLevel pipeline has no won stage',
+    'pipeline gp1: Added a "Lost" stage: the GoHighLevel pipeline has no lost stage',
   ]);
-  expect([...store.map.keys()].filter((k) => k.startsWith("stage:"))).toHaveLength(2); // the added stages are not in GHL, so they are not mapped
+  expect([...store.map.keys()].filter((k) => k.startsWith("stage:"))).toHaveLength(2); // the added stages are not in GoHighLevel, so they are not mapped
 });
 
 test("a pipeline with no open stage gets one", async () => {
@@ -147,7 +147,7 @@ test("a pipeline with no open stage gets one", async () => {
   expect(stagesOf(1).map((s) => s.kind)).toEqual(["won", "lost", "open"]);
 });
 
-test("a GHL pipeline with no stages becomes a pipeline with a New, a Won and a Lost stage", async () => {
+test("a GoHighLevel pipeline with no stages becomes a pipeline with a New, a Won and a Lost stage", async () => {
   ghl.pipelines[0] = { id: "gp1", name: "Empty", stages: [] };
   const { counts } = await runToEnd();
 
@@ -164,7 +164,7 @@ test("pipeline and stage keys that repeat get _2, _3", async () => {
   expect(stagesOf(store.pipelines[2]!.id).map((s) => s.key)).toEqual(["won", "won_2", "lost", "open"]);
 });
 
-test("a pipeline whose import stopped half way is finished, not made twice, and a stage GHL added later is added", async () => {
+test("a pipeline whose import stopped half way is finished, not made twice, and a stage GoHighLevel added later is added", async () => {
   // the pipeline and its first stage were saved before the run stopped
   store.pipelines.push(pipeline({ id: 1, name: "Sales" }));
   store.stages.push(stage({ id: 1, pipeline_id: 1, name: "Lead", position: 0 }));
@@ -175,7 +175,7 @@ test("a pipeline whose import stopped half way is finished, not made twice, and 
   expect(store.pipelines).toHaveLength(1);
   expect(stagesOf(1).map((s) => s.name)).toEqual(["Lead", "Qualified", "Closed Won", "Closed Lost"]);
 
-  ghl.pipelines[0]!.stages.push({ id: "gs5", name: "Signed", position: 4 }); // GHL grew a stage that looks won
+  ghl.pipelines[0]!.stages.push({ id: "gs5", name: "Signed", position: 4 }); // GoHighLevel grew a stage that looks won
   const second = await runToEnd();
   expect(second.counts.pipelines).toEqual(n({ updated: 1 }));
   expect(stagesOf(1).map((s) => [s.name, s.kind])).toEqual([["Lead", "open"], ["Qualified", "open"], ["Closed Won", "won"], ["Closed Lost", "lost"], ["Signed", "open"]]); // still one won stage
@@ -196,7 +196,7 @@ test("a pipeline whose import stopped after its stages and before the added Won 
   expect(store.stages).toHaveLength(4);
 });
 
-test("a stage GHL adds later goes after the stages we have, wherever they were moved to", async () => {
+test("a stage GoHighLevel adds later goes after the stages we have, wherever they were moved to", async () => {
   await runToEnd();
   for (const [i, s] of stagesOf(1).entries()) s.position = (i + 1) * 10; // the agency reordered and renumbered them: 10, 20, 30, 40
   ghl.pipelines[0]!.stages.push({ id: "gs5", name: "Review", position: 4 });

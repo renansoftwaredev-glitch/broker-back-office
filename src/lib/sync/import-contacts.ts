@@ -133,7 +133,7 @@ async function importContact(c: GhlContact, fields: Fields, store: SyncStore, no
       // tasks and notes land here too; a local contact has one alias.
       const alias = await store.getGhlId("contact_alias", contactId);
       if (alias === null) await store.setMap("contact_alias", contactId, c.id);
-      else if (alias !== c.id) notes.push("Another GHL contact also matches this contact; its deals, tasks and notes are not imported");
+      else if (alias !== c.id) notes.push("Another GoHighLevel contact also matches this contact; its deals, tasks and notes are not imported");
     }
   }
 

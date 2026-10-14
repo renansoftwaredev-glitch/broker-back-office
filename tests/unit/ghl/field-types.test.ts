@@ -19,7 +19,7 @@ test("toGhlType maps every local field type", () => {
   expect(GHL_BOOLEAN_OPTIONS).toEqual(["Yes", "No"]);
 });
 
-test("fromGhlType maps GHL data types back, and anything else is text", () => {
+test("fromGhlType maps GoHighLevel data types back, and anything else is text", () => {
   expect(
     Object.fromEntries(
       ["TEXT", "LARGE_TEXT", "NUMERICAL", "FLOAT", "MONETORY", "DATE", "SINGLE_OPTIONS", "MULTIPLE_OPTIONS", "CHECKBOX", "PHONE"].map((t) => [t, fromGhlType(t)]),

@@ -22,7 +22,7 @@ async function open(page: Page, path: string) {
   await hydrated(page);
 }
 
-test.describe.serial("GHL connection and sync screens", () => {
+test.describe.serial("GoHighLevel connection and sync screens", () => {
   test.beforeAll(async () => {
     script("seed-packs");
     mock = await startMockGhl();
@@ -42,7 +42,7 @@ test.describe.serial("GHL connection and sync screens", () => {
     clientUrl = (await createClientInUi(page, clientName)).replace(/\/contacts$/, "");
   });
 
-  test("the GHL form is checked, a test needs the token, and a saved token is never shown again", async ({ page }) => {
+  test("the GoHighLevel form is checked, a test needs the token, and a saved token is never shown again", async ({ page }) => {
     await open(page, `${clientUrl}/contacts`);
     await page.getByRole("link", { name: "Settings", exact: true }).click();
     await page.getByRole("main").getByRole("link", { name: /^GoHighLevel/ }).click(); // the Settings home, grouped (Task 96f)
@@ -57,13 +57,13 @@ test.describe.serial("GHL connection and sync screens", () => {
 
     // nothing typed: each field says what is wrong, and nothing is sent to GHL
     await page.getByRole("button", { name: "Save connection" }).click();
-    await expect(page.getByText("Enter the location ID from GHL")).toBeVisible();
-    await expect(page.getByText("Enter the private integration token from GHL")).toBeVisible();
+    await expect(page.getByText("Enter the location ID from GoHighLevel")).toBeVisible();
+    await expect(page.getByText("Enter the private integration token from GoHighLevel")).toBeVisible();
     await location.fill("x");
     await token.fill("short");
     await page.getByRole("button", { name: "Save connection" }).click();
-    await expect(page.getByText("Enter the location ID from GHL")).toBeVisible();
-    await expect(page.getByText("Enter the private integration token from GHL")).toBeVisible();
+    await expect(page.getByText("Enter the location ID from GoHighLevel")).toBeVisible();
+    await expect(page.getByText("Enter the private integration token from GoHighLevel")).toBeVisible();
     expect(mock.hits).toHaveLength(0);
 
     // a test without a token explains why the token is needed, and sends nothing
@@ -119,35 +119,35 @@ test.describe.serial("GHL connection and sync screens", () => {
     await expect(page.getByText("No sync jobs yet.")).toBeVisible();
 
     // the export form lists what GHL is known to do to the data; the import form says what cannot be imported
-    const exportForm = await expand(page, "Start export to GHL");
+    const exportForm = await expand(page, "Start export to GoHighLevel");
     await expect(exportForm).toContainText("gender and additional emails");
-    await expect(exportForm).toContainText("moved to another contact here stays on the old contact in GHL");
+    await expect(exportForm).toContainText("moved to another contact here stays on the old contact in GoHighLevel");
     await expect(exportForm).toContainText("share an email or phone are not exported until they are merged");
-    const importForm = await expand(page, "Start import from GHL");
-    await expect(importForm).toContainText("Conversation history and workflows cannot be imported from GHL.");
+    const importForm = await expand(page, "Start import from GoHighLevel");
+    await expect(importForm).toContainText("Conversation history and workflows cannot be imported from GoHighLevel.");
     await importForm.locator("summary").click();
 
     await exportForm.getByLabel("What to include").selectOption("contacts_only");
     await exportForm.getByRole("button", { name: "Start export" }).click();
 
-    const job = page.getByRole("row").filter({ hasText: "Export to GHL" });
+    const job = page.getByRole("row").filter({ hasText: "Export to GoHighLevel" });
     await expect(job).toContainText("Contacts only");
     await expect(job).toContainText("Queued");
     await expect(job).toContainText("Not started");
     await expect(page.getByRole("status").filter({ hasText: "A sync job is queued" })).toBeVisible();
-    await expect(page.getByText("Start export to GHL", { exact: true })).toHaveCount(0); // one job at a time
+    await expect(page.getByText("Start export to GoHighLevel", { exact: true })).toHaveCount(0); // one job at a time
 
     await job.getByRole("button", { name: /^Cancel job \d+$/ }).click();
     await expect(job).toContainText("Cancelled");
     await expect(job.getByRole("button", { name: /^Cancel job/ })).toHaveCount(0);
     await expect(job.getByText("—").first()).toBeVisible(); // never started
-    await expect(page.getByText("Start export to GHL", { exact: true })).toBeVisible(); // free to start another
+    await expect(page.getByText("Start export to GoHighLevel", { exact: true })).toBeVisible(); // free to start another
     await expect(page.getByText("No errors were recorded for this job.")).toBeVisible();
   });
 
   test("lists a job's errors 50 to a page", async ({ page }) => {
     await open(page, `${clientUrl}/settings/sync`);
-    const jobId = Number((await page.getByRole("row").filter({ hasText: "Export to GHL" }).getByRole("rowheader").innerText()).replace("#", ""));
+    const jobId = Number((await page.getByRole("row").filter({ hasText: "Export to GoHighLevel" }).getByRole("rowheader").innerText()).replace("#", ""));
     await seedSyncErrors(jobId, 51);
 
     await open(page, `${clientUrl}/settings/sync`);

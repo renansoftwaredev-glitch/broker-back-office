@@ -2,7 +2,7 @@ import { parseCounts, parseCursor } from "./cursor";
 
 // How the Sync screen words a sync job, from the columns of sync_jobs.
 
-const DIRECTIONS: Record<string, string> = { export: "Export to GHL", import: "Import from GHL" };
+const DIRECTIONS: Record<string, string> = { export: "Export to GoHighLevel", import: "Import from GoHighLevel" };
 const MODES: Record<string, string> = { contacts_only: "Contacts only", full: "Full" };
 const STATUSES: Record<string, string> = { queued: "Queued", running: "Running", done: "Done", failed: "Failed", cancelled: "Cancelled" };
 const PHASES: Record<string, string> = {

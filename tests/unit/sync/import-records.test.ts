@@ -11,7 +11,7 @@ const stageNamed = (name: string) => store.stages.find((s) => s.name === name)!;
 
 // ---------------------------------------------------------------- opportunities
 
-test("a deal lands in the local pipeline and stage that its GHL ones were mapped to, with its contact, value in cents and status", async () => {
+test("a deal lands in the local pipeline and stage that its GoHighLevel ones were mapped to, with its contact, value in cents and status", async () => {
   await runToEnd();
 
   const roof = store.opportunities.find((o) => o.name === "Roof job")!;
@@ -56,7 +56,7 @@ test("a deal that is imported again later, once its stage exists, is picked up; 
   expect(store.opportunities.map((o) => o.name)).toEqual(["Roof job (edited here)", "Furnace", "Later"]);
 });
 
-test("deals, tasks and notes of a GHL contact that was merged into another land on that contact", async () => {
+test("deals, tasks and notes of a GoHighLevel contact that was merged into another land on that contact", async () => {
   ghl.contacts.push({ id: "gc4", firstName: "Annie", email: "A@x.com" });
   ghl.opportunities.push({ id: "go3", name: "Alias deal", contactId: "gc4", pipelineId: "gp1", pipelineStageId: "gs2", monetaryValue: 1, status: "open" });
   ghl.tasks.push({ id: "gt4", contactId: "gc4", title: "From the alias", completed: false });
@@ -113,7 +113,7 @@ test("only tasks and notes that are not mapped yet are inserted", async () => {
 
 // Funding Task 2: the database refuses a Social Security or card number in a note or task title (CR020). The import takes the number
 // out, keeps the rest, and logs that it did, without the number; the record is imported, not failed.
-test("the GHL import removes an SSN from a note and logs it without the value", async () => {
+test("the GoHighLevel import removes an SSN from a note and logs it without the value", async () => {
   ghl.notes[0]!.body = "call 123-45-6789";
   const { counts } = await runToEnd();
 
@@ -140,19 +140,19 @@ test("a note the database still refuses (CR020) fails its contact's record, and 
   expect(store.tasks.map((t) => t.title)).toContain("Follow up");
 });
 
-test("contacts that were not mapped from GHL are left out of the tasks and notes", async () => {
+test("contacts that were not mapped from GoHighLevel are left out of the tasks and notes", async () => {
   await runToEnd("contacts_only");
-  store.contacts.push(contact({ id: 99, email: "local-only@x.com" })); // made here, never in GHL
+  store.contacts.push(contact({ id: 99, email: "local-only@x.com" })); // made here, never in GoHighLevel
   await runToEnd();
 
   expect(ghl.argsOf("listTasks").map((a) => a[0])).toEqual(["gc1", "gc2", "gc3"]);
 });
 
-test("a contact that GHL no longer has is a failed record; the others go on", async () => {
+test("a contact that GoHighLevel no longer has is a failed record; the others go on", async () => {
   await runToEnd("contacts_only");
-  ghl.contacts = ghl.contacts.filter((c) => c.id !== "gc2"); // deleted in GHL after it was imported
+  ghl.contacts = ghl.contacts.filter((c) => c.id !== "gc2"); // deleted in GoHighLevel after it was imported
   const { counts } = await runToEnd();
 
   expect(counts.tasks_notes).toEqual(n({ created: 3, failed: 1 }));
-  expect(messages()).toContain("contact gc2: GHL request failed (HTTP 404): contact not found");
+  expect(messages()).toContain("contact gc2: GoHighLevel request failed (HTTP 404): contact not found");
 });

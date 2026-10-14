@@ -28,7 +28,7 @@ export default async function SyncSettingsPage({ params, searchParams }: PagePro
       .limit(JOBS_SHOWN),
   ]);
   const jobs = rows(jobRows, "load the sync jobs");
-  const connected = row(connection, "load the GHL connection")?.status === "connected";
+  const connected = row(connection, "load the GoHighLevel connection")?.status === "connected";
   const active = jobs.find((job) => job.status === "queued" || job.status === "running");
   // The errors of the job in the address (one of the jobs shown), else of the newest job.
   const wanted = positiveInt(param(query.job));
@@ -53,17 +53,17 @@ export default async function SyncSettingsPage({ params, searchParams }: PagePro
         <h2 id="start-heading" className="section-title">Start a sync</h2>
         {!connected ? (
           <p>
-            GHL is not connected. <AppLink href={`/clients/${client.id}/settings/ghl`}>Connect GHL</AppLink> first.
+            GoHighLevel is not connected. <AppLink href={`/clients/${client.id}/settings/ghl`}>Connect GoHighLevel</AppLink> first.
           </p>
         ) : active ? (
           <p role="status">A sync job is {active.status}. Wait for it to finish, or cancel it below, before starting another.</p>
         ) : (
           <>
             <p className="text-sm text-muted-foreground">A started job is picked up by the sync worker within a minute.</p>
-            <Collapsible flat title="Start export to GHL">
+            <Collapsible flat title="Start export to GoHighLevel">
               <StartSyncForm clientId={client.id} direction="export" />
             </Collapsible>
-            <Collapsible flat title="Start import from GHL">
+            <Collapsible flat title="Start import from GoHighLevel">
               <StartSyncForm clientId={client.id} direction="import" />
             </Collapsible>
           </>

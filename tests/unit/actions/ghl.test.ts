@@ -42,7 +42,7 @@ afterEach(() => {
 
 // ---------------------------------------------------------------- saveGhlConnection
 
-test("saves the connection: checks the caller's access, checks the token with GHL, then saves token and connection in one call", async () => {
+test("saves the connection: checks the caller's access, checks the token with GoHighLevel, then saves token and connection in one call", async () => {
   const result = await connect();
   expect(result).toEqual({ ok: true, data: { locationName: "Acme HVAC" } });
 
@@ -64,7 +64,7 @@ test("saveGhlConnection passes p_actor = session user", async () => {
   expect(adminFake.one("rpc.ghl_connection_save").payload).toMatchObject({ p_actor: "owner-9" });
 });
 
-test("saveGhlConnection refuses staff before calling GHL", async () => {
+test("saveGhlConnection refuses staff before calling GoHighLevel", async () => {
   fake.ok("agency_members.select", { role: "staff" });
   expect(await connect()).toEqual({ ok: false, error: "Only owners and admins can do this." });
   expect(mocks.createGhlClient).not.toHaveBeenCalled();
@@ -79,25 +79,25 @@ test("the token is stored in Vault only: not in the connection row, the result o
   for (const spy of logs) expect(spy).not.toHaveBeenCalled();
 });
 
-test("a client the caller cannot see is refused like staff, and GHL is never called", async () => {
+test("a client the caller cannot see is refused like staff, and GoHighLevel is never called", async () => {
   fake.ok("clients.select", null);
   expect(await connect()).toEqual({ ok: false, error: "Only owners and admins can do this." });
   expect(mocks.createGhlClient).not.toHaveBeenCalled();
   expect(adminFake.calls).toHaveLength(0);
 });
 
-test("GHL rejecting the token is reported and nothing is stored", async () => {
+test("GoHighLevel rejecting the token is reported and nothing is stored", async () => {
   mocks.getLocation.mockRejectedValue(new GhlAuthError(401, "Invalid JWT"));
-  expect(await connect()).toEqual({ ok: false, error: "GHL rejected this token" });
+  expect(await connect()).toEqual({ ok: false, error: "GoHighLevel rejected this token" });
   expect(adminFake.calls).toHaveLength(0);
 });
 
-test("other GHL failures give plain messages and nothing is stored", async () => {
+test("other GoHighLevel failures give plain messages and nothing is stored", async () => {
   mocks.getLocation.mockRejectedValue(new GhlRateLimitError(10_000));
   expect(await connect()).toMatchObject({ ok: false, error: expect.stringMatching(/busy|try again/i) });
   mocks.getLocation.mockRejectedValue(new GhlRequestError(404, "Location not found"));
   expect(await connect()).toMatchObject({ ok: false, error: expect.stringMatching(/location/i) });
-  mocks.getLocation.mockRejectedValue(new GhlRequestError(0, "could not reach GHL"));
+  mocks.getLocation.mockRejectedValue(new GhlRequestError(0, "could not reach GoHighLevel"));
   expect(await connect()).toMatchObject({ ok: false, error: expect.stringMatching(/try again/i) });
   expect(adminFake.calls).toHaveLength(0);
 });
@@ -125,7 +125,7 @@ test("needs a signed-in user", async () => {
 test("a failing save is a plain error and the token is not logged", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   adminFake.fail("rpc.ghl_connection_save", { code: "XX000", message: `could not store ${TOKEN}` });
-  expect(await connect()).toEqual({ ok: false, error: "Could not save the GHL connection. Please try again." });
+  expect(await connect()).toEqual({ ok: false, error: "Could not save the GoHighLevel connection. Please try again." });
   expect(JSON.stringify(log.mock.calls)).not.toContain(TOKEN);
 });
 
@@ -137,7 +137,7 @@ test("a client deleted meanwhile (CR003) is 'Client not found'", async () => {
 // Ruling 47 (pgTAP: supabase/tests/ghl_location.test.sql).
 test("a location another client is connected to (23505) is refused in plain words", async () => {
   adminFake.fail("rpc.ghl_connection_save", { code: "23505", message: 'duplicate key value violates unique constraint "ghl_connections_location_idx"' });
-  expect(await connect()).toEqual({ ok: false, error: "This GHL location is already connected to another client" });
+  expect(await connect()).toEqual({ ok: false, error: "This GoHighLevel location is already connected to another client" });
 });
 
 test("a location change while a sync job is queued or running (CR004) says to cancel the job first", async () => {
@@ -173,11 +173,11 @@ test("a second job while one is queued or running is refused", async () => {
   expect(await startSyncJob(7, "import", "full")).toEqual({ ok: false, error: "A sync job is already running for this client" });
 });
 
-test("needs a connected GHL connection", async () => {
+test("needs a connected GoHighLevel connection", async () => {
   fake.ok("ghl_connections.select", null);
-  expect(await startSyncJob(7, "export", "full")).toEqual({ ok: false, error: "Connect GHL first" });
+  expect(await startSyncJob(7, "export", "full")).toEqual({ ok: false, error: "Connect GoHighLevel first" });
   fake.ok("ghl_connections.select", { status: "invalid" });
-  expect(await startSyncJob(7, "export", "full")).toEqual({ ok: false, error: "Connect GHL first" });
+  expect(await startSyncJob(7, "export", "full")).toEqual({ ok: false, error: "Connect GoHighLevel first" });
   expect(fake.all("sync_jobs.insert")).toHaveLength(0);
 });
 

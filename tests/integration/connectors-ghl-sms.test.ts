@@ -326,14 +326,14 @@ test("a key that may not read messages is refused and nothing is written", async
   expect(await settingsOf(c.id)).toBeNull();
   // and a client with no GHL connection is told where to connect it
   const bare = await fx.client(`GHL-none-${randomUUID().slice(0, 6)}`, { connect: false });
-  expect(await as(owner, () => enableGhlTexting({ client_id: bare.id }))).toEqual({ ok: false, error: "Connect GoHighLevel first, in Settings → GHL." });
+  expect(await as(owner, () => enableGhlTexting({ client_id: bare.id }))).toEqual({ ok: false, error: "Connect GoHighLevel first, in Settings → GoHighLevel." });
 });
 
 test("turning GHL texting off leaves the GHL sync token in Vault", async () => {
   const c = await textingClient("GHL off");
   expect(await as(owner, () => disableGhlTexting({ client_id: c.id }))).toEqual({
     ok: true,
-    data: { message: "GoHighLevel texting is off. The GoHighLevel connection in Settings → GHL stays as it is." },
+    data: { message: "GoHighLevel texting is off. The GoHighLevel connection in Settings → GoHighLevel stays as it is." },
   });
   expect(await textingOf(c.id)).toBeNull();
   expect((await admin.rpc("ghl_token_read", { p_client_id: c.id })).data).toBe(c.token);

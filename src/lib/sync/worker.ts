@@ -146,7 +146,7 @@ const sameInstant = (a: string | null, b: string | null) => a !== null && b !== 
 async function runJob({ createGhl, now }: Required<Pick<WorkerDeps, "createGhl" | "now">>, db: ScopedDb, job: Job, deadline: number): Promise<boolean> {
   const at = (ms: number) => new Date(ms).toISOString();
   const { data: connection, error } = await db.select("ghl_connections", "ghl_location_id, requests_today, requests_day, last_checked_at").maybeSingle();
-  if (error) throw dbError("read the GHL connection", error);
+  if (error) throw dbError("read the GoHighLevel connection", error);
   if (!connection) {
     await saveJob(db, job, { locked_until: null }); // deleted since the claim; no claim finds the job again
     return false;
@@ -160,9 +160,9 @@ async function runJob({ createGhl, now }: Required<Pick<WorkerDeps, "createGhl" 
   }
 
   const { data: token, error: tokenError } = await db.rpc("ghl_token_read", {});
-  if (tokenError) throw dbError("read the GHL token", tokenError);
+  if (tokenError) throw dbError("read the GoHighLevel token", tokenError);
   if (!token) {
-    await rejected(db, job, connection.last_checked_at, "No GHL token is saved for this client", at(now()));
+    await rejected(db, job, connection.last_checked_at, "No GoHighLevel token is saved for this client", at(now()));
     return false;
   }
 
@@ -189,7 +189,7 @@ async function runJob({ createGhl, now }: Required<Pick<WorkerDeps, "createGhl" 
   // The requests are counted whatever the batch did. A count that cannot be saved is logged and lost; the job goes on.
   if (count() > 0) {
     const { error: countError } = await db.rpc("ghl_requests_add", { p_count: count() });
-    if (countError) console.error("sync worker: could not count the GHL requests", { jobId: job.id, code: countError.code });
+    if (countError) console.error("sync worker: could not count the GoHighLevel requests", { jobId: job.id, code: countError.code });
   }
 
   // ---- what the batch left
@@ -209,7 +209,7 @@ async function runJob({ createGhl, now }: Required<Pick<WorkerDeps, "createGhl" 
     return true;
   }
   if (failure instanceof GhlAuthError) {
-    await rejected(db, job, connection.last_checked_at, "GHL rejected the token", at(finished), where);
+    await rejected(db, job, connection.last_checked_at, "GoHighLevel rejected the token", at(finished), where);
     return true;
   }
 
@@ -229,5 +229,5 @@ async function rejected(db: ScopedDb, job: Job, checkedAt: string | null, messag
   await saveJob(db, job, { ...where, status: "failed", error: message, finished_at: when, locked_until: null });
   const invalidate = db.update("ghl_connections", { status: "invalid" });
   const { error } = await (checkedAt === null ? invalidate.is("last_checked_at", null) : invalidate.eq("last_checked_at", checkedAt));
-  if (error) throw dbError("mark the GHL connection invalid", error);
+  if (error) throw dbError("mark the GoHighLevel connection invalid", error);
 }

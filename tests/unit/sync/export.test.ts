@@ -43,7 +43,7 @@ test("running the same export twice creates no duplicates", async () => {
   });
 });
 
-test("existing GHL pipeline with same name is mapped, not created", async () => {
+test("existing GoHighLevel pipeline with same name is mapped, not created", async () => {
   ghl.pipelines.push({ id: "gp", name: "sales", stages: [{ id: "gs1", name: "lead" }, { id: "gs2", name: "Won" }, { id: "gs3", name: "Lost" }] });
   const { counts } = await runToEnd();
 
@@ -57,7 +57,7 @@ test("existing GHL pipeline with same name is mapped, not created", async () => 
   ]);
 });
 
-test("a stage the GHL pipeline does not have is reported; the pipeline is still mapped, never updated", async () => {
+test("a stage the GoHighLevel pipeline does not have is reported; the pipeline is still mapped, never updated", async () => {
   ghl.pipelines.push({ id: "gp", name: "Sales", stages: [{ id: "gs1", name: "Lead" }, { id: "gs2", name: "Won" }] });
   const { counts } = await runToEnd();
 
@@ -68,14 +68,14 @@ test("a stage the GHL pipeline does not have is reported; the pipeline is still 
   expect(ghl.pipelines[0]!.stages).toHaveLength(2);
 });
 
-test("a stage added after the pipeline was exported is mapped by name once GHL has it, without updating the pipeline", async () => {
+test("a stage added after the pipeline was exported is mapped by name once GoHighLevel has it, without updating the pipeline", async () => {
   await runToEnd();
   store.stages.push(stage({ id: 33, pipeline_id: 20, name: "Review", position: 3 }));
 
   // GHL has no such stage yet: reported on this run and on every run after it
   const second = await runToEnd();
   expect(second.counts.pipelines).toEqual(n({ skipped: 1, failed: 1 }));
-  expect(store.errors).toEqual([{ type: "stage", recordId: "33", message: "The GHL pipeline has no stage with this name" }]);
+  expect(store.errors).toEqual([{ type: "stage", recordId: "33", message: "The GoHighLevel pipeline has no stage with this name" }]);
 
   // the agency adds the stage in GHL (not through the export): the next run maps it
   ghl.pipelines[0]!.stages.push({ id: "gs-review", name: "review" });
@@ -94,7 +94,7 @@ test("a stage added after the pipeline was exported is mapped by name once GHL h
   expect([ghl.count("createPipeline"), ghl.count("updatePipeline")]).toEqual([1, 0]);
 });
 
-test("stages of a matched pipeline are mapped by name; stages with one name take different GHL stages", async () => {
+test("stages of a matched pipeline are mapped by name; stages with one name take different GoHighLevel stages", async () => {
   ghl.pipelines.push({
     id: "gp",
     name: "Sales",
@@ -103,14 +103,14 @@ test("stages of a matched pipeline are mapped by name; stages with one name take
   store.stages.push(
     stage({ id: 33, pipeline_id: 20, name: "Done", position: 3 }),
     stage({ id: 34, pipeline_id: 20, name: "done", position: 4 }),
-    stage({ id: 35, pipeline_id: 20, name: "DONE", position: 5 }), // a third one: GHL has only two
+    stage({ id: 35, pipeline_id: 20, name: "DONE", position: 5 }), // a third one: GoHighLevel has only two
   );
 
   const { counts } = await runToEnd();
 
-  expect([33, 34].map((id) => store.map.get(`stage:${id}`))).toEqual(["gs4", "gs5"]); // each one its own GHL stage
+  expect([33, 34].map((id) => store.map.get(`stage:${id}`))).toEqual(["gs4", "gs5"]); // each one its own GoHighLevel stage
   expect(store.map.has("stage:35")).toBe(false);
-  expect(store.errors).toEqual([{ type: "stage", recordId: "35", message: "The GHL stages with this name are already used by other stages" }]);
+  expect(store.errors).toEqual([{ type: "stage", recordId: "35", message: "The GoHighLevel stages with this name are already used by other stages" }]);
   expect(counts.pipelines).toEqual(n({ mapped: 1, failed: 1 }));
 });
 
@@ -124,13 +124,13 @@ test("stages of a pipeline made by the export are mapped by position, even with 
   expect([30, 31, 32, 33].map((id) => store.map.get(`stage:${id}`))).toEqual(inGhl.map((s) => s.id));
 });
 
-test("a pipeline that was deleted in GHL is forgotten, reported, and made again on the next run", async () => {
+test("a pipeline that was deleted in GoHighLevel is forgotten, reported, and made again on the next run", async () => {
   await runToEnd();
-  store.stages.push(stage({ id: 33, pipeline_id: 20, name: "Review", position: 3 })); // makes the export look at GHL's pipelines again
+  store.stages.push(stage({ id: 33, pipeline_id: 20, name: "Review", position: 3 })); // makes the export look at GoHighLevel's pipelines again
   ghl.pipelines.length = 0;
 
   const second = await runToEnd();
-  expect(store.errors[0]).toEqual({ type: "pipeline", recordId: "20", message: "Deleted in GHL; it will be recreated on the next run" });
+  expect(store.errors[0]).toEqual({ type: "pipeline", recordId: "20", message: "Deleted in GoHighLevel; it will be recreated on the next run" });
   expect(store.map.has("pipeline:20")).toBe(false);
   expect(second.counts.pipelines).toEqual(n({ failed: 1 }));
 
@@ -182,7 +182,7 @@ test("one failing contact is logged and the rest export", async () => {
   ghl.failContact("b@x.com", 422);
   const { counts } = await runToEnd();
 
-  expect(store.errors).toEqual([{ type: "contact", recordId: "11", message: "GHL request failed (HTTP 422): invalid contact" }]);
+  expect(store.errors).toEqual([{ type: "contact", recordId: "11", message: "GoHighLevel request failed (HTTP 422): invalid contact" }]);
   expect(ghl.contacts.size).toBe(2);
   expect(counts.contacts).toEqual(n({ created: 2, failed: 1 }));
   expect(store.map.has("contact:11")).toBe(false);
@@ -194,10 +194,10 @@ test("one failing contact is logged and the rest export", async () => {
   expect(store.map.has("contact:11")).toBe(true);
 });
 
-test("the error text kept for a failed record is GHL's message and code, nothing else", async () => {
+test("the error text kept for a failed record is GoHighLevel's message and code, nothing else", async () => {
   ghl.failContact("b@x.com", 422, "Unprocessable Entity");
   await runToEnd("contacts_only");
-  expect(store.errors).toEqual([{ type: "contact", recordId: "11", message: "GHL request failed (HTTP 422): invalid contact (Unprocessable Entity)" }]);
+  expect(store.errors).toEqual([{ type: "contact", recordId: "11", message: "GoHighLevel request failed (HTTP 422): invalid contact (Unprocessable Entity)" }]);
 });
 
 test("deadline stops mid-phase and the cursor resumes", async () => {
@@ -220,8 +220,8 @@ test("deadline stops mid-phase and the cursor resumes", async () => {
 // reach"). If the call is repeatable (never sent, or it gives the same result when repeated) that is not the record's fault: it is not counted
 // failed, the cursor does not move past it, and the next batch does it again; the third batch in a row at the same place fails the record.
 const NOT_SENT = () => new GhlRequestError(0, "not sent: the run's time is up", undefined, true); // what the client throws after its deadline
-const LOST_REPEATABLE = () => new GhlRequestError(0, "could not reach GHL", undefined, true); // a read or an upsert that was sent and then lost
-const LOST_CREATE = () => new GhlRequestError(0, "could not reach GHL"); // a create that was sent and then lost
+const LOST_REPEATABLE = () => new GhlRequestError(0, "could not reach GoHighLevel", undefined, true); // a read or an upsert that was sent and then lost
+const LOST_CREATE = () => new GhlRequestError(0, "could not reach GoHighLevel"); // a create that was sent and then lost
 
 // Runs on until the batch's deadline (the fake clock), as a call that never answers does.
 const hangUntil = (deadline: () => number) => {
@@ -258,7 +258,7 @@ test("a call that fails with status 0 before the deadline is still that record's
   const { counts } = await runToEnd("contacts_only"); // the deadline is Infinity: nothing is ever cut off
 
   expect(counts.contacts).toEqual(n({ created: 2, failed: 1 }));
-  expect(store.errors).toEqual([{ type: "contact", recordId: "11", message: "GHL request failed (no response): invalid contact" }]);
+  expect(store.errors).toEqual([{ type: "contact", recordId: "11", message: "GoHighLevel request failed (no response): invalid contact" }]);
 });
 
 // Ruling 51: a record whose call never answers must not hold the job for ever. The cut-offs at one place are counted in the cursor.
@@ -294,7 +294,7 @@ test("a record whose call always hangs: the third batch in a row fails it, with 
   expect(three.done).toBe(false);
   expect(three.cursor).toEqual({ phase: "contacts", afterId: 30 }); // past the record, and the counter is gone
   expect(three.counts.contacts).toEqual(n({ created: 2, failed: 1 }));
-  expect(store.errors).toEqual([{ type: "contact", recordId: "30", message: "GHL did not answer in time" }]);
+  expect(store.errors).toEqual([{ type: "contact", recordId: "30", message: "GoHighLevel did not answer in time" }]);
 
   const four = await runExportBatch(ctx(), { mode: "contacts_only", cursor: three.cursor, counts: three.counts }, Infinity);
   expect(four.done).toBe(true); // the job went on
@@ -314,7 +314,7 @@ test("the cut-off count starts again when the cursor moves", async () => {
   expect(store.errors).toEqual([]);
 });
 
-test("a create that was sent and then lost is that record's failure at once: it is not repeated, because GHL may have made it", async () => {
+test("a create that was sent and then lost is that record's failure at once: it is not repeated, because GoHighLevel may have made it", async () => {
   let deadline = 0;
   let creates = 0;
   ghl.createCustomField = async () => {
@@ -327,7 +327,7 @@ test("a create that was sent and then lost is that record's failure at once: it 
 
   expect(result.cursor).toEqual({ phase: "fields", afterId: 1 }); // past the field, no stalls
   expect(result.counts.fields).toEqual(n({ failed: 1 }));
-  expect(store.errors).toEqual([{ type: "field", recordId: "1", message: "GHL request failed (no response): could not reach GHL" }]);
+  expect(store.errors).toEqual([{ type: "field", recordId: "1", message: "GoHighLevel request failed (no response): could not reach GoHighLevel" }]);
   expect(creates).toBe(1);
 });
 
@@ -425,7 +425,7 @@ test("contact_alias rows (made by the import) are never read, written or cleared
   expect([store.map.get("contact_alias:10"), store.map.get("contact_alias:11")]).toEqual(["ghl-alias-1", "ghl-alias-2"]);
 });
 
-test("the real GHL client fits the export (a compile-time check)", () => {
+test("the real GoHighLevel client fits the export (a compile-time check)", () => {
   const real: ExportGhl = {} as GhlClient;
   expect(real).toBeDefined();
 });
@@ -438,7 +438,7 @@ test("a rate limit propagates to the worker and is not logged as a record error"
   expect(store.errors).toEqual([]);
 });
 
-test("an error that is not from GHL (a database failure) is not swallowed", async () => {
+test("an error that is not from GoHighLevel (a database failure) is not swallowed", async () => {
   store.setMap = async () => {
     throw new Error("database is down");
   };

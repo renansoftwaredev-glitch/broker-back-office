@@ -10,8 +10,8 @@ import { startSyncJob } from "@/lib/actions/ghl";
 
 // What GHL is known to do to exported data (spec section 7). Shown before the export is started.
 const EXPORT_ISSUES = [
-  "GHL may drop a contact's gender and additional emails.",
-  "A deal that was moved to another contact here stays on the old contact in GHL.",
+  "GoHighLevel may drop a contact's gender and additional emails.",
+  "A deal that was moved to another contact here stays on the old contact in GoHighLevel.",
   "Contacts that share an email or phone are not exported until they are merged.",
 ];
 
@@ -36,7 +36,7 @@ export function StartSyncForm({ clientId, direction }: { clientId: number; direc
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex max-w-xl flex-col gap-4">
       {exporting ? (
         <div className="text-sm">
-          <p>Sends this client&apos;s custom fields, contacts and, in a full export, pipelines, deals, tasks and notes to GHL. Known GHL issues:</p>
+          <p>Sends this client&apos;s custom fields, contacts and, in a full export, pipelines, deals, tasks and notes to GoHighLevel. Known GoHighLevel issues:</p>
           <ul className="mt-2 list-disc pl-5">
             {EXPORT_ISSUES.map((issue) => (
               <li key={issue}>{issue}</li>
@@ -45,8 +45,8 @@ export function StartSyncForm({ clientId, direction }: { clientId: number; direc
         </div>
       ) : (
         <p className="text-sm">
-          Brings GHL&apos;s custom fields, contacts and, in a full import, pipelines, deals, tasks and notes into this client. Conversation history and
-          workflows cannot be imported from GHL.
+          Brings GoHighLevel&apos;s custom fields, contacts and, in a full import, pipelines, deals, tasks and notes into this client. Conversation history and
+          workflows cannot be imported from GoHighLevel.
         </p>
       )}
       <SelectField label="What to include" id={`${uid}-mode`} defaultValue="contacts_only" error={fieldErrors.mode}>

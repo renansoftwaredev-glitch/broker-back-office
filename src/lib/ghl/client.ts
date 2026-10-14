@@ -71,7 +71,7 @@ function decodeCursor(cursor: string | null | undefined): unknown {
   try {
     return JSON.parse(cursor);
   } catch {
-    throw new Error("invalid GHL cursor");
+    throw new Error("invalid GoHighLevel cursor");
   }
 }
 
@@ -90,7 +90,7 @@ export function createGhlClient(opts: {
 }) {
   const { token, locationId } = opts;
   // A header value cannot hold line breaks or spaces; fetch would refuse it with an error that quotes the value.
-  if (!/^[\x21-\x7e]+$/.test(token)) throw new Error("The GHL token is empty or has characters that cannot be sent");
+  if (!/^[\x21-\x7e]+$/.test(token)) throw new Error("The GoHighLevel token is empty or has characters that cannot be sent");
   // `||`, not `??`: an empty GHL_BASE_URL line in .env.local means "not set". Refused in production (testBase, Task 89).
   const baseUrl = (opts.baseUrl || testBase("GHL_BASE_URL") || GHL_DEFAULT_BASE_URL).replace(/\/+$/, "");
   const fetchFn = opts.fetchFn ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
@@ -165,7 +165,7 @@ export function createGhlClient(opts: {
           await sleep(RETRY_DELAYS_MS[attempt]!);
           continue;
         }
-        throw new GhlRequestError(0, "could not reach GHL", undefined, retry); // sent, then lost: safe to make again only if repeating gives the same result
+        throw new GhlRequestError(0, "could not reach GoHighLevel", undefined, retry); // sent, then lost: safe to make again only if repeating gives the same result
       }
       if (res.status >= 500 && mayRetry(attempt)) {
         await res.body?.cancel().catch(() => {}); // free the connection before trying again
@@ -244,7 +244,7 @@ export function createGhlClient(opts: {
     async searchContacts({ startAfterId, limit }: { startAfterId?: string | null; limit: number }): Promise<GhlContactPage> {
       const size = pageSize(limit);
       const after = decodeCursor(startAfterId);
-      if (after !== undefined && (!Array.isArray(after) || after.length === 0)) throw new Error("invalid GHL cursor");
+      if (after !== undefined && (!Array.isArray(after) || after.length === 0)) throw new Error("invalid GoHighLevel cursor");
       const r = await request<{ contacts?: GhlContact[]; total?: number }>("POST", "/contacts/search", {
         body: { locationId, pageLimit: size, ...(after ? { searchAfter: after } : {}) },
         retry: true, // a search only reads
@@ -315,7 +315,7 @@ export function createGhlClient(opts: {
     }): Promise<GhlOpportunityPage> {
       const size = pageSize(limit);
       const after = decodeCursor(startAfterId) as { startAfter?: number | string; startAfterId?: string } | undefined;
-      if (after !== undefined && (typeof after !== "object" || after === null || typeof after.startAfterId !== "string")) throw new Error("invalid GHL cursor");
+      if (after !== undefined && (typeof after !== "object" || after === null || typeof after.startAfterId !== "string")) throw new Error("invalid GoHighLevel cursor");
       const r = await request<{
         opportunities?: GhlOpportunity[];
         meta?: { total?: number; startAfter?: number | string | null; startAfterId?: string | null };

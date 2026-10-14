@@ -89,7 +89,7 @@ test("a mapped contact never goes over 50 tags: its own stay first, the new ones
   expect(messages().filter((m) => m.includes("not added")).at(-1)).toBe("contact gc1: tags: 1 tag not added, a contact keeps at most 50");
 });
 
-test("a GHL contact merged into an existing local contact by email cannot push it over 50 tags either (import_contacts)", async () => {
+test("a GoHighLevel contact merged into an existing local contact by email cannot push it over 50 tags either (import_contacts)", async () => {
   store.contacts.push(contact({ id: 90, first_name: "Existing", email: "e@x.com", tags: Array.from({ length: 48 }, (_, i) => `own-${i}`) }));
   ghl.contacts.push({ id: "gc9", firstName: "Ex", email: "E@x.com", tags: ["a", "b", "c", "own-1"] });
   await runToEnd("contacts_only");
@@ -118,7 +118,7 @@ test("a new contact missing a required field is not created; a contact that alre
 
 // ---------------------------------------------------------------- mapped contacts
 
-test("a mapped contact keeps what it has and gains what it lacks, even when GHL says otherwise", async () => {
+test("a mapped contact keeps what it has and gains what it lacks, even when GoHighLevel says otherwise", async () => {
   await runToEnd("contacts_only");
   const ann = localContact("a@x.com");
   ann.custom = { ...(ann.custom as object), local_note: "keep", plan: null }; // the plan was emptied here
@@ -144,7 +144,7 @@ test("a mapped contact that was deleted here is imported again", async () => {
   expect(counts.contacts).toEqual(n({ created: 1, skipped: 2 }));
 });
 
-test("a second GHL contact with the same email is an alias of the first one's local contact; a third is reported and not mapped", async () => {
+test("a second GoHighLevel contact with the same email is an alias of the first one's local contact; a third is reported and not mapped", async () => {
   ghl.contacts.push({ id: "gc4", firstName: "Annie", lastName: "Other", email: "A@x.com", tags: ["extra"] }, { id: "gc5", firstName: "A.", email: "a@X.com" });
   const { counts } = await runToEnd("contacts_only");
 
@@ -155,7 +155,7 @@ test("a second GHL contact with the same email is an alias of the first one's lo
   expect(store.map.get(`contact_alias:${ann.id}`)).toBe("gc4");
   expect([...store.map.keys()].filter((k) => k.startsWith("contact")).length).toBe(3 + 1);
   expect(counts.contacts).toEqual(n({ created: 3, updated: 2 }));
-  expect(messages().filter((m) => m.includes("matches"))).toEqual(["contact gc5: Another GHL contact also matches this contact; its deals, tasks and notes are not imported"]);
+  expect(messages().filter((m) => m.includes("matches"))).toEqual(["contact gc5: Another GoHighLevel contact also matches this contact; its deals, tasks and notes are not imported"]);
 
   // the next run finds the alias by its map row instead of importing it again
   const second = await runToEnd("contacts_only");

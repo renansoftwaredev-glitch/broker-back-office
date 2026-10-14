@@ -23,7 +23,7 @@ export function fieldsPhase({ ghl, store, mode }: ExportCtx) {
 
     const match = fields.find((f) => sameName(f.name, def.label));
     if (match) {
-      if (!(await claim(store, "field", def.id, match.id))) throw new RecordError("A GHL field with this name is already used by another field");
+      if (!(await claim(store, "field", def.id, match.id))) throw new RecordError("A GoHighLevel field with this name is already used by another field");
       return "mapped";
     }
 
@@ -54,14 +54,14 @@ export function pipelinesPhase({ ghl, store }: ExportCtx, report: Report) {
       target = known.find((p) => p.id === mappedId);
       if (!target) {
         await store.clearMap("pipeline", local.id);
-        throw new RecordError("Deleted in GHL; it will be recreated on the next run");
+        throw new RecordError("Deleted in GoHighLevel; it will be recreated on the next run");
       }
       outcome = "skipped";
     } else {
       target = known.find((p) => sameName(p.name, local.name));
       if (target) {
         const owner = await store.getLocalId("pipeline", target.id);
-        if (owner !== null && owner !== local.id) throw new RecordError("A GHL pipeline with this name is already used by another pipeline");
+        if (owner !== null && owner !== local.id) throw new RecordError("A GoHighLevel pipeline with this name is already used by another pipeline");
         outcome = "mapped";
       } else {
         target = await ghl.createPipeline({ name: local.name, stages: stages.map((s) => ({ name: s.name })) });
@@ -81,7 +81,7 @@ export function pipelinesPhase({ ghl, store }: ExportCtx, report: Report) {
       if (made) {
         const match = byPosition[stages.indexOf(stage)];
         if (match) await store.setMap("stage", stage.id, match.id);
-        else await report("stage", String(stage.id), "The GHL pipeline has no stage with this name");
+        else await report("stage", String(stage.id), "The GoHighLevel pipeline has no stage with this name");
         continue;
       }
       // By name, taking the first GHL stage of that name that no other local stage owns (names can repeat, ignoring case).
@@ -93,7 +93,7 @@ export function pipelinesPhase({ ghl, store }: ExportCtx, report: Report) {
           break;
         }
       }
-      if (!mapped) await report("stage", String(stage.id), named.length === 0 ? "The GHL pipeline has no stage with this name" : "The GHL stages with this name are already used by other stages");
+      if (!mapped) await report("stage", String(stage.id), named.length === 0 ? "The GoHighLevel pipeline has no stage with this name" : "The GoHighLevel stages with this name are already used by other stages");
     }
 
     // Mapped last: if the export stops before this line, the next run finds the pipeline by name and finishes the stages.

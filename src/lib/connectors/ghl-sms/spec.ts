@@ -11,7 +11,7 @@ export const ghlTextingCard: ConnectorCard = {
   does: "Send texts through this client's GoHighLevel account, once its own texting registration is approved there.",
   outsideWait: "Needs the GoHighLevel connection with the Conversations permission, and this account's own approved texting campaign",
   billedBy: "Texts are billed by GoHighLevel to your GoHighLevel account.",
-  afterDisconnect: "GoHighLevel texting is off. The GoHighLevel connection in Settings → GHL stays as it is.",
+  afterDisconnect: "GoHighLevel texting is off. The GoHighLevel connection in Settings → GoHighLevel stays as it is.",
 };
 
 // The scopes the key needs (task-70-verify.md rows 9-11): sending needs conversations/message.write, reading replies and STOP needs
@@ -22,12 +22,12 @@ const PERMISSIONS = "Add the Conversations permissions (send and read) to the Go
 export const GHL_INVALID_WORDS: Readonly<Record<string, string>> = {
   GHL_HTTP_401: `GoHighLevel did not accept the key for texting. ${PERMISSIONS}, then press Turn on again.`,
   GHL_HTTP_403: `GoHighLevel did not accept the key for texting. ${PERMISSIONS}, then press Turn on again.`,
-  GHL_TEXTING_OFF: "The GoHighLevel connection stopped. Connect it again in Settings → GHL, then press Turn on again.",
+  GHL_TEXTING_OFF: "The GoHighLevel connection stopped. Connect it again in Settings → GoHighLevel, then press Turn on again.",
   GHL_A2P_UNREGISTERED:
     "GoHighLevel refused a text from a number that is not registered. Check in GoHighLevel (Settings → Phone System → Trust Center) that the campaign is approved and the sending number shows A2P Verified, then press Turn on again.",
 };
 
-export const CONNECT_GHL_FIRST = "Connect GoHighLevel first, in Settings → GHL.";
+export const CONNECT_GHL_FIRST = "Connect GoHighLevel first, in Settings → GoHighLevel.";
 
 /** The owner's tick (EN134): what they confirm, in one sentence. */
 export const A2P_CONFIRM_WORDS =
