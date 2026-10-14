@@ -1,0 +1,1549 @@
+3dd141d feat(db): state deadlines are private reference data, read through state_deadlines_due
+45e09c6 feat(engine): installable web app (manifest, Trifecta icons)
+ba4b71e feat(engine): state deadlines on Funding HQ and Agency HQ, Mark as done
+2c3096a feat(db): state deadlines for funding clients, alerts at 60, 30 and 7 days
+263efe7 test(payments): the token-tamper check always changes the last character
+ public/brand/app-icon-192.png                      | Bin 0 -> 10602 bytes
+ public/brand/app-icon-maskable-512.png             | Bin 0 -> 18159 bytes
+ src/app/(app)/clients/[clientId]/funding/page.tsx  |  10 +-
+ src/app/(app)/hq/page.tsx                          |  25 +++-
+ src/app/apple-icon.png                             | Bin 27102 -> 8256 bytes
+ src/app/manifest.ts                                |  24 ++++
+ src/components/funding/deadlines.tsx               |  90 ++++++++++++
+ src/lib/actions/rules.ts                           |  29 ++++
+ src/lib/database.types.ts                          |  11 +-
+ src/lib/funding/deadlines.ts                       |  71 ++++++++++
+ src/lib/funding/rules.ts                           |  13 +-
+ src/lib/funding/state-rules.json                   |  54 ++++++-
+ src/proxy.ts                                       |   4 +-
+ .../migrations/20261014112206_state_deadlines.sql  | 155 +++++++++++++++++++++
+ .../20261014113056_state_deadlines_private.sql     |  97 +++++++++++++
+ supabase/tests/state_deadlines.test.sql            | 134 ++++++++++++++++++
+ tests/e2e/deadlines.spec.ts                        |  85 +++++++++++
+ tests/integration/deadlines.test.ts                |  67 +++++++++
+ tests/integration/payments-authorizenet.test.ts    |   2 +-
+ tests/unit/design/manifest.test.ts                 |  42 ++++++
+ tests/unit/funding/deadlines.test.ts               |  68 +++++++++
+ tests/unit/proxy-matcher.test.ts                   |   3 +
+ 22 files changed, 965 insertions(+), 19 deletions(-)
+diff --git a/public/brand/app-icon-192.png b/public/brand/app-icon-192.png
+new file mode 100644
+index 0000000..6777d86
+Binary files /dev/null and b/public/brand/app-icon-192.png differ
+diff --git a/public/brand/app-icon-maskable-512.png b/public/brand/app-icon-maskable-512.png
+new file mode 100644
+index 0000000..a7abec9
+Binary files /dev/null and b/public/brand/app-icon-maskable-512.png differ
+diff --git a/src/app/(app)/clients/[clientId]/funding/page.tsx b/src/app/(app)/clients/[clientId]/funding/page.tsx
+index 6ca2744..4d36b36 100644
+--- a/src/app/(app)/clients/[clientId]/funding/page.tsx
++++ b/src/app/(app)/clients/[clientId]/funding/page.tsx
+@@ -1,65 +1,69 @@
+ import { notFound } from "next/navigation";
+ import {
+   type FundedFile, FundingNumbers, FundedFiles, LenderScorecard, type MoneyFigures, numberCells, StuckFiles, type StuckFile, UpkeepList, VaultAlerts, vaultBursts,
+ } from "@/components/funding/hq-panels";
++import { StateDeadlines } from "@/components/funding/deadlines";
+ import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
+ import { getClientTeam } from "@/lib/data/team";
++import { deadlineLine } from "@/lib/funding/deadlines";
+ import { type FundingFile, fundingTiles, type LenderStat, scorecardRows, type StuckReason, stuckReasons, upkeepAlerts } from "@/lib/funding/hq";
+ import { dayWords } from "@/lib/funding/lenders";
+ import { moduleOn } from "@/lib/plans/entitlements";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ import { addDays, daysBetween, localDate } from "@/lib/time";
+ 
+ export const metadata = { title: "Funding HQ" };
+ 
+ // The stuck reasons that come from the lender hub's records: a submission with no decision, an overdue stip, an expiring offer.
+ const LENDER_REASONS: StuckReason[] = ["no_decision", "stip", "offer_expiring"];
+ 
+ // A funding client's Funding HQ (Funding Task 29, spec §9.3): the numbers, the stuck files, this year's funded files, the lender
+-// scorecard, upkeep and, for owners and admins, vault alerts. Funding clients only; any other client gets a 404. Every figure is read
++// scorecard, upkeep and, for owners and admins, vault alerts; and the state deadlines not yet done (engine Task 90), marked done by owners
++// and admins. Funding clients only; any other client gets a 404. Every figure is read
+ // through row-level security for the viewer:
+ //  * The fee and commission figures are loaded only for holders of the money power (FR49), so nobody else's page or RSC payload can
+ //    carry them, whatever the database would answer.
+ //  * Vault alerts are loaded only for owners and admins (the log's own policy says the same).
+ //  * Funding HQ is the funding pack's; its lender scorecard, the Upkeep panel (lenders and the broker profile's insurance), the commission
+ //    tiles and the stuck reasons that come from submissions (no decision, a stip overdue, an offer expiring) are the lender hub's, read and
+ //    shown only when the client's plan holds it (plans spec §9.4).
+ // The generated types mark every column of the funding RPCs non-null; the rows are read as the hand-written types of hq.ts.
+ export default async function FundingHqPage({ params }: PageProps<"/clients/[clientId]/funding">) {
+   const client = await getClient(parseId((await params).clientId));
+   if (client.pack_key !== "funding") notFound();
+   const id = client.id;
+   const now = new Date();
+   const today = localDate(now, client.timezone);
+   const yearStart = `${today.slice(0, 4)}-01-01`;
+   const monthStart = `${today.slice(0, 7)}-01`;
+   const supabase = await createServerSupabase();
+   const [powers, lenderHub] = await Promise.all([getClientPowers(id), moduleOn(id, "lender_hub")]);
+   const mine = { client_id: id };
+ 
+-  const [fileRows, statRows, profile, moneyRows, fees, commissions, bursts, team] = await Promise.all([
++  const [fileRows, statRows, profile, moneyRows, fees, commissions, bursts, team, deadlineRows] = await Promise.all([
+     // the files the page reads: open ones (stuck), funded this year (tiles, list), and links made since the day before this month began
+     // (the documents tile puts each link on the client's calendar itself). The day before keeps any zone's first of the month in.
+     // ponytail: PostgREST returns at most 1,000 rows (max_rows), so a client with more files than that in these three groups sees partial
+     // figures; move the tiles into SQL then.
+     supabase
+       .rpc("funding_files", { p_client_id: id })
+       .or(`stage_kind.eq.open,funded_on.gte.${yearStart},link_created_at.gte.${addDays(monthStart, -1)}`)
+       .order("opportunity_id"),
+     lenderHub ? supabase.rpc("funding_lender_stats", { p_client_id: id, p_from: yearStart, p_to: today }) : null,
+     lenderHub ? supabase.from("broker_profiles").select("insurance_expires_on").match(mine).maybeSingle() : null,
+     powers.money ? supabase.rpc("funding_money_stats", { p_client_id: id, p_from: monthStart, p_to: today }) : null,
+     powers.money ? supabase.from("deal_fees").select("id", { count: "exact", head: true }).match(mine) : null,
+     powers.money ? supabase.from("commissions").select("id", { count: "exact", head: true }).match(mine) : null,
+     powers.admin ? supabase.rpc("vault_open_bursts", { p_client_id: id }) : null,
+     powers.admin ? getClientTeam(id) : [],
++    supabase.rpc("state_deadlines_due", { p_client_id: id }),
+   ]);
+   const files = rows(fileRows, "load the funding files") as FundingFile[];
+   const stats = statRows ? (rows(statRows, "load the lender figures") as unknown as LenderStat[]) : []; // decline_codes is typed Json
+   const insurance = profile ? (row(profile, "load the broker profile")?.insurance_expires_on ?? null) : null;
+ 
+   let money: MoneyFigures | null = null;
+   if (moneyRows && fees && commissions) {
+     const [m] = rows(moneyRows, "load the fee and commission figures");
+     row(fees, "count the fee lines"); // a failed count is an error page, as any failed query
+     row(commissions, "count the commission lines");
+@@ -75,28 +79,30 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
+     .filter((f) => f.stage_kind === "won" && f.funded_cents !== null && f.funded_on !== null && f.funded_on >= yearStart)
+     .sort((a, b) => b.funded_on!.localeCompare(a.funded_on!) || b.opportunity_id - a.opportunity_id)
+     .map((f) => ({
+       id: f.opportunity_id,
+       name: f.name,
+       cents: f.funded_cents!,
+       fundedOn: dayWords(f.funded_on!),
+       days: f.created_on === null ? null : daysBetween(f.created_on, f.funded_on!),
+     }));
+   const emails = new Map(team.map((m) => [m.userId, m.email]));
++  const deadlines = rows(deadlineRows, "load the state deadlines").map((r) => deadlineLine(r, { today, canMark: powers.admin, named: false }));
+   const alerts = bursts ? vaultBursts(rows(bursts, "load the vault alerts"), emails) : null;
+ 
+   return (
+     <div className="flex min-w-0 flex-col gap-6">
+       <div>
+         <h1 className="page-title">Funding HQ</h1>
+         <p className="meta">As of {dayWords(today)}, in {client.name}&apos;s time zone.</p>
+         {files.length === 1000 && <p className="meta">Showing the first 1,000 files; some may be missing.</p>}
+       </div>
+       <FundingNumbers cells={numberCells(id, fundingTiles(files, today), money, lenderHub)} />
++      <StateDeadlines lines={deadlines} />
+       <StuckFiles clientId={id} files={stuck} />
+       <FundedFiles clientId={id} files={funded} />
+       {lenderHub && <LenderScorecard clientId={id} rows={scorecardRows(stats)} period={`from ${dayWords(yearStart)} to ${dayWords(today)}`} />}
+       {lenderHub && <UpkeepList alerts={upkeepAlerts(stats, { insurance_expires_on: insurance }, today)} />}
+       {alerts && <VaultAlerts clientId={id} bursts={alerts} timeZone={client.timezone} />}
+     </div>
+   );
+ }
+diff --git a/src/app/(app)/hq/page.tsx b/src/app/(app)/hq/page.tsx
+index 4bc072d..7399d2c 100644
+--- a/src/app/(app)/hq/page.tsx
++++ b/src/app/(app)/hq/page.tsx
+@@ -1,42 +1,57 @@
+ import { Building2 } from "lucide-react";
+ import { AppLink } from "@/components/app-link";
+ import { EmptyState } from "@/components/empty-state";
++import { StateDeadlines } from "@/components/funding/deadlines";
+ import { HqErrors, HqHealth } from "@/components/hq-health";
+ import { HqNumbers, HqTable } from "@/components/hq-panels";
+-import { getMemberRoles } from "@/lib/data/load";
++import { canManageBilling, getMemberRoles, rows } from "@/lib/data/load";
++import { deadlineLine } from "@/lib/funding/deadlines";
+ import { loadHealth } from "@/lib/hq/health";
+ import { loadHq } from "@/lib/hq/load";
+ import { filterHq, parseShow } from "@/lib/hq/summary";
++import { createServerSupabase } from "@/lib/supabase/server";
++import { localDate } from "@/lib/time";
+ 
+ export const metadata = { title: "HQ" };
+ 
+ const SHOWING = { attention: "clients that need attention", renewals: "renewals due", billed: "billed clients" } as const;
+ 
+-// The whole agency at a glance: the numbers, then one row per client with its flags. The tiles link here with ?show= (words only, no ids).
++// The whole agency at a glance: the numbers, the state deadlines of its funding clients (engine Task 90; shown only when there are some),
++// then one row per client with its flags. The tiles link here with ?show= (words only, no ids).
+ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
+-  const [{ clients, tiles, money }, roles] = await Promise.all([loadHq(), getMemberRoles()]);
++  const [{ clients, tiles, money }, roles, deadlineRows] = await Promise.all([
++    loadHq(),
++    getMemberRoles(),
++    createServerSupabase().then((supabase) => supabase.rpc("state_deadlines_due")),
++  ]);
++  const now = new Date();
++  const zones = new Map(clients.map((c) => [c.client_id, c.timezone]));
++  const deadlines = rows(deadlineRows, "load the state deadlines").map((r) =>
++    deadlineLine(r, { today: localDate(now, zones.get(r.client_id) ?? "UTC"), canMark: canManageBilling(roles, r.agency_id), named: true }),
++  );
+   // Health and Errors (Task 89) are for agency owners; the database shows them to nobody else
+   const health = roles.some((member) => member.role === "owner") ? await loadHealth() : null;
+   const requested = parseShow((await searchParams).show);
+   // Staff have no billing data, so the money filters mean nothing to them: the page shows everyone and does not say it is filtered.
+   const show = !money && (requested === "renewals" || requested === "billed") ? null : requested;
+   const shown = filterHq(clients, show, money);
+   const count = clients.length;
+   return (
+     <div className="flex flex-col gap-6">
+       <div>
+         <h1 className="page-title">Agency HQ</h1>
+         <p className="meta">{count.toLocaleString("en-US")} active client{count === 1 ? "" : "s"}</p>
+       </div>
+       <HqNumbers tiles={tiles} money={money} />
+       {health && <HqHealth problems={health.problems} />}
++      {deadlines.length > 0 && <StateDeadlines lines={deadlines} />}
+       <section aria-labelledby="clients-heading" id="clients" className="flex flex-col gap-3">
+         <div>
+           <h2 id="clients-heading" className="section-title">Clients</h2>
+           {/* Always on the page and empty when unfiltered, so a screen reader announces it when a tile filters the list (a region added
+               together with its text is often not announced). */}
+           <p role="status" className="meta">
+             {show && (
+               <>
+                 Showing {SHOWING[show]}. <AppLink href="/hq#clients">Show all clients</AppLink>
+               </>
+@@ -50,13 +65,17 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
+             // Staff (owner or admin of no agency) see only assigned clients, and sign-in lands here (A22).
+             <EmptyState icon={Building2} title="No clients are assigned to you yet">Ask an owner or admin.</EmptyState>
+           )
+         ) : shown.length === 0 ? (
+           <EmptyState icon={Building2} title="No clients to show">No client matches this view.</EmptyState>
+         ) : (
+           <HqTable clients={shown} money={money} />
+         )}
+       </section>
+       {health && <HqErrors errors={health.errors} />}
++      <p className="meta max-w-prose">
++        Install the app on your phone: on iPhone, open this page in Safari, tap Share, then Add to Home Screen. On Android, open the Chrome
++        menu and tap Install app.
++      </p>
+     </div>
+   );
+ }
+diff --git a/src/app/apple-icon.png b/src/app/apple-icon.png
+index ee83b7e..909ac9e 100644
+Binary files a/src/app/apple-icon.png and b/src/app/apple-icon.png differ
+diff --git a/src/app/manifest.ts b/src/app/manifest.ts
+new file mode 100644
+index 0000000..095d776
+--- /dev/null
++++ b/src/app/manifest.ts
+@@ -0,0 +1,24 @@
++import type { MetadataRoute } from "next";
++
++// The web app manifest (engine Task 90): owners install the app on a phone from the browser. Colours are the light theme's --primary and
++// --background tokens of globals.css as hex (tests/unit/design/manifest.test.ts checks they match). Icons are the Trifecta mark only. No
++// service worker yet: push alerts come later.
++const THEME_COLOR = "#172338";
++const BACKGROUND_COLOR = "#f7f9fc";
++
++export default function manifest(): MetadataRoute.Manifest {
++  return {
++    name: "Trifecta",
++    short_name: "Trifecta",
++    description: "Client and contact management for your team.",
++    start_url: "/",
++    display: "standalone",
++    theme_color: THEME_COLOR,
++    background_color: BACKGROUND_COLOR,
++    icons: [
++      { src: "/brand/app-icon-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
++      { src: "/brand/app-icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
++      { src: "/brand/app-icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
++    ],
++  };
++}
+diff --git a/src/components/funding/deadlines.tsx b/src/components/funding/deadlines.tsx
+new file mode 100644
+index 0000000..d89e7af
+--- /dev/null
++++ b/src/components/funding/deadlines.tsx
+@@ -0,0 +1,90 @@
++"use client";
++
++import { useRouter } from "next/navigation";
++import { type FormEvent, useState } from "react";
++import { AppLink } from "@/components/app-link";
++import { FormError } from "@/components/text-field";
++import { Button } from "@/components/ui/button";
++import { useSubmit } from "@/components/use-submit";
++import { markDeadlineDone } from "@/lib/actions/rules";
++import type { RegistrationKind } from "@/lib/funding/rules";
++
++export type DeadlineLine = {
++  clientId: number;
++  clientName: string | null; // Agency HQ names the client; Funding HQ is one client's page
++  state: string;
++  stateName: string;
++  kind: RegistrationKind;
++  text: string; // "Texas: register your business with the state by Dec 31, 2026"
++  pastDue: boolean;
++  appliesTo: string | null;
++  sourceUrl: string;
++  canMark: boolean; // owners and admins of the client
++};
++
++// The state deadlines a funding client has not marked done (engine Task 90), on Funding HQ and Agency HQ: each in plain words with its
++// official source, and "Mark as done" for owners and admins. The result is said in a status line that stays when the line goes.
++export function StateDeadlines({ lines }: { lines: DeadlineLine[] }) {
++  const [said, setSaid] = useState("");
++  return (
++    <section id="deadlines" aria-labelledby="deadlines-heading" className="card flex min-w-0 scroll-mt-6 flex-col gap-3 p-5">
++      <h2 id="deadlines-heading" className="section-title">State deadlines</h2>
++      <p role="status" className="text-sm">{said}</p>
++      {lines.length === 0 ? (
++        <p className="meta">Nothing due.</p>
++      ) : (
++        <ul className="flex flex-col gap-4">
++          {lines.map((line) => (
++            <li key={`${line.clientId}-${line.state}-${line.kind}`} className="flex flex-col gap-1">
++              <p className="font-medium">
++                {line.pastDue ? "Past due. " : ""}
++                {line.text}
++              </p>
++              {line.clientName && (
++                <p className="meta">
++                  For <AppLink href={`/clients/${line.clientId}/funding`}>{line.clientName}</AppLink>
++                </p>
++              )}
++              {line.appliesTo && <p className="meta">{line.appliesTo}</p>}
++              <a href={line.sourceUrl} target="_blank" rel="noopener noreferrer" className="w-fit text-sm underline underline-offset-2">
++                Official source for {line.stateName} (opens in a new tab)
++              </a>
++              {line.canMark && <DoneButton line={line} onDone={setSaid} />}
++            </li>
++          ))}
++        </ul>
++      )}
++    </section>
++  );
++}
++
++function DoneButton({ line, onDone }: { line: DeadlineLine; onDone: (said: string) => void }) {
++  const router = useRouter();
++  const { busy, error, submit } = useSubmit();
++  const errorId = `deadline-error-${line.clientId}-${line.state}-${line.kind}`;
++
++  async function onSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    const result = await submit(() => markDeadlineDone({ client_id: line.clientId, state: line.state, kind: line.kind }));
++    if (!result) return;
++    onDone(result.done ? `Marked done: ${line.text}.` : `Already marked done: ${line.text}.`);
++    router.refresh();
++  }
++
++  return (
++    <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-1">
++      <Button
++        type="submit"
++        variant="secondary"
++        size="sm"
++        className="w-fit"
++        disabled={busy}
++        aria-label={`Mark as done: ${line.text}${line.clientName ? `, ${line.clientName}` : ""}`}
++        aria-describedby={error ? errorId : undefined}
++      >
++        Mark as done
++      </Button>
++      <FormError id={errorId} message={error} />
++    </form>
++  );
++}
+diff --git a/src/lib/actions/rules.ts b/src/lib/actions/rules.ts
+index 208ef3d..453ac8e 100644
+--- a/src/lib/actions/rules.ts
++++ b/src/lib/actions/rules.ts
+@@ -1,14 +1,15 @@
+ "use server";
+ 
+ import { z } from "zod";
+ import { isFundingPack } from "@/lib/funding/authorizations";
++import { renewsAfter, STATE_DEADLINES } from "@/lib/funding/deadlines";
+ import { NOTICE_RECIPIENTS, parseConsumers } from "@/lib/funding/incidents";
+ import { isState, REGISTRATION_KINDS, REGISTRATION_STATUSES, type RegistrationKind, type RegistrationStatus, STATE_RULES } from "@/lib/funding/rules";
+ import { anyDay, attempt, begin, blankText, dbFailure, fail, isDay, optionalDollars, recordId, requireAgencyAdmin, requireClientAdmin, type Supabase, writtenId } from "./common";
+ import type { ActionResult } from "./result";
+ 
+ // State rules, registrations and the incident register (Funding Task 17). State rules come from the research (CD §3.1) for the caller's
+ // agency; registrations only record a client's own state registrations and never block anything (ruling FR36); incidents are for owners
+ // only. The database enforces each rule; these actions check first so the message is plain.
+ 
+ const state = z
+@@ -98,20 +99,48 @@ export async function saveRegistration(input: RegistrationInput): Promise<Action
+ export async function removeRegistration(input: { client_id: number; id: number }): Promise<ActionResult<{ id: number }>> {
+   return attempt(async () => {
+     const { data, supabase, userId } = await begin(z.object({ client_id: recordId(), id: recordId() }), input);
+     await requireFundingClient(supabase, data.client_id);
+     await requireClientAdmin(supabase, userId, data.client_id);
+     const { data: rows, error } = await supabase.from("registrations").delete().eq("client_id", data.client_id).eq("id", data.id).select("id");
+     return writtenId(rows, error, "remove the registration", "Registration not found.");
+   });
+ }
+ 
++// ---------------------------------------------------------------- state deadlines (engine Task 90)
++
++// Marks one of a funding client's state deadlines done from Funding HQ or Agency HQ: records the registration (or the filing) of that
++// state and kind as active, with the next renewal date for a yearly duty. Owners and admins. The database keeps who (updated_by, from the
++// session) and when (updated_at). `done` is false when the deadline was no longer listed (someone marked it a moment ago).
++export async function markDeadlineDone(input: { client_id: number; state: string; kind: RegistrationKind }): Promise<ActionResult<{ done: boolean }>> {
++  return attempt<{ done: boolean }>(async () => {
++    const { data, supabase, userId } = await begin(
++      z.object({ client_id: recordId(), state, kind: z.enum(REGISTRATION_KINDS, { error: "Choose a kind from the list" }) }),
++      input,
++    );
++    await requireFundingClient(supabase, data.client_id);
++    await requireClientAdmin(supabase, userId, data.client_id);
++    const { data: lines, error } = await supabase.rpc("state_deadlines_due", { p_client_id: data.client_id });
++    if (error) throw dbFailure(error, "read the deadlines");
++    const line = lines?.find((l) => l.state === data.state && l.kind === data.kind);
++    const deadline = STATE_DEADLINES.find((d) => d.state === data.state && d.kind === data.kind);
++    if (!line || !deadline) return { ok: true, data: { done: false } };
++    const renews = renewsAfter(deadline, line.due_on);
++    const { error: writeError } = await supabase
++      .from("registrations")
++      .upsert({ client_id: data.client_id, state: data.state, kind: data.kind, status: "active", ...(renews ? { renews_on: renews } : {}) }, { onConflict: "client_id,state,kind" })
++      .select("id");
++    if (writeError) throw dbFailure(writeError, "mark the deadline done");
++    return { ok: true, data: { done: true } };
++  });
++}
++
+ // ---------------------------------------------------------------- the incident register (owners only)
+ 
+ const OWNER_ONLY = "Only owners can do this.";
+ 
+ // The agency the caller owns. Admin and staff memberships do not count.
+ async function requireAgencyOwner(supabase: Supabase, userId: string): Promise<number> {
+   const { data, error } = await supabase.from("agency_members").select("agency_id").eq("user_id", userId).eq("role", "owner");
+   if (error) throw dbFailure(error, "check your role");
+   if (!data?.length) throw fail(OWNER_ONLY);
+   if (data.length > 1) throw fail("Your account owns more than one agency, which is not supported yet.");
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index b9624b0..6963359 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -1548,28 +1548,28 @@ isOneToOne: true
+     },{
+       foreignKeyName: "readiness_inputs_client_id_fkey"
+       columns: ["client_id"]
+ isOneToOne: false
+       referencedRelation: "clients"
+       referencedColumns: ["id"]
+     }
+                   ]
+                 },"registrations": {
+                   Row: {
+-                    "bond_cents": number | null,"bond_expires_on": string | null,"client_id": number,"created_at": string,"id": number,"kind": string,"number": string | null,"renews_on": string | null,"state": string,"status": string,"updated_at": string,"vault_document_id": number | null
++                    "bond_cents": number | null,"bond_expires_on": string | null,"client_id": number,"created_at": string,"id": number,"kind": string,"number": string | null,"renews_on": string | null,"state": string,"status": string,"updated_at": string,"updated_by": string | null,"vault_document_id": number | null
+                   }
+                   ComputedFields: never
+                   Insert: {
+-                    "bond_cents"?: number | null,"bond_expires_on"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"kind": string,"number"?: string | null,"renews_on"?: string | null,"state": string,"status"?: string,"updated_at"?: string,"vault_document_id"?: number | null
++                    "bond_cents"?: number | null,"bond_expires_on"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"kind": string,"number"?: string | null,"renews_on"?: string | null,"state": string,"status"?: string,"updated_at"?: string,"updated_by"?: string | null,"vault_document_id"?: number | null
+                   }
+                   Update: {
+-                    "bond_cents"?: number | null,"bond_expires_on"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"kind"?: string,"number"?: string | null,"renews_on"?: string | null,"state"?: string,"status"?: string,"updated_at"?: string,"vault_document_id"?: number | null
++                    "bond_cents"?: number | null,"bond_expires_on"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"kind"?: string,"number"?: string | null,"renews_on"?: string | null,"state"?: string,"status"?: string,"updated_at"?: string,"updated_by"?: string | null,"vault_document_id"?: number | null
+                   }
+                   Relationships: [
+                     {
+       foreignKeyName: "registrations_client_id_fkey"
+       columns: ["client_id"]
+ isOneToOne: false
+       referencedRelation: "clients"
+       referencedColumns: ["id"]
+     },{
+       foreignKeyName: "registrations_client_id_vault_document_id_fkey"
+@@ -2968,20 +2968,25 @@ isOneToOne: false
+                            },
+ "signing_void":
+ { Args: { "p_client_id": number,"p_reason": string,"p_request_id": number }; Returns: undefined
+                            },
+ "sms_opt_in":
+ { Args: { "p_client_id": number,"p_phone": string }; Returns: boolean
+                            },
+ "sms_opt_out":
+ { Args: { "p_client_id": number,"p_phone": string,"p_source": string }; Returns: boolean
+                            },
++"state_deadlines_due":
++{ Args: { "p_client_id"?: number,"p_today"?: string }; Returns: {
++              "agency_id": number,"applies_to": string,"client_id": number,"client_name": string,"due_on": string,"kind": string,"source_url": string,"state": string,"state_name": string,"what": string
++            }[]
++                           },
+ "stip_ask_client":
+ { Args: { "p_due_at": string,"p_expires_at": string,"p_stip_id": number }; Returns: number
+                            },
+ "stripe_event_done":
+ { Args: { "p_event_id": string }; Returns: undefined
+                            },
+ "stripe_event_seen":
+ { Args: { "p_event_id": string }; Returns: boolean
+                            },
+ "submission_mark_sent":
+diff --git a/src/lib/funding/deadlines.ts b/src/lib/funding/deadlines.ts
+new file mode 100644
+index 0000000..cc98adc
+--- /dev/null
++++ b/src/lib/funding/deadlines.ts
+@@ -0,0 +1,71 @@
++// State deadlines (engine Task 90): the dated duties of state-rules.json (a registration by a date, a yearly renewal or report), each with
++// the official source it came from. public.state_deadlines holds the same rows (tests/integration/deadlines.test.ts checks they match);
++// public.state_deadlines_due lists the ones a funding client has not marked done, and the daily job alerts the owners 60, 30 and 7 days
++// before. Nothing here touches the database.
++import { z } from "zod";
++import { dayWords } from "@/lib/format";
++import rules from "./state-rules.json" with { type: "json" };
++import { isState, REGISTRATION_KINDS, stateName } from "./rules";
++
++const deadlineSchema = z
++  .object({
++    kind: z.enum(REGISTRATION_KINDS),
++    what: z.string().min(1).max(120), // plain words, lower case first: "register your business with the state"
++    due_on: z.iso.date().optional(), // a one-time date
++    every_year: z.string().regex(/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/).optional(), // a yearly date, "MM-DD"
++    if_registered: z.boolean().default(false), // a renewal: shown only while the client holds that registration
++    applies_to: z.string().min(1).max(200).optional(), // who the duty is for, when the law does not cover every broker
++    source_url: z.url({ protocol: /^https$/ }).max(500),
++  })
++  .refine((d) => (d.due_on === undefined) !== (d.every_year === undefined), "exactly one of due_on and every_year");
++
++export type StateDeadline = {
++  state: string;
++  kind: (typeof REGISTRATION_KINDS)[number];
++  what: string;
++  due_on: string | null;
++  every_year: string | null;
++  if_registered: boolean;
++  applies_to: string | null;
++  source_url: string;
++};
++
++// The deadlines of a list of state rules. Throws on a deadline with no https source or without exactly one date.
++export function parseDeadlines(list: { state: string; deadlines?: unknown[] }[]): StateDeadline[] {
++  return list.flatMap((rule) => {
++    if (!isState(rule.state)) throw new Error(`not a state: ${rule.state}`);
++    return (rule.deadlines ?? []).map((raw) => {
++      const d = deadlineSchema.parse(raw);
++      return { state: rule.state, kind: d.kind, what: d.what, due_on: d.due_on ?? null, every_year: d.every_year ?? null, if_registered: d.if_registered, applies_to: d.applies_to ?? null, source_url: d.source_url };
++    });
++  });
++}
++
++export const STATE_DEADLINES = parseDeadlines(rules);
++
++// "Texas: register your business with the state by Dec 31, 2026"
++export const deadlineText = (d: { state: string; what: string }, due: string) => `${stateName(d.state)}: ${d.what} by ${dayWords(due)}`;
++
++// The renewal date "Mark as done" records: a yearly duty is next due a year after `due`; a one-time duty has none.
++export const renewsAfter = (d: Pick<StateDeadline, "every_year">, due: string): string | null =>
++  d.every_year === null ? null : `${Number(due.slice(0, 4)) + 1}${due.slice(4)}`;
++
++// A row of public.state_deadlines_due as the HQ pages show it. `today` is the client's own date (localDate in its zone): a one-time date
++// before it is past due (a yearly one has already moved to next year). `named`: Agency HQ says whose line it is.
++export function deadlineLine(
++  row: { client_id: number; client_name: string; state: string; state_name: string; kind: string; what: string; due_on: string; applies_to: string | null; source_url: string },
++  { today, canMark, named }: { today: string; canMark: boolean; named: boolean },
++) {
++  return {
++    clientId: row.client_id,
++    clientName: named ? row.client_name : null,
++    state: row.state,
++    stateName: row.state_name,
++    kind: row.kind as StateDeadline["kind"],
++    text: deadlineText(row, row.due_on),
++    pastDue: row.due_on < today,
++    appliesTo: row.applies_to,
++    sourceUrl: row.source_url,
++    canMark,
++  };
++}
+diff --git a/src/lib/funding/rules.ts b/src/lib/funding/rules.ts
+index aa42c62..cb4aa20 100644
+--- a/src/lib/funding/rules.ts
++++ b/src/lib/funding/rules.ts
+@@ -35,31 +35,38 @@ export type StateRule = {
+   max_amount_cents: number | null;
+   max_inclusive: boolean | null;
+   broker_registration: boolean;
+   disclosure_by: string | null;
+   retention_years: number | null;
+   source_url: string;
+   last_verified_on: string;
+   notes: string | null;
+ };
+ 
+-// The machine copy of the research's state table (CD §3.1), checked against the research file by tests/unit/funding/rules.test.ts.
+-export const STATE_RULES = rules as StateRule[];
++// The machine copy of the research's state table (CD §3.1), checked against the research file by tests/unit/funding/rules.test.ts. Each
++// rule's dated duties (`deadlines`) are read by deadlines.ts and are not a column of state_rules, so they are left out here.
++export const STATE_RULES: StateRule[] = rules.map((rule) => {
++  const copy: StateRule & { deadlines?: unknown } = { ...(rule as StateRule) };
++  delete copy.deadlines;
++  return copy;
++});
+ 
+ const whole = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(cents / 100);
+ 
+ // Which offers a rule covers, in the research's words: "$500,000 or less", "Less than $1,000,000", or "No dollar cap".
+ export const capText = (rule: Pick<StateRule, "max_amount_cents" | "max_inclusive">): string =>
+   rule.max_amount_cents === null ? "No dollar cap" : rule.max_inclusive ? `${whole(rule.max_amount_cents)} or less` : `Less than ${whole(rule.max_amount_cents)}`;
+ 
+ // A client's own state registrations (CD §11.4 D3); registrations.kind and .status check the same lists. Records only (ruling FR36).
+-export const REGISTRATION_KINDS = ["commercial_broker", "sales_based_broker", "credit_services", "credit_services_bond"] as const;
++// annual_report (engine Task 90): a yearly filing, such as California's commercial financing annual report, marked done from the HQ deadlines.
++export const REGISTRATION_KINDS = ["commercial_broker", "sales_based_broker", "credit_services", "credit_services_bond", "annual_report"] as const;
+ export type RegistrationKind = (typeof REGISTRATION_KINDS)[number];
+ export const REGISTRATION_KIND_LABELS: Record<RegistrationKind, string> = {
+   commercial_broker: "Commercial financing broker",
+   sales_based_broker: "Sales-based financing broker",
+   credit_services: "Credit services organization",
+   credit_services_bond: "Credit services bond",
++  annual_report: "Annual report filed",
+ };
+ export const REGISTRATION_STATUSES = ["active", "pending", "lapsed"] as const;
+ export type RegistrationStatus = (typeof REGISTRATION_STATUSES)[number];
+ export const REGISTRATION_STATUS_LABELS: Record<RegistrationStatus, string> = { active: "Active", pending: "Pending", lapsed: "Lapsed" };
+diff --git a/src/lib/funding/state-rules.json b/src/lib/funding/state-rules.json
+index 67ebc67..7364615 100644
+--- a/src/lib/funding/state-rules.json
++++ b/src/lib/funding/state-rules.json
+@@ -3,21 +3,30 @@
+     "state": "CA",
+     "law": "Fin. Code 22800-22806 (SB 1235); 10 CCR 900-956; SB 362 effective 2026-01-01",
+     "products": ["commercial_loan", "open_end", "factoring", "sales_based", "lease"],
+     "max_amount_cents": 50000000,
+     "max_inclusive": true,
+     "broker_registration": false,
+     "disclosure_by": "Provider gives disclosures with each specific offer; recipient signs before the provider finalizes. Broker must pass the financer's unaltered disclosures to the recipient before communicating a specific offer, send evidence and time of transmission to the financer, or obtain the financer's confirmation (10 CCR 952). Provider keeps each disclosure 4 years.",
+     "retention_years": 4,
+     "source_url": "https://dfpi.ca.gov/regulated-industries/california-financing-law/about-california-financing-law/california-financing-law-commercial-financing-disclosures/",
+     "last_verified_on": "2026-10-08",
+-    "notes": "Products as listed: commercial loans, open-end credit, factoring, asset-based lending, sales-based financing, leases. Threshold and exemptions: offer of $500,000 or less (10 CCR 921). Applies to recipients principally directed or managed from California (draft 954). Statutory exemptions sit in Fin. Code 22801 (not read; statute pages blocked). Registration: none under SB 1235 found. Separate California Financing Law broker license (research section 4). Basis: V (the DFPI page and the Fourth Modified Text were read); 10 CCR 921 and 952 were read on a third-party mirror, Cornell LII (V/3P). Fin. Code 22800-22806 itself was not read (the statute pages were blocked); SB 362 rests on a third-party article (V/3P) and a search excerpt (S) only."
++    "notes": "Products as listed: commercial loans, open-end credit, factoring, asset-based lending, sales-based financing, leases. Threshold and exemptions: offer of $500,000 or less (10 CCR 921). Applies to recipients principally directed or managed from California (draft 954). Statutory exemptions sit in Fin. Code 22801 (not read; statute pages blocked). Registration: none under SB 1235 found. Separate California Financing Law broker license (research section 4). Basis: V (the DFPI page and the Fourth Modified Text were read); 10 CCR 921 and 952 were read on a third-party mirror, Cornell LII (V/3P). Fin. Code 22800-22806 itself was not read (the statute pages were blocked); SB 362 rests on a third-party article (V/3P) and a search excerpt (S) only.",
++    "deadlines": [
++      {
++        "kind": "annual_report",
++        "what": "file the commercial financing annual report",
++        "every_year": "03-15",
++        "applies_to": "Only for businesses this law covers: the source says who files.",
++        "source_url": "https://dfpi.ca.gov/rules-enforcement/laws-and-regulations/california-consumer-financial-protection-law/ccfpl-commercial-financing-annual-report-information/"
++      }
++    ]
+   },
+   {
+     "state": "NY",
+     "law": "Fin. Services Law Art. 8 (801-811); 23 NYCRR 600",
+     "products": ["commercial_loan", "open_end", "factoring", "sales_based", "lease"],
+     "max_amount_cents": 250000000,
+     "max_inclusive": true,
+     "broker_registration": false,
+     "disclosure_by": "Provider discloses at the time of a specific offer. \"Provider\" in the regulation includes a financer who sends an offer to a recipient's agent or broker expecting it to be shared. Broker must transmit the unaltered disclosures and may not present a specific offer without that or the financer's confirmation (600.21(b),(c)). If a broker is involved the provider must tell the recipient in writing how and by whom the broker is paid (600.21(f)). Disclosures kept 4 years.",
+     "retention_years": 4,
+@@ -42,21 +51,30 @@
+     "state": "VA",
+     "law": "Va. Code 6.2-2228 to 6.2-2238 (Ch. 22.1)",
+     "products": ["sales_based"],
+     "max_amount_cents": 50000000,
+     "max_inclusive": true,
+     "broker_registration": true,
+     "disclosure_by": "Provider discloses at the time of a specific offer, including whether the provider pays a broker and how much; recipient signs (e-signature allowed). Brokers are regulated too (registration).",
+     "retention_years": null,
+     "source_url": "https://law.lis.virginia.gov/vacodefull/title6.2/chapter22.1/",
+     "last_verified_on": "2026-10-08",
+-    "notes": "Products as listed: sales-based financing only. Threshold and exemptions: exempt: financial institutions; 5 or fewer transactions with a recipient in 12 months; a single transaction over $500,000. Recipient must have its principal place of business in Virginia. Registration: providers and brokers register with the SCC ($1,000 initial, $500 annual by Sept 15). Basis: V (the Code of Virginia text was read)."
++    "notes": "Products as listed: sales-based financing only. Threshold and exemptions: exempt: financial institutions; 5 or fewer transactions with a recipient in 12 months; a single transaction over $500,000. Recipient must have its principal place of business in Virginia. Registration: providers and brokers register with the SCC ($1,000 initial, $500 annual by Sept 15). Basis: V (the Code of Virginia text was read).",
++    "deadlines": [
++      {
++        "kind": "sales_based_broker",
++        "what": "pay the annual registration fee",
++        "every_year": "09-15",
++        "if_registered": true,
++        "source_url": "https://law.lis.virginia.gov/vacodefull/title6.2/chapter22.1/"
++      }
++    ]
+   },
+   {
+     "state": "GA",
+     "law": "O.C.G.A. 10-1-393.18 (SB 90, 2023)",
+     "products": ["commercial_loan", "open_end", "factoring"],
+     "max_amount_cents": 50000000,
+     "max_inclusive": true,
+     "broker_registration": false,
+     "disclosure_by": "Provider (more than 5 transactions a year) discloses before consummation. Broker may not assess, collect or solicit an advance fee, make false or misleading statements, or advertise without name, address and phone.",
+     "retention_years": null,
+@@ -81,21 +99,30 @@
+     "state": "CT",
+     "law": "Conn. Gen. Stat. 36a-861 to 36a-872 (Public Act 23-201)",
+     "products": ["sales_based"],
+     "max_amount_cents": 25000000,
+     "max_inclusive": true,
+     "broker_registration": true,
+     "disclosure_by": "\"Provider\" includes a commercial financing broker unless exempt. Provider gives the listed disclosures with a specific offer, including whether it pays a broker out of the financed amount and how much; recipient signs (e-signature allowed). An offer cannot be revoked or changed for 3 calendar days except for underwriting or at the recipient's request.",
+     "retention_years": null,
+     "source_url": "https://www.cga.ct.gov/2023/act/Pa/pdf/2023PA-00201-R00SB-01032-PA.PDF",
+     "last_verified_on": "2026-10-08",
+-    "notes": "Products as listed: sales-based financing only. Threshold and exemptions: $250,000 or less; 5 or fewer transactions in 12 months exempt; bank, real-estate, lease exemptions. Registration: providers and brokers register with the Banking Commissioner through NMLS ($1,000 initial, $500 annual by Sept 15); due by 2024-10-01. Effective 2024-07-01. A pending 2026 bill (HB 5211) would delete the $250,000 limit and take effect 2027-07-01; only the bill file was read, so its enactment is unverified. Basis: V (Public Act 23-201 and the Department of Banking registration page were read)."
++    "notes": "Products as listed: sales-based financing only. Threshold and exemptions: $250,000 or less; 5 or fewer transactions in 12 months exempt; bank, real-estate, lease exemptions. Registration: providers and brokers register with the Banking Commissioner through NMLS ($1,000 initial, $500 annual by Sept 15); due by 2024-10-01. Effective 2024-07-01. A pending 2026 bill (HB 5211) would delete the $250,000 limit and take effect 2027-07-01; only the bill file was read, so its enactment is unverified. Basis: V (Public Act 23-201 and the Department of Banking registration page were read).",
++    "deadlines": [
++      {
++        "kind": "sales_based_broker",
++        "what": "renew your registration",
++        "every_year": "09-15",
++        "if_registered": true,
++        "source_url": "https://portal.ct.gov/dob/consumer-credit-licensing-info/consumer-credit-licensing-information/commercial-financing-provider-or-broker-registration-information"
++      }
++    ]
+   },
+   {
+     "state": "KS",
+     "law": "SB 345 (2024), Commercial Financing Disclosure Act",
+     "products": ["commercial_loan", "open_end", "factoring"],
+     "max_amount_cents": 50000000,
+     "max_inclusive": true,
+     "broker_registration": false,
+     "disclosure_by": "Provider (more than 5 transactions a year) discloses at or before consummation. Broker may not assess, collect or solicit an advance fee, lie, or make false representations.",
+     "retention_years": null,
+@@ -107,34 +134,51 @@
+     "state": "MO",
+     "law": "RSMo 427.300 (SB 1359, 2024; amended 2025)",
+     "products": ["commercial_loan", "open_end", "factoring"],
+     "max_amount_cents": 50000000,
+     "max_inclusive": true,
+     "broker_registration": true,
+     "disclosure_by": "Provider (more than 5 transactions a year) discloses at or before consummation, using labelled items. Broker registers.",
+     "retention_years": null,
+     "source_url": "https://revisor.mo.gov/main/OneSection.aspx?section=427.300",
+     "last_verified_on": "2026-10-08",
+-    "notes": "Products as listed: commercial loans, accounts receivable purchases, commercial open-end credit. Threshold and exemptions: transactions over $500,000 exempt; bank, farm credit, money transmitter, premium finance exemptions. Registration: brokers register with the Division of Finance ($100 initial, $50 renewal by Jan 31), keep a $10,000 surety bond, disclose felony convictions of principals, name an in-state service agent. In force: six months after the Division of Finance finalizes rules, or 2025-02-28 if the Division does not plan rules; the Division's declaration was not found, so the in-force status is unverified. Basis: V (RSMo 427.300 was read on the Revisor's site)."
++    "notes": "Products as listed: commercial loans, accounts receivable purchases, commercial open-end credit. Threshold and exemptions: transactions over $500,000 exempt; bank, farm credit, money transmitter, premium finance exemptions. Registration: brokers register with the Division of Finance ($100 initial, $50 renewal by Jan 31), keep a $10,000 surety bond, disclose felony convictions of principals, name an in-state service agent. In force: six months after the Division of Finance finalizes rules, or 2025-02-28 if the Division does not plan rules; the Division's declaration was not found, so the in-force status is unverified. Basis: V (RSMo 427.300 was read on the Revisor's site).",
++    "deadlines": [
++      {
++        "kind": "commercial_broker",
++        "what": "renew your broker registration",
++        "every_year": "01-31",
++        "if_registered": true,
++        "source_url": "https://revisor.mo.gov/main/OneSection.aspx?section=427.300"
++      }
++    ]
+   },
+   {
+     "state": "TX",
+     "law": "Fin. Code ch. 398 (HB 700), effective 2025-09-01",
+     "products": ["sales_based"],
+     "max_amount_cents": 100000000,
+     "max_inclusive": false,
+     "broker_registration": true,
+     "disclosure_by": "Provider discloses with a specific offer and obtains the recipient's signature before finalizing; disclosure includes whether the provider pays the broker and how much.",
+     "retention_years": null,
+     "source_url": "https://capitol.texas.gov/tlodocs/89R/billtext/html/HB00700F.HTM",
+     "last_verified_on": "2026-10-08",
+-    "notes": "Products as listed: sales-based financing only (MCA-style). Threshold and exemptions: disclosure applies to offers of less than $1,000,000 in the enrolled text. Banks, credit unions, leases, real-estate-secured exempt. Registration: providers and brokers register with the OCCC through NMLS by 2026-12-31; $1,000 initial and annual fee under adopted rules. Basis: V (the enrolled HB 700, the OCCC page and the adopted rules were read)."
++    "notes": "Products as listed: sales-based financing only (MCA-style). Threshold and exemptions: disclosure applies to offers of less than $1,000,000 in the enrolled text. Banks, credit unions, leases, real-estate-secured exempt. Registration: providers and brokers register with the OCCC through NMLS by 2026-12-31; $1,000 initial and annual fee under adopted rules. Basis: V (the enrolled HB 700, the OCCC page and the adopted rules were read).",
++    "deadlines": [
++      {
++        "kind": "sales_based_broker",
++        "what": "register your business with the state",
++        "due_on": "2026-12-31",
++        "source_url": "https://occc.texas.gov/industry/regulated-lenders/commercial-sales-based-finance/"
++      }
++    ]
+   },
+   {
+     "state": "LA",
+     "law": "R.S. 9:3137.10 (Act 198, HB 470), effective 2025-08-01",
+     "products": ["sales_based"],
+     "max_amount_cents": null,
+     "max_inclusive": null,
+     "broker_registration": false,
+     "disclosure_by": "The transaction must include a written disclosure at or before consummation. The Act does not say who gives it.",
+     "retention_years": null,
+diff --git a/src/proxy.ts b/src/proxy.ts
+index 9df1a67..7adbea8 100644
+--- a/src/proxy.ts
++++ b/src/proxy.ts
+@@ -50,16 +50,16 @@ export async function proxy(request: NextRequest) {
+ }
+ 
+ export const config = {
+   // Everything except the worker, engine and vault disposal endpoints (pg_cron calls them with the worker secret), the browser error
+   // reports (`/api/errors`, Task 89: public link pages report too; the route checks the origin and keeps no personal data), the webhooks in
+   // (`/api/hooks/`: each checks its own signature or secret), the auth pages and link handler, the proposal and document link pages, the
+   // unsubscribe and review links (`/u/`, `/r/`: their signed token is the only check), and Next/static assets.
+   // `/p/` pages and their view action (it posts to the page's own path) run as anon, with no session: the proxy never reads or refreshes
+   // a cookie there, and a prospect is never sent to /login. `/d/` (the client's document link and its routes) and `/s/` (the signer link
+   // and its routes, Task 84a) the same: the token is the only check. `/i/` (the customer's invoice and its view action, Task 34a) too, and `/pay/` (the customer's pay page,
+-  // Task 41: its signed token is the only check).
++  // Task 41: its signed token is the only check). The web app manifest too (Task 90): browsers fetch it without cookies, and it holds no data.
+   // Backslashes are doubled on purpose: in a plain string, "\\." is the regex \. (a lone "\." would become "."). Next needs a literal here.
+   matcher: [
+-    "/((?!api/worker(?:/|$)|api/engine(?:/|$)|api/errors$|api/hooks/|api/vault/dispose(?:/|$)|login(?:/|$)|p(?:/|$)|d(?:/|$)|s(?:/|$)|i(?:/|$)|pay(?:/|$)|u/|r/|mfa(?:/|$)|auth/confirm(?:/|$)|_next/static|_next/image|favicon\\.ico$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
++    "/((?!api/worker(?:/|$)|api/engine(?:/|$)|api/errors$|api/hooks/|api/vault/dispose(?:/|$)|login(?:/|$)|p(?:/|$)|d(?:/|$)|s(?:/|$)|i(?:/|$)|pay(?:/|$)|u/|r/|mfa(?:/|$)|auth/confirm(?:/|$)|_next/static|_next/image|favicon\\.ico$|manifest\\.webmanifest$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+   ],
+ };
+diff --git a/supabase/migrations/20261014112206_state_deadlines.sql b/supabase/migrations/20261014112206_state_deadlines.sql
+new file mode 100644
+index 0000000..63e4587
+--- /dev/null
++++ b/supabase/migrations/20261014112206_state_deadlines.sql
+@@ -0,0 +1,155 @@
++-- Automation engine Task 90 (EN178, R2): state deadlines for funding clients. EN13: re-stamped before the engine merges; nothing depends
++-- on the stamp.
++--  * public.state_deadlines: the dated duties of src/lib/funding/state-rules.json (each rule's `deadlines`), one row per state and
++--    registration kind, each with the official source it came from. Seeded here; tests/integration/deadlines.test.ts checks the rows equal
++--    the JSON. Reference data: every member reads it, nobody writes it through the API.
++--  * public.state_deadlines_due (security invoker): for each funding client the caller reaches, each deadline not yet done, with its next
++--    due date in the client's time zone. Done: the client holds a registration (public.registrations, not lapsed) of that state and kind;
++--    for a yearly duty its renewal date must also be past this due date (Mark as done records the next one). A renewal (if_registered)
++--    is listed only while the client holds that registration.
++--  * registrations: kind annual_report (a yearly filing, such as California's report), and updated_by: who last wrote the row (with
++--    updated_at: who marked a deadline done, and when), set by a trigger from the session, never from the request.
++--  * private.state_deadline_alerts (job state-deadlines, hourly): 60, 30 and 7 days before a due date, one team alert (Task 82's
++--    notification_add) to each owner of the client's agency, once per deadline, due date, mark and owner; with the first alert, one task
++--    for the agency's first owner. Hourly so a new client's day starts in its own zone; the keys make every later run add nothing.
++
++-- ---------------------------------------------------------------- registrations
++
++alter table public.registrations drop constraint registrations_kind_check,
++  add constraint registrations_kind_check
++    check (kind in ('commercial_broker', 'sales_based_broker', 'credit_services', 'credit_services_bond', 'annual_report'));
++
++alter table public.registrations add column updated_by uuid references auth.users (id) on delete set null;
++create index registrations_updated_by_idx on public.registrations (updated_by);
++
++-- Security invoker: it reads only the session's user id. Null for the service role and the superuser.
++create function private.set_updated_by() returns trigger
++language plpgsql security invoker set search_path = ''
++as $$
++begin
++  new.updated_by := (select auth.uid());
++  return new;
++end;
++$$;
++revoke execute on function private.set_updated_by() from public, anon, authenticated, service_role;
++
++create trigger set_updated_by before insert or update on public.registrations for each row execute function private.set_updated_by();
++
++-- ---------------------------------------------------------------- the deadlines
++
++create table public.state_deadlines (
++  state char(2) not null check (state ~ '^[A-Z]{2}$'),
++  state_name text not null check (char_length(state_name) between 1 and 40),
++  kind text not null check (kind in ('commercial_broker', 'sales_based_broker', 'credit_services', 'credit_services_bond', 'annual_report')),
++  what text not null check (char_length(what) between 1 and 120),
++  due_on date, -- a one-time date
++  every_year text check (every_year ~ '^(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'), -- a yearly date, MM-DD
++  if_registered boolean not null default false,
++  applies_to text check (char_length(applies_to) between 1 and 200),
++  source_url text not null check (source_url ~ '^https://' and char_length(source_url) <= 500),
++  primary key (state, kind),
++  check ((due_on is null) <> (every_year is null))
++);
++comment on table public.state_deadlines is
++  'Dated state duties from src/lib/funding/state-rules.json, each with its official source (engine Task 90). Reference data.';
++
++alter table public.state_deadlines enable row level security;
++revoke all on public.state_deadlines from anon, authenticated, service_role;
++grant select on public.state_deadlines to authenticated, service_role;
++create policy state_deadlines_select on public.state_deadlines for select to authenticated using (true);
++
++insert into public.state_deadlines (state, state_name, kind, what, due_on, every_year, if_registered, applies_to, source_url) values
++  ('CA', 'California', 'annual_report', 'file the commercial financing annual report', null, '03-15', false,
++   'Only for businesses this law covers: the source says who files.',
++   'https://dfpi.ca.gov/rules-enforcement/laws-and-regulations/california-consumer-financial-protection-law/ccfpl-commercial-financing-annual-report-information/'),
++  ('VA', 'Virginia', 'sales_based_broker', 'pay the annual registration fee', null, '09-15', true, null,
++   'https://law.lis.virginia.gov/vacodefull/title6.2/chapter22.1/'),
++  ('CT', 'Connecticut', 'sales_based_broker', 'renew your registration', null, '09-15', true, null,
++   'https://portal.ct.gov/dob/consumer-credit-licensing-info/consumer-credit-licensing-information/commercial-financing-provider-or-broker-registration-information'),
++  ('MO', 'Missouri', 'commercial_broker', 'renew your broker registration', null, '01-31', true, null,
++   'https://revisor.mo.gov/main/OneSection.aspx?section=427.300'),
++  ('TX', 'Texas', 'sales_based_broker', 'register your business with the state', '2026-12-31', null, false, null,
++   'https://occc.texas.gov/industry/regulated-lenders/commercial-sales-based-finance/');
++
++-- The deadlines not yet done of the funding clients the caller reaches (or of one client), soonest first. `p_today` is for tests; the app
++-- leaves it out and each client's own today is used. A one-time date stays listed after it passes until it is marked done; a yearly one
++-- moves to next year's date once its day has passed.
++create function public.state_deadlines_due(p_client_id bigint default null, p_today date default null)
++returns table (client_id bigint, agency_id bigint, client_name text, state text, state_name text, kind text, what text, due_on date,
++               applies_to text, source_url text)
++language sql stable security invoker set search_path = ''
++as $$
++  select c.id, c.agency_id, c.name, d.state::text, d.state_name, d.kind, d.what, x.due, d.applies_to, d.source_url
++  from public.clients c
++  cross join public.state_deadlines d
++  cross join lateral (select coalesce(p_today, (now() at time zone c.timezone)::date) as today) t
++  cross join lateral (
++    select coalesce(d.due_on,
++                    case when make_date(extract(year from t.today)::int, md.m, md.dd) >= t.today
++                         then make_date(extract(year from t.today)::int, md.m, md.dd)
++                         else make_date(extract(year from t.today)::int + 1, md.m, md.dd) end) as due
++    from (select split_part(d.every_year, '-', 1)::int as m, split_part(d.every_year, '-', 2)::int as dd) md
++  ) x
++  where c.pack_key = 'funding' and c.deleted_at is null and (p_client_id is null or c.id = p_client_id)
++    and (not d.if_registered
++         or exists (select 1 from public.registrations r where r.client_id = c.id and r.state = d.state and r.kind = d.kind and r.status <> 'lapsed'))
++    and not exists (select 1 from public.registrations r
++                    where r.client_id = c.id and r.state = d.state and r.kind = d.kind and r.status <> 'lapsed'
++                      and (d.every_year is null or r.renews_on > x.due))
++  order by x.due, c.name, d.state;
++$$;
++revoke execute on function public.state_deadlines_due(bigint, date) from public, anon;
++grant execute on function public.state_deadlines_due(bigint, date) to authenticated, service_role;
++
++-- ---------------------------------------------------------------- the alerts
++
++-- For each deadline due within 60 days (and not past): the mark reached (60, 30 or 7 days before), one alert per owner of the client's
++-- agency for that mark, linking to Funding HQ; with the deadline's first alert, one task "<State>: <what> by <date>" for the agency's first
++-- owner (a task deleted later is not made again). A missed run catches up with the latest mark only, never three alerts at once.
++-- `p_today` and `p_client_id` are for tests. The alert keys are checked against public.notifications (kept 13 months), not only
++-- notification_add's own step keys (kept 7 days), so a mark is never alerted twice.
++create function private.state_deadline_alerts(p_today date default null, p_client_id bigint default null) returns integer
++language plpgsql set search_path = ''
++as $$
++declare
++  v record;
++  v_owner record;
++  v_left integer;
++  v_mark integer;
++  v_key text;
++  v_text text;
++  v_sent integer := 0;
++begin
++  for v in
++    select d.*, c.timezone, coalesce(p_today, (now() at time zone c.timezone)::date) as today
++    from public.state_deadlines_due(p_client_id, p_today) d join public.clients c on c.id = d.client_id
++  loop
++    v_left := v.due_on - v.today;
++    continue when v_left < 0 or v_left > 60;
++    v_mark := case when v_left <= 7 then 7 when v_left <= 30 then 30 else 60 end;
++    v_key := 'deadline:' || v.state || ':' || v.kind || ':' || v.due_on;
++    v_text := v.state_name || ': ' || v.what || ' by ' || to_char(v.due_on, 'Mon FMDD, YYYY');
++    if not exists (select 1 from public.notifications n where n.client_id = v.client_id and starts_with(n.engine_key, v_key || ':')) then
++      insert into public.tasks (client_id, title, due_at, assignee_user_id, engine_key)
++      select v.client_id, v_text, (v.due_on + time '17:00') at time zone v.timezone, m.user_id, v_key
++      from public.agency_members m where m.agency_id = v.agency_id and m.role = 'owner'
++      order by m.created_at, m.id limit 1
++      on conflict (client_id, engine_key) do nothing;
++    end if;
++    for v_owner in
++      select m.user_id from public.agency_members m where m.agency_id = v.agency_id and m.role = 'owner' order by m.created_at, m.id
++    loop
++      continue when exists (select 1 from public.notifications n
++                            where n.client_id = v.client_id and n.engine_key = v_key || ':' || v_mark || ':' || v_owner.user_id);
++      perform public.notification_add(v.client_id, v_owner.user_id,
++        v_text || '. ' || case v_left when 0 then 'Due today.' when 1 then '1 day left.' else v_left || ' days left.' end,
++        '/clients/' || v.client_id || '/funding', v_key || ':' || v_mark || ':' || v_owner.user_id);
++      v_sent := v_sent + 1;
++    end loop;
++  end loop;
++  return v_sent;
++end;
++$$;
++revoke execute on function private.state_deadline_alerts(date, bigint) from public, anon, authenticated, service_role;
++
++select cron.schedule('state-deadlines', '7 * * * *', 'select private.state_deadline_alerts()');
+diff --git a/supabase/migrations/20261014113056_state_deadlines_private.sql b/supabase/migrations/20261014113056_state_deadlines_private.sql
+new file mode 100644
+index 0000000..29b729f
+--- /dev/null
++++ b/supabase/migrations/20261014113056_state_deadlines_private.sql
+@@ -0,0 +1,97 @@
++-- Automation engine Task 90, schema rules (rls.test.sql, schema.test.sql: every public table is a tenant table that nobody reads without
++-- MFA). The deadlines are reference data, not a tenant's, so they move to private; members reach them only through state_deadlines_due.
++-- EN13: re-stamped before the engine merges; nothing depends on the stamp.
++--  * private.state_deadlines: the table of 20261014112206_state_deadlines.sql, moved; no API role reads it.
++--  * private.state_deadlines_open: the body of public.state_deadlines_due (newest: 20261014112206_state_deadlines.sql), reading the moved
++--    table, for every funding client (the job's view).
++--  * public.state_deadlines_due: now security definer, the same rows filtered to the clients the caller reaches after MFA
++--    (private.accessible_client_ids); registrations follow the client (their select policy is the same rule). Grants restated.
++--  * private.state_deadline_alerts (newest: 20261014112206_state_deadlines.sql): reads private.state_deadlines_open; every other line is
++--    unchanged.
++
++alter table public.state_deadlines set schema private;
++drop policy state_deadlines_select on private.state_deadlines;
++alter table private.state_deadlines disable row level security;
++revoke all on private.state_deadlines from public, anon, authenticated, service_role;
++
++create function private.state_deadlines_open(p_client_id bigint, p_today date)
++returns table (client_id bigint, agency_id bigint, client_name text, state text, state_name text, kind text, what text, due_on date,
++               applies_to text, source_url text)
++language sql stable set search_path = ''
++as $$
++  select c.id, c.agency_id, c.name, d.state::text, d.state_name, d.kind, d.what, x.due, d.applies_to, d.source_url
++  from public.clients c
++  cross join private.state_deadlines d
++  cross join lateral (select coalesce(p_today, (now() at time zone c.timezone)::date) as today) t
++  cross join lateral (
++    select coalesce(d.due_on,
++                    case when make_date(extract(year from t.today)::int, md.m, md.dd) >= t.today
++                         then make_date(extract(year from t.today)::int, md.m, md.dd)
++                         else make_date(extract(year from t.today)::int + 1, md.m, md.dd) end) as due
++    from (select split_part(d.every_year, '-', 1)::int as m, split_part(d.every_year, '-', 2)::int as dd) md
++  ) x
++  where c.pack_key = 'funding' and c.deleted_at is null and (p_client_id is null or c.id = p_client_id)
++    and (not d.if_registered
++         or exists (select 1 from public.registrations r where r.client_id = c.id and r.state = d.state and r.kind = d.kind and r.status <> 'lapsed'))
++    and not exists (select 1 from public.registrations r
++                    where r.client_id = c.id and r.state = d.state and r.kind = d.kind and r.status <> 'lapsed'
++                      and (d.every_year is null or r.renews_on > x.due))
++  order by x.due, c.name, d.state;
++$$;
++revoke execute on function private.state_deadlines_open(bigint, date) from public, anon, authenticated, service_role;
++
++create or replace function public.state_deadlines_due(p_client_id bigint default null, p_today date default null)
++returns table (client_id bigint, agency_id bigint, client_name text, state text, state_name text, kind text, what text, due_on date,
++               applies_to text, source_url text)
++language sql stable security definer set search_path = ''
++as $$
++  select d.* from private.state_deadlines_open(p_client_id, p_today) d
++  where d.client_id = any (array(select private.accessible_client_ids()))
++  order by d.due_on, d.client_name, d.state;
++$$;
++revoke execute on function public.state_deadlines_due(bigint, date) from public, anon, authenticated;
++grant execute on function public.state_deadlines_due(bigint, date) to authenticated, service_role;
++
++create or replace function private.state_deadline_alerts(p_today date default null, p_client_id bigint default null) returns integer
++language plpgsql set search_path = ''
++as $$
++declare
++  v record;
++  v_owner record;
++  v_left integer;
++  v_mark integer;
++  v_key text;
++  v_text text;
++  v_sent integer := 0;
++begin
++  for v in
++    select d.*, c.timezone, coalesce(p_today, (now() at time zone c.timezone)::date) as today
++    from private.state_deadlines_open(p_client_id, p_today) d join public.clients c on c.id = d.client_id
++  loop
++    v_left := v.due_on - v.today;
++    continue when v_left < 0 or v_left > 60;
++    v_mark := case when v_left <= 7 then 7 when v_left <= 30 then 30 else 60 end;
++    v_key := 'deadline:' || v.state || ':' || v.kind || ':' || v.due_on;
++    v_text := v.state_name || ': ' || v.what || ' by ' || to_char(v.due_on, 'Mon FMDD, YYYY');
++    if not exists (select 1 from public.notifications n where n.client_id = v.client_id and starts_with(n.engine_key, v_key || ':')) then
++      insert into public.tasks (client_id, title, due_at, assignee_user_id, engine_key)
++      select v.client_id, v_text, (v.due_on + time '17:00') at time zone v.timezone, m.user_id, v_key
++      from public.agency_members m where m.agency_id = v.agency_id and m.role = 'owner'
++      order by m.created_at, m.id limit 1
++      on conflict (client_id, engine_key) do nothing;
++    end if;
++    for v_owner in
++      select m.user_id from public.agency_members m where m.agency_id = v.agency_id and m.role = 'owner' order by m.created_at, m.id
++    loop
++      continue when exists (select 1 from public.notifications n
++                            where n.client_id = v.client_id and n.engine_key = v_key || ':' || v_mark || ':' || v_owner.user_id);
++      perform public.notification_add(v.client_id, v_owner.user_id,
++        v_text || '. ' || case v_left when 0 then 'Due today.' when 1 then '1 day left.' else v_left || ' days left.' end,
++        '/clients/' || v.client_id || '/funding', v_key || ':' || v_mark || ':' || v_owner.user_id);
++      v_sent := v_sent + 1;
++    end loop;
++  end loop;
++  return v_sent;
++end;
++$$;
++revoke execute on function private.state_deadline_alerts(date, bigint) from public, anon, authenticated, service_role;
+diff --git a/supabase/tests/state_deadlines.test.sql b/supabase/tests/state_deadlines.test.sql
+new file mode 100644
+index 0000000..f3fdaf3
+--- /dev/null
++++ b/supabase/tests/state_deadlines.test.sql
+@@ -0,0 +1,134 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(30);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
++-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
++-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
++-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- State deadlines (engine Task 90): state_deadlines_due lists each funding client's dated state duties until a registration marks them
++-- done; the hourly job alerts every owner 60, 30 and 7 days before, once per mark and owner, and makes one task for the first owner.
++-- Fixtures (superuser; rolled back at the end), clients back-dated one day (EF10):
++-- M, M3 = owners of agency 1 (M first)   S = staff of agency 1, assigned to A   M2 = owner of agency 2
++-- A, B = funding clients of agency 1   P = a client of agency 1 with no pack   C = a funding client of agency 2
++insert into auth.users (id) values
++  ('11111111-1111-1111-1111-111111111111'),
++  ('22222222-2222-2222-2222-222222222222'),
++  ('44444444-4444-4444-4444-444444444444'),
++  ('55555555-5555-5555-5555-555555555555');
++insert into agencies (name) values ('agency-1'), ('agency-2');
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, v.r from agencies a
++  join (values ('agency-1', '11111111-1111-1111-1111-111111111111', 'owner', 1),
++               ('agency-1', '55555555-5555-5555-5555-555555555555', 'owner', 2),
++               ('agency-1', '44444444-4444-4444-4444-444444444444', 'staff', 3),
++               ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner', 4)) v (n, u, r, o) on v.n = a.name
++  order by v.o;
++insert into clients (agency_id, name, pack_key, timezone, created_at)
++  select a.id, v.c, v.p, 'America/Chicago', now() - interval '1 day' from agencies a
++  join (values ('agency-1', 'A', 'funding'), ('agency-1', 'B', 'funding'), ('agency-1', 'P', null), ('agency-2', 'C', 'funding')) v (n, c, p) on v.n = a.name;
++insert into client_assignments (agency_id, client_id, user_id)
++  select c.agency_id, c.id, '44444444-4444-4444-4444-444444444444' from clients c where c.name = 'A';
++
++create temp table fx as
++select (select id from clients where name = 'A') as a, (select id from clients where name = 'B') as b,
++       (select id from clients where name = 'P') as p, (select id from clients where name = 'C') as c;
++grant select on fx to authenticated;
++
++create function pg_temp.as(p_user uuid, p_aal text) returns void language plpgsql as $$
++begin
++  perform set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, true);
++  perform set_config('role', 'authenticated', true);
++end $$;
++-- the deadlines of a client as "STATE due_on", soonest first
++create function pg_temp.due(p_client bigint, p_today date) returns text[] language sql as $$
++  select coalesce(array_agg(d.state || ' ' || d.due_on order by d.due_on, d.state), '{}') from public.state_deadlines_due(p_client, p_today) d;
++$$;
++-- the deadline alerts of client B
++create function pg_temp.alerts() returns text[] language sql as $$
++  select coalesce(array_agg(n.engine_key || ' ' || n.text order by n.engine_key), '{}') from public.notifications n
++  where n.client_id = (select b from fx) and n.engine_key like 'deadline:%';
++$$;
++
++-- ---------------------------------------------------------------- the reference rows and the job
++
++select is((select count(*) from private.state_deadlines), 5::bigint, 'five dated duties, as in state-rules.json');
++select is((select due_on from private.state_deadlines where state = 'TX'), '2026-12-31'::date, 'Texas: register by 2026-12-31');
++select is((select schedule from cron.job where jobname = 'state-deadlines'), '7 * * * *', 'the deadline job runs hourly');
++
++-- ---------------------------------------------------------------- the list, until done
++
++do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
++select is(pg_temp.due((select a from fx), '2026-10-14'), array['TX 2026-12-31', 'CA 2027-03-15'],
++  'a funding client owes Texas''s registration and California''s report; the renewals wait for a registration');
++select is((select what || ' | ' || source_url from state_deadlines_due((select a from fx), '2026-10-14') where state = 'TX'),
++  'register your business with the state | https://occc.texas.gov/industry/regulated-lenders/commercial-sales-based-finance/',
++  'each line has its words and its official source');
++select throws_ok($$select * from private.state_deadlines$$, '42501', null, 'the reference rows are read only through state_deadlines_due');
++select is((select count(*) from state_deadlines_due(null, '2026-10-14')), 4::bigint, 'an owner sees the lines of every funding client of the agency');
++select is(pg_temp.due((select p from fx), '2026-10-14'), '{}'::text[], 'a client with no funding pack owes none');
++select is(pg_temp.due((select c from fx), '2026-10-14'), '{}'::text[], 'another agency''s client is not listed');
++
++select lives_ok($$insert into registrations (client_id, state, kind, status) select a, 'TX', 'sales_based_broker', 'active' from fx$$,
++  'an owner marks Texas done by recording the registration');
++select is(pg_temp.due((select a from fx), '2026-10-14'), array['CA 2027-03-15'], 'Texas is no longer listed');
++select is((select updated_by from registrations where client_id = (select a from fx) and state = 'TX'), '11111111-1111-1111-1111-111111111111'::uuid,
++  'the record says who marked it, from the session');
++select is(pg_temp.due((select a from fx), '2027-02-01'), array['CA 2027-03-15'], 'and stays done after its date');
++
++-- a renewal is listed while the client holds the registration, until its renewal date is past this year's
++select lives_ok($$insert into registrations (client_id, state, kind, status) select a, 'VA', 'sales_based_broker', 'active' from fx$$,
++  'a Virginia registration is recorded with no renewal date');
++select is(pg_temp.due((select a from fx), '2026-10-14'), array['CA 2027-03-15', 'VA 2027-09-15'], 'its yearly fee is due by next Sept 15');
++update registrations set renews_on = '2028-09-15' where client_id = (select a from fx) and state = 'VA';
++select is(pg_temp.due((select a from fx), '2026-10-14'), array['CA 2027-03-15'], 'marked done for 2027: renews 2028-09-15');
++select is(pg_temp.due((select a from fx), '2027-09-16'), array['CA 2028-03-15', 'VA 2028-09-15'], 'a year on, the 2028 fee is due');
++update registrations set status = 'lapsed', renews_on = null where client_id = (select a from fx) and state = 'VA';
++select is(pg_temp.due((select a from fx), '2026-10-14'), array['CA 2027-03-15'], 'a lapsed registration has no renewal to remind');
++select lives_ok($$insert into registrations (client_id, state, kind, status, renews_on) select a, 'CA', 'annual_report', 'active', '2028-03-15' from fx$$,
++  'California''s report is recorded as filed for 2027');
++select is(pg_temp.due((select a from fx), '2026-10-14'), '{}'::text[], 'nothing is left for A');
++update registrations set status = 'lapsed' where client_id = (select a from fx) and state = 'TX';
++select is(pg_temp.due((select a from fx), '2026-10-14'), array['TX 2026-12-31'], 'a lapsed Texas registration is not done');
++reset role;
++
++-- staff read the lines of their clients but cannot mark them done; no MFA, no lines
++do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
++select is(pg_temp.due((select a from fx), '2026-10-14'), array['TX 2026-12-31'], 'staff assigned to A see its lines');
++select throws_ok($$insert into registrations (client_id, state, kind, status) select b, 'TX', 'sales_based_broker', 'active' from fx$$,
++  '42501', null, 'staff cannot mark a deadline done');
++reset role;
++do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal1'); end $$;
++select is((select count(*) from state_deadlines_due(null, '2026-10-14')), 0::bigint, 'without MFA, no lines');
++reset role;
++
++-- ---------------------------------------------------------------- alerts at 60, 30 and 7 days (B owes Texas and California)
++
++select is(private.state_deadline_alerts('2026-10-31', (select b from fx)), 0, '61 days before: no alert');
++select is(private.state_deadline_alerts('2026-11-01', (select b from fx)), 2, '60 days before: one alert to each owner');
++select is(private.state_deadline_alerts('2026-11-01', (select b from fx)) + private.state_deadline_alerts('2026-11-15', (select b from fx)), 0,
++  'the same mark again, and days between marks: nothing (keys dedupe per user)');
++select is(private.state_deadline_alerts('2026-12-01', (select b from fx)) + private.state_deadline_alerts('2026-12-24', (select b from fx))
++          + private.state_deadline_alerts('2026-12-30', (select b from fx)), 4, 'the 30-day and the 7-day marks: one more alert each per owner');
++select is(pg_temp.alerts(), array[
++  'deadline:TX:sales_based_broker:2026-12-31:30:11111111-1111-1111-1111-111111111111 Texas: register your business with the state by Dec 31, 2026. 30 days left.',
++  'deadline:TX:sales_based_broker:2026-12-31:30:55555555-5555-5555-5555-555555555555 Texas: register your business with the state by Dec 31, 2026. 30 days left.',
++  'deadline:TX:sales_based_broker:2026-12-31:60:11111111-1111-1111-1111-111111111111 Texas: register your business with the state by Dec 31, 2026. 60 days left.',
++  'deadline:TX:sales_based_broker:2026-12-31:60:55555555-5555-5555-5555-555555555555 Texas: register your business with the state by Dec 31, 2026. 60 days left.',
++  'deadline:TX:sales_based_broker:2026-12-31:7:11111111-1111-1111-1111-111111111111 Texas: register your business with the state by Dec 31, 2026. 7 days left.',
++  'deadline:TX:sales_based_broker:2026-12-31:7:55555555-5555-5555-5555-555555555555 Texas: register your business with the state by Dec 31, 2026. 7 days left.'],
++  'six alerts in words, linking nowhere else than the client');
++select is((select array_agg(title || ' | ' || assignee_user_id || ' | ' || (due_at at time zone 'America/Chicago')) from tasks
++           where client_id = (select b from fx) and engine_key like 'deadline:%'),
++  array['Texas: register your business with the state by Dec 31, 2026 | 11111111-1111-1111-1111-111111111111 | 2026-12-31 17:00:00'],
++  'one task for the first owner, due that day');
++
++select * from finish();
++rollback;
+diff --git a/tests/e2e/deadlines.spec.ts b/tests/e2e/deadlines.spec.ts
+new file mode 100644
+index 0000000..ddfc53f
+--- /dev/null
++++ b/tests/e2e/deadlines.spec.ts
+@@ -0,0 +1,85 @@
++import { expect, type Page, test } from "@playwright/test";
++import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./helpers";
++import { createMemberInEmptyAgency, createPackClient, deleteAgency, deleteUserByEmail, enrollTotp } from "./users";
++
++// State deadlines and the installable app (engine Task 90). This spec's own owner, in an agency of their own with one funding client:
++// Agency HQ and Funding HQ show Texas's registration date with its official source; "Mark as done" records the registration and the line
++// goes. The manifest is served to a browser with no session, its icons resolve, and Chromium finds the app installable.
++const ownerEmail = "e2e-deadlines-owner@example.com";
++const CLIENT = "E2E Deadlines Funding";
++const TEXAS = "Texas: register your business with the state by Dec 31, 2026";
++let owner: Credentials;
++let agencyId = 0;
++let clientId = 0;
++
++const deadlines = (page: Page) => page.getByRole("region", { name: "State deadlines" });
++
++test.describe.serial("state deadlines", () => {
++  test.beforeAll(async () => {
++    const created = await createMemberInEmptyAgency(ownerEmail);
++    agencyId = created.agencyId;
++    owner = { email: ownerEmail, password: created.password, totpSecret: await enrollTotp(ownerEmail, created.password) };
++    clientId = await createPackClient(owner, CLIENT, "funding");
++  });
++  test.afterAll(async () => {
++    await deleteAgency(agencyId);
++    await deleteUserByEmail(ownerEmail);
++  });
++
++  test("Funding HQ and Agency HQ show Texas's date with its source; Mark as done clears it", async ({ page }) => {
++    await loginWithMfa(page, owner);
++    await page.goto(`/clients/${clientId}/funding`);
++    await hydrated(page);
++    await expect(deadlines(page).getByText(TEXAS)).toBeVisible();
++    await axe(page);
++
++    await page.goto("/hq");
++    await hydrated(page);
++    const region = deadlines(page);
++    await expect(region.getByText(TEXAS)).toBeVisible();
++    await expect(region.getByRole("listitem").filter({ hasText: TEXAS })).toContainText(`For ${CLIENT}`);
++    const source = region.getByRole("link", { name: "Official source for Texas (opens in a new tab)" });
++    await expect(source).toHaveAttribute("href", "https://occc.texas.gov/industry/regulated-lenders/commercial-sales-based-finance/");
++    await expect(source).toHaveAttribute("target", "_blank");
++    await expect(page.getByText("Install the app on your phone: on iPhone, open this page in Safari, tap Share, then Add to Home Screen.", { exact: false })).toBeVisible();
++    await axe(page);
++
++    await region.getByRole("button", { name: `Mark as done: ${TEXAS}, ${CLIENT}` }).click();
++    await expect(region.getByRole("status")).toHaveText(`Marked done: ${TEXAS}.`);
++    await expect(region.getByText(TEXAS, { exact: true })).toHaveCount(0);
++    expect(localQuery<{ status: string; by: boolean }>(
++      `select r.status, r.updated_by = (select id from auth.users where email = '${ownerEmail}') as by from public.registrations r where r.client_id = ${Number(clientId)} and r.state = 'TX'`,
++    )).toEqual([{ status: "active", by: true }]);
++
++    await page.goto(`/clients/${clientId}/funding`);
++    await hydrated(page);
++    await expect(deadlines(page).getByText(TEXAS)).toHaveCount(0);
++    await expect(deadlines(page).getByText(/^California: file the commercial financing annual report by Mar 15, 20\d\d$/)).toBeVisible();
++  });
++});
++
++test("the manifest is served without a session, its icons resolve, and Chromium can install the app", async ({ page, request }) => {
++  const response = await request.get("/manifest.webmanifest", { maxRedirects: 0 });
++  expect(response.status()).toBe(200);
++  expect(response.headers()["content-type"]).toContain("application/manifest+json");
++  const manifest = (await response.json()) as { name: string; start_url: string; display: string; icons: { src: string; sizes: string; purpose: string }[] };
++  expect([manifest.name, manifest.start_url, manifest.display]).toEqual(["Trifecta", "/", "standalone"]);
++  for (const icon of manifest.icons) {
++    const file = await request.get(icon.src, { maxRedirects: 0 });
++    expect(file.status(), icon.src).toBe(200);
++    expect(file.headers()["content-type"], icon.src).toBe("image/png");
++    const png = await file.body();
++    expect([png.readUInt32BE(16), png.readUInt32BE(20)].join("x"), icon.src).toBe(icon.sizes);
++  }
++
++  await page.goto("/login");
++  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute("href", /^\/manifest\.webmanifest/);
++  const apple = await page.locator('link[rel="apple-touch-icon"]').getAttribute("href");
++  expect((await request.get(apple!, { maxRedirects: 0 })).status()).toBe(200);
++  // what Chrome checks before it offers to install (no service worker is needed since Chrome 108 on Android and 112 on desktop)
++  const cdp = await page.context().newCDPSession(page);
++  const { errors } = (await cdp.send("Page.getAppManifest")) as { errors: { message: string }[] };
++  expect(errors).toEqual([]);
++  const { installabilityErrors } = (await cdp.send("Page.getInstallabilityErrors")) as { installabilityErrors: { errorId: string }[] };
++  expect(installabilityErrors).toEqual([]);
++});
+diff --git a/tests/integration/deadlines.test.ts b/tests/integration/deadlines.test.ts
+new file mode 100644
+index 0000000..458e3fb
+--- /dev/null
++++ b/tests/integration/deadlines.test.ts
+@@ -0,0 +1,67 @@
++// State deadlines (engine Task 90) against the local Supabase: the database's deadlines are the ones in state-rules.json, and with a fixed
++// clock the job alerts each owner 60, 30 and 7 days before Texas's registration date, once per mark, makes one task for the first owner,
++// and stops once an owner records the registration.
++import { randomUUID } from "node:crypto";
++import { afterAll, beforeAll, expect, test } from "vitest";
++import { STATE_DEADLINES } from "@/lib/funding/deadlines";
++import { stateName } from "@/lib/funding/rules";
++import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
++
++const admin = localAdmin();
++const stamp = randomUUID().slice(0, 8);
++let fx: Fixture;
++let first: Member;
++let second: Member;
++let clientId = 0;
++
++const run = (today: string) =>
++  (superuserQuery(`select private.state_deadline_alerts('${today}', ${Number(clientId)}) as n`)[0] as { n: number }).n;
++const alerts = async (member: Member) =>
++  ok(await member.client.from("notifications").select("text, link").eq("client_id", clientId).like("engine_key", "deadline:%").order("id"), "read the alerts");
++
++beforeAll(async () => {
++  fx = await Fixture.create(admin);
++  clientId = ok(
++    await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Deadlines ${stamp}`, pack_key: "funding", timezone: "America/Chicago" }).select("id").single(),
++    "make a funding client",
++  ).id;
++  first = await fx.member("owner");
++  second = await fx.member("owner");
++});
++
++afterAll(async () => {
++  await fx?.cleanup();
++});
++
++test("the database holds exactly the deadlines of state-rules.json", async () => {
++  const stored = superuserQuery(
++    "select state, state_name, kind, what, due_on::text as due_on, every_year, if_registered, applies_to, source_url from private.state_deadlines order by state",
++  );
++  const expected = STATE_DEADLINES.map((d) => ({ ...d, state_name: stateName(d.state) })).sort((a, b) => a.state.localeCompare(b.state));
++  expect(stored).toEqual(expected);
++});
++
++test("alerts at 60, 30 and 7 days with a fixed clock, one task, and none once marked done", async () => {
++  const TEXAS = "Texas: register your business with the state by Dec 31, 2026";
++  expect(run("2026-10-31")).toBe(0); // 61 days before
++  expect(run("2026-11-01")).toBe(2); // 60 days: each owner
++  expect(run("2026-11-01")).toBe(0); // the next hourly run
++  expect(run("2026-11-20")).toBe(0); // between marks
++  expect(run("2026-12-01")).toBe(2); // 30 days
++  expect(run("2026-12-24")).toBe(2); // 7 days
++  expect(run("2026-12-27")).toBe(0);
++  for (const owner of [first, second])
++    expect(await alerts(owner)).toEqual(
++      ["60 days left.", "30 days left.", "7 days left."].map((left) => ({ text: `${TEXAS}. ${left}`, link: `/clients/${clientId}/funding` })),
++    );
++  const tasks = ok(await admin.from("tasks").select("title, assignee_user_id").eq("client_id", clientId).like("engine_key", "deadline:%"), "read the tasks");
++  expect(tasks).toEqual([{ title: TEXAS, assignee_user_id: first.id }]);
++
++  // the second owner records the registration (what "Mark as done" writes): the line goes, and so do the alerts
++  ok(await second.client.from("registrations").insert({ client_id: clientId, state: "TX", kind: "sales_based_broker", status: "active" }).select("id"), "mark it done");
++  const lines = ok(await first.client.rpc("state_deadlines_due", { p_client_id: clientId, p_today: "2026-12-30" }), "read the lines");
++  expect(lines.map((l) => l.state)).toEqual(["CA"]);
++  expect(run("2026-12-30")).toBe(0);
++  const done = ok(await admin.from("registrations").select("updated_by").eq("client_id", clientId).eq("state", "TX").single(), "read the record");
++  expect(done.updated_by).toBe(second.id);
++});
+diff --git a/tests/integration/payments-authorizenet.test.ts b/tests/integration/payments-authorizenet.test.ts
+index 510a03f..17f69e5 100644
+--- a/tests/integration/payments-authorizenet.test.ts
++++ b/tests/integration/payments-authorizenet.test.ts
+@@ -228,21 +228,21 @@ test("the pay page makes a fresh hosted token at click time and contains no card
+   // every click asks for a new token (each lives 15 minutes)
+   await pageOf(link.token, "POST");
+   expect(apiCalls(s.account, "getHostedPaymentPageRequest")).toHaveLength(2);
+ 
+   // the return page thanks and never marks anything paid
+   const back = await pageOf(link.token, "GET", "?done=1");
+   expect(back.html).toContain("is being confirmed");
+   expect(await invoiceRow(link.id)).toEqual({ status: "open", amount_paid_cents: 0 });
+   // a changed token, a voided invoice: the same 404 words, nothing asked
+   const calls = anet.requests.length;
+-  expect((await pageOf(`${link.token.slice(0, -1)}A`, "POST")).status).toBe(404);
++  expect((await pageOf(`${link.token.slice(0, -1)}${link.token.endsWith("A") ? "B" : "A"}`, "POST")).status).toBe(404); // always a changed token
+   ok(await admin.from("invoices").update({ status: "void" }).eq("id", link.id).select("id"), "void it");
+   expect((await pageOf(link.token, "POST")).status).toBe(404);
+   const voidedReturn = await pageOf(link.token, "GET", "?done=1"); // review M3: no thanks for a void invoice
+   expect(voidedReturn.status).toBe(404);
+   expect(voidedReturn.html).toContain("This payment link is no longer active.");
+   expect(anet.requests.length).toBe(calls);
+ });
+ 
+ test("a signed payment is re-fetched, recorded once on our own reference, and pays the invoice and wins the deal", async () => {
+   const s = await shop("Anet paid");
+diff --git a/tests/unit/design/manifest.test.ts b/tests/unit/design/manifest.test.ts
+new file mode 100644
+index 0000000..340a70b
+--- /dev/null
++++ b/tests/unit/design/manifest.test.ts
+@@ -0,0 +1,42 @@
++import { readFileSync } from "node:fs";
++import { expect, test } from "vitest";
++import manifest from "@/app/manifest";
++
++// The install manifest (engine Task 90): its colours are the light theme's design tokens, its icons the Trifecta mark in the sizes
++// installers ask for.
++const css = readFileSync(new URL("../../../src/app/globals.css", import.meta.url), "utf8");
++const root = /:root(?:,\s*\.light)?\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
++const token = (name: string) => new RegExp(`--${name}\s*:\s*([^;]+);`).exec(root)?.[1]?.trim() ?? "";
++
++/** `oklch(L C H)` -> `#rrggbb` (CSS Color 4: OKLCH -> OKLab -> linear sRGB -> sRGB, clamped). */
++function hex(color: string): string {
++  const m = /^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\)$/.exec(color);
++  if (!m) throw new Error(`not a plain oklch(L C H) color: ${color}`);
++  const [L, C, H] = [Number(m[1]), Number(m[2]), (Number(m[3]) * Math.PI) / 180];
++  const [a, b] = [C * Math.cos(H), C * Math.sin(H)];
++  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
++  const mm = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
++  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
++  const linear = [4.0767416621 * l - 3.3077115913 * mm + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * mm - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * mm + 1.707614701 * s];
++  return `#${linear
++    .map((x) => Math.min(1, Math.max(0, x)))
++    .map((x) => Math.round((x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055) * 255).toString(16).padStart(2, "0"))
++    .join("")}`;
++}
++
++test("the manifest's colours are the --primary and --background tokens", () => {
++  const m = manifest();
++  expect(m.theme_color).toBe(hex(token("primary")));
++  expect(m.background_color).toBe(hex(token("background")));
++});
++
++test("Trifecta, standalone from /, with 192 and 512 icons and a maskable one", () => {
++  const m = manifest();
++  expect([m.name, m.short_name, m.start_url, m.display]).toEqual(["Trifecta", "Trifecta", "/", "standalone"]);
++  expect(m.icons?.map((i) => `${i.sizes} ${i.purpose}`)).toEqual(["192x192 any", "512x512 any", "512x512 maskable"]);
++  for (const icon of m.icons ?? []) {
++    const png = readFileSync(`public${icon.src}`);
++    expect([png.readUInt32BE(16), png.readUInt32BE(20)].join("x"), icon.src).toBe(icon.sizes);
++  }
++  expect(JSON.stringify(m)).not.toContain("Credit Solutions");
++});
+diff --git a/tests/unit/funding/deadlines.test.ts b/tests/unit/funding/deadlines.test.ts
+new file mode 100644
+index 0000000..154cda6
+--- /dev/null
++++ b/tests/unit/funding/deadlines.test.ts
+@@ -0,0 +1,68 @@
++import { readFileSync } from "node:fs";
++import { describe, expect, test } from "vitest";
++import { deadlineLine, deadlineText, parseDeadlines, renewsAfter, STATE_DEADLINES } from "@/lib/funding/deadlines";
++
++// State deadlines (engine Task 90): every date is in state-rules.json, with the official source the research read it from; nothing is
++// invented. Each date below is checked against the research's own words.
++const research = readFileSync("docs/research/funding/compliance-and-data.md", "utf8");
++
++describe("state deadlines from state-rules.json", () => {
++  test("the five dated duties the file holds, in its order", () => {
++    expect(STATE_DEADLINES.map((d) => [d.state, d.kind, d.due_on ?? d.every_year, d.if_registered])).toEqual([
++      ["CA", "annual_report", "03-15", false],
++      ["VA", "sales_based_broker", "09-15", true],
++      ["CT", "sales_based_broker", "09-15", true],
++      ["MO", "commercial_broker", "01-31", true],
++      ["TX", "sales_based_broker", "2026-12-31", false],
++    ]);
++  });
++
++  test("every deadline has an official https source the research cites, and its date in the research's words", () => {
++    for (const d of STATE_DEADLINES) {
++      expect(d.source_url, d.state).toMatch(/^https:\/\//);
++      expect(research, d.state).toContain(d.source_url);
++    }
++    expect(research).toContain("Providers and brokers register with the OCCC through NMLS by 2026-12-31");
++    expect(research).toContain("Covered providers that offer commercial financing file an annual report by March 15 (10 CCR 1062)");
++    expect(research).toContain("Registration lapses if the annual $500 is not paid by Sept 15.");
++    expect(research).toContain("Providers and brokers register with the Banking Commissioner through NMLS ($1,000 initial, $500 annual by Sept 15)");
++    expect(research).toContain("Brokers register with the Division of Finance ($100 initial, $50 renewal by Jan 31)");
++  });
++
++  test("a deadline without a source, or without exactly one date, is refused", () => {
++    const rule = (deadline: Record<string, unknown>) => [{ state: "TX", deadlines: [deadline] }];
++    const good = { kind: "sales_based_broker", what: "register", due_on: "2026-12-31", source_url: "https://example.gov/x" };
++    expect(parseDeadlines(rule(good))).toHaveLength(1);
++    expect(() => parseDeadlines(rule({ ...good, source_url: undefined }))).toThrow();
++    expect(() => parseDeadlines(rule({ ...good, source_url: "http://example.gov/x" }))).toThrow();
++    expect(() => parseDeadlines(rule({ ...good, every_year: "12-31" }))).toThrow();
++    expect(() => parseDeadlines(rule({ ...good, due_on: undefined }))).toThrow();
++    expect(() => parseDeadlines(rule({ ...good, kind: "something_else" }))).toThrow();
++    expect(() => parseDeadlines(rule({ ...good, due_on: undefined, every_year: "13-01" }))).toThrow();
++  });
++
++  test("plain words: Texas: register your business with the state by Dec 31, 2026", () => {
++    expect(deadlineText({ state: "TX", what: "register your business with the state" }, "2026-12-31")).toBe(
++      "Texas: register your business with the state by Dec 31, 2026",
++    );
++  });
++
++  test("a yearly duty marked done is next due a year later; a one-time one has no renewal date", () => {
++    const yearly = STATE_DEADLINES.find((d) => d.state === "VA")!;
++    const once = STATE_DEADLINES.find((d) => d.state === "TX")!;
++    expect(renewsAfter(yearly, "2027-09-15")).toBe("2028-09-15");
++    expect(renewsAfter(once, "2026-12-31")).toBeNull();
++  });
++});
++
++test("an HQ line: past due only once its day is over; Agency HQ names the client", () => {
++  const row = {
++    client_id: 7, client_name: "Trifecta Funding", state: "TX", state_name: "Texas", kind: "sales_based_broker", what: "register your business with the state",
++    due_on: "2026-12-31", applies_to: null, source_url: "https://occc.texas.gov/industry/regulated-lenders/commercial-sales-based-finance/",
++  };
++  expect(deadlineLine(row, { today: "2026-12-31", canMark: true, named: false })).toEqual({
++    clientId: 7, clientName: null, state: "TX", stateName: "Texas", kind: "sales_based_broker", text: "Texas: register your business with the state by Dec 31, 2026",
++    pastDue: false, appliesTo: null, sourceUrl: row.source_url, canMark: true,
++  });
++  expect(deadlineLine(row, { today: "2027-01-01", canMark: false, named: true })).toMatchObject({ clientName: "Trifecta Funding", pastDue: true, canMark: false });
++});
+diff --git a/tests/unit/proxy-matcher.test.ts b/tests/unit/proxy-matcher.test.ts
+index 1d588ef..e7671a7 100644
+--- a/tests/unit/proxy-matcher.test.ts
++++ b/tests/unit/proxy-matcher.test.ts
+@@ -32,38 +32,41 @@ test.each([
+   "/invoices",
+   "/payx", // only /pay/ itself skips the proxy (Task 41)
+   "/payments",
+   "/settings",
+   "/api/engines",
+   "/api/hooksx",
+   "/users",
+   "/reports",
+   "/rx",
+   "/api/errorsx",
++  "/manifest.webmanifestx",
++  "/clients/manifest.webmanifest.json",
+   "/api/errors/x",
+   "/api/oauth/google/callback", // the OAuth callback needs the member's session: the state is bound to it (Task 20)
+ ])("%s goes through the proxy", (path) => {
+   expect(gated(path)).toBe(true);
+ });
+ 
+ test.each([
+   "/api/errors", // browser error reports (Task 89): also from the public link pages, which have no session
+   "/api/worker",
+   "/api/worker/run",
+   "/api/vault/dispose", // the disposal job's endpoint: pg_cron calls it with the worker secret
+   "/login",
+   "/mfa",
+   "/mfa/enroll",
+   "/auth/confirm",
+   "/_next/static/x.js",
+   "/_next/image",
+   "/favicon.ico",
++  "/manifest.webmanifest", // the install manifest (Task 90): fetched without cookies
+   "/logo.png",
+   "/images/hero.webp",
+   "/p/abc", // a proposal link and its view action run as anon, with no session
+   "/p",
+   "/d/tok", // a document link and its routes run with no session (the service role, through the token)
+   "/d/tok/files",
+   "/d/tok/files/12",
+   "/d",
+   "/s/tok", // a signer link and its routes run with no session (the service role, through the token; Task 84a)
+   "/s/tok/sign",
