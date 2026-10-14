@@ -54,6 +54,9 @@ const ALLOWED = [
   // Task 31 (EF13): a review reply is posted with the client's Google token and saved with review_replied, through scopedDb, only after the
   // member's own session read the review (row-level security) and requireClientAdmin passed
   "src/lib/actions/reviews.ts",
+  // Task 38 (EF13): "Send a message" on the contact page. The member's own session reads the contact and its client (row-level security,
+  // aal2) first; only then do message_begin, the send and message_finish run with the service role, through scopedDb
+  "src/lib/actions/messages.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 

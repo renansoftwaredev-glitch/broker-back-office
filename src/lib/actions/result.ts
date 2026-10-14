@@ -2,7 +2,8 @@
 // fieldErrors maps an input path ("name", "location.phone") to a message for that field.
 export type ActionResult<T> =
   | { ok: true; data: T }
-  | { ok: false; error: string; fieldErrors?: Record<string, string> };
+  // emailInstead: a refused text whose email may go now (Task 38); the form offers "Send it by email" in one click
+  | { ok: false; error: string; fieldErrors?: Record<string, string>; emailInstead?: boolean };
 
 type Failure = Extract<ActionResult<never>, { ok: false }>;
 

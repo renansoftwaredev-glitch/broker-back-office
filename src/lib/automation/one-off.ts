@@ -1,0 +1,246 @@
+// One-off customer messages (engine Task 38): a member's "Send a message" and "Request a payment" on the contact page. The same order as a
+// workflow's send (step.ts sendMessage, EF7): the copy rules on the authored text (status-only clients), the placeholders, the content gate
+// on the rendered text, then message_begin (the contact's send lock and the send gate, with no run), the first text's name and STOP line,
+// the send to the address the gate checked, and message_finish (the timeline line and team.replied). The text sent is the one rendered
+// here, never messages.body (the stored copy is masked, and for a status-only client's payment request it leaves out the link and amount,
+// EN10). Reads go through the member's own session (row-level security, aal2); only message_begin, the send and message_finish use the
+// service role, through the scopedDb the caller gives.
+import "server-only";
+import { dbFailure, fail } from "@/lib/actions/common";
+import type { ActionResult } from "@/lib/actions/result";
+import { type EmailSender, emailSenderFor } from "@/lib/connectors/email";
+import { type SmsSender, smsSenderFor } from "@/lib/connectors/sms";
+import { recordCarrierOptOut } from "@/lib/connectors/twilio/sms";
+import type { Json, Tables } from "@/lib/database.types";
+import { formatDateTime } from "@/lib/format";
+import type { createServerSupabase } from "@/lib/supabase/server";
+import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { clientCopyProblem, contentCheck, isStatusOnly } from "./content";
+import { reasonText } from "./describe";
+import { classify, DbError, ProviderError } from "./errors";
+import { connectionProviders } from "./needs";
+import { type PlaceholderContext, renderText } from "./placeholders";
+import { connectionFailed } from "./step";
+
+type Supabase = Awaited<ReturnType<typeof createServerSupabase>>;
+type Channel = "sms" | "email";
+
+const SMS_MAX = 1_600;
+// Texts the gate holds or blocks whose email may go now: the email has no quiet hours and its own consent rules
+const HOLD_EMAIL_OK = new Set(["QUIET_HOURS", "CAP_SMS", "CAP_MARKETING", "ZONE_NEEDED"]);
+
+/** The contact and its client as the member's own session reads them; null when the member does not reach the contact. */
+export type Recipient = {
+  clientId: number;
+  contactId: number;
+  client: { name: string; timezone: string; booking_url: string | null; review_url: string | null; pack_key: string | null; demo: boolean };
+  contact: { first_name: string | null; last_name: string | null; email: string | null };
+  location: { phone: string | null; address: string | null } | null;
+  settings: Tables<"messaging_settings"> | null;
+};
+
+export async function readRecipient(supabase: Supabase, contactId: number): Promise<Recipient | null> {
+  const { data: contact, error } = await supabase.from("contacts").select("client_id, first_name, last_name, email").eq("id", contactId).maybeSingle();
+  if (error) throw new DbError("read the contact", error.code);
+  if (!contact) return null;
+  const clientId = contact.client_id;
+  const [client, location, settings] = await Promise.all([
+    supabase.from("clients").select("name, timezone, booking_url, review_url, pack_key, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).maybeSingle(),
+    supabase.from("locations").select("phone, address").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
+    supabase.from("messaging_settings").select("*").eq("client_id", clientId).maybeSingle(),
+  ]);
+  for (const [what, result] of [["the client", client], ["its location", location], ["its sending rules", settings]] as const) {
+    if (result.error) throw new DbError(`read ${what}`, result.error.code);
+  }
+  if (!client.data) return null;
+  const { agencies, ...rest } = client.data;
+  return {
+    clientId,
+    contactId,
+    client: { ...rest, demo: agencies?.is_demo === true },
+    contact: { first_name: contact.first_name?.trim() || null, last_name: contact.last_name?.trim() || null, email: contact.email?.trim() || null },
+    location: location.data ?? null,
+    settings: settings.data ?? null,
+  };
+}
+
+/** readRecipient for a server action: "Contact not found." when the member does not reach it, a database failure in words. */
+export async function recipientOf(supabase: Supabase, contactId: number): Promise<Recipient> {
+  let to: Recipient | null;
+  try {
+    to = await readRecipient(supabase, contactId);
+  } catch (error) {
+    throw dbFailure({ code: error instanceof DbError ? error.code : undefined }, "read the contact");
+  }
+  if (!to) throw fail("Contact not found.");
+  return to;
+}
+
+export type OneOff = {
+  channel: Channel;
+  subject: string; // email only
+  body: string; // authored: placeholders allowed, the same renderer as workflows
+  requestId: string;
+  userId: string;
+  // values the caller holds for this message only, read as {{event.<name>}} and {{invoice.pay_link}} (vars.pay_link); `masked` replaces
+  // them in the stored copy
+  values?: Record<string, string>;
+  masked?: Record<string, string>;
+  contentClass?: "status"; // a status-only client's text (gate 2a): a status message
+};
+
+/** sent: the sender took it (demo: a demo agency, nothing sent); a lost outcome is `unknown`. */
+export type OneOffResult =
+  | { ok: true; status: string; messageId: number }
+  | { ok: false; code: string; key?: string; until?: string; emailInstead: boolean };
+
+const refused = (code: string, extra: { key?: string; until?: string; emailInstead?: boolean } = {}): OneOffResult => ({ ok: false, code, emailInstead: false, ...extra });
+
+function context(to: Recipient, values: Record<string, string>): PlaceholderContext {
+  const { client } = to;
+  return {
+    client: { name: client.name, timezone: client.timezone, booking_url: client.booking_url, review_url: client.review_url },
+    location: to.location,
+    contact: to.contact,
+    opportunity: null,
+    appointment: null,
+    invoice: null,
+    owner: null,
+    drafts: {},
+    event: values,
+    vars: values,
+    links: { review: null, unsubscribe: null }, // a run's own links; a one-off message has none
+  };
+}
+
+// Subject and body filled in; the first failure is the answer.
+function render(texts: { subject: string; body: string }, ctx: PlaceholderContext) {
+  const out = { subject: "", body: "" };
+  for (const field of ["subject", "body"] as const) {
+    const rendered = renderText(texts[field], ctx);
+    if (!rendered.ok) return rendered;
+    out[field] = rendered.text;
+  }
+  return { ok: true as const, ...out };
+}
+
+/** One customer message now, or the reason it cannot go. `senders`: tests hand in their own. */
+export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, senders: { sms?: SmsSender | null; email?: EmailSender | null } = {}): Promise<OneOffResult> {
+  const { channel } = message;
+  const texts = { subject: channel === "email" ? message.subject : "", body: message.body };
+  const statusOnly = isStatusOnly(to.client.pack_key);
+  if (statusOnly && Object.values(texts).some((text) => clientCopyProblem(text))) return refused("CLIENT_COPY_CLAIM");
+  const values = message.values ?? {};
+  const out = render(texts, context(to, values));
+  if (!out.ok) return refused(out.code, { key: out.key });
+  const stored = message.masked ? render(texts, context(to, { ...values, ...message.masked })) : out;
+  if (!stored.ok) return refused(stored.code, { key: stored.key });
+  const gate = { channel, purpose: "transactional" as const, firstSms: false, businessName: to.client.name };
+  for (const text of [out.subject, out.body]) {
+    const check = contentCheck(text, gate);
+    if (!check.ok) return refused(check.code);
+  }
+  if (channel === "sms" && out.body.length > SMS_MAX) return refused("TEXT_TOO_LONG");
+
+  const { settings, client } = to;
+  const provider = (channel === "email" ? settings?.email_provider : settings?.sms_provider) ?? null;
+  const sms = channel === "sms" ? (senders.sms ?? smsSenderFor(db, settings)) : null;
+  const email = channel === "email" ? (senders.email ?? emailSenderFor(db, settings)) : null;
+  if (!client.demo && (!provider || (channel === "email" ? !email : !sms))) return refused("CONNECTION_MISSING", { emailInstead: channel === "sms" });
+
+  const send = {
+    channel,
+    purpose: "transactional",
+    ...(statusOnly && channel === "sms" && { content_class: message.contentClass ?? "status" }),
+    provider: provider ?? "demo",
+    subject: channel === "email" ? stored.subject : null,
+    body: stored.body,
+    request_id: message.requestId,
+    user_id: message.userId,
+  };
+  const { data, error } = await db.rpc("message_begin", { p_contact_id: to.contactId, p_send: send as Json });
+  if (error) throw new DbError("check the sending rules", error.code);
+  const begun = data as { go?: boolean; existing?: string; message_id?: number; first_sms?: boolean; to?: string; decision?: string; reason?: string; until?: string; fallback?: string };
+  if (begun.existing) return begun.existing === "failed" ? refused("ALREADY_FAILED") : { ok: true, status: begun.existing, messageId: begun.message_id! };
+  if (!begun.go) {
+    const reason = begun.reason ?? "GATE_ERROR";
+    const offer = channel === "sms" && (begun.decision === "hold" ? HOLD_EMAIL_OK.has(reason) : begun.fallback === "email");
+    return refused(reason, { until: begun.decision === "hold" ? begun.until : undefined, emailInstead: offer });
+  }
+  const messageId = begun.message_id!;
+
+  // the contact's first text gets the business name and the STOP line, in the sent text and the stored copy alike
+  let body = out.body;
+  if (channel === "sms" && begun.first_sms) {
+    const first = contentCheck(body, { ...gate, firstSms: true });
+    const keep = contentCheck(stored.body, { ...gate, firstSms: true });
+    if (first.ok) body = first.text;
+    if (keep.ok && keep.text !== stored.body) {
+      const { error: updateError } = await db.update("messages", { body: keep.text }).eq("id", messageId);
+      if (updateError) throw new DbError("record the text", updateError.code);
+    }
+  }
+  if (channel === "sms" && body.length > SMS_MAX) return finish(db, messageId, "failed", null, "TEXT_TOO_LONG");
+
+  let providerId: string;
+  try {
+    if (client.demo) providerId = "demo";
+    else if (email) providerId = (await email.send({ clientId: to.clientId, to: String(begun.to), subject: out.subject, body, idempotencyKey: `trifecta-message-${message.requestId}` })).providerId;
+    else providerId = (await sms!.send({ clientId: to.clientId, to: String(begun.to), body, messageId })).providerId;
+  } catch (failure) {
+    const code = failure instanceof ProviderError && /^[A-Z0-9_]{1,64}$/.test(failure.code) ? failure.code : "UNEXPECTED";
+    console.error("one-off message: the provider call failed", { code, clientId: to.clientId, messageId });
+    // the recipient opted out of texts at the carrier (Twilio's 21610): the number is suppressed, so the gate blocks it next time
+    if (code === "TWILIO_21610") await recordCarrierOptOut(db, to.contactId, String(begun.to)).catch(() => console.error("one-off message: an opt-out was not recorded", { clientId: to.clientId }));
+    const kind = classify(failure, "at_most_once");
+    if (kind === "auth") {
+      const { error: markError } = await connectionFailed(db, connectionProviders([channel === "email" ? "email_provider" : "sms_provider"], settings)[0]!, code);
+      if (markError) console.error("one-off message: the connection was not marked", { clientId: to.clientId });
+    }
+    // only a send that may have gone is unknown, and it is never sent again; anything else was refused, so nothing went
+    return finish(db, messageId, kind === "unknown" ? "unknown" : "failed", null, kind === "auth" ? "CONNECTION_INVALID" : code);
+  }
+  return finish(db, messageId, "sent", providerId, null);
+}
+
+async function finish(db: ScopedDb, messageId: number, status: "sent" | "failed" | "unknown", providerRef: string | null, code: string | null): Promise<OneOffResult> {
+  const { error } = await db.rpc("message_finish", { p_message_id: messageId, p_status: status, p_provider_ref: providerRef as string, p_error_code: code as string });
+  if (error) throw new DbError("record the message", error.code);
+  if (status === "sent") return { ok: true, status: providerRef === "demo" ? "demo" : "sent", messageId };
+  if (status === "unknown") return refused("SEND_UNKNOWN", { key: code ?? undefined });
+  return code === "CONNECTION_INVALID" || code === "TEXT_TOO_LONG" ? refused(code) : refused("SEND_FAILED", { key: code ?? undefined });
+}
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const MESSAGE_WORDS: Record<string, string> = {
+  CONNECTION_MISSING: "No account is connected to send this. An owner can connect one in Settings, Connections.",
+  CONNECTION_INVALID: "The account that sends this needs to be connected again. An owner can do it in Settings, Connections.",
+  ALREADY_FAILED: "This message was not sent. Close the form and open it again to send a new one.",
+};
+
+/** A refused one-off message in words, with the email offer for a text. */
+export function oneOffWords(result: Extract<OneOffResult, { ok: false }>, channel: Channel, timeZone: string): string {
+  const what = channel === "sms" ? "text" : "email";
+  let words: string;
+  if (result.code === "SEND_UNKNOWN") words = `It is not known whether the ${what} was sent (${reasonText(result.key)}). Check the timeline before you send it again.`;
+  else if (Object.hasOwn(MESSAGE_WORDS, result.code)) words = MESSAGE_WORDS[result.code]!;
+  else if (result.code === "NO_CONSENT") words = `This contact has not agreed to ${channel === "sms" ? "texts" : "email"}.`;
+  else if (result.until) words = `${capital(reasonText(result.code))}, so it cannot go now. It can go ${formatDateTime(result.until, timeZone)}.`;
+  else if (result.key && (result.code === "MISSING_VALUE" || result.code === "UNKNOWN_PLACEHOLDER")) words = `${capital(reasonText(result.code))}: {{${result.key}}}.`;
+  else if (result.code === "SEND_FAILED") words = `The ${what} was not sent: ${reasonText(result.key)}.`;
+  else words = `${capital(reasonText(result.code))}.`;
+  return result.emailInstead ? `${words} Send it by email instead?` : words;
+}
+
+/** sendOneOff as a server action's answer: the message's id and status, or the refusal in words (a database failure as dbFailure says). */
+export async function oneOffAction(db: ScopedDb, to: Recipient, message: OneOff): Promise<ActionResult<{ message_id: number; status: string }>> {
+  let result: OneOffResult;
+  try {
+    result = await sendOneOff(db, to, message);
+  } catch (error) {
+    if (error instanceof DbError) return dbFailure({ code: error.code }, "send the message").result;
+    throw error;
+  }
+  if (result.ok) return { ok: true, data: { message_id: result.messageId, status: result.status } };
+  return { ok: false, error: oneOffWords(result, message.channel, to.client.timezone), ...(result.emailInstead && { emailInstead: true }) };
+}

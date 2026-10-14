@@ -6,6 +6,7 @@
 import { z } from "zod";
 import { isStatusOnly } from "@/lib/automation/content";
 import { DbError, ProviderError } from "@/lib/automation/errors";
+import { oneOffAction, recipientOf } from "@/lib/automation/one-off";
 import { MAX_VALUE_CENTS, formatMoney, toCents } from "@/lib/money";
 import { PAYMENT_PROVIDERS, PROVIDER_NAMES } from "@/lib/payments/capabilities";
 import { paymentProvidersFor, paymentRegistry } from "@/lib/payments/provider";
@@ -17,6 +18,7 @@ import type { ActionResult } from "./result";
 const CREDIT_REPAIR_HOLD = "Credit repair billing is not available yet."; // EN7
 const NO_MONEY = "Only owners, admins and staff with the money permission can see and change this client's invoices.";
 const NOT_CONNECTED = "The default payment provider is not connected. Choose one in Settings → Payments.";
+const NO_LINKS = "Connect a payment provider to send a payment link."; // EF35: Manual makes no link
 
 // Dollars as typed ("1,250.50", "$500") to cents above zero.
 const dollars = z
@@ -151,6 +153,89 @@ async function hostInvoice(
       throw fail(`${name} access was removed. Connect it again on the Connections page, then select Make the invoice again with the same details.`);
     throw fail(`${name} may have made this invoice, so it is kept as a draft. Select Make the invoice again with the same details to finish it.`);
   }
+}
+
+// ---------------------------------------------------------------- text-to-pay (Task 38)
+
+const requestSchema = z.object({
+  contact_id: recordId("Choose a contact"),
+  amount: dollars,
+  description: requiredText("Enter what it is for", 200),
+  channel: z.enum(["sms", "email"], "Choose text or email"),
+  request_id: z.uuid("Open the form again"),
+});
+
+/**
+ * "Request a payment": a link from the client's default provider for the amount, kept as the contact's payment-link invoice, sent now by
+ * text or email through the send gate (oneOffAction). request_id, the form's UUID, is the provider's idempotency key and the message's, so a
+ * double click (or "Send it by email" after a refused text) makes one link and one message. A credit-repair client is refused before any
+ * provider call (EN7); a funding client's needs the money power (EN10), and its stored copy leaves out the link and the amount; Manual
+ * makes no link (EF35).
+ */
+export async function requestPayment(input: { contact_id: number; amount: string; description: string; channel: "sms" | "email"; request_id: string }): Promise<ActionResult<{ message_id: number; status: string }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(requestSchema, input);
+    const to = await recipientOf(supabase, data.contact_id);
+    const pack = to.client.pack_key;
+    if (pack === "credit-repair") throw fail(CREDIT_REPAIR_HOLD);
+    const statusOnly = isStatusOnly(pack);
+    if (statusOnly) {
+      const { data: powers, error } = await supabase.rpc("client_powers", { p_client_id: to.clientId });
+      if (error) throw dbFailure(error, "check your access");
+      if (!powers?.[0]?.money) throw fail(NO_MONEY);
+    }
+    const db = scopedDb(createAdminSupabase(), to.clientId);
+    let provider;
+    try {
+      provider = await paymentRegistry.forClient(db, pack);
+    } catch (error) {
+      throw dbFailure({ code: error instanceof DbError ? error.code : undefined }, "read the payment settings");
+    }
+    if (provider?.key === "manual") throw fail(NO_LINKS);
+    if (!provider) throw fail(NOT_CONNECTED);
+    const name = [to.contact.first_name, to.contact.last_name].filter(Boolean).join(" ") || null;
+    let link: { providerInvoiceId: string; url: string };
+    try {
+      link = await provider.createLink({ clientId: to.clientId, db }, { amountCents: data.amount, description: data.description, contact: { email: to.contact.email, name } }, `pay-request:${to.clientId}:${data.request_id}`);
+    } catch (failure) {
+      const code = failure instanceof ProviderError ? failure.code : "UNEXPECTED";
+      console.error("text-to-pay: no link", { code, clientId: to.clientId });
+      if (code === "CONNECTION_MISSING") throw fail(NOT_CONNECTED);
+      if (code === "STRIPE_DEAUTHORIZED" || code === "STRIPE_DISCONNECTING") throw fail(`${PROVIDER_NAMES[provider.key]} access was removed. Connect it again on the Connections page.`);
+      throw fail(`${PROVIDER_NAMES[provider.key]} did not make the payment link. Please try again.`);
+    }
+    // the link is the contact's payment-link invoice (as the workflow step keeps it, EN160a): found again on a repeat, never doubled
+    const { data: kept, error: keptError } = await db.select("invoices", "id").eq("provider", provider.key).eq("provider_invoice_id", link.providerInvoiceId).maybeSingle();
+    if (keptError) throw dbFailure(keptError, "keep the payment link");
+    if (!kept) {
+      const { error } = await db.upsert(
+        "invoices",
+        { contact_id: data.contact_id, provider: provider.key, provider_invoice_id: link.providerInvoiceId, kind: "payment_link", status: "open", total_cents: data.amount, description: data.description, hosted_url: link.url, created_by: userId },
+        { onConflict: "client_id,provider,provider_invoice_id", ignoreDuplicates: true },
+      );
+      if (error) throw dbFailure(error, "keep the payment link");
+    }
+    const text =
+      data.channel === "sms"
+        ? `{{business.name}}: ${data.description}, {{event.amount}}. Pay here: {{invoice.pay_link}}`
+        : `Hello,
+
+Here is your payment link for ${data.description}: {{event.amount}}.
+
+Pay here: {{invoice.pay_link}}
+
+{{business.name}}`;
+    return oneOffAction(db, to, {
+      channel: data.channel,
+      subject: `Payment request: ${data.description}`,
+      body: text,
+      requestId: data.request_id,
+      userId,
+      values: { amount: formatMoney(data.amount), pay_link: link.url },
+      // EN10: staff without the money power read a funding client's messages, so the stored copy has neither the link nor the amount
+      masked: statusOnly ? { amount: "[amount]", pay_link: "[payment link]" } : undefined,
+    });
+  });
 }
 
 // ---------------------------------------------------------------- payments

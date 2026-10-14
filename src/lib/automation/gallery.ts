@@ -227,6 +227,7 @@ const EVENT_WORDS: Record<string, string> = {
   "appointment.reschedule_requested": "a request for a new time",
   "payment.disputed": "a dispute",
   "invoice.voided": "the invoice to be voided",
+  "team.replied": "a team member's answer",
 };
 
 /** A definition in sentences: each trigger's own sentence, and one line per step in order. A step with steps of its own says them in its
