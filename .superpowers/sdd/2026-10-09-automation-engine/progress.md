@@ -1031,3 +1031,4 @@ Task 89: re-review 2 Approved (task-89-re-review-2.md). I2-a, N1, N2, N3, M4 wor
 Task 89: complete (lane 2; comes onto feat with the next lane-2 rebase: its five migrations re-stamped after feat's newest, the stripe/connect route hunk resolved keeping main's apply(..., connection) plus the two watched lines)
 Lane 2: Task 93 dispatched; step 0 = rebase onto feat/automation-engine with the re-stamps.
 Task 38: fix round 1 DONE 8a5b6cb (no migration). test:db 4678/91, unit 4696/186, int 459/46, typecheck/lint/build clean, gen:types none, e2e 14, demo:reset. M2 untested by automation. Scoped re-review.
+Task 72 (R2, lane 1): brief and carries written; dispatch after Task 38's re-review.
