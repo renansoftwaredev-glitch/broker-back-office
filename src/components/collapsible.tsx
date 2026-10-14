@@ -9,7 +9,9 @@ const CloseContext = createContext<() => void>(() => {});
 // A form inside calls the function from useCloseCollapsible() once it has saved: the disclosure closes and focus returns to its summary.
 // By default it is a card of its own. `flat` is for one that already sits inside a card: no border, background, shadow or padding of its
 // own, just the summary and its content (the keyboard focus outline is the page's, drawn on the summary).
-export function Collapsible({ title, flat = false, children }: { title: string; flat?: boolean; children: ReactNode }) {
+// `label`, when given, is the summary's accessible name in place of its visible title (it must start with that title, WCAG 2.5.3): for many
+// disclosures with one short title in a list, such as each task's "Edit" (Task 86).
+export function Collapsible({ title, label, flat = false, children }: { title: string; label?: string; flat?: boolean; children: ReactNode }) {
   const details = useRef<HTMLDetailsElement>(null);
   const close = () => {
     if (details.current) details.current.open = false;
@@ -17,7 +19,7 @@ export function Collapsible({ title, flat = false, children }: { title: string; 
   };
   return (
     <details ref={details} className={flat ? "group" : "card group p-4"}>
-      <summary className={`flex cursor-pointer list-none items-center gap-2 font-medium [&::-webkit-details-marker]:hidden${flat ? " min-h-7 rounded-sm" : ""}`}>
+      <summary aria-label={label} className={`flex cursor-pointer list-none items-center gap-2 font-medium [&::-webkit-details-marker]:hidden${flat ? " min-h-7 rounded-sm" : ""}`}>
         <ChevronRight aria-hidden="true" className="size-4 shrink-0 group-open:rotate-90" />
         {title}
       </summary>

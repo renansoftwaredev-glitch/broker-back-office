@@ -302,13 +302,16 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await expect(owned.getByTitle(colleagueEmail)).toBeVisible(); // the email on hover
     await expect(owned).toContainText(`Owner: ${colleagueEmail}`); // and for a screen reader (the initials are hidden from it)
     await expect(card(page, "New Lead", failingDeal)).not.toContainText("Owner:"); // no owner, no badge
+    // the contact's timeline names the deal in front of its owner line
+    await open(page, contactUrl);
+    await expect(page.getByRole("region", { name: "Notes and timeline" })).toContainText(`${keyboardDeal}: Deal owner changed to ${colleagueEmail}`);
   });
 
   test("edits an open task's due date and assignee", async ({ page }) => {
     await open(page, contactUrl);
     const task = page.getByRole("region", { name: "Tasks" }).getByRole("listitem").filter({ hasText: "Order the filter" });
     await expect(task).toContainText(`Assigned to ${memberEmail}`);
-    await task.getByText("Edit", { exact: true }).click();
+    await task.getByLabel("Edit Order the filter", { exact: true }).click(); // each disclosure is named after its task
     await task.getByLabel(/^Due date/).fill("2026-12-03T08:30");
     await task.getByLabel("Assigned to").selectOption({ label: colleagueEmail });
     await task.getByRole("button", { name: "Save task" }).click();

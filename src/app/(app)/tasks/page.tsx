@@ -82,7 +82,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
                     {contact && task.contact_id && <AppLink href={`/clients/${task.client_id}/contacts/${task.contact_id}`} className="break-words">{contactName(contact)}</AppLink>}
                     {deal && task.opportunity_id && <AppLink href={`/clients/${task.client_id}/opportunities/${task.opportunity_id}`} className="break-words">{deal.name}</AppLink>}
                   </p>
-                  <Collapsible flat title="Edit">
+                  <Collapsible flat title="Edit" label={`Edit ${task.title}`}>
                     <TaskEditForm clientId={task.client_id} task={task} timeZone={client?.timezone ?? "UTC"} team={teams.get(task.client_id) ?? []} />
                   </Collapsible>
                 </div>

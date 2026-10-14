@@ -84,7 +84,7 @@ export function TaskList({ tasks, timeZone, empty, clientId, team }: { tasks: Ta
             <span className="meta">{task.done_at ? `Done ${when(task.done_at)}` : task.due_at ? `Due ${when(task.due_at)}` : "No due date"}</span>
             {!task.done_at && <span className="meta break-words">{assigned(task.assignee_user_id)}</span>}
             {!task.done_at && (
-              <Collapsible flat title="Edit">
+              <Collapsible flat title="Edit" label={`Edit ${task.title}`}>
                 <TaskEditForm clientId={clientId} task={task} timeZone={timeZone} team={team} />
               </Collapsible>
             )}
@@ -201,11 +201,14 @@ export function Timeline({
         const sent = activity.type === "sms" || activity.type === "email" ? messageText(body, messages) : null;
         const call = activity.type === "call" ? callLine(body, calls) : null;
         const signing = activity.type === "system" ? signingLine(body, signings, clientId) : null;
+        // a deal's owner line (Task 86) is led by the deal's name here, as a stage change is; the stored line never holds the name
+        const deal = activity.type === "system" && activity.opportunity_id ? dealNames.get(activity.opportunity_id) : undefined;
+        const stored = "text" in body && typeof body.text === "string" ? body.text : null;
         const text =
           signing?.text ??
           call?.text ??
           sent ??
-          ("text" in body && typeof body.text === "string" ? body.text : activity.type === "stage_change" ? stageChangeText(body, stageNames, dealNames.get(activity.opportunity_id ?? 0)) : "");
+          (stored !== null ? (deal && stored.startsWith("Deal owner") ? `${deal}: ${stored}` : stored) : activity.type === "stage_change" ? stageChangeText(body, stageNames, dealNames.get(activity.opportunity_id ?? 0)) : "");
         return (
           <li key={activity.id} className="min-w-0 rounded-md border p-3">
             <p className="meta">

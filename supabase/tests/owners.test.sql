@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(29);
+select plan(31);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -137,6 +137,21 @@ select is((select owner_user_id from search_contacts((select a from fx), 'kA', '
 select is((select owner_user_id from contacts where id = (select kb from fx)), null, 'the update S sent for a client they do not reach changed nothing');
 select lives_ok($$update contacts set owner_user_id = (select s0 from fx) where id = (select kb from fx)$$,
   'the engine and the server''s own code are not checked here (they check reach themselves)');
+
+-- a rule's own change of a task (the document reminder's recount, fired by a request's status) writes no "Task edited" line; a
+-- member's direct edit still does (above) (review I1)
+insert into document_links (client_id, contact_id, token_hash, expires_at) select a, ka, sha256('owners'::bytea), now() + interval '1 day' from fx;
+insert into tasks (client_id, contact_id, title) select a, ka, 'Reminder' from fx;
+select set_config('trifecta.link_reminder', (select max(id) from document_links)::text, true);
+update document_links set reminder_task_id = (select id from tasks where title = 'Reminder') where id = (select max(id) from document_links);
+select set_config('trifecta.link_reminder', '', true);
+insert into document_requests (client_id, link_id, kind, position, title, class)
+  select a, (select max(id) from document_links), 'document', 1, 'Bank statements', 'bank_statement' from fx;
+update document_requests set status = 'received' where title = 'Bank statements';
+select is((select title from tasks t join document_links l on l.reminder_task_id = t.id), 'Documents still missing: 0 of 1',
+  'the reminder recount retitled its task');
+select is((select count(*) from activities where body ->> 'text' like 'Task edited: Documents%'), 0::bigint,
+  'and wrote no "Task edited" line: nobody edited it');
 
 select * from finish();
 rollback;
