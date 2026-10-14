@@ -14,3 +14,5 @@
 **Tests:** pgTAP (migration of labels; depth ≤3; unique names per parent; delete-with-contents moves up and deletes no workflow; RLS by role; moving a workflow creates no version); unit (tree building, breadcrumbs, counts); e2e (create, rename, nest, drag a workflow in, keyboard Move to…, bulk move, delete with contents, phone selector; axe).
 
 **Rules:** no engine change; never re-create send_gate/call_record/health_check; migrations via `npx supabase migration new`, newest bodies, grants restated, no overloads.
+
+**First commit (from Task 95-3's re-review):** cut/copy of a whole line keeps its line break (apply the filler rule only when the selection reaches the end of the field; one e2e check); in an approval's timeout lane, a "Go back" to a step inside the lane reads "then stops"; the list's "n more ready-made workflows" excludes the agency-only template for clients that are not the agency's own.
