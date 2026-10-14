@@ -85,6 +85,12 @@ const NOT_REASONS: Record<string, string> = {
   PENDING: "Google's reviewReplyState, stored in reviews.reply_state; the Reviews page words it",
   REJECTED: "as above",
   PUT: "the HTTP method of Google's updateReply",
+  // Task 89: the names of the test-only base-URL overrides, read through testBase (test-override.ts); never a run's reason
+  GOOGLE_BASE_URL: "an environment variable's name",
+  RESEND_BASE_URL: "as above",
+  STRIPE_BASE_URL: "as above",
+  TWILIO_BASE_URL: "as above",
+  A2P_SITE_BASE_URL: "as above",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 

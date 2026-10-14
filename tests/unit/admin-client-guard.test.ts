@@ -63,6 +63,9 @@ const ALLOWED = [
   // Task 41: the customer's pay page has no user, like /i/; its signed token names the client, so every read goes through scopedDb for that
   // client (and the client's own row for its name), and the hosted payment page is asked for with that client's own keys
   "src/app/(public)/pay/**",
+  // Task 89 (EN178): the error capture and the webhook outcomes, only through app_error_record and webhook_outcome (service role only,
+  // each takes a scrubbed report or a provider and a status, nothing of any client)
+  "src/lib/monitoring/record.ts",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 

@@ -3,6 +3,7 @@ import { DbError } from "@/lib/automation/errors";
 import { stripeClient } from "@/lib/connectors/stripe/client";
 import { STRIPE_ACCOUNT } from "@/lib/connectors/stripe/connect";
 import { readEvent } from "@/lib/connectors/resend/webhook";
+import { watched } from "@/lib/monitoring/webhooks";
 import { connectEffects, PAID_EVENTS, snapshotPayments } from "@/lib/payments/providers/stripe";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -31,7 +32,7 @@ const MAX_EVENT_BYTES = 1_048_576;
 const reply = (status: number) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
 const liveKey = (key: string) => /^(sk|rk)_live_/.test(key);
 
-export async function POST(request: Request) {
+async function receive(request: Request) {
   const secret = process.env.STRIPE_CONNECT_WEBHOOK_SECRET;
   const key = process.env.STRIPE_SECRET_KEY;
   if (!secret || !key) return reply(503); // not set up: Stripe tries again later
@@ -88,6 +89,9 @@ export async function POST(request: Request) {
     return reply(500);
   }
 }
+
+// Its answers count toward the health check's "webhooks failing" problem (Task 89).
+export const POST = watched("stripe", receive);
 
 async function apply(db: ReturnType<typeof scopedDb>, stripe: Stripe, event: Stripe.Event, account: string, connection: { status: string; updated_at: string }) {
   // a stopped connection cannot re-fetch: a paid event is recorded from its own payload (Task 34a), anything else as connectEffects says

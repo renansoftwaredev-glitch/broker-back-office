@@ -1,8 +1,8 @@
 import { expect, type Page, test } from "@playwright/test";
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
-  addMemberToAgency, assignClients, createMemberInEmptyAgency, deleteAgency, deleteUserByEmail, enrollTotp, seedAgencyWhereStaff, seedConnection, seedFailedRuns,
-  seedHqClients, seedPayment, seedPublishedWorkflow, setMonthlyFee,
+  addMemberToAgency, assignClients, createMemberInEmptyAgency, deleteAgency, deleteUserByEmail, enrollTotp, removeAppErrors, removeHealthProblem, seedAgencyWhereStaff,
+  seedConnection, seedFailedRuns, seedHealthProblem, seedHqClients, seedPayment, seedPublishedWorkflow, setMonthlyFee,
 } from "./users";
 
 const ownerEmail = "e2e-hq-owner@example.com"; // this spec's own owner, in an agency of their own, with their own TOTP factor
@@ -69,6 +69,36 @@ test.describe.serial("agency hq", () => {
     await expect(page.locator("body")).not.toContainText("NaN");
   });
 
+  test("owner: Health says what to do, Errors lists a browser error with no personal data (Task 89)", async ({ page }) => {
+    const key = "webhook_failing:e2e-hq";
+    const route = "/e2e-hq-errors";
+    await seedHealthProblem(key, "E2E webhooks failed 5 times in a row (last answer 403).", "Copy the signing secret again and redeploy.");
+    try {
+      await loginWithMfa(page, owner);
+      await page.goto("/hq");
+      await hydrated(page);
+      // a browser error, reported as reportBrowserError sends it (with a message and an email address the app must drop)
+      const status = await page.evaluate(async (path) => {
+        const body = JSON.stringify({ route: `${path}/77?email=pat@example.com`, name: "TypeError", message: "pat@example.com", stack: "TypeError: pat@example.com\n    at load (/x.js:1:2)\n    at pat@example.com" });
+        return (await fetch("/api/errors", { method: "POST", headers: { "content-type": "application/json" }, body })).status;
+      }, route);
+      expect(status).toBe(204);
+      await page.reload();
+      const health = page.getByRole("region", { name: "Health" });
+      await expect(health.getByText("E2E webhooks failed 5 times in a row (last answer 403).")).toBeVisible();
+      await expect(health.getByText("What to do: Copy the signing secret again and redeploy.")).toBeVisible();
+      const errors = page.getByRole("table", { name: "Errors, newest first" });
+      const reported = errors.getByRole("row").filter({ hasText: `${route}/[id]` });
+      await expect(reported).toHaveCount(1);
+      await expect(reported).toContainText("In the browser");
+      await expect(reported).toContainText("TypeError");
+      await expect(page.locator("main")).not.toContainText("pat@example.com");
+    } finally {
+      await removeHealthProblem(key);
+      await removeAppErrors(route);
+    }
+  });
+
   test("tiles link to the list behind them", async ({ page }) => {
     await loginWithMfa(page, owner);
     await page.goto("/hq");
@@ -108,6 +138,9 @@ test.describe.serial("agency hq", () => {
     await page.goto("/hq?show=billed");
     await expect(clientsTable(page).getByRole("rowheader")).toHaveCount(3);
     await expect(page.locator('#clients [role="status"]')).toHaveText("");
+    // Health and Errors are for agency owners (Task 89)
+    await expect(page.getByRole("heading", { name: "Health" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Errors" })).toHaveCount(0);
   });
 
   test("the sidebar's Agency section starts with HQ, and the table scrolls inside its card at 375 px", async ({ page }) => {

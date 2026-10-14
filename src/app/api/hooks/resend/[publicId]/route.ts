@@ -1,5 +1,6 @@
 import { DbError } from "@/lib/automation/errors";
 import { readEvent, receiveResendEvent } from "@/lib/connectors/resend/webhook";
+import { watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -14,7 +15,7 @@ export const maxDuration = 20;
 const PUBLIC_ID = /^[A-Za-z0-9_-]{24}$/;
 const reply = (status: number) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
 
-export async function POST(request: Request, context: RouteContext<"/api/hooks/resend/[publicId]">) {
+async function receive(request: Request, context: RouteContext<"/api/hooks/resend/[publicId]">) {
   let clientId: number | undefined;
   try {
     const raw = await readEvent(request);
@@ -35,6 +36,9 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/r
     return reply(500); // Resend tries again (row 31)
   }
 }
+
+// Its answers count toward the health check's "webhooks failing" problem (Task 89).
+export const POST = watched("resend", receive);
 
 export function GET() {
   return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });

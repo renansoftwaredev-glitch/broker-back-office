@@ -1,0 +1,127 @@
+// Release safety (engine Task 89, EN178) against the local Supabase: an injected pg_cron failure raises one team alert for the agency's
+// owner (deduped while it stays open, resolved when the job succeeds), a provider's webhook failures in a row become a health problem, and
+// a browser's error report is stored without personal data (and refused from another site).
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { POST as reportError } from "@/app/api/errors/route";
+import { onRequestError } from "@/instrumentation";
+import { watched } from "@/lib/monitoring/webhooks";
+import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery } from "./db";
+
+const admin = localAdmin();
+const stamp = randomUUID().slice(0, 8);
+const JOB = `it-health-${stamp}`;
+let fx: Fixture;
+let owner: Member;
+let alertClient: number;
+
+const healthCheck = () => superuserQuery("select private.health_check() as open");
+const jobRun = (status: "failed" | "succeeded") =>
+  superuserExec(`insert into cron.job_run_details (jobid, runid, job_pid, database, username, command, status, return_message, start_time, end_time)
+    select j.jobid, 900000000000 + (select count(*) from cron.job_run_details), 1, 'postgres', 'postgres', j.command, '${status}', 'test', now(), now()
+    from cron.job j where j.jobname = '${JOB}'`);
+const healthAlerts = async () =>
+  ok(await owner.client.from("notifications").select("text, repeats, link").eq("client_id", alertClient).like("engine_key", "health:%"), "read the alerts").filter((a) =>
+    a.text.includes(JOB),
+  );
+
+beforeAll(async () => {
+  fx = await Fixture.create(admin);
+  alertClient = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Alerts ${stamp}`, timezone: "America/Chicago" }).select("id").single(), "make a client").id;
+  owner = await fx.member("owner");
+  ok(await admin.from("agencies").update({ alert_client_id: alertClient }).eq("id", fx.agencyId).select("id"), "choose the alert client");
+  // a schedule the check cannot read (1 January): checked for failures only, never late
+  superuserExec(`select cron.schedule('${JOB}', '0 0 1 1 *', 'select 1')`);
+});
+
+afterAll(async () => {
+  superuserExec(`delete from cron.job_run_details where jobid = (select jobid from cron.job where jobname = '${JOB}')`);
+  superuserExec(`select cron.unschedule('${JOB}')`);
+  superuserExec(`delete from public.health_problems where key in ('cron_failed:${JOB}')`);
+  superuserExec(`delete from public.app_errors where route like '/it-${stamp}%'`);
+  await fx?.cleanup();
+});
+
+test("an injected cron failure raises one alert, kept open without a second alert, resolved when the job succeeds", async () => {
+  jobRun("failed");
+  healthCheck();
+  healthCheck(); // the next check (15 minutes later in production) finds it again
+  expect(await healthAlerts()).toEqual([
+    { text: `Health problem: The scheduled job ${JOB} failed the last time it ran. Open Agency HQ for what to do.`, repeats: 1, link: null },
+  ]);
+  // the owner reads it on Agency HQ, with what to do
+  const open = ok(await owner.client.from("health_problems").select("words, todo, resolved_at").eq("key", `cron_failed:${JOB}`), "read the problem");
+  expect(open).toHaveLength(1);
+  expect(open[0]!.todo).toMatch(/^Read its error in Supabase/);
+  expect(open[0]!.resolved_at).toBeNull();
+
+  jobRun("succeeded");
+  healthCheck();
+  const after = ok(await admin.from("health_problems").select("resolved_at").eq("key", `cron_failed:${JOB}`), "read the problem again");
+  expect(after).toHaveLength(1);
+  expect(after[0]!.resolved_at).not.toBeNull();
+  expect(await healthAlerts()).toHaveLength(1);
+});
+
+test("a provider's webhook answers: 5 failures in a row make a health problem, one success clears it", async () => {
+  const failing = watched("resend", async () => new Response(null, { status: 500 }));
+  const fine = watched("resend", async () => new Response(null, { status: 200 }));
+  const failures = () => (superuserQuery("select coalesce((select failures_in_row from private.webhook_health where provider = 'resend'), 0) as n")[0] as { n: number }).n;
+  const settle = async (want: number) => {
+    for (let i = 0; i < 50 && failures() !== want; i++) await new Promise((resolve) => setTimeout(resolve, 100)); // the write follows the answer
+    return failures();
+  };
+  await fine();
+  expect(await settle(0)).toBe(0);
+  for (let i = 0; i < 5; i++) {
+    expect((await failing()).status).toBe(500);
+    expect(await settle(i + 1)).toBe(i + 1);
+  }
+  healthCheck();
+  expect(superuserQuery("select count(*)::int as n from public.health_problems where key = 'webhook_failing:resend' and resolved_at is null")).toEqual([{ n: 1 }]);
+  await fine();
+  expect(await settle(0)).toBe(0);
+  healthCheck();
+  expect(superuserQuery("select count(*)::int as n from public.health_problems where key = 'webhook_failing:resend' and resolved_at is null")).toEqual([{ n: 0 }]);
+});
+
+test("a browser's error report is stored without personal data, and refused from another site", async () => {
+  const post = (origin: string | null, body: unknown) =>
+    reportError(
+      new Request("http://localhost:3200/api/errors", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(origin ? { origin } : {}) },
+        body: JSON.stringify(body),
+      }),
+    );
+  const token = "B".repeat(43);
+  const body = {
+    route: `/it-${stamp}/123?email=ann@example.test`,
+    name: "TypeError",
+    message: "Cannot read ann@example.test",
+    stack: `TypeError: Cannot read ann@example.test\n    at f (http://localhost:3200/d/${token}:1:2)\n    at ann@example.test`,
+  };
+  expect((await post("http://evil.example.test", body)).status).toBe(403);
+  expect((await post(null, body)).status).toBe(403);
+  expect(ok(await admin.from("app_errors").select("id").like("route", `/it-${stamp}%`), "read the errors")).toEqual([]);
+
+  expect((await post("http://localhost:3200", body)).status).toBe(204);
+  expect((await post("http://localhost:3200", body)).status).toBe(204);
+  const stored = ok(await admin.from("app_errors").select("source, kind, route, name, code, stack, count").like("route", `/it-${stamp}%`), "read the error");
+  expect(stored).toEqual([{ source: "browser", kind: "browser", route: `/it-${stamp}/[id]`, name: "TypeError", code: null, stack: "at f (/d/[token]:1:2)\nat [email]", count: 2 }]);
+  expect((await post("http://localhost:3200", "not a report")).status).toBe(204);
+});
+
+test("a server error (onRequestError) is stored with the route pattern, the code and frames only: never the request or the message", async () => {
+  vi.stubEnv("NEXT_RUNTIME", "nodejs");
+  try {
+    const error = Object.assign(new TypeError("duplicate key (email)=(ann@example.test)"), { code: "23505", digest: "4242" });
+    error.stack = "TypeError: duplicate key (email)=(ann@example.test)\n    at load (/var/task/.next/server/app/page.js:1:2)";
+    const request = { path: `/it-${stamp}/9?email=ann@example.test`, method: "GET", headers: { cookie: "sb-access-token=secret" } };
+    await onRequestError(error, request, { routerKind: "App Router", routePath: `/it-${stamp}/[clientId]`, routeType: "render", renderSource: "react-server-components", revalidateReason: undefined });
+    const stored = ok(await admin.from("app_errors").select("source, kind, route, name, code, digest, stack").eq("route", `/it-${stamp}/[clientId]`), "read the error");
+    expect(stored).toEqual([{ source: "server", kind: "render", route: `/it-${stamp}/[clientId]`, name: "TypeError", code: "23505", digest: "4242", stack: "at load (/var/task/.next/server/app/page.js:1:2)" }]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

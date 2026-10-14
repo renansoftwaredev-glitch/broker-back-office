@@ -38,12 +38,15 @@ test.each([
   "/users",
   "/reports",
   "/rx",
+  "/api/errorsx",
+  "/api/errors/x",
   "/api/oauth/google/callback", // the OAuth callback needs the member's session: the state is bound to it (Task 20)
 ])("%s goes through the proxy", (path) => {
   expect(gated(path)).toBe(true);
 });
 
 test.each([
+  "/api/errors", // browser error reports (Task 89): also from the public link pages, which have no session
   "/api/worker",
   "/api/worker/run",
   "/api/vault/dispose", // the disposal job's endpoint: pg_cron calls it with the worker secret

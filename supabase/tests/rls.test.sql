@@ -148,6 +148,9 @@ insert into contact_dnd (client_id, contact_id, channel, source) select client_i
 insert into a2p_registrations (client_id, form, brand_type) select id, '{}', 'standard' from clients;
 -- team alerts (Task 82; written by notification_add only, members read their own and mark them read): one of M's, in A
 insert into notifications (client_id, user_id, text, engine_key) select id, '11111111-1111-1111-1111-111111111111', 'Alert', 'fixture' from clients where name = 'A';
+-- Task 89: not tenant rows (the app's own errors and health), read by any agency's owners; one each so every public table has a row
+insert into app_errors (fingerprint, source, kind, route, name) values (md5('rls fixture'), 'server', 'render', '/', 'Error');
+insert into health_problems (key, words, todo) values ('rls_fixture', 'A problem.', 'Do this.');
 -- signing (Task 84a; written by the signing functions only): a request per contact on the client's document, its signer and a sent event
 insert into signing_requests (client_id, contact_id, title, source, original_document_id, original_sha256, page_count)
   select k.client_id, k.id, 'Agreement', 'upload', d.id, sha256('x'::bytea), 1 from contacts k join vault_documents d on d.client_id = k.client_id;
@@ -264,7 +267,7 @@ select is(
 select is(
   pg_temp.rows_of_client((select a from fx)),
   (select string_agg(tablename, ',' order by tablename) from pg_tables
-   where schemaname = 'public' and tablename not in ('agencies', 'agency_members', 'packs', 'agency_offer', 'state_rules', 'security_incidents')),
+   where schemaname = 'public' and tablename not in ('agencies', 'agency_members', 'packs', 'agency_offer', 'state_rules', 'security_incidents', 'app_errors', 'health_problems')),
   'the same check finds the member''s own client in every client table');
 
 -- cross-tenant writes
@@ -471,7 +474,7 @@ select is(
                                  'commission_events', 'client_fee_defaults', 'client_plans', 'usage_counters', 'workflow_versions', 'enrollments', 'step_runs',
                                  'enrollment_events', 'messages', 'connections', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'calls',
                                  'signing_requests', 'signing_signers', 'signing_events', 'invoices', 'payments', 'review_locations', 'reviews',
-                                 'review_settings', 'client_messages') then 'SELECT'
+                                 'review_settings', 'client_messages', 'app_errors', 'health_problems') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows',
                                  'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings')

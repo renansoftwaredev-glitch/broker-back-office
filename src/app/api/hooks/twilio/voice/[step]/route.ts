@@ -5,6 +5,7 @@ import { twilioCredentials } from "@/lib/connectors/twilio/client";
 import { twilioSignatureMatches } from "@/lib/connectors/twilio/signature";
 import { defaultGreeting, FALLBACK_WORDS, HANG_UP, NOT_TAKING_CALLS, sayOnly, twiml, VOICE_STEPS, type VoiceStep, voiceAnswer, voicemailTwiml, voiceStepUrl, voiceUrls } from "@/lib/connectors/twilio/voice";
 import type { Json } from "@/lib/database.types";
+import { watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -44,7 +45,7 @@ const BY_CALL: Partial<Record<VoiceStep, "CallSid" | "ParentCallSid">> = { recor
 type Owner = { client_id: number; clients: { name: string; deleted_at: string | null } | null };
 type NumberRow = { id: number; client_id: number; voice_on: boolean; forward_to: string[]; ring_seconds: number; voicemail_greeting: string | null; clients: { name: string; deleted_at: string | null } | null };
 
-export async function POST(request: Request, context: RouteContext<"/api/hooks/twilio/voice/[step]">) {
+async function receive(request: Request, context: RouteContext<"/api/hooks/twilio/voice/[step]">) {
   const { step: raw } = await context.params;
   if (!(VOICE_STEPS as readonly string[]).includes(raw)) return new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
   const step = raw as VoiceStep;
@@ -141,6 +142,9 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/t
     return new Response(null, { status: 500, headers: { "Cache-Control": "no-store" } });
   }
 }
+
+// Its answers count toward the health check's "webhooks failing" problem (Task 89).
+export const POST = watched("twilio", receive);
 
 export function GET() {
   return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });

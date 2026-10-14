@@ -135,6 +135,20 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"app_errors": {
+                  Row: {
+                    "code": string | null,"count": number,"created_at": string,"digest": string | null,"fingerprint": string,"first_at": string,"id": number,"kind": string,"last_at": string,"name": string,"route": string,"source": string,"stack": string | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "code"?: string | null,"count"?: number,"created_at"?: string,"digest"?: string | null,"fingerprint": string,"first_at"?: string,"id"?: never,"kind": string,"last_at"?: string,"name": string,"route": string,"source": string,"stack"?: string | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "code"?: string | null,"count"?: number,"created_at"?: string,"digest"?: string | null,"fingerprint"?: string,"first_at"?: string,"id"?: never,"kind"?: string,"last_at"?: string,"name"?: string,"route"?: string,"source"?: string,"stack"?: string | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"appointments": {
                   Row: {
                     "client_id": number,"contact_id": number,"created_at": string,"ends_at": string,"external_id": string | null,"id": number,"opportunity_id": number | null,"source": string,"starts_at": string,"status": string,"title": string,"updated_at": string
@@ -948,6 +962,20 @@ isOneToOne: true
       referencedRelation: "clients"
       referencedColumns: ["id"]
     }
+                  ]
+                },"health_problems": {
+                  Row: {
+                    "created_at": string,"id": number,"key": string,"opened_at": string,"resolved_at": string | null,"seen_at": string,"todo": string,"updated_at": string,"words": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"id"?: never,"key": string,"opened_at"?: string,"resolved_at"?: string | null,"seen_at"?: string,"todo": string,"updated_at"?: string,"words": string
+                  }
+                  Update: {
+                    "created_at"?: string,"id"?: never,"key"?: string,"opened_at"?: string,"resolved_at"?: string | null,"seen_at"?: string,"todo"?: string,"updated_at"?: string,"words"?: string
+                  }
+                  Relationships: [
+                    
                   ]
                 },"invoices": {
                   Row: {
@@ -2279,6 +2307,9 @@ isOneToOne: false
 "agency_set_alert_client":
 { Args: { "p_client_id": number }; Returns: undefined
                            },
+"app_error_record":
+{ Args: { "p_code": string,"p_digest": string,"p_kind": string,"p_name": string,"p_route": string,"p_source": string,"p_stack": string }; Returns: undefined
+                           },
 "apply_pack":
 { Args: { "p_client_id": number,"p_pack_key": string,"p_pack_version": number }; Returns: Json
                            },
@@ -3040,6 +3071,9 @@ isOneToOne: false
 { Args: { "p_client_id": number }; Returns: {
               "id": number,"url": string
             }[]
+                           },
+"webhook_outcome":
+{ Args: { "p_provider": string,"p_status": number }; Returns: undefined
                            },
 "workflow_delete":
 { Args: { "p_workflow_id": number }; Returns: undefined

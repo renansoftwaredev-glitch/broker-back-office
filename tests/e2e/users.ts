@@ -803,6 +803,17 @@ export async function dealStage(dealId: number): Promise<{ status: string; stage
   return { status: row.status, stage: (row.pipeline_stages as unknown as { key: string }).key };
 }
 
+// ---- release safety (Task 89): an open health problem as the health check would open it, and its removal; the errors a spec's route made.
+export async function seedHealthProblem(key: string, words: string, todo: string): Promise<void> {
+  must(await adminClient().from("health_problems").insert({ key, words, todo }).select("id"), "add the health problem");
+}
+export async function removeHealthProblem(key: string): Promise<void> {
+  must(await adminClient().from("health_problems").delete().eq("key", key).select("id"), "remove the health problem");
+}
+export async function removeAppErrors(routePrefix: string): Promise<void> {
+  must(await adminClient().from("app_errors").delete().like("route", `${routePrefix}%`).select("id"), "remove the errors");
+}
+
 // One statement as the local superuser (the CLI, never a linked database), for rows no API role may write.
 function superuser(sql: string) {
   execFileSync(process.execPath, ["node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json", sql], { encoding: "utf8", stdio: "pipe" });

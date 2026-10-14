@@ -1,6 +1,7 @@
 import { DbError } from "@/lib/automation/errors";
 import { kickEngine } from "@/lib/automation/kick";
 import { receiveTwilioText } from "@/lib/connectors/twilio/inbound";
+import { watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -19,7 +20,7 @@ const SERVICE = /^MG[0-9a-f]{32}$/;
 const twiml = () => new Response("<Response/>", { status: 200, headers: { "Content-Type": "text/xml", "Cache-Control": "no-store" } });
 const refused = () => new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
 
-export async function POST(request: Request) {
+async function receive(request: Request) {
   let clientId: number | undefined;
   try {
     const raw = await readCapped(request);
@@ -49,6 +50,9 @@ export async function POST(request: Request) {
     return new Response(null, { status: 500, headers: { "Cache-Control": "no-store" } });
   }
 }
+
+// Its answers count toward the health check's "webhooks failing" problem (Task 89).
+export const POST = watched("twilio", receive);
 
 export function GET() {
   return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });

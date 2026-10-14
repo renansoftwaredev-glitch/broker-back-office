@@ -2,6 +2,7 @@ import { DbError } from "@/lib/automation/errors";
 import { stripeClient } from "@/lib/connectors/stripe/client";
 import { applyPlatformEvent } from "@/lib/connectors/stripe/platform";
 import { readEvent } from "@/lib/connectors/resend/webhook";
+import { watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { failureCode } from "@/lib/sync/worker";
 
@@ -16,7 +17,7 @@ export const maxDuration = 20;
 const MAX_EVENT_BYTES = 1_048_576; // carry 3
 const reply = (status: number) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
 
-export async function POST(request: Request) {
+async function receive(request: Request) {
   const secret = process.env.STRIPE_WEBHOOK_SECRET;
   if (!secret || !process.env.STRIPE_SECRET_KEY) return reply(503); // not set up: Stripe tries again later
   let eventId: string | undefined;
@@ -47,6 +48,9 @@ export async function POST(request: Request) {
     return reply(500);
   }
 }
+
+// Its answers count toward the health check's "webhooks failing" problem (Task 89).
+export const POST = watched("stripe", receive);
 
 export function GET() {
   return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });
