@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(50);
+select plan(53);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -112,7 +112,16 @@ reset role;
 set local role service_role;
 select public.app_error_record('server', 'route', '/flood-' || i, 'Error', null, null, null) from generate_series(1, 70) i;
 reset role;
-select is((select count(*) from app_errors where route like '/flood-%'), 58::bigint, 'at most 60 new errors a minute are kept (2 were already there)');
+select is((select count(*) from app_errors where route like '/flood-%'), 59::bigint, 'at most 60 new server errors a minute are kept (1 was already there)');
+-- review S1: made-up browser reports cannot crowd out the server's errors, nor the other way round
+set local role service_role;
+select public.app_error_record('browser', 'browser', '/after-flood', 'Error', null, null, null);
+reset role;
+select ok(exists (select 1 from app_errors where route = '/after-flood'), 'a browser report still counts after the server''s minute is full');
+set local role service_role;
+select public.app_error_record('browser', 'browser', '/browser-flood-' || i, 'Error', null, null, null) from generate_series(1, 70) i;
+reset role;
+select is((select count(*) from app_errors where source = 'browser'), 60::bigint, 'and at most 60 new browser reports a minute');
 
 -- the trim: rows not seen for 30 days go, and all but the newest 500
 update app_errors set last_at = now() - interval '31 days', created_at = now() - interval '31 days' where route = '/flood-1';
@@ -121,7 +130,8 @@ insert into app_errors (fingerprint, source, kind, route, name, last_at, created
   from generate_series(1, 500) i;
 select private.app_errors_trim();
 select ok(not exists (select 1 from app_errors where route = '/flood-1'), 'an error not seen for 30 days is trimmed');
-select is((select count(*) from app_errors), 500::bigint, 'at most the newest 500 errors are kept');
+select is((select count(*) from app_errors where source = 'server'), 500::bigint, 'at most the newest 500 server errors are kept');
+select is((select count(*) from app_errors where source = 'browser'), 60::bigint, 'the browser''s reports are trimmed on their own');
 select ok(exists (select 1 from app_errors where route = '/clients/[id]/contacts/[id]'), 'the newest are the ones kept');
 
 -- ---------------------------------------------------------------- webhook outcomes
