@@ -6,7 +6,7 @@
 import { amountFieldType, CALC_OPS, type CalcOp, isCalcType } from "./calc";
 import { actionSpec, triggerSpec } from "./catalog";
 import { type Condition, type ConditionOp, knownField } from "./conditions";
-import { childLists, GOAL_EVENTS, type PublishError, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
+import { childLists, GOAL_EVENTS, inApprovalTimeout, type PublishError, type WorkflowDefinition, type WorkflowNode, walkNodes } from "./definition";
 import { PLACEHOLDERS, placeholderFamily, placeholderKeys, strayBraces } from "./placeholders";
 import { SUBJECT_TYPES, type SubjectType, textValue } from "./registry";
 import { SPLIT_TOTAL_WORDS } from "./split";
@@ -113,6 +113,8 @@ export function publishErrors(def: WorkflowDefinition, fields?: { object: string
     } else if (node.type === "go_to") {
       const target = order.get(node.target);
       if (target === undefined || target >= (order.get(node.id) ?? 0)) add(node.id, "GOTO_TARGET", "Go back to an earlier step.");
+      // Task 32 (ledger l.58): going back from a timed-out approval would reach the steps it was to approve
+      else if (inApprovalTimeout(def, node.id) && !inApprovalTimeout(def, node.target)) add(node.id, "APPROVAL_TIMEOUT_JOINS", "A timed-out approval ends the run here: its steps cannot go back to earlier steps.");
     } else if (node.type === "if_else") {
       checkConditions(node, node.branches.flatMap((branch) => branch.when.any.flatMap((set) => set.all)));
     } else if (node.type === "split") {

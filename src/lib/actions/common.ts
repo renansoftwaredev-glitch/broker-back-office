@@ -81,6 +81,11 @@ export const CODE_MESSAGES: Record<string, string> = {
   WF007: "This workflow is in Deleted. Restore it first.",
   // deleting a workflow (engine Task 78; WF009 by ruling EN77)
   WF009: "Turn the workflow off before deleting it.",
+  // deciding an approval (engine Task 32, enrollment_approve)
+  AP001: "This message is no longer waiting for approval. It was decided already, or its time ran out.",
+  AP002: "Only the person this step names can decide it.",
+  AP003: "Only the drafts this step reviews can be edited.",
+  AP004: "Each message needs some words, at most 1,600 characters, with no special characters.",
   // connecting an outside account for a client of the demo agency (engine Task 20, oauth_state_create)
   EN004: "A demo client never connects to an outside account.",
   // a member recording email marketing consent after the contact unsubscribed by link (Task 21, carry 4)

@@ -5,6 +5,7 @@ import {
   findNode,
   firstNodeId,
   GOAL_EVENTS,
+  inApprovalTimeout,
   LIMITS,
   newNodeId,
   newPathId,
@@ -559,9 +560,15 @@ describe("tree helpers", () => {
     expect(next("n_pone001")).toBe("n_ptwo001");
     expect(next("n_ptwo001")).toBe("n_wait001");
     expect(next("n_tone001")).toBe("n_appr001");
-    expect(next("n_qone001")).toBe("n_last001");
     expect(next("n_last001")).toBeNull();
     expect(next("n_missing1")).toBeNull();
+  });
+
+  // Task 32 (ledger l.58): a timed-out approval's steps end the run, so a later send of an unapproved draft can never follow them
+  test("nextNodeId: an approval's timeout list never rejoins the main line", () => {
+    const def = tree();
+    expect(nextNodeId(def, "n_qone001")).toBeNull();
+    expect([inApprovalTimeout(def, "n_qone001"), inApprovalTimeout(def, "n_tone001"), inApprovalTimeout(def, "n_appr001")]).toEqual([true, false, false]);
   });
 
   test("nextNodeId: a branch at the end of a nested list climbs to the next node that exists", () => {

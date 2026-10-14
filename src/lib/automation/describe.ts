@@ -246,6 +246,16 @@ export const REASON_TEXT: Record<string, string> = {
   // Google Business Profile reviews (Task 31)
   REVIEW_CONSENT: "the client's owner has not let workflows post review replies (Reviews page), so nothing was posted",
   NO_REVIEW: "there is no review to reply to: the run did not start from one, or it is no longer kept",
+  // the approval step (Task 32)
+  APPROVAL_WAIT: "waiting for an approval",
+  REJECTED: "the message was rejected, so nothing was sent",
+  APPROVAL_TIMEOUT: "nobody approved the message in time, so nothing was sent",
+  DRAFT_NOT_APPROVED: "the draft was not approved, so it was not sent",
+  // enrollment_approve's refusals (a person's decision, never a run's; CODE_MESSAGES has the sentences the Approvals page shows)
+  AP001: "the message is no longer waiting for approval",
+  AP002: "only the person the step names can decide it",
+  AP003: "only the drafts the step reviews can be edited",
+  AP004: "an edit must be 1 to 1,600 characters",
   REVIEW_GONE: "the review is no longer kept (reviews are kept 30 days), so nothing was posted", // Task 31b: a run for a purged review
   ALREADY_REPLIED: "the review already has a reply",
   REPLY_INVALID: "the reply is empty or longer than Google takes",
@@ -303,6 +313,7 @@ export const REASON_TEXT: Record<string, string> = {
   CALL_TRIGGER_SMS: "texts cannot follow a call yet",
   AI_NEEDS_APPROVAL: "a draft must be approved before it is sent",
   APPROVAL_TIMEOUT_SENDS: "a timed-out approval never sends",
+  APPROVAL_TIMEOUT_JOINS: "a timed-out approval's steps go back to earlier steps",
   UNKNOWN_FIELD: "a condition uses a field that does not exist",
   UNKNOWN_TRIGGER: "a condition names a trigger the workflow no longer has",
   CONDITION_EMPTY: "a condition has no value",
@@ -634,10 +645,12 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
       const when = atTime(detail.until, ctx.zone, e.created_at, ctx.zoneOf);
       // a condition wait's line keeps the time it gives up
       if (e.reason_code === "CONDITION_WAIT") return when ? `Waiting until its conditions are met, at most until ${when}` : "Waiting until its conditions are met";
+      if (e.reason_code === "APPROVAL_WAIT") return when ? `Waiting for an approval, at most until ${when}` : "Waiting for an approval";
       return when ? `Waiting until ${when}` : "Waiting";
     }
     case "resumed":
       if (e.reason_code === "WAIT_TIMEOUT") return "The time to wait ran out: went on";
+      if (e.reason_code === "APPROVAL_TIMEOUT") return "Nobody approved it in time: nothing was sent";
       if (e.reason_code === "CONDITION_WAIT") return "Its conditions were met: went on";
       return detail.event_id !== undefined ? "What it waited for happened: went on" : "Went on again";
     case "goal":
@@ -663,7 +676,7 @@ export function describeEvent(e: LogEvent, ctx: LogContext): string {
     case "moved":
       return "Moved to the newest version";
     case "approved":
-      return "Approved";
+      return typeof detail.edited === "number" && detail.edited > 0 ? "Approved with edits" : "Approved";
     case "rejected":
       return "Rejected";
     default:

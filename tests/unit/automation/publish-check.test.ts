@@ -232,6 +232,14 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
     def([approval("n_appr001", ["reply"], [ifElse("n_if00001", [[send("n_send001", "Sorry")], [text("n_text001", "Sorry")]])])]),
     one("n_appr001", "APPROVAL_TIMEOUT_SENDS"),
   ],
+  // APPROVAL_TIMEOUT_JOINS (Task 32): a timed-out approval's steps end the run; going back would reach the main line unapproved
+  ["APPROVAL_TIMEOUT_JOINS: a go_to in the timeout list", def([task("n_task001"), approval("n_appr001", [], [goTo("n_goto001", "n_task001")])]), one("n_goto001", "APPROVAL_TIMEOUT_JOINS")],
+  [
+    "APPROVAL_TIMEOUT_JOINS: a go_to deeper in the timeout list",
+    def([task("n_task001"), approval("n_appr001", [], [ifElse("n_if00001", [[goTo("n_goto001", "n_task001")]])])]),
+    one("n_goto001", "APPROVAL_TIMEOUT_JOINS"),
+  ],
+  ["control: a task in the timeout list", def([approval("n_appr001", [], [task("n_task001")]), task("n_task002")]), []],
   // CALL_TRIGGER_SMS
   ["CALL_TRIGGER_SMS: a text in a workflow a call starts", def([text("n_text001", "Thanks for calling")], { triggers: [trigger("t_call0001", "test.call")] }), one("n_text001", "CALL_TRIGGER_SMS")],
   [
@@ -373,6 +381,9 @@ describe("publishErrors", () => {
     expect(messageOf(def([exit("n_exit001"), task("n_task001")]), "UNREACHABLE")).toBe("Nothing after this step can run.");
     expect(messageOf(def([draft("n_draft01", "reply"), send("n_send001", "{{draft.reply}}")]), "AI_NEEDS_APPROVAL")).toBe("An AI draft must be approved before it is sent.");
     expect(messageOf(def([approval("n_appr001", [], [send("n_send001", "Sorry")])]), "APPROVAL_TIMEOUT_SENDS")).toBe("A timed-out approval never sends.");
+    expect(messageOf(def([task("n_task001"), approval("n_appr001", [], [goTo("n_goto001", "n_task001")])]), "APPROVAL_TIMEOUT_JOINS")).toBe(
+      "A timed-out approval ends the run here: its steps cannot go back to earlier steps.",
+    );
     expect(messageOf(def([text("n_text001", "Hi")], { triggers: [trigger("t_call0001", "test.call")] }), "CALL_TRIGGER_SMS")).toBe("Texts cannot follow a call trigger until counsel confirms it.");
     expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("deal.colour", "eq", "red"))]), "UNKNOWN_FIELD")).toBe("This condition uses a field that does not exist.");
     expect(messageOf(def([ifElse("n_if00001", [[]], [], condition("run.trigger", "eq", "t_gone01"))]), "UNKNOWN_TRIGGER")).toBe("This condition names a trigger this workflow no longer has.");

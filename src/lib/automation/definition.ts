@@ -279,7 +279,8 @@ const definitionSchema: z.ZodType<WorkflowDefinition> = z.strictObject({
 
 // ---- Tree helpers
 
-type Entry = { node: WorkflowNode; depth: number; listPath: string; next: string | null };
+// `closed`: the node sits in an approval's timeout list (at any depth), whose end ends the run (Task 32).
+type Entry = { node: WorkflowNode; depth: number; listPath: string; next: string | null; closed: boolean };
 
 // The lists a node holds, with their path under the node. Exported so the publish checks walk the same tree.
 export const childLists = (node: WorkflowNode): [string, WorkflowNode[]][] => {
@@ -300,12 +301,16 @@ export const childLists = (node: WorkflowNode): [string, WorkflowNode[]][] => {
 };
 
 // Document order. `next` is the node after this one in its list; at the end of a list it is the node after the list's parent, so a
-// branch, an on_fail path or a timeout list rejoins the main line, and null ends the workflow.
-const entries = (list: WorkflowNode[], listPath: string, depth: number, after: string | null, out: Entry[] = []): Entry[] => {
+// branch, an on_fail path or a wait's timeout list rejoins the main line, and null ends the workflow. An approval's timeout list never
+// rejoins (Task 32, ledger l.58): the steps after the approval are the ones it approves, so a timed-out run ends at that list's end.
+const entries = (list: WorkflowNode[], listPath: string, depth: number, after: string | null, closed = false, out: Entry[] = []): Entry[] => {
   list.forEach((node, i) => {
     const next = list[i + 1]?.id ?? after;
-    out.push({ node, depth, listPath, next });
-    for (const [suffix, children] of childLists(node)) entries(children, `${listPath}[${i}]${suffix}`, depth + 1, next, out);
+    out.push({ node, depth, listPath, next, closed });
+    for (const [suffix, children] of childLists(node)) {
+      const timedOut = node.type === "approval";
+      entries(children, `${listPath}[${i}]${suffix}`, depth + 1, timedOut ? null : next, closed || timedOut, out);
+    }
   });
   return out;
 };
@@ -320,6 +325,9 @@ export const findNode = (def: Pick<WorkflowDefinition, "nodes">, id: string): Wo
 export const firstNodeId = (def: Pick<WorkflowDefinition, "nodes">): string | null => def.nodes[0]?.id ?? null;
 
 export const nextNodeId = (def: Pick<WorkflowDefinition, "nodes">, id: string): string | null => entries(def.nodes, "nodes", 0, null).find((entry) => entry.node.id === id)?.next ?? null;
+
+/** Whether the node sits in an approval's timeout list, at any depth (Task 32: those steps end the run and never go back). */
+export const inApprovalTimeout = (def: Pick<WorkflowDefinition, "nodes">, id: string): boolean => entries(def.nodes, "nodes", 0, null).find((entry) => entry.node.id === id)?.closed ?? false;
 
 const ID_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 const randomId = (prefix: string, random: () => number) => prefix + Array.from({ length: 10 }, () => ID_ALPHABET[Math.floor(random() * ID_ALPHABET.length) % ID_ALPHABET.length]).join("");

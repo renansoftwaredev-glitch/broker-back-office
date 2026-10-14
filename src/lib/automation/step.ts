@@ -3,7 +3,7 @@
 //   1. (run.ts) the version is parsed strictly and checked; one that does not read fails closed.
 //   2. The run's own marks: a reply that stops it, a person's Skip, a goal that fired.
 //   3. The workflow's closed-day pause.
-//   4. The node: waits, branches, splits, go_to, exit, approval (not built yet), actions. An internal action is one engine_apply. An outside one
+//   4. The node: waits, branches, splits, go_to, exit, approval (Task 32), actions. An internal action is one engine_apply. An outside one
 //      is engine_begin, the provider call outside any transaction, then engine_finish; a lost outcome follows the step's delivery class
 //      (a message is never sent twice). A message also passes the copy rules, its placeholders, the send gate and the content gate.
 //   5. A failure follows the step's on_fail.
@@ -21,14 +21,14 @@ import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
 import { actionSpec } from "./catalog";
 import { appointmentOpen, invoiceOpen, loadAppointment, loadAppointmentById, loadFacts, loadInvoice, loadInvoiceById, matchesWhen, type RunAppointment } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
-import { findNode, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
+import { findNode, inApprovalTimeout, nextNodeId, senderDetails, type SendWindow, type WorkflowDefinition, type WorkflowNode } from "./definition";
 import { failureTitle } from "./describe";
 import { buildEffect, type Effect, loadRecord } from "./effects";
 import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, IDEMPOTENCY_SAFE_MS, ProviderError, retryDelayMs } from "./errors";
 import { type ActionNode, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor } from "./executors";
 import { linkToken } from "./links";
 import { connectionProviders } from "./needs";
-import { PLACEHOLDERS, type PlaceholderContext, placeholderKeys, renderText } from "./placeholders";
+import { PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKeys, renderText } from "./placeholders";
 import type { ActionSpec, Delivery, SubjectType } from "./registry";
 import type { SafePost } from "./net";
 import type { Providers } from "./run";
@@ -83,6 +83,7 @@ type RunWait = { node?: string; until?: string; event?: string; timeout_at?: str
   // Task 58 (review C1): when the step's idempotency key first reached the provider on a try whose outcome is not known; engine_hold keeps
   // the earliest until the step ends
   key_first_at?: string;
+  since?: string; // Task 32: when the run began to wait for an approval
 };
 
 // ---------------------------------------------------------------- errors
@@ -371,6 +372,8 @@ async function step(ctx: StepContext): Promise<void> {
     case "split":
       return runSplit(ctx, node);
     case "go_to": {
+      // Task 32 (ledger l.58): a timed-out approval's steps end the run; going back would reach the steps it was to approve
+      if (inApprovalTimeout(def, node.id) && !inApprovalTimeout(def, node.target)) return void (await stop(ctx, "exited", "APPROVAL_TIMEOUT"));
       const count = num(objectOf(run.goto_counts)[node.id]) ?? 0;
       if (count < node.max) return void (await apply(ctx, NONE, { node_id: node.target, goto: { node: node.id, count: count + 1 } }));
       return void (await apply(ctx, NONE, { node_id: nextNodeId(def, node.id) }));
@@ -378,7 +381,7 @@ async function step(ctx: StepContext): Promise<void> {
     case "exit":
       return void (await stop(ctx, "exited", null));
     case "approval":
-      return void (await stop(ctx, "failed", "NOT_BUILT")); // Task 32
+      return runApproval(ctx, node, wait);
     case "action":
       return runAction(ctx, node);
   }
@@ -603,6 +606,84 @@ async function passed(ctx: StepContext, node: WaitNode) {
   await apply(ctx, NONE, { node_id: next });
 }
 
+// ---------------------------------------------------------------- approvals
+
+// The approval step (Task 32, spec section 8). On arrival the run waits for a person's decision until timeout_hours from now, with a task
+// for the approver (the person the step names, else unassigned for the client's owners and admins). enrollment_approve decides: approved,
+// it writes the approved texts into vars and marks the wait decided, and the run goes on to the next step; rejected, it marks the wait to
+// stop (REJECTED, step 2 above). Nobody in time: a task says nothing was sent, then the step's own timeout steps, which end the run
+// (nextNodeId never takes them back to the main line); with none, the run ends (APPROVAL_TIMEOUT). A run for a review that is no longer kept
+// ends at once (REVIEW_GONE, Task 31b). The decision itself writes the history line and the audit row; texts never go into history.
+const APPROVAL = "approval.decided";
+type ApprovalNode = Extract<WorkflowNode, { type: "approval" }>;
+
+async function runApproval(ctx: StepContext, node: ApprovalNode, wait: RunWait) {
+  const { run } = ctx;
+  if (run.subject_type === "review") {
+    const { data, error } = await ctx.db.select("reviews", "id").eq("id", run.subject_id).maybeSingle();
+    if (error) throw new DbError("read the review", error.code);
+    if (!data) return void (await stop(ctx, "exited", "REVIEW_GONE"));
+  }
+  const armed = wait.node === node.id && wait.event === APPROVAL && typeof wait.timeout_at === "string";
+  if (armed && wait.fired === APPROVAL) return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
+  if (!armed) {
+    const timeout = iso(ctx.now + node.timeout_hours * 60 * MINUTE);
+    const next: Next = { node_id: node.id, next_run_at: timeout, wait: { node: node.id, event: APPROVAL, timeout_at: timeout, since: iso(ctx.now) } };
+    const task: Effect = { kind: "task_create", title: await approvalTitle(ctx), due_at: iso(ctx.now), engine_key: `approval:${run.id}:${run.visit_no}` };
+    const assignee = "user_id" in node.approver ? node.approver.user_id : null;
+    line(ctx, "waiting", "APPROVAL_WAIT", { until: timeout });
+    try {
+      await apply(ctx, assignee ? { ...task, assignee_user_id: assignee } : task, next);
+    } catch (error) {
+      // the person the step names no longer works on this client (EN001): the task is unassigned; only they could decide, so it times out
+      if (!assignee || sqlState(error) !== "EN001") throw error;
+      await apply(ctx, task, next);
+    }
+    return;
+  }
+  // woken before its time (a closed-day hold, a person's Retry): it waits on, for the same time
+  const timeout = wait.timeout_at!;
+  if ((ms(run.next_run_at) ?? Number.POSITIVE_INFINITY) < Date.parse(timeout)) {
+    return void (await apply(ctx, NONE, { node_id: node.id, next_run_at: timeout, wait: { node: node.id, event: APPROVAL, timeout_at: timeout, ...(wait.since && { since: wait.since }) } }));
+  }
+  // nobody decided in time: the approver's task is closed and a task says so; nothing is sent
+  const { error } = await ctx.db.update("tasks", { done_at: iso(ctx.now) }).like("engine_key", `approval:${run.id}:%`).is("done_at", null);
+  if (error) throw new DbError("close the approval task", error.code);
+  line(ctx, "resumed", "APPROVAL_TIMEOUT");
+  const first = node.on_timeout[0]?.id;
+  await apply(
+    ctx,
+    { kind: "task_create", title: "Approval timed out: nothing was sent", due_at: iso(ctx.now), engine_key: `approval-timeout:${run.id}:${run.visit_no}` },
+    first ? { node_id: first } : { node_id: node.id, wait: { stop: "APPROVAL_TIMEOUT" } },
+  );
+}
+
+// "Approve a message for Ana" (the brief's {{contact.first_name}}), or without a name when the run has none.
+async function approvalTitle(ctx: StepContext): Promise<string> {
+  if (ctx.run.contact_id === null) return "Approve a message";
+  const { data, error } = await ctx.db.select("contacts", "first_name").eq("id", ctx.run.contact_id).maybeSingle();
+  if (error) throw new DbError("read the contact", error.code);
+  const name = (data as { first_name: string | null } | null)?.first_name?.trim();
+  return name ? stripSensitive(`Approve a message for ${name}`).text.slice(0, 200) : "Approve a message";
+}
+
+// The drafts a run holds (vars.draft_<name>: Task 33's ai_draft, and an approver's edits) and the texts a person approved (vars.approved,
+// written by enrollment_approve). EN23: a customer-facing step sends a draft only when its text is exactly the one approved, so a draft
+// written again after its approval is never sent, whatever path the run took.
+function runDrafts(run: Pick<Tables<"enrollments">, "vars">): { drafts: Record<string, string>; approved: Record<string, string> } {
+  const vars = objectOf(run.vars);
+  const drafts: Record<string, string> = {};
+  for (const [key, value] of Object.entries(vars)) if (key.startsWith("draft_") && typeof value === "string") drafts[key.slice(6)] = value;
+  const approved: Record<string, string> = {};
+  for (const [key, value] of Object.entries(objectOf(vars.approved ?? null))) if (typeof value === "string") approved[key] = value;
+  return { drafts, approved };
+}
+const draftNames = (texts: string[]) =>
+  texts.flatMap(placeholderKeys).flatMap((key) => {
+    const family = placeholderFamily(key);
+    return family?.family === "draft" ? [family.name] : [];
+  });
+
 // ---------------------------------------------------------------- branches
 
 // The first branch whose conditions the run's records meet, else the else list (Task 73). The records are read once per visit; a read the
@@ -641,7 +722,7 @@ async function runAction(ctx: StepContext, node: ActionNode) {
   }
   if (spec.delivery === "internal") return runInternal(ctx, step, spec, params);
   const rendered = await renderFields(ctx, spec, params);
-  if (!rendered.ok) return fail(ctx, step, spec, rendered.code, keyDetail(rendered.key));
+  if (!rendered.ok) return fail(ctx, step, spec, rendered.code, keyDetail(rendered.key), { task: rendered.code === "DRAFT_NOT_APPROVED" });
   return runOutside(ctx, { ...step, params: rendered.values }, spec);
 }
 
@@ -691,7 +772,7 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
     // the run's invoice (Task 24), read only when a text names one of its values ({{invoice.pay_link}})
     invoice: keys.some((key) => key.startsWith("invoice.")) ? await loadInvoice(ctx.db, run) : null,
     owner: null, // no member names are stored yet: {{owner.name}} is a missing value (EN42)
-    drafts: {}, // Task 33
+    drafts: runDrafts(run).drafts, // Task 33's ai_draft, as approved and edited (Task 32)
     event: vars,
     vars,
     links: {
@@ -702,7 +783,16 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
 }
 
 // payLink: the payment link the texts resolve to (Task 24 review M3: a status-only client's stored copy leaves it out), or null.
-async function render(ctx: StepContext, texts: Record<string, string>): Promise<{ ok: true; values: Record<string, string>; payLink?: string | null } | { ok: false; code: string; key: string }> {
+// `approved`: the step reaches a customer or the public, so every draft it uses must be the text a person approved (EN23).
+async function render(
+  ctx: StepContext,
+  texts: Record<string, string>,
+  approved = false,
+): Promise<{ ok: true; values: Record<string, string>; payLink?: string | null } | { ok: false; code: string; key: string }> {
+  if (approved) {
+    const run = runDrafts(ctx.run);
+    if (draftNames(Object.values(texts)).some((name) => run.drafts[name] !== undefined && run.approved[name] !== run.drafts[name])) return { ok: false, code: "DRAFT_NOT_APPROVED", key: "" };
+  }
   let placeholders: PlaceholderContext;
   try {
     placeholders = await placeholderContext(ctx, Object.values(texts).flatMap(placeholderKeys));
@@ -723,7 +813,7 @@ async function render(ctx: StepContext, texts: Record<string, string>): Promise<
 // The step's params with its text fields' placeholders filled in (an internal step's; an outside step's too, "Notify the team"'s message).
 async function renderFields(ctx: StepContext, spec: ActionSpec, params: Record<string, unknown>) {
   const texts = Object.fromEntries((spec.textFields ?? []).filter((field) => typeof params[field] === "string").map((field) => [field, params[field] as string]));
-  const rendered = Object.keys(texts).length > 0 ? await render(ctx, texts) : { ok: true as const, values: {} };
+  const rendered = Object.keys(texts).length > 0 ? await render(ctx, texts, spec.delivery !== "internal") : { ok: true as const, values: {} };
   return rendered.ok ? { ok: true as const, values: { ...params, ...rendered.values } } : rendered;
 }
 
@@ -906,10 +996,13 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   // the from-name and reply-to: the step's own, else the workflow's (Task 81). The from-name shows in the inbox, so it passes the copy
   // rules and the content gate with the subject and body (review M1); the address it sends from never changes (EN96).
   const sender = channel === "email" ? senderDetails(ctx.def.settings.sender, node.params as Record<string, unknown>) : {};
-  const authored = sender.fromName === undefined ? Object.values(texts) : [...Object.values(texts), sender.fromName];
+  // the drafts the texts use are authored text too, as a person approved and edited them (Task 32: approval never skips the copy rules)
+  const drafts = runDrafts(ctx.run).drafts;
+  const used = draftNames(Object.values(texts)).flatMap((name) => drafts[name] ?? []);
+  const authored = [...Object.values(texts), ...used, ...(sender.fromName === undefined ? [] : [sender.fromName])];
   if (ctx.statusOnly && authored.some((text) => clientCopyProblem(text))) return fail(ctx, node, spec, "CLIENT_COPY_CLAIM", {}, { task: true, channel });
-  const rendered = await render(ctx, texts);
-  if (!rendered.ok) return fail(ctx, node, spec, rendered.code, keyDetail(rendered.key), { channel });
+  const rendered = await render(ctx, texts, true);
+  if (!rendered.ok) return fail(ctx, node, spec, rendered.code, keyDetail(rendered.key), { channel, task: rendered.code === "DRAFT_NOT_APPROVED" });
   const out = { ...(rendered.values as Texts) };
   const gate = { channel, purpose, firstSms: false, businessName: ctx.client.name };
   for (const text of sender.fromName === undefined ? Object.values(out) : [...Object.values(out), sender.fromName]) {

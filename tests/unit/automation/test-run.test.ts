@@ -519,3 +519,17 @@ test("a passed visit leaves a hold as it was, and sending hours that open after 
   );
   expect(steps[0]).toMatchObject({ kind: "skipped", reason: "VISIT_STARTS_FIRST", text: "Skipped: the visit starts before texts may go." });
 });
+
+// Task 32: the test run says the run would wait for a person, then goes on as if approved
+test("an approval waits for a person in words, and the test goes on as if approved", async () => {
+  const flow = def([
+    { id: "n_appr0001", type: "approval", approver: { role: "owner_or_admin" }, reviews: [], timeout_hours: 72, on_timeout: [] },
+    task("n_after001", "After"),
+  ]);
+  const steps = await simulateRun(flow, lookups());
+  expect(steps.map((s) => [s.nodeId, s.kind, s.text])).toEqual([
+    ["n_appr0001", "waiting", "Would wait up to 3 days for an owner or admin to approve. The test goes on as if approved."],
+    ["n_after001", "step_done", 'Would create the task "After"'],
+    ["", "completed", "The run would end here."],
+  ]);
+});

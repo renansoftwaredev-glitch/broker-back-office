@@ -461,8 +461,14 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
         next = false;
         break;
       case "approval":
-        steps.push({ nodeId: node.id, kind: "failed", reason: "NOT_BUILT", text: "Approvals are not available yet: the run would stop here." });
-        next = false;
+        // Task 32: a live run waits for a person; the test goes on as if the drafts were approved as written
+        steps.push({
+          nodeId: node.id,
+          kind: "waiting",
+          reason: "APPROVAL_WAIT",
+          text: `Would wait up to ${duration(node.timeout_hours * 60)} for ${"user_id" in node.approver ? "the person this step names" : "an owner or admin"} to approve. The test goes on as if approved.`,
+        });
+        next = nextNodeId(def, node.id);
         break;
       case "action":
         next = await action(node);
