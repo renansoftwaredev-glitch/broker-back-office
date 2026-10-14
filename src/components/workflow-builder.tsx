@@ -2,7 +2,7 @@
 
 import { ArrowLeft, Check, CircleAlert, EllipsisVertical, Info, Pencil, Play } from "lucide-react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { type CSSProperties, type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { BulkAdd } from "@/components/bulk-add";
 import { EndMarker, FlowList, TriggerCard, triggerCardId } from "@/components/flow";
@@ -102,7 +102,6 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
   const summaryRef = useRef<HTMLDivElement>(null);
   const panelHeading = useRef<HTMLHeadingElement>(null);
   const head = useRef<HTMLDivElement>(null);
-  const [headHeight, setHeadHeight] = useState(0);
 
   const value = useMemo(() => ({ name, def }), [name, def]);
   const { status, message, canRetry, retry, enqueue } = useAutoSave(value, async (next) => {
@@ -129,15 +128,12 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
     if (summary) summaryRef.current?.focus();
   }, [summary]);
   // the panel sticks below the header, whatever its height (it wraps on narrow screens), and focus scrolls clear of it: the page's
-  // scroll-padding-top reads the same height (globals.css, review m1)
+  // scroll-padding-top and the panel read the same height from <html> (globals.css, review m1, re-review O2)
   useEffect(() => {
     const el = head.current;
     if (!el) return;
     const root = document.documentElement;
-    const observer = new ResizeObserver(() => {
-      setHeadHeight(el.offsetHeight);
-      root.style.setProperty("--builder-head", `${el.offsetHeight}px`);
-    });
+    const observer = new ResizeObserver(() => root.style.setProperty("--builder-head", `${el.offsetHeight}px`));
     observer.observe(el);
     return () => {
       observer.disconnect();
@@ -417,7 +413,6 @@ function Editor({ clientId, data, initial, added }: { clientId: number; data: Da
           <div
             className="flow-canvas -mx-4 -mb-10 min-h-[calc(100dvh-14rem)] md:-mx-8"
             data-panel={panel && wide ? "" : undefined}
-            style={{ "--builder-head": `${headHeight}px` } as CSSProperties}
           >
             <div className="flex min-w-0 flex-col gap-6 px-4 pt-8 pb-16 md:px-8">
               {added && (
@@ -566,7 +561,7 @@ function BuilderHeader({
   };
 
   return (
-    <div ref={headRef} className="sticky top-0 z-20 -mx-4 border-b bg-card px-4 pt-3 md:-mx-8 md:px-8">
+    <div ref={headRef} data-builder-head className="sticky top-0 z-20 -mx-4 border-b bg-card px-4 pt-3 md:-mx-8 md:px-8">
       <AppLink href={`/clients/${clientId}/workflows`} className="inline-flex w-fit items-center gap-1 text-[0.8125rem] font-medium text-muted-foreground no-underline hover:text-foreground">
         <ArrowLeft aria-hidden="true" className="size-3.5" />
         Workflows

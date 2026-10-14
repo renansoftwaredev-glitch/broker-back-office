@@ -32,12 +32,13 @@ export function TopBar({ email, clients, offer, owner, tasks }: { email: string;
       <CommandPalette clients={clients} offer={offer} owner={owner} />
       <div className="flex shrink-0 items-center gap-1 md:ml-auto md:gap-2">
         {demo && <StatusBadge status="Demo data" />}
+        {/* max-md:hidden: the server draws this group before it knows the width, and a phone must not show it until hydration hides it */}
         {wide && (
-          <>
+          <div className="flex items-center gap-1 max-md:hidden md:gap-2">
             <TasksLink tasks={tasks} />
             <NotificationBell />
             <UserMenu email={email} />
-          </>
+          </div>
         )}
       </div>
     </header>
@@ -105,6 +106,8 @@ function MobileNav({
   const dialog = useRef<HTMLDialogElement>(null);
   const foot = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
+  // the bell lives in the closed sheet below 768 px: a dot on the menu button keeps unread alerts in sight
+  const [unread, setUnread] = useState(0);
   useEffect(() => dialog.current?.close(), [pathname]);
   // The sheet is for narrow screens: a modal dialog left open while the window grows would keep the page behind it inert.
   useEffect(() => {
@@ -115,8 +118,16 @@ function MobileNav({
   }, []);
   return (
     <>
-      <Button type="button" variant="ghost" size="icon" aria-label="Open navigation" className="md:hidden" onClick={() => dialog.current?.showModal()}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label={!wide && unread ? `Open navigation, ${unread} unread ${unread === 1 ? "alert" : "alerts"}` : "Open navigation"}
+        className="relative md:hidden"
+        onClick={() => dialog.current?.showModal()}
+      >
         <Menu aria-hidden="true" />
+        {!wide && unread > 0 && <span aria-hidden="true" data-slot="unread-dot" className="absolute top-1.5 right-1.5 size-2.5 rounded-full border-2 border-card bg-primary" />}
       </Button>
       <dialog
         ref={dialog}
@@ -144,7 +155,7 @@ function MobileNav({
         {!wide && (
           <div ref={foot} className="flex shrink-0 items-center gap-1 border-t border-sidebar-border px-3 py-3 [--ring:var(--sidebar-ring)] [&_[data-slot=popover-trigger]]:text-sidebar-foreground [&_[data-slot=popover-trigger]:hover]:bg-sidebar-accent">
             <TasksLink tasks={tasks} ink />
-            <NotificationBell container={foot} />
+            <NotificationBell container={foot} onUnread={setUnread} />
             <UserMenu email={email} container={foot} />
           </div>
         )}

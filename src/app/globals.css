@@ -224,8 +224,9 @@
   html:has(.data-table) {
     scroll-padding-top: 2.5rem;
   }
-  /* The workflow builder's sticky header (its height measured into --builder-head): focus scrolls clear of it (WCAG 2.4.11, review m1). */
-  html:has(.flow-canvas) {
+  /* The workflow builder's sticky header (its height measured into --builder-head): focus scrolls clear of it on every tab (WCAG 2.4.11,
+     review m1 and 95-2 re-review O1). */
+  html:has([data-builder-head]) {
     scroll-padding-top: calc(var(--builder-head, 0px) + 1rem);
   }
   /* A button pinned to the bottom of a phone screen (New workflow, the builder's Test and Publish): focus scrolls clear of it (95-1 M10). */
@@ -722,6 +723,8 @@
     max-height: calc(100dvh - var(--builder-head, 0px));
     overflow-y: auto;
     overscroll-behavior: contain;
+    /* the panel's sticky head and footer never cover the field that has focus (WCAG 2.4.11, 95-2 re-review N1) */
+    scroll-padding-block: 5rem 4.5rem;
     border-left: 1px solid var(--border);
     background: var(--card);
   }

@@ -55,8 +55,9 @@ export function AlertLine({ alert }: { alert: AlertRow }) {
   );
 }
 
-// `container`: where the list opens (inside the phone menu sheet, Task 96 review I1).
-export function NotificationBell({ container }: { container?: React.RefObject<HTMLElement | null> } = {}) {
+// `container`: where the list opens (inside the phone menu sheet, Task 96 review I1). `onUnread`: told each count read (the phone's menu
+// button shows a dot while the bell sits in its closed sheet).
+export function NotificationBell({ container, onUnread }: { container?: React.RefObject<HTMLElement | null>; onUnread?: (count: number) => void } = {}) {
   const [unread, setUnread] = useState<number | null>(null);
   const [latest, setLatest] = useState<AlertRow[]>([]);
   const [failed, setFailed] = useState(false);
@@ -82,8 +83,9 @@ export function NotificationBell({ container }: { container?: React.RefObject<HT
     known.current = n;
     setFailed(false);
     setUnread(n);
+    onUnread?.(n);
     setLatest(list.data as AlertRow[]);
-  }, []);
+  }, [onUnread]);
 
   useEffect(() => {
     const read = () => void load();

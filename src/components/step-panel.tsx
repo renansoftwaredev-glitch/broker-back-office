@@ -56,7 +56,7 @@ export function SidePanel({ label, wide, onClose, children }: { label: string; w
       id="step-panel"
       aria-label={label}
       onClose={onClose}
-      className="mx-0 mt-auto mb-0 max-h-[92dvh] w-full max-w-none flex-col overflow-y-auto overscroll-contain rounded-t-xl border-t bg-card p-0 text-card-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)] open:flex"
+      className="mx-0 mt-auto mb-0 max-h-[92dvh] [scroll-padding-block:5rem_4.5rem] w-full max-w-none flex-col overflow-y-auto overscroll-contain rounded-t-xl border-t bg-card p-0 text-card-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)] open:flex"
     >
       {/* its menus (Personalize, the step's ⋮) open inside it, or they would sit behind it (review I1) */}
       <PanelMenuContainer value={dialog}>{children}</PanelMenuContainer>

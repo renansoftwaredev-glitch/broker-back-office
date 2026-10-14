@@ -111,7 +111,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
         </nav>
       </div>
       {mine && (
-        <p role="status" className="text-sm">
+        <p className="text-sm">
           Your open deals, in every pipeline. <AppLink href={base}>Show every deal</AppLink>
         </p>
       )}
