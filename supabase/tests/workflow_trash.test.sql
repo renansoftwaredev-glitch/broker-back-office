@@ -106,6 +106,8 @@ insert into enrollment_jobs (client_id, workflow_id, selection_label, total, sta
 update workflows set deleted_at = now() - interval '91 days' where id = (select wold from fx);
 update workflows set deleted_at = now() - interval '89 days' where id = (select wnew from fx);
 grant select on fx to authenticated;
+-- Task 97: folders are records
+insert into workflow_folders (client_id, name) select a, v.n from fx, (values ('Sales'), ('Elsewhere')) v (n);
 
 -- ---------------------------------------------------------------- staff S (assigned to A, MFA done)
 set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
@@ -113,7 +115,7 @@ set local role authenticated;
 select throws_ok($$select workflow_delete((select woff from fx))$$, 'CR007', null, 'staff cannot delete a workflow');
 select throws_ok($$select workflow_restore((select wold from fx))$$, 'CR007', null, 'nor restore one');
 -- whoever may edit a workflow moves it to a folder: the folder and nothing else (no version, the draft and its stamp stay)
-select results_eq($$update workflows set folder = 'Sales' where id = (select woff from fx) returning folder$$, $$values ('Sales'::text)$$, 'staff move a workflow into a folder');
+select results_eq($$update workflows set folder_id = (select id from workflow_folders where name = 'Sales') where id = (select woff from fx) returning name$$, $$values ('woff'::text)$$, 'staff move a workflow into a folder');
 select is((select row(updated_at = (select woff_stamp from fx), draft = (select definition from workflow_versions v where v.workflow_id = w.id and v.version = 2),
                       (select count(*) from workflow_versions v where v.workflow_id = w.id))::text from workflows w where id = (select woff from fx)),
   '(t,t,2)', 'moving writes the folder only: the draft, its stamp and the versions stay');
@@ -139,7 +141,7 @@ select is((select action || ':' || object_id || ':' || actor_user_id from audit_
 set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 set local role authenticated;
 select is((select count(*) from workflows where id = (select woff from fx) and deleted_at is not null), 1::bigint, 'members see a deleted workflow');
-select is_empty($$update workflows set name = 'edited', draft = draft, folder = 'Elsewhere' where id = (select woff from fx) returning id$$,
+select is_empty($$update workflows set name = 'edited', draft = draft, folder_id = (select id from workflow_folders where name = 'Elsewhere') where id = (select woff from fx) returning id$$,
   'but cannot edit its name, draft or folder');
 -- fix round 1 (I1): nor through the other definers; what comes back on restore is what was deleted
 select throws_ok($$select workflow_restore_version((select woff from fx), 1)$$, 'WF007', null, 'nor restore a version into its draft');
@@ -161,7 +163,7 @@ select lives_ok($$select workflow_restore((select woff from fx))$$, 'and restore
 reset role;
 select is((select action from audit_log order by id desc limit 1), 'workflow.restored', 'restoring is audited');   -- superuser read
 select is((select row(deleted_at is null, enabled, (select count(*) from workflow_versions v where v.workflow_id = w.id))::text from workflows w where id = (select woff from fx)), '(t,f,2)', 'a restored workflow is off with its versions');
-select is((select row(name, folder)::text from workflows where id = (select woff from fx)), '(woff,Sales)', 'its name and folder as they were');
+select is((select row(name, (select f.name from workflow_folders f where f.id = folder_id))::text from workflows where id = (select woff from fx)), '(woff,Sales)', 'its name and folder as they were');
 
 -- ---------------------------------------------------------------- EN78: deleting ends the live runs that are not paused
 set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';

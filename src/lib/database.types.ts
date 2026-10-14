@@ -2241,6 +2241,32 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"workflow_folders": {
+                  Row: {
+                    "client_id": number,"created_at": string,"created_by": string | null,"id": number,"name": string,"parent_id": number | null,"position": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"name": string,"parent_id"?: number | null,"position"?: number,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"name"?: string,"parent_id"?: number | null,"position"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "workflow_folders_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "workflow_folders_client_id_parent_id_fkey"
+      columns: ["client_id","parent_id"]
+isOneToOne: false
+      referencedRelation: "workflow_folders"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"workflow_versions": {
                   Row: {
                     "client_id": number,"created_at": string,"definition": NonNullable<Json>,"id": number,"needs": (string)[],"published_at": string,"published_by": string | null,"updated_at": string,"version": number,"workflow_id": number
@@ -2269,14 +2295,14 @@ isOneToOne: false
                   ]
                 },"workflows": {
                   Row: {
-                    "alerted_on": string | null,"client_id": number,"created_at": string,"created_by": string | null,"current_version_id": number | null,"deleted_at": string | null,"draft": NonNullable<Json>,"enabled": boolean,"enabled_at": string | null,"folder": string | null,"id": number,"key": string | null,"name": string,"next_fire_at": string | null,"trigger_kinds": (string)[],"updated_at": string
+                    "alerted_on": string | null,"client_id": number,"created_at": string,"created_by": string | null,"current_version_id": number | null,"deleted_at": string | null,"draft": NonNullable<Json>,"enabled": boolean,"enabled_at": string | null,"folder": string | null,"folder_id": number | null,"id": number,"key": string | null,"name": string,"next_fire_at": string | null,"trigger_kinds": (string)[],"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "alerted_on"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft": NonNullable<Json>,"enabled"?: boolean,"enabled_at"?: string | null,"folder"?: string | null,"id"?: never,"key"?: string | null,"name": string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
+                    "alerted_on"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft": NonNullable<Json>,"enabled"?: boolean,"enabled_at"?: string | null,"folder"?: string | null,"folder_id"?: number | null,"id"?: never,"key"?: string | null,"name": string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
                   }
                   Update: {
-                    "alerted_on"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft"?: NonNullable<Json>,"enabled"?: boolean,"enabled_at"?: string | null,"folder"?: string | null,"id"?: never,"key"?: string | null,"name"?: string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
+                    "alerted_on"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"current_version_id"?: number | null,"deleted_at"?: string | null,"draft"?: NonNullable<Json>,"enabled"?: boolean,"enabled_at"?: string | null,"folder"?: string | null,"folder_id"?: number | null,"id"?: never,"key"?: string | null,"name"?: string,"next_fire_at"?: string | null,"trigger_kinds"?: (string)[],"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -2285,6 +2311,12 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "clients"
       referencedColumns: ["id"]
+    },{
+      foreignKeyName: "workflows_folder_fkey"
+      columns: ["client_id","folder_id"]
+isOneToOne: false
+      referencedRelation: "workflow_folders"
+      referencedColumns: ["client_id","id"]
     }
                   ]
                 }
@@ -3106,6 +3138,9 @@ isOneToOne: false
                            },
 "workflow_delete":
 { Args: { "p_workflow_id": number }; Returns: undefined
+                           },
+"workflow_folder_delete":
+{ Args: { "p_folder_id": number }; Returns: undefined
                            },
 "workflow_move_runs":
 { Args: { "p_apply": boolean,"p_workflow_id": number }; Returns: number

@@ -124,6 +124,7 @@ insert into enrollments (client_id, workflow_id, version_id, contact_id, subject
 insert into step_runs (client_id, enrollment_id, node_id, visit_no, status) select client_id, id, 'n_abc123', 1, 'done' from enrollments;
 insert into enrollment_events (client_id, enrollment_id, workflow_id, version, kind) select client_id, id, workflow_id, 1, 'started' from enrollments;
 insert into client_closed_days (client_id, label, starts_on, ends_on) select id, 'Closed', '2026-12-25', '2026-12-25' from clients;
+insert into workflow_folders (client_id, name) select id, 'Folder' from clients; -- Task 97
 -- a bulk add (Task 77; written by enrollment_job_create and enrollment_job_cancel only)
 insert into enrollment_jobs (client_id, workflow_id, selection_label, total, start_at) select client_id, id, 'List', 1, now() from workflows;
 -- messaging (Task 5): a message per contact and a connection (written by the engine only), and the sending rules per client
@@ -476,7 +477,7 @@ select is(
                                  'signing_requests', 'signing_signers', 'signing_events', 'invoices', 'payments', 'review_locations', 'reviews',
                                  'review_settings', 'client_messages', 'app_errors', 'health_problems') then 'SELECT'
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents') then 'INSERT,SELECT'
-              when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows',
+              when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',
                                  'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings')
                 then 'INSERT,SELECT,UPDATE'
               when c.relname = 'tradeline_reports' then 'DELETE,INSERT,SELECT'
