@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(48);
+select plan(49);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -185,6 +185,8 @@ select is(jsonb_path_query_array(invoice_view(repeat('p', 43), false), '$.instal
 select is(invoice_view(repeat('q', 43), false) -> 'installment' ->> 'seq', '2', 'an installment says which payment it is');
 select is(invoice_view(repeat('q', 43), false) -> 'late_fee', '{"kind": "flat", "cents": 2500, "grace_days": 0}'::jsonb,
   'and the late fee it may take, as the customer was told');
+select is(invoice_view(repeat('p', 43), false) -> 'late_fee', '{"kind": "flat", "cents": 2500, "grace_days": 0}'::jsonb,
+  'the parent''s page says it too, though it has no due date of its own');
 reset role;
 
 -- ---------------------------------------------------------------- repeating invoices: the sweep

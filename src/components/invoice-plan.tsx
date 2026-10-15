@@ -135,25 +135,17 @@ export function PlanFields({ plan, onChange, totalCents, firstDue, repeatAmounts
 
       {plan.kind === "split" && split && (
         <div className="flex flex-col gap-3 rounded-md border bg-muted/40 p-4">
-          <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
-            <label className="flex min-h-9 items-center gap-2 text-sm">
-              <input type="checkbox" className="size-4" checked={plan.deposit} onChange={(e) => onChange({ deposit: e.target.checked })} />
-              Take a deposit
-            </label>
+          <label className="flex min-h-6 w-fit items-center gap-2 text-sm">
+            <input type="checkbox" className="size-4" checked={plan.deposit} onChange={(e) => onChange({ deposit: e.target.checked })} />
+            Take a deposit
+          </label>
+          <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-[minmax(0,7rem)_minmax(0,9rem)_minmax(0,11rem)_minmax(0,8rem)]">
             {plan.deposit && (
-              <div className="w-28">
-                <TextField label="Deposit (%)" id="plan-deposit" inputMode="decimal" autoComplete="off" value={plan.depositPct} onChange={(e) => onChange({ depositPct: e.target.value })} error={error("deposit")} />
-              </div>
+              <TextField label="Deposit (%)" id="plan-deposit" inputMode="decimal" autoComplete="off" value={plan.depositPct} onChange={(e) => onChange({ depositPct: e.target.value })} error={error("deposit")} />
             )}
-            <div className="w-40">
-              <TextField label={plan.deposit ? "Payments after it" : "Number of payments"} id="plan-count" inputMode="numeric" autoComplete="off" value={plan.count} onChange={(e) => onChange({ count: e.target.value })} error={error("count")} />
-            </div>
-            <div className="w-44">
-              <TextField label={plan.deposit ? "Deposit due" : "First payment due"} id="plan-first-due" type="date" value={plan.firstDue} onChange={(e) => onChange({ firstDue: e.target.value })} error={error("first_due")} />
-            </div>
-            <div className="w-36">
-              <TextField label="Days between" id="plan-every" inputMode="numeric" autoComplete="off" value={plan.everyDays} onChange={(e) => onChange({ everyDays: e.target.value })} error={error("every_days")} />
-            </div>
+            <TextField label={plan.deposit ? "Payments after it" : "Number of payments"} id="plan-count" inputMode="numeric" autoComplete="off" value={plan.count} onChange={(e) => onChange({ count: e.target.value })} error={error("count")} />
+            <TextField label={plan.deposit ? "Deposit due" : "First payment due"} id="plan-first-due" type="date" value={plan.firstDue} onChange={(e) => onChange({ firstDue: e.target.value })} error={error("first_due")} />
+            <TextField label="Days between" id="plan-every" inputMode="numeric" autoComplete="off" value={plan.everyDays} onChange={(e) => onChange({ everyDays: e.target.value })} error={error("every_days")} />
           </div>
           {split.problem ? (
             <p role="status" className="text-sm text-destructive">
@@ -172,9 +164,9 @@ export function PlanFields({ plan, onChange, totalCents, firstDue, repeatAmounts
               <tbody>
                 {split.rows.map((row) => (
                   <tr key={row.seq} className="border-t">
-                    <td className="px-3 py-2">{row.label}</td>
-                    <td className="px-3 py-2">{dayWords(row.due_on)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.amount_cents)}</td>
+                    <td className="px-2.5 py-2 sm:px-3">{row.label}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap sm:px-3">{dayWords(row.due_on)}</td>
+                    <td className="px-2.5 py-2 text-right whitespace-nowrap tabular-nums sm:px-3">{formatMoney(row.amount_cents)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -204,8 +196,8 @@ export function PlanFields({ plan, onChange, totalCents, firstDue, repeatAmounts
                 <option value="every_n_days">Days</option>
               </SelectField>
             </div>
-            <div className="w-56">
-              <TextField label="Send each one, days before due" id="plan-before" inputMode="numeric" autoComplete="off" value={plan.sendBefore} onChange={(e) => onChange({ sendBefore: e.target.value })} error={error("send_days_before")} />
+            <div className="w-44">
+              <TextField label="Send each one" hint="Days before it is due" id="plan-before" inputMode="numeric" autoComplete="off" value={plan.sendBefore} onChange={(e) => onChange({ sendBefore: e.target.value })} error={error("send_days_before")} />
             </div>
           </div>
           <fieldset className="flex flex-col gap-1.5">
@@ -241,9 +233,9 @@ export function PlanFields({ plan, onChange, totalCents, firstDue, repeatAmounts
             <tbody>
               {repeat.rows.map((row) => (
                 <tr key={row.due} className="border-t">
-                  <td className="px-3 py-2">{dayWords(row.due)}</td>
-                  <td className="px-3 py-2">{row.sent}</td>
-                  <td className="px-3 py-2 text-right tabular-nums">{formatMoney(row.amount)}</td>
+                  <td className="px-2.5 py-2 whitespace-nowrap sm:px-3">{dayWords(row.due)}</td>
+                  <td className="px-2.5 py-2 whitespace-nowrap sm:px-3">{row.sent}</td>
+                  <td className="px-2.5 py-2 text-right whitespace-nowrap tabular-nums sm:px-3">{formatMoney(row.amount)}</td>
                 </tr>
               ))}
             </tbody>

@@ -199,8 +199,8 @@ export default async function InvoicePage({ params }: PageProps<"/i/[token]">) {
                   return (
                     <tr key={part.number}>
                       <td className="break-words">{part.label.replace(/ on \S+$/, "")}</td>
-                      <td>{part.due_on ? dayWords(part.due_on) : "Not stated"}</td>
-                      <td className="num">{formatMoney(part.amount_cents)}</td>
+                      <td className="whitespace-nowrap">{part.due_on ? dayWords(part.due_on) : "Not stated"}</td>
+                      <td className="num whitespace-nowrap">{formatMoney(part.amount_cents)}</td>
                       <td>{INVOICE_PAGE_STATUS[part.status] ?? "Open"}</td>
                       <td className="print:hidden">
                         {open && part.pay_url && (
