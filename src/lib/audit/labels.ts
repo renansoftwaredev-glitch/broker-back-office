@@ -94,6 +94,8 @@ export const AUDIT_LABELS: Record<string, string> = {
   "money.invoice_items.delete": "Removed a saved invoice item",
   // payment plans and repeating invoices (engine Task 35)
   "invoice.split": "Split an invoice into payments",
+  "estimate.accepted": "The customer accepted an estimate", // Task 36: by its link, so no member
+  "estimate.declined": "The customer declined an estimate",
   "money.recurring_invoices.insert": "Set an invoice to repeat",
   "money.recurring_invoices.update": "Changed a repeating invoice",
   "money.recurring_invoices.delete": "Removed a repeating invoice",

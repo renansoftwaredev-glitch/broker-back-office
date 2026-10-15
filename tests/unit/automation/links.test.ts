@@ -29,7 +29,6 @@ test("a tampered tag, a wrong kind or a wrong secret is null", () => {
   const flipped = `${payload}.${tag.slice(0, -1)}${tag.endsWith("A") ? "B" : "A"}`;
   expect(readLinkToken(flipped, "u")).toBeNull();
   expect(readLinkToken(token, "r")).toBeNull(); // an unsubscribe token never works as a review link
-  expect(readLinkToken(token, "e")).toBeNull();
   // another contact's ids with this tag
   const forged = `${Buffer.from(JSON.stringify({ c: 7, k: 43 })).toString("base64url")}.${tag}`;
   expect(readLinkToken(forged, "u")).toBeNull();

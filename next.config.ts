@@ -28,7 +28,7 @@ const PARTNER_PAGES = [...PRIVATE_LINK.filter((h) => h.key !== "Referrer-Policy"
 
 const nextConfig: NextConfig = {
   // The proposal link (/p/<token>), the document link (/d/<token>) with its upload and authorization routes, the signer link
-  // (/s/<token>) with its routes, and the invoice link (/i/<token>, Task 34a).
+  // (/s/<token>) with its routes, the invoice link (/i/<token>, Task 34a) and the estimate link (/e/<token>, Task 36).
   async headers() {
     return [
       { source: "/p/:token", headers: PRIVATE_LINK },
@@ -37,6 +37,7 @@ const nextConfig: NextConfig = {
       { source: "/s/:token/:action(view|consent|sign|paper|decline|hand-off)", headers: PRIVATE_LINK },
       { source: "/s/:token/document", headers: SIGNING_DOCUMENT },
       { source: "/i/:token", headers: PRIVATE_LINK }, // the customer's invoice (Task 34a)
+      { source: "/e/:path*", headers: PRIVATE_LINK }, // the customer's estimate and its answer route (Task 36)
       { source: "/partners/:path*", headers: PARTNER_PAGES }, // the partner portal (Task 94a)
       { source: "/c/:path*", headers: PRIVATE_LINK }, // the connect invite link, its start, callbacks and result (Task 69)
     ];

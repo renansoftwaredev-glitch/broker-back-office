@@ -171,3 +171,10 @@ test("a status-only client is told to turn on GoHighLevel texting, and a text ga
   // one it refuses with no email fallback: the plain rule
   expect(workflowNeeds(def([sms]), funding)).toEqual(["Only status, document, stip and appointment texts go to this client's customers"]);
 });
+
+// Task 36: "Send an estimate" needs the sender of the channel it names
+test("an estimate step needs the email sender, or the text sender when it texts", () => {
+  const estimate = (channel: "email" | "sms"): WorkflowNode => ({ id: `n_est${channel}01`, type: "action", kind: "estimate.send", params: { channel }, purpose: "transactional" });
+  expect(neededConnectors(def([estimate("email")]))).toEqual(["email_provider"]);
+  expect(neededConnectors(def([estimate("sms")]))).toEqual(["sms_provider"]);
+});

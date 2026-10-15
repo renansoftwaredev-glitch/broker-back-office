@@ -1,6 +1,6 @@
 {
   "key": "roofing",
-  "version": 7,
+  "version": 8,
   "name": "Roofing",
   "base": "job-estimate",
   "pipelines": [
@@ -274,6 +274,202 @@
               "pipeline_key": "delivery",
               "stage_key": "deposit_collected",
               "value": "deal_balance"
+            },
+            "on_fail": {
+              "mode": "task"
+            }
+          }
+        ]
+      }
+    },
+    "estimate_follow_up": {
+      "name": "Estimate follow-up",
+      "definition": {
+        "schema": 1,
+        "triggers": [
+          {
+            "id": "t_esent001",
+            "kind": "estimate.sent",
+            "params": {}
+          }
+        ],
+        "settings": {
+          "subject": "invoice",
+          "reentry": "never",
+          "stop_on_reply": false,
+          "pause_on_closed_days": false
+        },
+        "goals": [
+          {
+            "on": "estimate.accepted",
+            "then": {
+              "exit": true
+            }
+          },
+          {
+            "on": "estimate.declined",
+            "then": {
+              "exit": true
+            }
+          },
+          {
+            "on": "estimate.expired",
+            "then": {
+              "exit": true
+            }
+          },
+          {
+            "on": "message.replied",
+            "then": {
+              "exit": true
+            }
+          },
+          {
+            "on": "invoice.voided",
+            "then": {
+              "exit": true
+            }
+          }
+        ],
+        "nodes": [
+          {
+            "id": "n_ewait001",
+            "type": "wait",
+            "wait": {
+              "kind": "duration",
+              "minutes": 2880
+            },
+            "max_days": 3
+          },
+          {
+            "id": "n_efoll001",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "marketing",
+            "params": {
+              "subject": "Your estimate {{estimate.number}} from {{business.name}}",
+              "body": "Hi {{contact.first_name}}, here again is estimate {{estimate.number}} from {{business.name}}. You can see it, and accept or decline it, here: {{estimate.link}}\n\nIf you have a question, reply to this email."
+            },
+            "on_fail": {
+              "mode": "task"
+            }
+          },
+          {
+            "id": "n_ewait002",
+            "type": "wait",
+            "wait": {
+              "kind": "duration",
+              "minutes": 4320
+            },
+            "max_days": 4
+          },
+          {
+            "id": "n_efoll002",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "marketing",
+            "params": {
+              "subject": "Any questions about estimate {{estimate.number}}?",
+              "body": "Hi {{contact.first_name}}, did you get a chance to look at estimate {{estimate.number}}? If anything is unclear, reply to this email. You can accept or decline it here: {{estimate.link}}"
+            },
+            "on_fail": {
+              "mode": "task"
+            }
+          },
+          {
+            "id": "n_ewait003",
+            "type": "wait",
+            "wait": {
+              "kind": "duration",
+              "minutes": 12960
+            },
+            "max_days": 10
+          },
+          {
+            "id": "n_efoll003",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "marketing",
+            "params": {
+              "subject": "Estimate {{estimate.number}} is waiting for you",
+              "body": "Hi {{contact.first_name}}, estimate {{estimate.number}} from {{business.name}} is still open. You can accept or decline it here: {{estimate.link}}\n\nIf you would rather talk it over, reply to this email or call us at {{business.phone}}."
+            },
+            "on_fail": {
+              "mode": "task"
+            }
+          },
+          {
+            "id": "n_ecall001",
+            "type": "action",
+            "kind": "create_task",
+            "params": {
+              "title": "Call {{contact.first_name}} about estimate {{estimate.number}}"
+            },
+            "on_fail": {
+              "mode": "task"
+            }
+          },
+          {
+            "id": "n_ewait004",
+            "type": "wait",
+            "wait": {
+              "kind": "duration",
+              "minutes": 23040
+            },
+            "max_days": 17
+          },
+          {
+            "id": "n_efoll004",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "marketing",
+            "params": {
+              "subject": "Still thinking about estimate {{estimate.number}}?",
+              "body": "Hi {{contact.first_name}}, estimate {{estimate.number}} is here when you are ready: {{estimate.link}}\n\nIf your plans changed, you can decline it on the same page and we will stop writing about it."
+            },
+            "on_fail": {
+              "mode": "task"
+            }
+          },
+          {
+            "id": "n_ewait005",
+            "type": "wait",
+            "wait": {
+              "kind": "duration",
+              "minutes": 43200
+            },
+            "max_days": 31
+          },
+          {
+            "id": "n_efoll005",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "marketing",
+            "params": {
+              "subject": "Checking in about estimate {{estimate.number}}",
+              "body": "Hi {{contact.first_name}}, we are checking in about estimate {{estimate.number}} from {{business.name}}. You can see it, and accept or decline it, here: {{estimate.link}}"
+            },
+            "on_fail": {
+              "mode": "task"
+            }
+          },
+          {
+            "id": "n_ewait006",
+            "type": "wait",
+            "wait": {
+              "kind": "duration",
+              "minutes": 43200
+            },
+            "max_days": 31
+          },
+          {
+            "id": "n_efoll006",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "marketing",
+            "params": {
+              "subject": "A last note about estimate {{estimate.number}}",
+              "body": "Hi {{contact.first_name}}, this is our last note about estimate {{estimate.number}}. It stays here if you want it: {{estimate.link}}\n\nThank you for considering {{business.name}}."
             },
             "on_fail": {
               "mode": "task"

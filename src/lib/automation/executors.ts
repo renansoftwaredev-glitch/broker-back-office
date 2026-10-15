@@ -387,9 +387,10 @@ const createLink: Executor = async (ctx, node, key, step) => {
   const { amount, description } = node.params as { amount: PayAmount; description: string };
   const invoice = amount === "invoice_total" ? await loadInvoice(ctx.db, ctx.run) : null;
   const deal = amount === "invoice_total" ? null : await runDeal(ctx);
-  // Task 35 review I-1: no deposit on a deal that already has money in (a paid invoice can be what won it); the run ends here, said in words
+  // Task 35 review I-1: no deposit on a deal that already has money in (a paid invoice can be what won it), nor (Task 36) on one whose
+  // accepted estimate made its invoice (that invoice bills the deposit the estimate named); the run ends here, said in words
   if (typeof amount === "object" && "deal_percent_bp" in amount && deal) {
-    const { data: paid, error } = await ctx.db.select("invoices", "id").eq("opportunity_id", deal.id).gt("amount_paid_cents", 0).neq("status", "void").limit(1);
+    const { data: paid, error } = await ctx.db.select("invoices", "id").eq("opportunity_id", deal.id).or("amount_paid_cents.gt.0,estimate_id.not.is.null").neq("status", "void").limit(1);
     if (error) throw new DbError("read the deal's invoices", error.code);
     if ((paid ?? []).length > 0) return { status: "done", code: "DEPOSIT_NOT_NEEDED", end: true };
   }

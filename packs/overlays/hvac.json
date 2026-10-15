@@ -1,6 +1,6 @@
 {
   "key": "hvac",
-  "version": 7,
+  "version": 8,
   "name": "HVAC",
   "base": "job-estimate",
   "pipelines": [

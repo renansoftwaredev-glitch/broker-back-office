@@ -9,11 +9,12 @@ const ctx = (): PlaceholderContext => ({
   opportunity: { name: "Kitchen remodel", value_cents: 1250000 },
   appointment: { starts_at: "2026-10-13T14:00:00Z" },
   invoice: { hosted_url: "https://invoice.example/i/123", number: "INV-0007" },
+  estimate: { number: "EST-0003" },
   owner: { name: "Maria Lopez" },
   drafts: {},
   event: {},
   vars: {},
-  links: { review: "https://app.example/r/eyJjIjoxLCJrIjoyfQ.tag", unsubscribe: "https://app.example/u/eyJjIjoxLCJrIjoyfQ.tag", invoice: "https://app.example/i/" + "t".repeat(43) },
+  links: { review: "https://app.example/r/eyJjIjoxLCJrIjoyfQ.tag", unsubscribe: "https://app.example/u/eyJjIjoxLCJrIjoyfQ.tag", invoice: "https://app.example/i/" + "t".repeat(43), estimate: "https://app.example/e/" + "e".repeat(43) },
 });
 const render = (text: string, over: Partial<PlaceholderContext> = {}) => renderText(text, { ...ctx(), ...over });
 const when = (starts_at: string, timezone: string) => render("{{appointment.when}}", { appointment: { starts_at }, client: { ...ctx().client, timezone } });
@@ -37,6 +38,8 @@ describe("PLACEHOLDERS", () => {
         "invoice.pay_link",
         "invoice.number", // Task 26
         "invoice.link", // Task 34b
+        "estimate.number", // Task 36
+        "estimate.link", // Task 36
         "review.link", // Task 21
         "unsubscribe.link", // Task 21
       ].sort(),
@@ -69,6 +72,8 @@ describe("PLACEHOLDERS", () => {
       "invoice.pay_link": "https://invoice.example/i/123",
       "invoice.number": "INV-0007",
       "invoice.link": "https://app.example/i/" + "t".repeat(43),
+      "estimate.number": "EST-0003",
+      "estimate.link": "https://app.example/e/" + "e".repeat(43),
       "review.link": "https://app.example/r/eyJjIjoxLCJrIjoyfQ.tag",
       "unsubscribe.link": "https://app.example/u/eyJjIjoxLCJrIjoyfQ.tag",
     };

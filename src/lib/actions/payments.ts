@@ -15,6 +15,7 @@ import { issueInvoiceLink } from "@/lib/payments/invoice-link";
 import { type Coupon, couponApplies, couponCode, couponDiscount, type Discount, invoiceTotals, type LateFeePolicy, type Line, type TaxRate } from "@/lib/payments/invoice-math";
 import { paymentProvider, paymentProvidersFor, paymentRegistry } from "@/lib/payments/provider";
 import { issueDate, MAX_INSTALLMENTS, periodDays, type RepeatRule, splitInstallments, splitProblem } from "@/lib/payments/schedule";
+import { estimateMessage, estimateValues, issueEstimateLink } from "@/lib/payments/estimates";
 import { hostInvoice, invoiceMessage, messageValues, planWords } from "@/lib/payments/send";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -76,7 +77,7 @@ async function defaultProvider(db: Db, pack: string | null): Promise<Provider | 
 // The invoice as the member's own session reads it: row-level security applies the money rule (EN10), so one the member may not see is
 // "not found".
 const INVOICE_COLUMNS =
-  "id, client_id, contact_id, opportunity_id, number, kind, status, provider, provider_invoice_id, provider_tried_at, total_cents, amount_paid_cents, description, due_on, title, terms, hosted_url, sent_at, deal_fee_id, lines, discount, discount_cents, coupon_id, coupon_code, coupon_cents, taxes, tax_inclusive, parent_invoice_id, split_plan, repeat_plan, installment_of, recurring_invoice_id";
+  "id, client_id, contact_id, opportunity_id, number, kind, status, provider, provider_invoice_id, provider_tried_at, total_cents, amount_paid_cents, description, due_on, title, terms, hosted_url, sent_at, deal_fee_id, lines, discount, discount_cents, coupon_id, coupon_code, coupon_cents, taxes, tax_inclusive, parent_invoice_id, split_plan, repeat_plan, installment_of, recurring_invoice_id, expires_on";
 type InvoiceRow = {
   deal_fee_id: number | null; // the funding fee line it bills (EN191)
   id: number;
@@ -110,6 +111,7 @@ type InvoiceRow = {
   repeat_plan: RepeatPlanRow | null; // Task 35: repeats once sent (a recurring_invoices rule)
   installment_of: number | null; // Task 35: one payment of that invoice
   recurring_invoice_id: number | null; // Task 35: made by a repeating invoice
+  expires_on: string | null; // Task 36: an estimate's last valid day
 };
 // The plans as the database keeps them (private.invoices_plan_guard checks their shape)
 export type SplitPlanRow = { deposit_bp?: number; count: number; first_due: string; every_days: number };
@@ -280,6 +282,8 @@ const draftSchema = z
     title: requiredText("Enter a title", 60),
     terms: optionalText(2000),
     plan: planSchema.optional(),
+    kind: z.enum(["invoice", "estimate"], "Choose an invoice or an estimate").default("invoice"), // Task 36
+    expires_on: optionalDay, // Task 36: an estimate's last valid day
   })
   .transform((data, ctx) => {
     // "10" or "12.5" percent is 1000 or 1250 basis points (two decimals at most, read as cents are); an amount is dollars
@@ -309,6 +313,8 @@ export type InvoiceDraftInput = {
   title: string;
   terms?: string;
   plan?: PlanInput;
+  kind?: "invoice" | "estimate"; // Task 36: an estimate (blank: an invoice)
+  expires_on?: string; // Task 36: an estimate's last valid day (blank: today plus the client's default days)
 };
 
 const COUPON_COLUMNS = "id, code, kind, value, active, starts_on, ends_on, max_redemptions, limit_per_contact, duration, duration_months";
@@ -363,6 +369,7 @@ export type EditorOptions = {
   terms: string | null;
   lateFee: LateFeePolicy | null; // Task 35 (34b carry): the policy the editor says the customer is told
   timezone: string; // the client's, for the plan's dates
+  estimateDays: number; // Task 36: how long an estimate is valid by default
 };
 
 /** What the invoice editor offers when it opens: the client's tax rates, saved items and invoice defaults (members who reach the
@@ -373,7 +380,7 @@ export async function invoiceEditorOptions(input: { client_id: number }): Promis
     const client = await clientRow(supabase, data.client_id);
     await requireMoney(supabase, data.client_id, client.pack_key);
     const [settings, items] = await Promise.all([
-      supabase.from("payment_settings").select("tax_rates, invoice_due_days, invoice_title, invoice_terms, late_fee").eq("client_id", data.client_id).maybeSingle(),
+      supabase.from("payment_settings").select("tax_rates, invoice_due_days, invoice_title, invoice_terms, late_fee, estimate_expiry_days").eq("client_id", data.client_id).maybeSingle(),
       supabase.from("invoice_items").select("id, name, unit_cents, taxable").eq("client_id", data.client_id).order("name").limit(500),
     ]);
     if (settings.error) throw dbFailure(settings.error, "read the payment settings");
@@ -388,6 +395,7 @@ export async function invoiceEditorOptions(input: { client_id: number }): Promis
         terms: settings.data?.invoice_terms ?? null,
         lateFee: (settings.data?.late_fee as LateFeePolicy | null) ?? null,
         timezone: client.timezone,
+        estimateDays: settings.data?.estimate_expiry_days ?? 30,
       },
     };
   });
@@ -439,7 +447,7 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
     await requireMoney(supabase, data.client_id, client.pack_key);
     const before = data.invoice_id ? await readInvoice(supabase, data.invoice_id) : null;
     if (before) {
-      if (before.client_id !== data.client_id || before.contact_id !== data.contact_id || before.kind !== "invoice") throw fail(NOT_FOUND);
+      if (before.client_id !== data.client_id || before.contact_id !== data.contact_id || before.kind !== data.kind) throw fail(NOT_FOUND);
       if (before.installment_of) throw fail(PART_OF_PLAN);
       if (before.status !== "draft") throw fail("Only a draft can be changed. Copy this invoice to make a new draft.");
       if (before.provider_invoice_id || before.provider_tried_at)
@@ -455,7 +463,7 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
       }
     }
 
-    const { data: settings, error: settingsError } = await supabase.from("payment_settings").select("tax_rates, invoice_due_days").eq("client_id", data.client_id).maybeSingle();
+    const { data: settings, error: settingsError } = await supabase.from("payment_settings").select("tax_rates, invoice_due_days, estimate_expiry_days").eq("client_id", data.client_id).maybeSingle();
     if (settingsError) throw dbFailure(settingsError, "read the payment settings");
     const rates = ((settings?.tax_rates ?? []) as TaxRate[]).filter((rate) => data.tax_labels.includes(rate.label));
     if (before?.deal_fee_id && data.tax_labels.length > 0) throw invalid({ tax_labels: "A fee invoice is not taxed." }); // review I-4
@@ -477,15 +485,22 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
     const kept = coupon && held.includes(coupon.id) ? coupon : null;
     let money = moneyColumns(lines, data.discount, kept, rates, data.tax_inclusive);
     const db = scopedDb(createAdminSupabase(), data.client_id);
-    const typedDue = data.due_on ?? addDays(localDate(new Date(), client.timezone), settings?.invoice_due_days ?? 30);
+    const today = localDate(new Date(), client.timezone);
+    const typedDue = data.due_on ?? addDays(today, settings?.invoice_due_days ?? 30);
+    // Task 36: an estimate has no due date, but a last valid day; it is paid in one payment or the split it names (counted from the day
+    // it is accepted), never repeated
+    const estimate = data.kind === "estimate";
+    if (estimate && data.plan?.kind === "repeat") throw invalid({ plan: "An estimate is paid in one payment or split into payments." });
+    const expires = estimate ? (data.expires_on ?? addDays(today, settings?.estimate_expiry_days ?? 30)) : null;
+    if (expires && expires < today) throw invalid({ expires_on: "Choose a day from today on." });
     // Task 35: how it is paid (a split invoice has no due date of its own: each payment has one)
-    const plans = planColumns(data.plan, money0(lines, data.discount, coupon, rates, data.tax_inclusive), before, typedDue, localDate(new Date(), client.timezone));
-    const due = plans.split_plan ? null : typedDue;
+    const plans = planColumns(data.plan, money0(lines, data.discount, coupon, rates, data.tax_inclusive), before, typedDue, today);
+    const due = plans.split_plan || estimate ? null : typedDue;
     let id: number;
     let number: string;
     if (before) {
       const { data: rows, error } = await db
-        .update("invoices", { ...money.columns, ...plans, due_on: due, title: data.title, terms: data.terms ?? null })
+        .update("invoices", { ...money.columns, ...plans, due_on: due, expires_on: expires, title: data.title, terms: data.terms ?? null })
         .eq("id", before.id)
         .eq("status", "draft")
         .is("provider_tried_at", null)
@@ -510,8 +525,9 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
           opportunity_id: data.opportunity_id ?? null,
           provider: provider.key,
           status: "draft",
-          kind: "invoice",
+          kind: data.kind,
           due_on: due,
+          expires_on: expires,
           title: data.title,
           terms: data.terms ?? null,
           created_by: userId,
@@ -973,6 +989,69 @@ export async function invoiceLink(input: { invoice_id: number }): Promise<Action
   });
 }
 
+// ---------------------------------------------------------------- estimates (Task 36)
+
+const ESTIMATE_BY_EMAIL = "An estimate of this client is sent by email."; // the funding offer policy: never by text
+const STAND_IN_ESTIMATE_LINK = `https://app.example.test/e/${"x".repeat(43)}`; // as long as an /e/ link on a short app address
+
+/**
+ * "Send" and "Send again" for an estimate (Task 36): its /e/ link by email or text through the send gate (the one-off path), where the
+ * customer accepts or declines it. The message is checked before the link is made; one that went (or may have gone) opens the estimate
+ * and records its first send (estimate.sent, which starts the follow-up). The link is the estimate's one link, so sending again sends the
+ * same one. A funding client's estimate goes by email only (the funding offer policy); its stored copy leaves out the amount (EN10), and
+ * every stored copy masks the link (EN14). One past its valid-until day is not sent.
+ */
+export async function sendEstimate(input: { invoice_id: number; channel: "sms" | "email"; request_id: string }): Promise<ActionResult<{ message_id: number; status: string }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(sendSchema, input);
+    const estimate = await readInvoice(supabase, data.invoice_id);
+    const client = await clientRow(supabase, estimate.client_id);
+    await requireMoney(supabase, estimate.client_id, client.pack_key);
+    if (estimate.kind !== "estimate") throw fail("Only an estimate can be sent from here.");
+    if (!["draft", "open"].includes(estimate.status)) throw fail("This estimate was answered, expired or withdrawn, so it is not sent again.");
+    if (estimate.contact_id === null) throw fail("This estimate has no contact to send it to.");
+    const statusOnly = isStatusOnly(client.pack_key);
+    if (statusOnly && data.channel === "sms") throw fail(ESTIMATE_BY_EMAIL);
+    if (estimate.expires_on && estimate.expires_on < localDate(new Date(), client.timezone)) throw fail("Its valid-until day has passed. Change it on the draft, or make a new estimate.");
+    const to = await recipientOf(supabase, estimate.contact_id);
+    const db = scopedDb(createAdminSupabase(), estimate.client_id);
+    const message = { ...estimateMessage(estimate, data.channel), requestId: data.request_id, userId };
+    const problem = oneOffProblem(db, to, { ...message, values: estimateValues(estimate, STAND_IN_ESTIMATE_LINK) });
+    if (problem) return problem;
+    let link: string;
+    try {
+      link = await issueEstimateLink(db, estimate.client_id, estimate.id);
+    } catch (error) {
+      console.error("estimate: no link", { code: (error as { code?: string }).code ?? (error instanceof Error ? error.message : "UNEXPECTED"), clientId: estimate.client_id });
+      throw fail("The estimate link could not be made. Please try again.");
+    }
+    const sent = await oneOffAction(db, to, { ...message, values: estimateValues(estimate, link), masked: { link: "[estimate link]", ...(statusOnly && { amount: "[amount]" }) } });
+    if (sent.ok || /not known whether/.test(sent.error)) {
+      const opened = await db.update("invoices", { status: "open" }).eq("id", estimate.id).eq("status", "draft");
+      if (opened.error) throw dbFailure(opened.error, "open the estimate");
+      const first = await db.update("invoices", { sent_at: new Date().toISOString() }).eq("id", estimate.id).is("sent_at", null);
+      if (first.error) throw dbFailure(first.error, "record the send");
+    }
+    return sent;
+  });
+}
+
+/** The estimate's customer link, for "Copy link" (a sent estimate only: its link already went to the customer). */
+export async function estimateLink(input: { invoice_id: number }): Promise<ActionResult<{ link: string }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ invoice_id: recordId() }), input);
+    const estimate = await readInvoice(supabase, data.invoice_id);
+    await requireMoney(supabase, estimate.client_id, await clientPack(supabase, estimate.client_id));
+    if (estimate.kind !== "estimate" || estimate.status === "draft" || estimate.status === "void") throw fail("Send the estimate first; its link is made then.");
+    try {
+      return { ok: true, data: { link: await issueEstimateLink(scopedDb(createAdminSupabase(), estimate.client_id), estimate.client_id, estimate.id) } };
+    } catch (error) {
+      console.error("estimate: no link", { code: (error as { code?: string }).code ?? "UNEXPECTED", clientId: estimate.client_id });
+      throw fail("The estimate link could not be made. Please try again.");
+    }
+  });
+}
+
 // ---------------------------------------------------------------- the funding fee (#2)
 
 /** "Invoice this fee": the deal's fee line becomes a draft invoice on the client's default provider (fee_invoice: the money power, EN10),
@@ -1142,9 +1221,10 @@ const paymentSchema = z.object({
 export async function recordPayment(input: { invoice_id: number; amount: string; method: "cash" | "check" | "other"; note?: string }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(paymentSchema, input);
-    const { data: invoice, error: readError } = await supabase.from("invoices").select("status, total_cents, amount_paid_cents").eq("id", data.invoice_id).maybeSingle();
+    const { data: invoice, error: readError } = await supabase.from("invoices").select("kind, status, total_cents, amount_paid_cents").eq("id", data.invoice_id).maybeSingle();
     if (readError) throw dbFailure(readError, "read the invoice");
     if (!invoice) throw fail(NOT_FOUND);
+    if (invoice.kind === "estimate") throw fail("An estimate takes no payment. Once it is accepted, record the payment on its invoice."); // Task 36
     if (!["draft", "open", "partially_paid"].includes(invoice.status)) throw fail("This invoice is paid or closed.");
     // Task 35: a split invoice takes each payment on one of its payments (the database refuses it too)
     const { count: parts, error: partsError } = await supabase.from("invoices").select("id", { count: "exact", head: true }).eq("installment_of", data.invoice_id);

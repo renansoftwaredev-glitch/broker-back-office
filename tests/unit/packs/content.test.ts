@@ -770,8 +770,8 @@ test("every pack's templates pass the strict schema and publish checks", () => {
 
 // Task 23 adds the E2 templates to the shared file.
 // Task 83 adds the missed-call template; Task 26 the invoice chaser and the payment receipt (ghl-gaps #8); Task 33 the review reply.
-// Task 35 adds the invoice reminders, before the chaser.
-const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest", "missed_call_text_back", "invoice_reminders", "invoice_chaser", "payment_receipt", "review_reply"];
+// Task 35 adds the invoice reminders, before the chaser; Task 36 the estimate follow-up.
+const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest", "missed_call_text_back", "invoice_reminders", "invoice_chaser", "payment_receipt", "review_reply", "estimate_follow_up"];
 // Task 26: the job-estimate base (and the overlays on it) add the payment link when a job is done
 const JOB_ESTIMATE = (key: string) => pack(key).archetype === "job-estimate";
 
@@ -1028,7 +1028,7 @@ test("no pack's never list asks the AI to take card numbers", () => {
 // version 6 (version 5 as it was at 27e7d3ff).
 test("every pack carries Task 30's templates as version 4 or later, and every pack has the web_lead tag Speed to lead adds", () => {
   for (const p of packs) {
-    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 9 : p.key === "funding" || JOB_ESTIMATE(p.key) ? 7 : 6); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1)
+    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 10 : p.key === "funding" || JOB_ESTIMATE(p.key) ? 8 : 7); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up)
     expect(p.tags, p.key).toContain("web_lead");
   }
 });
@@ -1215,4 +1215,28 @@ test("the funding pack's partner referral template alerts the team and leaves a 
   ]);
   expect(sendSteps(t.definition)).toEqual([]);
   expect(t.needs).toEqual([]);
+});
+
+// Task 36 (CW-1.3): the estimate follow-up emails the estimate's page 1, 3, 7, 30, 60 and 90 days after it is sent (roofing: 2, 5, 14, 30,
+// 60 and 90), with a call task at the third; email only (never a text, so the funding offer policy holds for every pack); it ends on an
+// answer, its expiry, its withdrawal or a reply.
+test("the estimate follow-up's cadence, by email only, ends on an answer, expiry, withdrawal or reply", () => {
+  const cadence = (key: string) => {
+    let at = 0;
+    const days: number[] = [];
+    for (const node of (pack(key).workflows!.estimate_follow_up!.definition as { nodes: unknown[] }).nodes as { type: string; kind?: string; wait?: { minutes: number }; params?: { body?: string } }[]) {
+      if (node.type === "wait") at += node.wait!.minutes / 1440;
+      else if (node.kind === "send_email") {
+        days.push(at);
+        expect(node.params?.body).toContain("{{estimate.link}}");
+      } else expect(node.kind).toBe("create_task");
+    }
+    return days;
+  };
+  expect(cadence("hvac")).toEqual([1, 3, 7, 30, 60, 90]);
+  expect(cadence("funding")).toEqual([1, 3, 7, 30, 60, 90]);
+  expect(cadence("roofing")).toEqual([2, 5, 14, 30, 60, 90]);
+  const def = pack("hvac").workflows!.estimate_follow_up!.definition as { triggers: { kind: string }[]; goals: { on: string }[] };
+  expect(def.triggers.map((t) => t.kind)).toEqual(["estimate.sent"]);
+  expect(def.goals.map((g) => g.on)).toEqual(["estimate.accepted", "estimate.declined", "estimate.expired", "message.replied", "invoice.voided"]);
 });

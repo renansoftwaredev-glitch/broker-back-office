@@ -32,6 +32,8 @@ test.each([
   "/c-x",
   "/ix",
   "/invoices",
+  "/estimates", // only /e/ itself skips the proxy (Task 36)
+  "/ex",
   "/payx", // only /pay/ itself skips the proxy (Task 41)
   "/payments",
   "/settings",
@@ -75,6 +77,9 @@ test.each([
   "/s",
   "/i/tok", // the customer's invoice and its view action run with no session (the service role, through the token; Task 34a)
   "/i",
+  "/e/tok", // the customer's estimate and its answer route run with no session (the service role, through the token; Task 36)
+  "/e/tok/answer",
+  "/e",
   "/pay/tok", // the customer's pay page: the signed token is the only check, and it asks for the hosted page at click time (Task 41)
   "/pay",
   "/api/engine", // the engine tick: pg_cron calls it with the worker secret

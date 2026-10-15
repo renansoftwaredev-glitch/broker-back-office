@@ -447,7 +447,7 @@ test("the snapshot holds the module statuses, pack version and catalog date, and
   expect(c.modules.map((m) => m.key)).toEqual([...MODULE_KEYS]);
   expect(c.modules[0]).toEqual({ key: "crm", name: "CRM and pipelines", status: "live", delivered_on: "trifecta", roadmap: "the core CRM" });
   expect(c.modules.find((m) => m.key === "inbox")).toEqual({ key: "inbox", name: "Conversations inbox and texting", status: "planned", delivered_on: null, roadmap: "the conversations inbox" });
-  expect([c.pack, c.catalog_checked]).toEqual([{ key: "hvac", name: "HVAC", version: 7 }, CATALOG_CHECKED]);
+  expect([c.pack, c.catalog_checked]).toEqual([{ key: "hvac", name: "HVAC", version: 8 }, CATALOG_CHECKED]);
   expect(JSON.stringify(c)).not.toMatch(/ai_scripts|evidence/);
   expect(build({ pack: { ...pack, extensions: { ai_scripts: ["Text back missed calls"] } } as RoiPack }).blockers).toEqual([]);
 });

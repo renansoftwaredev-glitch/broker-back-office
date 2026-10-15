@@ -16,7 +16,9 @@ import { smsSenderFor } from "@/lib/connectors/sms";
 import { recordCarrierOptOut } from "@/lib/connectors/twilio/sms";
 import type { Json, Tables, TablesUpdate } from "@/lib/database.types";
 import { stripSensitive } from "@/lib/funding/sensitive";
+import { issueEstimateLink } from "@/lib/payments/estimates";
 import { issueInvoiceLink } from "@/lib/payments/invoice-link";
+import { ESTIMATE_TEXTS } from "@/lib/payments/spec";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
 import { AiError, type AiFacts, type AiKind, aiBlocked, runAiStep } from "@/lib/ai/step";
@@ -726,6 +728,7 @@ async function runAction(ctx: StepContext, node: ActionNode) {
   const spec = actionSpec(node.kind)!; // strict parsing (run.ts) checked the kind and its params
   const params = spec.params.parse(node.params) as Record<string, unknown>; // the parsed output, never the raw params
   const step = { ...node, params };
+  if (node.kind === "estimate.send") return sendEstimate(ctx, step, spec, params.channel === "sms" ? "sms" : "email");
   if (spec.sends) {
     const texts = { ...(spec.sends === "email" ? { subject: String(params.subject) } : {}), body: String(params.body) };
     return sendMessage(ctx, step, spec, spec.sends, texts, emailTexts(params.email_fallback));
@@ -748,6 +751,46 @@ function emailTexts(value: unknown): Texts | null {
 function contactLink(ctx: StepContext, kind: "u" | "r"): string {
   return appUrl(`/${kind}/${linkToken(kind, { c: ctx.run.client_id, k: ctx.run.contact_id! })}`);
 }
+// The run's estimate (Task 36): the run's own when it runs for one, else the newest draft or open estimate of its deal, else of its contact.
+type RunEstimate = { id: number; number: string | null; status: string; expires_on: string | null };
+async function runEstimate(ctx: StepContext): Promise<RunEstimate | null> {
+  const { run } = ctx;
+  const columns = "id, number, status, expires_on";
+  const query =
+    run.subject_type === "invoice"
+      ? ctx.db.select("invoices", columns).eq("id", run.subject_id).eq("kind", "estimate")
+      : run.subject_type === "opportunity"
+        ? ctx.db.select("invoices", columns).eq("kind", "estimate").eq("opportunity_id", run.subject_id).in("status", ["draft", "open"])
+        : run.contact_id !== null
+          ? ctx.db.select("invoices", columns).eq("kind", "estimate").eq("contact_id", run.contact_id).in("status", ["draft", "open"])
+          : null;
+  if (!query) return null;
+  const { data, error } = await query.order("id", { ascending: false }).limit(1).maybeSingle();
+  if (error) throw new DbError("read the estimate", error.code);
+  return (data as RunEstimate | null) ?? null;
+}
+
+// "Send an estimate" (Task 36): the run's draft or open estimate, by the channel the step names, through the same path as every message;
+// its fixed words carry the estimate's number and its /e/ link. A funding client's goes by email only (the funding offer policy); one past
+// its valid-until day is not sent. A draft is opened as sent once the gate lets the message go, just before it goes (estimate.sent), so its
+// link opens by the time the customer has it.
+async function sendEstimate(ctx: StepContext, node: ActionNode, spec: ActionSpec, channel: "sms" | "email") {
+  if (!(await stepAt(ctx))) {
+    if (ctx.statusOnly && channel === "sms") return fail(ctx, node, spec, "ESTIMATE_BY_EMAIL", {}, { channel });
+    const estimate = await runEstimate(ctx);
+    if (!estimate || !["draft", "open"].includes(estimate.status)) return fail(ctx, node, spec, "NO_ESTIMATE", {}, { channel });
+    if (estimate.expires_on && estimate.expires_on < localDate(new Date(ctx.now), ctx.client.timezone)) return fail(ctx, node, spec, "ESTIMATE_PAST_DATE", {}, { channel });
+  }
+  return sendMessage(ctx, node, spec, channel, { ...ESTIMATE_TEXTS[channel] }, null, async () => {
+    const estimate = await runEstimate(ctx);
+    if (!estimate || estimate.status !== "draft") return;
+    const opened = await ctx.db.update("invoices", { status: "open" }).eq("id", estimate.id).eq("status", "draft");
+    if (opened.error) throw new DbError("open the estimate", opened.error.code);
+    const first = await ctx.db.update("invoices", { sent_at: iso(ctx.now) }).eq("id", estimate.id).is("sent_at", null);
+    if (first.error) throw new DbError("record the estimate's send", first.error.code);
+  });
+}
+
 // The invoice's /i/ link, its token made the invoice's own (Task 34a's one link per invoice); null when the database refuses it.
 async function invoicePage(ctx: StepContext, invoiceId: number): Promise<string | null> {
   try {
@@ -780,6 +823,16 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
     opportunity = deal ? { name: deal.name?.trim() || null, value_cents: deal.value_cents } : null;
   }
   const invoice = keys.some((key) => key.startsWith("invoice.")) ? await loadInvoice(ctx.db, run) : null;
+  // Task 36: the run's estimate, read when a text names one of its values; its link for any estimate not withdrawn (the page says the rest)
+  const estimate = keys.some((key) => key.startsWith("estimate.")) ? await runEstimate(ctx) : null;
+  let estimateLink: string | null = null;
+  if (estimate && estimate.status !== "void" && keys.includes("estimate.link")) {
+    try {
+      estimateLink = await issueEstimateLink(ctx.db, run.client_id, estimate.id);
+    } catch (error) {
+      if (linkFailure(error)) throw error; // no app address or link secret: the step holds as for the other links
+    }
+  }
   // the event's values copied into the run at its start, and what earlier steps wrote
   const vars: Record<string, string> = {};
   for (const [key, value] of Object.entries(objectOf(run.vars))) if (typeof value === "string" || typeof value === "number") vars[key] = String(value);
@@ -792,6 +845,7 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
     appointment: keys.some((key) => key.startsWith("appointment.")) ? await loadAppointment(ctx.db, run, ctx.now) : null,
     // the run's invoice (Task 24), read only when a text names one of its values ({{invoice.pay_link}})
     invoice,
+    estimate: estimate && { number: estimate.number },
     owner: null, // no member names are stored yet: {{owner.name}} is a missing value (EN42)
     drafts: runDrafts(run).drafts, // Task 33's ai_draft, as approved and edited (Task 32)
     event: vars,
@@ -801,6 +855,7 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
       unsubscribe: run.contact_id !== null && keys.includes("unsubscribe.link") ? contactLink(ctx, "u") : null,
       // {{invoice.link}} (Task 34b): the run's invoice's /i/ page, only for a sent invoice (a draft's page does not open; a void one has none)
       invoice: invoice && invoice.kind === "invoice" && !["draft", "void"].includes(invoice.status) && keys.includes("invoice.link") ? await invoicePage(ctx, invoice.id) : null,
+      estimate: estimateLink,
     },
   };
 }
@@ -1116,7 +1171,8 @@ async function providerFailed(ctx: StepContext, node: ActionNode, spec: ActionSp
 // A customer message. Its order (EF7, Task 8): the copy rules on the step's own text (status-only clients), the placeholders, the content
 // gate on the rendered text, the send gate (engine_begin, under the contact's send lock), then the first text's name and STOP line and the
 // 1,600-character limit. The text sent is the one rendered here, to the address the gate checked; messages.body is the masked copy.
-async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec, channel: "sms" | "email", texts: Texts, fallback: Texts | null): Promise<void> {
+// `beforeSend` (Task 36's estimate): what must be true by the time the message goes, done once the gate lets it go, before the provider call.
+async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec, channel: "sms" | "email", texts: Texts, fallback: Texts | null, beforeSend?: () => Promise<void>): Promise<void> {
   const purpose = node.purpose;
   if (!purpose) return fail(ctx, node, spec, "PURPOSE_MISSING", {}, { channel });
   // a schedule's run (the client) or a deal with no contact: nobody to send it to (engine_begin would refuse it, 23514)
@@ -1204,6 +1260,7 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
       if (error) throw new DbError("record the text as sent", error.code);
     }
   }
+  await beforeSend?.();
   const to = String(begun.to); // the address the gate checked (carry 11), never the contact read again
   // Resend takes the step's idempotency key (Task 58, carry 8): an unclear outcome is tried again under it, never past the key's life
   // (review C1: a send window, closed day, reconnect or quota hold can come between), so an older key is unknown and is never sent

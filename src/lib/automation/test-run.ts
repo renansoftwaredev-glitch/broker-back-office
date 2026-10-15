@@ -5,6 +5,7 @@
 // words and moves the test's clock to its next day and time; a condition wait is checked once, with the test's facts at the test's clock.
 // ponytail: a record step's own checks (a field that exists, a deal to move) are not simulated; the run would find those when it runs.
 import type { ContentClass } from "@/lib/funding/templates";
+import { ESTIMATE_TEXTS } from "@/lib/payments/spec";
 import { addDays, localDate, wallClockToIso } from "@/lib/time";
 import { actionSpec } from "./catalog";
 import { type ConditionFacts, matchesWhen } from "./conditions";
@@ -70,6 +71,9 @@ const NO_EVENT: Record<string, string> = {
   "payment.disputed": "No dispute",
   "invoice.voided": "Not voided",
   "team.replied": "No answer from the team",
+  "estimate.accepted": "Not accepted",
+  "estimate.declined": "Not declined",
+  "estimate.expired": "Not expired",
 };
 const EVENT_WORDS: Record<string, string> = {
   "message.replied": "a reply",
@@ -84,6 +88,9 @@ const EVENT_WORDS: Record<string, string> = {
   "payment.disputed": "a dispute",
   "invoice.voided": "the invoice to be voided",
   "team.replied": "a team member's answer",
+  "estimate.accepted": "the estimate to be accepted",
+  "estimate.declined": "the estimate to be declined",
+  "estimate.expired": "the estimate to expire",
 };
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
@@ -300,6 +307,11 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
     const spec = actionSpec(node.kind)!; // the draft was parsed strictly: the kind and its params are valid
     const params = spec.params.parse(node.params) as Record<string, unknown>;
     if (spec.sends) {
+      // Task 36: "Send an estimate" sends its fixed words by the channel it names
+      if (node.kind === "estimate.send") {
+        const channel = params.channel === "sms" ? "sms" : "email";
+        return message(node, spec, channel, { ...ESTIMATE_TEXTS[channel] }, null);
+      }
       const texts: Texts = { ...(spec.sends === "email" ? { subject: String(params.subject) } : {}), body: String(params.body) };
       return message(node, spec, spec.sends, texts, emailTexts(params.email_fallback));
     }

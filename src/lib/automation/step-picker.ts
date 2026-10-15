@@ -47,6 +47,7 @@ const PICKS: Record<string, Words> = {
   "action:ai_classify": { group: "Use AI", title: "Sort with AI", does: "Pick one of your categories for a review or a message, and tag the contact with it.", also: "ai classify categorize sentiment" },
   "action:ai_summarize": { group: "Use AI", title: "Summarize with AI", does: "A short note for your team about a review or their last message.", also: "ai summary note" },
   "action:payment.create_link": { group: "Get paid", title: "Create a payment link", does: "A link to pay online, for a later message to send.", also: "invoice pay card money" },
+  "action:estimate.send": { group: "Get paid", title: "Send an estimate", does: "The deal's or contact's estimate, with its page to accept or decline it.", also: "quote proposal bid" },
   "action:payment.refund": { group: "Get paid", title: "Refund the payment", does: "Give back the invoice's payment in full.", also: "money return" },
   "action:stripe.invoice_pay_link": { group: "Get paid", title: "Get the failed invoice's pay link", does: "For the agency's own client: the pay link of a client's failed subscription invoice.", also: "stripe billing" },
   "action:webhook.send": { group: "Connected apps", title: "Send a webhook", does: "Post the record to Zapier, Make, n8n or any web address.", also: "zapier api integration http" },

@@ -60,6 +60,9 @@ const ALLOWED = [
   // Task 34a: the customer's invoice link has no user, like /s/; its page and view action call invoice_view (service role) with the token,
   // which decides everything (never a draft, never a client in Deleted)
   "src/app/(public)/i/**",
+  // Task 36: the customer's estimate link has no user, like /i/; its page reads estimate_view and its answer route estimate_decide (service
+  // role), which decide everything from the token's hash; the invoice an acceptance makes is finished through scopedDb for that client
+  "src/app/(public)/e/**",
   // Task 41: the customer's pay page has no user, like /i/; its signed token names the client, so every read goes through scopedDb for that
   // client (and the client's own row for its name), and the hosted payment page is asked for with that client's own keys
   "src/app/(public)/pay/**",

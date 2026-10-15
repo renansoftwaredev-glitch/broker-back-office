@@ -30,6 +30,9 @@ export const GOAL_EVENTS: readonly string[] = [
   "invoice.voided", // Task 26: an invoice voided or marked uncollectible at the provider ends the chaser
   "agency.payment_failed", // Task 25: the agency's dunning waits for a second failed payment
   "team.replied", // Task 38: a member's one-off text or email to the contact (message_finish)
+  "estimate.accepted", // Task 36: the follow-up's goals
+  "estimate.declined",
+  "estimate.expired",
 ];
 
 export type OnFail = { mode: "stop" } | { mode: "continue" } | { mode: "task"; title?: string } | { mode: "path"; nodes: WorkflowNode[] };

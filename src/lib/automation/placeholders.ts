@@ -11,12 +11,13 @@ export type PlaceholderContext = {
   opportunity?: { name: string | null; value_cents: number | null } | null;
   appointment: { starts_at: string } | null;
   invoice: { hosted_url: string | null; number?: string | null } | null;
+  estimate?: { number: string | null } | null; // Task 36: the run's estimate, read when a text names one of its values
   owner: { name: string | null } | null;
   drafts: Record<string, string>; // an earlier ai_draft's output, by name
   event: Record<string, string>; // the values the trigger's event carried, copied into the run at start
   vars: Record<string, string>; // values earlier steps wrote (invoice.pay_link reads vars.pay_link)
   // the run's contact's own public links (Task 21), made by the engine only when a text asks for them; the builder has none
-  links?: { review: string | null; unsubscribe: string | null; invoice?: string | null };
+  links?: { review: string | null; unsubscribe: string | null; invoice?: string | null; estimate?: string | null };
 };
 
 export type Placeholder = { label: string; resolve(ctx: PlaceholderContext): string | null };
@@ -55,6 +56,9 @@ export const PLACEHOLDERS: Record<string, Placeholder> = {
   "invoice.number": { label: "Invoice number", resolve: (ctx) => ctx.invoice?.number ?? null }, // Task 26: the chaser names the invoice
   // Task 34a carry (34b): the invoice's own page (/i/), with its lines and the Pay button when the provider hosts one; it works under Manual
   "invoice.link": { label: "Invoice page link", resolve: (ctx) => ctx.links?.invoice ?? null },
+  // Task 36: the run's estimate's number and its own page (/e/), where the customer accepts or declines it
+  "estimate.number": { label: "Estimate number", resolve: (ctx) => ctx.estimate?.number ?? null },
+  "estimate.link": { label: "Estimate page link", resolve: (ctx) => ctx.links?.estimate ?? null },
   // Task 21: the review link that counts the click (a "Leave a review" goal), then goes on to the client's review page; it needs that page
   "review.link": { label: "Tracked review link", resolve: (ctx) => (ctx.client.review_url ? (ctx.links?.review ?? null) : null) },
   "unsubscribe.link": { label: "Unsubscribe link", resolve: (ctx) => ctx.links?.unsubscribe ?? null },

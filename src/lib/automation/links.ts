@@ -1,12 +1,12 @@
 // Signed tokens for the public links a message carries (engine Task 21): /u/ unsubscribes from marketing email, /r/ counts a click on
-// the review link and goes on to the client's review page, /e/ is an estimate (Task 36). A token is the ids only, never contact data:
+// the review link and goes on to the client's review page. A token is the ids only, never contact data:
 // base64url JSON of { c: client, k: contact, m?: message }, a dot, and an HMAC-SHA256 tag over "<kind>.<payload>", so a token of one
 // kind never works as another. LINK_TOKEN_SECRET (32 bytes or more) is read when called; without it nothing is signed
 // (LINK_SECRET_MISSING) and nothing reads. Every token is a bearer capability: stored copies keep none (redact.ts, EN95).
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-export type LinkKind = "u" | "r" | "e";
+export type LinkKind = "u" | "r";
 export type LinkIds = { c: number; k: number; m?: number };
 
 const SECRET_MIN_BYTES = 32;

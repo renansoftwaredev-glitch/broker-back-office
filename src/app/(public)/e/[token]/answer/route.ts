@@ -1,0 +1,66 @@
+import { NextResponse } from "next/server";
+import { endPage } from "@/lib/signing/link";
+import { answerLimited, openAcceptedInvoice } from "@/lib/payments/estimates";
+import { isLinkToken } from "@/lib/proposals/token";
+import { createAdminSupabase } from "@/lib/supabase/admin";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { smallBody } from "@/lib/vault/link";
+
+const MAX_BODY = 4096; // [A]: a reason of 500 characters, form-encoded
+const MAX_REASON = 500;
+const CONTROL = /(?![\t\n\r])\p{Cc}/u; // a reason keeps its line breaks
+
+// The customer's Accept or Decline on the estimate page /e/<token> (engine Task 36). Only a POST decides, so a link scanner or preview that
+// opens the page changes nothing. The token is the only check: estimate_decide (service role) finds the estimate by the token's hash,
+// locks it and answers it once; a repeat, a race or a late answer changes nothing. An acceptance then makes its invoice at the provider and
+// opens it; if that fails, the invoice stays a draft and the owners and admins are told to send it from the contact page. The answer is a
+// 303 back to the page, which says what happened (the address holds only the token). Posts are limited per link; the log keeps codes only.
+export async function POST(request: Request, { params }: RouteContext<"/e/[token]/answer">) {
+  const { token } = await params;
+  if (!isLinkToken(token) || !smallBody(request, MAX_BODY)) return reply("Link not active", "This estimate link does not open an estimate. Ask the business that sent it for a new link.", 404);
+  if (answerLimited(token)) return reply("Too many tries", "Wait a minute, then go back to the estimate and try again.", 429, { "Retry-After": "60" });
+  const form = await request.formData().catch(() => null);
+  const choice = form?.get("choice");
+  const reason = String(form?.get("reason") ?? "").trim();
+  if (choice !== "accept" && choice !== "decline") return reply("Choose an answer", "Go back to the estimate and choose Accept or Decline.", 400);
+  if (reason.length > MAX_REASON || CONTROL.test(reason)) return reply("Shorten the reason", `Go back to the estimate and use ${MAX_REASON} characters or fewer.`, 400);
+
+  const admin = createAdminSupabase();
+  const { data, error } = await admin.rpc("estimate_decide", { p_token: token, p_choice: choice, p_reason: reason || (null as unknown as string) });
+  if (error) {
+    console.error("estimate link: the answer was not recorded", { code: error.code });
+    return reply("Please try again", "Your answer was not recorded. Go back to the estimate and try again in a minute.", 500);
+  }
+  const answer = data as { outcome?: string; client_id?: number; invoice_id?: number } | null;
+  if (answer?.outcome === "accepted" && answer.client_id && answer.invoice_id) await finish(admin, answer.client_id, answer.invoice_id);
+  return NextResponse.redirect(new URL(`/e/${token}`, request.url), 303);
+}
+
+// The accepted estimate's invoice, made at the provider and opened; a failure tells the owners and admins (no amount, EN10).
+async function finish(admin: ReturnType<typeof createAdminSupabase>, clientId: number, invoiceId: number) {
+  const db = scopedDb(admin, clientId);
+  try {
+    const { data: client, error } = await admin.from("clients").select("pack_key").eq("id", clientId).maybeSingle();
+    if (error) throw Object.assign(new Error("CLIENT_READ"), { code: error.code });
+    await openAcceptedInvoice(db, invoiceId, client?.pack_key ?? null);
+  } catch (failure) {
+    console.error("estimate link: the invoice was not opened", { code: (failure as { code?: unknown })?.code ?? (failure instanceof Error ? failure.message : "UNEXPECTED"), clientId });
+    try {
+      const { data: invoice } = await db.select("invoices", "number, contact_id").eq("id", invoiceId).maybeSingle();
+      const row = invoice as { number: string | null; contact_id: number | null } | null;
+      const { data: users } = await db.rpc("engine_owners_and_admins", {});
+      const link = row?.contact_id ? `/clients/${clientId}/contacts/${row.contact_id}` : `/clients/${clientId}/invoices`;
+      for (const user of (users as string[] | null) ?? []) {
+        await db.rpc("notification_add", { p_user_id: user, p_text: `Invoice ${row?.number ?? ""} from an accepted estimate is a draft. Open it to send it.`, p_link: link, p_engine_key: `estimate-invoice:${invoiceId}:${user}` });
+      }
+    } catch {
+      console.error("estimate link: the owners were not told", { clientId });
+    }
+  }
+}
+
+// A short page of its own (endPage: escaped, noindex, no-store) with the status that says what it is.
+function reply(heading: string, words: string, status: number, headers: Record<string, string> = {}): Response {
+  const page = endPage(heading, words);
+  return new Response(page.body, { status, headers: { ...Object.fromEntries(page.headers), ...headers } });
+}

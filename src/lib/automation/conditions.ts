@@ -340,6 +340,7 @@ export async function loadInvoice(db: Db, run: { client_id: number; contact_id: 
         ? null
         : fromClient(db, run.client_id, "invoices", INVOICE_COLUMNS)
             .eq("contact_id", run.contact_id)
+            .in("kind", ["invoice", "payment_link"]) // Task 36: an open estimate is no invoice to chase or pay
             .in("status", ["open", "partially_paid"])
             .order("id", { ascending: false })
             .limit(1)

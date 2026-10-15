@@ -63,7 +63,7 @@ const CORE_TRIGGERS = {
   "partner.commission_earned": "Partner commission earned",
 };
 // Task 24: the payment seam (core steps that need the client's payment provider)
-const PAYMENT_ACTIONS = { "payment.create_link": "Create a payment link", "payment.refund": "Refund the payment" };
+const PAYMENT_ACTIONS = { "payment.create_link": "Create a payment link", "payment.refund": "Refund the payment", "estimate.send": "Send an estimate" }; // Task 36
 const PAYMENT_TRIGGERS = {
   "payment.received": "Payment received",
   "payment.failed": "Payment failed",
@@ -74,6 +74,10 @@ const PAYMENT_TRIGGERS = {
   "invoice.voided": "Invoice voided",
   "invoice.viewed": "Invoice viewed",
   "invoice.created": "Repeating invoice made", // Task 35
+  "estimate.sent": "Estimate sent", // Task 36
+  "estimate.accepted": "Estimate accepted",
+  "estimate.declined": "Estimate declined",
+  "estimate.expired": "Estimate expired",
 };
 // Task 25: the agency's Stripe dunning
 const STRIPE_ACTIONS = { "stripe.invoice_pay_link": "Get the failed invoice's pay link" };
@@ -112,11 +116,12 @@ test("labels are plain words: no underscores, no dots, starting with a capital",
 
 test("every send action has needs and at_most_once delivery", () => {
   const sends = ACTIONS.filter((spec) => spec.sends);
-  expect(sends.map((spec) => spec.kind).sort()).toEqual(["send_email", "send_sms"]);
+  expect(sends.map((spec) => spec.kind).sort()).toEqual(["estimate.send", "send_email", "send_sms"]);
   for (const spec of sends) {
-    expect(spec.needs).toBeDefined();
+    if (spec.kind !== "estimate.send") expect(spec.needs).toBeDefined(); // Task 36: its channel's sender (needs.ts), by its params
     expect(spec.delivery).toBe("at_most_once");
   }
+  expect(actionSpec("estimate.send")?.sends).toBe("sms"); // it can text, so the text rules apply (purpose, call triggers; carry l.67)
   expect([actionSpec("send_email")?.needs, actionSpec("send_sms")?.needs]).toEqual(["email_provider", "sms_provider"]);
   expect([actionSpec("send_email")?.sends, actionSpec("send_sms")?.sends]).toEqual(["email", "sms"]);
 });
@@ -261,6 +266,8 @@ const ACTION_SAMPLES: [string, unknown][] = [
   ["payment.create_link", { amount: "invoice_total", description: "Invoice" }],
   ["payment.create_link", { amount: { cents: 12_550 }, description: "Furnace tune-up" }],
   ["payment.refund", {}],
+  ["estimate.send", { channel: "email" }], // Task 36
+  ["estimate.send", { channel: "sms" }],
   // Task 25
   ["stripe.invoice_pay_link", {}],
 ];
@@ -513,6 +520,10 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["invoice.voided", {}],
   ["invoice.viewed", {}],
   ["invoice.created", {}], // Task 35
+  ["estimate.sent", {}], // Task 36
+  ["estimate.accepted", {}],
+  ["estimate.declined", {}],
+  ["estimate.expired", {}],
   ["agency.payment_failed", {}], // Task 25
   ["review.received", {}],
 ];

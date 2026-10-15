@@ -57,6 +57,12 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     when: "When a job is won in Sales",
     rest: ", email a link for a 30% deposit and, once it is paid, put the job on the Delivery board.",
   },
+  estimate_follow_up: {
+    goal: "Get paid",
+    title: "Follow up every estimate",
+    when: "When an estimate is sent",
+    rest: ", email the customer its page after 1, 3, 7, 30, 60 and 90 days, with a call task at 7 days, until they accept, decline or reply.",
+  },
   payment_receipt: {
     goal: "Get paid",
     title: "Thank every payment",

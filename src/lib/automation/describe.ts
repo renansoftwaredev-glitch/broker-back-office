@@ -240,8 +240,12 @@ export const REASON_TEXT: Record<string, string> = {
   NO_PAY_LINKS: "the client's payment provider does not make payment links (Manual records cash and checks only)",
   NO_PAYMENT_PROVIDER: "the client's default payment provider is not connected",
   NO_AMOUNT: "there is no amount to ask for: the deal has no value or there is no open invoice",
-  DEPOSIT_NOT_NEEDED: "the deal already has money in, so no deposit was asked for and the workflow ended", // Task 35 review I-1
+  DEPOSIT_NOT_NEEDED: "the deal already has money in or an invoice from its accepted estimate, so no deposit was asked for and the workflow ended", // Task 35 review I-1, Task 36
   NO_INVOICE: "there is no open invoice to work from",
+  // estimates (Task 36)
+  NO_ESTIMATE: "there is no draft or open estimate to send",
+  ESTIMATE_BY_EMAIL: "an estimate of this client is sent by email, never by text",
+  ESTIMATE_PAST_DATE: "the estimate's valid-until day has passed",
   INVOICE_CLOSED: "the invoice was paid or closed",
   NO_DUE_DATE: "the invoice has no due date",
   NO_PAYMENT: "the invoice has no payment to refund",

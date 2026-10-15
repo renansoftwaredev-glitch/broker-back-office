@@ -46,6 +46,8 @@ export function neededConnectors(def: Def): Needs[] {
     // Task 26: a text that sends the pay link needs a provider that makes one (the invoice chaser)
     if ((spec?.textFields ?? []).some((field) => placeholderKeys(textValue(node.params, field) ?? "").includes("invoice.pay_link"))) needs.add("payment_provider");
     if (hasFallback(node)) needs.add("email_provider"); // a text's email fallback sends through the email sender (Task 30)
+    // Task 36: "Send an estimate" sends by the channel it names
+    if (node.kind === "estimate.send") needs.add(textValue(node.params, "channel") === "sms" ? "sms_provider" : "email_provider");
     add(spec?.connector);
   }
   return [...needs];
