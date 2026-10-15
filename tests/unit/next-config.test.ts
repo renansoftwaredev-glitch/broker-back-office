@@ -5,7 +5,7 @@ import nextConfig from "../../next.config";
 // is allowed: Next writes inline scripts and React inline styles, and no nonce is used, so pages stay static where they can); images may
 // be data:, blob: or https: (a business's logo); fetches go to the app and to Supabase (sign-in, signed file links); no plugins, no other
 // <base>; never framed by another site. `next dev` also needs 'unsafe-eval' (React's dev tools); a production build never sends it.
-const policy = (ancestors: string, dev = false, supabase = "") =>
+const policy = (ancestors: string, dev = false, supabase = "", objects = "'none'") =>
   [
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
@@ -15,7 +15,7 @@ const policy = (ancestors: string, dev = false, supabase = "") =>
     `connect-src 'self'${supabase}`,
     "frame-src 'self' blob:",
     "worker-src 'self' blob:",
-    "object-src 'none'",
+    `object-src ${objects}`,
     "base-uri 'self'",
     `frame-ancestors ${ancestors}`,
   ].join("; ");
@@ -28,6 +28,9 @@ const PRIVATE = [
   { key: "Content-Security-Policy", value: policy("'none'") }, // no framing: no clickjacked consent
   { key: "X-Frame-Options", value: "DENY" }, // the same, for browsers that predate frame-ancestors
 ];
+// The document link (/d/, fix round 1, I3 ruling): its disclosure PDF is shown in a blob: frame, which inherits this page's policy, and the
+// browser's PDF viewer is a plugin there, so plugins from the app and blob: are allowed on this link only.
+const DOCUMENT_LINK = PRIVATE.map((h) => (h.key === "Content-Security-Policy" ? { ...h, value: policy("'none'", false, "", "'self' blob:") } : h));
 // Every other page and route (Task 92-2, C09 and C10): the policy, and never framed.
 const APP = [
   { key: "Content-Security-Policy", value: policy("'none'") },
@@ -49,7 +52,7 @@ test("the /p/, /d/, /s/, /i/, /e/, /partners/ and /c/ routes send the privacy an
   expect(await nextConfig.headers!()).toEqual([
     { source: "/:path*", headers: APP }, // first: a later rule's header of the same name wins (the link rules below)
     { source: "/p/:token", headers: PRIVATE },
-    { source: "/d/:path*", headers: PRIVATE }, // the document link page and its routes (Funding Task 12)
+    { source: "/d/:path*", headers: DOCUMENT_LINK }, // the document link page and its routes (Funding Task 12)
     { source: "/s/:token", headers: PRIVATE }, // the signer page (Task 84a, I1)
     { source: "/s/:token/:action(view|consent|sign|paper|decline|hand-off)", headers: PRIVATE }, // Task 87: hand-off
     { source: "/s/:token/document", headers: SIGNING_DOCUMENT }, // the PDF, framed by the signer page only

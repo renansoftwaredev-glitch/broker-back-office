@@ -2,11 +2,12 @@ import type { NextConfig } from "next";
 
 // The Content-Security-Policy of every page (Task 92-2, C10): scripts, styles, fonts, workers (pdf.js) and frames from the app itself;
 // images also data:, blob: (photos, the QR code) and https: (a business's logo); fetches to the app and to Supabase (sign-in, the signed
-// links of vault files); no plugins; no other <base>. `next dev` also needs 'unsafe-eval' (React's dev tools); a production build never.
+// links of vault files); no plugins (but on the document link, below); no other <base>. `next dev` also needs 'unsafe-eval' (React's dev
+// tools); a production build never.
 // ponytail: 'unsafe-inline' scripts, because Next writes inline scripts and a nonce would make every page dynamic (and the proxy skips the
 // link pages); it still refuses scripts from any other site and eval. Move to a nonce from the proxy when every page renders per request.
 const supabase = URL.canParse(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "") ? ` ${new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).origin}` : "";
-const policy = (ancestors: "'none'" | "'self'") =>
+const policy = (ancestors: "'none'" | "'self'", objects = "'none'") =>
   [
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
@@ -16,7 +17,7 @@ const policy = (ancestors: "'none'" | "'self'") =>
     `connect-src 'self'${supabase}`,
     "frame-src 'self' blob:",
     "worker-src 'self' blob:",
-    "object-src 'none'",
+    `object-src ${objects}`,
     "base-uri 'self'",
     `frame-ancestors ${ancestors}`,
   ].join("; ");
@@ -37,6 +38,10 @@ const PRIVATE_LINK = [
   { key: "Content-Security-Policy", value: policy("'none'") },
   { key: "X-Frame-Options", value: "DENY" },
 ];
+
+// The document link (/d/<token> and its routes): its disclosure PDF is shown in a blob: frame, which inherits this page's policy, and the
+// browser's PDF viewer is a plugin there, so plugins from the app and blob: are allowed on this link only (Task 92-2 fix round 1, I3 ruling).
+const DOCUMENT_LINK = PRIVATE_LINK.map((h) => (h.key === "Content-Security-Policy" ? { ...h, value: policy("'none'", "'self' blob:") } : h));
 
 // The signer's PDF (/s/<token>/document, Task 84a, I1): the same, except that the signer page's own frame may show it, and the browser never
 // sniffs a type. Content-Type and Content-Disposition come from the route: a header here would also overwrite the type of its refusals
@@ -61,7 +66,7 @@ const nextConfig: NextConfig = {
     return [
       { source: "/:path*", headers: APP },
       { source: "/p/:token", headers: PRIVATE_LINK },
-      { source: "/d/:path*", headers: PRIVATE_LINK },
+      { source: "/d/:path*", headers: DOCUMENT_LINK },
       { source: "/s/:token", headers: PRIVATE_LINK },
       { source: "/s/:token/:action(view|consent|sign|paper|decline|hand-off)", headers: PRIVATE_LINK },
       { source: "/s/:token/document", headers: SIGNING_DOCUMENT },

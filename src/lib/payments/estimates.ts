@@ -97,8 +97,11 @@ export async function openAcceptedInvoice(db: ScopedDb, invoiceId: number, packK
   }
 }
 
-// The answer route's limit: at most ANSWER_LIMIT posts a minute per link (a token is unguessable, so only a holder of the link is slowed).
+// The answer route's limit: at most ANSWER_LIMIT answers a minute per link (a token is unguessable, so only a holder of the link is slowed).
+// Keyed by the token's hash, never the token. A try is counted only once the database found the estimate (fix round 1, m1).
 export const ANSWER_LIMIT = 10;
 const answers = perMinute(ANSWER_LIMIT);
-/** Counts one post to this link; true when it is over the limit this minute. Keyed by the token's hash, never the token. */
-export const answerLimited = (token: string, now = Date.now()): boolean => answers(tokenHash(token), now);
+/** True when this link has had its answers this minute. */
+export const answerLimited = (token: string, now = Date.now()): boolean => answers.full(tokenHash(token), now);
+/** Counts one answer to a link that opens an estimate. */
+export const answerCounted = (token: string, now = Date.now()): void => answers.add(tokenHash(token), now);

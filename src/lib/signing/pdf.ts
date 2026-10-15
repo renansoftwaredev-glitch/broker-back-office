@@ -43,18 +43,26 @@ function hasMarkup(doc: PDFDocument): boolean {
 // as its own object): additional actions (AA), a script (JS, the JavaScript name tree), an attached file (the EmbeddedFiles name tree, a
 // file spec's EF, an EmbeddedFile stream), or an action that runs, launches, submits, imports or opens another file. Opening at a page (a
 // destination or a GoTo action), web links (URI) and links to a page stay.
-const ACTIVE_KEYS = ["AA", "JS", "JavaScript", "EmbeddedFiles", "EF"].map((key) => PDFName.of(key));
-const ACTIVE_ACTIONS = new Set(["/JavaScript", "/Launch", "/SubmitForm", "/ImportData", "/GoToR", "/GoToE", "/RichMediaExecute"]);
+// A name as a viewer reads it (fix round 1, I1): any character may be written #xx, in either case. pdf-lib decodes only upper-case hex, so
+// "/#4aS" reaches us as the text "#4aS", which a viewer reads as /JS.
+const nameOf = (value: PDFObject | undefined): string | undefined =>
+  value instanceof PDFName ? value.decodeText().replace(/#([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))) : undefined;
+const ACTIVE_KEYS = new Set(["AA", "JS", "JavaScript", "EmbeddedFiles", "EF"]);
+const ACTIVE_ACTIONS = new Set(["JavaScript", "Launch", "SubmitForm", "ImportData", "GoToR", "GoToE", "RichMediaExecute"]);
 
 function hasActiveContent(doc: PDFDocument): boolean {
-  const open = doc.catalog.lookup(PDFName.of("OpenAction"));
-  if (open instanceof PDFDict && String(open.get(PDFName.of("S"))) !== "/GoTo") return true; // only "open at a page" when it opens
+  // only "open at a page" when it opens: a destination, or a GoTo action (its /S read through a reference too)
+  const openKey = doc.catalog.keys().find((key) => nameOf(key) === "OpenAction");
+  const open = openKey && doc.catalog.lookup(openKey);
+  if (open instanceof PDFDict && nameOf(open.lookup(PDFName.of("S"))) !== "GoTo") return true;
   const active = (value: PDFObject | undefined): boolean => {
     if (value instanceof PDFArray) return value.asArray().some(active);
     const dict = value instanceof PDFStream ? value.dict : value instanceof PDFDict ? value : null;
     if (!dict) return false;
-    if (ACTIVE_KEYS.some((key) => dict.has(key)) || ACTIVE_ACTIONS.has(String(dict.get(PDFName.of("S"))))) return true;
-    if (String(dict.get(PDFName.of("Type"))) === "/EmbeddedFile") return true;
+    if (dict.keys().some((key) => ACTIVE_KEYS.has(nameOf(key)!))) return true;
+    const S = dict.keys().find((key) => nameOf(key) === "S");
+    const type = dict.keys().find((key) => nameOf(key) === "Type");
+    if ((S && ACTIVE_ACTIONS.has(nameOf(dict.lookup(S)) ?? "")) || (type && nameOf(dict.lookup(type)) === "EmbeddedFile")) return true;
     return dict.values().some(active);
   };
   return doc.context.enumerateIndirectObjects().some(([, object]) => active(object));

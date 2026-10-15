@@ -139,6 +139,35 @@ test.each(ACTIVE)("a PDF with %s is refused (SG007): print it to PDF first", asy
   expect(await checkPdf(await pdf(1, build))).toEqual({ error: "SG007", active: true });
 });
 
+// Fix round 1 (I1): a name may spell any character as #xx, in either case ("/#4aS" is /JS to a viewer), and pdf-lib decodes only upper-case
+// hex. pdf-lib writes "#" as #23 itself, so these files are saved plainly and their bytes changed afterwards, as a crafted file would be.
+async function crafted(build: (doc: PDFDocument) => void, swaps: [string, string][]): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  doc.addPage([612, 792]);
+  build(doc);
+  let text = Buffer.from(await doc.save({ useObjectStreams: false })).toString("latin1");
+  for (const [from, to] of swaps) {
+    expect(text, from).toContain(from);
+    text = text.split(from).join(to);
+  }
+  return Uint8Array.from(Buffer.from(text, "latin1"));
+}
+test.each<[string, (doc: PDFDocument) => void, [string, string][]]>([
+  ["/JS and /JavaScript in lower-case hex", (doc) => link(doc, { A: script(doc) }), [["/JavaScript", "/#4aavaScript"], ["/JS ", "/#4aS "]]],
+  ["/Launch in lower-case hex", (doc) => link(doc, { A: doc.context.obj({ S: "Launch", F: PDFString.of("calc.exe") }) }), [["/Launch", "/#4caunch"]]],
+  ["/SubmitForm in mixed-case hex", (doc) => link(doc, { A: doc.context.obj({ S: "SubmitForm", F: PDFString.of("https://example.test") }) }), [["/SubmitForm", "/Sub#6dit#46orm"]]],
+  ["/EmbeddedFiles in lower-case hex", (doc) => void doc.attach(new TextEncoder().encode("secret"), "a.txt", { mimeType: "text/plain" }), [["/EmbeddedFiles", "/E#6dbeddedFiles"]]],
+  ["/OpenAction in lower-case hex, opening a web page", (doc) => doc.catalog.set(PDFName.of("OpenAction"), doc.context.obj({ S: "URI", URI: PDFString.of("https://example.test") })), [["/OpenAction", "/#4fpenAction"]]],
+])("a PDF with %s is refused (SG007)", async (_, build, swaps) => {
+  expect(await checkPdf(await crafted(build, swaps))).toEqual({ error: "SG007", active: true });
+});
+test("an action named by reference is read through the reference", async () => {
+  const launch = await pdf(1, (doc) => link(doc, { A: doc.context.obj({ S: doc.context.register(PDFName.of("Launch")), F: PDFString.of("calc.exe") }) }));
+  expect(await checkPdf(launch)).toEqual({ error: "SG007", active: true });
+  const open = await pdf(1, (doc) => doc.catalog.set(PDFName.of("OpenAction"), doc.context.obj({ S: doc.context.register(PDFName.of("GoTo")), D: [doc.getPage(0).ref, PDFName.of("Fit")] })));
+  expect(await checkPdf(open)).toEqual({ pages: 1 }); // a GoTo by reference still only opens at a page
+});
+
 test("a PDF that opens at a page, links to a web page, a page or a destination, or has a plain fill-in field, is allowed", async () => {
   const allowed: ((doc: PDFDocument) => void)[] = [
     (doc) => doc.catalog.set(PDFName.of("OpenAction"), doc.context.obj([doc.getPage(0).ref, PDFName.of("Fit")])),

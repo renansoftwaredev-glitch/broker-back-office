@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { endPage } from "@/lib/signing/link";
-import { answerLimited, openAcceptedInvoice } from "@/lib/payments/estimates";
+import { answerCounted, answerLimited, openAcceptedInvoice } from "@/lib/payments/estimates";
 import { isLinkToken } from "@/lib/proposals/token";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -16,7 +16,8 @@ const INVISIBLE = /(?!\u200d)\p{Cf}/gu; // review M-6: direction overrides and o
 // locks it and answers it once; a repeat, a race or a late answer changes nothing. An acceptance then makes its invoice at the provider and
 // opens it; if that fails, or the deal already has a payment request (review I-1), the invoice stays a draft and the owners and admins are
 // told why. The answer is a
-// 303 back to the page, which says what happened (the address holds only the token). Posts are limited per link; the log keeps codes only.
+// 303 back to the page, which says what happened (the address holds only the token). Answers are limited per link (a made-up token is
+// never counted); the log keeps codes only.
 export async function POST(request: Request, { params }: RouteContext<"/e/[token]/answer">) {
   const { token } = await params;
   if (!isLinkToken(token)) return reply("Link not active", "This estimate link does not open an estimate. Ask the business that sent it for a new link.", 404);
@@ -35,6 +36,7 @@ export async function POST(request: Request, { params }: RouteContext<"/e/[token
     return reply("Please try again", "Your answer was not recorded. Go back to the estimate and try again in a minute.", 500);
   }
   const answer = data as { outcome?: string; client_id?: number; invoice_id?: number; review?: boolean } | null;
+  if (answer?.outcome !== "not_found") answerCounted(token); // only a token that opens an estimate is counted (fix round 1, m1)
   if (answer?.outcome === "accepted" && answer.client_id && answer.invoice_id) {
     // review I-1: the deal already has a payment request, so the invoice stays a draft for the owners and admins to check
     if (answer.review) await tell(admin, answer.client_id, answer.invoice_id, "review");

@@ -268,6 +268,13 @@ test("a pay link takes at most 5 clicks a minute, and the 6th never reaches Auth
   }
 });
 
+// Task 92-2 fix round 1 (m1): only a token whose signature reads is counted, so posts of made-up tokens never fill (and so never flush)
+// the limiter: a made-up token's 6th post is the same 404, never a 429.
+test("a made-up pay token is never counted", async () => {
+  const junk = `ref-${randomUUID()}.${"A".repeat(43)}`;
+  for (let i = 0; i < 6; i += 1) expect((await pageOf(junk, "POST")).status, `post ${i + 1}`).toBe(404);
+});
+
 test("a signed payment is re-fetched, recorded once on our own reference, and pays the invoice and wins the deal", async () => {
   const s = await shop("Anet paid");
   const ana = await contact(s.c);

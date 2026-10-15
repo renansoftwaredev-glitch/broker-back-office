@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(44);
+select plan(47);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -141,6 +141,28 @@ select is(private.ascii_digits(U&'plain text, caf\00E9 123 \00B2'), U&'plain tex
   'a text with no other digits is returned as it is (a superscript two is not a decimal digit)');
 select cmp_ok(pg_temp.check_ms(repeat(U&'\0664\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0662 x ', 10000)), '<', 1000::numeric,
   'a 190 KB text of Arabic-Indic digits is checked in under a second');
+-- Fix round 1 (I2): the worst case is a long ordinary text with one other-script digit (the last digit of the last run in the table): every
+-- letter would walk the whole table. Each guard that reads it stays under a second.
+create function pg_temp.mask_ms(p_text text) returns numeric language plpgsql as $$
+declare
+  v_start timestamptz := clock_timestamp();
+begin
+  perform private.mask_sensitive(p_text);
+  return extract(epoch from clock_timestamp() - v_start) * 1000;
+end $$;
+create function pg_temp.json_ms(p_value jsonb) returns numeric language plpgsql as $$
+declare
+  v_start timestamptz := clock_timestamp();
+begin
+  perform private.redact_json(p_value);
+  return extract(epoch from clock_timestamp() - v_start) * 1000;
+end $$;
+select cmp_ok(pg_temp.check_ms(repeat('lorem ipsum dolor sit amet ', 7000) || U&'\+01FBF9'), '<', 1000::numeric,
+  'a 190 KB English text with one other-script digit is checked in under a second');
+select cmp_ok(pg_temp.mask_ms(repeat('lorem ipsum dolor sit amet ', 7000) || U&'\+01FBF9 card 4111 1111 1111 1111'), '<', 1000::numeric,
+  'a 190 KB English text with one other-script digit and a card is masked in under a second');
+select cmp_ok(pg_temp.json_ms(jsonb_build_object('a', repeat('lorem ipsum dolor sit amet ', 7000) || U&'\+01FBF9', 'b', 'SSN 123-45-6789')), '<', 1000::numeric,
+  'a JSON value of 190 KB English with one other-script digit is redacted in under a second');
 select is(private.mask_sensitive(U&'ref \0661\0662\0663 card \0664\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661'),
   'ref 123 card [number removed]', 'a stored text that held a number comes back with its digits as 0-9 (redact''s twin returns the folded text)');
 select is(

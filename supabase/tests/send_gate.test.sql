@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(121);
+select plan(123);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -433,6 +433,12 @@ select is(private.redact_json(jsonb_build_object('s', 'x.test%252Fs%252F' || rep
   'a JSON value with a twice-encoded link keeps no token');
 select is(private.redact_json(jsonb_build_object('u', 'https://x.test/u/eyJjIjoxfQ.' || repeat('U', 43), 'r', 'x.test/r/eyJjIjoxfQ.' || repeat('R', 43))),
   '{"r": "[review link]", "u": "[unsubscribe link]"}'::jsonb, 'a JSON value holding only an unsubscribe or a review link keeps no token');
+-- Ruling EN233 (fix round 1): the pay link (/pay/<body>.<tag>, Task 41) is masked like the invoice and estimate links.
+select is(private.redact_text('a https://x.test/pay/TjEy.' || repeat('P', 43) || ' b x.test/pay/TjEy.' || repeat('Q', 43) || ' c x.test%2Fpay%2FTjEy.' || repeat('R', 43)
+                              || ' d login.test/?next=https%253A%252F%252Fx.test%252Fpay%252FTjEy.' || repeat('S', 43) || ' e x.test/pay/short.tag'),
+  'a [payment link] b [payment link] c [payment link] d login.test/[payment link] e x.test/pay/short.tag', 'a pay link keeps no token (EN233)');
+select is(private.redact_json(jsonb_build_object('p', 'x.test/pay/TjEy.' || repeat('P', 43))), '{"p": "[payment link]"}'::jsonb,
+  'a JSON value holding only a pay link keeps no token');
 
 -- ---------------------------------------------------------------- connection secrets (service role only)
 select ok(not has_function_privilege('authenticated', 'public.connection_secret_read(bigint, text)', 'execute'), 'secrets are read by the service role only');

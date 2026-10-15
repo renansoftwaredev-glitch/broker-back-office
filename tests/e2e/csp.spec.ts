@@ -24,9 +24,13 @@ async function watch(context: BrowserContext) {
   });
 }
 
+// A refused eval is set aside: next dev allows it (React's dev tools), and in a production build (go-live §6 runs this spec once against
+// `next start`) the only one is zod's start-up check, a `new Function("")` in a try, after which zod uses its plain parsers (fix round 1).
+const ZOD_PROBE = /^script-src eval$|Refused to evaluate a string as JavaScript/;
+
 async function violations(page: Page, logged: string[]): Promise<string[]> {
   const seen = await page.evaluate(() => (window as unknown as { __csp?: string[] }).__csp ?? []).catch(() => []);
-  return [...seen, ...logged.splice(0)];
+  return [...seen, ...logged.splice(0)].filter((v) => !ZOD_PROBE.test(v));
 }
 
 const shape = (url: URL) =>

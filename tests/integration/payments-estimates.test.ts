@@ -186,6 +186,20 @@ test("a second accept changes nothing", async () => {
   expect(ok(await admin.from("invoices").select("status").eq("id", est.id).single(), "read it").status).toBe("accepted");
 });
 
+// Task 92-2 fix round 1 (m1): only a token that opens an estimate is counted (10 answers a minute), so posts of made-up tokens never
+// fill, and so never flush, the limiter: a made-up token's 11th post is answered like its first, never with a 429.
+test("an estimate link takes at most 10 answers a minute, and a made-up token is never counted", async () => {
+  const shop = await stripeShop("Limit");
+  const { ana, deal } = await customer(shop.c);
+  const est = await sent(shop.c, ana, deal);
+  for (let i = 0; i < 10; i += 1) expect((await answer(est.token, "decline")).status, `answer ${i + 1}`).toBe(303);
+  const eleventh = await answer(est.token, "decline");
+  expect(eleventh.status).toBe(429);
+  expect(eleventh.headers.get("retry-after")).toBe("60");
+  const junk = randomBytes(32).toString("base64url");
+  for (let i = 0; i < 11; i += 1) expect((await answer(junk, "decline")).status, `made-up ${i + 1}`).toBe(303);
+});
+
 test("declining records the reason on the deal and ends the follow-up", async () => {
   const c = await client("Decline");
   const { ana, deal } = await customer(c);

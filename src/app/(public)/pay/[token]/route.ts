@@ -54,7 +54,8 @@ const page = (status: number, title: string, main: string, script = "") =>
     { status, headers: { ...HEADERS, "Content-Type": "text/html; charset=utf-8" } },
   );
 
-// At most PAY_LIMIT clicks a minute per link, counted before anything is read (keyed by the token's hash, never the token).
+// At most PAY_LIMIT clicks a minute per link whose signature reads, counted before the database is read (keyed by the token's hash, never
+// the token).
 const PAY_LIMIT = 5;
 const clicks = perMinute(PAY_LIMIT);
 const tooMany = () => {
@@ -128,7 +129,9 @@ export async function POST(_request: Request, { params }: RouteContext<"/pay/[to
   let clientId: number | undefined;
   try {
     const token = (await params).token;
-    if (clicks(tokenHash(token))) return tooMany();
+    if (!readPayToken(token)) return gone(); // a made-up token is never counted (fix round 1, m1)
+    if (clicks.full(tokenHash(token))) return tooMany();
+    clicks.add(tokenHash(token));
     const found = await lookup(token);
     if (!found) return gone();
     clientId = found.clientId;

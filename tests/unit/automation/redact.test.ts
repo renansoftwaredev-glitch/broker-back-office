@@ -35,3 +35,24 @@ test("a number in another script's digits is redacted", () => {
   expect(redact("card ٤١١١ ١١١١ ١١١١ ١١١١ thanks")).toBe("card [removed] thanks"); // Arabic-Indic
   expect(redact("SSN १२३-४५-६७८९")).toBe("SSN [removed]"); // Devanagari
 });
+
+// Ruling EN233 (fix round 1): the customer's pay link (/pay/<body>.<tag>, Task 41) is masked like the invoice and estimate links, with a
+// scheme, bare, with %2F or encoded twice or more.
+test("a payment link is redacted", () => {
+  const link = `TjEyMy5UMEFCQ0RFRjAxMjM0NTY3ODk.${"P".repeat(43)}`;
+  expect(redact(`Pay here: https://app.example.test/pay/${link} thanks`)).toBe("Pay here: [payment link] thanks");
+  expect(redact(`app.example.test/pay/${link}`)).toBe("[payment link]");
+  expect(redact(`app.example.test%2Fpay%2F${link}`)).toBe("[payment link]");
+  expect(redact(`login.test/?next=https%253A%252F%252Fapp.example.test%252Fpay%252F${link}`)).toBe("login.test/[payment link]");
+  expect(redact("see https://example.test/pay/short.tag")).toBe("see https://example.test/pay/short.tag");
+});
+
+// Fix round 1 (m2): the part before a bare link is at most 253 characters (the longest host name), so a long value with no space or slash
+// is read in linear time, not tried again from every character.
+test("a long value with no space or slash is read quickly", () => {
+  for (const filler of ["a".repeat(50_000), "%25".repeat(17_000)]) {
+    const start = performance.now();
+    expect(redact(filler)).toBe(filler);
+    expect(performance.now() - start, filler.slice(0, 3)).toBeLessThan(1500);
+  }
+});
