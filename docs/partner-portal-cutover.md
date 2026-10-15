@@ -121,12 +121,11 @@ partners.trifectacreditsolutions.com {
 }
 ```
 
-Save (Ctrl+O, Enter, Ctrl+X). Then check the file before Caddy uses it. This Caddy also serves the other sites on that server, so only
-reload when the check says `Valid configuration`:
+Save (Ctrl+O, Enter, Ctrl+X). Then check the file before Caddy uses it. This Caddy also serves the other sites on that server, so the
+reload runs only when the check passes:
 
 ```bash
-sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-sudo systemctl reload caddy
+sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo systemctl reload caddy
 exit
 ```
 
@@ -179,9 +178,7 @@ On the server, put the old site file back, check it, reload Caddy and start the 
 ```bash
 ssh -i ~/.ssh/content_intel_oracle SERVER
 sudo cp ~/partner-portal.caddy.bak /etc/caddy/sites/partner-portal.caddy
-sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-sudo systemctl reload caddy
-sudo systemctl enable --now partner-portal
+sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile && sudo systemctl reload caddy && sudo systemctl enable --now partner-portal
 exit
 ```
 
