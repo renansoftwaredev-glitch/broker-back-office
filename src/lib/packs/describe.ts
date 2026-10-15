@@ -37,10 +37,15 @@ const SENTENCE_NAMES: Record<string, string> = { email: "Email", phone: "Phone",
 // n is "< today - n", newer_than_days n is ">= today - n"; money is stored in cents. null when a condition has no wording that is exact: a
 // field the pack does not define, neq on a multi-select (it also matches a saved empty list), created_at compared to a value (a timestamp,
 // not a day), or gte/lte on anything but a number, money or date (text compares letter by letter). The caller then shows describeFilter.
+// A field's name inside a sentence (review M-5): "Plan renewal date" reads "plan renewal date"; a name that starts with a capitalised
+// word such as "HVAC system" stays as it is.
+const inSentence = (name: string) => (/^[A-Z][A-Z0-9]/.test(name) ? name : name.charAt(0).toLowerCase() + name.slice(1));
+
 export function segmentSentence(filter: SegmentFilter, contactFields: readonly Pick<PackField, "key" | "label" | "type">[]): string | null {
   if (filter.all.length === 0) return "Every contact";
   const fields = new Map(contactFields.map((f) => [f.key, f]));
   const parts: string[] = [];
+  const added: string[] = []; // review M-5: the date added reads as when they were added ("added in the last 7 days")
   for (const { field, op, value } of filter.all) {
     const custom = field.startsWith("custom.") ? fields.get(field.slice("custom.".length)) : undefined;
     const name = custom?.label ?? SENTENCE_NAMES[field];
@@ -50,6 +55,10 @@ export function segmentSentence(filter: SegmentFilter, contactFields: readonly P
     if ((op === "gte" || op === "lte") && !(custom?.type === "number" || custom?.type === "money" || custom?.type === "date")) return null;
     const shown =
       custom?.type === "boolean" ? (value === true || value === "true" ? "Yes" : "No") : custom?.type === "money" ? usdExact(Number(value)) : field === "tags" ? humanize(String(value)) : String(value);
+    if (field === "created_at" && (op === "newer_than_days" || op === "older_than_days")) {
+      added.push(op === "newer_than_days" ? `added in the last ${days(value)}` : `added more than ${days(value)} ago`);
+      continue;
+    }
     let words: string;
     switch (op) {
       case "eq": words = list ? `include ${shown}` : `is ${shown}`; break;
@@ -65,9 +74,9 @@ export function segmentSentence(filter: SegmentFilter, contactFields: readonly P
       case "is_empty": words = field === "tags" ? "are empty" : "is empty"; break;
       case "not_empty": words = field === "tags" ? "are not empty" : "is filled in"; break;
     }
-    parts.push(`${name} ${words}`);
+    parts.push(`${inSentence(name)} ${words}`);
   }
-  return `Contacts whose ${parts.join(" and ")}`;
+  return `Contacts ${[...added, ...(parts.length ? [`whose ${parts.join(" and ")}`] : [])].join(" and ")}`;
 }
 
 // A field's type in plain words, with a dropdown's choices.

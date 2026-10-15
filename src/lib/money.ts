@@ -19,6 +19,6 @@ export function toCents(raw: unknown): number | null {
 }
 
 const wholeUsd = /* @__PURE__ */ new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
-// A summary figure (HQ tiles and table, Task 98-1 S8): whole dollars from $10,000 up, which read faster ("$142,515"); below that the cents.
-// Invoices and anything someone pays keep formatMoney.
-export const formatMoneyShort = (cents: number): string => (Math.abs(cents) >= 1_000_000 ? wholeUsd.format(cents / 100) : formatMoney(cents));
+// A summary figure (Agency HQ's tiles, table and Needs you lines, Task 98-1 S8 and its review I-1): whole dollars at every size ("$497",
+// "$142,515"), so a column lines up by digit. Invoices and anything someone pays keep formatMoney's cents.
+export const formatMoneyShort = (cents: number): string => wholeUsd.format(cents / 100);

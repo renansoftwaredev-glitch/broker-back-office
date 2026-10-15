@@ -4,8 +4,9 @@ import { AppLink } from "@/components/app-link";
 import { StatusBadge } from "@/components/status-badge";
 import { type ChipTone, chipClass } from "@/components/ui/chip";
 import { type DataColumn, DataList } from "@/components/ui/data-list";
-import { dayWords, formatCount, formatMoney, formatMoneyShort, plural } from "@/lib/format";
+import { dayWords, formatCount, formatMoneyShort, plural } from "@/lib/format";
 import { FLAG_LABELS, type FlagKey } from "@/lib/hq/flags";
+import { ATTENTION_ORDER } from "@/lib/hq/attention";
 import type { HqListClient, HqTiles } from "@/lib/hq/summary";
 
 type Cell = { label: string; value: number; shown: string; zero: string; sub: string | null; href: string; action: string };
@@ -126,7 +127,8 @@ export function FlagList({ flags, clientId }: { flags: FlagKey[]; clientId: numb
     );
   return (
     <ul className="flex flex-wrap gap-1">
-      {flags.map((flag) => {
+      {/* in the Needs you order (review M-2), so a row reads like its lines above */}
+      {[...flags].sort((a, b) => ATTENTION_ORDER.indexOf(a) - ATTENTION_ORDER.indexOf(b)).map((flag) => {
         const { Icon, tone } = FLAGS[flag];
         const words = (
           <>
@@ -189,11 +191,11 @@ export function HqTable({ clients, money }: { clients: HqListClient[]; money: bo
             header: "Monthly fee",
             phone: "hide",
             num: true,
-            cell: (client) => (!client.billable ? <NotShown /> : client.monthly_fee_cents === null ? "None" : formatMoney(client.monthly_fee_cents)),
+            cell: (client) => (!client.billable ? <NotShown /> : client.monthly_fee_cents === null ? "None" : formatMoneyShort(client.monthly_fee_cents)),
           },
         ] satisfies DataColumn<HqListClient>[])
       : []),
-    { header: "New leads (7 days)", phone: "meta", num: true, unit: "leads", cell: (client) => formatCount(client.leads_7d) },
+    { header: "New leads (7 days)", phone: "meta", num: true, unit: (client) => (client.leads_7d === 1 ? "lead" : "leads"), cell: (client) => formatCount(client.leads_7d) },
     { header: "Open deals", phone: "meta", num: true, unit: "open", cell: (client) => formatMoneyShort(client.open_value_cents) },
     { header: "Won this month", phone: "meta", num: true, unit: "won", cell: (client) => formatMoneyShort(client.won_month_cents) },
     { header: "Needs", phone: "below", cell: (client) => <FlagList flags={client.flags} clientId={client.client_id} /> },

@@ -44,17 +44,19 @@ test.describe.serial("agency hq", () => {
     await page.goto("/hq");
     await expect(page.getByRole("heading", { level: 1, name: "Agency HQ" })).toBeVisible();
     await expect(page.getByText("3 active clients", { exact: true })).toBeVisible();
+    // carry C33 (98-1 fix I-2): none of the seeded clients has finished Getting started (no contact, no sender, no workflow on)
+    await expect(page.locator('[data-slot="page-header"]').getByRole("link", { name: "0 of 3 set up" })).toHaveAttribute("href", "/clients");
     // Task 98-1c: four tiles (no "Clients needing attention" for owners: Needs you lists them); collected is the Won tile's line
     const tiles = page.getByRole("region", { name: "Agency numbers" });
     await expect(tiles.getByRole("link")).toHaveCount(4);
     for (const [name, value] of [
-      ["Monthly recurring revenue", "$797.00"],
-      ["Won for clients this month", "$2,000.00"],
+      ["Monthly recurring revenue", "$797"],
+      ["Won for clients this month", "$2,000"],
       ["New leads this week", "3"],
       ["Renewals in the next 30 days", "1"],
     ] as const)
       await expect(tiles.getByRole("link", { name: new RegExp(`^${name} ${value.replace(/[$.]/g, "\\$&")}\\.`) })).toBeVisible();
-    await expect(tiles.getByRole("link", { name: /^Won for clients/ })).toContainText("$150.00 collected so far");
+    await expect(tiles.getByRole("link", { name: /^Won for clients/ })).toContainText("$150 collected so far");
     // Needs you: one line per flag, each with one button to where it is fixed
     const needs = page.getByRole("region", { name: /^Needs you/ });
     await expect(needs.getByRole("link", { name: "Open billing: HQ Beta, Payment past due" })).toHaveAttribute("href", `/clients/${seeded.beta}/settings/billing`);
@@ -68,8 +70,8 @@ test.describe.serial("agency hq", () => {
     await expect(row(page, "HQ Gamma").getByRole("link", { name: "No billing record" })).toHaveAttribute("href", `/clients/${seeded.gamma}/settings/billing`);
     await expect(await cell(page, "HQ Gamma", "Needs")).toHaveText("All good");
     await expect(row(page, "HQ Alpha").getByRole("link", { name: "HQ Alpha" })).toHaveAttribute("href", `/clients/${seeded.alpha}`);
-    await expect(row(page, "HQ Alpha")).toContainText("$497.00");
-    await expect(row(page, "HQ Alpha")).toContainText("$1,000.00"); // open deals
+    await expect(row(page, "HQ Alpha")).toContainText("$497") // whole dollars on HQ (98-1 fix I-1);
+    await expect(row(page, "HQ Alpha")).toContainText("$1,000"); // open deals
     await expect(page.locator("main")).not.toContainText("Install the app"); // in the account menu since Task 98-1c
     await expect(page.locator("body")).not.toContainText("NaN");
   });
@@ -135,9 +137,9 @@ test.describe.serial("agency hq", () => {
     await expect(tiles.getByRole("link")).toHaveCount(3); // won, new leads, clients needing attention (Task 98-1c)
     await expect(tiles.getByRole("link", { name: /^Clients needing attention 2\./ })).toBeVisible();
     // the clients' collections are their revenue, like Won for clients (Task 24): staff see them for the clients assigned to them
-    await expect(tiles.getByRole("link", { name: /^Won for clients/ })).toContainText("$150.00 collected so far");
+    await expect(tiles.getByRole("link", { name: /^Won for clients/ })).toContainText("$150 collected so far");
     for (const header of ["Billing", "Monthly fee"]) await expect(page.getByRole("columnheader", { name: header })).toHaveCount(0);
-    for (const text of ["$797.00", "$497.00", "Past due", "Payment problem", "Renewal due", "No billing record", "Monthly recurring revenue"])
+    for (const text of ["$797", "$497", "Past due", "Payment problem", "Renewal due", "No billing record", "Monthly recurring revenue"])
       await expect(page.locator("main")).not.toContainText(text);
     await expect(row(page, "HQ Alpha")).toContainText("Overdue work");
     await expect(row(page, "HQ Beta")).toContainText("No new leads");
@@ -254,7 +256,7 @@ test.describe.serial("agency hq, owner of one agency and staff of another", () =
     await expect(page.getByText("4 active clients", { exact: true })).toBeVisible(); // Delta is reachable as staff
     const tiles = page.getByRole("region", { name: "Agency numbers" });
     // Delta's active $123.00 and its renewal in 10 days are not in the owned agency's $797.00 and 1 renewal.
-    await expect(tiles.getByRole("link", { name: /^Monthly recurring revenue \$797\.00\./ })).toBeVisible();
+    await expect(tiles.getByRole("link", { name: /^Monthly recurring revenue \$797\./ })).toBeVisible();
     await expect(tiles.getByRole("link", { name: /^Renewals in the next 30 days 1\./ })).toBeVisible();
     const delta = row(page, "HQ Delta");
     await expect(delta).toBeVisible();
@@ -262,7 +264,7 @@ test.describe.serial("agency hq, owner of one agency and staff of another", () =
     await expect(await cell(page, "HQ Delta", "Billing")).toContainText("—");
     await expect(await cell(page, "HQ Delta", "Monthly fee")).toContainText("—");
     await expect(delta.getByRole("link")).toHaveCount(1); // the client's own link, no billing link
-    await expect(page.locator("main")).not.toContainText("$123.00");
+    await expect(page.locator("main")).not.toContainText("$123");
     // Control: a client of the owned agency that has no record still links to its Billing tab.
     await expect(row(page, "HQ Gamma").getByRole("link", { name: "No billing record" })).toHaveAttribute("href", `/clients/${own.gamma}/settings/billing`);
   });

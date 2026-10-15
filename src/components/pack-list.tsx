@@ -59,12 +59,12 @@ export function PackList({ packs, internalNote }: { packs: PackItem[]; internalN
         </div>
       </div>
       <p role="status" className={cn("meta -mt-4", !words && "sr-only")}>
-        {words && shown.length > 0 ? `${plural(shown.length, "pack")} ${shown.length === 1 ? "matches" : "match"} “${query.trim()}”.` : ""}
+        {/* the no-match sentence too, so a screen reader hears it (review M-4) */}
+        {!words ? "" : shown.length > 0 ? `${plural(shown.length, "pack")} ${shown.length === 1 ? "matches" : "match"} “${query.trim()}”.` : `No pack matches “${query.trim()}”.`}
       </p>
       {shown.length === 0 && (
         <div className="card flex flex-col items-center gap-2 px-6 py-10 text-center">
-          <p className="font-medium">No pack matches “{query.trim()}”.</p>
-          <p className="meta">Pick a general starting point when no industry fits.</p>
+          <p className="font-medium">Pick a general starting point when no industry fits.</p>
           <Button type="button" variant="outline" size="sm" onClick={() => setQuery("")}>Clear the search</Button>
         </div>
       )}

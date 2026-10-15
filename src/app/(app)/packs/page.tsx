@@ -26,7 +26,8 @@ export default async function PacksPage() {
   const latest = new Map<string, (typeof all)[number]>();
   for (const pack of all) if (!latest.has(pack.key)) latest.set(pack.key, pack);
   const inUse = new Map<string, number>();
-  for (const client of rows(clientRows, "load the clients")) if (client.pack_key) inUse.set(client.pack_key, (inUse.get(client.pack_key) ?? 0) + 1);
+  // active clients only (review M-7): an archived client no longer uses its pack
+  for (const client of rows(clientRows, "load the clients")) if (client.pack_key && client.status === "active") inUse.set(client.pack_key, (inUse.get(client.pack_key) ?? 0) + 1);
   const canCreate = canManageBilling(roles); // owners and admins create clients
 
   const packs: PackItem[] = [...latest.values()]

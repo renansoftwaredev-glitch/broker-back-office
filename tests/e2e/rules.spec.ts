@@ -137,7 +137,13 @@ test.describe.serial("state rules, registrations and incidents", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Incidents" })).toBeVisible();
     await hydrated(page);
 
-    const form = await expand(page, "Record an incident");
+    // Task 98-1 fix I-4: the header's one button opens the form and puts the focus in its first field
+    const record = page.getByRole("button", { name: "Record an incident" });
+    await expect(record).toHaveCount(1);
+    await record.click();
+    await expect(record).toHaveAttribute("aria-expanded", "true");
+    const form = page.locator("#record-incident");
+    await expect(form.getByLabel("Discovered on")).toBeFocused();
     await expect(form.getByLabel("Discovered on")).toHaveValue(""); // required, and never filled in for the user
     await form.getByLabel("Discovered on").fill("2026-10-09");
     await form.getByLabel("What happened").fill("Laptop stolen; SSN 123-45-6789 was on it");

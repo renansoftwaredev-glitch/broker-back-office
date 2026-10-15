@@ -1,4 +1,4 @@
-import { dayWords, formatMoney, plural } from "@/lib/format";
+import { dayWords, formatMoneyShort, plural } from "@/lib/format";
 import { type FundingFile, stuckReasons } from "@/lib/funding/hq";
 import type { FlagKey } from "@/lib/hq/flags";
 import type { HqListClient } from "@/lib/hq/summary";
@@ -27,7 +27,7 @@ export type StuckFile = { clientId: number; dealId: number; name: string; why: s
 export type DeadlineNeed = { clientId: number; clientName: string | null; text: string; pastDue: boolean; appliesTo: string | null };
 
 // The order the list is read in: money and broken work first, then dates the law sets, then work waiting, then what is only coming up.
-const ORDER: AttentionKind[] = [
+export const ATTENTION_ORDER: readonly AttentionKind[] = [
   "payment_problem", "workflow_failing", "sync_failed", "deadline", "funding_stuck", "overdue_work", "onboarding_slow", "no_leads", "renewal_due",
 ];
 
@@ -52,7 +52,7 @@ function flagItem(client: HqListClient, flag: FlagKey, stuck: StuckFile[]): Atte
   const base = { key: `${flag}-${id}`, kind: flag, who: client.name };
   const home = { label: "Open client", href: `/clients/${id}` };
   const billing = { label: "Open billing", href: `/clients/${id}/settings/billing` };
-  const fee = client.monthly_fee_cents === null ? null : formatMoney(client.monthly_fee_cents);
+  const fee = client.monthly_fee_cents === null ? null : formatMoneyShort(client.monthly_fee_cents);
   switch (flag) {
     case "payment_problem":
       return { ...base, tone: "danger", title: "Payment past due", sentence: fee ? `Their ${fee} monthly fee is past due.` : "Their monthly fee is past due.", action: billing };
@@ -135,6 +135,6 @@ export function needsYou(clients: HqListClient[], deadlines: DeadlineNeed[], stu
       action: { label: "Open deadlines", href: `/clients/${clientId}/funding#deadlines` },
     });
   }
-  const rank = (item: AttentionItem) => ORDER.indexOf(item.kind) * 2 + (item.kind === "deadline" && item.tone === "warning" ? 1 : 0);
+  const rank = (item: AttentionItem) => ATTENTION_ORDER.indexOf(item.kind) * 2 + (item.kind === "deadline" && item.tone === "warning" ? 1 : 0);
   return items.map((item, i) => ({ item, i })).sort((a, b) => rank(a.item) - rank(b.item) || a.i - b.i).map(({ item }) => item);
 }

@@ -320,7 +320,7 @@ test.describe.serial("client settings and packs", () => {
     const lists = page.getByRole("region", { name: /^Saved lists/ });
     await expect(lists).toContainText("Plan past its renewal date");
     // The pack's field labels, not custom.<key>, and not_empty reads "is filled in".
-    await expect(lists).toContainText("Contacts whose Maintenance plan is filled in and Plan renewal date is more than 1 day ago");
+    await expect(lists).toContainText("Contacts whose maintenance plan is filled in and plan renewal date is more than 1 day ago");
     await expect(page.getByRole("region", { name: /^Keep in mind/ })).toContainText("Plans that renew on their own");
     // Done when 2: no raw key anywhere on the page, every part open
     expect(await page.locator("main").innerText()).not.toMatch(/_|\breg z\b/i);

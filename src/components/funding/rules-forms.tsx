@@ -1,8 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { Plus } from "lucide-react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { Collapsible } from "@/components/collapsible";
+import { PageHeader } from "@/components/page-header";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
@@ -235,6 +237,35 @@ function RemoveRegistration({ clientId, id, name, onRemoved }: { clientId: numbe
 export type IncidentRow = { id: number; discovered_on: string; summary: string; consumers_by_state: Record<string, number>; texas_registrant: boolean };
 
 // Records an incident, or saves one (`incident`). A new incident starts with no date: the day of discovery is required, and none is guessed.
+// The Incidents page's header with its one primary action (Task 98-1 fix I-4): "Record an incident" opens the form under the header and
+// moves focus to its first field; pressed again it closes it. One control, with no reliance on a browser opening a closed <details>.
+export function RecordIncident({ title, intro, meta, children }: { title: string; intro: string; meta: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) box.current?.querySelector<HTMLElement>("input, textarea, select")?.focus();
+  }, [open]);
+  return (
+    <>
+      <PageHeader
+        title={title}
+        intro={intro}
+        meta={meta}
+        actions={
+          <Button type="button" aria-expanded={open} aria-controls="record-incident" onClick={() => setOpen(!open)}>
+            <Plus aria-hidden="true" />
+            Record an incident
+          </Button>
+        }
+      />
+      {/* the hidden attribute on a box with no display class of its own, so the card's styles cannot override it */}
+      <div ref={box} id="record-incident" hidden={!open}>
+        <div className="card max-w-3xl p-4">{children}</div>
+      </div>
+    </>
+  );
+}
+
 export function IncidentForm({ incident: i }: { incident: IncidentRow | null }) {
   const router = useRouter();
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();

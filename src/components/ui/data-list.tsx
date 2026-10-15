@@ -9,7 +9,7 @@ export type DataColumn<T> = {
   cell: (row: T) => ReactNode;
   phone: PhonePlace;
   num?: boolean; // right-aligned figures
-  unit?: string; // said after the value on the meta line only ("6 leads"); the column heading says it on a wide screen
+  unit?: string | ((row: T) => string); // said after the value on the meta line only ("6 leads", "1 lead"); the column heading says it on a wide screen
   className?: string;
 };
 
@@ -42,7 +42,7 @@ export function DataList<T>({ caption, rows, rowKey, columns, className }: {
                 const content = (
                   <>
                     {column.cell(row)}
-                    {column.unit && <span className="font-normal text-muted-foreground md:hidden">{` ${column.unit}`}</span>}
+                    {column.unit && <span className="font-normal text-muted-foreground md:hidden">{` ${typeof column.unit === "function" ? column.unit(row) : column.unit}`}</span>}
                   </>
                 );
                 const props = { "data-phone": column.phone, className: cn(column.num && "num", column.className) };

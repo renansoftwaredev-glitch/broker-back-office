@@ -56,16 +56,19 @@ function More({ count, what, children }: { count: number; what?: string; childre
   );
 }
 
+// One row on a wide screen (review M-6): as many columns as needs, up to four (Tailwind needs the whole class names).
+const COLUMNS: Record<number, string> = { 3: "lg:grid-cols-3", 4: "lg:grid-cols-4" };
+
 /** What the pack helps with: its needs, money ones with a dollar icon and time ones with a clock (the need's own section in the pack). */
 export function PackHelps({ pack }: { pack: Pick<PackDefinition, "roi"> }) {
   const helps = packHelps(pack);
   if (helps.length === 0) return null;
   return (
-    <section id="helps" aria-label="What it helps with" className={`grid scroll-mt-24 gap-3 sm:grid-cols-2 ${helps.length % 3 === 0 ? "lg:grid-cols-3" : ""}`}>
+    <section id="helps" aria-label="What it helps with" className={`grid scroll-mt-24 gap-3 sm:grid-cols-2 ${COLUMNS[Math.min(helps.length, 4)] ?? ""}`}>
       {helps.map((help, i) => {
         const Icon = pack.roi!.estimates[i]!.section === "time" ? Clock : CircleDollarSign;
         return (
-          <div key={i} className="flex items-start gap-3 rounded-lg border bg-surface-2 p-4">
+          <div key={i} className={`flex gap-3 rounded-lg border bg-surface-2 p-4 ${help.note ? "items-start" : "items-center"}`}>
             <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md bg-warning-soft text-warning">
               <Icon className="size-4" />
             </span>

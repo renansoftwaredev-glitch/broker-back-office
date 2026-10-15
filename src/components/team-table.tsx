@@ -181,7 +181,7 @@ export function TeamTable({
   };
 
   const columns: DataColumn<MemberRow>[] = [
-    { header: "Email", phone: "title", cell: (member) => <span className="font-medium [overflow-wrap:anywhere]">{member.email}</span> },
+    { header: "Email", phone: "title", cell: (member) => <span className="font-medium [overflow-wrap:anywhere] md:whitespace-nowrap">{member.email}</span> },
     { header: "Role", phone: "aside", cell: (member) => ROLE_LABELS[member.role] },
     {
       header: "Clients they can see",

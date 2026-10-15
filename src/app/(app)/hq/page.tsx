@@ -28,7 +28,7 @@ const SHOWING = { attention: "clients that need attention", renewals: "renewals 
 // the client's Funding HQ, where its official source is.
 export default async function HqPage({ searchParams }: PageProps<"/hq">) {
   const supabase = await createServerSupabase();
-  const [{ clients, tiles, money, stuck }, roles, deadlineRows] = await Promise.all([loadHq(), getMemberRoles(), supabase.rpc("state_deadlines_due")]);
+  const [{ clients, tiles, money, stuck, setUp }, roles, deadlineRows] = await Promise.all([loadHq(), getMemberRoles(), supabase.rpc("state_deadlines_due")]);
   const now = new Date();
   const zones = new Map(clients.map((c) => [c.client_id, c.timezone]));
   const deadlines = rows(deadlineRows, "load the state deadlines").map((r) =>
@@ -49,7 +49,18 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
       <PageHeader
         title="Agency HQ"
         intro="What needs you today, then how every client is doing."
-        meta={`${count.toLocaleString("en-US")} active client${count === 1 ? "" : "s"}`}
+        meta={
+          <>
+            <span>{`${count.toLocaleString("en-US")} active client${count === 1 ? "" : "s"}`}</span>
+            {/* carry C33 (direction §3.2): how many clients have finished Getting started; left out when it could not be counted */}
+            {setUp !== null && count > 0 && (
+              <>
+                {" · "}
+                <AppLink href="/clients">{`${setUp.toLocaleString("en-US")} of ${count.toLocaleString("en-US")} set up`}</AppLink>
+              </>
+            )}
+          </>
+        }
         actions={
           money && (
             <Link
@@ -67,6 +78,7 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
       {count > 0 && (
         <AttentionList
           id="needs"
+          limit={6}
           title="Needs you"
           items={items}
           empty="Nothing needs you today. Every client is running without a flag."

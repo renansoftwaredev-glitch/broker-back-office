@@ -43,7 +43,7 @@ export default async function PackPage({ params }: PageProps<"/packs/[key]/[vers
   // An internal pack (FR33) and a pack on hold (FR56) are never offered from here.
   const internal = isInternalPack(pack.definition);
   const canUse = canManageBilling(roles) && versions[0]?.version === version && !internal && !HELD_PACKS.includes(route.key);
-  const usedBy = rows(clientRows, "load the clients").filter((client) => client.pack_key === route.key);
+  const usedBy = rows(clientRows, "load the clients").filter((client) => client.pack_key === route.key && client.status === "active"); // review M-7
   const def = definition.success ? definition.data : null;
 
   const meta = (

@@ -15,7 +15,7 @@ import { bulkState, describeEvent, FORMER_MEMBER, reasonText, reviewSubject, run
 import { agencyOnly, agencyOnlyKeys, type GalleryTemplate, galleryFor, latestPacks, packTemplateKeys, recordNeeds, startsWords, whenWords } from "./gallery";
 import type { FolderRecord } from "./folders";
 import { GOALS, type Goal, templateGoal } from "./goals";
-import { connectionProviders, emailReady, type NeedsStatus, placeholderGaps, type Sending, workflowHints, workflowNeeds } from "./needs";
+import { type NeedsStatus, placeholderGaps, type Sending, sendingReady, workflowHints, workflowNeeds } from "./needs";
 import type { PlaceholderContext } from "./placeholders";
 import type { DescribeNames } from "./registry";
 
@@ -72,9 +72,7 @@ export async function clientFacts(supabase: Supabase, clientId: number) {
   const live = new Set(connectionRows.filter((c) => c.status === "connected").map((c) => c.provider));
   const hooks: Endpoint[] = rows(endpoints, "load the webhooks");
   const status: Omit<NeedsStatus, "gaps"> = {
-    // a sender is chosen, the engine has it, and its connection works (what a send step checks, Task 9; Task 20's M1 ruling)
-    email: emailReady(sending, live, connectionRows.some((c) => c.provider === "google" && (c.scopes ?? []).includes(GOOGLE_SCOPES.gmail))),
-    sms: live.has(connectionProviders(["sms_provider"], sending)[0]!),
+    ...sendingReady(sending, connectionRows),
     sending,
     // gate 5: the approval counts only for the provider that texts (a Twilio approval never opens GoHighLevel texts, Task 70)
     a2p: settingsRow && settingsRow.a2p_provider === (settingsRow.sms_provider ?? "twilio") ? settingsRow.a2p_status : "not_started",

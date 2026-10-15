@@ -76,11 +76,12 @@ describe("relativeTime", async () => {
 
 // Task 98-1: large sums in whole dollars (S8), keys in words (S7).
 describe("formatMoneyShort and humanize", () => {
-  it("drops the cents from $10,000 up", () => {
+  it("is whole dollars at every size (review I-1: one column, one precision)", () => {
     expect(formatMoneyShort(14_251_450)).toBe("$142,515");
     expect(formatMoneyShort(1_000_000)).toBe("$10,000");
-    expect(formatMoneyShort(999_999)).toBe("$9,999.99");
-    expect(formatMoneyShort(0)).toBe("$0.00");
+    expect(formatMoneyShort(49_700)).toBe("$497");
+    expect(formatMoneyShort(377_049)).toBe("$3,770");
+    expect(formatMoneyShort(0)).toBe("$0");
   });
   it("reads a key as words", () => {
     expect(humanize("do_not_contact")).toBe("Do not contact");

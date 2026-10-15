@@ -1,5 +1,6 @@
 // What a workflow needs before it can do its work for this client, in plain sentences for the Workflows list ("Needs"), and the
 // connections a published version depends on (workflow_versions.needs). No server imports: the builder reads this file too.
+import { GOOGLE_SCOPES } from "@/lib/connectors/google/spec";
 import { actionSpec, triggerSpec } from "./catalog";
 import { type WorkflowDefinition, walkNodes } from "./definition";
 import { PLACEHOLDERS, type PlaceholderContext, placeholderKeys } from "./placeholders";
@@ -169,4 +170,15 @@ export function connectionProviders(needs: Needs[], settings: Sending): string[]
     else if ((CONNECTOR_KEYS as readonly string[]).includes(need) && !NOT_CONNECTIONS.has(need)) providers.add(need);
   }
   return [...providers].sort();
+}
+
+/** Whether the client's email and texts can go (what a send step checks, Task 9; Task 20's M1 ruling): a sender is chosen, the engine has
+ *  it, and its connection works; Gmail also needs its permission. From the client's sending settings and its connections' rows. Shared by
+ *  clientFacts and Agency HQ's "x of y set up" (Task 98-1 fix I-2), so both judge a client the same way. */
+export function sendingReady(sending: Sending, connections: { provider: string; status: string; scopes: string[] | null }[]): { email: boolean; sms: boolean } {
+  const live = new Set(connections.filter((c) => c.status === "connected").map((c) => c.provider));
+  return {
+    email: emailReady(sending, live, connections.some((c) => c.provider === "google" && (c.scopes ?? []).includes(GOOGLE_SCOPES.gmail))),
+    sms: live.has(connectionProviders(["sms_provider"], sending)[0]!),
+  };
 }

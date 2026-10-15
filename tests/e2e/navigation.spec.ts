@@ -296,7 +296,7 @@ test.describe.serial("find your way", () => {
         const header = page.locator('[data-slot="page-header"]');
         await expect(header.getByRole("heading", { level: 1 }), path).toHaveText(title);
         await expect(header.locator("h1 + p"), path).not.toBeEmpty(); // one sentence on what the page is for
-        if (action) await expect(header.getByRole(action === "Invite member" || action.startsWith("Load") || action === "Mark all read" ? "button" : "link", { name: action }), path).toBeVisible();
+        if (action) await expect(header.getByRole(["Invite member", "Record an incident", "Mark all read"].includes(action) || action.startsWith("Load") ? "button" : "link", { name: action }), path).toBeVisible();
         if (width === 390) expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(390);
         await axe(page);
       }

@@ -1,5 +1,5 @@
 import {
-  AlarmClock, CalendarClock, CircleCheck, CreditCard, FileClock, Hourglass, Landmark, type LucideIcon, RefreshCwOff, TrendingDown, Workflow,
+  AlarmClock, CalendarClock, ChevronDown, CircleCheck, CreditCard, FileClock, Hourglass, Landmark, type LucideIcon, RefreshCwOff, TrendingDown, Workflow,
 } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -27,7 +27,16 @@ const TONES: Record<AttentionTone, string> = {
   info: "bg-info-soft text-info",
 };
 
-export function AttentionList({ id, title, items, aside, empty }: { id: string; title: string; items: AttentionItem[]; aside?: ReactNode; empty: string }) {
+// `limit` (review I-3): the first lines in their order, the rest behind a native "Show N more" in the same card; the heading counts them all.
+export function AttentionList({ id, title, items, aside, empty, limit = Infinity }: {
+  id: string;
+  title: string;
+  items: AttentionItem[];
+  aside?: ReactNode;
+  empty: string;
+  limit?: number;
+}) {
+  const [first, rest] = [items.slice(0, limit), items.slice(limit)];
   return (
     <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -43,31 +52,43 @@ export function AttentionList({ id, title, items, aside, empty }: { id: string; 
           {empty}
         </p>
       ) : (
-        <ul className="card divide-y">
-          {items.map((item) => {
-            const Icon = ICONS[item.kind];
-            return (
-              <li key={item.key} className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3.5 gap-y-2.5 px-4 py-3 md:grid-cols-[2.25rem_minmax(0,1fr)_auto] md:px-5">
-                <span aria-hidden="true" className={cn("flex size-9 items-center justify-center self-start rounded-md md:self-center", TONES[item.tone])}>
-                  <Icon className="size-4" />
-                </span>
-                <span className="flex min-w-0 flex-col">
-                  {item.who && <span className="text-xs leading-4 font-semibold tracking-[0.02em] text-muted-foreground [overflow-wrap:anywhere]">{item.who}</span>}
-                  <span className="text-[0.9375rem] leading-5 font-semibold [overflow-wrap:anywhere]">{item.title}</span>
-                  <span className="meta">{item.sentence}</span>
-                </span>
-                <Link
-                  href={item.action.href}
-                  aria-label={`${item.action.label}: ${item.who ? `${item.who}, ` : ""}${item.title}`}
-                  className={cn(buttonVariants({ variant: "outline", size: "sm" }), "col-start-2 justify-self-start md:col-start-3 md:justify-self-end")}
-                >
-                  {item.action.label}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
+        <div className="card">
+          <ul className="divide-y">{first.map((item) => <Line key={item.key} item={item} />)}</ul>
+          {rest.length > 0 && (
+            <details className="group border-t">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 px-4 text-sm font-medium md:px-5 [&::-webkit-details-marker]:hidden">
+                <ChevronDown aria-hidden="true" className="size-4 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" />
+                <span className="group-open:hidden">{`Show ${rest.length} more`}</span>
+                <span className="hidden group-open:inline">Show fewer</span>
+              </summary>
+              <ul className="divide-y border-t">{rest.map((item) => <Line key={item.key} item={item} />)}</ul>
+            </details>
+          )}
+        </div>
       )}
     </section>
+  );
+}
+
+function Line({ item }: { item: AttentionItem }) {
+  const Icon = ICONS[item.kind];
+  return (
+    <li className="grid grid-cols-[2.25rem_minmax(0,1fr)] items-center gap-x-3.5 gap-y-2.5 px-4 py-3 md:grid-cols-[2.25rem_minmax(0,1fr)_auto] md:px-5">
+      <span aria-hidden="true" className={cn("flex size-9 items-center justify-center self-start rounded-md md:self-center", TONES[item.tone])}>
+        <Icon className="size-4" />
+      </span>
+      <span className="flex min-w-0 flex-col">
+        {item.who && <span className="text-xs leading-4 font-semibold tracking-[0.02em] text-muted-foreground [overflow-wrap:anywhere]">{item.who}</span>}
+        <span className="text-[0.9375rem] leading-5 font-semibold [overflow-wrap:anywhere]">{item.title}</span>
+        <span className="meta">{item.sentence}</span>
+      </span>
+      <Link
+        href={item.action.href}
+        aria-label={`${item.action.label}: ${item.who ? `${item.who}, ` : ""}${item.title}`}
+        className={cn(buttonVariants({ variant: "outline", size: "sm" }), "col-start-2 justify-self-start md:col-start-3 md:justify-self-end")}
+      >
+        {item.action.label}
+      </Link>
+    </li>
   );
 }
