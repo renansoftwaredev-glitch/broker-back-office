@@ -88,6 +88,7 @@ test.describe.serial("estimates", () => {
     await expect(page.getByRole("menuitem", { name: `Record a payment on ${number}` })).toHaveCount(0);
     await expect(page.getByRole("menuitem", { name: `Withdraw ${number}` })).toBeVisible();
     await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0); // closed (the page behind an open menu is hidden from assistive tech)
     await axe(page);
 
     // the customer, on a phone, with no session: the token is the only check

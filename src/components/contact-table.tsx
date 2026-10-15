@@ -39,7 +39,7 @@ export function ContactTable({ base, contacts, owners }: { base: string; contact
             </Link>
           ),
         },
-        { header: "Email", phone: "hide", className: `${WRAP} md:whitespace-nowrap`, cell: (c) => c.email },
+        { header: "Email", phone: "hide", className: `${WRAP} md:min-w-56`, cell: (c) => c.email },
         { header: "Phone", phone: "meta", className: "whitespace-nowrap tabular-nums max-md:!font-normal", cell: (c) => c.phone },
         { header: "Source", phone: "hide", className: WRAP, cell: (c) => c.source },
         {

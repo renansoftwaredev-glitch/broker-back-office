@@ -138,10 +138,11 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
     else if (key === "void") void act(() => voidInvoice({ invoice_id: invoice.id }), () => `${name} is void.`, `Void ${name}? The customer can no longer pay it, and reminders about it stop.`);
     else void act(() => removeDraftInvoice({ invoice_id: invoice.id }), () => `The draft ${name} was removed.`, `Remove the draft ${name}? Its number is not used again.`);
   }
-  // a menu item hands focus on: to the form it opens (Send, Change, a payment), or to ⋮ before a confirm and its notice (WCAG 2.4.3)
+  // a menu item hands focus on: to the form it opens (Send, Change, a payment), or to ⋮ before a confirm and its notice (WCAG 2.4.3). The
+  // menu itself never moves focus as it closes, so it cannot take it back from the notice once the action is done.
   function pick(key: Key) {
     const opens = key === "send" || key === "change" || key === "record";
-    handoff.current = opens;
+    handoff.current = true;
     if (!opens) trigger.current?.focus();
     if (trigger.current) run(key, trigger.current);
   }

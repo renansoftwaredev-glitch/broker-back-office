@@ -129,6 +129,7 @@ test.describe.serial("invoices", () => {
     await row.getByRole("button", { name: `Actions for ${number}` }).click();
     await expect(page.getByRole("menuitem", { name: `Change ${number}` })).toHaveCount(0); // sent: no longer changed
     await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
     const mail = account.emails.at(-1)!;
     expect(mail).toMatchObject({ to: ["ivy.invoice@example.test"], subject: `Invoice ${number} from ${CLIENT}` }); // {{business.name}}: the client's name, as every message
     expect(mail.text).toContain("Boiler service: $480.00, due");
