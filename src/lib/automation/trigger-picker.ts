@@ -16,6 +16,7 @@ const PICKS: Record<string, Pick> = {
   "contact.created": { group: "Contacts", title: "A contact is added", does: "Any way a contact gets in: by hand, an import or a new lead", also: "new person customer", top: true },
   "contact.tag_added": { group: "Contacts", title: "A tag is added", does: "For example, tagged “maintenance plan”", also: "label", top: true },
   "contact.tag_removed": { group: "Contacts", title: "A tag is removed", does: "A tag comes off a contact", also: "label" },
+  "contact.score_changed": { group: "Contacts", title: "A score changes", does: "Their score goes up or down. Add a filter like Score is at least 50", also: "lead scoring points hot engaged" },
   "referral.received": { group: "Contacts", title: "A partner sends a referral", does: "A partner refers a business from their portal or their link", also: "affiliate partner referral broker" },
   "task.completed": { group: "Contacts", title: "A task is done", does: "Someone on the team marks a task as done", also: "to-do complete" },
   "opportunity.stage_entered": { group: "Deals", title: "A deal moves to a stage", does: "For example, moved to Won or Estimate sent", also: "pipeline opportunity won lost", top: true },

@@ -2,13 +2,15 @@ import { z } from "zod";
 
 const conditionSchema = z
   .strictObject({
-    field: z.string().regex(/^(email|phone|source|tags|created_at|custom\.[a-z0-9_]+)$/),
+    field: z.string().regex(/^(email|phone|source|tags|created_at|score|custom\.[a-z0-9_]+)$/),
     op: z.enum(["eq", "neq", "contains", "gte", "lte", "older_than_days", "newer_than_days", "is_empty", "not_empty"]),
     value: z.union([z.string(), z.number(), z.boolean()]).optional(),
   })
   .check((ctx) => {
     const { field, op, value } = ctx.value;
     const reject = (message: string, path: string[]) => void ctx.issues.push({ code: "custom", message, input: ctx.value, path });
+    // Task 71: the score is a number compared by is, at least or at most (contacts_in_segment refuses anything else)
+    if (field === "score" && !((op === "eq" || op === "gte" || op === "lte") && typeof value === "number")) return reject("The score takes a number with is, at least or at most", ["value"]);
     if (op === "is_empty" || op === "not_empty") return;
     if (value === undefined) return reject(`op "${op}" needs a value`, ["value"]);
     if ((op === "older_than_days" || op === "newer_than_days") && !(typeof value === "number" && Number.isInteger(value) && value > 0)) {

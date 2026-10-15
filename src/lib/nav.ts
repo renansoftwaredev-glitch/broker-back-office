@@ -152,6 +152,7 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
       { slug: "pipelines", label: "Pipelines", does: "The stages a deal moves through." },
       { slug: "fields", label: "Fields", does: "Extra details kept on contacts and deals." },
       { slug: "tags", label: "Tags", does: "The labels that sort contacts." },
+      { slug: "scoring", label: "Scoring", does: "Points for what contacts do, added up into one score." },
     ],
   },
   {

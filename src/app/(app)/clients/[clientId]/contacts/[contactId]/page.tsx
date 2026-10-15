@@ -6,6 +6,7 @@ import { InvoiceList } from "@/components/invoice-list";
 import { isStatusOnly } from "@/lib/automation/content";
 import { ContactAutomations } from "@/components/contact-automations";
 import { ContactDnd } from "@/components/contact-dnd";
+import { ContactScore } from "@/components/contact-score";
 import { ConsentForm, NoteForm, TaskForm, TimezoneForm } from "@/components/contact-forms";
 import { appointmentRows, Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { DeleteContactButton } from "@/components/delete-contact-button";
@@ -39,6 +40,7 @@ import { type ValueKind, type VaultClass, vaultActor } from "@/lib/vault/files";
 export const metadata = { title: "Contact" };
 
 const TIMELINE_LIMIT = 100;
+const SCORE_REASONS = 20;
 const CHANNEL = { sms: "Text message", email: "Email", voice: "Voice call" } as const;
 
 export default async function ContactPage({ params }: PageProps<"/clients/[clientId]/contacts/[contactId]">) {
@@ -66,7 +68,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   );
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn] = await Promise.all([
     getClient(clientId),
     getUserId(),
     contactRead,
@@ -89,6 +91,10 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     getClientPowers(clientId), // the vault power: which saved contracts the send form offers
     // the contact's invoices with their payments (Task 24; money data: none for a funding client's staff without the money grant, EN10)
     supabase.from("invoices").select("id, number, provider_number, description, status, provider, total_cents, amount_paid_cents, due_on, hosted_url, kind, title, terms, sent_at, provider_tried_at, provider_invoice_id, payments(id, amount_cents, refunded_cents, method, status, provider, paid_at)").match({ ...mine, contact_id: contactId }).order("id", { ascending: false }),
+    // the lead score (Task 71) with its latest reasons, and whether this business scores at all
+    supabase.from("contact_scores").select("score").match({ ...mine, contact_id: contactId }).maybeSingle(),
+    supabase.from("score_events").select("id, event_kind, points, created_at").match({ ...mine, contact_id: contactId }).order("id", { ascending: false }).limit(SCORE_REASONS + 1),
+    supabase.from("scoring_rules").select("id").match({ ...mine, enabled: true }).limit(1),
   ]);
   const contact = row(contactResult, "load the contact") ?? notFound();
   const vault = isFundingPack(client.pack_key);
@@ -172,6 +178,17 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             <Collapsible flat title="Change time zone">
               <TimezoneForm contactId={contactId} timezone={contact.timezone} zones={CONTACT_ZONES} />
             </Collapsible>
+          </Section>
+
+          <Section id="score" title="Score">
+            <ContactScore
+              clientId={clientId}
+              score={row(scoreRead, "load the score")?.score ?? 0}
+              events={rows(scoreEvents, "load the score's reasons").slice(0, SCORE_REASONS)}
+              more={rows(scoreEvents, "load the score's reasons").length > SCORE_REASONS}
+              timeZone={client.timezone}
+              scoring={rows(scoringOn, "load the scoring rules").length > 0}
+            />
           </Section>
 
           {fieldDefs.length > 0 && (

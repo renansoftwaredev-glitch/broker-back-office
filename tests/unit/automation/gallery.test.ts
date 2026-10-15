@@ -153,6 +153,7 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "contact.created": { params: {}, reads: "Starts when a contact is created." },
   "contact.tag_added": { params: { tag: "vip" }, reads: 'Starts when the tag "vip" is added to a contact.' },
   "contact.tag_removed": { params: {}, reads: "Starts when any tag is removed from a contact." },
+  "contact.score_changed": { params: {}, reads: "Starts when a contact's score changes." }, // Task 71
   "opportunity.stage_entered": { params: { stage_kind: "won" }, reads: "Starts when a deal is won in any pipeline." },
   "opportunity.stale": { params: { days: 3 }, reads: "Trigger: No stage change for 3 days in any pipeline." },
   "task.completed": { params: {}, reads: "Starts when a task is marked done." },

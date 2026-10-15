@@ -2,7 +2,7 @@ import type { PackDefinition } from "@/lib/packs/schema";
 import { usdExact } from "@/lib/proposals/offer";
 import type { SegmentFilter } from "@/lib/segments/schema";
 
-const BUILT_IN: Record<string, string> = { email: "Email", phone: "Phone", source: "Source", tags: "Tags", created_at: "Created" };
+const BUILT_IN: Record<string, string> = { email: "Email", phone: "Phone", source: "Source", tags: "Tags", created_at: "Created", score: "Score" };
 const days = (n: unknown) => `${n} ${n === 1 ? "day" : "days"}`;
 
 // A pack's saved filter as a raw summary. `customLabels` maps a custom field key to its label, so

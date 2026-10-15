@@ -625,6 +625,7 @@ const OP_WORDS: Record<FilterCondition["op"], string> = {
 };
 const filterOps = (field: string): FilterCondition["op"][] =>
   field === "tags" ? ["contains", "is_empty", "not_empty"]
+  : field === "score" ? ["gte", "lte", "eq"] // Task 71: a number, never empty
   : field === "created_at" ? ["older_than_days", "newer_than_days"]
   : field.startsWith("custom.") ? ["eq", "neq", "gte", "lte", "is_empty", "not_empty"]
   : ["eq", "neq", "is_empty", "not_empty"];
@@ -635,6 +636,7 @@ const NO_VALUE: FilterCondition["op"][] = ["is_empty", "not_empty"];
 function withOp(condition: FilterCondition, op: FilterCondition["op"]): FilterCondition {
   if (NO_VALUE.includes(op)) return { field: condition.field, op };
   if (DAYS.includes(op)) return { field: condition.field, op, value: typeof condition.value === "number" ? condition.value : 30 };
+  if (condition.field === "score") return { field: condition.field, op, value: typeof condition.value === "number" ? condition.value : 0 };
   return { field: condition.field, op, value: typeof condition.value === "string" ? condition.value : "" };
 }
 
@@ -651,6 +653,7 @@ export function FilterRows({
     ["source", "Source"],
     ["tags", "Tags"],
     ["created_at", "Created"],
+    ["score", "Score"],
     ...options.fields.filter((f) => f.object === "contact" && /^[a-z0-9_]+$/.test(f.key)).map((f): [string, string] => [`custom.${f.key}`, f.label]),
   ];
   const save = (next: FilterCondition[]) => onChange(next.length ? { all: next } : undefined);
@@ -669,7 +672,9 @@ export function FilterRows({
             <SelectField id={`${at}-op`} label="Condition" value={condition.op} onChange={(event) => change(i, withOp(condition, event.target.value as FilterCondition["op"]))}>
               {filterOps(condition.field).map((op) => <option key={op} value={op}>{OP_WORDS[op]}</option>)}
             </SelectField>
-            {DAYS.includes(condition.op) ? (
+            {condition.field === "score" ? (
+              <NumberField id={`${at}-value`} label="Points" value={typeof condition.value === "number" ? condition.value : undefined} min={0} max={100_000} onChange={(n) => n !== undefined && change(i, { ...condition, value: n })} />
+            ) : DAYS.includes(condition.op) ? (
               <NumberField id={`${at}-value`} label="Days" value={typeof condition.value === "number" ? condition.value : undefined} min={1} max={36_500} onChange={(n) => n !== undefined && change(i, { ...condition, value: n })} />
             ) : !NO_VALUE.includes(condition.op) ? (
               <TextField id={`${at}-value`} label="Value" autoComplete="off" value={typeof condition.value === "string" ? condition.value : String(condition.value ?? "")} onChange={(event) => change(i, { ...condition, value: event.target.value })} />
@@ -736,7 +741,7 @@ function opsFor(field: ConditionField | undefined): ConditionOp[] {
       return ["contains", "neq", "is_empty", "not_empty"];
     case "number":
     case "money":
-      return ["gte", "lte", "eq", "neq", "is_empty", "not_empty"];
+      return field.key === "contact.score" ? ["gte", "lte", "eq", "neq"] : ["gte", "lte", "eq", "neq", "is_empty", "not_empty"]; // a score is never empty (Task 71)
     case "date":
       // when a record was made counts in days; a date field also compares with a date
       return field.key.endsWith(".created_at") ? DAY_OPS : [...DAY_OPS, "gte", "lte", "eq", "is_empty", "not_empty"];

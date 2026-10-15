@@ -25,7 +25,7 @@ export type ConditionField = {
 export const INVOICE_STATUSES = ["draft", "open", "partially_paid", "paid", "void", "uncollectible", "accepted", "declined", "expired"] as const;
 
 // The fields a condition may read. Pipelines, stages and the run's triggers are the client's and the workflow's own, so the builder fills
-// their choices. Custom fields are contact.custom.<key> and deal.custom.<key>. Tasks 22, 24 and 71 append the appointment's, the
+// their choices. Custom fields are contact.custom.<key> and deal.custom.<key>. Tasks 22, 24 and 71 added the appointment's, the
 // invoice's and the score.
 export const CONDITION_FIELDS: ConditionField[] = [
   { key: "contact.email", label: "Email", record: "contact", type: "text" },
@@ -33,6 +33,8 @@ export const CONDITION_FIELDS: ConditionField[] = [
   { key: "contact.source", label: "Source", record: "contact", type: "text" },
   { key: "contact.tags", label: "Tags", record: "contact", type: "tags" },
   { key: "contact.created_at", label: "Contact created", record: "contact", type: "date" },
+  // Task 71: the contact's lead score (contact_scores; 0 without a row)
+  { key: "contact.score", label: "Score", record: "contact", type: "number" },
   { key: "deal.pipeline_key", label: "Deal pipeline", record: "deal", type: "choice" },
   { key: "deal.stage_key", label: "Deal stage", record: "deal", type: "choice" },
   { key: "deal.stage_kind", label: "Deal stage type", record: "deal", type: "choice", options: ["open", "won", "lost"] },
@@ -265,7 +267,7 @@ const first = (value: unknown): Row | null => {
 
 type Db = ScopedDb | SupabaseClient<Database>;
 // Rows of the run's client: through scopedDb, or a member's client (the test run) filtered to the client, under row-level security.
-const fromClient = (db: Db, clientId: number, table: "contacts" | "opportunities" | "appointments" | "invoices", columns: string): Query =>
+const fromClient = (db: Db, clientId: number, table: "contacts" | "contact_scores" | "opportunities" | "appointments" | "invoices", columns: string): Query =>
   ("from" in db ? db.from(table).select(columns).eq("client_id", clientId) : db.select(table, columns)) as unknown as Query;
 
 const APPOINTMENT_COLUMNS = "id, contact_id, title, starts_at, ends_at, status, source, external_id";
@@ -359,7 +361,7 @@ export async function loadInvoiceById(db: Db, clientId: number, id: number): Pro
  *  any status (EN71: so a contact workflow can wait until "the deal is won"), with its pipeline's and stage's keys and the stage's kind;
  *  the trigger that started the run. A member's client (the test run)
  *  reads only what row-level security lets that member read. The appointment is loadAppointment's (Task 22), the invoice loadInvoice's
- *  (Task 24); Task 71 adds the score. */
+ *  (Task 24); the contact's score is contact_scores' (Task 71). */
 export async function loadFacts(
   db: Db,
   run: { client_id: number; contact_id: number | null; subject_type: SubjectType; subject_id: number; trigger_id: string | null },
@@ -373,7 +375,10 @@ export async function loadFacts(
     return first(data);
   };
 
-  const contact = run.contact_id === null ? null : await got(from("contacts", "email, phone, source, tags, created_at, custom").eq("id", run.contact_id).maybeSingle(), "read the contact");
+  const found = run.contact_id === null ? null : await got(from("contacts", "email, phone, source, tags, created_at, custom").eq("id", run.contact_id).maybeSingle(), "read the contact");
+  // Task 71: the contact's score (0 without a row)
+  const scored = found && (await got(fromClient(db, run.client_id, "contact_scores", "score").eq("contact_id", run.contact_id).maybeSingle(), "read the score"));
+  const contact = found && { ...found, score: typeof scored?.score === "number" ? scored.score : 0 };
   const columns = "status, value_cents, created_at, custom, pipelines(key), pipeline_stages(key, kind)";
   const row =
     run.subject_type === "opportunity"

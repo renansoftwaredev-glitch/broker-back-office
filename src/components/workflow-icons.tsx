@@ -1,5 +1,5 @@
 import {
-  Bell, CalendarCheck, CalendarClock, CalendarPlus, CalendarX, Calculator, CircleCheck, CircleDollarSign, CircleStop, Clock, CreditCard, FileCheck, FileClock, FilePen, FileText,
+  Bell, CalendarCheck, Gauge, CalendarClock, CalendarPlus, CalendarX, Calculator, CircleCheck, CircleDollarSign, CircleStop, Clock, CreditCard, FileCheck, FileClock, FilePen, FileText,
   FileX, GitBranch, Hand, HandCoins, Handshake, Kanban, Link, ListChecks, type LucideIcon, Mail, MessageSquare, MessageSquareReply, Newspaper, PhoneMissed, Receipt, ReceiptText, Redo2,
   RotateCcw, ShieldCheck, Split, Star, StickyNote, Tag, Tags, Timer, Undo2, UserCheck, UserPlus, UserRoundPlus, Webhook, Workflow, Zap,
   Hourglass, PencilLine, Plug, Send, Users, Bot, ListFilter, NotebookPen,
@@ -15,6 +15,7 @@ const TRIGGERS: Record<string, LucideIcon> = {
   "contact.created": UserRoundPlus,
   "contact.tag_added": Tag,
   "contact.tag_removed": Tags,
+  "contact.score_changed": Gauge,
   "task.completed": ListChecks,
   "opportunity.stage_entered": Kanban,
   "opportunity.stale": Timer,

@@ -559,6 +559,17 @@ const coreTriggers: TriggerSpec[] = [
     fields: [{ key: "tag", label: "Only this tag (optional)", input: "tag", help: "Empty starts it for any tag." }],
     describe: ({ tag }) => (tag ? `The tag "${tag}" is removed from a contact` : "Any tag is removed from a contact"),
   }),
+  // Task 71: a contact's lead score changed (private.apply_scoring, once per scored event that moved it). The threshold is the trigger's
+  // filter ("Score is at least 50"); with re-entry Never it starts once per contact.
+  defineTrigger({
+    kind: "contact.score_changed",
+    connector: "core",
+    label: "Score changed",
+    subjects: ["contact"],
+    params: z.strictObject({}),
+    fields: [],
+    describe: () => "A contact's score changes",
+  }),
   defineTrigger({
     kind: "opportunity.stage_entered",
     connector: "core",

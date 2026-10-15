@@ -35,6 +35,7 @@ const CORE_TRIGGERS = {
   "contact.created": "Contact created",
   "contact.tag_added": "Tag added",
   "contact.tag_removed": "Tag removed",
+  "contact.score_changed": "Score changed", // Task 71
   "opportunity.stage_entered": "Deal entered a stage",
   // Task 79
   "opportunity.stale": "Deal has not moved",
@@ -473,6 +474,7 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["contact.tag_added", { tag: "vip" }],
   ["contact.tag_added", {}],
   ["contact.tag_removed", { tag: "old" }],
+  ["contact.score_changed", {}], // Task 71
   ["opportunity.stage_entered", { pipeline_key: "sales", stage_key: "won" }],
   ["opportunity.stage_entered", { stage_kind: "won" }],
   ["opportunity.stage_entered", { pipeline_key: "sales", stage_kind: "open" }],
