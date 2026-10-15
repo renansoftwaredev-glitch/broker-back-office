@@ -28,6 +28,8 @@ test.each([
   "/docs",
   "/d-x",
   "/sx",
+  "/cx", // only /c/ itself skips the proxy (Task 69)
+  "/c-x",
   "/ix",
   "/invoices",
   "/payx", // only /pay/ itself skips the proxy (Task 41)
@@ -80,6 +82,10 @@ test.each([
   "/api/hooks/twilio/status",
   "/u/tok", // unsubscribe and review links: the signed token is the only check
   "/r/tok",
+  "/c/tok", // a connect invite link, its start and the providers' callbacks: the token or the invite's state is the only check (Task 69)
+  "/c/tok/start",
+  "/c/callback/google",
+  "/c/callback/stripe",
 ])("%s skips the proxy", (path) => {
   expect(gated(path)).toBe(false);
 });

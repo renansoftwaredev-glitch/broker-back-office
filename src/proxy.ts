@@ -57,9 +57,9 @@ export const config = {
   // `/p/` pages and their view action (it posts to the page's own path) run as anon, with no session: the proxy never reads or refreshes
   // a cookie there, and a prospect is never sent to /login. `/d/` (the client's document link and its routes) and `/s/` (the signer link
   // and its routes, Task 84a) the same: the token is the only check. `/i/` (the customer's invoice and its view action, Task 34a) too, and `/pay/` (the customer's pay page,
-  // Task 41: its signed token is the only check). `/partners/` (the partner portal, Task 94a: partners have no CRM login; its own session cookie, checked in SQL, is the only check). The web app manifest too (Task 90): browsers fetch it without cookies, and it holds no data.
+  // Task 41: its signed token is the only check). `/partners/` (the partner portal, Task 94a: partners have no CRM login; its own session cookie, checked in SQL, is the only check). `/c/` (the connect invite link, its start and the providers' callbacks for it, Task 69: the token, then the invite's state, is the only check). The web app manifest too (Task 90): browsers fetch it without cookies, and it holds no data.
   // Backslashes are doubled on purpose: in a plain string, "\\." is the regex \. (a lone "\." would become "."). Next needs a literal here.
   matcher: [
-    "/((?!api/worker(?:/|$)|api/engine(?:/|$)|api/errors$|api/hooks/|api/vault/dispose(?:/|$)|login(?:/|$)|p(?:/|$)|d(?:/|$)|s(?:/|$)|i(?:/|$)|pay(?:/|$)|partners(?:/|$)|u/|r/|mfa(?:/|$)|auth/confirm(?:/|$)|_next/static|_next/image|favicon\\.ico$|manifest\\.webmanifest$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!api/worker(?:/|$)|api/engine(?:/|$)|api/errors$|api/hooks/|api/vault/dispose(?:/|$)|login(?:/|$)|p(?:/|$)|d(?:/|$)|s(?:/|$)|i(?:/|$)|pay(?:/|$)|partners(?:/|$)|c(?:/|$)|u/|r/|mfa(?:/|$)|auth/confirm(?:/|$)|_next/static|_next/image|favicon\\.ico$|manifest\\.webmanifest$|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

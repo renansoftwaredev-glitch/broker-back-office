@@ -2,7 +2,8 @@ import { type NextRequest, NextResponse } from "next/server";
 import { ProviderError } from "@/lib/automation/errors";
 import { isStatusOnly } from "@/lib/automation/content";
 import { parseStateParam } from "@/lib/connectors/google/oauth";
-import { deauthorizeStripe, exchangeStripeCode } from "@/lib/connectors/stripe/connect";
+import { exchangeStripeCode } from "@/lib/connectors/stripe/connect";
+import { storeStripeConnection } from "@/lib/connectors/invites";
 import type { StripeReturnError } from "@/lib/connectors/stripe/spec";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -70,28 +71,11 @@ export async function GET(request: NextRequest) {
     return back(request, clientId, "error=stripe_failed");
   }
 
-  // 5. the row, for this client only
-  const db = scopedDb(createAdminSupabase(), clientId);
-  const before = await db.select("connections", "account_ref").eq("provider", PROVIDER).maybeSingle();
-  if (before.error) return failed(request, clientId, before.error.code);
-  const replaced = (before.data as { account_ref: string | null } | null)?.account_ref ?? null;
-  const saved = await db.upsert(
-    "connections",
-    { provider: PROVIDER, status: "connected", account_ref: account, scopes: ["read_write"], last_error_code: null, connected_by: auth.user.id, vault_secret_name: null },
-    { onConflict: "client_id,provider" },
-  );
-  if (saved.error?.code === "PY001") return back(request, clientId, "error=stripe_not_allowed");
-  if (saved.error?.code === "23505") return back(request, clientId, "error=stripe_in_use");
-  if (saved.error) return failed(request, clientId, saved.error.code);
-  // review M4: another account replaced the client's earlier one, so Trifecta lets go of the earlier one at Stripe (best effort, a code in
-  // the log; the unique index means no other client holds it)
-  if (replaced && replaced !== account) {
-    await deauthorizeStripe(replaced).catch((error: unknown) =>
-      console.error("stripe callback: earlier account not deauthorized", { code: error instanceof ProviderError ? error.code : "UNEXPECTED", clientId }),
-    );
-  }
-  const woken = await db.rpc("engine_connection_restored", { p_provider: PROVIDER });
-  if (woken.error) console.error("stripe callback: held runs not woken", { code: `DB_${woken.error.code}`, clientId }); // they go on when their hold ends
+  // 5. the row, for this client only (shared with the invite's callback, Task 69)
+  const outcome = await storeStripeConnection(scopedDb(createAdminSupabase(), clientId), clientId, account, auth.user.id, "stripe callback");
+  if (outcome === "not_allowed") return back(request, clientId, "error=stripe_not_allowed");
+  if (outcome === "in_use") return back(request, clientId, "error=stripe_in_use");
+  if (outcome !== "saved") return back(request, clientId, "error=stripe_failed");
 
   // 6. back to the page
   return back(request, clientId, "connected=stripe");

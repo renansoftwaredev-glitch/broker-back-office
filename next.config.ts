@@ -38,6 +38,7 @@ const nextConfig: NextConfig = {
       { source: "/s/:token/document", headers: SIGNING_DOCUMENT },
       { source: "/i/:token", headers: PRIVATE_LINK }, // the customer's invoice (Task 34a)
       { source: "/partners/:path*", headers: PARTNER_PAGES }, // the partner portal (Task 94a)
+      { source: "/c/:path*", headers: PRIVATE_LINK }, // the connect invite link, its start, callbacks and result (Task 69)
     ];
   },
   // No "X-Powered-By: Next.js": a client's page says nothing about how it is built (spec §7).

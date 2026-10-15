@@ -330,6 +330,8 @@ const live = (address: string, now: number) => {
 export const hookBlocked = (address: string, now = Date.now()): boolean => (live(address, now)?.count ?? 0) >= HOOK_LIMIT;
 /** Counts one refused post to an endpoint's address. */
 export function hookRefused(address: string, now = Date.now()): void {
+  // Task 69: the /c/ links count by the caller's address, which anyone can vary; past 10,000 entries the minute-old ones are dropped
+  if (refusals.size >= 10_000) for (const [key, hit] of refusals) if (now - hit.start >= 60_000) refusals.delete(key);
   const hit = live(address, now);
   if (hit) hit.count += 1;
   else refusals.set(address, { start: now, count: 1 });

@@ -19,11 +19,12 @@ export const stripeConnectConfigured = (): boolean => Boolean(process.env.STRIPE
 /** Where Stripe sends the owner back (EF14: APP_URL plus the path; throws APP_URL_MISSING without one). */
 export const stripeRedirectUri = (): string => appUrl(STRIPE_CALLBACK_PATH);
 
-/** Stripe's own sign-in page: read_write (row 12; read_only is for extensions), the single-use state, and the listed redirect. */
-export function stripeAuthorizeUrl(state: string): string {
+/** Stripe's own sign-in page: read_write (row 12; read_only is for extensions), the single-use state, and the listed redirect (the owner's
+ *  own callback, or an invite's: /c/callback/stripe, Task 69). */
+export function stripeAuthorizeUrl(state: string, redirectUri: string = stripeRedirectUri()): string {
   const id = clientId();
   if (!id) throw new ProviderError("STRIPE_NOT_SET_UP", null, false, null);
-  const query = new URLSearchParams({ response_type: "code", client_id: id, scope: "read_write", state, redirect_uri: stripeRedirectUri() });
+  const query = new URLSearchParams({ response_type: "code", client_id: id, scope: "read_write", state, redirect_uri: redirectUri });
   return `https://connect.stripe.com/oauth/authorize?${query}`;
 }
 

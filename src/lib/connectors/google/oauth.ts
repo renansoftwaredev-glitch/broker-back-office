@@ -38,12 +38,13 @@ export const googleRedirectUri = (): string => appUrl(GOOGLE_CALLBACK_PATH);
 /**
  * Google's sign-in and consent page for these scopes. Every connect asks for offline access (a refresh token), the consent screen and the
  * scopes already granted (EN87), so a reconnect gets a fresh refresh token where Google gives one and keeps what was allowed before.
+ * `redirectUri`: the owner's own callback, or an invite's (/c/callback/google, Task 69); the code exchange must name the same one.
  */
-export function googleAuthUrl(state: string, scopes: string[]): string {
+export function googleAuthUrl(state: string, scopes: string[], redirectUri: string = googleRedirectUri()): string {
   const { id } = credentials();
   const params: Record<string, string> = {
     client_id: id,
-    redirect_uri: googleRedirectUri(),
+    redirect_uri: redirectUri,
     response_type: "code",
     // EN96: "openid email" (not sensitive) so the token answer names the account; gmail.send cannot read it later
     scope: [...scopes, "openid", "email"].join(" "),

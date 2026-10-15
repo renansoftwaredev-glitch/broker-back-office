@@ -51,6 +51,8 @@ import { resendKey } from "@/lib/connectors/resend/client";
 import { domainIdOf, ensureWebhook, findOrAddDomain, readDomain, verifyDomain } from "@/lib/connectors/resend/domains";
 import { type DomainView, EMAIL_PROVIDER_WORDS, emailSenderChoices, keyWords } from "@/lib/connectors/resend/spec";
 import { deauthorizeStripe, stripeAuthorizeUrl, stripeConnectConfigured, stripeRedirectUri } from "@/lib/connectors/stripe/connect";
+import { INVITE_STARTERS, type InviteProvider, invitePath } from "@/lib/connectors/invites";
+import { newLinkToken } from "@/lib/proposals/token";
 import { API_LOGIN_ID, SIGNATURE_KEY, TRANSACTION_KEY } from "@/lib/connectors/authorizenet/spec";
 import { anetConnection, anetCredentials, anetHookUrl, checkKeys, ensureAnetWebhook, removeAnetWebhook, storedKeys } from "@/lib/payments/providers/authorizenet";
 import { addCalendlyWebhook, calendlyHookUrl, calendlyMe, calendlySecret, calendlySecretName, calendlyWebhookPoll, removeCalendlyWebhook } from "@/lib/connectors/calendly/client";
@@ -366,6 +368,61 @@ export async function startStripeConnect(input: { client_id: number }): Promise<
   if (!started.ok) return started;
   // outside the try (Next's redirect throws): the browser leaves for Stripe's page
   redirect(started.data.url);
+}
+
+// ---------------------------------------------------------------- Connect invite links (engine Task 69)
+
+const inviteSchema = z.object({ client_id: clientId, provider: z.enum(Object.keys(INVITE_STARTERS) as [InviteProvider, ...InviteProvider[]], "Choose a connection that takes an invite") });
+const NO_LINK = "The invite link could not be made, so none was sent. Please try again.";
+
+/**
+ * "Send an invite link" on the Google and Stripe cards, for owners and admins: a link the client opens to connect its own account (no
+ * sign-in, no password shared), for 7 days, once. connect_invite_create (the member's own session: owners and admins, after MFA, never a
+ * demo client) makes the invite and cancels the open one; then the server issues its token through scopedDb (connect_invite_issue_token,
+ * EN153), so no member chooses one. The raw token leaves only here, once, in the link shown to the member; it is never stored or logged.
+ * When the token cannot be issued, the invite is cancelled. The same refusals as the owner's own Connect come first, in words.
+ */
+export async function createConnectInvite(input: { client_id: number; provider: InviteProvider }): Promise<ActionResult<{ link: string }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(inviteSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    if (data.provider === "stripe") {
+      const { data: client, error: clientError } = await supabase.from("clients").select("pack_key").eq("id", data.client_id).maybeSingle();
+      if (clientError) throw dbFailure(clientError, "read the client");
+      if (isStatusOnly(client?.pack_key ?? null)) throw fail(CODE_MESSAGES.PY001!);
+      if (!stripeConnectConfigured()) throw fail(STRIPE_NOT_SET_UP);
+    } else if (!googleConfigured()) throw fail(GOOGLE_NOT_SET_UP);
+    let link: (token: string) => string;
+    try {
+      appUrl("/");
+      link = (token) => appUrl(invitePath(token));
+    } catch {
+      throw fail("This app's web address is not set up yet, so an invite link cannot be made. Ask whoever runs the app.");
+    }
+    const starter = INVITE_STARTERS[data.provider];
+    const { data: id, error } = await supabase.rpc("connect_invite_create", { p_client_id: data.client_id, p_provider: data.provider, p_scopes: starter.scopes });
+    if (error) throw dbFailure(error, "make the invite link");
+    if (!id) throw fail(NO_LINK);
+    const { token, hash } = newLinkToken();
+    const issued = await clientDb(data.client_id).rpc("connect_invite_issue_token", { p_invite_id: id, p_token_sha256: hash });
+    if (issued.error) {
+      console.error("connect invite: token not issued", { code: `DB_${issued.error.code ?? "unknown"}`, clientId: data.client_id });
+      const { error: offError } = await supabase.rpc("connect_invite_revoke", { p_id: id });
+      if (offError) throw dbFailure(offError, "cancel the unfinished invite");
+      throw fail(NO_LINK);
+    }
+    return { ok: true, data: { link: link(token) } };
+  });
+}
+
+/** "Cancel the invite": the link stops working at once (connect_invite_revoke: owners and admins, after MFA; audited). */
+export async function revokeConnectInvite(input: { id: number }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(idOnly, input);
+    const { error } = await supabase.rpc("connect_invite_revoke", { p_id: data.id });
+    if (error) throw dbFailure(error, "cancel the invite");
+    return { ok: true, data: { id: data.id } };
+  });
 }
 
 // ---------------------------------------------------------------- Business Profile: the location choice (engine Task 31)

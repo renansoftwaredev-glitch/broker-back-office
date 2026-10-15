@@ -74,6 +74,10 @@ const ALLOWED = [
   "src/lib/partners/**",
   "src/lib/actions/partners.ts",
   "src/app/(app)/clients/*/funding/partners/page.tsx", // [clientId] reads as a glob class, so *: whether an email sender is connected
+  // Task 69: the connect invite link has no user, like /s/; its page, start and callback call the connect_invite_* steps (service role
+  // only), which take a token's hash or an invite's state and decide everything; the connection is then written for that client only,
+  // through scopedDb, by the same code as the owner's own connect
+  "src/app/(public)/c/**",
 ];
 const ADMIN_MODULE = "src/lib/supabase/admin.ts";
 
@@ -147,6 +151,17 @@ test("Resend (Task 58): the events route is on the allow-list, and the connector
 test("GoHighLevel texting (Task 70) has no route of its own and its connector code never reaches the service role", () => {
   expect(existsSync("src/app/api/hooks/ghl")).toBe(false); // EN131: replies and STOP come by the poll
   for (const file of globSync("src/lib/connectors/ghl-sms/*.ts")) expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
+});
+
+test("connect invites (Task 69): the /c/ page and routes are on the allow-list, and the invite and connector code never reach the service role", () => {
+  for (const route of ["src/app/(public)/c/[token]/page.tsx", "src/app/(public)/c/[token]/start/route.ts", "src/app/(public)/c/callback/[provider]/route.ts"]) {
+    expect(existsSync(route), route).toBe(true);
+    expect(ALLOWED.some((g) => matchesGlob(route, g)), route).toBe(true);
+  }
+  expect(ALLOWED.some((g) => matchesGlob("src/app/(public)/cx/page.tsx", g))).toBe(false);
+  for (const file of ["src/lib/connectors/invites.ts", "src/lib/connectors/google/oauth.ts", "src/lib/connectors/stripe/connect.ts"]) {
+    expect(SERVICE_ROLE.test(readFileSync(file, "utf8")), file).toBe(false);
+  }
 });
 
 test("the admin module stays server-only", () => {

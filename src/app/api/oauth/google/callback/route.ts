@@ -1,8 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { ProviderError } from "@/lib/automation/errors";
-import { firstPollAt } from "@/lib/automation/polls";
 import { exchangeGoogleCode, googleRedirectUri, parseStateParam } from "@/lib/connectors/google/oauth";
-import { GOOGLE_SCOPES, type GoogleReturnError, knownScopes } from "@/lib/connectors/google/spec";
+import type { GoogleReturnError } from "@/lib/connectors/google/spec";
+import { storeGoogleConnection } from "@/lib/connectors/invites";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -67,44 +67,13 @@ export async function GET(request: NextRequest) {
     return back(request, clientId, why === "GOOGLE_NO_REFRESH_TOKEN" ? "error=no_refresh_token" : why === "GOOGLE_ADMIN_BLOCKED" ? "error=admin" : "error=google");
   }
 
-  // 4. what Google granted of what was asked for
-  const scopes = knownScopes(exchanged.scopes);
-  const wanted = asked.scopes.flatMap((key) => (Object.hasOwn(GOOGLE_SCOPES, key) ? [GOOGLE_SCOPES[key as keyof typeof GOOGLE_SCOPES]] : []));
-  if (!wanted.some((scope) => scopes.includes(scope))) return back(request, clientId, "error=scopes");
-
-  // 5. the row (with the secret's name), the token into Vault, then the row connected; for this client only. An existing row keeps its
-  // status until the last write; a new one starts 'pending' (never used by a step, and its delete removes the secret).
+  // 4-5. what Google granted of what was asked for, then the row, the token and the email sender, for this client only (shared with the
+  // invite's callback, Task 69)
   const db = scopedDb(createAdminSupabase(), clientId);
-  const secretName = `conn_${PROVIDER}_${clientId}`;
-  const named = await db.upsert("connections", { provider: PROVIDER, vault_secret_name: secretName }, { onConflict: "client_id,provider" });
-  if (named.error) return failed(request, clientId, named.error.code);
-  const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: exchanged.refreshToken });
-  if (stored.error) return failed(request, clientId, stored.error.code);
-  const saved = await db
-    .update("connections", {
-      status: "connected",
-      scopes,
-      account_ref: exchanged.email,
-      last_error_code: null,
-      connected_by: auth.user.id, // the audit trigger's actor (connection.connected)
-      next_poll_at: firstPollAt(PROVIDER, Date.now()),
-    })
-    .eq("provider", PROVIDER);
-  if (saved.error) return failed(request, clientId, saved.error.code);
-  if (scopes.includes(GOOGLE_SCOPES.gmail)) {
-    // a new settings row, or the email sender of one that has none; an owner's own choice is never changed
-    const chosen = await db.upsert("messaging_settings", { email_provider: "gmail" }, { onConflict: "client_id", ignoreDuplicates: true });
-    const unset = chosen.error ? chosen : await db.update("messaging_settings", { email_provider: "gmail" }).is("email_provider", null);
-    if (unset.error) console.error("google callback: email sender not chosen", { code: `DB_${unset.error.code}`, clientId }); // the owner can choose it
-  }
-  const woken = await db.rpc("engine_connection_restored", { p_provider: PROVIDER });
-  if (woken.error) console.error("google callback: held runs not woken", { code: `DB_${woken.error.code}`, clientId }); // they go on when their hold ends
+  const outcome = await storeGoogleConnection(db, clientId, exchanged, asked.scopes, auth.user.id, "google callback");
+  if (outcome === "scopes") return back(request, clientId, "error=scopes");
+  if (outcome !== "saved") return back(request, clientId, "error=google");
 
   // 6. back to the page
   return back(request, clientId, "connected=google");
-}
-
-function failed(request: NextRequest, clientId: number, code: string | undefined) {
-  console.error("google callback: not saved", { code: `DB_${code ?? "unknown"}`, clientId });
-  return back(request, clientId, "error=google");
 }
