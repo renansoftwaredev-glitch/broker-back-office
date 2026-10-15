@@ -63,7 +63,13 @@ const CORE_TRIGGERS = {
   "partner.commission_earned": "Partner commission earned",
 };
 // Task 24: the payment seam (core steps that need the client's payment provider)
-const PAYMENT_ACTIONS = { "payment.create_link": "Create a payment link", "payment.refund": "Refund the payment", "estimate.send": "Send an estimate" }; // Task 36
+const PAYMENT_ACTIONS = {
+  "payment.create_link": "Create a payment link",
+  "payment.refund": "Refund the payment",
+  "estimate.send": "Send an estimate", // Task 36
+  "payment.cancel_subscription": "Cancel the subscription", // Task 37
+  "payment.retry": "Try the payment again",
+};
 const PAYMENT_TRIGGERS = {
   "payment.received": "Payment received",
   "payment.failed": "Payment failed",
@@ -78,6 +84,9 @@ const PAYMENT_TRIGGERS = {
   "estimate.accepted": "Estimate accepted",
   "estimate.declined": "Estimate declined",
   "estimate.expired": "Estimate expired",
+  "subscription.created": "Subscription started", // Task 37
+  "subscription.cancelled": "Subscription cancelled",
+  "subscription.charge_upcoming": "Subscription renews soon",
 };
 // Task 25: the agency's Stripe dunning
 const STRIPE_ACTIONS = { "stripe.invoice_pay_link": "Get the failed invoice's pay link" };
@@ -116,12 +125,14 @@ test("labels are plain words: no underscores, no dots, starting with a capital",
 
 test("every send action has needs and at_most_once delivery", () => {
   const sends = ACTIONS.filter((spec) => spec.sends);
-  expect(sends.map((spec) => spec.kind).sort()).toEqual(["estimate.send", "send_email", "send_sms"]);
+  expect(sends.map((spec) => spec.kind).sort()).toEqual(["estimate.send", "payment.retry", "send_email", "send_sms"]);
   for (const spec of sends) {
-    if (spec.kind !== "estimate.send") expect(spec.needs).toBeDefined(); // Task 36: its channel's sender (needs.ts), by its params
+    // Task 36, Task 37: its channel's sender (needs.ts), by its params
+    if (spec.kind !== "estimate.send" && spec.kind !== "payment.retry") expect(spec.needs).toBeDefined();
     expect(spec.delivery).toBe("at_most_once");
   }
   expect(actionSpec("estimate.send")?.sends).toBe("sms"); // it can text, so the text rules apply (purpose, call triggers; carry l.67)
+  expect(actionSpec("payment.retry")?.sends).toBe("sms"); // Task 37: the same, for the pay link sent again
   expect([actionSpec("send_email")?.needs, actionSpec("send_sms")?.needs]).toEqual(["email_provider", "sms_provider"]);
   expect([actionSpec("send_email")?.sends, actionSpec("send_sms")?.sends]).toEqual(["email", "sms"]);
 });
@@ -161,7 +172,8 @@ test("records change only our own data (internal delivery) and every spec names 
   // Task 31b (EN183): the review is the run's subject, so each review gets its own run, and the builder says so
   expect(triggerSpec("review.received")).toMatchObject({ connector: "google", subjects: ["review"], vars: ["review_id"] });
   expect(triggerSpec("review.received")?.help).toBe("Each new review starts its own run, so reviews that come in together each get one.");
-  expect(TRIGGERS.filter((spec) => spec.help).map((spec) => spec.kind).sort()).toEqual(["contact.score_changed", "review.received"]); // Task 71 fix round 1 (I1)
+  // Task 37: a subscription is the provider's, not a repeating invoice; the reminder's day is a value the builder offers
+  expect(TRIGGERS.filter((spec) => spec.help).map((spec) => spec.kind).sort()).toEqual(["contact.score_changed", "review.received", "subscription.charge_upcoming", "subscription.created"]); // Task 71 fix round 1 (I1)
   for (const spec of TRIGGERS) {
     expect(CONNECTOR_KEYS).toContain(spec.connector);
     expect(spec.subjects.length).toBeGreaterThan(0);
@@ -268,6 +280,10 @@ const ACTION_SAMPLES: [string, unknown][] = [
   ["payment.refund", {}],
   ["estimate.send", { channel: "email" }], // Task 36
   ["estimate.send", { channel: "sms" }],
+  ["payment.cancel_subscription", { at_period_end: true, which: "this" }], // Task 37
+  ["payment.cancel_subscription", { at_period_end: false, which: "older_active" }],
+  ["payment.retry", { channel: "email" }],
+  ["payment.retry", { channel: "sms" }],
   // Task 25
   ["stripe.invoice_pay_link", {}],
 ];
@@ -524,6 +540,9 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["estimate.accepted", {}],
   ["estimate.declined", {}],
   ["estimate.expired", {}],
+  ["subscription.created", {}], // Task 37
+  ["subscription.cancelled", {}],
+  ["subscription.charge_upcoming", {}],
   ["agency.payment_failed", {}], // Task 25
   ["review.received", {}],
 ];

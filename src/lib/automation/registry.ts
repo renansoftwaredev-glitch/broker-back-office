@@ -59,6 +59,9 @@ export const OPTION_WORDS: Readonly<Record<string, string>> = {
   n8n: "n8n",
   google_ads: "Google Ads",
   owners_and_admins: "The owners and admins", // the daily summary's "Who gets it" (Task 23)
+  // "Cancel the subscription" (Task 37)
+  this: "This subscription",
+  older_active: "Older plans of the same contact",
   // the ways "Notify the team" tells them (Task 82; email as below)
   task: "Task",
   in_app: "In the app",

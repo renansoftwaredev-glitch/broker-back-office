@@ -22,6 +22,22 @@ export type PaymentEvent = {
   occurredAt: string;
 };
 
+/** A provider's subscription as Trifecta mirrors it (Task 37): cents, the provider's status word, times as ISO strings. */
+export type ProviderSubscription = {
+  providerSubscriptionId: string;
+  customerId: string | null;
+  email: string | null;
+  status: "incomplete" | "trialing" | "active" | "past_due" | "unpaid" | "paused" | "canceled";
+  description: string | null;
+  amountCents: number;
+  interval: "day" | "week" | "month" | "year";
+  intervalCount: number;
+  nextChargeAt: string | null;
+  trialEndsAt: string | null;
+  cancelAtPeriodEnd: boolean;
+  canceledAt: string | null;
+};
+
 /** One part of a hosted invoice (Task 35): a line (quantity × unit price), or an amount (a discount or coupon below 0, a tax above). The
  *  parts add up to the invoice total; a provider that cannot show parts shows the total only. */
 export type InvoiceItem = { description: string; amountCents: number; quantity?: number; unitCents?: number };
@@ -47,8 +63,10 @@ export type PaymentProvider = {
   voidInvoice?(ctx: PayContext, providerInvoiceId: string, key: string): Promise<void>;
   deactivateLink?(ctx: PayContext, providerInvoiceId: string): Promise<void>;
   refund?(ctx: PayContext, providerPaymentId: string, cents: number, key: string): Promise<void>;
+  // Task 37: an open invoice charged again off session (its saved payment method), the key the step's (one charge per step)
   retryCharge?(ctx: PayContext, providerInvoiceId: string, key: string): Promise<void>;
-  cancelSubscription?(ctx: PayContext, providerSubscriptionId: string, atPeriodEnd: boolean): Promise<void>;
+  // Task 37: a subscription ended now, or at the end of its period; the provider's subscription as it is after the change
+  cancelSubscription?(ctx: PayContext, providerSubscriptionId: string, atPeriodEnd: boolean, key: string): Promise<ProviderSubscription>;
   parseWebhook(raw: string, headers: Headers, secret: string, now: number): Promise<PaymentEvent[] | null>;
 };
 

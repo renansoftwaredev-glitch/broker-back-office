@@ -208,6 +208,9 @@ insert into recurring_invoices (client_id, contact_id, description, lines, money
   select distinct on (client_id) client_id, id, 'Lawn care', '[{"description": "Lawn care", "quantity": 1, "unit_cents": 100, "taxable": false}]', '{}',
          'monthly', 1, current_date, current_date + 30 from contacts order by client_id, id;
 insert into invoice_items (client_id, name, unit_cents) select id, 'Item', 100 from clients;
+-- subscriptions at the provider (Task 37; money data, written by the subscription functions only): one per client
+insert into subscriptions (client_id, contact_id, provider, provider_subscription_id, status, amount_cents, interval)
+  select distinct on (client_id) client_id, id, 'stripe', 'sub_' || id, 'active', 100, 'month' from contacts order by client_id, id;
 -- webhooks in (Task 11): an inbound endpoint per client (made by webhook_endpoint_create; owners and admins edit and delete, members read)
 insert into webhook_endpoints (client_id, direction, name, public_id) select id, 'in', 'Hook', rpad(name, 24, 'x') from clients;
 -- the default client fee (Task 36, FR59; written by client_fee_default_set only, read under the money rule): one per client
@@ -514,7 +517,7 @@ select is(
                                  'signing_requests', 'signing_signers', 'signing_events', 'invoices', 'payments', 'review_locations', 'reviews',
                                  'review_settings', 'ai_usage', 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners',
                                  'partner_users', 'referrals', 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items',
-                                 'contact_scores', 'score_events', 'connect_invites', 'coupon_redemptions', 'recurring_invoices') then 'SELECT'
+                                 'contact_scores', 'score_events', 'connect_invites', 'coupon_redemptions', 'recurring_invoices', 'subscriptions') then 'SELECT'
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',

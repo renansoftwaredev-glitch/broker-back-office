@@ -43,12 +43,19 @@ const NOTHING: Capabilities = {
 export const CAPABILITIES: Record<PaymentProviderKey, Capabilities> = {
   manual: NOTHING,
   // Task 26, what Trifecta does through Stripe today (task-26-verify.md rows 33, 36, 38): links, hosted invoices, full and partial refunds.
-  // Subscriptions, saved-card retries and the rest come with their own tasks, so they stay false until built.
-  stripe: { ...NOTHING, links: true, invoices: true, refunds: true, partialRefunds: true },
+  // Task 37 (Verify first 2026-10-15): subscriptions on the client's account are mirrored (recurring); a failed invoice is paid again off
+  // session with the saved card ("Pay an invoice", POST /v1/invoices/:id/pay, off_session defaults to true;
+  // https://docs.stripe.com/api/invoices/pay); a subscription is cancelled now or at its period's end (cancel_at_period_end;
+  // https://docs.stripe.com/billing/subscriptions/cancel).
+  stripe: { ...NOTHING, links: true, invoices: true, refunds: true, partialRefunds: true, recurring: true, offSessionRetry: true, cancelSubscription: true },
   square: NOTHING, // Task 39
   paypal: NOTHING, // Task 40
   // Task 41 (task-41-verify.md rows 8, 39-43): links and invoices through our /pay/ page and Authorize.net's hosted payment page; refunds
   // (a void before settlement, whole amount only; a refund, partial too, after it)
+  // Task 37 (Verify first 2026-10-15): no saved card is kept (hosted page only), so no off-session retry: a failed payment gets its pay link
+  // again. Authorize.net's own recurring billing (ARB) has a cancel request and subscription webhooks, but no documented retry of a failed
+  // payment (developer.authorize.net/api/reference/features/recurring-billing.html); Trifecta makes no ARB subscriptions, so none is
+  // mirrored and none is cancelled here.
   authorize_net: { ...NOTHING, links: true, invoices: true, refunds: true, partialRefunds: true },
   nmi: NOTHING, // Task 42
   quickbooks: NOTHING, // Task 54

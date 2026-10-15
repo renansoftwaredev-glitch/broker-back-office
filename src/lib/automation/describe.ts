@@ -253,6 +253,16 @@ export const REASON_TEXT: Record<string, string> = {
   NO_PAYMENT: "the invoice has no payment to refund",
   REFUND_NOT_SUPPORTED: "the payment's provider does not refund from a workflow",
   REFUND_IN_STRIPE: "the payment was recorded while Stripe could not be reached, so it has no Stripe payment to refund here; refund it in Stripe",
+  // subscriptions (Task 37)
+  NO_SUBSCRIPTION: "there is no subscription to work from",
+  NO_OTHER_SUBSCRIPTION: "the contact has no other running subscription at that provider",
+  ALREADY_CANCELLED: "the subscription was already cancelled, or already ends at the end of its period",
+  CANCEL_NOT_SUPPORTED: "the subscription's provider does not cancel from a workflow",
+  CANCEL_IN_PROGRESS: "a cancel of this subscription is being sent right now",
+  ALREADY_PAID: "the invoice is already paid",
+  RETRY_NOT_SUPPORTED: "the invoice's provider cannot charge the saved card again",
+  PAYMENT_DECLINED: "the card was declined again",
+  STRIPE_UNKNOWN_STATUS: "Stripe gave the subscription a status this app does not know yet",
   // the daily summary (Task 23)
   DIGEST_EMPTY: "there was nothing to report for the day",
   NO_EMAIL_SENDER: "no email is connected for this client",

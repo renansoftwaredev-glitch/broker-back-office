@@ -6,6 +6,7 @@ import { readEvent } from "@/lib/connectors/resend/webhook";
 import { noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { connectEffects, PAID_EVENTS, snapshotPayments } from "@/lib/payments/providers/stripe";
 import { recordProviderPayment } from "@/lib/payments/record";
+import { keepSubscription } from "@/lib/payments/subscriptions";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -22,7 +23,8 @@ import { failureCode } from "@/lib/sync/worker";
 //   4. anything else is re-fetched on that account (connectEffects) and written for that client only (scopedDb): payments through
 //      payment_record with the provider added (Task 24 concern), but only for a payment link or invoice Trifecta made, or a refund of a
 //      payment it recorded (the client's own other Stripe sales are not ours); a dispute through payment_disputed; an invoice voided or
-//      marked uncollectible through invoice_closed_by_provider.
+//      marked uncollectible through invoice_closed_by_provider; Task 37: a subscription into the mirror (subscription_from_provider), and a
+//      failed renewal of a mirrored subscription kept as an invoice first (subscription_invoice_keep), so its failure is recorded.
 //   5. Task 34a (Task 26 re-review carry): a paid event for an account that can no longer be read is recorded from the event's own
 //      payload (snapshotPayments): the client's connection is stopped, or gone (disconnected) and the paid invoice or link is one Trifecta
 //      made (found by its Stripe id, the second cross-client lookup; a client in Deleted is skipped). Money taken is never lost.
@@ -106,6 +108,21 @@ async function apply(db: ReturnType<typeof scopedDb>, clientId: number, stripe: 
     const { error } = await db.update("connections", { status: "invalid", last_error_code: "STRIPE_DEAUTHORIZED" }).eq("provider", "stripe").eq("account_ref", account);
     if (error) throw new DbError("mark the Stripe connection", error.code);
     return;
+  }
+  // Task 37: the client's subscription mirrored; a failed renewal's invoice kept here (when its subscription is mirrored) before the failure
+  // is recorded on it, so the failed-payment workflow has an invoice to retry
+  if (effects.subscription) await keepSubscription(db, "stripe", effects.subscription);
+  if (effects.subscriptionInvoice) {
+    const kept = effects.subscriptionInvoice;
+    const { error } = await db.rpc("subscription_invoice_keep", {
+      p_provider: "stripe",
+      p_subscription_id: kept.providerSubscriptionId,
+      p_invoice_id: kept.providerInvoiceId,
+      p_number: kept.number as string,
+      p_total_cents: kept.totalCents,
+      p_hosted_url: kept.url as string,
+    });
+    if (error) throw new DbError("keep the subscription's invoice", error.code);
   }
   for (const payment of effects.payments) {
     // only what Trifecta made: the invoice or link it kept, or for a refund the payment it recorded

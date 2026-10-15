@@ -306,6 +306,11 @@ export async function simulateRun(def: WorkflowDefinition, lookups: TestLookups)
   async function action(node: ActionNode): Promise<Next> {
     const spec = actionSpec(node.kind)!; // the draft was parsed strictly: the kind and its params are valid
     const params = spec.params.parse(node.params) as Record<string, unknown>;
+    // Task 37: "Try the payment again" charges a saved card or sends a pay link: nothing leaves in a test
+    if (node.kind === "payment.retry") {
+      steps.push({ nodeId: node.id, kind: "step_done", text: `Would ${lowerFirst(spec.describe(params, lookups.names))}. Nothing leaves in a test.` });
+      return nextNodeId(def, node.id);
+    }
     if (spec.sends) {
       // Task 36: "Send an estimate" sends its fixed words by the channel it names
       if (node.kind === "estimate.send") {

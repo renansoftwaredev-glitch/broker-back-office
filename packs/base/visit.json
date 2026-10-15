@@ -1,6 +1,6 @@
 {
   "key": "visit",
-  "version": 7,
+  "version": 8,
   "name": "Visit / transaction business (restaurant, retail)",
   "archetype": "visit",
   "pipelines": [

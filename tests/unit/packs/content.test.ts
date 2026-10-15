@@ -771,7 +771,7 @@ test("every pack's templates pass the strict schema and publish checks", () => {
 // Task 23 adds the E2 templates to the shared file.
 // Task 83 adds the missed-call template; Task 26 the invoice chaser and the payment receipt (ghl-gaps #8); Task 33 the review reply.
 // Task 35 adds the invoice reminders, before the chaser; Task 36 the estimate follow-up.
-const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest", "missed_call_text_back", "invoice_reminders", "invoice_chaser", "payment_receipt", "review_reply", "estimate_follow_up"];
+const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest", "missed_call_text_back", "invoice_reminders", "invoice_chaser", "payment_receipt", "review_reply", "estimate_follow_up", "subscription_reminder", "failed_payment", "payment_recovered", "plan_change"];
 // Task 26: the job-estimate base (and the overlays on it) add the payment link when a job is done
 const JOB_ESTIMATE = (key: string) => pack(key).archetype === "job-estimate";
 
@@ -1028,7 +1028,7 @@ test("no pack's never list asks the AI to take card numbers", () => {
 // version 6 (version 5 as it was at 27e7d3ff).
 test("every pack carries Task 30's templates as version 4 or later, and every pack has the web_lead tag Speed to lead adds", () => {
   for (const p of packs) {
-    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 10 : p.key === "funding" || JOB_ESTIMATE(p.key) ? 8 : 7); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up)
+    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 11 : p.key === "funding" || JOB_ESTIMATE(p.key) ? 9 : 8); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates)
     expect(p.tags, p.key).toContain("web_lead");
   }
 });
@@ -1060,7 +1060,7 @@ test("every text in the shared templates has an email fallback with a subject an
       }
     }
   }
-  expect(texts).toBe(packs.length * 10); // Task 26: the invoice chaser's three
+  expect(texts).toBe(packs.length * 11); // Task 26: the invoice chaser's three; Task 37: the renewal reminder
 });
 
 // Task 26 (CW-1.2, EN141): an invoice past its due date (the hourly sweep) gets a text on days 1, 7 and 14, each with its email in its

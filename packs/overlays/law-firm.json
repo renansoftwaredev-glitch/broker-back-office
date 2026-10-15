@@ -1,6 +1,6 @@
 {
   "key": "law-firm",
-  "version": 7,
+  "version": 8,
   "name": "Law firm",
   "base": "consult",
   "pipelines": [

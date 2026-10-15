@@ -75,6 +75,31 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     when: "When a job moves to Completed",
     rest: ", email a payment link for the deal's value and move the deal to Invoiced.",
   },
+  // Task 37: subscriptions at the payment provider
+  failed_payment: {
+    goal: "Get paid",
+    title: "Recover failed payments",
+    when: "When a payment fails",
+    rest: ", tell your team, tag the contact past due, and try again after 1, 4 and 9 days, with a call task after the second try.",
+  },
+  payment_recovered: {
+    goal: "Get paid",
+    title: "Clear the past-due tag when they pay",
+    when: "When a payment comes in",
+    rest: ", remove the contact's past due tag.",
+  },
+  subscription_reminder: {
+    goal: "Get paid",
+    title: "Remind before each renewal",
+    when: "When a subscription renews in 3 days",
+    rest: ", text the customer the day it renews, or email it when a text cannot go.",
+  },
+  plan_change: {
+    goal: "Get paid",
+    title: "End the old plan on an upgrade",
+    when: "When a subscription starts",
+    rest: ", cancel the contact's older subscriptions at the same provider when their paid period ends.",
+  },
   agency_dunning: {
     goal: "Get paid",
     title: "Recover a client's failed payment",

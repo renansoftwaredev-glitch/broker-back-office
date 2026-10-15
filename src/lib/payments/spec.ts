@@ -78,7 +78,90 @@ export const paymentActions: ActionSpec[] = [
     fields: [{ key: "channel", label: "Send by", input: "select", options: ["email", "sms"], help: "The customer gets the estimate's page, where they accept or decline it. A funding client's estimate goes by email." }],
     describe: (params) => `Send the estimate by ${(params as { channel?: string } | null)?.channel === "sms" ? "text" : "email"}`,
   }),
+  // Task 37: a subscription at its provider (the run's own: the event's, else its invoice's, else the contact's newest running one) ended at
+  // the end of the period it is paid for, or now; "older_active" ends the contact's other running subscriptions at the same provider, so
+  // an upgrade ends the old plan (GHL row M16). Each subscription is cancelled at the provider once, however often the step runs.
+  defineAction({
+    kind: "payment.cancel_subscription",
+    connector: "core",
+    group: "Payments",
+    label: "Cancel the subscription",
+    params: z.strictObject({
+      at_period_end: z.boolean("Choose when it ends").default(true),
+      which: z.enum(["this", "older_active"], "Choose which subscription").default("this"),
+    }),
+    delivery: "idempotent_key",
+    needs: "payment_provider",
+    defaultOnFail: "task",
+    fields: [
+      {
+        key: "which",
+        label: "Which subscription",
+        input: "select",
+        options: ["this", "older_active"],
+        help: "Subscriptions live at the payment provider (Stripe), which charges the saved card. Repeating invoices are not subscriptions: stop those on the contact's page.",
+      },
+      { key: "at_period_end", label: "Let it run to the end of the period already paid", input: "checkbox", checked: true, help: "Untick it to end it now." },
+    ],
+    describe: ({ at_period_end, which }) =>
+      `${which === "older_active" ? "Cancel the contact's other subscriptions" : "Cancel the subscription"} ${at_period_end ? "at the end of the period paid" : "now"}`,
+  }),
+  // Task 37: the run's open invoice tried again. A provider that keeps the customer's card (Stripe) charges it again under the step's key;
+  // any other provider, or an invoice with no provider, gets its pay link again, by the channel the step names (it can text, so it is
+  // declared a text: the purpose and call-trigger checks apply). A funding client's goes by email only (the funding offer policy). The
+  // words are fixed, with no amount (the page shows it).
+  defineAction({
+    kind: "payment.retry",
+    connector: "core",
+    group: "Payments",
+    label: "Try the payment again",
+    params: z.strictObject({ channel: z.enum(["email", "sms"], "Choose email or text").default("email") }),
+    delivery: "at_most_once", // a message is sent at most once; the card's charge (step.ts) is keyed (idempotent_key)
+    sends: "sms",
+    defaultOnFail: "task",
+    fields: [
+      {
+        key: "channel",
+        label: "When the card cannot be charged here, send the pay link by",
+        input: "select",
+        options: ["email", "sms"],
+        help: "Stripe charges the saved card again. Other providers keep no card, so the customer gets the invoice's pay link again. A funding client's goes by email.",
+      },
+    ],
+    describe: ({ channel }) => `Try the payment again (or send the pay link by ${channel === "sms" ? "text" : "email"})`,
+  }),
 ];
+
+/** What "Try the payment again" sends when the card cannot be charged here (Task 37): fixed words with the invoice's number and its
+ *  provider's pay page ("pay"), or its own page when it has none ("page"), no amount. */
+export const RETRY_TEXTS = {
+  pay: {
+    sms: { body: "{{business.name}}: your payment for invoice {{invoice.number}} did not go through. You can pay it here: {{invoice.pay_link}}" },
+    email: {
+      subject: "Your payment to {{business.name}} did not go through",
+      body: `Hello,
+
+Your payment for invoice {{invoice.number}} did not go through. You can pay it here: {{invoice.pay_link}}
+
+If you already paid, reply to this email and we will check.
+
+{{business.name}}`,
+    },
+  },
+  page: {
+    sms: { body: "{{business.name}}: your payment for invoice {{invoice.number}} did not go through. You can see and pay it here: {{invoice.link}}" },
+    email: {
+      subject: "Your payment to {{business.name}} did not go through",
+      body: `Hello,
+
+Your payment for invoice {{invoice.number}} did not go through. You can see and pay it here: {{invoice.link}}
+
+If you already paid, reply to this email and we will check.
+
+{{business.name}}`,
+    },
+  },
+} as const;
 
 /** What "Send an estimate" sends (Task 36): fixed words with the estimate's number and its page. */
 export const ESTIMATE_TEXTS = {
@@ -116,4 +199,17 @@ export const paymentTriggers: TriggerSpec[] = [
   defineTrigger({ kind: "estimate.accepted", connector: "core", label: "Estimate accepted", subjects: ["invoice", "contact"], params: z.strictObject({}), fields: [], describe: () => "A customer accepts an estimate" }),
   defineTrigger({ kind: "estimate.declined", connector: "core", label: "Estimate declined", subjects: ["invoice", "contact"], params: z.strictObject({}), fields: [], describe: () => "A customer declines an estimate" }),
   defineTrigger({ kind: "estimate.expired", connector: "core", label: "Estimate expired", subjects: ["invoice", "contact"], params: z.strictObject({}), fields: [], describe: () => "An estimate passes its valid-until day unanswered" }),
+  // Task 37: a subscription at the provider starts (first seen running: trialing or active), is cancelled, or renews in 3 days (the hourly
+  // sweep, on the client's local date, once per renewal). Each run carries the subscription ({{event.renews_on}}: the day in words).
+  defineTrigger({
+    kind: "subscription.created", connector: "core", label: "Subscription started", subjects: ["contact"], vars: ["subscription_id"], params: z.strictObject({}), fields: [],
+    help: "A subscription at the payment provider (Stripe) starts. Repeating invoices are a different thing: they start nothing here.",
+    describe: () => "A subscription starts",
+  }),
+  defineTrigger({ kind: "subscription.cancelled", connector: "core", label: "Subscription cancelled", subjects: ["contact"], vars: ["subscription_id"], params: z.strictObject({}), fields: [], describe: () => "A subscription is cancelled" }),
+  defineTrigger({
+    kind: "subscription.charge_upcoming", connector: "core", label: "Subscription renews soon", subjects: ["contact"], vars: ["subscription_id", "renews_on"], params: z.strictObject({}), fields: [],
+    help: "3 days before each renewal, checked every hour. {{event.renews_on}} is the day, in words.",
+    describe: () => "A subscription renews in 3 days",
+  }),
 ];

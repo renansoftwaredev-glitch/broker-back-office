@@ -207,6 +207,9 @@ insert into recurring_invoices (client_id, contact_id, description, lines, money
   select distinct on (client_id) client_id, id, 'Lawn care', '[{"description": "Lawn care", "quantity": 1, "unit_cents": 100, "taxable": false}]', '{}',
          'monthly', 1, current_date, current_date + 30 from contacts order by client_id, id;
 insert into invoice_items (client_id, name, unit_cents) select id, 'Item', 100 from clients;
+-- subscriptions at the provider (Task 37; money data, written by the subscription functions only): one per client
+insert into subscriptions (client_id, contact_id, provider, provider_subscription_id, status, amount_cents, interval)
+  select distinct on (client_id) client_id, id, 'stripe', 'sub_' || id, 'active', 100, 'month' from contacts order by client_id, id;
 -- webhooks in (Task 11): an inbound endpoint per client
 insert into webhook_endpoints (client_id, direction, name, public_id) select id, 'in', 'Hook', rpad('access' || name, 24, 'x') from clients;
 -- the default client fee (Task 36, FR59; written by client_fee_default_set only, read under the money rule): one per client

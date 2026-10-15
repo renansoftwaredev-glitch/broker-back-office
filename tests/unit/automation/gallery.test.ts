@@ -55,13 +55,17 @@ test("a shared template appears once, under For every business", () => {
     [EVERY_BUSINESS, "Appointment reminders"],
     [EVERY_BUSINESS, "Daily summary"],
     [EVERY_BUSINESS, "Estimate follow-up"], // Task 36
+    [EVERY_BUSINESS, "Failed payment recovery"], // Task 37
     [EVERY_BUSINESS, "Invoice chaser"],
     [EVERY_BUSINESS, "Invoice reminders"],
     [EVERY_BUSINESS, "No-show rebook"],
     [EVERY_BUSINESS, "Payment receipt"],
+    [EVERY_BUSINESS, "Payment recovered"],
+    [EVERY_BUSINESS, "Plan change ends the old plan"],
     [EVERY_BUSINESS, "Reply to new reviews"],
     [EVERY_BUSINESS, "Review request"],
     [EVERY_BUSINESS, "Speed to lead"],
+    [EVERY_BUSINESS, "Subscription renewal reminder"],
     ["AI agency", "A2P status on the onboarding deal"],
     ["AI agency", "Client payment failed: pay link, then a call"],
     ["AI agency", "Contract signed: deal won"],
@@ -190,6 +194,9 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "estimate.accepted": { params: {}, reads: "Starts when a customer accepts an estimate." },
   "estimate.declined": { params: {}, reads: "Starts when a customer declines an estimate." },
   "estimate.expired": { params: {}, reads: "Starts when an estimate passes its valid-until day unanswered." },
+  "subscription.created": { params: {}, reads: "Starts when a subscription starts." }, // Task 37
+  "subscription.cancelled": { params: {}, reads: "Starts when a subscription is cancelled." },
+  "subscription.charge_upcoming": { params: {}, reads: "Starts when a subscription renews in 3 days." },
   "agency.payment_failed": { params: {}, reads: "Starts when a client's subscription payment to the agency fails." },
   "review.received": { params: {}, reads: "Starts when a new Google review comes in." },
 };
@@ -293,7 +300,8 @@ test("the funding and credit repair templates show only for clients on that pack
   expect(keys("credit-repair")).not.toContain("funding_status_check");
   for (const other of ["hvac", "ai-agency", null]) {
     expect(keys(other)).toEqual([
-      "missed_call_text_back", "appointment_reminders", "daily_digest", "estimate_follow_up", "invoice_chaser", "invoice_reminders", "no_show_rebook", "payment_receipt", "review_reply", "review_request", "speed_to_lead", "agency_a2p_status",
+      "missed_call_text_back", "appointment_reminders", "daily_digest", "estimate_follow_up", "failed_payment", "invoice_chaser", "invoice_reminders", "no_show_rebook", "payment_receipt",
+      "payment_recovered", "plan_change", "review_reply", "review_request", "speed_to_lead", "subscription_reminder", "agency_a2p_status",
       "agency_dunning", "agency_contract_signed", "agency_onboarding_checklists", "agency_sales_checklists", "deposit_on_won", "payment_link_on_complete",
     ]);
   }

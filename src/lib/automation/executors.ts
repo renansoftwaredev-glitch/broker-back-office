@@ -13,8 +13,9 @@ import { formatCount } from "@/lib/format";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import { formatMoney } from "@/lib/money";
 import { CAPABILITIES, isPaymentProvider } from "@/lib/payments/capabilities";
-import { type PayContext, paymentRegistry } from "@/lib/payments/provider";
+import { type PayContext, paymentProvider, paymentRegistry } from "@/lib/payments/provider";
 import { type PayAmount, percentOf } from "@/lib/payments/spec";
+import { cancelAtProvider, SUBSCRIPTION_COLUMNS, type SubscriptionRow } from "@/lib/payments/subscriptions";
 import { newLinkToken } from "@/lib/proposals/token";
 import { missingPrefill, prefillValues } from "@/lib/signing/fields";
 import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
@@ -406,6 +407,8 @@ const createLink: Executor = async (ctx, node, key, step) => {
     if (plan?.split_plan || (parts ?? []).length > 0) throw new ProviderError("INVOICE_IN_PARTS", 400, false, null);
     if (plan?.estimate_id && plan.status === "draft") throw new ProviderError("INVOICE_NOT_SENT", null, false, null);
   }
+  // Task 36 re-review carry (Task 37): an invoice already hosted at a provider keeps its one pay page; no second link for the same money
+  if (invoice?.hosted_url && invoice.provider_invoice_id) return { status: "done", providerRef: invoice.provider_invoice_id, vars: { pay_link: invoice.hosted_url } };
   const deal = amount === "invoice_total" ? null : await runDeal(ctx);
   // Task 35 review I-1: no deposit on a deal that already has money in (a paid invoice can be what won it), nor (Task 36) on one whose
   // accepted estimate made its invoice (that invoice bills the deposit the estimate named); the run ends here, said in words
@@ -481,6 +484,74 @@ const refundPayment: Executor = async (ctx, _node, key, step) => {
   return { status: "done", providerRef: payment.provider_payment_id };
 };
 
+// ---------------------------------------------------------------- subscriptions (Task 37)
+
+const RUNNING = ["trialing", "active", "past_due", "unpaid"];
+
+// The run's subscription: the one its event names (vars.subscription_id), else its invoice's (a failed renewal kept here), else its
+// contact's newest running one.
+async function runSubscription(ctx: StepContext): Promise<SubscriptionRow | null> {
+  const named = (ctx.run.vars as Record<string, unknown> | null)?.subscription_id;
+  let id = typeof named === "string" && /^[1-9]\d{0,17}$/.test(named) ? Number(named) : null;
+  if (id === null) id = (await loadInvoice(ctx.db, ctx.run))?.subscription_id ?? null;
+  const query = ctx.db.select("subscriptions", SUBSCRIPTION_COLUMNS);
+  const { data, error } = await (id !== null
+    ? query.eq("id", id).maybeSingle()
+    : ctx.run.contact_id === null
+      ? { data: null, error: null }
+      : query.eq("contact_id", ctx.run.contact_id).in("status", RUNNING).order("id", { ascending: false }).limit(1).maybeSingle());
+  if (error) throw new DbError("read the subscription", error.code);
+  return (data as SubscriptionRow | null) ?? null;
+}
+
+// "Cancel the subscription": the run's subscription, or (older_active) the contact's running subscriptions at the same provider mirrored
+// before it (an upgrade ends the old plan), each cancelled at its provider once (cancelAtProvider), keyed per subscription. The step names
+// the provider's connection, so a refusal for access holds it (CONNECTION_INVALID).
+const cancelSubscription: Executor = async (ctx, node, key, step) => {
+  const { at_period_end: atPeriodEnd, which } = node.params as { at_period_end: boolean; which: "this" | "older_active" };
+  const sub = await runSubscription(ctx);
+  if (!sub) throw new ProviderError("NO_SUBSCRIPTION", 400, false, null);
+  let targets = [sub];
+  if (which === "older_active") {
+    if (sub.contact_id === null) return { status: "done", code: "NO_OTHER_SUBSCRIPTION" };
+    const { data, error } = await ctx.db
+      .select("subscriptions", SUBSCRIPTION_COLUMNS)
+      .eq("contact_id", sub.contact_id)
+      .eq("provider", sub.provider)
+      .lt("id", sub.id)
+      .in("status", RUNNING)
+      .order("id")
+      .limit(20);
+    if (error) throw new DbError("read the contact's subscriptions", error.code);
+    targets = (data ?? []) as SubscriptionRow[];
+  }
+  step.connection = sub.provider;
+  let changed = 0;
+  for (const target of targets) if (await cancelAtProvider(payContext(ctx), target, atPeriodEnd, `${key}:${target.id}`, null)) changed++;
+  const code = changed > 0 ? undefined : which === "older_active" && targets.length === 0 ? "NO_OTHER_SUBSCRIPTION" : "ALREADY_CANCELLED";
+  return { status: "done", providerRef: sub.provider_subscription_id, ...(code && { code }) };
+};
+
+// "Try the payment again", when the provider keeps the customer's card (step.ts sends the pay link otherwise): the run's subscription
+// renewal charged again under the step's key. One paid since is done with nothing sent.
+const retryPayment: Executor = async (ctx, _node, key, step) => {
+  const invoice = await loadInvoice(ctx.db, ctx.run);
+  if (!invoice) throw new ProviderError("NO_INVOICE", 400, false, null);
+  if (invoice.status === "paid") return { status: "done", code: "ALREADY_PAID" };
+  if (!["open", "partially_paid"].includes(invoice.status)) throw new ProviderError("NO_INVOICE", 400, false, null);
+  const provider = isPaymentProvider(invoice.provider) ? paymentProvider(invoice.provider) : null;
+  if (!provider?.retryCharge || !invoice.provider_invoice_id) throw new ProviderError("RETRY_NOT_SUPPORTED", 400, false, null);
+  step.connection = provider.key;
+  await provider.retryCharge(payContext(ctx), invoice.provider_invoice_id, key);
+  return { status: "done", providerRef: invoice.provider_invoice_id };
+};
+
+/** Whether "Try the payment again" charges the saved card (Task 37): a subscription renewal kept here, at a provider that retries off
+ *  session. Anything else gets its pay link again. */
+export function chargesSavedCard(invoice: { provider: string; subscription_id: number | null } | null): boolean {
+  return !!invoice && invoice.subscription_id !== null && isPaymentProvider(invoice.provider) && CAPABILITIES[invoice.provider].offSessionRetry;
+}
+
 // ---------------------------------------------------------------- the agency's dunning (Task 25)
 
 // "Get the failed invoice's pay link": the invoice agency.payment_failed named (the run's vars.stripe_invoice_id, from the event), re-read
@@ -519,6 +590,8 @@ export const EXECUTORS: Record<string, Executor> = {
   "payment.create_link": createLink, // Task 24
   "payment.refund": refundPayment, // Task 24
   "stripe.invoice_pay_link": invoicePayLink, // Task 25
+  "payment.cancel_subscription": cancelSubscription, // Task 37
+  "payment.retry": retryPayment, // Task 37 (the charge; step.ts sends the pay link for the others)
 };
 
 // The email an outside step gives engine_begin, by action kind (a staff notice's, the daily summary's).

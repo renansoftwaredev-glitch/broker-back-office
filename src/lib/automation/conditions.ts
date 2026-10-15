@@ -310,7 +310,7 @@ export async function loadAppointmentById(db: Db, clientId: number, id: number):
   return (data as RunAppointment | null) ?? null;
 }
 
-const INVOICE_COLUMNS = "id, number, contact_id, opportunity_id, provider, provider_invoice_id, kind, status, total_cents, amount_paid_cents, due_on, hosted_url";
+const INVOICE_COLUMNS = "id, number, contact_id, opportunity_id, provider, provider_invoice_id, kind, status, total_cents, amount_paid_cents, due_on, hosted_url, subscription_id";
 export type RunInvoice = {
   id: number;
   number: string | null; // INV-0001 (Task 26: {{invoice.number}})
@@ -324,6 +324,7 @@ export type RunInvoice = {
   amount_paid_cents: number;
   due_on: string | null;
   hosted_url: string | null;
+  subscription_id: number | null; // Task 37: a provider subscription's renewal kept here (its retry charges the saved card)
 };
 /** Whether an invoice still waits for money: a draft, open or partly paid. */
 export const invoiceOpen = (invoice: Pick<RunInvoice, "status">): boolean => invoice.status === "draft" || invoice.status === "open" || invoice.status === "partially_paid";

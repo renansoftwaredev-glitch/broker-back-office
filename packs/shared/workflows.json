@@ -756,5 +756,91 @@
         }
       ]
     }
+  },
+  "subscription_reminder": {
+    "name": "Subscription renewal reminder",
+    "definition": {
+      "schema": 1,
+      "triggers": [{ "id": "t_subup001", "kind": "subscription.charge_upcoming", "params": {} }],
+      "settings": { "subject": "contact", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false },
+      "goals": [],
+      "nodes": [
+        {
+          "id": "n_subrem001",
+          "type": "action",
+          "kind": "send_sms",
+          "purpose": "transactional",
+          "params": {
+            "body": "Hi {{contact.first_name}}, a reminder from {{business.name}}: your plan renews on {{event.renews_on}}. Reply here if you have a question.",
+            "email_fallback": {
+              "subject": "Your plan with {{business.name}} renews on {{event.renews_on}}",
+              "body": "Hi {{contact.first_name}},\n\nA reminder that your plan with {{business.name}} renews on {{event.renews_on}}.\n\nIf you have a question, reply to this email."
+            }
+          },
+          "on_fail": { "mode": "task" }
+        }
+      ]
+    }
+  },
+  "failed_payment": {
+    "name": "Failed payment recovery",
+    "definition": {
+      "schema": 1,
+      "triggers": [{ "id": "t_payfail01", "kind": "payment.failed", "params": {} }],
+      "settings": { "subject": "invoice", "reentry": "never", "stop_on_reply": false, "pause_on_closed_days": false },
+      "goals": [
+        { "on": "payment.received", "then": { "exit": true } },
+        { "on": "invoice.voided", "then": { "exit": true } }
+      ],
+      "nodes": [
+        {
+          "id": "n_fpalert1",
+          "type": "action",
+          "kind": "internal_notice",
+          "params": {
+            "to": "owners_and_admins",
+            "channels": ["in_app"],
+            "message": "A payment failed for {{contact.first_name}} {{contact.last_name}} on invoice {{invoice.number}}. It is tried again in 1, 4 and 9 days."
+          },
+          "on_fail": { "mode": "continue" }
+        },
+        { "id": "n_fptag001", "type": "action", "kind": "add_tag", "params": { "tag": "past_due" } },
+        { "id": "n_fpwait01", "type": "wait", "wait": { "kind": "duration", "minutes": 1440 }, "max_days": 2 },
+        { "id": "n_fpretry1", "type": "action", "kind": "payment.retry", "purpose": "transactional", "params": { "channel": "email" }, "on_fail": { "mode": "continue" } },
+        { "id": "n_fpwait02", "type": "wait", "wait": { "kind": "duration", "minutes": 4320 }, "max_days": 4 },
+        { "id": "n_fpretry2", "type": "action", "kind": "payment.retry", "purpose": "transactional", "params": { "channel": "email" }, "on_fail": { "mode": "continue" } },
+        { "id": "n_fptask01", "type": "action", "kind": "create_task", "params": { "title": "Second failed payment: call them" }, "on_fail": { "mode": "task" } },
+        { "id": "n_fpwait03", "type": "wait", "wait": { "kind": "duration", "minutes": 7200 }, "max_days": 6 },
+        { "id": "n_fpretry3", "type": "action", "kind": "payment.retry", "purpose": "transactional", "params": { "channel": "email" }, "on_fail": { "mode": "continue" } }
+      ]
+    }
+  },
+  "payment_recovered": {
+    "name": "Payment recovered",
+    "definition": {
+      "schema": 1,
+      "triggers": [{ "id": "t_payrec01", "kind": "payment.received", "params": {} }],
+      "settings": { "subject": "invoice", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false },
+      "goals": [],
+      "nodes": [{ "id": "n_prtag001", "type": "action", "kind": "remove_tag", "params": { "tag": "past_due" } }]
+    }
+  },
+  "plan_change": {
+    "name": "Plan change ends the old plan",
+    "definition": {
+      "schema": 1,
+      "triggers": [{ "id": "t_subnew01", "kind": "subscription.created", "params": {} }],
+      "settings": { "subject": "contact", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false },
+      "goals": [],
+      "nodes": [
+        {
+          "id": "n_pcancel1",
+          "type": "action",
+          "kind": "payment.cancel_subscription",
+          "params": { "at_period_end": true, "which": "older_active" },
+          "on_fail": { "mode": "task" }
+        }
+      ]
+    }
   }
 }

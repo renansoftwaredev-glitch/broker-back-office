@@ -18,7 +18,7 @@ import type { Json, Tables, TablesUpdate } from "@/lib/database.types";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import { issueEstimateLink } from "@/lib/payments/estimates";
 import { issueInvoiceLink } from "@/lib/payments/invoice-link";
-import { ESTIMATE_TEXTS } from "@/lib/payments/spec";
+import { ESTIMATE_TEXTS, RETRY_TEXTS } from "@/lib/payments/spec";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
 import { AiError, type AiFacts, type AiKind, aiBlocked, runAiStep } from "@/lib/ai/step";
@@ -29,7 +29,7 @@ import { findNode, inApprovalTimeout, nextNodeId, senderDetails, type SendWindow
 import { failureTitle } from "./describe";
 import { buildEffect, type Effect, loadRecord } from "./effects";
 import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, IDEMPOTENCY_SAFE_MS, ProviderError, retryDelayMs } from "./errors";
-import { type ActionNode, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor } from "./executors";
+import { type ActionNode, chargesSavedCard, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor } from "./executors";
 import { linkToken } from "./links";
 import { connectionProviders } from "./needs";
 import { PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKeys, renderText } from "./placeholders";
@@ -729,6 +729,7 @@ async function runAction(ctx: StepContext, node: ActionNode) {
   const params = spec.params.parse(node.params) as Record<string, unknown>; // the parsed output, never the raw params
   const step = { ...node, params };
   if (node.kind === "estimate.send") return sendEstimate(ctx, step, spec, params.channel === "sms" ? "sms" : "email");
+  if (node.kind === "payment.retry") return retryPayment(ctx, step, spec, params.channel === "sms" ? "sms" : "email");
   if (spec.sends) {
     const texts = { ...(spec.sends === "email" ? { subject: String(params.subject) } : {}), body: String(params.body) };
     return sendMessage(ctx, step, spec, spec.sends, texts, emailTexts(params.email_fallback));
@@ -789,6 +790,21 @@ async function sendEstimate(ctx: StepContext, node: ActionNode, spec: ActionSpec
     const first = await ctx.db.update("invoices", { sent_at: iso(ctx.now) }).eq("id", estimate.id).is("sent_at", null);
     if (first.error) throw new DbError("record the estimate's send", first.error.code);
   });
+}
+
+// "Try the payment again" (Task 37): a subscription renewal at a provider that keeps the card is charged again (the executor, under the
+// step's key); any other open invoice gets its pay link again through the same path as every message: the provider's pay page when the
+// invoice has one (Task 36 re-review carry: never a second link), else its own /i/ page. A funding client's goes by email whatever the
+// step says (the funding offer policy). One already paid or closed sends nothing.
+async function retryPayment(ctx: StepContext, node: ActionNode, spec: ActionSpec, chosen: "sms" | "email") {
+  const invoice = await loadInvoice(ctx.db, ctx.run);
+  if (chargesSavedCard(invoice)) return runOutside(ctx, node, { ...spec, delivery: "idempotent_key" }); // the step's key makes a retry safe
+  const channel = ctx.statusOnly ? "email" : chosen;
+  if (!(await stepAt(ctx)) && (!invoice || !invoiceOpen(invoice) || invoice.status === "draft"))
+    return fail(ctx, node, spec, invoice?.status === "paid" ? "ALREADY_PAID" : "NO_INVOICE", {}, { channel });
+  const texts = invoice?.hosted_url ? RETRY_TEXTS.pay : RETRY_TEXTS.page;
+  // a text falls back to the same words by email when it cannot go (as a text step's email fallback does)
+  return sendMessage(ctx, node, spec, channel, { ...texts[channel] }, channel === "sms" ? { ...texts.email } : null);
 }
 
 // The invoice's /i/ link, its token made the invoice's own (Task 34a's one link per invoice); null when the database refuses it.

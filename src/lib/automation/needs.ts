@@ -49,6 +49,8 @@ export function neededConnectors(def: Def): Needs[] {
     if (hasFallback(node)) needs.add("email_provider"); // a text's email fallback sends through the email sender (Task 30)
     // Task 36: "Send an estimate" sends by the channel it names
     if (node.kind === "estimate.send") needs.add(textValue(node.params, "channel") === "sms" ? "sms_provider" : "email_provider");
+    // Task 37: "Try the payment again" may send the pay link, by the channel it names (a saved card's charge needs nothing more)
+    if (node.kind === "payment.retry") needs.add(textValue(node.params, "channel") === "sms" ? "sms_provider" : "email_provider");
     add(spec?.connector);
   }
   return [...needs];

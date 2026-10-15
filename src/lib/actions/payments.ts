@@ -10,13 +10,14 @@ import { DbError, ProviderError } from "@/lib/automation/errors";
 import { oneOffAction, oneOffProblem, recipientOf } from "@/lib/automation/one-off";
 import type { Json, TablesUpdate } from "@/lib/database.types";
 import { MAX_VALUE_CENTS, formatMoney, toCents } from "@/lib/money";
-import { PAYMENT_PROVIDERS, PROVIDER_NAMES } from "@/lib/payments/capabilities";
+import { isPaymentProvider, PAYMENT_PROVIDERS, PROVIDER_NAMES } from "@/lib/payments/capabilities";
 import { issueInvoiceLink } from "@/lib/payments/invoice-link";
 import { type Coupon, couponApplies, couponCode, couponDiscount, type Discount, invoiceTotals, type LateFeePolicy, type Line, type TaxRate } from "@/lib/payments/invoice-math";
 import { paymentProvider, paymentProvidersFor, paymentRegistry } from "@/lib/payments/provider";
 import { issueDate, MAX_INSTALLMENTS, periodDays, type RepeatRule, splitInstallments, splitProblem } from "@/lib/payments/schedule";
 import { estimateMessage, estimateValues, issueEstimateLink } from "@/lib/payments/estimates";
 import { hostInvoice, invoiceMessage, messageValues, planWords } from "@/lib/payments/send";
+import { cancelAtProvider, SUBSCRIPTION_COLUMNS } from "@/lib/payments/subscriptions";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
@@ -1519,5 +1520,43 @@ export async function removeInvoiceItem(input: { item_id: number }): Promise<Act
     const { error: removeError } = await supabase.from("invoice_items").delete().eq("id", data.item_id);
     if (removeError) throw dbFailure(removeError, "remove the item");
     return { ok: true, data: { id: data.item_id } };
+  });
+}
+
+// ---------------------------------------------------------------- subscriptions at the provider (Task 37)
+
+const cancelSchema = z.object({ subscription_id: recordId(), when: z.enum(["period_end", "now"], "Choose when it ends") });
+
+/**
+ * "Cancel subscription" on a contact's page or the Payments page: owners and admins of the client who reach its money. The subscription
+ * is read in the member's own session first (row-level security applies the money rule, EN10), so the answer is in words; then
+ * subscription_cancel_begin checks again and audits the request in the member's name, the provider is called once (cancelAtProvider: a
+ * second click finds it done), and the cancel is written and audited. At the period's end by default (the customer keeps what they paid
+ * for); now when the member chooses it.
+ */
+export async function cancelSubscription(input: { subscription_id: number; when: "period_end" | "now" }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(cancelSchema, input);
+    const atPeriodEnd = data.when === "period_end";
+    const { data: row, error: readError } = await supabase.from("subscriptions").select(`client_id, ${SUBSCRIPTION_COLUMNS}`).eq("id", data.subscription_id).maybeSingle();
+    if (readError) throw dbFailure(readError, "read the subscription");
+    if (!row) throw fail("Subscription not found.");
+    if (row.status === "canceled") throw fail("This subscription is already cancelled.");
+    if (atPeriodEnd && row.cancel_at_period_end) throw fail("This subscription already ends at the end of its period.");
+    const { error } = await supabase.rpc("subscription_cancel_begin", { p_subscription_id: row.id, p_at_period_end: atPeriodEnd });
+    if (error) throw dbFailure(error, "cancel the subscription");
+    const db = scopedDb(createAdminSupabase(), row.client_id);
+    const name = isPaymentProvider(row.provider) ? PROVIDER_NAMES[row.provider] : "The provider";
+    try {
+      await cancelAtProvider({ clientId: row.client_id, db }, row, atPeriodEnd, `subscription:${row.client_id}:${row.id}:${data.when}`, userId);
+    } catch (failure) {
+      const code = failure instanceof ProviderError || failure instanceof DbError ? failure.code : "UNEXPECTED";
+      console.error("subscription: not cancelled", { code, clientId: row.client_id, subscriptionId: row.id });
+      if (code === "CONNECTION_MISSING" || code === "STRIPE_DEAUTHORIZED" || code === "STRIPE_DISCONNECTING")
+        throw fail(`${name} is not connected, so this cannot be cancelled there. Connect it again on the Connections page, or cancel it in ${name}.`);
+      if (code === "CANCEL_IN_PROGRESS") throw fail("A cancel of this subscription is being sent right now. Refresh the page in a minute.");
+      throw fail(`${name} did not cancel this. Please try again, or cancel it in ${name}.`);
+    }
+    return { ok: true, data: { id: row.id } };
   });
 }

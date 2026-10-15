@@ -49,6 +49,8 @@ const PICKS: Record<string, Words> = {
   "action:payment.create_link": { group: "Get paid", title: "Create a payment link", does: "A link to pay online, for a later message to send.", also: "invoice pay card money" },
   "action:estimate.send": { group: "Get paid", title: "Send an estimate", does: "The deal's or contact's estimate, with its page to accept or decline it.", also: "quote proposal bid" },
   "action:payment.refund": { group: "Get paid", title: "Refund the payment", does: "Give back the invoice's payment in full.", also: "money return" },
+  "action:payment.retry": { group: "Get paid", title: "Try the payment again", does: "Charge the saved card again (Stripe), or send the pay link again.", also: "failed declined dunning retry card" },
+  "action:payment.cancel_subscription": { group: "Get paid", title: "Cancel the subscription", does: "End a plan at the payment provider, now or when its paid period ends.", also: "membership plan stop upgrade" },
   "action:stripe.invoice_pay_link": { group: "Get paid", title: "Get the failed invoice's pay link", does: "For the agency's own client: the pay link of a client's failed subscription invoice.", also: "stripe billing" },
   "action:webhook.send": { group: "Connected apps", title: "Send a webhook", does: "Post the record to Zapier, Make, n8n or any web address.", also: "zapier api integration http" },
   "action:calendar.create_event": { group: "Connected apps", title: "Create a calendar event", does: "An event on the business's Google Calendar.", also: "google calendar appointment" },

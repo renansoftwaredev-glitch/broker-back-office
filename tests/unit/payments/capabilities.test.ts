@@ -12,9 +12,13 @@ test("credit repair is offered Authorize.net and NMI and never Stripe", () => {
   expect(paymentProvidersFor(null, [])).toEqual(["manual"]);
 });
 
-test("Stripe says what Trifecta does through it: links, invoices and refunds, nothing unbuilt", () => {
-  expect(CAPABILITIES.stripe).toMatchObject({ links: true, invoices: true, refunds: true, partialRefunds: true, recurring: false, offSessionRetry: false, cancelSubscription: false });
+test("Stripe says what Trifecta does through it: links, invoices, refunds and subscriptions (Task 37), nothing unbuilt", () => {
+  expect(CAPABILITIES.stripe).toMatchObject({ links: true, invoices: true, refunds: true, partialRefunds: true, recurring: true, offSessionRetry: true, cancelSubscription: true });
   expect(providerActions("stripe")).toEqual(["record", "refund"]);
+});
+
+test("Authorize.net keeps no saved card: no off-session retry and no subscription to cancel (Task 37)", () => {
+  expect(CAPABILITIES.authorize_net).toMatchObject({ offSessionRetry: false, cancelSubscription: false, recurring: false });
 });
 
 test("a provider without refunds shows no Refund action", () => {

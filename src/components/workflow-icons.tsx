@@ -2,7 +2,7 @@ import {
   Bell, CalendarCheck, Gauge, CalendarClock, CalendarPlus, CalendarX, Calculator, CircleCheck, CircleDollarSign, CircleStop, Clock, CreditCard, FileCheck, FileClock, FilePen, FileText,
   FileX, GitBranch, Hand, HandCoins, Handshake, Kanban, Link, ListChecks, type LucideIcon, Mail, MessageSquare, MessageSquareReply, Newspaper, PhoneMissed, Receipt, ReceiptText, Redo2,
   RotateCcw, ShieldCheck, Split, Star, StickyNote, Tag, Tags, Timer, Undo2, UserCheck, UserPlus, UserRoundPlus, Webhook, Workflow, Zap,
-  Hourglass, PencilLine, Plug, Send, Users, Bot, ListFilter, NotebookPen,
+  Hourglass, PencilLine, Plug, Send, Users, Bot, ListFilter, NotebookPen, Repeat, RefreshCw,
 } from "lucide-react";
 import { createElement } from "react";
 import type { WorkflowNode } from "@/lib/automation/definition";
@@ -40,6 +40,9 @@ const TRIGGERS: Record<string, LucideIcon> = {
   "invoice.overdue": Receipt,
   "invoice.voided": Receipt,
   "agency.payment_failed": CreditCard,
+  "subscription.created": Repeat,
+  "subscription.cancelled": Repeat,
+  "subscription.charge_upcoming": CalendarClock,
   "review.received": Star,
   "webhook.received": Webhook,
   "a2p.status_changed": ShieldCheck,
@@ -75,6 +78,8 @@ const ACTIONS: Record<string, LucideIcon> = {
   "payment.create_link": Link,
   "payment.refund": RotateCcw,
   "stripe.invoice_pay_link": Link,
+  "payment.cancel_subscription": CircleStop,
+  "payment.retry": RefreshCw,
 };
 
 export const triggerIcon = (kind: string | undefined): LucideIcon => (kind && TRIGGERS[kind]) || Workflow;

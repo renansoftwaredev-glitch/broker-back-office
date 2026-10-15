@@ -8,7 +8,8 @@ import Stripe from "stripe";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { stripeClient, stripeFailure } from "@/lib/connectors/stripe/client";
 import { STRIPE_ACCOUNT } from "@/lib/connectors/stripe/connect";
-import type { PayContext, PaymentEvent, PaymentProvider } from "../provider";
+import { stripSensitive } from "@/lib/funding/sensitive";
+import type { PayContext, PaymentEvent, PaymentProvider, ProviderSubscription } from "../provider";
 
 /**
  * The client's connected account: a missing connection (or one that never finished) is CONNECTION_MISSING; one Stripe stopped (or a
@@ -114,6 +115,34 @@ export const stripeProvider: PaymentProvider = {
     await onAccount(() => stripeClient().refunds.create({ payment_intent: providerPaymentId, amount: cents }, { stripeAccount: account, idempotencyKey: `${key}:refund` }));
   },
 
+  // Task 37: the open invoice paid again off session with the customer's saved payment method (POST /v1/invoices/:id/pay; off_session
+  // defaults to true), under the step's key, so a retried step charges once. A decline is PAYMENT_DECLINED (permanent: the next retry is
+  // the workflow's next step, or Stripe's own schedule).
+  async retryCharge(ctx, providerInvoiceId, key) {
+    if (!/^in_[A-Za-z0-9]{1,250}$/.test(providerInvoiceId)) throw new ProviderError("NO_INVOICE", 400, false, null);
+    const account = await connectedAccount(ctx);
+    try {
+      await onAccount(() => stripeClient().invoices.pay(providerInvoiceId, {}, { stripeAccount: account, idempotencyKey: `${key}:pay` }));
+    } catch (error) {
+      if (error instanceof ProviderError && error.status === 402) throw new ProviderError("PAYMENT_DECLINED", 402, true, null);
+      throw error;
+    }
+  },
+
+  // Task 37: at the period's end, cancel_at_period_end (an update, under the key); now, Stripe's cancel (a DELETE: Stripe takes no key on
+  // it, and a second cancel of a canceled subscription is refused). The subscription as Stripe answers it.
+  async cancelSubscription(ctx, providerSubscriptionId, atPeriodEnd, key) {
+    if (!/^sub_[A-Za-z0-9]{1,250}$/.test(providerSubscriptionId)) throw new ProviderError("NO_SUBSCRIPTION", 400, false, null);
+    const account = await connectedAccount(ctx);
+    const stripe = stripeClient();
+    const changed = await onAccount(() =>
+      atPeriodEnd
+        ? stripe.subscriptions.update(providerSubscriptionId, { cancel_at_period_end: true }, { stripeAccount: account, idempotencyKey: `${key}:cancel` })
+        : stripe.subscriptions.cancel(providerSubscriptionId, {}, { stripeAccount: account }),
+    );
+    return mirrorOf(changed, null);
+  },
+
   // The interface's webhook reader: the event checked on its exact text, then connectEffects on its account. The Connect route
   // (api/hooks/stripe/connect) does the same with its event-id dedupe and the client lookup around it.
   async parseWebhook(raw, headers, secret) {
@@ -132,13 +161,52 @@ export const stripeProvider: PaymentProvider = {
 
 // ---------------------------------------------------------------- what a Connect event changes
 
-/** What one Connect event changes for its client: payments to record, a dispute, an invoice closed at Stripe, or the access removed. */
+/** What one Connect event changes for its client: payments to record, a dispute, an invoice closed at Stripe, or the access removed;
+ *  Task 37: a subscription to mirror, and a failed invoice's subscription (the invoice is kept here when that subscription is mirrored). */
 export type ConnectEffects = {
   payments: PaymentEvent[];
   disputed?: string; // the disputed payment's PaymentIntent id
   closed?: { providerInvoiceId: string; status: "void" | "uncollectible" };
   deauthorized?: true;
+  subscription?: ProviderSubscription;
+  subscriptionInvoice?: { providerSubscriptionId: string; providerInvoiceId: string; number: string | null; totalCents: number; url: string | null };
 };
+
+const SUB_STATUS: Record<string, ProviderSubscription["status"]> = {
+  incomplete: "incomplete", incomplete_expired: "canceled", trialing: "trialing", active: "active", past_due: "past_due", unpaid: "unpaid", paused: "paused", canceled: "canceled",
+};
+const INTERVALS = new Set(["day", "week", "month", "year"]);
+const isoOf = (seconds: number | null | undefined) => (typeof seconds === "number" ? new Date(seconds * 1000).toISOString() : null);
+
+/**
+ * A Stripe subscription as Trifecta mirrors it (Task 37): the amount is each item's unit amount times its quantity, in cents; the interval
+ * is the first item's; the next charge is the earliest item's current_period_end (on the items since API version 2025-03-31.basil). A
+ * status Stripe adds later is STRIPE_UNKNOWN_STATUS. The description is the subscription's own, else its first price's nickname, with long
+ * numbers masked (the team sees it).
+ */
+export function mirrorOf(sub: Stripe.Subscription, email: string | null): ProviderSubscription {
+  const items = sub.items?.data ?? [];
+  const first = items[0];
+  const recurring = first?.price?.recurring;
+  const status = SUB_STATUS[sub.status];
+  if (!status) throw new ProviderError("STRIPE_UNKNOWN_STATUS", 400, false, null);
+  const ends = items.map((item) => item.current_period_end).filter((value): value is number => typeof value === "number");
+  const words = (sub.description ?? first?.price?.nickname ?? "").trim();
+  return {
+    providerSubscriptionId: sub.id,
+    customerId: idOf(sub.customer),
+    email,
+    status,
+    description: words ? stripSensitive(words).text.slice(0, 200) : null,
+    amountCents: items.reduce((sum, item) => sum + (item.price?.unit_amount ?? 0) * (item.quantity ?? 1), 0),
+    interval: recurring && INTERVALS.has(recurring.interval) ? (recurring.interval as ProviderSubscription["interval"]) : "month",
+    intervalCount: Math.min(Math.max(recurring?.interval_count ?? 1, 1), 365),
+    nextChargeAt: ends.length > 0 ? isoOf(Math.min(...ends)) : null,
+    trialEndsAt: isoOf(sub.trial_end),
+    cancelAtPeriodEnd: sub.cancel_at_period_end === true,
+    canceledAt: isoOf(sub.canceled_at),
+  };
+}
 
 const NOTHING: ConnectEffects = { payments: [] };
 const idOf = (value: string | { id: string } | null | undefined): string | null => (typeof value === "string" ? value : (value?.id ?? null));
@@ -179,9 +247,25 @@ export async function connectEffects(stripe: Stripe, event: Stripe.Event, accoun
       case "invoice.payment_failed": {
         const invoice = await stripe.invoices.retrieve(id, {}, opts);
         if (invoice.status !== "open" || invoice.attempt_count < 1) return NOTHING;
+        // Task 37: a subscription's renewal (parent.subscription_details, EN163) is kept here first when that subscription is mirrored
+        const subscription = idOf(invoice.parent?.subscription_details?.subscription);
         return {
           payments: [{ type: "failed", providerPaymentId: `${id}:attempt:${invoice.attempt_count}`, providerInvoiceId: id, amountCents: invoice.amount_due, method: "other", failureCode: "STRIPE_PAYMENT_FAILED", occurredAt: at(event.created) }],
+          ...(subscription && { subscriptionInvoice: { providerSubscriptionId: subscription, providerInvoiceId: id, number: invoice.number ?? null, totalCents: invoice.amount_due, url: invoice.hosted_invoice_url ?? null } }),
         };
+      }
+      // Task 37: a subscription on the client's account, re-fetched, with its customer's email (to find the contact)
+      case "customer.subscription.created":
+      case "customer.subscription.updated":
+      case "customer.subscription.deleted":
+      case "customer.subscription.paused":
+      case "customer.subscription.resumed": {
+        const sub = await stripe.subscriptions.retrieve(id, {}, opts);
+        if (!SUB_STATUS[sub.status]) return NOTHING;
+        const customerId = idOf(sub.customer);
+        const customer = customerId ? await stripe.customers.retrieve(customerId, {}, opts) : null;
+        const email = customer && !customer.deleted ? (customer.email ?? null) : null;
+        return { payments: [], subscription: mirrorOf(sub, email) };
       }
       case "invoice.voided":
       case "invoice.marked_uncollectible": {

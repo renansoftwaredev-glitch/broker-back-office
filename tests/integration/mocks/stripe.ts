@@ -13,6 +13,8 @@
 //   POST /v1/invoices/{id}/void           an open invoice voided (Task 34a)
 //   POST /v1/payment_links/{id}           active=false (a superseded link)
 //   POST /v1/refunds; GET /v1/charges/{id}, /v1/disputes/{id}
+//   GET /v1/customers/{id}; POST /v1/subscriptions/{id} (cancel_at_period_end), DELETE /v1/subscriptions/{id} (cancelled now);
+//   POST /v1/invoices/{id}/pay (an open invoice paid off session; failOn answers a decline) (Task 37)
 //   POST /oauth/token                     a code from `codes`, once: a second use answers invalid_grant and revokes the account (row 11)
 //   POST /oauth/deauthorize               a connected account answers its id; any other invalid_client (row 13)
 // Every request needs `Authorization: Bearer <the mock's key>` (else 401). An Idempotency-Key used again with the same body gets the first
@@ -24,8 +26,25 @@ import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
-export type MockItem = { id: string; price: { id: string; object: "price"; metadata: Record<string, string>; unit_amount: number; recurring: { interval: string } | null } };
-export type MockSubscription = { id: string; object: "subscription"; customer: string; status: string; items: MockItem[] };
+export type MockItem = {
+  id: string;
+  price: { id: string; object: "price"; metadata: Record<string, string>; unit_amount: number; recurring: { interval: string; interval_count?: number } | null };
+  current_period_end?: number; // Task 37: a connected account's subscription (seconds)
+  quantity?: number;
+};
+export type MockSubscription = {
+  id: string;
+  object: "subscription";
+  customer: string;
+  status: string;
+  items: MockItem[];
+  // Task 37: a client's own subscription, on its connected account
+  account?: string;
+  cancel_at_period_end?: boolean;
+  canceled_at?: number | null;
+  trial_end?: number | null;
+  description?: string | null;
+};
 export type MockInvoice = {
   id: string;
   object: "invoice";
@@ -161,6 +180,10 @@ export async function startStripeMock({ port = 0, key: fixedKey }: { port?: numb
       const data = [...mock.customers.values()].filter((c) => (c.account ?? null) === account && c.email === params.get("email"));
       return { status: 200, body: list(data.slice(0, Number(params.get("limit") ?? 10)), "/v1/customers") };
     }
+    if (method === "GET" && (match = /^\/v1\/customers\/([A-Za-z0-9_]+)$/.exec(pathname))) {
+      const customer = mine(mock.customers.get(match[1]!), account);
+      return customer ? { status: 200, body: customer } : missing;
+    }
     if (method === "POST" && pathname === "/v1/customers") {
       const customer: MockCustomer = { id: id("cus"), object: "customer", email: form.email ?? null, name: form.name ?? null, ...(account && { account }) };
       mock.customers.set(customer.id, customer);
@@ -225,8 +248,24 @@ export async function startStripeMock({ port = 0, key: fixedKey }: { port?: numb
       return dispute ? { status: 200, body: dispute } : missing;
     }
     if (method === "GET" && (match = /^\/v1\/subscriptions\/([A-Za-z0-9_]+)$/.exec(pathname))) {
-      const s = mock.subscriptions.get(match[1]!);
+      const s = mine(mock.subscriptions.get(match[1]!), account);
       return s ? { status: 200, body: subscriptionBody(s) } : ERROR(404, "invalid_request_error", "resource_missing");
+    }
+    if ((method === "POST" || method === "DELETE") && (match = /^\/v1\/subscriptions\/([A-Za-z0-9_]+)$/.exec(pathname))) {
+      // Task 37: a canceled subscription takes no change (Stripe: it cannot be reactivated)
+      const s = mine(mock.subscriptions.get(match[1]!), account);
+      if (!s) return missing;
+      if (s.status === "canceled") return ERROR(400, "invalid_request_error", "resource_missing");
+      if (method === "DELETE") Object.assign(s, { status: "canceled", canceled_at: Math.floor(Date.now() / 1000) });
+      else if (form.cancel_at_period_end !== undefined) Object.assign(s, { cancel_at_period_end: form.cancel_at_period_end === "true", canceled_at: Math.floor(Date.now() / 1000) });
+      return { status: 200, body: subscriptionBody(s) };
+    }
+    if (method === "POST" && (match = /^\/v1\/invoices\/([A-Za-z0-9_]+)\/pay$/.exec(pathname))) {
+      const invoice = mine(mock.invoices.get(match[1]!), account);
+      if (!invoice) return missing;
+      if (invoice.status !== "open") return ERROR(400, "invalid_request_error", "invoice_not_open");
+      Object.assign(invoice, { status: "paid", amount_paid: invoice.amount_due ?? 0 });
+      return { status: 200, body: invoice };
     }
     if (method === "GET" && pathname === "/v1/subscription_items") {
       const s = mock.subscriptions.get(params.get("subscription") ?? "");
