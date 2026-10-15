@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(33);
+select plan(39);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -117,14 +117,25 @@ set local role authenticated;
 set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
 select is((select count(*) from scoring_rules), 3::bigint, 'staff read the rules of a client they reach');
 select throws_ok($$insert into scoring_rules (client_id, event_kind, points) select a, 'link.clicked', 5 from fx$$, '42501', null, 'staff cannot change rules');
+-- fix round 1 (M6): an update or delete by staff changes no row (row-level security hides the rows from the write, no error)
+select is_empty($$update scoring_rules set points = 50 where event_kind = 'payment.received' returning id$$, 'staff cannot change a rule''s points');
+select is_empty($$delete from scoring_rules returning id$$, 'staff cannot delete a rule');
 select is((select count(*) from contact_scores) + (select count(*) from score_events), 7::bigint, 'staff read the scores and their events');
 select throws_ok($$update contact_scores set score = 99$$, '42501', null, 'nobody writes a score through the API');
 set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
 select lives_ok($$insert into scoring_rules (client_id, event_kind, points) select a, 'link.clicked', 5 from fx$$, 'an admin adds a rule');
+select lives_ok($$update scoring_rules set points = 25 where event_kind = 'payment.received'$$, 'an admin changes a rule');
 set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
 select is((select count(*) from scoring_rules) + (select count(*) from contact_scores) + (select count(*) from score_events), 0::bigint,
   'another agency''s owner sees none of agency 1''s rules or scores');
 reset role;
+select is((select string_agg(event_kind || ':' || points, ',' order by event_kind) from scoring_rules where client_id = (select a from fx)),
+  'appointment.booked:15,link.clicked:5,message.replied:-50,payment.received:25', 'the rules hold the admin''s changes and none of staff''s');
+-- fix round 1 (M1): each rule change is in the audit log under the admin's name
+select is((select count(*) from audit_log where action = 'settings.scoring_rules.update' and actor_user_id = '55555555-5555-5555-5555-555555555555'
+             and after ->> 'points' = '25'), 1::bigint, 'an admin''s rule change writes one audit entry');
+-- fix round 1 (M2): the rule is locked while an event scores, so a rule deleted at that moment waits instead of failing the event
+select ok(pg_get_functiondef('private.apply_scoring()'::regprocedure) ~ 'r\.enabled\s+for key share', 'apply_scoring locks the rule it applies');
 
 select * from finish();
 rollback;
