@@ -28,7 +28,7 @@ export function TopBar({ email, clients, offer, owner, tasks }: { email: string;
   return (
     <header className="flex min-h-16 shrink-0 items-center gap-2 border-b bg-card px-4 py-2 text-card-foreground md:h-16 md:gap-3 md:px-8 md:py-0">
       <MobileNav clients={clients} offer={offer} owner={owner} tasks={tasks} email={email} wide={wide} />
-      <span data-slot="bar-client" className="min-w-0 flex-1 text-sm leading-5 font-semibold [overflow-wrap:anywhere] md:hidden">{currentClient(pathname, clients)?.name}</span>
+      <BarTitle pathname={pathname} client={currentClient(pathname, clients)?.name} />
       <CommandPalette clients={clients} offer={offer} owner={owner} />
       <div className="flex shrink-0 items-center gap-1 md:ml-auto md:gap-2">
         {demo && <StatusBadge status="Demo data" />}
@@ -42,6 +42,37 @@ export function TopBar({ email, clients, offer, owner, tasks }: { email: string;
         )}
       </div>
     </header>
+  );
+}
+
+// Below 768 px (Task 98-2f, audit S11): the page's own title (its PageHeader h1) on the first line and the client's whole name under it,
+// so a phone says both where you are and which client the page acts on. On a client's Home (its h1 is a greeting) and on agency pages the
+// client line alone shows, as before. The title is read from the page after each navigation and kept in step when the page changes it
+// (a renamed deal); it is hidden from screen readers, which reach the h1 itself.
+function BarTitle({ pathname, client }: { pathname: string; client: string | undefined }) {
+  const [title, setTitle] = useState<string | null>(null);
+  const home = /^\/clients\/\d+\/?$/.test(pathname);
+  useEffect(() => {
+    const main = document.querySelector("main");
+    const read = () => setTitle(home ? null : (document.querySelector('[data-slot="page-header"] h1')?.textContent?.trim() || null));
+    read();
+    if (!main) return;
+    const watch = new MutationObserver(read);
+    watch.observe(main, { childList: true, subtree: true, characterData: true });
+    return () => watch.disconnect();
+  }, [pathname, home]);
+  const shown = title && title !== client ? title : null;
+  return (
+    <span className="flex min-w-0 flex-1 flex-col md:hidden">
+      {shown && (
+        <span data-slot="bar-title" aria-hidden="true" className="truncate text-sm leading-5 font-semibold">
+          {shown}
+        </span>
+      )}
+      <span data-slot="bar-client" className={`[overflow-wrap:anywhere] ${shown ? "text-xs leading-4 text-muted-foreground" : "text-sm leading-5 font-semibold"}`}>
+        {client}
+      </span>
+    </span>
   );
 }
 

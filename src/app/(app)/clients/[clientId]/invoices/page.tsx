@@ -1,9 +1,12 @@
-import { Receipt } from "lucide-react";
+import { Banknote, Receipt } from "lucide-react";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
+import { FilterForm } from "@/components/filter-form";
+import { NewInvoiceButton } from "@/components/new-invoice-button";
 import { SelectField, TextField } from "@/components/text-field";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
+import { DataList } from "@/components/ui/data-list";
 import { isStatusOnly } from "@/lib/automation/content";
 import { contactName } from "@/lib/contacts/phone";
 import { getClient, getClientPowers, param, parseId } from "@/lib/data/load";
@@ -12,7 +15,7 @@ import { dayWords, formatDateTime } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
 import { formatMoney } from "@/lib/money";
 import { PROVIDER_NAMES, isPaymentProvider } from "@/lib/payments/capabilities";
-import { FILTER_WORDS, filterQuery, INVOICE_FILTERS, invoiceStateWords, paymentStateWords, readInvoiceFilters } from "@/lib/payments/invoice-list";
+import { FILTER_WORDS, filterQuery, INVOICE_FILTERS, invoiceStateWords, paymentStateWords, readInvoiceFilters, stateTone } from "@/lib/payments/invoice-list";
 import { Chip } from "@/components/ui/chip";
 import { nextChargeCell, planName, priceWords, providerName, SUBSCRIPTION_VIEW_COLUMNS, type SubscriptionView, subscriptionState } from "@/lib/payments/subscription-view";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -25,6 +28,7 @@ const INTRO = "Invoices you sent, what is owed and what came in.";
 const PAGE_SIZE = 100;
 const SUBSCRIPTIONS_SHOWN = 100; // [A]
 const TOTAL_WORDS = { draft: "Draft", due: "Due", overdue: "Overdue", received: "Received" } as const;
+const NONE_WORDS = { draft: "No drafts", due: "Nothing due", overdue: "Nothing overdue", received: "Nothing received yet" } as const;
 const METHOD_WORDS: Record<string, string> = { cash: "Cash", check: "Check", other: "Other", card: "Card", ach: "Bank transfer", wallet: "Wallet", financing: "Financing" };
 
 // The client's invoices (engine Task 34a, ghl-gaps #4): four totals (Draft, Due, Overdue, Received: a count and an amount each), a date
@@ -90,6 +94,8 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
             <a href={`${base}/export${filterQuery(filters)}`} className={buttonVariants({ variant: "outline" })} download>
               Export CSV
             </a>
+            {/* Task 98-2e: an invoice starts here too (pick the customer first); none for credit repair while it is on hold (EN7) */}
+            {client.pack_key !== "credit-repair" && <NewInvoiceButton clientId={clientId} statusOnly={isStatusOnly(client.pack_key)} />}
           </>
         }
       />
@@ -102,7 +108,12 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
           {totals.map((t) => (
             <li key={t.key} className="card flex flex-col gap-1 p-4">
               <span className="text-sm text-muted-foreground">{TOTAL_WORDS[t.key]}</span>
-              <span className="text-xl font-semibold tabular-nums">{formatMoney(t.cents)}</span>
+              {/* audit S8: nothing to count reads as words at body size, not a big $0.00 */}
+              {t.count === 0 && t.cents === 0 ? (
+                <span className="py-1 text-sm">{NONE_WORDS[t.key]}</span>
+              ) : (
+                <span className="text-xl font-semibold tabular-nums">{formatMoney(t.cents)}</span>
+              )}
               <span className="meta">
                 {t.count} {t.count === 1 ? (t.key === "received" ? "invoice paid" : "invoice") : t.key === "received" ? "invoices paid" : "invoices"}
               </span>
@@ -112,8 +123,8 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
         <p className="meta">Due and Overdue count what is still owed; Received counts what was paid. Overdue is past its due date today, {dayWords(today)}.</p>
       </section>
 
-      {/* keyed by the filters, so after "Clear filters" (a client-side navigation) the fields show what applies, not what was typed */}
-      <form key={filterQuery(filters)} aria-label="Filter invoices" action={base} method="get" className="flex flex-wrap items-end gap-3">
+      {/* Task 98-2e (S6): the filters apply as they are chosen; the dates, status and number are not personal data, so they stay in the address */}
+      <FilterForm label="Filter invoices" action={base} filtered={filtered}>
         <TextField label="Made from" id="from" type="date" defaultValue={filters.from ?? ""} />
         <TextField label="Made to" id="to" type="date" defaultValue={filters.to ?? ""} />
         <SelectField label="Status" id="status" defaultValue={filters.status ?? ""}>
@@ -125,56 +136,67 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
           ))}
         </SelectField>
         <TextField label="Number or what it is for" id="q" maxLength={40} autoComplete="off" defaultValue={filters.q} />
-        <Button type="submit" variant="secondary">
-          Apply
-        </Button>
-        {filtered && (
-          <AppLink href={base} className="self-center text-sm">
-            Clear filters
-          </AppLink>
-        )}
-      </form>
+      </FilterForm>
 
       {list.rows.length === 0 ? (
         <EmptyState icon={Receipt} title={filtered ? "No invoices match these filters" : "No invoices yet"}>
           {filtered ? "Change the dates, the status or the search, or clear the filters." : "Make one from a contact's or a deal's page."}
         </EmptyState>
       ) : (
-        <div className="card relative overflow-x-auto">
-          <table className="data-table">
-            <caption className="sr-only">Invoices, newest first</caption>
-            <thead>
-              <tr>
-                <th scope="col">Number</th>
-                <th scope="col">Customer</th>
-                <th scope="col">What it is for</th>
-                <th scope="col">Issued</th>
-                <th scope="col">Due</th>
-                <th scope="col" className="num">Total</th>
-                <th scope="col" className="num">Amount due</th>
-                <th scope="col">Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.rows.map((i) => (
-                <tr key={i.id}>
-                  <th scope="row" className="whitespace-nowrap">
-                    {i.number}
+        <div className="flex flex-col">
+          {/* Task 98-2e: a table on a wide screen, one stacked row per invoice under 768 px (number and state, then customer and amount due) */}
+          <DataList
+            caption="Invoices, newest first"
+            rows={list.rows}
+            rowKey={(i) => i.id}
+            className={page > 0 || list.more ? "rounded-b-none" : undefined}
+            columns={[
+              {
+                header: "Number",
+                phone: "title",
+                className: "whitespace-nowrap",
+                cell: (i) => (
+                  <>
+                    {/* the number opens the invoice where its actions are: its contact's Invoices */}
+                    {i.contact_id ? (
+                      <AppLink href={`/clients/${clientId}/contacts/${i.contact_id}#invoices`} className="font-semibold no-underline hover:underline">
+                        {i.number}
+                      </AppLink>
+                    ) : (
+                      <span className="font-semibold">{i.number}</span>
+                    )}
                     {i.kind === "payment_link" && <span className="meta block font-normal">Payment link</span>}
-                  </th>
-                  <td>{who(i.contacts, i.contact_id)}</td>
-                  <td className="[overflow-wrap:anywhere]">{i.description ?? ""}</td>
-                  <td className="whitespace-nowrap">{i.status === "draft" ? "Not sent" : formatDateTime(i.sent_at ?? i.created_at, client.timezone)}</td>
-                  <td className="whitespace-nowrap">{i.due_on ? dayWords(i.due_on) : "None"}</td>
-                  <td className="num">{formatMoney(i.total_cents)}</td>
-                  <td className="num">{formatMoney(["void", "uncollectible"].includes(i.status) ? 0 : Math.max(i.total_cents - i.amount_paid_cents, 0))}</td>
-                  <td>{invoiceStateWords(i, today)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  </>
+                ),
+              },
+              { header: "Customer", phone: "meta", className: "max-md:!font-normal", cell: (i) => who(i.contacts, i.contact_id) },
+              { header: "What it is for", phone: "below", className: "[overflow-wrap:anywhere] max-md:text-sm max-md:text-muted-foreground", cell: (i) => i.description ?? "" },
+              { header: "Issued", phone: "hide", className: "whitespace-nowrap", cell: (i) => (i.status === "draft" ? "Not sent" : formatDateTime(i.sent_at ?? i.created_at, client.timezone)) },
+              { header: "Due", phone: "hide", className: "whitespace-nowrap", cell: (i) => (i.due_on ? dayWords(i.due_on) : "None") },
+              { header: "Total", phone: "hide", num: true, cell: (i) => formatMoney(i.total_cents) },
+              {
+                header: "Amount due",
+                phone: "meta",
+                num: true,
+                unit: "due",
+                cell: (i) => formatMoney(["void", "uncollectible"].includes(i.status) ? 0 : Math.max(i.total_cents - i.amount_paid_cents, 0)),
+              },
+              {
+                header: "Status",
+                phone: "aside",
+                cell: (i) => {
+                  const words = invoiceStateWords(i, today);
+                  return (
+                    <Chip dot tone={stateTone(words)}>
+                      {words}
+                    </Chip>
+                  );
+                },
+              },
+            ]}
+          />
           {(page > 0 || list.more) && (
-            <nav aria-label="Pages" className="flex items-center gap-4 border-t px-4 py-3 text-sm">
+            <nav aria-label="Pages" className="card flex items-center gap-4 rounded-t-none border-t-0 px-4 py-3 text-sm">
               {page > 0 && <AppLink href={`${base}${filterQuery(filters, { page: String(page) })}`} rel="prev">Previous page</AppLink>}
               <span>Page {page + 1}</span>
               {list.more && <AppLink href={`${base}${filterQuery(filters, { page: String(page + 2) })}`} rel="next">Next page</AppLink>}
@@ -230,7 +252,9 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
       <section aria-labelledby="transactions-title" className="flex flex-col gap-2">
         <h2 id="transactions-title" className="section-title">Transactions</h2>
         {payments.length === 0 ? (
-          <p className="meta">No payments{filters.from || filters.to ? " in these dates" : " yet"}.</p>
+          <EmptyState icon={Banknote} title={filters.from || filters.to ? "No payments in these dates" : "No payments yet"}>
+            Card payments, pay links paid and payments you record show here, with any refunds.
+          </EmptyState>
         ) : (
           <div className="card relative overflow-x-auto">
             <table className="data-table">

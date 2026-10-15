@@ -303,6 +303,75 @@ test.describe.serial("find your way", () => {
     }
   });
 
+  // Task 98-2: the daily client pages. Each passes axe at 1440 and 390 and never scrolls sideways at 390; on a phone the top bar says the
+  // page's title over the client's name (S11). The contact page's first action is Send a message and Delete is only in ⋮; the deal page
+  // shows where the deal is before any form; a board card has no select; Payments has New invoice and its states as chips.
+  test("client pages (98-2): headers, phone bar title, no sideways scroll at 390, axe at 1440 and 390", async ({ page }) => {
+    test.setTimeout(240_000);
+    await loginWithMfa(page);
+    const contactId = localQuery<{ id: number }>(`select id from public.contacts where client_id = ${clientId} and first_name = 'Marcus'`)[0]!.id;
+    const dealId = localQuery<{ id: number }>(`select id from public.opportunities where client_id = ${clientId} and name = 'Marcus web lead'`)[0]!.id;
+    const pages: [string, string][] = [
+      [`/clients/${clientId}/contacts`, "Contacts"],
+      [`/clients/${clientId}/contacts/${contactId}`, "Marcus Lindqvist"],
+      [`/clients/${clientId}/opportunities/${dealId}`, "Marcus web lead"],
+      [`/clients/${clientId}/pipelines`, "Deals"],
+      [`/clients/${clientId}/invoices`, "Payments"],
+    ];
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      for (const [path, title] of pages) {
+        await page.goto(path);
+        await hydrated(page);
+        await expect(page.locator('[data-slot="page-header"]').getByRole("heading", { level: 1 }), path).toHaveText(title);
+        if (width === 390) {
+          expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(390);
+          const bar = page.getByRole("banner");
+          await expect(bar.locator('[data-slot="bar-title"]'), path).toHaveText(title);
+          await expect(bar.locator('[data-slot="bar-client"]'), path).toHaveText(CLIENT);
+        }
+        await axe(page);
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(pages[1]![0]);
+    await hydrated(page);
+    await expect(page.locator('[data-slot="page-header"]').getByRole("button").first()).toHaveText("Send a message");
+    await expect(page.getByRole("button", { name: "Delete contact" })).toHaveCount(0);
+    await page.goto(pages[2]![0]);
+    await expect(page.getByRole("region", { name: "Where this deal is" })).toContainText(/^Now: /);
+    await page.goto(pages[3]![0]);
+    await hydrated(page);
+    await expect(page.getByRole("region", { name: "New Lead", exact: true }).getByRole("listitem").first().getByRole("combobox")).toHaveCount(0);
+    expect(await page.locator("main").innerText()).not.toMatch(/opportunit/i);
+
+    // New deal: a new contact typed in the dialog, the deal saved in this pipeline
+    await page.getByRole("button", { name: "New deal" }).click();
+    const dialog = page.getByRole("dialog", { name: "New deal" });
+    await expect(dialog.getByLabel("Find a contact")).toBeFocused();
+    await dialog.getByRole("radio", { name: "A new contact" }).check();
+    await dialog.getByLabel("First name").fill("Nadia");
+    await dialog.getByLabel("Last name").fill("Board");
+    await dialog.getByLabel("Deal name").fill("Board-made deal");
+    await axe(page);
+    await dialog.getByRole("button", { name: "Add deal" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("status").filter({ hasText: "Added Board-made deal." })).toBeVisible();
+    await expect(page.getByRole("button", { name: "New deal" })).toBeFocused();
+    await expect(page.getByRole("region", { name: "New Lead", exact: true }).getByRole("listitem").filter({ hasText: "Board-made deal" })).toContainText("Nadia Board");
+
+    // New invoice on Payments: choose the customer, then the invoice editor opens
+    await page.goto(pages[4]![0]);
+    await hydrated(page);
+    await page.getByRole("button", { name: "New invoice" }).click();
+    const pick = page.getByRole("dialog", { name: "New invoice" });
+    await pick.getByLabel("Find a contact").fill("Marcus");
+    await pick.getByRole("radio", { name: /^Marcus Lindqvist/ }).check();
+    await pick.getByRole("button", { name: "Continue" }).click();
+    await expect(page.getByRole("dialog", { name: "New invoice" }).getByLabel("Line 1: what it is")).toBeFocused();
+    await page.keyboard.press("Escape");
+  });
+
   test("axe: Home and the workflows list", async ({ page }) => {
     await loginWithMfa(page);
     for (const path of [`/clients/${clientId}`, `/clients/${clientId}/workflows`]) {
