@@ -1198,3 +1198,4 @@ Task 48: N1, N2 fixed (a8bd1cc8; int 587, e2e connections 13/13). Task 48: compl
 Task 71: brief written; implementer dispatched (lane 1).
 Task 71: implementer DONE_WITH_CONCERNS (83473767, 3ae492fe, 21bb5d2a; task-71-report.md; test:db 5610, unit 5151, int 589, e2e 106). Carry → Task 36: add estimate.accepted to scoring kinds. Review dispatched.
 Task 34b: fix round 1 DONE (d6b834f9, e7f55cd2; task-34b-fix-1-report.md; test:db 5637, unit 5145, int 581, full e2e 363/364 — partners.spec:746 focus-after-Escape under load, passes alone 5/5). Carry → Task 92: partners.spec:746 send-to-all focus test flake. Scoped re-review dispatched.
+Task 34b: re-review 1 Approved (task-34b-re-review-1.md). Carry → Task 92: N-1, N-2, N-3. Task 34b: complete (feat/lane2e pushed at e7f55cd2; migrations 20261015062201 + 20261015074739, re-stamp at cherry-pick if lane 1 lands later ones — Task 71's 075808 is later, so yes). Task 35: brief written; implementer dispatched (lane 2).
