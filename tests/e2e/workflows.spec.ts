@@ -2095,7 +2095,7 @@ test.describe.serial("workflows", () => {
     await axe(page);
     // every preview open
     for (const preview of await page.getByRole("button", { name: /^Preview: / }).all()) await preview.click();
-    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(13); // a client on no pack: every pack's templates but the agency's billing one (95-3 review m7)
+    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(14); // a client on no pack: every pack's templates but the agency's billing one (95-3 review m7); Task 33 added the review reply
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(page);
     codeFree(await page.locator("main").innerText());

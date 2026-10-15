@@ -318,7 +318,7 @@ test.describe.serial("client settings and packs", () => {
     await expect(card("HVAC")).not.toContainText(INTERNAL_PACK_LABEL);
     await expect(card("HVAC").getByRole("link", { name: "Use this setup of HVAC" })).toBeVisible();
 
-    await page.goto("/packs/funding/5"); // Task 93 bumped every pack (EN64)
+    await page.goto("/packs/funding/6"); // Task 93 bumped every pack (EN64); Task 94b took funding to v6
     await expect(page.getByRole("heading", { level: 1, name: "Funding brokerage setup" })).toBeVisible();
     await expect(page.getByText(INTERNAL_PACK_LABEL, { exact: true })).toBeVisible();
     await expect(page.getByText(`${PACK_HELP.page} ${PACK_HELP.internal}`, { exact: true })).toBeVisible();
