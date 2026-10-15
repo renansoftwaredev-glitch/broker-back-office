@@ -52,7 +52,8 @@ test.describe.serial("monthly results", () => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}`);
     await page.getByRole("link", { name: "Last month's results" }).click();
-    await expect(page.getByRole("heading", { level: 1, name: "Results" })).toBeVisible();
+    // the dev server builds the page on its first visit: give that one load the time a cold build takes
+    await expect(page.getByRole("heading", { level: 1, name: "Results" })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Results", exact: true })).toHaveAttribute("aria-current", "page");
     await expect(page.getByText(`What Trifecta did for ${CLIENT} in ${monthWords(month)}, counted from your own records.`)).toBeVisible();
     await expect(page.getByLabel("Month", { exact: true })).toHaveValue(month);
