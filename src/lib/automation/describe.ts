@@ -225,6 +225,10 @@ export const REASON_TEXT: Record<string, string> = {
   RESEND_SUPPRESSED: "Resend has this address on its own block list",
   RESEND_COMPLAINED: "the contact marked the email as spam, so marketing email to them stopped",
   EMAIL_BOUNCED: "email to this address bounced before, so it is not emailed again until the address changes",
+  // the monthly results email (Task 91): why one was not sent to an owner
+  NOT_OWNER: "this person is no longer an owner of the agency",
+  UNSUBSCRIBED: "this person turned the email off",
+  CLIENT_CLOSED: "the client is deleted or not active",
   // appointments and Google Calendar (Task 22)
   NO_APPOINTMENT: "there is no upcoming appointment to work from",
   APPOINTMENT_CLOSED: "the appointment was cancelled or is already over",
