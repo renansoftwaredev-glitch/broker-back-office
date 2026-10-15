@@ -1937,6 +1937,9 @@ export async function connectCalendly(input: { client_id: number; token: string 
         if (marked.error) console.error("calendly: not marked", { code: `DB_${marked.error.code}`, clientId: client });
         return failed(failure, "webhook not made", refused ? CALENDLY_NO_WEBHOOK : CALENDLY_NO_ANSWER);
       }
+      // re-review N1: the daily check runs within a minute, so a kept webhook that is no longer active is said at once
+      const soon = await db.update("connections", { next_poll_at: new Date().toISOString() }).eq("provider", "calendly");
+      if (soon.error) console.error("calendly: check not brought forward", { code: `DB_${soon.error.code}`, clientId: client });
       return failed(failure, "webhook not made", failure instanceof ProviderError && failure.status === 403 ? CALENDLY_NO_WEBHOOK_KEPT : CALENDLY_NO_ANSWER);
     }
     const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: JSON.stringify({ token: data.token, signingKey, webhook }) });

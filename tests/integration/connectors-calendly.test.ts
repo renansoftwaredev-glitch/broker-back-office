@@ -330,6 +330,13 @@ test("the daily check marks a webhook Calendly disabled or deleted, and a token 
   expect(await connectionOf(s.c)).toMatchObject({ status: "invalid", last_error_code: "CALENDLY_TOKEN_REVOKED" });
   expect(CALENDLY_INVALID_WORDS.CALENDLY_TOKEN_REVOKED).toBe("Calendly no longer accepts the saved token. Make a new one and connect again.");
   calendly.accounts.set(s.account.token, s.account);
+
+  // re-review N2: a 403 (the token lost its permission) is read the same way
+  expect(await connect(s.c, s.account.token)).toMatchObject({ ok: true });
+  await due();
+  calendly.failNext.push(403);
+  await tick();
+  expect(await connectionOf(s.c)).toMatchObject({ status: "invalid", last_error_code: "CALENDLY_TOKEN_REVOKED" });
 });
 
 // Fix round 1, I3: Calendly always gives an email; the number is anyone's typing on a public page, so it never picks the contact
@@ -362,6 +369,8 @@ test("a reconnect that Calendly refuses leaves the working webhook in place", as
   expect(await connect(s.c, free.token)).toMatchObject({ ok: false });
   expect(s.account.webhooks).toEqual([working]);
   expect(await connectionOf(s.c)).toMatchObject({ status: "connected", last_error_code: null }); // still working, so not marked
+  // re-review N1: the daily check runs within a minute, to confirm the webhook kept is still active
+  expect(Date.parse((await connectionOf(s.c))!.next_poll_at!)).toBeLessThanOrEqual(Date.now());
   // another paid account: the new webhook is made, and only then is the old one removed
   const other = calendly.addAccount();
   expect(await connect(s.c, other.token)).toMatchObject({ ok: true });

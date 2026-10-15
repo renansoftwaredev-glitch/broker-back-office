@@ -108,7 +108,7 @@ export async function calendlySecret(db: ScopedDb, clientId: number): Promise<Ca
 /**
  * Our webhook as Calendly has it now, once a day (with up to an hour's jitter), as Twilio's daily account check: Calendly disables a
  * webhook after 24 hours of failed deliveries and tells no one (webhook-errors page), and an owner can delete it or the token in Calendly.
- * A webhook that is not active or is gone is CALENDLY_WEBHOOK_DISABLED; a token Calendly no longer takes is CALENDLY_TOKEN_REVOKED. Both
+ * A webhook that is not active or is gone is CALENDLY_WEBHOOK_DISABLED; a token Calendly no longer takes (401, or 403) is CALENDLY_TOKEN_REVOKED. Both
  * are "auth" failures (401), so run.ts marks the connection invalid and the card says what to do. Anything else (Calendly down, a 429)
  * leaves the connection as it is, and the next check is a day later.
  */
@@ -124,7 +124,8 @@ export const calendlyWebhookPoll: PollSpec = {
     try {
       state = (await resource(await providerFetch("calendly", `${base()}/webhook_subscriptions/${uuid}`, { method: "GET", headers: headers(saved.token) }))).state;
     } catch (error) {
-      if (error instanceof ProviderError && error.status === 401) throw new ProviderError("CALENDLY_TOKEN_REVOKED", 401, true, null);
+      // a token deleted (401) or one that lost its permission (403, re-review N2)
+      if (error instanceof ProviderError && (error.status === 401 || error.status === 403)) throw new ProviderError("CALENDLY_TOKEN_REVOKED", 401, true, null);
       if (error instanceof ProviderError && error.status === 404) state = "gone";
       else throw error;
     }
