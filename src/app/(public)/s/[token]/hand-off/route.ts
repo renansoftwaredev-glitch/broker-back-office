@@ -10,6 +10,8 @@ const CONTROL_BUT_LINES = /(?![\t\n\r])\p{Cc}/u; // a reason keeps its line brea
 // as the database checks it: ASCII-printable only, so no address only looks like another one
 const EMAIL = /^[!-~]{1,320}$/;
 const EMAIL_SHAPE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+// the name opens the email the business sends to the new person ("Hello <name>,"): a person's name, never a link or an address
+const NOT_A_NAME = /:\/\/|www\.|@|</i;
 
 // "Someone else should sign this" (Task 87, EN175): the signer whose turn it is hands their place to another person, with why. The
 // database checks the turn, the person (not already on the document, not on the business's team), a partner's own document and the 3 [A]
@@ -28,7 +30,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     const name = String(form.get("name") ?? "").trim();
     const email = String(form.get("email") ?? "").trim();
     const reason = String(form.get("reason") ?? "").trim();
-    if (!name || name.length > 200 || CONTROL.test(name) || !EMAIL.test(email) || !EMAIL_SHAPE.test(email) || !reason || reason.length > 500 || CONTROL_BUT_LINES.test(reason)) {
+    if (!name || name.length > 200 || CONTROL.test(name) || NOT_A_NAME.test(name) || !EMAIL.test(email) || !EMAIL_SHAPE.test(email) || !reason || reason.length > 500 || CONTROL_BUT_LINES.test(reason)) {
       return signerAnswer(request, token, { error: "HAND" }, 400);
     }
     const next = newLinkToken();

@@ -166,6 +166,10 @@ test("a refused hand-off says why, and the link still works", async () => {
   const blank = await handOff(robin, { name: "Jo Lane", email: "not an address", reason: "x" });
   expect(blank.status).toBe(400);
   expect(await blank.json()).toEqual({ error: "HAND" });
+  // the name opens the email to the new person: never a link or an address
+  for (const name of ["Click https://example.test/x", "see www.example.test", "jo@example.com"]) {
+    expect(await (await handOff(robin, { name, email: JO, reason: "x" })).json()).toEqual({ error: "HAND" });
+  }
   // a form post without a script comes back to the page with the reason, where the form opens again
   const page = await handOff(robin, { name: "Jo Lane", email: JO, reason: "" }, false);
   expect(page.status).toBe(303);
