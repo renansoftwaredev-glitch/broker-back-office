@@ -85,3 +85,15 @@ Fixed: I-1 (no deposit link when the deal already has money in; the run ends, sa
 Tests (after db reset + seed:packs + demo:seed): pgTAP 5691/116 PASS; unit 5154/219 PASS; integration 590/65 PASS; typecheck and lint clean (1 warning in untracked .superpowers mock), build OK, gen:types no diff; e2e payments+invoices+funding-money+funding-hq+partners+workflows+design 123/123; screenshots re-shot; demo:reset done. New tests seen failing first: 5 pgTAP, 1 unit, 4 integration.
 
 Packs: job-estimate, hvac, plumbing, roofing 6 → 7; seed:packs needed.
+
+## After re-review 1 (Approved): N-1, N-2, N-3
+Commit 1e349a35. New migration `20261015110549_invoice_void_after_installments.sql`: `public.invoice_void` re-created from its newest
+body (20261014070602), grants restated, no overload. Re-stamp it with the other five lane-2 migrations, in order.
+- N-1: an invoice already voided by its payments answers true to `invoice_void` and is audited `invoice.void` once, in the member's name.
+- N-2: `sendInvoice` and `markInvoiceSent` refuse a repeat draft whose first due date is before the client's today, before any provider
+  call: "The first due date has passed. Change it, then send."
+- N-3: `deal_balance` leaves out late fees (`parent_invoice_id is not null`) from what the deal collected.
+- Tests seen failing first: pgTAP +3 (57 in the file), integration +2 ("a repeat whose first due date has passed is not sent until it is
+  changed", "the deal's balance leaves out late fees").
+- Run: pgTAP 5694/116 PASS; unit 5154/219 PASS; integration 592/65 PASS; typecheck clean; lint 0 errors (1 warning in the untracked
+  .superpowers mock); gen:types no diff; e2e invoices + payments 17/17; demo:reset done.
