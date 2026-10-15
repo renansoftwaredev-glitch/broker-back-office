@@ -623,6 +623,7 @@ test.describe.serial("partner portal", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await recorded.getByRole("button", { name: "Void the payout" }).click();
     await expect(recorded).toContainText("Voided");
+    await expect(page.getByText("Payout of $250.00 to Northgate Growth recorded.")).toHaveCount(0); // re-review n1: no banner for a voided payout
     await expect(recorded).toContainText("The check bounced");
     await expect(payouts).toContainText(`Paid in ${new Date().getFullYear()}: $0.00`);
     await expect(ready).toContainText("Ready for payouts");

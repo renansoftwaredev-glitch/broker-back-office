@@ -76,7 +76,7 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
     .filter((p) => p.lines.length > 0);
   const sum = (ls: { amount_cents: number }[]) => ls.reduce((s, l) => s + l.amount_cents, 0);
   const business = (l: (typeof lines)[number]) => lineName({ kind: l.kind, business: l.referrals?.business_name ?? null });
-  const justPaid = payouts.find((p) => p.id === paidId);
+  const justPaid = payouts.find((p) => p.id === paidId && !p.voided_at); // a payout voided since says nothing (re-review n1)
   // paid fees of an earning partner's referral with no live line: a claim credited later, Earns commission switched on later, or a line
   // cancelled by mistake (catch-up, fix round 1)
   const earning = new Map(partners.filter((p) => p.earns_commission).map((p) => [p.id, p.name]));
