@@ -3,6 +3,8 @@ import { AppLink } from "@/components/app-link";
 import { PageHeader } from "@/components/page-header";
 import { ContactAppointments } from "@/components/contact-appointments";
 import { InvoiceList, type InvoiceRecord } from "@/components/invoice-list";
+import { SubscriptionList } from "@/components/subscription-list";
+import { SUBSCRIPTION_VIEW_COLUMNS, type SubscriptionView } from "@/lib/payments/subscription-view";
 import { INVOICE_LIST_COLUMNS, withPlanRows } from "@/lib/payments/plan-rows";
 import { isStatusOnly } from "@/lib/automation/content";
 import { ContactAutomations } from "@/components/contact-automations";
@@ -69,7 +71,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   );
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions] = await Promise.all([
     getClient(clientId),
     getUserId(),
     contactRead,
@@ -96,7 +98,10 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     supabase.from("contact_scores").select("score").match({ ...mine, contact_id: contactId }).maybeSingle(),
     supabase.from("score_events").select("id, event_kind, points, created_at").match({ ...mine, contact_id: contactId }).order("id", { ascending: false }).limit(SCORE_REASONS + 1),
     supabase.from("scoring_rules").select("id").match({ ...mine, enabled: true }).limit(1),
+    // Task 37: their subscriptions at the payment provider (money data, the same rule)
+    supabase.from("subscriptions").select(SUBSCRIPTION_VIEW_COLUMNS).match({ ...mine, contact_id: contactId }).order("id", { ascending: false }),
   ]);
+  const subscriptionRows = rows(subscriptions, "load the subscriptions") as SubscriptionView[];
   const contact = row(contactResult, "load the contact") ?? notFound();
   // Task 35: the installments and repeating invoices behind the listed invoices
   const invoiceRows = await withPlanRows(supabase, rows(invoices, "load the invoices") as InvoiceRecord[] /* lines, discount and taxes: jsonb the database checks (invoices_money_guard) */);
@@ -341,6 +346,18 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
               </Collapsible>
             )}
           </Section>
+
+          {subscriptionRows.length > 0 && (
+            <Section id="subscriptions" title="Subscriptions">
+              <SubscriptionList
+                subscriptions={subscriptionRows}
+                firstName={contact.first_name}
+                timeZone={client.timezone}
+                canSee={!isStatusOnly(client.pack_key) || clientPowers.money}
+                admin={clientPowers.admin}
+              />
+            </Section>
+          )}
 
           <Section id="opportunities" title="Opportunities">
             {opportunityRows.length === 0 ? (

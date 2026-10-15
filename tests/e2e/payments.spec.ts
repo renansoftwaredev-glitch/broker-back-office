@@ -9,7 +9,7 @@ import { ANET_MOCK_PORT, GOOGLE_MOCK_PORT, GOOGLE_TEST_CLIENT, RESEND_MOCK_PORT,
 import { type Credentials, hydrated, loginWithMfa } from "./helpers";
 import {
   addContact, connectGoogleWithToken, connectionOf, connectStripeAccount, createMember, createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, enrollTotp, paymentDefault,
-  seedInvoicedDeals, seedProviderInvoice, seedSigningSender,
+  seedInvoicedDeals, seedProviderInvoice, seedSigningSender, seedSubscription,
 } from "./users";
 
 // Invoices and payments by hand (engine Task 24). This spec's own owner and staff member (each with a TOTP factor of their own) join the
@@ -311,6 +311,47 @@ test.describe.serial("payments", () => {
     } finally {
       await anet.close();
     }
+  });
+
+  // Task 37: a subscription at the client's Stripe account shows on its contact's page and on Payments, apart from repeating invoices; the
+  // owner cancels it at the end of the paid period in two clicks, after a confirm in words, and Stripe is asked once
+  test("an owner cancels a subscription at the end of its paid period, after a confirm in words", async ({ page }) => {
+    stripe.connected.add(ACCOUNT);
+    const sub = "sub_e2epayments0001";
+    stripe.subscriptions.set(sub, { id: sub, object: "subscription", customer: "cus_e2e_subscriber", status: "active", account: ACCOUNT, description: "Gold membership", items: [{ ...stripe.item({}, 4_900), current_period_end: Math.floor(Date.now() / 1000) + 20 * 86_400, quantity: 1 }] });
+    const contactId = await addContact(clientId, "Mara", "Quinn", "mara.quinn@example.test");
+    await seedSubscription(clientId, "mara.quinn@example.test", sub);
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/contacts/${contactId}`);
+    const region = page.getByRole("region", { name: "Subscriptions" });
+    await expect(region).toContainText("Gold membership");
+    await expect(region).toContainText("Active");
+    await expect(region).toContainText(/\$49\.00 a month · Stripe · renews /);
+    await expect(region).toContainText("Repeating invoices are different");
+    await axe(page);
+    await region.getByRole("button", { name: "Cancel subscription: Gold membership" }).click(); // 1
+    const form = region.getByRole("form", { name: "Cancel Gold membership" });
+    await expect(form.getByText("When should Mara's Gold membership end?")).toBeFocused();
+    await expect(form.getByRole("radio", { name: /At the end of the paid period/ })).toBeChecked();
+    await expect(form).toContainText("Mara keeps it until then. Stripe charges nothing more.");
+    await axe(page);
+    // Keep it changes nothing and gives focus back
+    await form.getByRole("button", { name: "Keep it" }).click();
+    await expect(region.getByRole("button", { name: "Cancel subscription: Gold membership" })).toBeFocused();
+    await region.getByRole("button", { name: "Cancel subscription: Gold membership" }).click();
+    await region.getByRole("button", { name: "Cancel subscription", exact: true }).click(); // 2
+    await expect(region.getByRole("status")).toContainText("Gold membership ends on");
+    await expect(region.getByRole("status")).toBeFocused();
+    await expect(region).toContainText(/Ends [A-Z][a-z]{2} \d{1,2}/);
+    await expect(region).toContainText("no charge after");
+    expect(stripe.requests.filter((r) => r.method === "POST" && r.path === `/v1/subscriptions/${sub}`)).toHaveLength(1);
+    expect(stripe.subscriptions.get(sub)!.cancel_at_period_end).toBe(true);
+    // Payments lists it with its customer, apart from the invoices
+    await open(page, `/clients/${clientId}/invoices`);
+    const table = page.getByRole("table", { name: "Subscriptions, running first" });
+    await expect(table.getByRole("row", { name: /Mara Quinn/ })).toContainText("Gold membership");
+    await expect(table.getByRole("row", { name: /Mara Quinn/ })).toContainText("$49.00 a month");
+    await axe(page);
   });
 
   // EN28 16: one button and a confirm; the card then says in one sentence what to check at Google

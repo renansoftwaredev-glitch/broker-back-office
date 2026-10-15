@@ -1720,3 +1720,15 @@ export async function setAlertClient(clientId: number | null, withSender = true)
   must(await db.from("agencies").update({ alert_client_id: clientId }).eq("id", agency.id).select("id"), "set the alert client");
   return agency.alert_client_id;
 }
+
+// Task 37: a subscription at the client's Stripe account, as the connected-accounts webhook mirrors it (subscription_from_provider), for
+// the contact with that email: active, $49.00 a month, renewing in 20 days. Returns the mirrored row's id.
+export async function seedSubscription(clientId: number, email: string, providerId: string, description = "Gold membership"): Promise<number> {
+  const { data, error } = await adminClient().rpc("subscription_from_provider", {
+    p_client_id: clientId, p_provider: "stripe", p_subscription_id: providerId, p_customer_id: "cus_e2e_subscriber", p_email: email, p_status: "active",
+    p_description: description, p_amount_cents: 4_900, p_interval: "month", p_interval_count: 1, p_next_charge_at: new Date(Date.now() + 20 * 86_400_000).toISOString(),
+    p_trial_ends_at: null as unknown as string, p_cancel_at_period_end: false, p_canceled_at: null as unknown as string,
+  });
+  if (error) throw error;
+  return data as number;
+}

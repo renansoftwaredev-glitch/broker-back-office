@@ -13,6 +13,8 @@ import { positiveInt } from "@/lib/ids";
 import { formatMoney } from "@/lib/money";
 import { PROVIDER_NAMES, isPaymentProvider } from "@/lib/payments/capabilities";
 import { FILTER_WORDS, filterQuery, INVOICE_FILTERS, invoiceStateWords, paymentStateWords, readInvoiceFilters } from "@/lib/payments/invoice-list";
+import { Chip } from "@/components/ui/chip";
+import { nextChargeCell, planName, priceWords, providerName, SUBSCRIPTION_VIEW_COLUMNS, type SubscriptionView, subscriptionState } from "@/lib/payments/subscription-view";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
 
@@ -21,6 +23,7 @@ export const metadata = { title: "Payments" };
 const INTRO = "Invoices you sent, what is owed and what came in.";
 
 const PAGE_SIZE = 100;
+const SUBSCRIPTIONS_SHOWN = 100; // [A]
 const TOTAL_WORDS = { draft: "Draft", due: "Due", overdue: "Overdue", received: "Received" } as const;
 const METHOD_WORDS: Record<string, string> = { cash: "Cash", check: "Check", other: "Other", card: "Card", ach: "Bank transfer", wallet: "Wallet", financing: "Financing" };
 
@@ -28,7 +31,8 @@ const METHOD_WORDS: Record<string, string> = { cash: "Cash", check: "Check", oth
 // range, a status filter and a search on the number or what it is for (the filters are in the address; no customer data is), the
 // invoices and payment links newest first, an export of the same list as CSV, and the payments in the range with their refunds. A
 // funding or credit-repair client's money is for owners, admins and staff with the money permission only (EN10): anyone else reads a
-// sentence. Each invoice's actions are on its contact's page.
+// sentence. Each invoice's actions are on its contact's page. Task 37: the subscriptions at the payment provider (not repeating invoices),
+// running ones first; each is cancelled on its customer's page.
 export default async function InvoicesPage({ params, searchParams }: PageProps<"/clients/[clientId]/invoices">) {
   const clientId = parseId((await params).clientId);
   const query = await searchParams;
@@ -47,11 +51,25 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
 
   const supabase = await createServerSupabase();
   const today = localDate(new Date(), client.timezone);
-  const [totals, list, payments] = await Promise.all([
+  const [totals, list, payments, subscriptionsRead] = await Promise.all([
     loadInvoiceTotals(supabase, clientId, filters),
     loadInvoices(supabase, clientId, client.timezone, today, filters, { offset: page * PAGE_SIZE, limit: PAGE_SIZE }),
     loadTransactions(supabase, clientId, client.timezone, filters),
+    // Task 37: subscriptions at the payment provider, running ones first (row-level security applies the money rule, EN10)
+    supabase
+      .from("subscriptions")
+      .select(`${SUBSCRIPTION_VIEW_COLUMNS}, contacts(first_name, last_name, email, phone)`)
+      .eq("client_id", clientId)
+      .order("canceled_at", { ascending: false, nullsFirst: true }) // the ones never cancelled first, so the cap keeps them
+      .order("id", { ascending: false })
+      .limit(SUBSCRIPTIONS_SHOWN),
   ]);
+  if (subscriptionsRead.error) throw new Error(`could not load the subscriptions: ${subscriptionsRead.error.code}`);
+  // running, then ending at the period's end, then cancelled; by the next charge inside each
+  const rank = (sub: SubscriptionView) => (sub.status === "canceled" ? 2 : sub.cancel_at_period_end ? 1 : 0);
+  const subscriptions = ((subscriptionsRead.data ?? []) as (SubscriptionView & { contacts: Parameters<typeof contactName>[0] | null })[]).sort(
+    (a, b) => rank(a) - rank(b) || (a.next_charge_on ?? "9999").localeCompare(b.next_charge_on ?? "9999") || b.id - a.id,
+  );
   const filtered = Boolean(filters.from || filters.to || filters.status || filters.q);
   const who = (person: Parameters<typeof contactName>[0] | null, contactId: number | null) =>
     person && contactId ? <AppLink href={`/clients/${clientId}/contacts/${contactId}#invoices`}>{contactName(person)}</AppLink> : "No contact";
@@ -163,6 +181,50 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
             </nav>
           )}
         </div>
+      )}
+
+      {subscriptions.length > 0 && (
+        <section aria-labelledby="subscriptions-title" className="flex flex-col gap-2">
+          <h2 id="subscriptions-title" className="section-title">Subscriptions</h2>
+          <p className="meta">Plans at your payment provider, which charges the saved card. Cancel one on its customer&apos;s page. Repeating invoices are in the list above.</p>
+          <div className="card relative overflow-x-auto">
+            <table className="data-table">
+              <caption className="sr-only">Subscriptions, running first</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Customer</th>
+                  <th scope="col">Plan</th>
+                  <th scope="col" className="num">Amount</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Next charge</th>
+                  <th scope="col">Provider</th>
+                </tr>
+              </thead>
+              <tbody>
+                {subscriptions.map((sub) => {
+                  const state = subscriptionState(sub);
+                  return (
+                    <tr key={sub.id}>
+                      <th scope="row" className="font-normal">
+                        {sub.contacts && sub.contact_id ? <AppLink href={`/clients/${clientId}/contacts/${sub.contact_id}#subscriptions`}>{contactName(sub.contacts)}</AppLink> : "No contact"}
+                      </th>
+                      <td className="[overflow-wrap:anywhere]">{planName(sub)}</td>
+                      <td className="num whitespace-nowrap">{priceWords(sub)}</td>
+                      <td>
+                        <Chip tone={state.tone} dot>
+                          {state.words}
+                        </Chip>
+                      </td>
+                      <td className="whitespace-nowrap">{nextChargeCell(sub)}</td>
+                      <td>{providerName(sub.provider)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {subscriptions.length === SUBSCRIPTIONS_SHOWN && <p className="meta">Showing {SUBSCRIPTIONS_SHOWN}. Each customer&apos;s page lists all of theirs.</p>}
+        </section>
       )}
 
       <section aria-labelledby="transactions-title" className="flex flex-col gap-2">
