@@ -359,6 +359,29 @@
       display: none;
     }
   }
+  /* Task 98-2a: a row whose name link carries `row-link` is a link as a whole (the link's box stretches over the row; the name stays the
+     link's only words). Bold names, underlined on hover only, as the workflows list draws them. */
+  .data-list tbody tr:has(.row-link) {
+    position: relative;
+    cursor: pointer;
+  }
+  .row-link {
+    font-weight: 600;
+    text-underline-offset: 4px;
+    outline: none;
+    &:hover {
+      text-decoration-line: underline;
+    }
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+    }
+    &:focus-visible::after {
+      outline: 2px solid var(--ring);
+      outline-offset: -2px;
+    }
+  }
   /* A page with a button pinned to the bottom of a phone screen keeps its last line clear of it (Task 98-1). */
   @media (width < 48rem) {
     main:has([data-pinned-bar]) {

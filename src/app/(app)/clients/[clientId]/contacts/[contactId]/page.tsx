@@ -1,6 +1,8 @@
+import { Mail, Phone } from "lucide-react";
+import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AppLink } from "@/components/app-link";
-import { PageHeader } from "@/components/page-header";
+import { ContactHeader } from "@/components/contact-header";
+import { Chip } from "@/components/ui/chip";
 import { ContactAppointments } from "@/components/contact-appointments";
 import { InvoiceList, type InvoiceRecord } from "@/components/invoice-list";
 import { SubscriptionList } from "@/components/subscription-list";
@@ -12,8 +14,7 @@ import { ContactDnd } from "@/components/contact-dnd";
 import { ContactScore } from "@/components/contact-score";
 import { ConsentForm, NoteForm, TaskForm, TimezoneForm } from "@/components/contact-forms";
 import { appointmentRows, Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
-import { DeleteContactButton } from "@/components/delete-contact-button";
-import { EditContact } from "@/components/edit-contact";
+import { EditContactForm } from "@/components/edit-contact";
 import { AuthorizationsGiven } from "@/components/funding/link-panel";
 import { ReadinessCard } from "@/components/funding/readiness-card";
 import { VaultPanel } from "@/components/funding/vault-panel";
@@ -34,7 +35,7 @@ import { loadReadiness } from "@/lib/data/readiness";
 import { getClientTeam } from "@/lib/data/team";
 import { customFormValue, toFieldDefs } from "@/lib/fields/form";
 import { addressLines, contactName, formatPhone } from "@/lib/contacts/phone";
-import { dayWords, formatDateTime, formatMoney } from "@/lib/format";
+import { dayWords, formatDateTime, formatMoney, humanize } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { EXCLUDED_KINDS } from "@/lib/signing/disclosure";
 import { CONTACT_ZONES, NO_CONTACT_ZONE } from "@/lib/time";
@@ -43,6 +44,7 @@ import { type ValueKind, type VaultClass, vaultActor } from "@/lib/vault/files";
 export const metadata = { title: "Contact" };
 
 const TIMELINE_LIMIT = 100;
+const TIMELINE_SHOWN = 10; // Task 98-2b: the newest 10 show; the rest open behind "Show N earlier entries"
 const SCORE_REASONS = 20;
 const CHANNEL = { sms: "Text message", email: "Email", voice: "Voice call" } as const;
 
@@ -154,38 +156,110 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     custom: Object.fromEntries(fieldDefs.map((def) => [def.key, customFormValue(def.type, custom[def.key])])),
   };
 
-  // Three columns from 1400 px wide (316 px, flexible, 328 px), one column below that: the contact's record (details, fields, consent),
-  // then the timeline, then the work on it (tasks, deals). The DOM order is the visual order and the focus order.
+  // Task 98-2b: the header holds what people come to do (Send a message, Add note, New task) and ⋮ (Edit contact, Change time zone, Delete
+  // contact). Two columns from 1280 px wide: the person on the left (details, contact rules, score, fields, and the funding record), the work
+  // on the right (activity, tasks, deals, invoices and the rest); one column below that. The DOM order is the visual order and the focus order.
+  const canPay = !isStatusOnly(client.pack_key) || clientPowers.money;
+  const tagChips = contact.tags.length > 0 && (
+    <span className="flex flex-wrap gap-1">
+      {contact.tags.map((tag) => (
+        <Chip key={tag}>{humanize(tag)}</Chip>
+      ))}
+    </span>
+  );
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <PageHeader
-        back={{ href: `/clients/${clientId}/contacts`, label: "Contacts" }}
-        title={name}
-        meta={vault ? <ReferredBy clientId={clientId} contactId={contactId} /> : undefined}
-        actions={<DeleteContactButton clientId={clientId} contactId={contactId} name={name} />}
+      <ContactHeader
+        clientId={clientId}
+        contactId={contactId}
+        name={name}
+        meta={
+          <span className="flex flex-col gap-1">
+            {/* what reaches them, in one line: the phone and email (or that they are missing) */}
+            <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="inline-flex items-center gap-1.5">
+                <Phone aria-hidden="true" className="size-3.5" />
+                <span className="sr-only">Phone: </span>
+                {formatPhone(contact.phone) || "No phone"}
+              </span>
+              <span className="inline-flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere]">
+                <Mail aria-hidden="true" className="size-3.5 shrink-0" />
+                <span className="sr-only">Email: </span>
+                {contact.email || "No email"}
+              </span>
+            </span>
+            {vault && <ReferredBy clientId={clientId} contactId={contactId} />}
+          </span>
+        }
+        message={<SendMessageForm contactId={contactId} hasPhone={contact.phone !== null} statusOnly={isStatusOnly(client.pack_key)} />}
+        note={<NoteForm clientId={clientId} contactId={contactId} />}
+        task={<TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} userId={userId} />}
+        edit={<EditContactForm clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={client.tag_options} values={values} />}
+        timezone={<TimezoneForm contactId={contactId} timezone={contact.timezone} zones={CONTACT_ZONES} />}
       />
 
-      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 min-[1400px]:grid-cols-[316px_minmax(0,1fr)_328px]">
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-[22rem_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-6">
           <Section id="details" title="Details">
             <OwnerForm clientId={clientId} record={{ contactId }} owner={contact.owner_user_id} team={teamOptions} />
             <Details
               items={[
-                ["Email", contact.email],
-                ["Phone", formatPhone(contact.phone)],
+                // the phone and email are in the header, where they are seen first
                 ["Source", contact.source],
+                ["Tags", tagChips],
                 ["Address", addressLines(contact).join(", ") || null],
                 ["Date of birth", contact.date_of_birth ? dayWords(contact.date_of_birth) : null],
                 ["Website", contact.website],
-                ["Tags", contact.tags.join(", ")],
                 ["Time zone", contact.timezone ? contact.timezone.replaceAll("_", " ") : NO_CONTACT_ZONE],
                 ["Added", when(contact.created_at)],
               ]}
             />
-            <EditContact flat clientId={clientId} contactId={contactId} fields={fieldDefs} tagOptions={client.tag_options} values={values} />
-            <Collapsible flat title="Change time zone">
-              <TimezoneForm contactId={contactId} timezone={contact.timezone} zones={CONTACT_ZONES} />
+          </Section>
+
+          {/* consent and Do not disturb in one card: what this person agreed to and what may not reach them (Task 98-2b) */}
+          <Section id="rules" title="Contact rules">
+            <h3 className="text-sm font-semibold">Consent</h3>
+            {inForce.length === 0 ? (
+              <p className="meta">No consent has been recorded for this contact.</p>
+            ) : (
+              <ul aria-label="Consent in force" className="flex flex-col divide-y text-sm">
+                {inForce.map((c) => (
+                  <li key={c.id} className="flex items-start justify-between gap-3 py-2 first:pt-0">
+                    <span className="min-w-0 [overflow-wrap:anywhere]">
+                      {CHANNEL[c.channel as keyof typeof CHANNEL] ?? c.channel}, {c.purpose}
+                      <span className="meta block">
+                        {c.source ? `${c.source} · ` : ""}
+                        {when(c.captured_at)}
+                      </span>
+                    </span>
+                    <StatusBadge status={c.status} />
+                  </li>
+                ))}
+              </ul>
+            )}
+            {consentRows.length > inForce.length && (
+              <Collapsible flat title={`Consent history (${consentRows.length} entries)`}>
+                <ul className="flex flex-col gap-2 text-sm">
+                  {consentRows.map((c) => (
+                    <li key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="tabular-nums">{when(c.captured_at)}:</span>
+                      <StatusBadge status={c.status} />
+                      <span className="min-w-0 break-words">
+                        {c.channel} {c.purpose}
+                        {c.source ? `, source ${c.source}` : ""}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </Collapsible>
+            )}
+            <Collapsible flat title="Record consent">
+              <ConsentForm contactId={contactId} />
             </Collapsible>
+            <section aria-labelledby="dnd-heading" className="mt-2 flex flex-col gap-3 border-t pt-4">
+              <h3 id="dnd-heading" className="text-sm font-semibold">Do not disturb</h3>
+              <ContactDnd contactId={contactId} switches={dnd} stop={stopNotes} emailNote={emailUnsubscribed(inForce, onDay)} />
+            </section>
           </Section>
 
           <Section id="score" title="Score">
@@ -210,58 +284,6 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
               <ReadinessCard clientId={clientId} contactId={contactId} {...readinessCard} />
             </Section>
           )}
-
-          <Section id="consents" title="Consents">
-            {inForce.length === 0 ? (
-              <p className="meta">No consent has been recorded for this contact.</p>
-            ) : (
-              <div className="-mx-2 overflow-x-auto [&_.data-table_:is(th,td)]:px-2">
-                <table className="data-table">
-                  <caption className="sr-only">Consent in force</caption>
-                  <thead>
-                    <tr>
-                      {["Consent", "Status", "Recorded"].map((heading) => <th key={heading} scope="col">{heading}</th>)}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {inForce.map((c) => (
-                      <tr key={c.id}>
-                        <td>
-                          {CHANNEL[c.channel as keyof typeof CHANNEL] ?? c.channel}, {c.purpose}
-                          {c.source && <span className="meta block">Source: {c.source}</span>}
-                        </td>
-                        <td><StatusBadge status={c.status} /></td>
-                        <td className="tabular-nums">{when(c.captured_at)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {consentRows.length > inForce.length && (
-              <Collapsible flat title={`Consent history (${consentRows.length} entries)`}>
-                <ul className="flex flex-col gap-2 text-sm">
-                  {consentRows.map((c) => (
-                    <li key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="tabular-nums">{when(c.captured_at)}:</span>
-                      <StatusBadge status={c.status} />
-                      <span className="min-w-0 break-words">
-                        {c.channel} {c.purpose}
-                        {c.source ? `, source ${c.source}` : ""}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </Collapsible>
-            )}
-            <Collapsible flat title="Record consent">
-              <ConsentForm contactId={contactId} />
-            </Collapsible>
-          </Section>
-
-          <Section id="dnd" title="Do not disturb">
-            <ContactDnd contactId={contactId} switches={dnd} stop={stopNotes} emailNote={emailUnsubscribed(inForce, onDay)} />
-          </Section>
 
           {vault && (
             <Section id="documents" title="Documents">
@@ -290,34 +312,51 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
         </div>
 
         <div className="flex min-w-0 flex-col gap-6">
-          <Section id="timeline" title="Notes and timeline">
-            <Collapsible flat title="Send a message">
-              <SendMessageForm contactId={contactId} hasPhone={contact.phone !== null} statusOnly={isStatusOnly(client.pack_key)} />
-            </Collapsible>
-            <Collapsible flat title="Add note">
-              <NoteForm clientId={clientId} contactId={contactId} />
-            </Collapsible>
-            <Timeline activities={timeline} timeZone={client.timezone} stageNames={stageNames} dealNames={new Map(opportunityRows.map((o) => [o.id, o.name]))} messages={sentMessages} calls={callRows} signings={signingTitles} clientId={clientId} />
+          <Section id="timeline" title="Activity">
+            <Timeline
+              activities={timeline}
+              limit={TIMELINE_SHOWN}
+              timeZone={client.timezone}
+              stageNames={stageNames}
+              dealNames={new Map(opportunityRows.map((o) => [o.id, o.name]))}
+              messages={sentMessages}
+              calls={callRows}
+              signings={signingTitles}
+              clientId={clientId}
+            />
             {timeline.length === TIMELINE_LIMIT && <p className="meta">Showing the latest {TIMELINE_LIMIT} entries.</p>}
           </Section>
-        </div>
 
-        <div className="flex min-w-0 flex-col gap-6">
           <Section id="tasks" title="Tasks">
-            <TaskList tasks={rows(tasks, "load the tasks")} timeZone={client.timezone} empty="No tasks for this contact." clientId={clientId} team={teamOptions} />
-            <Collapsible flat title="New task">
-              <TaskForm clientId={clientId} contactId={contactId} timeZone={client.timezone} userId={userId} />
-            </Collapsible>
+            <TaskList tasks={rows(tasks, "load the tasks")} timeZone={client.timezone} empty="No tasks for this contact. Add one with New task at the top of the page." clientId={clientId} team={teamOptions} />
           </Section>
 
-          <Section id="appointments" title="Appointments">
-            <ContactAppointments
-              clientId={clientId}
-              contactId={contactId}
-              opportunityId={null}
-              timeZone={client.timezone}
-              appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone)}
-            />
+          <Section id="deals" title="Deals">
+            {opportunityRows.length === 0 ? (
+              <p className="meta">No deals for this contact yet.</p>
+            ) : (
+              <ul aria-label="Deals" className="flex flex-col divide-y">
+                {opportunityRows.map((o) => (
+                  <li key={o.id} className="relative flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3 first:pt-0 last:pb-0">
+                    <span className="flex min-w-0 flex-col">
+                      <Link href={`/clients/${clientId}/opportunities/${o.id}`} className="row-link [overflow-wrap:anywhere]">{o.name}</Link>
+                      <span className="meta">{stageNames.get(o.stage_id)}</span>
+                    </span>
+                    <span className="flex items-center gap-2">
+                      {o.status !== "open" && <StatusBadge status={o.status} />}
+                      <span className="text-sm font-semibold tabular-nums">{formatMoney(o.value_cents)}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {stageGroups.length === 0 ? (
+              <p className="meta">This client has no pipelines yet, so a deal cannot be added.</p>
+            ) : (
+              <Collapsible flat title="New deal">
+                <OpportunityForm clientId={clientId} fields={toFieldDefs(rows(opportunityDefs, "load the opportunity fields"))} create={{ contactId, groups: stageGroups }} />
+              </Collapsible>
+            )}
           </Section>
 
           <Section id="invoices" title={invoiceRows.invoices.some((x) => x.kind === "estimate") ? "Invoices and estimates" : "Invoices"}>
@@ -328,14 +367,14 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
               timeZone={client.timezone}
               invoices={invoiceRows.invoices}
               recurring={invoiceRows.recurring}
-              canSee={!isStatusOnly(client.pack_key) || clientPowers.money}
+              canSee={canPay}
               billingHold={client.pack_key === "credit-repair"}
               admin={clientPowers.admin}
               hasPhone={contact.phone !== null}
               statusOnly={isStatusOnly(client.pack_key)}
             />
             {/* Task 38: text-to-pay, for the members who see the client's invoices; none for credit repair while it is on hold (EN7) */}
-            {(!isStatusOnly(client.pack_key) || clientPowers.money) && client.pack_key !== "credit-repair" && (
+            {canPay && client.pack_key !== "credit-repair" && (
               <Collapsible flat title="Request a payment">
                 <RequestPaymentForm
                   contactId={contactId}
@@ -353,47 +392,20 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
                 subscriptions={subscriptionRows}
                 firstName={contact.first_name}
                 timeZone={client.timezone}
-                canSee={!isStatusOnly(client.pack_key) || clientPowers.money}
+                canSee={canPay}
                 admin={clientPowers.admin}
               />
             </Section>
           )}
 
-          <Section id="opportunities" title="Opportunities">
-            {opportunityRows.length === 0 ? (
-              <p className="meta">No opportunities for this contact.</p>
-            ) : (
-              // Tighter cells, with the text lined up on the card title; the tables scroll inside the card when the column is narrower than they are.
-              <div className="-mx-2 overflow-x-auto [&_.data-table_:is(th,td)]:px-2">
-                <table className="data-table">
-                  <caption className="sr-only">Opportunities</caption>
-                  <thead>
-                    <tr>
-                      {["Name", "Status", "Value"].map((heading) => <th key={heading} scope="col" className={heading === "Value" ? "num" : undefined}>{heading}</th>)}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {opportunityRows.map((o) => (
-                      <tr key={o.id}>
-                        <th scope="row">
-                          <AppLink href={`/clients/${clientId}/opportunities/${o.id}`}>{o.name}</AppLink>
-                          <span className="meta block font-normal">{stageNames.get(o.stage_id)}</span>
-                        </th>
-                        <td><StatusBadge status={o.status} /></td>
-                        <td className="num">{formatMoney(o.value_cents)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            {stageGroups.length === 0 ? (
-              <p className="meta">This client has no pipelines yet, so a deal cannot be added.</p>
-            ) : (
-              <Collapsible flat title="New opportunity">
-                <OpportunityForm clientId={clientId} fields={toFieldDefs(rows(opportunityDefs, "load the opportunity fields"))} create={{ contactId, groups: stageGroups }} />
-              </Collapsible>
-            )}
+          <Section id="appointments" title="Appointments">
+            <ContactAppointments
+              clientId={clientId}
+              contactId={contactId}
+              opportunityId={null}
+              timeZone={client.timezone}
+              appointments={appointmentRows(rows(appointments, "load the appointments"), client.timezone)}
+            />
           </Section>
 
           <Section id="signing" title="Documents for signature">

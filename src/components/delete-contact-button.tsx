@@ -1,16 +1,16 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef } from "react";
+import type { RefObject } from "react";
 import { FormError } from "@/components/text-field";
 import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
 import { deleteContact } from "@/lib/actions/contacts";
 
-// Deleting is permanent, so it asks first. A modal <dialog> traps focus, closes on Escape and hands focus back to the button.
-export function DeleteContactButton({ clientId, contactId, name }: { clientId: number; contactId: number; name: string }) {
+// Deleting is permanent, so it asks first. A modal <dialog> traps focus, closes on Escape and hands focus back to what opened it (the
+// page header's ⋮, Task 98-2b: Delete contact is in its menu, never a button of its own on the page).
+export function DeleteContactDialog({ dialog, clientId, contactId, name }: { dialog: RefObject<HTMLDialogElement | null>; clientId: number; contactId: number; name: string }) {
   const router = useRouter();
-  const dialog = useRef<HTMLDialogElement>(null);
   const { busy, error, submit } = useSubmit();
 
   async function onDelete() {
@@ -18,11 +18,7 @@ export function DeleteContactButton({ clientId, contactId, name }: { clientId: n
   }
 
   return (
-    <>
-      <Button type="button" variant="destructive" onClick={() => dialog.current?.showModal()}>
-        Delete contact
-      </Button>
-      <dialog
+    <dialog
         ref={dialog}
         aria-labelledby="delete-title"
         className="m-auto w-full max-w-md rounded-lg border bg-popover p-6 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
@@ -41,6 +37,5 @@ export function DeleteContactButton({ clientId, contactId, name }: { clientId: n
           </Button>
         </div>
       </dialog>
-    </>
   );
 }

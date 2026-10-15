@@ -31,3 +31,8 @@ export function Collapsible({ title, label, flat = false, children }: { title: s
 }
 
 export const useCloseCollapsible = () => useContext(CloseContext);
+
+/** For a form shown some other way than in a Collapsible (a page header's panel, Task 98-2b): `close` is what the form calls once saved. */
+export function CloseProvider({ close, children }: { close: () => void; children: ReactNode }) {
+  return <CloseContext value={close}>{children}</CloseContext>;
+}

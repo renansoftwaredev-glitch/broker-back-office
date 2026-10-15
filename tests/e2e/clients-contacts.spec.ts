@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { expectColor } from "./helpers/color";
-import { createClientInUi, type Credentials, hydrated, loginWithMfa, script } from "./helpers";
+import { createClientInUi, type Credentials, headerPanel, hydrated, loginWithMfa, menuAction, script } from "./helpers";
 import { deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
 
 const memberEmail = "e2e-clients@example.com"; // this spec's own member, with its own TOTP factor
@@ -67,9 +67,11 @@ test.describe.serial("clients and contacts", () => {
     // note
     await hydrated(page);
     await expect(page.getByLabel("Note", { exact: true })).toBeHidden(); // closed until asked for
-    await openForm(page, "Add note");
+    // Task 98-2b: Add note is a header button; it opens the form under the header with focus in it
+    await page.getByRole("button", { name: "Add note", exact: true }).click();
+    await expect(page.getByLabel("Note", { exact: true })).toBeFocused();
     await page.getByLabel("Note", { exact: true }).fill(note);
-    await page.getByRole("button", { name: "Add note" }).click();
+    await page.getByRole("button", { name: "Save note" }).click();
     await expect(page.getByText(note)).toBeVisible();
     await expect(page.getByLabel("Note", { exact: true })).toHaveValue("");
 
@@ -92,11 +94,13 @@ test.describe.serial("clients and contacts", () => {
 
   test("search, tag filter and segment picker narrow the contact list", async ({ page }) => {
     const row = page.getByRole("link", { name: contactName });
+    // Task 98-2a: the search runs as you type (and at once on Enter); there is no Search button
     const search = async (term: string) => {
       await open(page, contactsUrl);
       await page.getByLabel("Search", { exact: true }).fill(term);
-      await page.getByRole("button", { name: "Search", exact: true }).click();
     };
+    await open(page, contactsUrl);
+    await expect(page.getByRole("button", { name: "Search", exact: true })).toHaveCount(0);
 
     for (const term of ["rivera", "pat riv", "PAT.RIVERA@EXAMPLE", "212456"]) {
       await search(term);
@@ -107,29 +111,30 @@ test.describe.serial("clients and contacts", () => {
     await search("zzz, (nobody)");
     await expect(row).toBeHidden();
     await expect(page.getByText("No contacts match your search.")).toBeVisible();
-    await page.getByRole("button", { name: "Clear search" }).click();
-    await expect(row).toBeVisible(); // the page's own list is back
+    await page.getByLabel("Search", { exact: true }).fill("");
+    await expect(row).toBeVisible(); // an empty search shows the page's own list again
 
     await open(page, contactsUrl);
-    await page.getByLabel("Tag", { exact: true }).selectOption("maintenance_member");
-    await page.getByRole("button", { name: "Apply" }).click();
+    await hydrated(page);
+    await expect(page.getByLabel("Tag", { exact: true }).locator("option", { hasText: "Maintenance member" })).toHaveCount(1); // a tag shows as words (S7)
+    await page.getByLabel("Tag", { exact: true }).selectOption("maintenance_member"); // applies at once (S6): no Apply button
+    await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
     await expect(row).toBeVisible();
     await expect(page).toHaveURL(/[?&]tag=maintenance_member/);
     // a search inside the tag filter
     await hydrated(page);
     await page.getByLabel("Search", { exact: true }).fill("rivera");
-    await page.getByRole("button", { name: "Search", exact: true }).click();
     await expect(row).toBeVisible();
     await page.getByLabel("Search", { exact: true }).fill("zzz");
-    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await page.getByLabel("Search", { exact: true }).press("Enter");
     await expect(page.getByText("No contacts match your search.")).toBeVisible();
 
     await open(page, contactsUrl);
+    await hydrated(page);
     await page.getByLabel("Segment").selectOption({ label: "Maintenance plan members" });
-    await page.getByRole("button", { name: "Apply" }).click();
+    await expect(page).toHaveURL(/[?&]segment=\d+/);
     await expect(row).toBeVisible();
     await page.getByLabel("Segment").selectOption({ label: "Past customers without a plan" });
-    await page.getByRole("button", { name: "Apply" }).click();
     await expect(row).toBeHidden();
     await expect(page.getByText("No contacts match these filters", { exact: true })).toBeVisible(); // an empty result, not a failed query
   });
@@ -139,7 +144,8 @@ test.describe.serial("clients and contacts", () => {
     await page.getByRole("link", { name: contactName }).click();
     await hydrated(page);
 
-    await page.getByText("Edit contact", { exact: true }).click(); // the disclosure's summary
+    await menuAction(page, `More actions for ${contactName}`, "Edit contact"); // Task 98-2b: in the header's ⋮ menu
+    await headerPanel(page, "Edit contact");
     // the form starts with the stored values
     await expect(page.getByLabel("Phone", { exact: true })).toHaveValue("(212) 456-7890");
     await expect(page.getByLabel("Maintenance plan")).toHaveValue("Gold plan");
@@ -160,7 +166,7 @@ test.describe.serial("clients and contacts", () => {
     await page.getByRole("link", { name: contactName }).click();
     await hydrated(page);
 
-    await openForm(page, "New task");
+    await page.getByRole("button", { name: "New task", exact: true }).click(); // Task 98-2b: a header button
     await page.getByLabel("Task", { exact: true }).fill("Send the quote");
     await page.getByLabel(/^Due \(optional, America\/New_York time\)/).fill("2026-12-01T09:00");
     await page.getByRole("button", { name: "Add task" }).click();
@@ -174,7 +180,7 @@ test.describe.serial("clients and contacts", () => {
     await openForm(page, "Record consent");
     await page.getByLabel("Status", { exact: true }).selectOption("granted");
     await page.getByRole("button", { name: "Record consent" }).click();
-    await expect(page.getByRole("table", { name: "Consent in force" })).toContainText("Granted");
+    await expect(page.getByRole("list", { name: "Consent in force" })).toContainText("Granted"); // Task 98-2b: in the Contact rules card
   });
 
   test("deleting a contact asks first, then removes it", async ({ page }) => {
@@ -182,26 +188,31 @@ test.describe.serial("clients and contacts", () => {
     await page.getByRole("link", { name: contactName }).click();
     await expect(page.getByRole("heading", { name: contactName })).toBeVisible();
 
-    // Keyboard focus on the destructive button is drawn at full strength (WCAG 1.4.11), not as a faint tinted ring.
-    const trigger = page.getByRole("button", { name: "Delete contact" });
-    await trigger.focus();
-    await page.keyboard.press("Shift+Tab"); // a key press makes the next focus a keyboard focus (:focus-visible)
-    await page.keyboard.press("Tab");
-    await expect(trigger).toBeFocused();
-    // The ring is a solid 2px outline in the full-strength brass of --ring (no transparency part), 2px clear of the button.
-    await expect(trigger).toHaveCSS("outline-style", "solid");
-    await expect(trigger).toHaveCSS("outline-width", "2px");
-    await expect(trigger).toHaveCSS("outline-offset", "2px");
-    await expectColor(trigger, "outline-color", "oklch(0.53 0.1 72)");
-
-    await trigger.click();
+    await hydrated(page);
+    // Task 98-2b: no Delete button on the page; Send a message is the first action, Delete contact waits in the header's ⋮ menu
+    await expect(page.getByRole("button", { name: "Delete contact" })).toHaveCount(0);
+    const actions = page.locator('[data-slot="page-header"]').getByRole("button");
+    await expect(actions.first()).toHaveText("Send a message");
+    const more = page.getByRole("button", { name: `More actions for ${contactName}` });
+    await menuAction(page, `More actions for ${contactName}`, "Delete contact");
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
+    // Keyboard focus on the destructive button is drawn at full strength (WCAG 1.4.11), not as a faint tinted ring.
+    const confirm = dialog.getByRole("button", { name: "Delete contact" });
+    await dialog.getByRole("button", { name: "Cancel" }).focus();
+    await page.keyboard.press("Tab"); // a key press makes the focus a keyboard focus (:focus-visible)
+    await expect(confirm).toBeFocused();
+    // The ring is a solid 2px outline in the full-strength brass of --ring (no transparency part), 2px clear of the button.
+    await expect(confirm).toHaveCSS("outline-style", "solid");
+    await expect(confirm).toHaveCSS("outline-width", "2px");
+    await expect(confirm).toHaveCSS("outline-offset", "2px");
+    await expectColor(confirm, "outline-color", "oklch(0.53 0.1 72)");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();
+    await expect(more).toBeFocused(); // focus goes back to ⋮
     await expect(page.getByRole("heading", { name: contactName })).toBeVisible();
 
-    await page.getByRole("button", { name: "Delete contact" }).click();
+    await menuAction(page, `More actions for ${contactName}`, "Delete contact");
     await page.getByRole("dialog").getByRole("button", { name: "Delete contact" }).click();
     await expect(page).toHaveURL(new RegExp(`${contactsUrl}$`));
     await expect(page.getByRole("link", { name: contactName })).toBeHidden();

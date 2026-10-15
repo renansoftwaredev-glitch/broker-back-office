@@ -35,7 +35,7 @@ export function NoteForm({ clientId, contactId }: { clientId: number; contactId:
       <TextAreaField label="Note" id="body" error={fieldErrors.body ?? fieldErrors.contact_id} />
       <FormError id="note-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
       <div>
-        <Button type="submit" disabled={busy}>Add note</Button>
+        <Button type="submit" disabled={busy}>Save note</Button>
       </div>
     </form>
   );

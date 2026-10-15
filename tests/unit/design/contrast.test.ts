@@ -76,6 +76,8 @@ const PAIRS: [string, string, number][] = [
   ["primary", "secondary", UI], ["muted-foreground", "card", UI],
   // Task 98-1: a pack's tags in words, as chips (foreground on the quiet chip fill)
   ["foreground", "secondary", TEXT],
+  // Task 98-2: the chosen contact in New deal / New invoice (a brass-soft row with its name and phone), and the deal rail's destructive icon
+  ["foreground", "brand-soft", TEXT], ["muted-foreground", "brand-soft", TEXT], ["destructive", "card", UI],
 ];
 
 // PG18 names the two brass values; the tokens are those colours exactly.

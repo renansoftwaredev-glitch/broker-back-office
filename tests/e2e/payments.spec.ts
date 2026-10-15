@@ -6,7 +6,7 @@ import { startGoogleMock } from "../integration/mocks/google";
 import { type MockResendAccount, startResendMock } from "../integration/mocks/resend";
 import { startStripeMock, type StripeMock } from "../integration/mocks/stripe";
 import { ANET_MOCK_PORT, GOOGLE_MOCK_PORT, GOOGLE_TEST_CLIENT, RESEND_MOCK_PORT, STRIPE_MOCK_PORT, STRIPE_TEST } from "./app-url";
-import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { type Credentials, expectInvoiceRow, headerPanel, hydrated, loginWithMfa } from "./helpers";
 import {
   addContact, connectGoogleWithToken, connectionOf, connectStripeAccount, createMember, createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, enrollTotp, paymentDefault,
   seedInvoicedDeals, seedProviderInvoice, seedSigningSender, seedSubscription,
@@ -67,7 +67,7 @@ test.describe.serial("payments", () => {
     const invoices = page.getByRole("region", { name: "Invoices" });
     const [number] = seeded.numbers;
     await expect(invoices).toContainText(`${number} · Furnace repair`);
-    await expect(invoices).toContainText("Open · $1,250.00 · paid $0.00");
+    await expectInvoiceRow(invoices.getByRole("listitem").filter({ hasText: number }).first(), "Open", "$1,250.00 · paid $0.00");
     const record = invoices.getByRole("button", { name: `Record a payment on ${number}` });
     const amount = invoices.getByLabel("Amount paid", { exact: true });
     // the form opens on the amount, and Cancel gives focus back to the button (WCAG 2.4.3)
@@ -82,7 +82,7 @@ test.describe.serial("payments", () => {
     await axe(page);
     await invoices.getByRole("button", { name: "Save", exact: true }).click(); // 2
     await expect(invoices.getByText(`${number}: $1,250.00 recorded.`)).toBeFocused(); // the button is gone: focus is on what happened
-    await expect(invoices).toContainText("Paid · $1,250.00 · paid $1,250.00");
+    await expectInvoiceRow(invoices.getByRole("listitem").filter({ hasText: number }).first(), "Paid", "$1,250.00 · paid $1,250.00");
     await expect(invoices).toContainText("$1,250.00 by cash");
     // the deal is won, and its history has the payment, without a reload
     await expect(page.getByRole("region", { name: "History" })).toContainText("Payment received: $1,250.00 (Manual)");
@@ -131,7 +131,7 @@ test.describe.serial("payments", () => {
     page.once("dialog", (dialog) => void dialog.accept());
     await page.getByRole("button", { name: `Remove the $1,250.00 payment on ${first}` }).click();
     await expect(page.getByText(`${first}: the $1,250.00 payment was removed.`)).toBeFocused(); // the button is gone (Task 24 review, EN160c)
-    await expect(page.getByRole("region", { name: "Invoices" })).toContainText("Open · $1,250.00 · paid $0.00");
+    await expectInvoiceRow(page.getByRole("region", { name: "Invoices" }).getByRole("listitem").filter({ hasText: first }).first(), "Open", "$1,250.00 · paid $0.00");
     await expect(page.getByRole("region", { name: "History" })).toContainText("Payment removed: $1,250.00 (Manual), recorded by mistake");
   });
 
@@ -158,7 +158,7 @@ test.describe.serial("payments", () => {
     await editor.getByRole("button", { name: "Save draft" }).click();
     await expect(invoices.getByText(/ saved as a draft \(\$300\.00\)\.$/)).toBeFocused();
     await expect(invoices).toContainText("Duct cleaning");
-    await expect(invoices).toContainText("Draft · $300.00");
+    await expectInvoiceRow(invoices.getByRole("listitem").filter({ hasText: "Duct cleaning" }).first(), "Draft", "$300.00");
     await expect(invoices.getByRole("link", { name: /^Pay link for/ })).toHaveCount(0);
     expect([...stripe.invoices.values()].filter((i) => i.account === ACCOUNT)).toEqual([]);
     await axe(page);
@@ -189,14 +189,15 @@ test.describe.serial("payments", () => {
       expect(account.emails.at(-1)).toMatchObject({ to: ["pia.payments@example.test"], subject: "Payment request: Duct sealing" });
       expect(account.emails.at(-1)!.text).toContain(link.url);
       expect(account.emails.at(-1)!.text).toContain("$75.00");
-      const timeline = page.getByRole("region", { name: "Notes and timeline" });
+      const timeline = page.getByRole("region", { name: "Activity" });
       await expect(timeline).toContainText("Payment request: Duct sealing · Sent");
       await expect(invoices).toContainText("Duct sealing");
       await axe(page);
 
       // a text with no SMS consent: the reason, and the email in one click
-      const message = timeline.locator("details", { has: page.locator("summary", { hasText: "Send a message" }) });
-      await message.locator("summary").click();
+      // Task 98-2b: Send a message is the header's primary button; its form opens under the header
+      await page.getByRole("button", { name: "Send a message", exact: true }).click();
+      const message = await headerPanel(page, "Send a message");
       await message.getByRole("radio", { name: "Text" }).check();
       await message.getByLabel("Message").fill("Your duct sealing is booked for Friday.");
       await message.getByRole("button", { name: "Send", exact: true }).click();
@@ -258,8 +259,9 @@ test.describe.serial("payments", () => {
     }
     // review M5: the contact's message form says texts are status updates only
     await open(page, `/clients/${funding}/contacts/${await addContact(funding, "Fay", "Funding")}`);
-    const message = page.getByRole("region", { name: "Notes and timeline" }).locator("details", { has: page.locator("summary", { hasText: "Send a message" }) });
-    await message.locator("summary").click();
+    await hydrated(page);
+    await page.getByRole("button", { name: "Send a message", exact: true }).click();
+    const message = await headerPanel(page, "Send a message");
     await expect(message).toContainText("Texts to this client's contacts are status updates only. Send offers by email.");
   });
 

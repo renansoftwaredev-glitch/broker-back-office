@@ -78,8 +78,7 @@ test.describe.serial("CSV import", () => {
     await page.goto(contactsUrl);
     for (const name of ["Ann Lee", "Bob Stone", "Cy Many", "Dee"]) await expect(page.getByRole("link", { name, exact: true })).toBeVisible();
     await hydrated(page);
-    await page.getByLabel("Search", { exact: true }).fill("ANN.LEE@");
-    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await page.getByLabel("Search", { exact: true }).fill("ANN.LEE@"); // searches as you type (Task 98-2a)
     await expect(page.getByRole("status").filter({ hasText: "1 contact on page 1." })).toBeVisible();
     await expect(page.getByRole("link", { name: "Ann Lee", exact: true })).toBeVisible();
     await expect(page.getByRole("link", { name: "Bob Stone", exact: true })).toBeHidden();
@@ -89,7 +88,8 @@ test.describe.serial("CSV import", () => {
     await page.getByRole("link", { name: "Ann Lee", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Ann Lee" })).toBeVisible();
     await expect(page.getByText("(212) 555-1234")).toBeVisible();
-    await expect(page.getByText("vip, hot, new", { exact: true }).first()).toBeVisible();
+    // tags show as words, one chip each (Task 98-2b, S7)
+    for (const tag of ["VIP", "Hot", "New"]) await expect(page.getByRole("region", { name: "Details" }).getByText(tag, { exact: true })).toBeVisible();
     await expect(page.getByRole("region", { name: "Custom fields" }).getByText("Gold plan")).toBeVisible();
   });
 });

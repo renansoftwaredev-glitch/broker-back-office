@@ -7,6 +7,8 @@ import { InvoiceActions } from "@/components/invoice-actions";
 import { type EditorInvoice, InvoiceEditor } from "@/components/invoice-editor";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { stateTone } from "@/lib/payments/invoice-list";
 import { useSubmit } from "@/components/use-submit";
 import { recordPayment, type RepeatPlanRow, type SplitPlanRow, stopRepeating, voidManualPayment } from "@/lib/actions/payments";
 import { INVOICE_WORDS } from "@/lib/automation/conditions";
@@ -131,7 +133,7 @@ export function InvoiceList(props: {
   // M1 (WCAG 2.4.3): where focus goes when the payment form closes: the invoice's "Record a payment" button while it still shows (Cancel,
   // or a part payment), else the notice that says what was recorded
   const refocus = useRef<number | "notice" | null>(null);
-  const buttons = useRef(new Map<number, HTMLButtonElement>());
+  const buttons = useRef(new Map<number, HTMLElement>());
   const noticeRef = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     const target = refocus.current;
@@ -191,6 +193,7 @@ export function InvoiceList(props: {
             const made = isEstimate ? invoices.find((x) => x.estimate_id === invoice.id) : undefined;
             // an open estimate past its valid-until day (the client's today) has expired, though the hourly sweep may not have marked it yet
             const status = isEstimate && invoice.status === "open" && invoice.expires_on && invoice.expires_on < localDate(new Date(), timeZone) ? "expired" : invoice.status;
+            const words = isEstimate ? (ESTIMATE_WORDS[status] ?? status) : (INVOICE_WORDS[status] ?? status);
             return (
               <li key={invoice.id} className="flex flex-col gap-1 py-2 [overflow-wrap:anywhere]">
                 {isEstimate && (
@@ -199,15 +202,19 @@ export function InvoiceList(props: {
                     Estimate
                   </span>
                 )}
-                <span className="font-medium">
-                  {name}
-                  {invoice.description ? ` · ${invoice.description}` : ""}
+                <span className="flex items-start justify-between gap-2">
+                  <span className="font-medium">
+                    {name}
+                    {invoice.description ? ` · ${invoice.description}` : ""}
+                  </span>
+                  {/* Task 98-2b (S4): the state as a coloured chip with its words */}
+                  <Chip dot tone={stateTone(words)}>{words}</Chip>
                 </span>
                 {isEstimate ? (
                   <>
                     <span className="meta">
-                      {ESTIMATE_WORDS[status] ?? status}
-                      {invoice.decided_at ? ` ${paidOn(invoice.decided_at)}` : ""} · {formatMoney(invoice.total_cents)}
+                      {invoice.decided_at ? `${words} ${paidOn(invoice.decided_at)} · ` : ""}
+                      {formatMoney(invoice.total_cents)}
                       {(status === "draft" || status === "open" || status === "expired") && invoice.expires_on ? ` · valid until ${dueWords(invoice.expires_on)}` : ""}
                       {invoice.split_plan ? ` · ${invoice.split_plan.deposit_bp ? `a ${invoice.split_plan.deposit_bp / 100}% deposit, then ` : ""}${invoice.split_plan.count} payments` : ""}
                       {made ? ` · became invoice ${made.number ?? ""}` : ""}
@@ -218,7 +225,7 @@ export function InvoiceList(props: {
                   </>
                 ) : (
                 <span className="meta">
-                  {INVOICE_WORDS[invoice.status] ?? invoice.status} · {formatMoney(invoice.total_cents)}
+                  {formatMoney(invoice.total_cents)}
                   {invoice.due_on ? ` · due ${dueWords(invoice.due_on)}` : parts.length ? ` · in ${parts.length} payments` : ""} · paid {formatMoney(invoice.amount_paid_cents)}
                   {isPaymentProvider(invoice.provider) && invoice.provider !== "manual" ? ` · ${PROVIDER_NAMES[invoice.provider]}` : ""}
                   {invoice.provider_number ? ` ${invoice.provider_number}` : ""}
@@ -314,6 +321,14 @@ export function InvoiceList(props: {
                   </ul>
                 )}
                 <InvoiceActions
+                  record={
+                    !isEstimate && OPEN.has(invoice.status) && parts.length === 0 && !invoice.split_plan && providerActions(invoice.provider).includes("record") && paying !== invoice.id
+                      ? {
+                          open: () => (setNotice(""), setPaying(invoice.id)),
+                          register: (element) => void (element ? buttons.current.set(invoice.id, element) : buttons.current.delete(invoice.id)),
+                        }
+                      : null
+                  }
                   invoice={{ ...invoice, number: name, status }}
                   onChange={(opener) => (setNotice(""), setEditing({ invoice, opener }))}
                   admin={props.admin}
@@ -323,16 +338,6 @@ export function InvoiceList(props: {
                   onDone={said}
                   onError={(words) => (setNotice(""), setActionError(words))}
                 />
-                {!isEstimate && OPEN.has(invoice.status) && parts.length === 0 && !invoice.split_plan && providerActions(invoice.provider).includes("record") && paying !== invoice.id && (
-                  <span>
-                    <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Record a payment on ${name}`}
-                      ref={(element: HTMLButtonElement | null) => void (element ? buttons.current.set(invoice.id, element) : buttons.current.delete(invoice.id))}
-                      onClick={() => (setNotice(""), setPaying(invoice.id))}
-                    >
-                      Record a payment
-                    </Button>
-                  </span>
-                )}
                 {paying === invoice.id && (
                   <PaymentForm
                     invoice={invoice}

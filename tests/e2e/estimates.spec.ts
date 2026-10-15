@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { type Credentials, expectInvoiceRow, hydrated, loginWithMfa } from "./helpers";
 import { addContact, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedSigningSender } from "./users";
 
 // Estimates with accept and decline (engine Task 36). This spec's own owner joins the suite's single agency, with an HVAC client (email
@@ -81,9 +81,13 @@ test.describe.serial("estimates", () => {
     const { number, link } = await sendEstimate(page, "Furnace replacement", "3000", true);
     const row = invoicesOf(page).getByRole("listitem").filter({ hasText: "Furnace replacement" }).first();
     await expect(row).toContainText("Estimate");
-    await expect(row).toContainText(/Open · \$3,000\.00 · valid until .* · a 30% deposit, then 2 payments/);
+    await expectInvoiceRow(row, "Open", /\$3,000\.00 · valid until .* · a 30% deposit, then 2 payments/);
     await expect(row.getByRole("button", { name: `Record a payment on ${number}` })).toHaveCount(0); // an estimate takes no payment
-    await expect(row.getByRole("button", { name: `Withdraw ${number}` })).toBeVisible();
+    // Task 98-2b: Withdraw waits in the estimate's ⋮ menu
+    await row.getByRole("button", { name: `Actions for ${number}` }).click();
+    await expect(page.getByRole("menuitem", { name: `Record a payment on ${number}` })).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: `Withdraw ${number}` })).toBeVisible();
+    await page.keyboard.press("Escape");
     await axe(page);
 
     // the customer, on a phone, with no session: the token is the only check

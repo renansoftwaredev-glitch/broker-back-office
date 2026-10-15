@@ -1,3 +1,4 @@
+import { FileText, Kanban, type LucideIcon, Mail, MessageSquare, NotebookPen, Phone, Upload, Workflow } from "lucide-react";
 import type { ReactNode } from "react";
 import { AppLink } from "@/components/app-link";
 import { Collapsible } from "@/components/collapsible";
@@ -11,18 +12,27 @@ import { isRecord } from "@/lib/record";
 
 // Read-only pieces of the contact page (server components).
 
-export function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+// `action`: the card's main action, in its header row (Task 98-2, audit S10: "New invoice", "New deal").
+export function Section({ id, title, action, children }: { id: string; title: string; action?: ReactNode; children: ReactNode }) {
   return (
-    <section aria-labelledby={`${id}-heading`} className="card flex min-w-0 flex-col gap-3 p-5">
-      <h2 id={`${id}-heading`} className="section-title">{title}</h2>
+    <section aria-labelledby={`${id}-heading`} className="card flex min-w-0 scroll-mt-24 flex-col gap-3 p-5 max-md:p-4">
+      {action ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id={`${id}-heading`} className="section-title">{title}</h2>
+          {action}
+        </div>
+      ) : (
+        <h2 id={`${id}-heading`} className="section-title">{title}</h2>
+      )}
       {children}
     </section>
   );
 }
 
+// The label column is 8.5 rem, so labels such as "Equipment install year" take at most two lines (audit: they wrapped at 100 px).
 export function Details({ items }: { items: [label: string, value: ReactNode][] }) {
   return (
-    <dl className="grid grid-cols-[100px_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm">
+    <dl className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm max-md:grid-cols-[7rem_minmax(0,1fr)]">
       {items.map(([label, value]) => (
         <div key={label} className="contents">
           <dt className="text-muted-foreground break-words">{label}</dt>
@@ -110,6 +120,9 @@ const ACTIVITY_LABEL: Record<string, string> = {
   system: "System",
 };
 
+// One icon per kind of entry, beside its words (the words carry the meaning; the icon only helps the eye).
+const ACTIVITY_ICON: Record<string, LucideIcon> = { note: NotebookPen, call: Phone, sms: MessageSquare, email: Mail, stage_change: Kanban, import: Upload };
+
 export type Activity = { id: number; type: string; body: unknown; created_at: string; opportunity_id?: number | null };
 
 const NO_NAMES: ReadonlyMap<number, string> = new Map();
@@ -186,6 +199,7 @@ export function Timeline({
   calls = NO_CALLS,
   signings = NO_NAMES,
   clientId,
+  limit,
 }: {
   activities: Activity[];
   timeZone: string;
@@ -195,11 +209,14 @@ export function Timeline({
   calls?: ReadonlyMap<number, TimelineCall>;
   signings?: ReadonlyMap<number, string>; // the documents' titles by request id (timelineSignings)
   clientId?: number; // for the address of a signing line's document
+  limit?: number; // Task 98-2b: the newest entries shown; the rest wait behind "Show N earlier entries"
 }) {
   if (activities.length === 0) return <p className="meta">Nothing yet. Notes and changes will appear here.</p>;
-  return (
-    <ol className="flex flex-col gap-3">
-      {activities.map((activity) => {
+  const first = limit ? activities.slice(0, limit) : activities;
+  const rest = limit ? activities.slice(limit) : [];
+  const list = (entries: Activity[]) => (
+    <ol className="flex flex-col divide-y">
+      {entries.map((activity) => {
         const body = isRecord(activity.body) ? activity.body : {};
         const sent = activity.type === "sms" || activity.type === "email" ? messageText(body, messages) : null;
         const call = activity.type === "call" ? callLine(body, calls) : null;
@@ -212,8 +229,13 @@ export function Timeline({
           call?.text ??
           sent ??
           (stored !== null ? (deal && stored.startsWith("Deal owner") ? `${deal}: ${stored}` : stored) : activity.type === "stage_change" ? stageChangeText(body, stageNames, dealNames.get(activity.opportunity_id ?? 0)) : "");
+        const Icon = signing ? FileText : (ACTIVITY_ICON[activity.type] ?? Workflow);
         return (
-          <li key={activity.id} className="min-w-0 rounded-md border p-3">
+          <li key={activity.id} className="flex min-w-0 gap-3 py-3 first:pt-0 last:pb-0">
+            <span aria-hidden="true" className="flex size-8 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
+              <Icon className="size-4" />
+            </span>
+            <div className="min-w-0 flex-1">
             <p className="meta">
               {signing ? "Document" : (ACTIVITY_LABEL[activity.type] ?? activity.type)},{" "}
               <time dateTime={activity.created_at}>{formatDateTime(activity.created_at, timeZone)}</time>
@@ -234,9 +256,24 @@ export function Timeline({
                 <p className="meta">A new {call.noun} can take a minute to be ready.</p>
               </div>
             )}
+            </div>
           </li>
         );
       })}
     </ol>
+  );
+  return (
+    <div className="flex flex-col gap-3">
+      {list(first)}
+      {rest.length > 0 && (
+        <details className="group border-t pt-3">
+          <summary className="flex min-h-7 w-fit cursor-pointer list-none items-center rounded-sm text-sm font-medium underline-offset-4 hover:underline [&::-webkit-details-marker]:hidden">
+            <span className="group-open:hidden">Show {rest.length} earlier {rest.length === 1 ? "entry" : "entries"}</span>
+            <span className="hidden group-open:inline">Show fewer</span>
+          </summary>
+          <div className="mt-3">{list(rest)}</div>
+        </details>
+      )}
+    </div>
   );
 }

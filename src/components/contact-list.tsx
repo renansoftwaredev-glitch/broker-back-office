@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, type ReactNode, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { ContactTable } from "@/components/contact-table";
 import { FormError, TextField } from "@/components/text-field";
 import { useSubmit } from "@/components/use-submit";
@@ -13,7 +13,7 @@ type Shown = { q: string; page: number; contacts: ContactListRow[]; hasMore: boo
 // The empty state is a card of its own; inside this card it sheds its border and shadow.
 const flat = "[&>[data-slot=empty-state]]:rounded-none [&>[data-slot=empty-state]]:border-0 [&>[data-slot=empty-state]]:shadow-none [&>[data-slot=empty-state]]:inset-shadow-none";
 
-// One card: a toolbar (the search box, then `filters`), then the results. The search text goes to a server action and never into the
+// One card: a toolbar (the search box, which searches as you type, then `filters`), then the results. The search text goes to a server action and never into the
 // address bar, so it stays out of request logs and browser history. With no search active, `children` (the page's own list) show.
 // The card clips its corners instead of scrolling, so the table's header can stick to the top of the window; below 1024 px, where the
 // columns can outgrow the card, it scrolls sideways instead.
@@ -40,17 +40,32 @@ export function ContactList({
 }) {
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [shown, setShown] = useState<Shown | null>(null);
+  // Task 98-2a (S6): the search runs as you type, after a short pause; only the newest answer is shown, so a slow earlier one never
+  // replaces it. Enter runs it at once.
+  const latest = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
 
   async function run(q: string, page: number) {
+    const ticket = ++latest.current;
     const data = await submit(() => searchContacts(clientId, q, tag, page, owner, leads));
-    if (data) setShown({ q, page, ...data });
+    if (data && ticket === latest.current) setShown({ q, page, ...data });
+  }
+
+  function search(text: string, wait: number) {
+    clearTimeout(timer.current);
+    const q = text.trim();
+    if (!q) {
+      latest.current++; // an answer still on its way is dropped
+      setShown(null); // an empty search shows the list again
+      return;
+    }
+    timer.current = setTimeout(() => void run(q, 0), wait);
   }
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const q = String(new FormData(event.currentTarget).get("q") ?? "").trim();
-    if (q) void run(q, 0);
-    else setShown(null); // an empty search shows the list again
+    search(String(new FormData(event.currentTarget).get("q") ?? ""), 0);
   }
 
   const base = `/clients/${clientId}/contacts`;
@@ -60,17 +75,20 @@ export function ContactList({
         {canSearch ? (
           <form ref={formRef} role="search" aria-label="Search contacts" method="post" onSubmit={onSubmit} noValidate className="flex flex-wrap items-end gap-3">
             <div className="w-72 max-w-full">
-              <TextField label="Search" id="q" type="search" placeholder="Name, email or phone" autoComplete="off" autoFocus={focusSearch} error={fieldErrors.q} />
+              <TextField
+                label="Search"
+                id="q"
+                type="search"
+                placeholder="Name, email or phone"
+                autoComplete="off"
+                autoFocus={focusSearch}
+                error={fieldErrors.q}
+                onChange={(event) => search(event.target.value, 300)}
+              />
             </div>
-            <Button type="submit" variant="secondary" disabled={busy}>Search</Button>
-            {shown && (
-              <Button type="button" variant="ghost" onClick={() => setShown(null)}>
-                Clear search
-              </Button>
-            )}
           </form>
         ) : (
-          <p className="text-sm">To search, choose All contacts under Segment and apply.</p>
+          <p className="text-sm">To search, choose All contacts under Segment.</p>
         )}
         {filters}
       </div>

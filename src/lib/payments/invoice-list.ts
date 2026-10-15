@@ -49,6 +49,14 @@ export function invoiceStateWords(i: { status: string; kind: string; due_on: str
   );
 }
 
+// Task 98-2 (audit S4): the chip tone of an invoice's or an estimate's state, by its words (invoiceStateWords, INVOICE_WORDS and the
+// estimate words): what is owed is warning, overdue or declined is danger, paid or accepted is success, a draft is info, the rest quiet.
+const TONES: Record<string, "info" | "warning" | "danger" | "success" | "neutral"> = {
+  Draft: "info", Due: "warning", Open: "warning", "Partly paid": "warning", Overdue: "danger", Paid: "success",
+  Accepted: "success", Declined: "danger", Expired: "neutral", Withdrawn: "neutral", Void: "neutral", Closed: "neutral",
+};
+export const stateTone = (words: string) => TONES[words] ?? "neutral";
+
 /** A payment's state in words: a manual payment removed as a mistake (failed, VOIDED) reads Removed. */
 export function paymentStateWords(p: { status: string; failure_code: string | null }): string {
   if (p.status === "failed" && p.failure_code === "VOIDED") return "Removed";

@@ -4,7 +4,7 @@ import { signStandardWebhook } from "../../src/lib/automation/webhooks";
 import { startCalendlyMock } from "../integration/mocks/calendly";
 import { startGoogleMock } from "../integration/mocks/google";
 import { APP_URL, CALENDLY_MOCK_PORT, GOOGLE_MOCK_PORT, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT } from "./app-url";
-import { type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
+import { type Credentials, expand, headerPanel, hydrated, loginWithMfa, menuAction } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, heldWorkflowIds, seedPublishedWorkflow, setWorkflowDeleted } from "./users";
 
 // A client's Connections and Closed days settings (engine Task 15). This spec's own owner and assigned staff member (each with a TOTP factor
@@ -223,7 +223,8 @@ test.describe.serial("connections", () => {
     await hydrated(page);
     const details = page.getByRole("region", { name: "Details" });
     await expect(details).toContainText("Not set: texts go only 12:00–8:00 PM Eastern");
-    const form = await expand(page, "Change time zone");
+    await menuAction(page, "More actions for Wendy", "Change time zone"); // Task 98-2b: in the header's ⋮ menu
+    const form = await headerPanel(page, "Change time zone");
     await form.getByLabel("Time zone").selectOption("America/Chicago");
     await form.getByRole("button", { name: "Save time zone" }).click();
     await expect(form.getByRole("status")).toHaveText("Saved: America/Chicago.");

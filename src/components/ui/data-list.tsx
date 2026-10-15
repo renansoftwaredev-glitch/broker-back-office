@@ -16,16 +16,19 @@ export type DataColumn<T> = {
 // A table on a wide screen and stacked rows under 768 px (Task 98-1d, audit S1; the pattern the workflows list uses): the title cell
 // first, an aside on its right, the meta cells on one line, the "below" cells under them, and the rest hidden. The table keeps its roles
 // (given in the markup, as display changes drop them in some browsers), so a screen reader still reads it as a table. The first column is
-// the row header. `caption` names the table.
-export function DataList<T>({ caption, rows, rowKey, columns, className }: {
+// the row header. `caption` names the table. `bare`: it already sits in a card (Contacts' toolbar card), so it draws none of its own. A row
+// whose title cell holds a link with the class `row-link` is a link as a whole (Task 98-2a: the stretched name link, globals.css).
+export function DataList<T>({ caption, rows, rowKey, columns, className, bare = false }: {
   caption: string;
   rows: T[];
   rowKey: (row: T) => string | number;
   columns: DataColumn<T>[];
   className?: string;
+  bare?: boolean;
 }) {
   return (
-    <div className={cn("card relative overflow-x-auto max-md:overflow-x-visible", className)}>
+    // bare: no scroll box of its own, so its header can stick to the top of the window (the card around it clips; Contacts)
+    <div className={cn(bare ? "relative" : "card relative overflow-x-auto max-md:overflow-x-visible", className)}>
       <table role="table" className="data-table data-list">
         <caption className="sr-only">{caption}</caption>
         <thead role="rowgroup">

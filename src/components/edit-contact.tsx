@@ -6,8 +6,9 @@ import type { FieldDef } from "@/lib/fields/form";
 
 type Props = { clientId: number; contactId: number; fields: FieldDef[]; tagOptions: string[]; values: ContactValues };
 
-// The form inside the disclosure: once the changes are saved the disclosure closes and focus returns to its summary.
-function Form({ contactId, values, ...rest }: Props) {
+// The form inside the disclosure (or the contact page header's panel, Task 98-2b): once the changes are saved it closes and focus returns
+// to what opened it.
+export function EditContactForm({ contactId, values, ...rest }: Props) {
   const close = useCloseCollapsible();
   return <ContactForm {...rest} edit={{ contactId, values, onSaved: close }} />;
 }
@@ -16,7 +17,7 @@ function Form({ contactId, values, ...rest }: Props) {
 export function EditContact({ flat, ...props }: Props & { flat?: boolean }) {
   return (
     <Collapsible flat={flat} title="Edit contact">
-      <Form {...props} />
+      <EditContactForm {...props} />
     </Collapsible>
   );
 }

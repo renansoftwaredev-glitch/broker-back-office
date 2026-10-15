@@ -6,7 +6,9 @@ import { ContactTable } from "@/components/contact-table";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { SelectField } from "@/components/text-field";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
+import { FilterForm } from "@/components/filter-form";
+import { humanize } from "@/lib/format";
 import { searchContacts } from "@/lib/actions/contacts";
 import { listSegmentContacts } from "@/lib/actions/segments";
 import { type ContactListRow, type LeadsFilter, NO_OWNER, SOURCE_KEY, TAG_FILTER, toListRow } from "@/lib/contacts/search";
@@ -81,16 +83,17 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
     return `${base}?${next}`;
   };
 
-  // Tag and segment are not personal data, so they live in the URL: the filtered list can be bookmarked and paged.
+  // Tag and segment are not personal data, so they live in the URL: the filtered list can be bookmarked and paged. They apply as they are
+  // chosen (Task 98-2a, S6). A tag shows as words ("Do not contact"); its stored key is the value.
   const filterForm = (
-    <form aria-label="Filter contacts" action={base} method="get" className="flex flex-wrap items-end gap-3">
+    <FilterForm label="Filter contacts" action={base} filtered={Boolean(tag || segmentId || ownerParam)}>
       {leadsMonth && <input type="hidden" name="leads" value={leadsMonth} />}
       {leads?.sourceKey && <input type="hidden" name="source" value={leads.sourceKey} />}
       {leads?.noSource && <input type="hidden" name="nosource" value="1" />}
       <SelectField label="Tag" id="tag" defaultValue={tag}>
         <option value="">Any tag</option>
         {tagChoices.map((t) => (
-          <option key={t} value={t}>{t}</option>
+          <option key={t} value={t}>{humanize(t)}</option>
         ))}
       </SelectField>
       <SelectField label="Owner" id="owner" defaultValue={ownerParam}>
@@ -111,9 +114,7 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
           <option key={s.id} value={s.id}>{s.name}</option>
         ))}
       </SelectField>
-      <Button type="submit" variant="secondary">Apply</Button>
-      {filtered && <AppLink href={base} className="self-center text-sm">Clear filters</AppLink>}
-    </form>
+    </FilterForm>
   );
 
   return (

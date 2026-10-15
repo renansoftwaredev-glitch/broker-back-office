@@ -2134,7 +2134,7 @@ test.describe.serial("workflows", () => {
     await section.getByRole("button", { name: /^Mark no-show: Tune-up visit/ }).click();
     await expect(section.getByText("Tune-up visit: marked no-show.")).toBeVisible();
     // the timeline shows it at once
-    await expect(page.getByRole("region", { name: "Notes and timeline" })).toContainText('Appointment "Tune-up visit" marked no-show');
+    await expect(page.getByRole("region", { name: "Activity" })).toContainText('Appointment "Tune-up visit" marked no-show');
     // and the appointment says how it went, with nothing left to mark
     const visit = section.getByRole("listitem").filter({ hasText: "Tune-up visit" });
     await expect(visit).toContainText("No-show");

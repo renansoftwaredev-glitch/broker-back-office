@@ -1,36 +1,62 @@
-import { AppLink } from "@/components/app-link";
+import Link from "next/link";
+import { DataList } from "@/components/ui/data-list";
+import { Chip } from "@/components/ui/chip";
 import type { ContactListRow } from "@/lib/contacts/search";
+import { humanize } from "@/lib/format";
+import { ownerInitials } from "@/lib/pipelines/board";
 
-// The contacts table, for the page's own list and for search results alike. `base` is /clients/<id>/contacts. `owners` names each owner
-// (user id to email) from the client's team (Task 86); an owner not on it has left the client.
-// It sits straight in ContactList's card (no wrapper of its own), so its header can stick to the top of the window. The card clips
-// from 1024 px up, so free text (name, email, source, tags) may break anywhere: no column is ever pushed out of the card.
+// The contacts list, for the page's own list and for search results alike (Task 98-2a). `base` is /clients/<id>/contacts. `owners` names
+// each owner (user id to email) from the client's team (Task 86); an owner not on it has left the client. A table on a wide screen; under
+// 768 px each contact is one stacked row (name and owner, then phone and tags). The whole row opens the contact (the name is the link).
+// It sits straight in ContactList's card (`bare`). Tags show as words ("do_not_contact" is "Do not contact", S7).
 const WRAP = "[overflow-wrap:anywhere]";
 export function ContactTable({ base, contacts, owners }: { base: string; contacts: ContactListRow[]; owners: Record<string, string> }) {
+  const owner = (c: ContactListRow) => {
+    if (!c.ownerId) return <span className="meta">No owner</span>;
+    const email = owners[c.ownerId];
+    // the initials, with the owner's email as their words for a screen reader and on hover
+    return (
+      <span title={email ?? "Someone no longer on this client"} className="inline-flex size-6 items-center justify-center rounded-full bg-secondary text-[0.6875rem] font-semibold">
+        <span aria-hidden="true">{email ? ownerInitials(email) : "?"}</span>
+        <span className="sr-only">{email ?? "Someone no longer on this client"}</span>
+      </span>
+    );
+  };
   return (
-    <table className="data-table">
-      <caption className="sr-only">Contacts</caption>
-      <thead>
-        <tr>
-          {["Name", "Email", "Phone", "Source", "Tags", "Owner"].map((heading) => (
-            <th key={heading} scope="col">{heading}</th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {contacts.map((c) => (
-          <tr key={c.id}>
-            <th scope="row" className={WRAP}>
-              <AppLink href={`${base}/${c.id}`} className="font-medium">{c.name}</AppLink>
-            </th>
-            <td className={WRAP}>{c.email}</td>
-            <td className="tabular-nums">{c.phone}</td>
-            <td className={WRAP}>{c.source}</td>
-            <td className={WRAP}>{c.tags.join(", ")}</td>
-            <td className={WRAP}>{c.ownerId ? (owners[c.ownerId] ?? "Someone no longer on this client") : "No owner"}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <DataList
+      bare
+      caption="Contacts"
+      rows={contacts}
+      rowKey={(c) => c.id}
+      columns={[
+        {
+          header: "Name",
+          phone: "title",
+          className: WRAP,
+          cell: (c) => (
+            <Link href={`${base}/${c.id}`} className="row-link">
+              {c.name}
+            </Link>
+          ),
+        },
+        { header: "Email", phone: "hide", className: `${WRAP} md:whitespace-nowrap`, cell: (c) => c.email },
+        { header: "Phone", phone: "meta", className: "whitespace-nowrap tabular-nums max-md:!font-normal", cell: (c) => c.phone },
+        { header: "Source", phone: "hide", className: WRAP, cell: (c) => c.source },
+        {
+          header: "Tags",
+          phone: "meta",
+          className: "max-md:!font-normal",
+          cell: (c) =>
+            c.tags.length > 0 && (
+              <span className="flex flex-wrap gap-1">
+                {c.tags.map((tag) => (
+                  <Chip key={tag}>{humanize(tag)}</Chip>
+                ))}
+              </span>
+            ),
+        },
+        { header: "Owner", phone: "aside", cell: owner },
+      ]}
+    />
   );
 }

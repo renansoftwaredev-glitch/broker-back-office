@@ -133,6 +133,35 @@ export async function ageMfa(page: Page, email: string) {
   await context.addCookies(chunks.map((value, i) => ({ name: chunks.length > 1 ? `${name}.${i}` : name, value, domain, path, expires, sameSite })));
 }
 
+// Task 98-2: a rare action behind a ⋮ menu. `menu` is the ⋮ button's name ("More actions for Pat Rivera", "Actions for INV-0001"), `item`
+// the menu item's (its accessible name: "Void INV-0001"). Opens the menu and chooses the item.
+export async function menuAction(page: Page, menu: string | RegExp, item: string | RegExp) {
+  await page.getByRole("button", { name: menu, exact: typeof menu === "string" }).click();
+  await page.getByRole("menuitem", { name: item, exact: typeof item === "string" }).click();
+}
+
+// Task 98-2b: an invoice row on a contact's or deal's page: its state is a chip (`state`), its amounts the line under its name.
+export async function expectInvoiceRow(row: Locator, state: string, amounts: string | RegExp) {
+  await expect(row.locator('[data-slot="chip"]').first()).toHaveText(state);
+  await expect(row).toContainText(amounts);
+}
+
+// Task 98-2c: a deal page's "Move to stage" form is behind the header's ⋮ "Move to another stage"; opens it unless it is open already.
+export async function openMoveForm(page: Page): Promise<Locator> {
+  const panel = page.getByRole("region", { name: "Move to another stage", exact: true });
+  if (!(await panel.isVisible())) await menuAction(page, /^More actions for /, "Move to another stage");
+  await expect(panel.getByLabel("Move to stage")).toBeVisible();
+  return panel;
+}
+
+// The page header's panel (Task 98-2b, 98-2c: Send a message, Add note, New task, Edit contact, Move to another stage, Edit deal), opened by
+// its button or ⋮ item. Returns the panel's region.
+export async function headerPanel(page: Page, title: string): Promise<Locator> {
+  const panel = page.getByRole("region", { name: title, exact: true });
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
 // The disclosure with this summary, opened. Forms in the settings screens start closed; their summaries are unique on a page.
 export async function expand(page: Page, title: string): Promise<Locator> {
   const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

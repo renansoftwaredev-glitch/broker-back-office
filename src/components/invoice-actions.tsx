@@ -3,7 +3,9 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ChannelChoice, Outcome, STATUS_ONLY_HINT, useOneOff } from "@/components/request-payment";
-import { Button } from "@/components/ui/button";
+import { EllipsisVertical } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { copyInvoice, estimateLink, invoiceLink, markInvoiceSent, removeDraftInvoice, sendEstimate, sendInvoice, voidInvoice } from "@/lib/actions/payments";
 import type { ActionResult } from "@/lib/actions/result";
 
@@ -45,15 +47,19 @@ type Props = {
   onDone: (words: string, focus?: "notice") => void;
   onError: (words: string) => void;
   onChange: (opener: HTMLButtonElement) => void; // Task 34b: Change opens the invoice editor
+  // Task 98-2b: "Record a payment" when it is offered: `open` shows the list's payment form, `register` is the control focus returns to
+  record?: { open: (opener: HTMLElement) => void; register: (element: HTMLElement | null) => void } | null;
 };
 
 const OPEN = new Set(["open", "partially_paid"]);
 
-export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onDone, onError, onChange }: Props) {
+export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onDone, onError, onChange, record }: Props) {
   const router = useRouter();
   const [panel, setPanel] = useState<"send" | null>(null);
   const [working, setWorking] = useState(false);
-  const opener = useRef<HTMLButtonElement | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const handoff = useRef(false);
   const name = invoice.number;
   const isInvoice = invoice.kind === "invoice";
   const isEstimate = invoice.kind === "estimate"; // Task 36
@@ -93,7 +99,7 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
   }
 
   const disabled = busy || working;
-  const open = (which: "send", button: HTMLButtonElement) => {
+  const open = (which: "send", button: HTMLElement) => {
     opener.current = button;
     setPanel(which);
   };
@@ -102,63 +108,100 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
     queueMicrotask(() => opener.current?.focus());
   };
 
+  // Task 98-2b (audit S5): one action shows, the one this invoice needs next (Send a draft, Record a payment on an open invoice, else Send
+  // again); every other action waits in the invoice's ⋮ menu. Each keeps its own words and its name with the invoice's number.
+  type Key = "send" | "record" | "change" | "copy-link" | "mark-sent" | "copy" | "withdraw" | "void" | "remove";
+  type Act = { key: Key; label: string; name: string; destructive?: boolean };
+  const acts: Act[] = [];
+  const sendable = (isInvoice || (isEstimate && invoice.status !== "partially_paid")) && !part && (draft || OPEN.has(invoice.status)) && panel !== "send";
+  if (sendable) acts.push({ key: "send", label: draft ? "Send" : "Send again", name: `${draft ? "Send" : "Send again"} ${name}` });
+  if (record) acts.push({ key: "record", label: "Record a payment", name: `Record a payment on ${name}` });
+  if (editable) acts.push({ key: "change", label: "Change", name: `Change ${name}` });
+  if ((isInvoice || isEstimate) && invoice.sent_at && invoice.status !== "void") acts.push({ key: "copy-link", label: "Copy link", name: `Copy link to ${name}` });
+  // review M5: a Manual draft handed over another way opens with no message (owners and admins)
+  if (admin && isInvoice && editable && invoice.provider === "manual") acts.push({ key: "mark-sent", label: "Mark as sent", name: `Mark as sent: ${name}` });
+  if (isInvoice && !part) acts.push({ key: "copy", label: "Make a copy", name: `Make a copy of ${name}` });
+  if (unpaid && isEstimate) acts.push({ key: "withdraw", label: "Withdraw", name: `Withdraw ${name}`, destructive: true });
+  if (unpaid && !isEstimate) acts.push({ key: "void", label: "Void", name: `Void ${name}`, destructive: true });
+  if (admin && draft && !part && !invoice.parent_invoice_id) acts.push({ key: "remove", label: "Remove", name: `Remove the draft ${name}`, destructive: true });
+
+  // what each action does; `from` is the control it was chosen with (the button, or ⋮), where its form gives focus back
+  function run(key: Key, from: HTMLElement) {
+    if (key === "send") open("send", from);
+    else if (key === "record") record?.open(from);
+    else if (key === "change") onChange(from as HTMLButtonElement);
+    else if (key === "copy-link") void copyLink();
+    else if (key === "mark-sent") void act(() => markInvoiceSent({ invoice_id: invoice.id }), () => `${name} is marked as sent. No message went to the customer.`);
+    else if (key === "copy") void act(() => copyInvoice({ invoice_id: invoice.id }), (data) => `${data.number} was made as a draft from ${name}.`);
+    else if (key === "withdraw")
+      void act(() => voidInvoice({ invoice_id: invoice.id }), () => `${name} is withdrawn.`, `Withdraw ${name}? Its link then says it was withdrawn, so the customer can no longer accept it, and its follow-up stops.`);
+    else if (key === "void") void act(() => voidInvoice({ invoice_id: invoice.id }), () => `${name} is void.`, `Void ${name}? The customer can no longer pay it, and reminders about it stop.`);
+    else void act(() => removeDraftInvoice({ invoice_id: invoice.id }), () => `The draft ${name} was removed.`, `Remove the draft ${name}? Its number is not used again.`);
+  }
+  // a menu item hands focus on: to the form it opens (Send, Change, a payment), or to ⋮ before a confirm and its notice (WCAG 2.4.3)
+  function pick(key: Key) {
+    const opens = key === "send" || key === "change" || key === "record";
+    handoff.current = opens;
+    if (!opens) trigger.current?.focus();
+    if (trigger.current) run(key, trigger.current);
+  }
+  const first = acts.find((a) => a.key === (draft ? "send" : "record")) ?? acts.find((a) => a.key === "send");
+  const rest = acts.filter((a) => a !== first);
+
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap gap-2">
-        {(isInvoice || (isEstimate && invoice.status !== "partially_paid")) && !part && (draft || OPEN.has(invoice.status)) && panel !== "send" && (
-          <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`${draft ? "Send" : "Send again"} ${name}`} onClick={(e) => open("send", e.currentTarget)}>
-            {draft ? "Send" : "Send again"}
-          </Button>
-        )}
-        {editable && (
-          <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Change ${name}`} onClick={(e) => onChange(e.currentTarget)}>
-            Change
-          </Button>
-        )}
-        {(isInvoice || isEstimate) && invoice.sent_at && invoice.status !== "void" && (
-          <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Copy link to ${name}`} onClick={copyLink}>
-            Copy link
-          </Button>
-        )}
-        {/* review M5: a Manual draft handed over another way opens with no message (owners and admins) */}
-        {admin && isInvoice && editable && invoice.provider === "manual" && (
-          <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Mark as sent: ${name}`}
-            onClick={() => act(() => markInvoiceSent({ invoice_id: invoice.id }), () => `${name} is marked as sent. No message went to the customer.`)}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {first && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabled}
+            aria-label={first.name}
+            ref={first.key === "record" ? record?.register : undefined}
+            onClick={(e) => run(first.key, e.currentTarget)}
           >
-            Mark as sent
+            {first.label}
           </Button>
         )}
-        {isInvoice && !part && (
-          <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Make a copy of ${name}`}
-            onClick={() => act(() => copyInvoice({ invoice_id: invoice.id }), (data) => `${data.number} was made as a draft from ${name}.`)}
-          >
-            Make a copy
-          </Button>
-        )}
-        {unpaid && isEstimate && (
-          <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Withdraw ${name}`}
-            onClick={() =>
-              act(() => voidInvoice({ invoice_id: invoice.id }), () => `${name} is withdrawn.`, `Withdraw ${name}? Its link then says it was withdrawn, so the customer can no longer accept it, and its follow-up stops.`)
-            }
-          >
-            Withdraw
-          </Button>
-        )}
-        {unpaid && !isEstimate && (
-          <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Void ${name}`}
-            onClick={() =>
-              act(() => voidInvoice({ invoice_id: invoice.id }), () => `${name} is void.`, `Void ${name}? The customer can no longer pay it, and reminders about it stop.`)
-            }
-          >
-            Void
-          </Button>
-        )}
-        {admin && draft && !part && !invoice.parent_invoice_id && (
-          <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Remove the draft ${name}`}
-            onClick={() => act(() => removeDraftInvoice({ invoice_id: invoice.id }), () => `The draft ${name} was removed.`, `Remove the draft ${name}? Its number is not used again.`)}
-          >
-            Remove
-          </Button>
+        {rest.length > 0 && (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              ref={(el: HTMLButtonElement | null) => {
+                trigger.current = el;
+                if (first?.key !== "record") record?.register(el); // a payment form opened from here gives focus back to ⋮
+              }}
+              disabled={disabled}
+              aria-label={`Actions for ${name}`}
+              title={`Actions for ${name}`}
+              className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
+            >
+              <EllipsisVertical aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="w-52 max-w-(--available-width)"
+              finalFocus={() => {
+                const keep = !handoff.current;
+                handoff.current = false;
+                return keep;
+              }}
+            >
+              <DropdownMenuGroup>
+                {rest.filter((a) => !a.destructive).map((a) => (
+                  <DropdownMenuItem key={a.key} aria-label={a.name} onClick={() => pick(a.key)}>
+                    {a.label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+              {rest.some((a) => a.destructive) && rest.some((a) => !a.destructive) && <DropdownMenuSeparator />}
+              {rest.filter((a) => a.destructive).map((a) => (
+                <DropdownMenuItem key={a.key} variant="destructive" aria-label={a.name} onClick={() => pick(a.key)}>
+                  {a.label}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </div>
       {panel === "send" && <SendInvoiceForm invoice={invoice} hasPhone={hasPhone} statusOnly={statusOnly} onCancel={close} onSent={(words) => (setPanel(null), onDone(words, "notice"))} />}

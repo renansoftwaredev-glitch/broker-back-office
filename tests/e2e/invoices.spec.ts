@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { type Credentials, expectInvoiceRow, headerPanel, hydrated, loginWithMfa, menuAction } from "./helpers";
 import { addContact, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedFeeDeal, seedSigningSender } from "./users";
 
 // Invoices you can run (engine Task 34a). This spec's own owner and staff member join the suite's single agency, with an HVAC client (email
@@ -89,12 +89,13 @@ test.describe.serial("invoices", () => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/contacts/${contactId}`);
     const details = page.getByRole("region", { name: "Details" });
-    await details.locator("summary", { hasText: "Edit contact" }).click();
-    await details.getByLabel("Street").fill("9 Elm St");
-    await details.getByLabel("City").fill("Austin");
-    await details.getByLabel("State").fill("TX");
-    await details.getByLabel("ZIP code").fill("78701");
-    await details.getByRole("button", { name: "Save changes" }).click();
+    await menuAction(page, /^More actions for /, "Edit contact"); // Task 98-2b: in the header's ⋮, opened under the header
+    const edit = await headerPanel(page, "Edit contact");
+    await edit.getByLabel("Street").fill("9 Elm St");
+    await edit.getByLabel("City").fill("Austin");
+    await edit.getByLabel("State").fill("TX");
+    await edit.getByLabel("ZIP code").fill("78701");
+    await edit.getByRole("button", { name: "Save changes" }).click();
     await expect(details).toContainText("9 Elm St, Austin, TX 78701");
 
     const invoices = invoicesOf(page);
@@ -108,24 +109,26 @@ test.describe.serial("invoices", () => {
     await expect(invoices.getByText(/^ACME-\d{4} saved as a draft \(\$450\.00\)\.$/)).toBeFocused();
     const row = invoices.getByRole("listitem").filter({ hasText: "Boiler service" }).first();
     number = (await row.textContent())!.match(/ACME-\d{4}/)![0]; // the new prefix, on the client's own sequence
-    await expect(row).toContainText("Draft · $450.00");
+    await expectInvoiceRow(row, "Draft", "$450.00");
     await axe(page);
 
     // changed while a draft: 480
-    await row.getByRole("button", { name: `Change ${number}` }).click();
+    await menuAction(page, `Actions for ${number}`, `Change ${number}`); // Task 98-2b: a draft shows Send; the rest is in its ⋮
     const change = page.getByRole("dialog", { name: `Change ${number}` });
     await expect(change.getByLabel("Line 1: what it is")).toHaveValue("Boiler service");
     await change.getByLabel("Line 1: price").fill("480");
     await change.getByRole("button", { name: "Save draft" }).click();
     await expect(invoices.getByText(`${number} saved as a draft ($480.00).`)).toBeFocused();
-    await expect(row).toContainText("Draft · $480.00");
+    await expectInvoiceRow(row, "Draft", "$480.00");
 
     // sent by email (Ivy has no phone): the invoice opens, and the email holds its link
     await row.getByRole("button", { name: `Send ${number}`, exact: true }).click();
     await row.getByRole("button", { name: "Send", exact: true }).click();
     await expect(invoices.getByText(`${number} was sent by email.`)).toBeFocused();
-    await expect(row).toContainText("Open · $480.00");
-    await expect(row.getByRole("button", { name: `Change ${number}` })).toHaveCount(0); // sent: no longer changed
+    await expectInvoiceRow(row, "Open", "$480.00");
+    await row.getByRole("button", { name: `Actions for ${number}` }).click();
+    await expect(page.getByRole("menuitem", { name: `Change ${number}` })).toHaveCount(0); // sent: no longer changed
+    await page.keyboard.press("Escape");
     const mail = account.emails.at(-1)!;
     expect(mail).toMatchObject({ to: ["ivy.invoice@example.test"], subject: `Invoice ${number} from ${CLIENT}` }); // {{business.name}}: the client's name, as every message
     expect(mail.text).toContain("Boiler service: $480.00, due");
@@ -148,7 +151,7 @@ test.describe.serial("invoices", () => {
       await fresh.close();
     }
     // its first view is on the timeline
-    await expect.poll(async () => (await page.reload(), await page.getByRole("region", { name: "Notes and timeline" }).textContent())).toContain(`Invoice ${number} opened`);
+    await expect.poll(async () => (await page.reload(), await page.getByRole("region", { name: "Activity" }).textContent())).toContain(`Invoice ${number} opened`);
   });
 
   test("the Invoices page shows the totals, filters, exports the list and shows the payment", async ({ page }) => {
@@ -172,13 +175,17 @@ test.describe.serial("invoices", () => {
     await axe(page);
 
     const filter = page.getByRole("form", { name: "Filter invoices" });
+    // Task 98-2e (S6): the filters apply as they are chosen; there is no Apply button
+    await expect(filter.getByRole("button", { name: "Apply" })).toHaveCount(0);
+    await filter.getByLabel("Status").focus();
     await filter.getByLabel("Status").selectOption({ label: "Overdue" });
-    await filter.getByRole("button", { name: "Apply" }).click();
     await expect(page.getByText("No invoices match these filters")).toBeVisible();
-    await page.getByRole("link", { name: "Clear filters" }).click();
+    await expect(filter.getByLabel("Status")).toBeFocused(); // the form is not drawn again, so focus stays in the field
+    await filter.getByRole("button", { name: "Clear filters" }).click();
+    await expect(page).not.toHaveURL(/status=overdue/);
     await expect(filter.getByLabel("Status")).toHaveValue(""); // the fields show what applies after the clear
     await filter.getByLabel("Number or what it is for").fill("Boiler");
-    await filter.getByRole("button", { name: "Apply" }).click();
+    await expect(page).toHaveURL(/[?&]q=Boiler/);
     await expect(list.getByRole("row").filter({ hasText: number })).toBeVisible();
 
     const download = page.waitForEvent("download");
@@ -196,22 +203,22 @@ test.describe.serial("invoices", () => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/contacts/${contactId}`);
     const invoices = invoicesOf(page);
-    await invoices.getByRole("button", { name: `Make a copy of ${number}` }).click();
+    await menuAction(page, `Actions for ${number}`, `Make a copy of ${number}`);
     const copied = invoices.getByText(/^ACME-\d{4} was made as a draft from /);
     await expect(copied).toBeFocused();
     const copy = (await copied.textContent())!.match(/^ACME-\d{4}/)![0];
     const sent = account.emails.length;
-    await invoices.getByRole("button", { name: `Mark as sent: ${copy}` }).click();
+    await menuAction(page, `Actions for ${copy}`, `Mark as sent: ${copy}`);
     await expect(invoices.getByText(`${copy} is marked as sent. No message went to the customer.`)).toBeFocused();
     const row = invoices.getByRole("listitem").filter({ hasText: copy }).first();
-    await expect(row).toContainText("Open · $480.00");
+    await expectInvoiceRow(row, "Open", "$480.00");
     expect(account.emails).toHaveLength(sent);
-    await row.getByRole("button", { name: `Copy link to ${copy}` }).click();
+    await menuAction(page, `Actions for ${copy}`, `Copy link to ${copy}`);
     await expect(invoices.getByText(`${copy}: the customer's link is copied.`)).toBeVisible();
     const link = await page.evaluate(() => navigator.clipboard.readText());
     expect(link).toMatch(/\/i\/[A-Za-z0-9_-]{43}$/);
     page.once("dialog", (dialog) => void dialog.accept());
-    await row.getByRole("button", { name: `Void ${copy}` }).click();
+    await menuAction(page, `Actions for ${copy}`, `Void ${copy}`);
     await expect(invoices.getByText(`${copy} is void.`)).toBeFocused();
     await expect(row).toContainText("Void");
     await axe(page);
@@ -237,18 +244,18 @@ test.describe.serial("invoices", () => {
     await expect(money.getByText("A draft invoice was made for this fee. Send it from Invoices on this page.")).toBeVisible();
     await expect(money).toContainText("Invoiced");
     await expect(invoicesOf(page)).toContainText("Client fee");
-    await expect(invoicesOf(page)).toContainText("Draft · $2,500.00");
+    await expectInvoiceRow(invoicesOf(page).getByRole("listitem").filter({ hasText: "Client fee" }).first(), "Draft", "$2,500.00");
     await expect(money.getByRole("button", { name: "Invoice this fee" })).toHaveCount(0);
     await axe(page);
     // its invoice voided, the fee can be invoiced again (EN191, review I1)
     const fee = invoicesOf(page).getByRole("listitem").filter({ hasText: "Client fee" }).first();
     const feeNumber = (await fee.textContent())!.match(/INV-\d{4}/)![0];
     page.once("dialog", (dialog) => void dialog.accept());
-    await fee.getByRole("button", { name: `Void ${feeNumber}` }).click();
+    await menuAction(page, `Actions for ${feeNumber}`, `Void ${feeNumber}`);
     await expect(invoicesOf(page).getByText(`${feeNumber} is void.`)).toBeFocused();
     await money.getByRole("button", { name: "Invoice this fee" }).click();
     await expect(money.getByText("A draft invoice was made for this fee. Send it from Invoices on this page.")).toBeVisible();
-    await expect(invoicesOf(page).getByText("Draft · $2,500.00")).toHaveCount(1);
+    await expect(invoicesOf(page).getByRole("listitem").filter({ hasText: "Client fee" }).filter({ has: page.locator('[data-slot="chip"]', { hasText: "Draft" }) })).toHaveCount(1);
 
     await page.context().clearCookies();
     await loginWithMfa(page, staff);
@@ -313,7 +320,7 @@ test.describe.serial("invoices", () => {
     const sent = (await notice.textContent())!.match(/ACME-\d{4}/)![0];
     const row = invoicesOf(page).getByRole("listitem").filter({ hasText: sent }).first();
     await expect(row).toContainText("Air filter and 1 more");
-    await expect(row).toContainText("Open · $313.70");
+    await expectInvoiceRow(row, "Open", "$313.70");
 
     const link = /https?:\/\/\S+\/i\/[A-Za-z0-9_-]{43}/.exec(account.emails.at(-1)!.text)![0];
     const fresh = await browser.newContext();
@@ -361,7 +368,7 @@ test.describe.serial("invoices", () => {
     await expect(notice).toBeFocused();
     const sent = (await notice.textContent())!.match(/ACME-\d{4}/)![0];
     const row = invoicesOf(page).getByRole("listitem").filter({ hasText: `${sent} · Kitchen remodel` }).first();
-    await expect(row).toContainText("Open · $3,000.00 · in 3 payments");
+    await expectInvoiceRow(row, "Open", "$3,000.00 · in 3 payments");
     const payments = row.getByRole("list", { name: `The payments of ${sent}` });
     await expect(payments.getByRole("listitem")).toHaveCount(3);
     await expect(payments.getByRole("listitem").first()).toContainText("Open · $900.00");
