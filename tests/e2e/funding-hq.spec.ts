@@ -6,7 +6,7 @@ import { CHOICE_FIRST, OFFER_WORDS } from "../../src/lib/funding/offers";
 import { MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { localDate } from "../../src/lib/time";
-import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, PDF } from "./helpers";
+import { axe, type Credentials, deleteE2eAuthorizations, expand, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openMoveForm, PDF } from "./helpers";
 import {
   assignClients, createClientAsAdmin, createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, seedDeal,
   seedFundingLenders, signedUp, stateExampleSoftPull, SUBMISSION_TEXTS, waitPastPeriodBoundary,
@@ -82,9 +82,10 @@ async function upload(page: Page, region: string, type: string, name: string) {
 }
 
 async function moveTo(page: Page, stage: string) {
-  await page.getByLabel("Move to stage").selectOption({ label: stage });
-  await page.getByRole("button", { name: "Move", exact: true }).click();
-  await expect(page.locator("form", { has: page.getByLabel("Move to stage") }).getByRole("status")).toHaveText(`Moved to ${stage}.`);
+  const panel = await openMoveForm(page); // behind the header's ⋮ (Task 98-2c)
+  await panel.getByLabel("Move to stage").selectOption({ label: stage });
+  await panel.getByRole("button", { name: "Move", exact: true }).click();
+  await expect(panel.locator("form", { has: page.getByLabel("Move to stage") }).getByRole("status")).toHaveText(`Moved to ${stage}.`);
 }
 
 test.describe.serial("Funding HQ", () => {
@@ -138,18 +139,18 @@ test.describe.serial("Funding HQ", () => {
     await page.getByRole("button", { name: "Save contact" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "Dana Baker" })).toBeVisible();
     await hydrated(page);
-    await page.getByText("New opportunity", { exact: true }).click();
+    await page.getByText("New deal", { exact: true }).click();
     const [stage] = localQuery<{ id: number }>(
       `select s.id from public.pipeline_stages s join public.pipelines p on p.id = s.pipeline_id where p.client_id = ${clientId} and p.key = 'business_funding' and s.key = 'new_application'`,
     );
-    await page.getByLabel("Opportunity name").fill(DEAL);
+    await page.getByLabel("Deal name").fill(DEAL);
     await page.getByLabel("Pipeline and stage").selectOption(String(stage!.id));
     await page.getByLabel("Product", { exact: true }).selectOption("Merchant cash advance");
     await page.getByLabel("Amount requested (USD)", { exact: true }).fill("50000");
     await page.getByLabel("Months in business", { exact: true }).fill("12");
     await page.getByLabel("Average monthly deposits (USD)", { exact: true }).fill("20000");
     await page.getByLabel(/^State \(business/).selectOption("TX");
-    await page.getByRole("button", { name: "Add opportunity" }).click();
+    await page.getByRole("button", { name: "Add deal" }).click();
     await page.getByRole("link", { name: DEAL }).click();
     await expect(page.getByRole("heading", { level: 1, name: DEAL })).toBeVisible();
     dealId = Number(/\/opportunities\/(\d+)/.exec(page.url())![1]);
@@ -281,7 +282,8 @@ test.describe.serial("Funding HQ", () => {
 
     // FR50: the funded figures are locked once marked
     page = await dealPage();
-    const change = await expand(page, "Edit opportunity");
+    await menuAction(page, /^More actions for /, "Edit deal"); // Task 98-2c: in the header's ⋮
+    const change = await headerPanel(page, "Edit deal");
     await change.getByLabel("Funded amount (USD)", { exact: true }).fill("60000");
     await change.getByRole("button", { name: "Save changes" }).click();
     await expect(change.getByRole("alert")).toContainText("The funding figures are locked once the deal is marked funded");

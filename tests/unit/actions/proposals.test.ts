@@ -178,7 +178,7 @@ test("saveProposalDraft takes created_by from the session and validates the draf
   // No proposal, and the deal is not this client's: the composite foreign key refuses the insert.
   fake.ok("proposals.update", []);
   fake.fail("proposals.insert", { code: "23503", message: "fk" });
-  expect(await saveProposalDraft({ client_id: 7, opportunity_id: 99, draft })).toEqual({ ok: false, error: "Opportunity not found." });
+  expect(await saveProposalDraft({ client_id: 7, opportunity_id: 99, draft })).toEqual({ ok: false, error: "Deal not found." });
 
   fake.calls = [];
   const bad = await saveProposalDraft({ client_id: 7, opportunity_id: 21, draft: { ...draft, locations: 0, note: "x".repeat(601) } });

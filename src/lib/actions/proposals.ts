@@ -59,8 +59,8 @@ export async function saveProposalDraft(input: { client_id: number; opportunity_
     if (rows[0]) return { ok: true, data: { id: rows[0].id } };
     const { data: made, error: insertError } = await supabase.from("proposals").insert({ client_id, opportunity_id, draft, created_by: userId }).select("id");
     // The composite foreign key refuses a deal that is not this client's.
-    if (insertError?.code === "23503") throw fail("Opportunity not found.");
-    return writtenId(made, insertError, "save the proposal", "Opportunity not found.");
+    if (insertError?.code === "23503") throw fail("Deal not found.");
+    return writtenId(made, insertError, "save the proposal", "Deal not found.");
   });
 }
 

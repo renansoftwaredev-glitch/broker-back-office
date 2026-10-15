@@ -1,7 +1,7 @@
 import { expect, type Locator, test, type Page } from "@playwright/test";
 import { loadAllPacks } from "../../src/lib/packs/load";
 import { INTERNAL_PACK_LABEL, PACK_HELP, packSummary } from "../../src/lib/packs/describe";
-import { axe, createClientInUi, type Credentials, hydrated, loginWithMfa, script } from "./helpers";
+import { axe, createClientInUi, type Credentials, hydrated, loginWithMfa, menuAction, script } from "./helpers";
 import { deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
 
 const memberEmail = "e2e-settings@example.com"; // this spec's own member, with its own TOTP factor
@@ -55,10 +55,10 @@ test.describe.serial("client settings and packs", () => {
     await page.getByRole("button", { name: "Save contact" }).click();
     await expect(page.getByRole("heading", { name: "Pat" })).toBeVisible();
     await hydrated(page);
-    await page.getByText("New opportunity", { exact: true }).click();
-    await page.getByLabel("Opportunity name").fill(deal);
+    await page.getByText("New deal", { exact: true }).click();
+    await page.getByLabel("Deal name").fill(deal);
     await page.getByLabel("Pipeline and stage").selectOption({ label: "New Lead" });
-    await page.getByRole("button", { name: "Add opportunity" }).click();
+    await page.getByRole("button", { name: "Add deal" }).click();
     await expect(page.getByRole("link", { name: deal })).toBeVisible();
   });
 
@@ -132,7 +132,7 @@ test.describe.serial("client settings and packs", () => {
     await open(page, `${clientUrl}/contacts`);
     await page.getByRole("link", { name: "Pat" }).click();
     await hydrated(page);
-    await page.getByText("Edit contact", { exact: true }).click();
+    await menuAction(page, "More actions for Pat", "Edit contact"); // Task 98-2b: in the header's ⋮
     const select = page.getByLabel("Best time to call (required)");
     await expect(select.locator("option")).toHaveText(["Not set", "Morning", "Evening", "Afternoon"]);
   });

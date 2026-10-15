@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import { stageChangeText } from "@/lib/format";
 import { type BoardCard, type Moves, moveCard, ownerInitials, stageTotals, stillPending, withMoves, without } from "@/lib/pipelines/board";
 
-const card = (id: number, stage_id: number): BoardCard => ({ id, name: `Deal ${id}`, value: "$1.00", value_cents: 100, status: "open", stage_id, contact: null, owner: null });
+const card = (id: number, stage_id: number): BoardCard => ({ id, name: `Deal ${id}`, value: "$1.00", value_cents: 100, status: "open", stage_id, contact: null, owner: null, days: 3 });
 const sold = { id: 12, name: "Sold", kind: "won" };
 const fresh = { id: 10, name: "New", kind: "open" };
 
 describe("moveCard", () => {
   it("sets the stage, and the status from the stage kind", () => {
     expect(moveCard(card(1, 10), sold)).toMatchObject({ id: 1, stage_id: 12, status: "won" });
+    expect(moveCard(card(1, 10), sold).days).toBe(0); // Task 98-2d: the card's "days here" starts again in its new stage
   });
 
   it("reopens a closed deal when it moves to an open stage", () => {

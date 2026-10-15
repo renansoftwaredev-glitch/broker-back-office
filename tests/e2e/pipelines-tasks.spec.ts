@@ -1,5 +1,5 @@
 import { expect, type Locator, test, type Page } from "@playwright/test";
-import { createClientInUi, type Credentials, hydrated, loginWithMfa, script } from "./helpers";
+import { createClientInUi, type Credentials, headerPanel, hydrated, loginWithMfa, menuAction, script } from "./helpers";
 import { createMember, deleteClientsNamed, deleteOpportunitiesNamed, deleteUserByEmail, signedUp } from "./users";
 
 const memberEmail = "e2e-pipelines@example.com"; // this spec's own member, with its own TOTP factor
@@ -33,17 +33,17 @@ async function createClientWithContact(page: Page, name: string, contact: string
 
 // The add form sits in a disclosure that starts closed; opened once, it stays open for the next deal.
 async function addOpportunity(page: Page, name: string, dollars: string, stage: string) {
-  if (!(await page.getByLabel("Opportunity name").isVisible())) await page.getByText("New opportunity", { exact: true }).click();
-  await page.getByLabel("Opportunity name").fill(name);
+  if (!(await page.getByLabel("Deal name").isVisible())) await page.getByText("New deal", { exact: true }).click(); // "Deal" on screen (Task 98-2b)
+  await page.getByLabel("Deal name").fill(name);
   await page.getByLabel("Value (USD)", { exact: true }).fill(dollars);
   await page.getByLabel("Pipeline and stage").selectOption({ label: stage });
-  await page.getByRole("button", { name: "Add opportunity" }).click();
+  await page.getByRole("button", { name: "Add deal" }).click();
   await expect(page.getByRole("link", { name })).toBeVisible();
 }
 
-// The contact page keeps its task form in a disclosure that starts closed.
+// The contact page opens its task form under the header with New task (Task 98-2b); it stays open for the next task.
 async function addTask(page: Page, title: string, due?: string) {
-  if (!(await page.getByLabel("Task", { exact: true }).isVisible())) await page.locator("summary", { hasText: "New task" }).click();
+  if (!(await page.getByLabel("Task", { exact: true }).isVisible())) await page.getByRole("button", { name: "New task", exact: true }).click();
   await page.getByLabel("Task", { exact: true }).fill(title);
   if (due) await page.getByLabel(/^Due \(optional/).fill(due);
   await page.getByRole("button", { name: "Add task" }).click();
@@ -87,13 +87,15 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     contactUrl = await createClientWithContact(page, clientName, "Pat");
     pipelinesUrl = contactUrl.replace(/\/contacts\/\d+$/, "/pipelines");
     // the page is not a stack of forms: this one starts closed, and empty custom fields are behind a toggle
-    await expect(page.getByLabel("Opportunity name")).toBeHidden();
+    await expect(page.getByLabel("Deal name")).toBeHidden();
     await expect(page.getByRole("region", { name: "Custom fields" }).getByRole("button", { name: /^Show \d+ empty fields$/ })).toBeVisible();
     await addOpportunity(page, wonDeal, "4500.00", "Financing Pending"); // next to the Sold column, so a test mouse can drag it there
     await addOpportunity(page, keyboardDeal, "250", "New Lead");
     await addOpportunity(page, failingDeal, "99.50", "New Lead");
     await addOpportunity(page, missingDeal, "10", "New Lead");
-    await expect(page.getByRole("row", { name: new RegExp(`${wonDeal}.*Financing Pending.*Open.*\\$4,500\\.00`) })).toBeVisible();
+    const listed = page.getByRole("list", { name: "Deals" }).getByRole("listitem").filter({ hasText: wonDeal });
+    await expect(listed).toContainText("Financing Pending");
+    await expect(listed).toContainText("$4,500.00");
     // a won stage is not offered for a new deal
     await expect(page.getByLabel("Pipeline and stage").locator("option", { hasText: /^Sold$/ })).toHaveCount(0);
   });
@@ -105,10 +107,14 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await expect(page.getByRole("link", { name: "Deals", exact: true })).toHaveAttribute("aria-current", "page");
     await hydrated(page);
     await expect(card(page, "Financing Pending", wonDeal)).toBeVisible();
-    // only the board scrolls sideways, never the page (the hidden "Stage for" labels of off-screen columns stay inside it)
+    // only the board scrolls sideways, never the page
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 
-    // mouse: take the card by its edge (not the stage list inside it) and drop it on the Sold column next to it
+    // Task 98-2d: no summary strip above the columns, no select or Move button on a card, no "Open" chip on an open deal
+    await expect(page.getByRole("navigation", { name: "Jump to stage" })).toHaveCount(0);
+    await expect(card(page, "Financing Pending", wonDeal).getByRole("combobox")).toHaveCount(0);
+    await expect(card(page, "Financing Pending", wonDeal)).not.toContainText("Status: Open");
+    // mouse: take the card by its edge and drop it on the Sold column next to it
     await dragTo(page, card(page, "Financing Pending", wonDeal), column(page, "Sold"));
     await expect(card(page, "Sold", wonDeal)).toContainText("Status: Won");
     await expect(page.getByRole("status")).toHaveText(`Moved ${wonDeal} to Sold.`);
@@ -118,32 +124,33 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await expect(card(page, "Sold", wonDeal)).toContainText("Status: Won");
     await expect(card(page, "Sold", wonDeal)).toContainText("$4,500.00");
 
-    // keyboard: arrowing through the stage list changes nothing until Move is pressed
-    const stage = page.getByLabel(`Stage for ${keyboardDeal}`);
-    await stage.focus();
+    // keyboard: the card's ⋮ "Move to…" menu; arrowing through it changes nothing until a stage is chosen (Task 98-2d)
+    const trigger = page.getByRole("button", { name: `Move ${keyboardDeal}`, exact: true });
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitem", { name: "New Lead", exact: true })).toHaveCount(0); // its own stage is not offered
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowDown");
-    await expect(stage.locator("option:checked")).toHaveText("Diagnostic Complete");
-    await page.keyboard.press("ArrowUp");
-    await expect(stage.locator("option:checked")).toHaveText("Dispatched / Diagnostic Booked");
-    // The closed select may cut a long name off, but hover and assistive tech get all of it.
-    await expect(stage).toHaveAttribute("title", "Dispatched / Diagnostic Booked");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(trigger).toBeFocused();
     await page.waitForTimeout(500); // a move, if one were sent, would have arrived by now
     await expect(card(page, "New Lead", keyboardDeal)).toBeVisible();
     await expect(page.getByRole("status")).toHaveText("");
 
-    // Move sends one move; while it is pending the card's controls are off, then focus comes back to the stage list
+    // choosing a stage sends one move; while it is pending the card's menu is off, then focus comes back to it in its new column
     await page.route("**/pipelines", async (route) => {
       if (route.request().method() === "POST") await new Promise((resolve) => setTimeout(resolve, 800));
       await route.continue();
     });
-    await page.getByRole("button", { name: `Move ${keyboardDeal}`, exact: true }).click();
-    await expect(card(page, "Dispatched / Diagnostic Booked", keyboardDeal)).toContainText("Status: Open");
-    await expect(stage).toBeDisabled();
+    await page.keyboard.press("Enter");
+    await page.getByRole("menuitem", { name: "Dispatched / Diagnostic Booked", exact: true }).click();
+    await expect(card(page, "Dispatched / Diagnostic Booked", keyboardDeal)).toBeVisible();
     await expect(page.getByRole("button", { name: `Moving ${keyboardDeal}`, exact: true })).toBeDisabled();
     await expect(page.getByRole("status")).toHaveText(`Moved ${keyboardDeal} to Dispatched / Diagnostic Booked.`);
-    await expect(stage).toBeEnabled();
-    await expect(stage).toBeFocused(); // the card was redrawn in another column; focus is back on its stage list
+    await expect(trigger).toBeEnabled();
+    await expect(trigger).toBeFocused(); // the card was redrawn in another column; focus is back on its menu
     await page.unroute("**/pipelines");
   });
 
@@ -152,23 +159,18 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await page.goto(pipelinesUrl);
     await hydrated(page);
     await page.route("**/pipelines", (route) => (route.request().method() === "POST" ? route.abort() : route.continue()));
-    await page.getByLabel(`Stage for ${failingDeal}`).selectOption({ label: "Sold" });
-    await page.getByRole("button", { name: `Move ${failingDeal}`, exact: true }).click();
+    await menuAction(page, `Move ${failingDeal}`, "Sold");
     await expect(page.getByRole("alert").filter({ hasText: "Could not reach the server" })).toBeVisible();
-    await expect(card(page, "New Lead", failingDeal)).toContainText("Status: Open"); // back where it was
+    await expect(card(page, "New Lead", failingDeal)).toBeVisible(); // back where it was
     await expect(column(page, "Sold").getByText(failingDeal)).toHaveCount(0);
-    const failedStage = page.getByLabel(`Stage for ${failingDeal}`);
-    await expect(failedStage).toBeEnabled();
-    await expect(failedStage.locator("option:checked")).toHaveText("New Lead"); // the attempted stage is not left in the list
-    await expect(page.getByRole("button", { name: `Move ${failingDeal}`, exact: true })).toBeDisabled();
+    await expect(page.getByRole("button", { name: `Move ${failingDeal}`, exact: true })).toBeEnabled();
     await page.unroute("**/pipelines");
 
     // the server answers "no": another team member deleted the deal while this board was open
     await expect(card(page, "New Lead", missingDeal)).toBeVisible();
     await deleteOpportunitiesNamed(missingDeal);
-    await page.getByLabel(`Stage for ${missingDeal}`).selectOption({ label: "Sold" });
-    await page.getByRole("button", { name: `Move ${missingDeal}`, exact: true }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "Opportunity not found." })).toBeVisible();
+    await menuAction(page, `Move ${missingDeal}`, "Sold");
+    await expect(page.getByRole("alert").filter({ hasText: "Deal not found." })).toBeVisible();
     await expect(column(page, "Sold").getByText(missingDeal)).toHaveCount(0); // never closed
     await expect(column(page, "New Lead").getByText(missingDeal)).toHaveCount(0); // and re-read from the server, so gone
     await expect(card(page, "New Lead", failingDeal)).toBeVisible();
@@ -178,7 +180,7 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await page.goto(pipelinesUrl);
     await page.getByRole("link", { name: "List" }).click();
     await expect(page).toHaveURL(/[?&]view=list/);
-    const table = page.getByRole("table", { name: "Opportunities" });
+    const table = page.getByRole("table", { name: /^Deals in / });
     await expect(table.getByRole("row", { name: new RegExp(`${wonDeal}.*Sold.*Won.*\\$4,500\\.00`) })).toBeVisible();
     await expect(table.getByRole("row", { name: new RegExp(`${keyboardDeal}.*Dispatched / Diagnostic Booked.*Open`) })).toBeVisible();
 
@@ -186,7 +188,10 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await expect(page).toHaveURL(/\/opportunities\/\d+$/);
     await hydrated(page);
     await expect(page.getByRole("heading", { name: wonDeal })).toBeVisible();
-    await expect(page.getByText("Status", { exact: true }).locator("xpath=following-sibling::dd[1]")).toHaveText("Won");
+    // Task 98-2c: the status is in the header, and where the deal sits shows before any form
+    const status = page.locator('[data-slot="page-header"] [data-slot="status-badge"]');
+    await expect(status).toHaveText("Won");
+    await expect(page.getByRole("region", { name: "Where this deal is" })).toContainText("Now: Sold");
 
     // empty custom fields are behind a toggle; the filled ones show
     const fields = page.getByRole("region", { name: "Custom fields" });
@@ -198,7 +203,8 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await expect(fields.getByText("Service address")).toBeVisible();
 
-    await page.getByText("Edit opportunity", { exact: true }).click();
+    await menuAction(page, `More actions for ${wonDeal}`, "Edit deal");
+    await headerPanel(page, "Edit deal");
     await expect(page.getByLabel("Value (USD)", { exact: true })).toHaveValue("4500.00"); // cents shown as dollars
     await page.getByLabel("Value (USD)", { exact: true }).fill("5000");
     await page.getByLabel("Service address").fill("12 Elm Street");
@@ -206,15 +212,18 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await expect(page.getByText("$5,000.00")).toBeVisible();
     await expect(fields.getByText("12 Elm Street")).toBeVisible();
 
-    // moving back to an open stage reopens it
-    await page.getByLabel("Move to stage").selectOption({ label: "New Lead" });
+    // moving back to an open stage reopens it (the select is behind ⋮ "Move to another stage")
+    await menuAction(page, `More actions for ${wonDeal}`, "Move to another stage");
+    await (await headerPanel(page, "Move to another stage")).getByLabel("Move to stage").selectOption({ label: "New Lead" });
     await page.getByRole("button", { name: "Move", exact: true }).click();
-    await expect(page.getByText("Status", { exact: true }).locator("xpath=following-sibling::dd[1]")).toHaveText("Open");
+    await expect(status).toHaveText("Open");
+    // an open deal's primary action moves it to the next stage in one press
+    await expect(page.getByRole("button", { name: "Move to Dispatched / Diagnostic Booked" })).toBeVisible();
   });
 
   test("the contact timeline records the stage change", async ({ page }) => {
     await open(page, contactUrl);
-    const timeline = page.getByRole("region", { name: "Notes and timeline" });
+    const timeline = page.getByRole("region", { name: "Activity" });
     await expect(timeline).toContainText("Stage change");
     await expect(timeline).toContainText(`${wonDeal}: Moved from Financing Pending to Sold`);
     await expect(timeline).toContainText("Moved from Sold to New Lead"); // the move back on the deal page
@@ -260,39 +269,37 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await open(page, contactUrl);
     const details = page.getByRole("region", { name: "Details" });
     await expect(details.getByLabel("Owner", { exact: true })).toHaveValue(""); // No owner
-    await details.getByLabel("Owner", { exact: true }).selectOption({ label: memberEmail });
-    await details.getByRole("button", { name: "Save owner" }).click();
+    await details.getByLabel("Owner", { exact: true }).selectOption({ label: memberEmail }); // saves when chosen (Task 98-2b): no Save button
+    await expect(details.getByRole("button", { name: "Save owner" })).toHaveCount(0);
     await expect(details.getByRole("status")).toHaveText(`Owner saved: ${memberEmail}`);
-    const timeline = page.getByRole("region", { name: "Notes and timeline" });
+    const timeline = page.getByRole("region", { name: "Activity" });
     await expect(timeline).toContainText(`Owner changed to ${memberEmail}`);
 
     // the list shows the owner, and "Mine" and "No owner" filter by it
     const contactsUrl = contactUrl.replace(/\/\d+$/, "");
     await open(page, contactsUrl);
     await expect(page.getByRole("row", { name: /Pat/ })).toContainText(memberEmail);
-    await page.getByLabel("Owner", { exact: true }).selectOption({ label: "No owner" });
-    await page.getByRole("button", { name: "Apply" }).click();
+    await hydrated(page);
+    await page.getByLabel("Owner", { exact: true }).selectOption({ label: "No owner" }); // applies when chosen (Task 98-2a)
     await expect(page).toHaveURL(/[?&]owner=none/);
     await expect(page.getByText("No contacts match these filters")).toBeVisible();
     await page.getByLabel("Owner", { exact: true }).selectOption({ label: "Mine" });
-    await page.getByRole("button", { name: "Apply" }).click();
     await expect(page).toHaveURL(/[?&]owner=mine/);
     await expect(page.getByRole("row", { name: /Pat/ })).toBeVisible();
 
     await open(page, contactUrl);
+    await hydrated(page);
     await details.getByLabel("Owner", { exact: true }).selectOption({ label: "No owner" });
-    await details.getByRole("button", { name: "Save owner" }).click();
     await expect(details.getByRole("status")).toHaveText("Owner removed.");
     await expect(timeline).toContainText("Owner removed");
   });
 
   test("sets a deal's owner and shows it on the board card", async ({ page }) => {
     await page.goto(`${pipelinesUrl}?view=list`);
-    await page.getByRole("table", { name: "Opportunities" }).getByRole("link", { name: keyboardDeal }).click();
+    await page.getByRole("table", { name: /^Deals in / }).getByRole("link", { name: keyboardDeal }).click();
     await expect(page.getByRole("heading", { name: keyboardDeal })).toBeVisible();
     await hydrated(page);
     await page.getByLabel("Owner", { exact: true }).selectOption({ label: colleagueEmail });
-    await page.getByRole("button", { name: "Save owner" }).click();
     await expect(page.getByRole("status").filter({ hasText: "Owner saved" })).toHaveText(`Owner saved: ${colleagueEmail}`);
     await expect(page.getByRole("region", { name: "History" })).toContainText(`Deal owner changed to ${colleagueEmail}`);
 
@@ -304,7 +311,7 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await expect(card(page, "New Lead", failingDeal)).not.toContainText("Owner:"); // no owner, no badge
     // the contact's timeline names the deal in front of its owner line
     await open(page, contactUrl);
-    await expect(page.getByRole("region", { name: "Notes and timeline" })).toContainText(`${keyboardDeal}: Deal owner changed to ${colleagueEmail}`);
+    await expect(page.getByRole("region", { name: "Activity" })).toContainText(`${keyboardDeal}: Deal owner changed to ${colleagueEmail}`);
   });
 
   test("edits an open task's due date and assignee", async ({ page }) => {
@@ -317,7 +324,7 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await task.getByRole("button", { name: "Save task" }).click();
     await expect(task).toContainText("Due Dec 3, 2026, 8:30 AM EST");
     await expect(task).toContainText(`Assigned to ${colleagueEmail}`);
-    await expect(page.getByRole("region", { name: "Notes and timeline" })).toContainText(
+    await expect(page.getByRole("region", { name: "Activity" })).toContainText(
       `Task edited: Order the filter (due date changed, assigned to ${colleagueEmail})`,
     );
 

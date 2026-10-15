@@ -1,6 +1,8 @@
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
-import { PageHeader } from "@/components/page-header";
+import { MoveNextButton } from "@/components/move-next-button";
+import { RecordHeader } from "@/components/record-header";
+import { StageRail } from "@/components/stage-rail";
 import { ReferredBy } from "@/components/partners/referred-by";
 import { ChecklistButton } from "@/components/checklist-button";
 import { ContactAppointments } from "@/components/contact-appointments";
@@ -20,7 +22,7 @@ import { SubmissionsPanel } from "@/components/funding/submissions-panel";
 import { type TradelineRow, TradelinesPanel } from "@/components/funding/tradelines-panel";
 import { VaultPanel } from "@/components/funding/vault-panel";
 import { MoveStageForm } from "@/components/move-stage-form";
-import { EditOpportunity } from "@/components/opportunity-form";
+import { EditDealForm } from "@/components/opportunity-form";
 import { OwnerForm } from "@/components/owner-form";
 import { ProposalSection } from "@/components/proposal-section";
 import { SendForSignatureForm } from "@/components/send-for-signature-form";
@@ -54,7 +56,7 @@ import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
 import { type VaultClass, vaultActor } from "@/lib/vault/files";
 
-export const metadata = { title: "Opportunity" };
+export const metadata = { title: "Deal" };
 
 // The document link (Task 13): the deal's links and what they asked for, the kinds with a published text, the funding clients a summary
 // can go to (share_summary), and the grants given on this deal or on none, newest first, each in force or not by ruling FR25 over all the
@@ -109,7 +111,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     supabase
       .from("opportunities")
       .select(
-        "id, name, value_cents, status, closed_at, created_at, custom, pipeline_id, stage_id, contact_id, owner_user_id, pipelines(name, key), contacts(first_name, last_name, email, phone), companies(name)",
+        "id, name, value_cents, status, closed_at, created_at, stage_entered_at, custom, pipeline_id, stage_id, contact_id, owner_user_id, pipelines(name, key), contacts(first_name, last_name, email, phone), companies(name)",
       )
       .match({ ...mine, id })
       .maybeSingle(),
@@ -294,33 +296,66 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     custom: Object.fromEntries(fieldDefs.map((def) => [def.key, customFormValue(def.type, custom[def.key])])),
   };
 
-  // One column, two from 1280 px wide: the deal and its fields on the left, its tasks and history on the right.
+  // Task 98-2c: the next stage the primary button moves the deal to: the first one after its stage that is not a lost stage (losing is a
+  // choice in the menu, never "next"), and on a funding pipeline not a won stage either (Mark funded is the only way there, CR024).
+  const at = stages.findIndex((s) => s.id === deal.stage_id);
+  const next = stage?.kind === "open" ? (stages.slice(at + 1).find((s) => s.kind !== "lost" && !(lenderDeal && s.kind === "won")) ?? null) : null;
+  const inStage = Math.max(0, Math.floor((now.getTime() - Date.parse(deal.stage_entered_at)) / 86_400_000));
+
+  // One column, two from 1280 px wide: the deal and its fields on the left, its tasks and history on the right. Above them, the header (the
+  // next move as the primary; ⋮ with another stage and Edit deal) and where the deal sits in its pipeline, before any form (Task 98-2c).
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <PageHeader
+      <RecordHeader
         back={{ href: `/clients/${clientId}/pipelines?pipeline=${deal.pipeline_id}`, label: "Deals" }}
         title={deal.name}
-        meta={client.pack_key === "funding" ? <ReferredBy clientId={clientId} opportunityId={deal.id} /> : undefined}
+        meta={
+          <span className="flex flex-col gap-1">
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <StatusBadge status={deal.status} />
+              <span className="font-semibold text-foreground tabular-nums">{formatMoney(deal.value_cents)}</span>
+              {contact && deal.contact_id ? (
+                <AppLink href={`/clients/${clientId}/contacts/${deal.contact_id}`}>{contactName(contact)}</AppLink>
+              ) : (
+                <span>No contact</span>
+              )}
+              <span>{one(deal.pipelines)?.name}</span>
+            </span>
+            {client.pack_key === "funding" && <ReferredBy clientId={clientId} opportunityId={deal.id} />}
+          </span>
+        }
+        extra={next && <MoveNextButton id={id} next={{ id: next.id, name: next.name }} />}
+        panels={[
+          {
+            key: "move",
+            label: "Move to another stage",
+            title: "Move to another stage",
+            content: <MoveStageForm id={id} stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} wonByMarkFunded={lenderDeal} />,
+          },
+          { key: "edit", label: "Edit deal", title: "Edit deal", content: <EditDealForm clientId={clientId} id={id} fields={fieldDefs} values={values} /> },
+        ]}
+        menuLabel={`More actions for ${deal.name}`}
+        menu={[
+          { label: "Move to another stage", panel: "move" },
+          { label: "Edit deal", panel: "edit" },
+        ]}
       />
+      <StageRail stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} next={next} />
 
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-6">
           <Section id="details" title="Details">
+            <OwnerForm clientId={clientId} record={{ dealId: id }} owner={deal.owner_user_id} team={teamOptions} />
             <Details
               items={[
-                ["Pipeline", one(deal.pipelines)?.name],
                 ["Stage", stageNames.get(deal.stage_id)],
-                ["Status", <StatusBadge key="status" status={deal.status} />], // key: the tuple is an array literal to the lint rule
-                ["Value", formatMoney(deal.value_cents)],
-                ["Contact", contact && deal.contact_id ? <AppLink href={`/clients/${clientId}/contacts/${deal.contact_id}`}>{contactName(contact)}</AppLink> : null],
+                ["In this stage", inStage === 0 ? "Since today" : `${inStage} ${inStage === 1 ? "day" : "days"}`],
                 // the Closing stage (spec §4.1): its checklist is the stage's; the date is the funding pack's field
                 ...(stage?.key === "closing" ? [["Expected funding date", formatCustomValue("date", custom.expected_funding_on) || "Not set yet"] as [string, string]] : []),
                 ["Closed", deal.closed_at ? when(deal.closed_at) : "Still open"],
                 ["Added", when(deal.created_at)],
               ]}
             />
-            <OwnerForm clientId={clientId} record={{ dealId: id }} owner={deal.owner_user_id} team={teamOptions} />
-            <MoveStageForm id={id} stages={stages.map(({ id, name, kind }) => ({ id, name, kind }))} current={deal.stage_id} wonByMarkFunded={lenderDeal} />
             {lenderDeal && (
               <MarkFundedForm opportunityId={id} state={mark.state} lenders={lenderHub ? mark.lenders : null} preselected={mark.preselected} today={today} fee={feeDefault} />
             )}
@@ -352,8 +387,6 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           </Section>
 
           {proposals && <ProposalSection clientId={clientId} opportunityId={id} timeZone={client.timezone} proposal={proposal && { ...proposal, versions: proposal.proposal_versions }} acceptPlans={acceptPlans} />}
-
-          <EditOpportunity clientId={clientId} id={id} fields={fieldDefs} values={values} />
 
           {fieldDefs.length > 0 && (
             <Section id="fields" title="Custom fields">
@@ -459,7 +492,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
           <Section id="tasks" title="Tasks">
             {checklist.length > 0 &&
               (tierLock ? <p className="meta">{tierLock}</p> : <ChecklistButton key={deal.stage_id} opportunityId={id} stageId={deal.stage_id} count={checklist.length} />)}
-            <TaskList tasks={rows(taskRows, "load the tasks")} timeZone={client.timezone} empty="No tasks for this opportunity." clientId={clientId} team={teamOptions} />
+            <TaskList tasks={rows(taskRows, "load the tasks")} timeZone={client.timezone} empty="No tasks for this deal." clientId={clientId} team={teamOptions} />
             <Collapsible flat title="New task">
               <TaskForm clientId={clientId} contactId={deal.contact_id} opportunityId={id} timeZone={client.timezone} userId={userId} />
             </Collapsible>

@@ -183,7 +183,7 @@ test.describe.serial("business credit tradelines", () => {
     await expect(form.getByLabel("Score", { exact: true })).toHaveAccessibleDescription("Not entered yet");
 
     // the same checklist on the contact
-    await page.getByRole("region", { name: "Details" }).getByRole("link", { name: "Robin Credit" }).click();
+    await page.locator('[data-slot="page-header"]').getByRole("link", { name: "Robin Credit" }).click(); // the contact is in the deal's header (Task 98-2c)
     await hydrated(page);
     const contactCard = page.getByRole("region", { name: "Readiness checklist" });
     await expect(contactCard.getByRole("region", { name: "Business: 1 of 6 ready" })).toBeVisible();

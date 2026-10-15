@@ -43,11 +43,11 @@ export async function createOpportunity(input: z.input<typeof createSchema>): Pr
       .eq("pipeline_id", data.pipeline_id)
       .eq("client_id", data.client_id)
       .maybeSingle();
-    if (stageError) throw dbFailure(stageError, "save the opportunity");
+    if (stageError) throw dbFailure(stageError, "save the deal");
     if (!stage) throw invalid({ stage_id: "Choose a stage from this pipeline" });
-    if (stage.kind !== "open") throw invalid({ stage_id: "New opportunities start in an open stage" });
+    if (stage.kind !== "open") throw invalid({ stage_id: "New deals start in an open stage" });
     const { data: rows, error } = await supabase.from("opportunities").insert({ ...data, custom }).select("id");
-    return writtenId(rows, error, "save the opportunity", "Opportunity not found.");
+    return writtenId(rows, error, "save the deal", "Deal not found.");
   });
 }
 
@@ -70,7 +70,7 @@ export async function updateOpportunity(input: z.input<typeof updateSchema>): Pr
       .eq("client_id", client_id)
       .eq("id", id)
       .select("id");
-    return writtenId(rows, error, "save the opportunity", "Opportunity not found.");
+    return writtenId(rows, error, "save the deal", "Deal not found.");
   });
 }
 
@@ -81,9 +81,9 @@ export async function moveOpportunity(id: number, stageId: number): Promise<Acti
     const { data, supabase } = await begin(moveSchema, { id, stage_id: stageId });
     const { error } = await supabase.rpc("move_opportunity", { p_opportunity_id: data.id, p_stage_id: data.stage_id });
     // SQLSTATEs raised by move_opportunity (migration 20261007225722)
-    if (error?.code === "CR001") throw fail("Opportunity not found.");
-    if (error?.code === "CR002") throw fail("That stage is not in this opportunity's pipeline.");
-    if (error) throw dbFailure(error, "move the opportunity");
+    if (error?.code === "CR001") throw fail("Deal not found.");
+    if (error?.code === "CR002") throw fail("That stage is not in this deal's pipeline.");
+    if (error) throw dbFailure(error, "move the deal");
     return { ok: true, data: { id: data.id } };
   });
 }

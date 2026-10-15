@@ -63,8 +63,8 @@ test("a deal value above MAX_VALUE_CENTS is a field error", async () => {
 
 test.each([
   ["a stage that is not in this pipeline", null, "Choose a stage from this pipeline"],
-  ["a won stage", { kind: "won" }, "New opportunities start in an open stage"],
-  ["a lost stage", { kind: "lost" }, "New opportunities start in an open stage"],
+  ["a won stage", { kind: "won" }, "New deals start in an open stage"],
+  ["a lost stage", { kind: "lost" }, "New deals start in an open stage"],
 ])("refuses %s, so status and closed_at always match the stage", async (_label, stage, message) => {
   fake.ok("pipeline_stages.select", stage);
   const result = await createOpportunity(base);
@@ -160,7 +160,7 @@ test("update validates the owner like create", async () => {
 test("update: nothing to change and not found", async () => {
   expect(await updateOpportunity({ client_id: 7, id: 21 })).toEqual({ ok: false, error: "Nothing to change." });
   fake.ok("opportunities.update", []);
-  expect(await updateOpportunity({ client_id: 7, id: 21, name: "x" })).toEqual({ ok: false, error: "Opportunity not found." });
+  expect(await updateOpportunity({ client_id: 7, id: 21, name: "x" })).toEqual({ ok: false, error: "Deal not found." });
 });
 
 // ---------------------------------------------------------------- moveOpportunity
@@ -172,8 +172,8 @@ test("moves a deal with one database call", async () => {
 });
 
 test.each([
-  [{ code: "CR001", message: "opportunity not found" }, "Opportunity not found."],
-  [{ code: "CR002", message: "stage does not belong to the opportunity's pipeline" }, "That stage is not in this opportunity's pipeline."],
+  [{ code: "CR001", message: "opportunity not found" }, "Deal not found."],
+  [{ code: "CR002", message: "stage does not belong to the opportunity's pipeline" }, "That stage is not in this deal's pipeline."],
   [{ code: "42501", message: "permission denied for function move_opportunity" }, /do not have access/],
   [{ code: "23503", message: "violates foreign key constraint" }, /linked record/],
 ])("maps database error %j to a plain message", async (dbError, expected) => {
@@ -184,15 +184,15 @@ test.each([
 test("the errors are told apart by code, not by message text", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   fake.fail("rpc.move_opportunity", { code: "P0001", message: "opportunity not found" });
-  expect(await moveOpportunity(21, 12)).toEqual({ ok: false, error: "Could not move the opportunity. Please try again." });
+  expect(await moveOpportunity(21, 12)).toEqual({ ok: false, error: "Could not move the deal. Please try again." });
   fake.fail("rpc.move_opportunity", { code: "CR001", message: "any wording at all" });
-  expect(await moveOpportunity(21, 12)).toEqual({ ok: false, error: "Opportunity not found." });
+  expect(await moveOpportunity(21, 12)).toEqual({ ok: false, error: "Deal not found." });
 });
 
 test("an unknown database error does not leak its text", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   fake.fail("rpc.move_opportunity", { code: "XX000", message: 'relation "secret_table" exploded' });
-  expect(await moveOpportunity(21, 12)).toEqual({ ok: false, error: "Could not move the opportunity. Please try again." });
+  expect(await moveOpportunity(21, 12)).toEqual({ ok: false, error: "Could not move the deal. Please try again." });
   expect(log).toHaveBeenCalledOnce();
 });
 

@@ -1,7 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
+import type { ActionResult } from "@/lib/actions/result";
 import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
 import { CustomFieldInput } from "@/components/custom-field-input";
 import { FormError, SelectField, TextField } from "@/components/text-field";
@@ -20,8 +21,16 @@ export type OpportunityValues = { name: string; value: string; custom: Record<st
 type Props = {
   clientId: number;
   fields: FieldDef[];
-  /** Create: the deal starts in one of these stages, linked to this contact. */
-  create?: { contactId: number; groups: StageGroup[] };
+  /** Create: the deal starts in one of these stages, linked to this contact. On the board's New deal (Task 98-2d) the contact is chosen in
+   *  the form instead: `picker` is drawn first, and `contact` says which one, making a new contact first when one was typed. `onCreated`
+   *  runs once the deal is saved. */
+  create?: {
+    contactId: number | null;
+    groups: StageGroup[];
+    picker?: ReactNode;
+    contact?: (data: FormData) => Promise<ActionResult<{ id: number | null }>>;
+    onCreated?: (name: string) => void;
+  };
   /** Edit this deal instead. Its stage changes only through a move. */
   edit?: { id: number; values: OpportunityValues; onSaved: () => void };
 };
@@ -54,11 +63,13 @@ export function OpportunityForm({ clientId, fields, create, edit }: Props) {
       const stageId = Number(text("opp-stage"));
       const group = create?.groups.find((g) => g.stages.some((s) => s.id === stageId));
       if (!create || !group) return { ok: false, error: "Check the highlighted fields.", fieldErrors: { stage_id: "Choose a stage" } };
+      const chosen = create.contact ? await create.contact(data) : ({ ok: true, data: { id: create.contactId } } as const);
+      if (!chosen.ok) return chosen;
       return createOpportunity({
         client_id: clientId,
         pipeline_id: group.pipelineId,
         stage_id: stageId,
-        contact_id: create.contactId,
+        contact_id: chosen.data.id,
         name,
         value_cents: cents,
         custom,
@@ -69,14 +80,17 @@ export function OpportunityForm({ clientId, fields, create, edit }: Props) {
       router.refresh();
       edit.onSaved();
     } else {
+      const made = text("opp-name").trim();
       form.reset();
       router.refresh();
+      create?.onCreated?.(made);
     }
   }
 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex max-w-xl flex-col gap-4">
-      <TextField label="Opportunity name" id="opp-name" autoComplete="off" defaultValue={start?.name} error={fieldErrors.name} />
+      {create?.picker}
+      <TextField label="Deal name" id="opp-name" autoComplete="off" defaultValue={start?.name} error={fieldErrors.name} />
       <TextField label="Value (USD)" id="opp-value" inputMode="decimal" autoComplete="off" defaultValue={start?.value} error={fieldErrors.value_cents} />
       {create && (
         <SelectField label="Pipeline and stage" id="opp-stage" error={fieldErrors.stage_id ?? fieldErrors.pipeline_id}>
@@ -94,7 +108,7 @@ export function OpportunityForm({ clientId, fields, create, edit }: Props) {
       ))}
       <FormError id="opp-form-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
       <div>
-        <Button type="submit" disabled={busy}>{edit ? "Save changes" : "Add opportunity"}</Button>
+        <Button type="submit" disabled={busy}>{edit ? "Save changes" : "Add deal"}</Button>
       </div>
     </form>
   );
@@ -102,8 +116,9 @@ export function OpportunityForm({ clientId, fields, create, edit }: Props) {
 
 type EditProps = { clientId: number; fields: FieldDef[]; id: number; values: OpportunityValues };
 
-// The form inside the disclosure: once the changes are saved the disclosure closes and focus returns to its summary.
-function EditForm({ id, values, ...rest }: EditProps) {
+// The form inside the disclosure (or the deal page header's panel, Task 98-2c): once the changes are saved it closes and focus returns to
+// what opened it.
+export function EditDealForm({ id, values, ...rest }: EditProps) {
   const close = useCloseCollapsible();
   return <OpportunityForm {...rest} edit={{ id, values, onSaved: close }} />;
 }
@@ -111,8 +126,8 @@ function EditForm({ id, values, ...rest }: EditProps) {
 // The edit form behind a disclosure, closed again once the changes are saved.
 export function EditOpportunity(props: EditProps) {
   return (
-    <Collapsible title="Edit opportunity">
-      <EditForm {...props} />
+    <Collapsible title="Edit deal">
+      <EditDealForm {...props} />
     </Collapsible>
   );
 }

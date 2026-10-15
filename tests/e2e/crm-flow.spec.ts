@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
-import { createClientInUi, type Credentials, expand, hydrated, loginWithMfa, script } from "./helpers";
+import { createClientInUi, type Credentials, expand, hydrated, loginWithMfa, menuAction, script } from "./helpers";
 import { type MockGhl, startMockGhl } from "./mock-ghl";
 import { deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
 
@@ -79,11 +79,11 @@ test.describe.serial("full CRM flow with a mocked GoHighLevel export", () => {
     await expect(page.getByRole("heading", { name: "Pat Rivera" })).toBeVisible();
     await hydrated(page);
 
-    await page.getByText("New opportunity", { exact: true }).click(); // the add form starts closed
-    await page.getByLabel("Opportunity name").fill(dealName);
+    await page.getByText("New deal", { exact: true }).click(); // the add form starts closed
+    await page.getByLabel("Deal name").fill(dealName);
     await page.getByLabel("Value (USD)", { exact: true }).fill("4500");
     await page.getByLabel("Pipeline and stage").selectOption({ label: "New Lead" });
-    await page.getByRole("button", { name: "Add opportunity" }).click();
+    await page.getByRole("button", { name: "Add deal" }).click();
     await expect(page.getByRole("link", { name: dealName })).toBeVisible();
   });
 
@@ -92,8 +92,8 @@ test.describe.serial("full CRM flow with a mocked GoHighLevel export", () => {
     const stage = (name: string) => page.getByRole("region", { name, exact: true });
     await expect(stage("New Lead").getByRole("listitem").filter({ hasText: dealName })).toBeVisible();
 
-    await page.getByLabel(`Stage for ${dealName}`).selectOption({ label: "Sold" });
-    await page.getByRole("button", { name: `Move ${dealName}`, exact: true }).click();
+    await hydrated(page);
+    await menuAction(page, `Move ${dealName}`, "Sold"); // the card's ⋮ "Move to…" (Task 98-2d)
     const won = stage("Sold").getByRole("listitem").filter({ hasText: dealName });
     await expect(won).toContainText("Status: Won");
     await expect(page.getByRole("status")).toHaveText(`Moved ${dealName} to Sold.`);

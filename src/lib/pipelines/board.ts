@@ -13,6 +13,8 @@ export type BoardCard = {
   contact: string | null;
   /** The deal's owner (Task 86): their email, and the initials the card shows. */
   owner: { email: string; initials: string } | null;
+  /** Whole days since it entered its stage (Task 98-2d); a move on the board starts it again at 0. */
+  days: number;
 };
 
 // Up to two initials from the words of an email's name ("jane.doe@…" is JD), by code points; "?" when there is none.
@@ -26,7 +28,7 @@ export const ownerInitials = (email: string): string =>
     .join("") || "?";
 
 // The deal in its new stage. Its status follows the stage kind, the way public.move_opportunity sets it.
-export const moveCard = (card: BoardCard, stage: BoardStage): BoardCard => ({ ...card, stage_id: stage.id, status: stage.kind });
+export const moveCard = (card: BoardCard, stage: BoardStage): BoardCard => ({ ...card, stage_id: stage.id, status: stage.kind, days: 0 });
 
 // Moves the board shows before the server data catches up, by deal id. `pending`: the request is still on its way.
 export type Moves = Record<number, { stage: BoardStage; pending: boolean }>;

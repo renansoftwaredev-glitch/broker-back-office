@@ -4,7 +4,7 @@ import { dayWords } from "../../src/lib/funding/lenders";
 import { MONEY_WORDS, NO_FEE_TEXT } from "../../src/lib/funding/money";
 import { READINESS_LABEL, READINESS_WORDS } from "../../src/lib/funding/readiness";
 import { localDate } from "../../src/lib/time";
-import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa } from "./helpers";
+import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, openMoveForm } from "./helpers";
 import {
   createPackClient, deleteClientsNamed, deleteDealAs, deleteUserByEmail, grantAccess, seedClosingDeal, seedDeal, seedFundingLenders, signedUp,
   storeFundingConfirmation,
@@ -43,7 +43,7 @@ async function markFunded(page: Page, funded: string, net: string) {
   return form;
 }
 const lenderId = async () => localQuery<{ id: number }>(`select id from public.lenders where client_id = ${clientId} and name = '${EXAMPLE}'`)[0]!.id;
-const stageOptions = (page: Page) => page.getByLabel("Move to stage").locator("option").allTextContents();
+const stageOptions = async (page: Page) => (await openMoveForm(page)).getByLabel("Move to stage").locator("option").allTextContents(); // behind ⋮ (Task 98-2c)
 
 test.describe.serial("money on the deal", () => {
   test.beforeAll(async ({ browser }) => {
@@ -103,11 +103,11 @@ test.describe.serial("money on the deal", () => {
     expect(await stageOptions(page)).toContain("Fundable");
     await expect(page.getByRole("region", { name: READINESS_WORDS.title })).toContainText("Personal:"); // a business credit deal shows both lanes
     // a move keeps its result line once the page has refreshed onto the new stage (fix round 1, M1)
-    await page.getByLabel("Move to stage").selectOption({ label: "Entity and EIN" });
+    await (await openMoveForm(page)).getByLabel("Move to stage").selectOption({ label: "Entity and EIN" });
     await page.getByRole("button", { name: "Move", exact: true }).click();
     await expect(page.getByRole("region", { name: "History" })).toContainText("Moved from Intake to Entity and EIN");
-    // the Details region also holds the owner picker's own status line (Task 86), so the move's line is found by its words
-    await expect(page.getByRole("region", { name: "Details" }).getByRole("status").filter({ hasText: /^Moved to / })).toHaveText("Moved to Entity and EIN.");
+    // the move's own line, in its panel under the header (Task 98-2c)
+    await expect(page.getByRole("region", { name: "Move to another stage" }).getByRole("status").filter({ hasText: /^Moved to / })).toHaveText("Moved to Entity and EIN.");
     await expect(page.getByRole("button", { name: "Move", exact: true })).toBeDisabled();
   });
 
@@ -127,7 +127,7 @@ test.describe.serial("money on the deal", () => {
     await expect(page.getByRole("region", { name: "Details" })).toContainText("Funded");
     await expect(page.locator("summary", { hasText: MONEY_WORDS.markFunded })).toHaveCount(0); // the deal is won: no form
     // fix round 1, M1: the move form follows the deal to Funded, so one click cannot send it back to Closing
-    await expect(page.getByLabel("Move to stage").locator("option:checked")).toHaveText("Funded");
+    await expect((await openMoveForm(page)).getByLabel("Move to stage").locator("option:checked")).toHaveText("Funded");
     await expect(page.getByRole("button", { name: "Move", exact: true })).toBeDisabled();
 
     const money = page.getByRole("region", { name: MONEY_WORDS.section });
@@ -308,9 +308,9 @@ test.describe.serial("money on the deal", () => {
     await hydrated(page);
     expect(await stageOptions(page)).toEqual(expect.arrayContaining(["Closing", "Funded"]));
     await expect(page.locator("summary", { hasText: MONEY_WORDS.markFunded })).toHaveCount(0);
-    await page.getByLabel("Move to stage").selectOption({ label: "Funded" });
+    await (await openMoveForm(page)).getByLabel("Move to stage").selectOption({ label: "Funded" });
     await page.getByRole("button", { name: "Move", exact: true }).click();
-    await expect(page.getByRole("region", { name: "Details" }).getByRole("status").filter({ hasText: /^Moved to / })).toHaveText("Moved to Funded."); // beside the owner picker's line (Task 86)
+    await expect(page.getByRole("region", { name: "Move to another stage" }).getByRole("status").filter({ hasText: /^Moved to / })).toHaveText("Moved to Funded.");
     expect(localQuery<{ status: string }>(`select status from public.opportunities where id = ${deals.other}`)).toEqual([{ status: "won" }]);
   });
 });

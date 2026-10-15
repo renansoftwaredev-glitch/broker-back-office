@@ -1,39 +1,49 @@
-import { CircleCheck, CircleX, type LucideIcon } from "lucide-react";
-import { formatMoney } from "@/lib/format";
-import type { BoardStage, StageTotal } from "@/lib/pipelines/board";
+import { Check, CircleCheck, CircleX } from "lucide-react";
 
-const KIND_ICON: Record<string, { Icon: LucideIcon; tone: string }> = {
-  won: { Icon: CircleCheck, tone: "text-success" },
-  lost: { Icon: CircleX, tone: "text-destructive" },
-};
+type RailStage = { id: number; name: string; kind: string };
 
-// One card with an equal cell per stage: its name, its total and its deal count, each cell a link to the stage's column
-// (the columns carry id="col-<stageId>"). Every cell is at least 7 rem wide; below that the rail scrolls inside its own card,
-// never the page. The totals come from the caller: the board's own deals, or the server's once those exist (parity Tasks 28 and 29).
-export function StageRail({ stages, totals }: { stages: BoardStage[]; totals: StageTotal[] }) {
-  const byStage = new Map(totals.map((total) => [total.stage_id, total]));
+// Where a deal sits in its pipeline (Task 98-2c): one segment per stage in pipeline order, the ones before the deal's stage filled, its
+// own in brass, and a sentence that says it in words ("Now: New Lead. Stage 1 of 6. Next: Dispatched"). The won and lost stages come last
+// with their icon. Under 768 px the stage names under the segments go; the sentence carries them. An ordered list, the deal's stage marked
+// with aria-current="step", so a screen reader hears the same order. (The board's old summary strip of this name is gone: Task 98-2d.)
+export function StageRail({ stages, current, next }: { stages: RailStage[]; current: number; next: RailStage | null }) {
+  const open = stages.filter((s) => s.kind === "open");
+  const here = stages.find((s) => s.id === current);
+  const at = stages.findIndex((s) => s.id === current);
+  const step = open.findIndex((s) => s.id === current);
   return (
-    <nav aria-label="Jump to stage" className="card overflow-x-auto">
-      <ul className="grid grid-flow-col auto-cols-[minmax(7rem,1fr)] divide-x">
-        {stages.map((stage) => {
-          const total = byStage.get(stage.id) ?? { deals: 0, value_cents: 0 };
-          const kind = KIND_ICON[stage.kind];
+    <section aria-label="Where this deal is" className="card flex flex-col gap-3 px-5 py-4 max-md:px-4">
+      <h2 className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-sm">
+        <span className="font-semibold">Now: {here?.name ?? "No stage"}</span>
+        <span className="font-normal text-muted-foreground">
+          {here?.kind === "won" ? "Won" : here?.kind === "lost" ? "Lost" : step >= 0 ? `Stage ${step + 1} of ${open.length}` : ""}
+          {next ? ` · Next: ${next.name}` : ""}
+        </span>
+      </h2>
+      <ol aria-label="Stages in order" className="grid auto-cols-[minmax(0,1fr)] grid-flow-col gap-1">
+        {stages.map((stage, index) => {
+          const passed = here?.kind === "open" ? index < at : stage.kind === "open"; // a closed deal went through every open stage
+          const now = stage.id === current;
+          const Icon = stage.kind === "won" ? CircleCheck : stage.kind === "lost" ? CircleX : passed ? Check : null;
           return (
-            <li key={stage.id} className="min-w-0">
-              <a href={`#col-${stage.id}`} className="flex h-full min-w-0 flex-col gap-0.5 px-3 py-2.5 hover:bg-accent focus-visible:-outline-offset-2">
-                <span className="flex min-w-0 items-center gap-1 text-[0.78125rem] text-muted-foreground">
-                  {kind && <kind.Icon aria-hidden="true" className={`size-3.5 shrink-0 ${kind.tone}`} />}
-                  <span className="truncate" title={stage.name}>{stage.name}</span>
-                </span>
-                <span className="text-[0.9375rem] font-semibold tabular-nums [overflow-wrap:anywhere]">{formatMoney(total.value_cents)}</span>
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {total.deals} {total.deals === 1 ? "deal" : "deals"}
-                </span>
-              </a>
+            <li key={stage.id} aria-current={now ? "step" : undefined} className="flex min-w-0 flex-col gap-1.5">
+              <span
+                aria-hidden="true"
+                className={`h-1.5 rounded-full ${now ? (stage.kind === "lost" ? "bg-destructive" : stage.kind === "won" ? "bg-success" : "bg-brand") : passed ? "bg-success/45" : "bg-secondary"}`}
+              />
+              <span
+                title={stage.name}
+                className={`flex min-w-0 items-start gap-1 text-xs leading-4 max-md:sr-only ${now ? "font-semibold text-foreground" : "text-muted-foreground"}`}
+              >
+                {Icon && <Icon aria-hidden="true" className={`mt-px size-3 shrink-0 ${stage.kind === "lost" ? "text-destructive" : "text-success"}`} />}
+                <span className="line-clamp-2 [overflow-wrap:anywhere]">{stage.name}</span>
+                {passed && stage.kind === "open" && <span className="sr-only"> (done)</span>}
+                {now && <span className="sr-only"> (this deal is here)</span>}
+              </span>
             </li>
           );
         })}
-      </ul>
-    </nav>
+      </ol>
+    </section>
   );
 }

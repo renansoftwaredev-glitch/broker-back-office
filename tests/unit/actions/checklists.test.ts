@@ -74,7 +74,7 @@ test("a stage without a usable checklist is refused before any write", async () 
 
 test("an unknown or hidden deal is not found", async () => {
   fake.ok("opportunities.select", null);
-  expect(await addStageChecklist(21, 40)).toEqual({ ok: false, error: "Opportunity not found." });
+  expect(await addStageChecklist(21, 40)).toEqual({ ok: false, error: "Deal not found." });
   expect(fake.all("tasks.upsert")).toHaveLength(0);
 });
 
@@ -114,7 +114,7 @@ test("a database error is a plain message", async () => {
 test("a failed read of the deal or the stage is a plain message and writes nothing", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   fake.fail("opportunities.select", { code: "XX000", message: "secret" });
-  expect(await addStageChecklist(21, 40)).toEqual({ ok: false, error: "Could not read the opportunity. Please try again." });
+  expect(await addStageChecklist(21, 40)).toEqual({ ok: false, error: "Could not read the deal. Please try again." });
   fake.ok("opportunities.select", deal);
   fake.fail("pipeline_stages.select", { code: "XX000", message: "secret" });
   expect(await addStageChecklist(21, 40)).toEqual({ ok: false, error: "Could not read the stage checklist. Please try again." });

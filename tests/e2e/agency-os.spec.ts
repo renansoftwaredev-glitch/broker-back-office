@@ -40,10 +40,10 @@ test.describe.serial("agency os", () => {
     await expect(page.getByRole("heading", { name: "Pat" })).toBeVisible();
     await hydrated(page);
     for (const [deal, stage] of [["Hartley HVAC", "Sourced"], ["Hartley HVAC onboarding", "Paid"]] as const) {
-      if (!(await page.getByLabel("Opportunity name").isVisible())) await page.getByText("New opportunity", { exact: true }).click();
-      await page.getByLabel("Opportunity name").fill(deal);
+      if (!(await page.getByLabel("Deal name").isVisible())) await page.getByText("New deal", { exact: true }).click();
+      await page.getByLabel("Deal name").fill(deal);
       await page.getByLabel("Pipeline and stage").selectOption({ label: stage });
-      await page.getByRole("button", { name: "Add opportunity" }).click();
+      await page.getByRole("button", { name: "Add deal" }).click();
       await expect(page.getByRole("link", { name: deal, exact: true })).toBeVisible();
     }
 

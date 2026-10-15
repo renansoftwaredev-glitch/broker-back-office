@@ -21,9 +21,9 @@ export async function addStageChecklist(opportunityId: number, stageId: number):
       .select("id, client_id, contact_id, stage_id, clients(timezone, pack_key)")
       .eq("id", data.id)
       .maybeSingle();
-    if (error) throw dbFailure(error, "read the opportunity");
+    if (error) throw dbFailure(error, "read the deal");
     const client = one(deal?.clients);
-    if (!deal || !client) throw fail("Opportunity not found.");
+    if (!deal || !client) throw fail("Deal not found.");
     if (deal.stage_id !== data.stage_id) throw fail("This deal was moved to another stage. Reload the page to see its checklist.");
 
     const { data: stage, error: stageError } = await supabase

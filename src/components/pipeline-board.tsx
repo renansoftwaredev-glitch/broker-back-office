@@ -4,7 +4,6 @@ import { CircleCheck, CircleX, Inbox, type LucideIcon } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { DealCard } from "@/components/board-card";
-import { StageRail } from "@/components/stage-rail";
 import { FormError } from "@/components/text-field";
 import { moveOpportunity } from "@/lib/actions/opportunities";
 import { formatMoney } from "@/lib/format";
@@ -17,10 +16,10 @@ const KIND: Record<string, { qualifier: string; Icon?: LucideIcon; tone?: string
   lost: { qualifier: "lost value", Icon: CircleX, tone: "text-destructive" },
 };
 
-// One column per stage. A deal moves by dragging its card to another column (native drag and drop) or with the stage
-// list and Move button on the card. The card moves at once; if the server refuses, the card is dropped back to what
-// the server has and the board is read again. A card whose move is on its way cannot be moved again.
-// `note`: what the totals leave out, shown under the stage rail.
+// One column per stage, each header with its count and total (Task 98-2d: the summary strip above the columns is gone; it repeated them).
+// A deal moves by dragging its card to another column (native drag and drop) or with its ⋮ "Move to…" menu. The card moves at once; if
+// the server refuses, the card is dropped back to what the server has and the board is read again. A card whose move is on its way cannot
+// be moved again. `note`: what the totals leave out, shown above the columns.
 export function PipelineBoard({ clientId, stages, cards: saved, note }: { clientId: number; stages: BoardStage[]; cards: BoardCard[]; note: string | null }) {
   const router = useRouter();
   const [moves, setMoves] = useState<Moves>({});
@@ -37,15 +36,15 @@ export function PipelineBoard({ clientId, stages, cards: saved, note }: { client
     setMoves(stillPending(moves));
   }
   const cards = withMoves(saved, moves);
-  // Counted from the cards as they are drawn, so the rail and the column headers follow a move at once.
+  // Counted from the cards as they are drawn, so the column headers follow a move at once.
   const totals = stageTotals(stages, cards);
 
   // A card that moves to another column is drawn again there, and its controls are off while the move is on its way.
-  // Once it is answered, focus goes back to the card's stage list.
+  // Once it is answered, focus goes back to the card's ⋮ in its new column.
   useEffect(() => {
     const id = refocus.current;
     if (id === null || moves[id]?.pending) return;
-    document.getElementById(`stage-${id}`)?.focus();
+    document.getElementById(`move-${id}`)?.focus();
     refocus.current = null;
   });
 
@@ -80,9 +79,7 @@ export function PipelineBoard({ clientId, stages, cards: saved, note }: { client
     <div className="flex flex-col gap-3">
       <p role="status" className="sr-only">{announcement}</p>
       <FormError id="board-error" message={error} />
-      <StageRail stages={stages} totals={totals} />
       {note && <p className="meta">{note}</p>}
-      <p className="meta">Drag a deal to another stage, or choose a stage on its card and press Move.</p>
       {/* relative: the hidden labels inside are positioned against this box, so they scroll with it and never widen the page */}
       <div className="relative flex gap-3 overflow-x-auto pb-2">
         {stages.map((stage, index) => {
@@ -155,7 +152,7 @@ export function PipelineBoard({ clientId, stages, cards: saved, note }: { client
                 <div className="flex flex-1 flex-col items-center justify-center gap-1 rounded-md border border-dashed border-input px-3 py-6 text-center">
                   <Inbox aria-hidden="true" className="mb-1 size-5 text-muted-foreground" />
                   <p className="text-[0.8125rem] font-medium">No deals at this stage</p>
-                  <p className="meta">Drag a deal here, or choose a stage on any card and press Move.</p>
+                  <p className="meta">Drag a deal here, or use a deal&apos;s menu.</p>
                 </div>
               )}
             </section>

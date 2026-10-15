@@ -3,11 +3,13 @@ import Link from "next/link";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
+import { NewDealDialog } from "@/components/new-deal-dialog";
 import { PipelineBoard } from "@/components/pipeline-board";
 import { StatusBadge } from "@/components/status-badge";
 import { getUserId, one, param, parseId, rows } from "@/lib/data/load";
 import { getClientTeam } from "@/lib/data/team";
 import { contactName } from "@/lib/contacts/phone";
+import { toFieldDefs } from "@/lib/fields/form";
 import { formatMoney } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
 import { ownerInitials } from "@/lib/pipelines/board";
@@ -16,7 +18,7 @@ import { createServerSupabase } from "@/lib/supabase/server";
 export const metadata = { title: "Deals" };
 
 // "Deals" on screen (Task 96g, direction §3.6); the address, the tables and the board's pipeline tabs keep their names.
-const INTRO = "Every job or sale in progress, by stage. Drag a deal or use its card to move it.";
+const INTRO = "Every job or sale in progress, by stage. Drag a deal or use its menu to move it.";
 
 const DEAL_LIMIT = 500;
 const VIEWS = [
@@ -38,11 +40,11 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
   const board = (pipelineId: number) =>
     Promise.all([
       userId
-        ? supabase.from("pipeline_stages").select("id, name, kind").eq("client_id", clientId).order("position").order("id")
-        : supabase.from("pipeline_stages").select("id, name, kind").match({ client_id: clientId, pipeline_id: pipelineId }).order("position").order("id"),
+        ? supabase.from("pipeline_stages").select("id, name, kind, pipeline_id").eq("client_id", clientId).order("position").order("id")
+        : supabase.from("pipeline_stages").select("id, name, kind, pipeline_id").match({ client_id: clientId, pipeline_id: pipelineId }).order("position").order("id"),
       supabase
         .from("opportunities")
-        .select("id, name, value_cents, status, stage_id, contact_id, owner_user_id, contacts(first_name, last_name, email, phone)")
+        .select("id, name, value_cents, status, stage_id, stage_entered_at, contact_id, owner_user_id, contacts(first_name, last_name, email, phone)")
         .match(userId ? { client_id: clientId, owner_user_id: userId, status: "open" } : { client_id: clientId, pipeline_id: pipelineId })
         .order("id", { ascending: false })
         .limit(DEAL_LIMIT + 1), // one more than shown, to know whether there are more
@@ -65,7 +67,12 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
     );
   }
 
-  const [[stageRows, dealRows], team] = await Promise.all([early && pipeline.id === wanted ? early : board(pipeline.id), getClientTeam(clientId)]);
+  const [[stageRows, dealRows], team, fieldRows] = await Promise.all([
+    early && pipeline.id === wanted ? early : board(pipeline.id),
+    getClientTeam(clientId),
+    // the deal fields New deal asks for (Task 98-2d)
+    supabase.from("field_definitions").select("key, label, type, options, required").match({ client_id: clientId, object: "opportunity" }).order("position"),
+  ]);
   const stages = rows(stageRows, "load the stages");
   const found = rows(dealRows, "load the opportunities");
   // the owner by email from the client's team (Task 86); one who has left the client is named as such
@@ -77,10 +84,20 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
   });
   const stageName = new Map(stages.map((s) => [s.id, s.name]));
   const link = (id: number, asList: boolean) => `${base}?pipeline=${id}${asList ? "&view=list" : ""}`;
+  // New deal starts in an open stage of the pipeline shown (on "Your open deals", the first pipeline's)
+  const openStages = stages.filter((s) => s.pipeline_id === pipeline.id).filter((s) => s.kind === "open");
+  const newDeal = openStages.length > 0 && (
+    <NewDealDialog
+      clientId={clientId}
+      pipeline={{ pipelineId: pipeline.id, pipeline: pipeline.name, stages: openStages.map(({ id, name }) => ({ id, name })) }}
+      fields={toFieldDefs(rows(fieldRows, "load the deal fields"))}
+    />
+  );
+  const now = new Date().getTime();
 
   return (
     <div className="flex flex-col gap-4">
-      <PageHeader title="Deals" intro={INTRO} />
+      <PageHeader title="Deals" intro={INTRO} actions={newDeal} />
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b">
         <nav aria-label="Pipelines">
           <ul className="flex flex-wrap gap-x-5">
@@ -115,17 +132,16 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
           Your open deals, in every pipeline. <AppLink href={base}>Show every deal</AppLink>
         </p>
       )}
-      {deals.length > 0 && <p className="meta">Add a deal from a contact&apos;s page.</p>}
       {list && found.length > DEAL_LIMIT && <p className="meta">Showing the newest {DEAL_LIMIT} deals.</p>}
 
       {deals.length === 0 ? (
         <EmptyState icon={Kanban} title={mine ? "No open deals are yours" : "No deals in this pipeline yet"}>
-          {mine ? "Deals you own show here while they are open." : "Add a deal from a contact's page."}
+          {mine ? "Deals you own show here while they are open." : "Add one with New deal."}
         </EmptyState>
       ) : list ? (
         <div className="overflow-x-auto">
           <table className="data-table">
-            <caption className="sr-only">{mine ? "Your open deals" : `Opportunities in ${pipeline.name}`}</caption>
+            <caption className="sr-only">{mine ? "Your open deals" : `Deals in ${pipeline.name}`}</caption>
             <thead>
               <tr>
                 {["Name", "Contact", "Owner", "Stage", "Status", "Value"].map((heading) => <th key={heading} scope="col" className={heading === "Value" ? "num" : undefined}>{heading}</th>)}
@@ -165,6 +181,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
             stage_id: deal.stage_id,
             contact: deal.contact,
             owner: deal.owner ? { email: deal.owner, initials: emails.has(deal.owner_user_id ?? "") ? ownerInitials(deal.owner) : "?" } : null,
+            days: Math.max(0, Math.floor((now - Date.parse(deal.stage_entered_at)) / 86_400_000)),
           }))}
         />
       )}

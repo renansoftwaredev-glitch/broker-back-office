@@ -194,13 +194,14 @@ test.describe.serial("design pass", () => {
     await expect(won.locator('[data-slot="status-badge"] svg')).toHaveCount(1);
     await expect(won.locator('[data-slot="status-badge"] svg')).toHaveAttribute("aria-hidden", "true");
     await page.goto(`/clients/${clientA}/contacts/${seeded.contactId}`);
-    await expect(page.getByRole("table", { name: "Consent in force" }).locator('[data-slot="status-badge"]')).toHaveText("Granted");
-    await expect(page.getByRole("table", { name: "Opportunities" }).locator('[data-slot="status-badge"]')).toHaveText("Open");
+    await expect(page.getByRole("list", { name: "Consent in force" }).locator('[data-slot="status-badge"]')).toHaveText("Granted");
+    // Task 98-2b: an open deal carries no "Open" badge in the contact's Deals (only won and lost say so)
+    await expect(page.getByRole("list", { name: "Deals" }).getByRole("listitem").filter({ hasText: "Design open A" }).locator('[data-slot="status-badge"]')).toHaveCount(0);
     await page.goto("/tasks");
     await expect(page.getByRole("listitem").filter({ hasText: "Design overdue" }).locator('[data-slot="status-badge"]')).toHaveText("Overdue");
     await expect(page.getByRole("listitem").filter({ hasText: "Design tomorrow" }).locator('[data-slot="status-badge"]')).toHaveCount(0);
     await page.goto(`/clients/${clientA}/opportunities/${seeded.dealId}`);
-    await expect(page.getByText("Status", { exact: true }).locator("xpath=following-sibling::dd[1]")).toHaveText("Open");
+    await expect(page.locator('[data-slot="page-header"] [data-slot="status-badge"]')).toHaveText("Open"); // in the header (Task 98-2c)
   });
 
   test("badge colours follow the theme", async ({ page, context }) => {
@@ -219,29 +220,25 @@ test.describe.serial("design pass", () => {
     }
   });
 
-  test("pipeline board: stage rail totals and column qualifiers", async ({ page }) => {
+  // Task 98-2d: the column headers carry the totals (the summary strip that repeated them is gone)
+  test("pipeline board: column totals, counts and qualifiers", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/clients/${clientA}/pipelines`);
-    const rail = page.getByRole("navigation", { name: "Jump to stage" });
-    await expect(rail.getByRole("link", { name: /^New Lead/ })).toContainText("$1,000.00");
-    await expect(rail.getByRole("link", { name: /^Sold/ })).toContainText("$13,000.00");
-    await expect(rail.getByRole("link", { name: /^Sold/ })).toContainText("2 deals");
+    await expect(page.getByRole("navigation", { name: "Jump to stage" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "New Lead", exact: true })).toContainText("$1,000.00");
+    await expect(page.getByRole("region", { name: "Sold", exact: true })).toContainText("$13,000.00");
+    await expect(page.getByRole("region", { name: "Sold", exact: true })).toContainText("2 deals");
     await expect(page.getByRole("region", { name: "Sold", exact: true })).toContainText("won value");
     await expect(page.getByRole("region", { name: "New Lead", exact: true })).toContainText("open value");
     await expect(page.getByRole("region", { name: "Lost", exact: true })).toContainText("lost value");
-    await rail.getByRole("link", { name: /^Lost/ }).click();
-    await expect(page.getByRole("region", { name: "Lost", exact: true })).toBeInViewport();
   });
 
-  test("the board's rail and columns stay inside the board", async ({ page }) => {
-    for (const width of [1440, 1280, 1024]) { // below 1280 the rail scrolls inside its own card
+  test("the board's columns stay inside the board", async ({ page }) => {
+    for (const width of [1440, 1280, 1024]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`/clients/${clientA}/pipelines`);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     }
-    const rail = page.getByRole("navigation", { name: "Jump to stage" });
-    expect(await rail.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-    for (const cell of await rail.getByRole("listitem").all()) expect((await cell.boundingBox())!.width).toBeGreaterThanOrEqual(112);
   });
 
   test("empty states: icon tile, title and one sentence", async ({ page }) => {
@@ -256,10 +253,10 @@ test.describe.serial("design pass", () => {
 
     await page.goto(`/clients/${clientB}/pipelines?view=list`);
     await expect(page.getByText("No deals in this pipeline yet", { exact: true })).toBeVisible();
-    await expect(page.getByText("Add a deal from a contact's page.")).toHaveCount(1);
+    await expect(page.getByText("Add one with New deal.")).toHaveCount(1); // Task 98-2d: New deal is on the page now
     await page.goto(`/clients/${clientB}/pipelines`); // the board with no deals says so too
     await expect(page.getByText("No deals in this pipeline yet", { exact: true })).toBeVisible();
-    await expect(page.getByText("Add a deal from a contact's page.")).toHaveCount(1);
+    await expect(page.getByText("Add one with New deal.")).toHaveCount(1);
     await expect(page.getByRole("navigation", { name: "Jump to stage" })).toHaveCount(0);
 
     await page.goto(`/tasks?client=${clientB}`);
@@ -271,25 +268,25 @@ test.describe.serial("design pass", () => {
     await expect(page.getByText("Change the tag, owner or segment, or clear the filters.")).toBeVisible();
   });
 
-  test("contact detail at 1440 shows three columns", async ({ page }) => {
+  // Task 98-2b: two columns from 1280 px: the person (Details, Contact rules) on the left, the work (Activity, Tasks, Deals) on the right
+  test("contact detail at 1440 shows two columns", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/clients/${clientA}/contacts/${seeded.contactId}`);
-    const [about, timeline, right] = await Promise.all(
-      ["Details", "Notes and timeline", "Opportunities"].map((name) => page.getByRole("region", { name, exact: true }).boundingBox()),
+    const [about, timeline, deals] = await Promise.all(
+      ["Details", "Activity", "Deals"].map((name) => page.getByRole("region", { name, exact: true }).boundingBox()),
     );
     expect(about!.x).toBeLessThan(timeline!.x);
-    expect(timeline!.x).toBeLessThan(right!.x);
-    expect(Math.round(about!.width)).toBe(316);
-    expect(Math.round(right!.width)).toBe(328);
-    expect(Math.round((await page.getByRole("region", { name: "Consents", exact: true }).boundingBox())!.x)).toBe(Math.round(about!.x));
-    // the side tables fit their 316/328 px columns: nothing scrolls sideways inside a card
-    for (const name of ["Consent in force", "Opportunities"]) {
-      expect(await page.getByRole("table", { name }).evaluate((table) => table.parentElement!.scrollWidth <= table.parentElement!.clientWidth)).toBe(true);
+    expect(Math.round(deals!.x)).toBe(Math.round(timeline!.x));
+    expect(Math.round(about!.width)).toBe(352);
+    expect(Math.round((await page.getByRole("region", { name: "Contact rules", exact: true }).boundingBox())!.x)).toBe(Math.round(about!.x));
+    // nothing scrolls sideways inside a card
+    for (const name of ["Consent in force", "Deals"]) {
+      expect(await page.getByRole("list", { name }).evaluate((list) => list.scrollWidth <= list.clientWidth)).toBe(true);
     }
-    // below 1400 px the columns stack in the same order (the contact's record, then the timeline, then Tasks and deals)
-    await page.setViewportSize({ width: 1280, height: 900 });
+    // below 1280 px the columns stack in the same order (the person, then the work)
+    await page.setViewportSize({ width: 1200, height: 900 });
     const [one, two, three] = await Promise.all(
-      ["Consents", "Notes and timeline", "Tasks"].map((name) => page.getByRole("region", { name, exact: true }).boundingBox()),
+      ["Contact rules", "Activity", "Tasks"].map((name) => page.getByRole("region", { name, exact: true }).boundingBox()),
     );
     expect(one!.y).toBeLessThan(two!.y);
     expect(two!.y).toBeLessThan(three!.y);
@@ -338,12 +335,16 @@ test.describe.serial("design pass", () => {
   test("the destructive button keeps the brass focus ring", async ({ page }) => {
     await page.goto(`/clients/${clientA}/contacts/${seeded.contactId}`);
     await hydrated(page);
-    const trigger = page.getByRole("button", { name: "Delete contact" });
-    await trigger.focus();
-    await page.keyboard.press("Shift+Tab"); // a key press makes the next focus a keyboard focus (:focus-visible)
-    await page.keyboard.press("Tab");
+    // Task 98-2b: Delete contact is in the header's ⋮ menu; its confirm button is the destructive one
+    await page.getByRole("button", { name: "More actions for Dana Design" }).click();
+    await page.getByRole("menuitem", { name: "Delete contact" }).click();
+    const dialog = page.getByRole("dialog");
+    const trigger = dialog.getByRole("button", { name: "Delete contact" });
+    await dialog.getByRole("button", { name: "Cancel" }).focus();
+    await page.keyboard.press("Tab"); // a key press makes the focus a keyboard focus (:focus-visible)
     await expect(trigger).toBeFocused();
     await expectColor(trigger, "outline-color", "oklch(0.53 0.1 72)");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
   });
 
   test("dashboard: key numbers, stage panel and due today", async ({ page }) => {
@@ -594,6 +595,7 @@ test.describe.serial("design pass", () => {
   });
 
   test("long client name never widens the page", async ({ page }) => {
+    test.setTimeout(60_000); // 27 page loads; on the dev server they took 22–31 s once the contact and deal pages gained their header menus (Task 98-2)
     for (const [width, height] of [[1440, 900], [1280, 720], [1024, 800], [375, 812]] as const) {
       await page.setViewportSize({ width, height });
       // The pipeline board scrolls inside itself, not the page; so do the tables that are wider than their card.
@@ -893,7 +895,7 @@ test.describe("screenshots", () => {
         ["clients", "/clients", "Clients", []],
         ["contacts", `${base}/contacts`, "Contacts", []],
         ["contact", `${base}/contacts/${shotSeed.contactId}`, "Dana Design", []],
-        ["pipeline", `${base}/pipelines`, "Deals", [page.getByRole("navigation", { name: "Jump to stage" })]],
+        ["pipeline", `${base}/pipelines`, "Deals", []],
         ["deal", `${base}/opportunities/${shotSeed.dealId}`, "Design open A", []],
         ["tasks", "/tasks", "My tasks", []],
         ["settings", `${base}/settings/locations`, "Settings", []],
