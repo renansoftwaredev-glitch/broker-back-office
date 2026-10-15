@@ -40,6 +40,9 @@ const CODES = [
   "partner.documents_set", "partner.document_sent", "partner.tin_saved", "partner.commission_set",
   // partner commissions and payouts (Task 94d): the money audit trigger on their three tables
   ...["commission_rules", "commission_lines", "payouts"].flatMap((table) => ["insert", "update", "delete"].map((op) => `money.${table}.${op}`)),
+  // invoice money (Task 34b): the money audit trigger on invoices (insert, update), coupons and saved items
+  "money.invoices.insert", "money.invoices.update",
+  ...["coupons", "invoice_items"].flatMap((table) => ["insert", "update", "delete"].map((op) => `money.${table}.${op}`)),
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

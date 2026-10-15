@@ -1879,12 +1879,14 @@ export async function connectAuthorizeNet(input: { client_id: number; api_login_
       return anetFailed(failure, client, "check the keys");
     }
 
-    // review C6: another account than before: our webhook leaves the old account first, with the old keys (best effort, a code logged)
+    // review C6: another account than before: its keys are read now (the new ones replace them below), and our webhook leaves the old
+    // account once the new keys are stored and the connection saved (Task 41 re-review: a failed store keeps the old webhook working)
     const db = clientDb(client);
     const before = await anetConnection(db);
+    let oldAccount: { creds: Awaited<ReturnType<typeof anetCredentials>>; hook: string } | null = null;
     if (before?.account_ref && before.account_ref !== creds.loginId) {
       try {
-        await removeAnetWebhook(await anetCredentials(db, { stopped: true }), anetHookUrl(before.id));
+        oldAccount = { creds: await anetCredentials(db, { stopped: true }), hook: anetHookUrl(before.id) };
       } catch (failure) {
         console.error("authorize.net: old webhook not removed", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
       }
@@ -1908,6 +1910,13 @@ export async function connectAuthorizeNet(input: { client_id: number; api_login_
       .update("connections", { status: "connected", account_ref: creds.loginId, last_error_code: null, connected_by: userId })
       .eq("provider", "authorize_net");
     if (connected.error) throw dbFailure(connected.error, "connect Authorize.net");
+    if (oldAccount) {
+      try {
+        await removeAnetWebhook(oldAccount.creds, oldAccount.hook);
+      } catch (failure) {
+        console.error("authorize.net: old webhook not removed", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+      }
+    }
 
     // the default payment provider when it was Manual (or never set): an owner's other choice is never changed
     // (review M1: the answer says when it switched)

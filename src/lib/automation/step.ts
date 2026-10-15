@@ -16,6 +16,7 @@ import { smsSenderFor } from "@/lib/connectors/sms";
 import { recordCarrierOptOut } from "@/lib/connectors/twilio/sms";
 import type { Json, Tables, TablesUpdate } from "@/lib/database.types";
 import { stripSensitive } from "@/lib/funding/sensitive";
+import { issueInvoiceLink } from "@/lib/payments/invoice-link";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
 import { AiError, type AiFacts, type AiKind, aiBlocked, runAiStep } from "@/lib/ai/step";
@@ -747,6 +748,15 @@ function emailTexts(value: unknown): Texts | null {
 function contactLink(ctx: StepContext, kind: "u" | "r"): string {
   return appUrl(`/${kind}/${linkToken(kind, { c: ctx.run.client_id, k: ctx.run.contact_id! })}`);
 }
+// The invoice's /i/ link, its token made the invoice's own (Task 34a's one link per invoice); null when the database refuses it.
+async function invoicePage(ctx: StepContext, invoiceId: number): Promise<string | null> {
+  try {
+    return await issueInvoiceLink(ctx.db, ctx.run.client_id, invoiceId);
+  } catch (error) {
+    if (linkFailure(error)) throw error; // no app address or link secret: the step holds as for the other links
+    return null;
+  }
+}
 const LINK_CODES = new Set(["APP_URL_MISSING", "LINK_SECRET_MISSING"]);
 const linkFailure = (error: unknown): string | null => (error instanceof Error && LINK_CODES.has(error.message) ? error.message : null);
 
@@ -769,6 +779,7 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
     const deal = data as { name: string | null; value_cents: number | null } | null;
     opportunity = deal ? { name: deal.name?.trim() || null, value_cents: deal.value_cents } : null;
   }
+  const invoice = keys.some((key) => key.startsWith("invoice.")) ? await loadInvoice(ctx.db, run) : null;
   // the event's values copied into the run at its start, and what earlier steps wrote
   const vars: Record<string, string> = {};
   for (const [key, value] of Object.entries(objectOf(run.vars))) if (typeof value === "string" || typeof value === "number") vars[key] = String(value);
@@ -780,7 +791,7 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
     // the run's appointment (Task 22), read only when a text names one of its values ({{appointment.when}})
     appointment: keys.some((key) => key.startsWith("appointment.")) ? await loadAppointment(ctx.db, run, ctx.now) : null,
     // the run's invoice (Task 24), read only when a text names one of its values ({{invoice.pay_link}})
-    invoice: keys.some((key) => key.startsWith("invoice.")) ? await loadInvoice(ctx.db, run) : null,
+    invoice,
     owner: null, // no member names are stored yet: {{owner.name}} is a missing value (EN42)
     drafts: runDrafts(run).drafts, // Task 33's ai_draft, as approved and edited (Task 32)
     event: vars,
@@ -788,6 +799,8 @@ export async function placeholderContext(ctx: StepContext, keys: string[] = []):
     links: {
       review: run.contact_id !== null && client.reviewUrl && keys.includes("review.link") ? contactLink(ctx, "r") : null,
       unsubscribe: run.contact_id !== null && keys.includes("unsubscribe.link") ? contactLink(ctx, "u") : null,
+      // {{invoice.link}} (Task 34b): the run's invoice's /i/ page, only for a sent invoice (a draft's page does not open; a void one has none)
+      invoice: invoice && invoice.kind === "invoice" && !["draft", "void"].includes(invoice.status) && keys.includes("invoice.link") ? await invoicePage(ctx, invoice.id) : null,
     },
   };
 }

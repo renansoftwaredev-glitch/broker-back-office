@@ -33,6 +33,12 @@ const NOTHING: Capabilities = {
   estimates: false,
 };
 
+// tips (Task 34b, Verify first, checked 2026-10-15): false for every provider built. Stripe's hosted invoice page lets a customer view,
+// pay and download an invoice and, if allowed, pay part of it, but takes no tip (docs.stripe.com/invoicing/hosted-invoice-page); its
+// "customers choose what to pay" price cannot sit beside other lines on a payment link (docs.stripe.com/payment-links/create). Authorize.net's
+// hosted form takes the amount from the token request, and no hostedPaymentSettings option lets the customer change it
+// (developer.authorize.net/api/reference/features/accept-hosted.html). So no tip is offered, and a payment above the total is an overpayment
+// (the team is told: src/lib/payments/record.ts), never a tip.
 // Manual is a record of cash, a check or another offline payment: no link, no hosted invoice, nothing to refund through a provider.
 export const CAPABILITIES: Record<PaymentProviderKey, Capabilities> = {
   manual: NOTHING,

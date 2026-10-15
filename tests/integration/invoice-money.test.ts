@@ -1,0 +1,221 @@
+// Invoice money (engine Task 34b), end to end against the local Supabase: an owner sets tax rates, a saved item and a coupon, builds a
+// two-line invoice with a coupon and tax, saves and sends it (the totals add up to the cent, the coupon is used once, the customer's page
+// shows each part); a coupon taken off frees its use; staff cannot make coupons; a late fee becomes a draft invoice the team is told about;
+// {{invoice.link}} gives a reminder the invoice's own page under Manual; the shared payment path tells the team of a payment on a void
+// invoice or above the total, with the deal on the task; a Stripe payment recorded with no PaymentIntent is refunded in Stripe. Nothing
+// leaves: a fake email sender.
+import { randomBytes, randomUUID } from "node:crypto";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
+
+const session = vi.hoisted(() => ({ client: null as unknown }));
+const fakes = vi.hoisted(() => ({ email: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
+
+import { checkCoupon, saveCoupon, saveInvoiceDraft, saveInvoiceItem, saveLateFeePolicy, saveTaxRates, sendInvoice, setCouponActive } from "@/lib/actions/payments";
+import type { WorkflowDefinition } from "@/lib/automation/definition";
+import { ProviderError } from "@/lib/automation/errors";
+import { stripeProvider } from "@/lib/payments/providers/stripe";
+import { recordProviderPayment } from "@/lib/payments/record";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { addDays, localDate } from "@/lib/time";
+import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+
+const admin = localAdmin();
+const APP = "http://app.example.test";
+const ZONE = "America/Chicago";
+let fx: Fixture;
+let owner: Member;
+
+const today = () => localDate(new Date(), ZONE);
+async function client(name: string): Promise<number> {
+  const id = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `${name} ${randomUUID().slice(0, 6)}`, timezone: ZONE }).select("id").single(), "make a client").id;
+  ok(await admin.from("messaging_settings").upsert({ client_id: id, email_provider: "gmail" }, { onConflict: "client_id" }).select("client_id"), "send email through Gmail");
+  return id;
+}
+const contact = async (clientId: number, first = "Ana") =>
+  ok(await admin.from("contacts").insert({ client_id: clientId, first_name: first, email: `${first.toLowerCase()}.${randomUUID().slice(0, 6)}@example.test` }).select("id").single(), "make a contact").id;
+const as = (member: Member) => {
+  session.client = member.client;
+};
+const linkIn = (body: string) => /http:\/\/app\.example\.test\/i\/([A-Za-z0-9_-]{43})/.exec(body)?.[1] ?? null;
+const twoLines = [
+  { description: "Furnace tune-up", quantity: "2", price: "150", taxable: true },
+  { description: "Air filter", quantity: "1", price: "25.00", taxable: false },
+];
+
+beforeAll(async () => {
+  vi.stubEnv("APP_URL", APP);
+  vi.stubEnv("LINK_TOKEN_SECRET", randomBytes(32).toString("hex"));
+  fx = await Fixture.create(admin);
+  owner = await fx.owner();
+});
+afterEach(() => {
+  fakes.email = null;
+});
+afterAll(async () => {
+  await fx?.cleanup();
+  vi.unstubAllEnvs();
+});
+
+test("an owner sends a two-line invoice with a coupon and two taxes: the totals add up, the coupon is used once, and the page shows each part", async () => {
+  const c = await client("Money");
+  const ana = await contact(c);
+  as(owner);
+  expect(await saveTaxRates({ client_id: c, rates: [{ label: "State", rate: "8.875" }, { label: "City", rate: "1%" }] })).toEqual({ ok: true, data: { id: c } });
+  expect(await saveInvoiceItem({ client_id: c, name: "Furnace tune-up", price: "150", taxable: true })).toMatchObject({ ok: true });
+  expect(await saveCoupon({ client_id: c, code: "save5", kind: "fixed", value: "5", max_redemptions: "10", limit_per_contact: "1", starts_on: "", ends_on: "" })).toMatchObject({ ok: true });
+  expect(await checkCoupon({ client_id: c, contact_id: ana, code: " Save5 " })).toMatchObject({ ok: true, data: { code: "SAVE5", kind: "fixed", value: 500 } });
+
+  const saved = await saveInvoiceDraft({
+    client_id: c,
+    contact_id: ana,
+    lines: twoLines,
+    discount_kind: "percent",
+    discount_value: "10",
+    coupon_code: "SAVE5",
+    tax_labels: ["State", "City"],
+    tax_inclusive: false,
+    due_on: "",
+    title: "Invoice",
+  });
+  if (!saved.ok) throw new Error(saved.error);
+  expect(saved.data).toMatchObject({ total_cents: 31_370, couponDropped: false });
+  const row = ok(
+    await admin.from("invoices").select("status, subtotal_cents, discount_cents, coupon_code, coupon_cents, tax_cents, total_cents, description, due_on, lines").eq("id", saved.data.id).single(),
+    "read the invoice",
+  );
+  expect(row).toMatchObject({ status: "draft", subtotal_cents: 32_500, discount_cents: 3_250, coupon_code: "SAVE5", coupon_cents: 500, tax_cents: 2_620, total_cents: 31_370, description: "Furnace tune-up and 1 more", due_on: addDays(today(), 30) });
+  expect(ok(await admin.from("coupon_redemptions").select("contact_id").eq("invoice_id", saved.data.id), "read the uses")).toEqual([{ contact_id: ana }]);
+  expect(superuserQuery(`select count(*)::int as n from public.audit_log where action = 'money.invoices.insert' and object_id = '${saved.data.id}'`)).toEqual([{ n: 1 }]);
+
+  // saved again (a second click, a typo fixed): the same draft, the coupon still counted once
+  const again = await saveInvoiceDraft({ client_id: c, invoice_id: saved.data.id, contact_id: ana, lines: twoLines, discount_kind: "percent", discount_value: "10", coupon_code: "SAVE5", tax_labels: ["State", "City"], tax_inclusive: false, due_on: "", title: "Invoice" });
+  expect(again).toMatchObject({ ok: true, data: { id: saved.data.id, total_cents: 31_370 } });
+  expect(ok(await admin.from("coupon_redemptions").select("id").eq("invoice_id", saved.data.id), "read the uses")).toHaveLength(1);
+  // Ana's second invoice cannot use it (once per customer)
+  expect(await saveInvoiceDraft({ client_id: c, contact_id: ana, lines: twoLines, discount_kind: "none", discount_value: "", coupon_code: "SAVE5", tax_labels: [], tax_inclusive: false, due_on: "", title: "Invoice" })).toMatchObject({
+    ok: false,
+    fieldErrors: { coupon_code: "This coupon cannot be used now: it is off, out of date, or used up." },
+  });
+
+  // sent: the email has the total due; the page has the lines and the parts of the total
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
+  expect(email.sent[0]!.body).toContain("Furnace tune-up and 1 more: $313.70");
+  const view = ok(await admin.rpc("invoice_view", { p_token: linkIn(email.sent[0]!.body)!, p_record: false }), "read the page") as Record<string, unknown>;
+  expect(view).toMatchObject({
+    total_cents: 31_370,
+    lines: [
+      { description: "Furnace tune-up", quantity: 2, unit_cents: 15_000, amount_cents: 30_000 },
+      { description: "Air filter", quantity: 1, unit_cents: 2_500, amount_cents: 2_500 },
+    ],
+    money: { subtotal_cents: 32_500, discount_bp: 1000, coupon_code: "SAVE5", taxes: [{ label: "State", cents: 2_355 }, { label: "City", cents: 265 }] },
+  });
+});
+
+test("a coupon taken off a draft frees its use; off, a coupon is refused; staff cannot make one; an unknown tax rate is refused", async () => {
+  const c = await client("Coupon off");
+  const ana = await contact(c);
+  as(owner);
+  const made = await saveCoupon({ client_id: c, code: "ONCE", kind: "percent", value: "50", max_redemptions: "1", limit_per_contact: "", starts_on: "", ends_on: "" });
+  if (!made.ok) throw new Error(made.error);
+  const base = { client_id: c, contact_id: ana, lines: twoLines.slice(0, 1), discount_kind: "none" as const, discount_value: "", tax_labels: [], tax_inclusive: false, due_on: "", title: "Invoice" };
+  const first = await saveInvoiceDraft({ ...base, coupon_code: "ONCE" });
+  if (!first.ok) throw new Error(first.error);
+  expect(first.data.total_cents).toBe(15_000);
+  expect(await saveInvoiceDraft({ ...base, invoice_id: first.data.id, coupon_code: "" })).toMatchObject({ ok: true, data: { total_cents: 30_000 } });
+  expect(ok(await admin.from("coupon_redemptions").select("id").eq("coupon_id", made.data.id), "read the uses")).toHaveLength(0);
+  expect(await setCouponActive({ coupon_id: made.data.id, active: false })).toMatchObject({ ok: true });
+  expect(await checkCoupon({ client_id: c, contact_id: ana, code: "ONCE" })).toMatchObject({ ok: false, fieldErrors: { coupon_code: expect.stringContaining("cannot be used now") } });
+  expect(await saveInvoiceDraft({ ...base, tax_labels: ["Nope"], coupon_code: "" })).toMatchObject({ ok: false, fieldErrors: { tax_labels: expect.any(String) } });
+
+  const staff = await fx.member("staff", [c]);
+  as(staff);
+  expect(await saveCoupon({ client_id: c, code: "STAFF", kind: "fixed", value: "1", max_redemptions: "", limit_per_contact: "", starts_on: "", ends_on: "" })).toMatchObject({ ok: false });
+  expect(ok(await admin.from("coupons").select("code").eq("client_id", c), "read the coupons")).toEqual([{ code: "ONCE" }]);
+});
+
+test("a late fee becomes a draft invoice on its invoice's contact, once; owners and admins are told with no amount, and it is sent like any invoice", async () => {
+  const c = await client("Late");
+  const ana = await contact(c);
+  as(owner);
+  expect(await saveLateFeePolicy({ client_id: c, kind: "percent", value: "1.5", grace_days: "5", every_days: "", max_count: "", cap: "" })).toEqual({ ok: true, data: { id: c } });
+  const parent = ok(
+    await admin.from("invoices").insert({ client_id: c, contact_id: ana, provider: "manual", status: "open", total_cents: 50_000, description: "Old job", due_on: addDays(today(), -10) }).select("id, number").single(),
+    "an overdue invoice",
+  );
+  superuserQuery("select private.invoice_late_fees() as n");
+  superuserQuery("select private.invoice_late_fees() as n");
+  const fees = ok(await admin.from("invoices").select("id, number, status, total_cents, title, contact_id").eq("parent_invoice_id", parent.id), "read the late fees");
+  expect(fees).toEqual([{ id: expect.any(Number), number: expect.any(String), status: "draft", total_cents: 750, title: "Late fee", contact_id: ana }]);
+  const alerts = ok(await admin.from("notifications").select("text, link").eq("client_id", c).eq("user_id", owner.id), "read the alerts");
+  expect(alerts).toEqual([{ text: `Late fee ${fees[0]!.number} on ${parent.number} is ready to send`, link: `/clients/${c}/contacts/${ana}` }]);
+
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  expect(await sendInvoice({ invoice_id: fees[0]!.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
+  expect(email.sent[0]!.body).toContain(`Late fee on ${parent.number}: $7.50`);
+});
+
+test("{{invoice.link}} gives a Manual invoice's reminder the invoice's own page, and the stored copy masks it", async () => {
+  const c = await client("Invoice link");
+  const ana = await contact(c);
+  ok(
+    await admin.from("invoices").insert({ client_id: c, contact_id: ana, provider: "manual", status: "open", total_cents: 4_000, description: "Repair", due_on: addDays(today(), -1), sent_at: new Date().toISOString() }).select("id"),
+    "an overdue Manual invoice",
+  );
+  const def: WorkflowDefinition = {
+    schema: 1,
+    triggers: [{ id: "t_overdue1", kind: "invoice.overdue", params: {} }],
+    settings: { subject: "invoice", reentry: "never", stop_on_reply: false, pause_on_closed_days: false },
+    goals: [],
+    nodes: [{ id: "n_mail01", type: "action", kind: "send_email", params: { subject: "Invoice {{invoice.number}}", body: "Your invoice is past due. See it here: {{invoice.link}}" }, purpose: "transactional" }],
+  };
+  await publishWorkflow(fx, { id: c }, def);
+  superuserQuery("select private.invoice_overdue_sweep() as n");
+  const email = fakeEmail();
+  for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) await admin.rpc("engine_match_events", { p_limit: 50 });
+  for (let i = 0; i < 3; i++) await tick({ providers: { email: email.sender }, log: { error: () => {} } });
+  expect(email.sent).toHaveLength(1);
+  const token = linkIn(email.sent[0]!.body);
+  expect(token).not.toBeNull();
+  expect(ok(await admin.rpc("invoice_view", { p_token: token!, p_record: false }), "read the page")).toMatchObject({ total_cents: 4_000, pay_url: null });
+  // the stored copy masks it (EN14)
+  expect(ok(await admin.from("messages").select("body").eq("client_id", c), "read the messages").map((m) => m.body)).toEqual(["Your invoice is past due. See it here: [invoice link]"]);
+});
+
+test("the shared payment path tells the team of a payment on a void invoice or above the total, once, with the deal on the task", async () => {
+  const c = await client("Odd payments");
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c, key: "sales", name: "Sales" }).select("id").single(), "a pipeline").id;
+  const stage = ok(await admin.from("pipeline_stages").insert({ client_id: c, pipeline_id: pipeline, key: "new", name: "New", kind: "open", position: 1 }).select("id").single(), "a stage").id;
+  const deal = ok(await admin.from("opportunities").insert({ client_id: c, pipeline_id: pipeline, stage_id: stage, name: "Job" }).select("id").single(), "a deal with no contact").id;
+  const inv = ok(
+    await admin.from("invoices").insert({ client_id: c, opportunity_id: deal, provider: "stripe", provider_invoice_id: "in_odd1", status: "open", total_cents: 10_000, description: "Job" }).select("id, number").single(),
+    "a Stripe invoice on the deal",
+  );
+  await fx.member("admin");
+  const db = scopedDb(admin, c);
+  const pay = (id: string, cents: number) =>
+    recordProviderPayment(db, c, { provider: "stripe", type: "succeeded", providerPaymentId: id, providerInvoiceId: "in_odd1", amountCents: cents, method: "card", occurredAt: new Date().toISOString() });
+  await pay("pi_odd1", 10_000);
+  expect(ok(await admin.from("tasks").select("id").eq("client_id", c), "no task for an exact payment")).toHaveLength(0);
+  await pay("pi_odd2", 2_000);
+  await pay("pi_odd2", 2_000); // the same event again adds nothing
+  await pay("pi_odd3", 1_000);
+  const tasks = ok(await admin.from("tasks").select("title, contact_id, opportunity_id").eq("client_id", c), "read the tasks");
+  expect(tasks).toEqual([{ title: `Payment above the amount due on ${inv.number}`, contact_id: null, opportunity_id: deal }]);
+  const alerts = ok(await admin.from("notifications").select("text, link").eq("client_id", c), "read the alerts");
+  expect(alerts.length).toBeGreaterThanOrEqual(2); // the owner and the admin
+  expect(new Set(alerts.map((a) => a.link))).toEqual(new Set([`/clients/${c}/opportunities/${deal}`]));
+  expect(alerts.every((a) => !a.text.includes("$"))).toBe(true); // no amount (EN10)
+});
+
+test("a Stripe payment recorded with no PaymentIntent (while Stripe could not be read) is refunded in Stripe, said in words", async () => {
+  const c = await client("Refund in Stripe");
+  const failure = await stripeProvider.refund!({ clientId: c, db: scopedDb(admin, c) }, "in_snapshot1:paid", 100, "k").catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(ProviderError);
+  expect((failure as ProviderError).code).toBe("REFUND_IN_STRIPE");
+});

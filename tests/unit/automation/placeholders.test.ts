@@ -13,7 +13,7 @@ const ctx = (): PlaceholderContext => ({
   drafts: {},
   event: {},
   vars: {},
-  links: { review: "https://app.example/r/eyJjIjoxLCJrIjoyfQ.tag", unsubscribe: "https://app.example/u/eyJjIjoxLCJrIjoyfQ.tag" },
+  links: { review: "https://app.example/r/eyJjIjoxLCJrIjoyfQ.tag", unsubscribe: "https://app.example/u/eyJjIjoxLCJrIjoyfQ.tag", invoice: "https://app.example/i/" + "t".repeat(43) },
 });
 const render = (text: string, over: Partial<PlaceholderContext> = {}) => renderText(text, { ...ctx(), ...over });
 const when = (starts_at: string, timezone: string) => render("{{appointment.when}}", { appointment: { starts_at }, client: { ...ctx().client, timezone } });
@@ -36,6 +36,7 @@ describe("PLACEHOLDERS", () => {
         "opportunity.value",
         "invoice.pay_link",
         "invoice.number", // Task 26
+        "invoice.link", // Task 34b
         "review.link", // Task 21
         "unsubscribe.link", // Task 21
       ].sort(),
@@ -67,6 +68,7 @@ describe("PLACEHOLDERS", () => {
       "appointment.when": "Tue, Oct 13 at 9:00 AM",
       "invoice.pay_link": "https://invoice.example/i/123",
       "invoice.number": "INV-0007",
+      "invoice.link": "https://app.example/i/" + "t".repeat(43),
       "review.link": "https://app.example/r/eyJjIjoxLCJrIjoyfQ.tag",
       "unsubscribe.link": "https://app.example/u/eyJjIjoxLCJrIjoyfQ.tag",
     };
@@ -255,5 +257,6 @@ describe("the links of Task 21", () => {
     expect(render("{{review.link}}", { client: { ...ctx().client, review_url: null } })).toEqual({ ok: false, code: "MISSING_VALUE", key: "review.link" });
     expect(render("{{review.link}} {{unsubscribe.link}}", { links: undefined })).toEqual({ ok: false, code: "MISSING_VALUE", key: "review.link" });
     expect(render("{{unsubscribe.link}}", { links: undefined })).toEqual({ ok: false, code: "MISSING_VALUE", key: "unsubscribe.link" });
+    expect(render("{{invoice.link}}", { links: undefined })).toEqual({ ok: false, code: "MISSING_VALUE", key: "invoice.link" }); // Task 34b: no sent invoice
   });
 });

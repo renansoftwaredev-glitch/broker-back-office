@@ -38,6 +38,11 @@ test("the customer page reads invoice_view's answer, and anything else is no inv
   expect(readInvoiceView(null)).toBeNull();
   expect(readInvoiceView({ ...view, total_cents: -1 })).toBeNull();
   expect(readInvoiceView({ ...view, business: null })).toBeNull();
+  // Task 34b: the parts of the total, when the invoice is made of lines; a broken tax is left out
+  expect(readInvoiceView(view)?.money).toBeNull();
+  const money = { subtotal_cents: 32500, discount_cents: 3250, discount_bp: 1000, coupon_code: "SAVE5", coupon_cents: 500, tax_inclusive: false,
+    taxes: [{ label: "State", rate_ppm: 88750, cents: 2355 }, { label: "", rate_ppm: 1, cents: 1 }] };
+  expect(readInvoiceView({ ...view, money })?.money).toEqual({ ...money, taxes: [{ label: "State", rate_ppm: 88750, cents: 2355 }] });
 });
 
 test("a voided invoice's page reads only that and the business name (EN191, review M7)", () => {

@@ -239,6 +239,7 @@ export const REASON_TEXT: Record<string, string> = {
   NO_DUE_DATE: "the invoice has no due date",
   NO_PAYMENT: "the invoice has no payment to refund",
   REFUND_NOT_SUPPORTED: "the payment's provider does not refund from a workflow",
+  REFUND_IN_STRIPE: "the payment was recorded while Stripe could not be reached, so it has no Stripe payment to refund here; refund it in Stripe",
   // the daily summary (Task 23)
   DIGEST_EMPTY: "there was nothing to report for the day",
   NO_EMAIL_SENDER: "no email is connected for this client",

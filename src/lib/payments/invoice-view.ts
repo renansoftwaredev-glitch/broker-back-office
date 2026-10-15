@@ -11,6 +11,16 @@ export type InvoiceView = {
   paid_cents: number;
   due_cents: number;
   lines: { description: string; quantity: number; unit_cents: number; amount_cents: number }[];
+  // Task 34b: the parts of the total, for an invoice made of lines (null for one that is a single amount)
+  money: {
+    subtotal_cents: number;
+    discount_cents: number;
+    discount_bp: number | null;
+    coupon_code: string | null;
+    coupon_cents: number;
+    taxes: { label: string; rate_ppm: number; cents: number }[];
+    tax_inclusive: boolean;
+  } | null;
   terms: string | null;
   pay_url: string | null;
   business: { name: string; address: string | null; phone: string | null; logo_url: string | null };
@@ -37,6 +47,24 @@ export function readInvoiceView(data: unknown): InvoiceView | null {
       : [];
   });
   const customer = object(v.customer);
+  const m = object(v.money);
+  const [subtotal, discount, coupon] = [cents(m?.subtotal_cents), cents(m?.discount_cents), cents(m?.coupon_cents)];
+  const money =
+    m && subtotal !== null && discount !== null && coupon !== null
+      ? {
+          subtotal_cents: subtotal,
+          discount_cents: discount,
+          discount_bp: typeof m.discount_bp === "number" ? m.discount_bp : null,
+          coupon_code: text(m.coupon_code),
+          coupon_cents: coupon,
+          taxes: (Array.isArray(m.taxes) ? m.taxes : []).flatMap((tax) => {
+            const t = object(tax);
+            const c = cents(t?.cents);
+            return t && text(t.label) && typeof t.rate_ppm === "number" && c !== null ? [{ label: t.label as string, rate_ppm: t.rate_ppm, cents: c }] : [];
+          }),
+          tax_inclusive: m.tax_inclusive === true,
+        }
+      : null;
   const pay = text(v.pay_url);
   const logo = text(business.logo_url);
   return {
@@ -49,6 +77,7 @@ export function readInvoiceView(data: unknown): InvoiceView | null {
     paid_cents: paid,
     due_cents: due,
     lines,
+    money,
     terms: text(v.terms),
     pay_url: pay && /^https:\/\//.test(pay) ? pay : null,
     business: { name: business.name as string, address: text(business.address), phone: text(business.phone), logo_url: logo && /^https:\/\//.test(logo) ? logo : null },

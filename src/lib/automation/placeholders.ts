@@ -16,7 +16,7 @@ export type PlaceholderContext = {
   event: Record<string, string>; // the values the trigger's event carried, copied into the run at start
   vars: Record<string, string>; // values earlier steps wrote (invoice.pay_link reads vars.pay_link)
   // the run's contact's own public links (Task 21), made by the engine only when a text asks for them; the builder has none
-  links?: { review: string | null; unsubscribe: string | null };
+  links?: { review: string | null; unsubscribe: string | null; invoice?: string | null };
 };
 
 export type Placeholder = { label: string; resolve(ctx: PlaceholderContext): string | null };
@@ -53,6 +53,8 @@ export const PLACEHOLDERS: Record<string, Placeholder> = {
   "appointment.when": { label: "Appointment date and time", resolve: (ctx) => (ctx.appointment ? when(ctx.appointment.starts_at, ctx.client.timezone) : null) },
   "invoice.pay_link": { label: "Invoice payment link", resolve: (ctx) => ctx.vars.pay_link ?? ctx.invoice?.hosted_url ?? null },
   "invoice.number": { label: "Invoice number", resolve: (ctx) => ctx.invoice?.number ?? null }, // Task 26: the chaser names the invoice
+  // Task 34a carry (34b): the invoice's own page (/i/), with its lines and the Pay button when the provider hosts one; it works under Manual
+  "invoice.link": { label: "Invoice page link", resolve: (ctx) => ctx.links?.invoice ?? null },
   // Task 21: the review link that counts the click (a "Leave a review" goal), then goes on to the client's review page; it needs that page
   "review.link": { label: "Tracked review link", resolve: (ctx) => (ctx.client.review_url ? (ctx.links?.review ?? null) : null) },
   "unsubscribe.link": { label: "Unsubscribe link", resolve: (ctx) => ctx.links?.unsubscribe ?? null },

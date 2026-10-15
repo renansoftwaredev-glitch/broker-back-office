@@ -8,10 +8,11 @@ import { z } from "zod";
 import { isStatusOnly } from "@/lib/automation/content";
 import { classify, DbError, ProviderError } from "@/lib/automation/errors";
 import { oneOffAction, oneOffProblem, recipientOf } from "@/lib/automation/one-off";
-import type { TablesUpdate } from "@/lib/database.types";
+import type { Json, TablesUpdate } from "@/lib/database.types";
 import { MAX_VALUE_CENTS, formatMoney, toCents } from "@/lib/money";
 import { PAYMENT_PROVIDERS, PROVIDER_NAMES } from "@/lib/payments/capabilities";
 import { issueInvoiceLink } from "@/lib/payments/invoice-link";
+import { type Coupon, couponApplies, couponCode, couponDiscount, type Discount, invoiceTotals, type Line, type TaxRate } from "@/lib/payments/invoice-math";
 import { paymentProvider, paymentProvidersFor, paymentRegistry } from "@/lib/payments/provider";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -69,7 +70,7 @@ async function defaultProvider(db: Db, pack: string | null): Promise<Provider | 
 // The invoice as the member's own session reads it: row-level security applies the money rule (EN10), so one the member may not see is
 // "not found".
 const INVOICE_COLUMNS =
-  "id, client_id, contact_id, opportunity_id, number, kind, status, provider, provider_invoice_id, provider_tried_at, total_cents, amount_paid_cents, description, due_on, title, terms, hosted_url, sent_at, deal_fee_id";
+  "id, client_id, contact_id, opportunity_id, number, kind, status, provider, provider_invoice_id, provider_tried_at, total_cents, amount_paid_cents, description, due_on, title, terms, hosted_url, sent_at, deal_fee_id, lines, discount, taxes, tax_inclusive";
 type InvoiceRow = {
   deal_fee_id: number | null; // the funding fee line it bills (EN191)
   id: number;
@@ -90,6 +91,10 @@ type InvoiceRow = {
   terms: string | null;
   hosted_url: string | null;
   sent_at: string | null;
+  lines: Line[]; // Task 34b: empty for an invoice that is one total
+  discount: Discount | null;
+  taxes: (TaxRate & { cents: number })[];
+  tax_inclusive: boolean;
 };
 async function readInvoice(supabase: Supabase, id: number): Promise<InvoiceRow> {
   const { data, error } = await supabase.from("invoices").select(INVOICE_COLUMNS).eq("id", id).maybeSingle();
@@ -186,6 +191,287 @@ export async function editInvoice(input: { invoice_id: number; description: stri
   });
 }
 
+// ---------------------------------------------------------------- the invoice editor (Task 34b)
+
+// Dollars as typed, $0 allowed (a free line), up to the largest total.
+const price = z
+  .string("Enter a price")
+  .trim()
+  .transform((text, ctx) => {
+    const cents = toCents(text.replace(/^\$/, "").replaceAll(",", ""));
+    if (cents === null || cents > MAX_VALUE_CENTS) ctx.issues.push({ code: "custom", message: "Enter a price like 150 or 150.50", input: text });
+    return cents ?? 0;
+  });
+const lineSchema = z.object({
+  description: requiredText("Enter what it is", 200),
+  quantity: z.coerce.number("Enter a quantity").int("Enter a whole number").min(1, "Enter 1 to 9,999").max(9999, "Enter 1 to 9,999"),
+  price,
+  taxable: z.boolean(),
+});
+const draftSchema = z
+  .object({
+    client_id: recordId(),
+    invoice_id: recordId().nullish(),
+    contact_id: recordId("Choose a contact"),
+    opportunity_id: recordId().nullish(),
+    lines: z.array(lineSchema, "Add a line").min(1, "Add a line").max(100, "Use 100 lines or fewer"),
+    discount_kind: z.enum(["none", "percent", "fixed"], "Choose a discount"),
+    discount_value: z.string().trim().max(20),
+    coupon_code: z.string().trim().max(40),
+    tax_labels: z.array(z.string().max(40)).max(10),
+    tax_inclusive: z.boolean(),
+    due_on: optionalDay,
+    title: requiredText("Enter a title", 60),
+    terms: optionalText(2000),
+  })
+  .transform((data, ctx) => {
+    // "10" or "12.5" percent is 1000 or 1250 basis points (two decimals at most, read as cents are); an amount is dollars
+    const typed = toCents(data.discount_value.replace(/^\$/, "").replace(/%$/, "").replaceAll(",", "").trim());
+    let discount: Discount | null = null;
+    if (data.discount_kind === "percent") {
+      if (typed === null || typed < 1 || typed > 10_000) ctx.issues.push({ code: "custom", path: ["discount_value"], message: "Enter a percent from 0.01 to 100", input: data.discount_value });
+      else discount = { kind: "percent", bp: typed };
+    } else if (data.discount_kind === "fixed") {
+      if (typed === null || typed < 1 || typed > MAX_VALUE_CENTS) ctx.issues.push({ code: "custom", path: ["discount_value"], message: "Enter an amount like 20 or 20.50", input: data.discount_value });
+      else discount = { kind: "fixed", cents: typed };
+    }
+    return { ...data, discount };
+  });
+export type InvoiceDraftInput = {
+  client_id: number;
+  invoice_id?: number | null;
+  contact_id: number;
+  opportunity_id?: number | null;
+  lines: { description: string; quantity: string | number; price: string; taxable: boolean }[];
+  discount_kind: "none" | "percent" | "fixed";
+  discount_value: string;
+  coupon_code: string;
+  tax_labels: string[];
+  tax_inclusive: boolean;
+  due_on: string;
+  title: string;
+  terms?: string;
+};
+
+const COUPON_COLUMNS = "id, code, kind, value, active, starts_on, ends_on, max_redemptions, limit_per_contact";
+type CouponRow = Coupon & { id: number; code: string };
+const COUPON_NOT_FOUND = "No coupon has that code.";
+const COUPON_CANNOT = "This coupon cannot be used now: it is off, out of date, or used up.";
+
+// The coupon by its typed code, as the member's session reads it (the money rule: a funding client's coupons only with the money power).
+async function findCoupon(supabase: Supabase, clientId: number, typed: string): Promise<CouponRow> {
+  const code = couponCode(typed);
+  if (!code) throw invalid({ coupon_code: COUPON_NOT_FOUND });
+  const { data, error } = await supabase.from("coupons").select(COUPON_COLUMNS).eq("client_id", clientId).eq("code", code).maybeSingle();
+  if (error) throw dbFailure(error, "read the coupon");
+  if (!data) throw invalid({ coupon_code: COUPON_NOT_FOUND });
+  return data as CouponRow;
+}
+
+// Its uses that count (not on a void invoice), in all and by this contact, for the editor's check before saving; coupon_redeem decides.
+async function couponUses(supabase: Supabase, couponId: number, contactId: number, invoiceId: number | null) {
+  const count = async (contact: boolean) => {
+    let query = supabase.from("coupon_redemptions").select("id, invoices!inner(status)", { count: "exact", head: true }).eq("coupon_id", couponId).neq("invoices.status", "void");
+    if (contact) query = query.eq("contact_id", contactId);
+    if (invoiceId) query = query.neq("invoice_id", invoiceId);
+    const { count: n, error } = await query;
+    if (error) throw dbFailure(error, "read the coupon's uses");
+    return n ?? 0;
+  };
+  return { redemptions: await count(false), contactRedemptions: await count(true) };
+}
+
+/** "Apply" in the editor: the coupon behind a typed code, when it can be used for this contact today (the client's local day). */
+export async function checkCoupon(input: { client_id: number; contact_id: number; code: string; invoice_id?: number | null }): Promise<ActionResult<{ id: number; code: string; kind: "percent" | "fixed"; value: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ client_id: recordId(), contact_id: recordId(), code: z.string().max(40), invoice_id: recordId().nullish() }), input);
+    const client = await clientRow(supabase, data.client_id);
+    await requireMoney(supabase, data.client_id, client.pack_key);
+    const coupon = await findCoupon(supabase, data.client_id, data.code);
+    const uses = await couponUses(supabase, coupon.id, data.contact_id, data.invoice_id ?? null);
+    if (!couponApplies(coupon, { today: localDate(new Date(), client.timezone), ...uses })) throw invalid({ coupon_code: COUPON_CANNOT });
+    return { ok: true, data: { id: coupon.id, code: coupon.code, kind: coupon.kind, value: coupon.value } };
+  });
+}
+
+export type EditorOptions = {
+  taxRates: TaxRate[];
+  items: { id: number; name: string; unit_cents: number; taxable: boolean }[];
+  dueDays: number;
+  title: string;
+  terms: string | null;
+};
+
+/** What the invoice editor offers when it opens: the client's tax rates, saved items and invoice defaults (members who reach the
+ *  client's invoices). */
+export async function invoiceEditorOptions(input: { client_id: number }): Promise<ActionResult<EditorOptions>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ client_id: recordId() }), input);
+    const client = await clientRow(supabase, data.client_id);
+    await requireMoney(supabase, data.client_id, client.pack_key);
+    const [settings, items] = await Promise.all([
+      supabase.from("payment_settings").select("tax_rates, invoice_due_days, invoice_title, invoice_terms").eq("client_id", data.client_id).maybeSingle(),
+      supabase.from("invoice_items").select("id, name, unit_cents, taxable").eq("client_id", data.client_id).order("name").limit(500),
+    ]);
+    if (settings.error) throw dbFailure(settings.error, "read the payment settings");
+    if (items.error) throw dbFailure(items.error, "read the saved items");
+    return {
+      ok: true,
+      data: {
+        taxRates: (settings.data?.tax_rates ?? []) as TaxRate[],
+        items: items.data ?? [],
+        dueDays: settings.data?.invoice_due_days ?? 30,
+        title: settings.data?.invoice_title ?? "Invoice",
+        terms: settings.data?.invoice_terms ?? null,
+      },
+    };
+  });
+}
+
+// One line as the database keeps it.
+const keptLine = (line: { description: string; quantity: number; price: number; taxable: boolean }): Line => ({ description: line.description, quantity: line.quantity, unit_cents: line.price, taxable: line.taxable });
+// What the invoice is for, in the messages and the lists: its first line, and how many more.
+const forWords = (lines: Line[]) => {
+  const more = lines.length > 1 ? ` and ${lines.length - 1} more` : "";
+  return `${lines[0]!.description.slice(0, 200 - more.length)}${more}`;
+};
+
+// The money columns of an invoice from its parts (private.invoices_money_guard checks they add up).
+function moneyColumns(lines: Line[], discount: Discount | null, coupon: CouponRow | null, taxes: TaxRate[], taxInclusive: boolean) {
+  const totals = invoiceTotals({ lines, discount, coupon: coupon ? couponDiscount(coupon) : null, taxes, taxInclusive });
+  return {
+    totals,
+    columns: {
+      lines,
+      subtotal_cents: totals.subtotal,
+      discount: discount as Json | null,
+      discount_cents: totals.discount,
+      coupon_id: coupon?.id ?? null,
+      coupon_code: coupon?.code ?? null,
+      coupon_cents: totals.coupon,
+      taxes: totals.taxes,
+      tax_cents: totals.tax,
+      tax_inclusive: taxInclusive,
+      total_cents: totals.total,
+      description: forWords(lines),
+    },
+  };
+}
+
+/**
+ * The invoice editor's Save (Task 34b): a new draft for the contact, or a draft changed while nothing reached a provider for it. Lines
+ * (what, quantity, price, taxed), the invoice discount, a coupon by its code, the client's tax rates chosen by name, prices that include
+ * tax, the due date (blank: today plus the default days), title and terms. The totals are worked out here with invoice-math (the editor
+ * shows the same while typing) and the database refuses parts that do not add up. A coupon new to the invoice is used through
+ * coupon_redeem in the member's name (the coupon row locked, so two uses at the limit make one); when it was used up meanwhile, the draft
+ * is saved without it and couponDropped says so. A coupon taken off frees its use. Members who reach the client's invoices (the money rule
+ * EN10); a credit-repair client is refused (EN7).
+ */
+export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<ActionResult<{ id: number; number: string; total_cents: number; couponDropped: boolean }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(draftSchema, input);
+    const client = await clientRow(supabase, data.client_id);
+    await requireMoney(supabase, data.client_id, client.pack_key);
+    const before = data.invoice_id ? await readInvoice(supabase, data.invoice_id) : null;
+    if (before) {
+      if (before.client_id !== data.client_id || before.contact_id !== data.contact_id || before.kind !== "invoice") throw fail(NOT_FOUND);
+      if (before.status !== "draft") throw fail("Only a draft can be changed. Copy this invoice to make a new draft.");
+      if (before.provider_invoice_id || before.provider_tried_at)
+        throw fail(`${PROVIDER_NAMES[before.provider as keyof typeof PROVIDER_NAMES] ?? "The provider"} may already have this invoice, so it cannot be changed. Remove it and make a new one.`);
+    } else {
+      const { data: contact, error } = await supabase.from("contacts").select("client_id").eq("id", data.contact_id).maybeSingle();
+      if (error) throw dbFailure(error, "read the contact");
+      if (!contact || contact.client_id !== data.client_id) throw invalid({ contact_id: "Choose a contact" });
+      if (data.opportunity_id) {
+        const { data: deal, error: dealError } = await supabase.from("opportunities").select("contact_id").eq("id", data.opportunity_id).maybeSingle();
+        if (dealError) throw dbFailure(dealError, "read the deal");
+        if (!deal || deal.contact_id !== data.contact_id) throw invalid({ opportunity_id: "Choose one of this contact's deals" });
+      }
+    }
+
+    const { data: settings, error: settingsError } = await supabase.from("payment_settings").select("tax_rates, invoice_due_days").eq("client_id", data.client_id).maybeSingle();
+    if (settingsError) throw dbFailure(settingsError, "read the payment settings");
+    const rates = ((settings?.tax_rates ?? []) as TaxRate[]).filter((rate) => data.tax_labels.includes(rate.label));
+    if (rates.length !== new Set(data.tax_labels).size) throw invalid({ tax_labels: "Choose from this client's tax rates. Reload the page to see them." });
+
+    const held = await currentCoupon(supabase, before);
+    let coupon: CouponRow | null = null;
+    if (data.coupon_code) {
+      coupon = await findCoupon(supabase, data.client_id, data.coupon_code);
+      if (coupon.id !== held?.id) {
+        const uses = await couponUses(supabase, coupon.id, data.contact_id, before?.id ?? null);
+        if (!couponApplies(coupon, { today: localDate(new Date(), client.timezone), ...uses })) throw invalid({ coupon_code: COUPON_CANNOT });
+      }
+    }
+
+    const lines = data.lines.map(keptLine);
+    let money = moneyColumns(lines, data.discount, coupon, rates, data.tax_inclusive);
+    if (money.totals.total > MAX_VALUE_CENTS) throw invalid({ lines: "The total is more than $1,000,000,000.00. Split it into two invoices." });
+    const db = scopedDb(createAdminSupabase(), data.client_id);
+    const due = data.due_on ?? addDays(localDate(new Date(), client.timezone), settings?.invoice_due_days ?? 30);
+    let id: number;
+    let number: string;
+    if (before) {
+      const { data: rows, error } = await db
+        .update("invoices", { ...money.columns, due_on: due, title: data.title, terms: data.terms ?? null })
+        .eq("id", before.id)
+        .eq("status", "draft")
+        .is("provider_tried_at", null)
+        .select("id, number");
+      if (error) throw dbFailure(error, "save the invoice");
+      if (!rows?.length) throw fail("This invoice changed meanwhile. Reload the page and try again.");
+      ({ id, number } = rows[0] as { id: number; number: string });
+      // a coupon taken off or changed frees its use on this invoice
+      if (held && held.id !== coupon?.id) {
+        const { error: freeError } = await db.delete("coupon_redemptions").eq("invoice_id", id).eq("coupon_id", held.id);
+        if (freeError) throw dbFailure(freeError, "take off the coupon");
+      }
+    } else {
+      const provider = await defaultProvider(db, client.pack_key);
+      if (!provider) throw fail(NOT_CONNECTED); // fail closed: never Manual in a provider's place
+      const { data: row, error } = await db
+        .insert("invoices", {
+          ...money.columns,
+          contact_id: data.contact_id,
+          opportunity_id: data.opportunity_id ?? null,
+          provider: provider.key,
+          status: "draft",
+          kind: "invoice",
+          due_on: due,
+          title: data.title,
+          terms: data.terms ?? null,
+          created_by: userId,
+        })
+        .select("id, number")
+        .single();
+      if (error) throw dbFailure(error, "make the invoice");
+      ({ id, number } = row as { id: number; number: string });
+    }
+
+    let couponDropped = false;
+    if (coupon && coupon.id !== held?.id) {
+      const { data: used, error } = await supabase.rpc("coupon_redeem", { p_coupon_id: coupon.id, p_contact_id: data.contact_id, p_invoice_id: id });
+      if (error) throw dbFailure(error, "use the coupon");
+      if (!used) {
+        // used up between the check and now: the draft stays, without it
+        couponDropped = true;
+        money = moneyColumns(lines, data.discount, null, rates, data.tax_inclusive);
+        const { error: againError } = await db.update("invoices", money.columns).eq("id", id).eq("status", "draft");
+        if (againError) throw dbFailure(againError, "save the invoice");
+      }
+    }
+    return { ok: true, data: { id, number, total_cents: money.totals.total, couponDropped } };
+  });
+}
+
+// The coupon a draft holds now (its use is already counted), or null.
+async function currentCoupon(supabase: Supabase, invoice: InvoiceRow | null): Promise<{ id: number } | null> {
+  if (!invoice) return null;
+  const { data, error } = await supabase.from("invoices").select("coupon_id").eq("id", invoice.id).maybeSingle();
+  if (error) throw dbFailure(error, "read the invoice");
+  return data?.coupon_id ? { id: data.coupon_id } : null;
+}
+
 /** A new draft with the same contact, deal, line, title and terms (#5); its due date is today plus the default due-after days. */
 export async function copyInvoice(input: { invoice_id: number }): Promise<ActionResult<{ id: number; number: string }>> {
   return attempt(async () => {
@@ -208,16 +494,20 @@ export async function copyInvoice(input: { invoice_id: number }): Promise<Action
     const db = scopedDb(createAdminSupabase(), invoice.client_id);
     const provider = await defaultProvider(db, client.pack_key);
     if (!provider) throw fail(NOT_CONNECTED);
+    // Task 34b: the lines, discount and taxes go with it; a coupon does not (it is used again only when typed again)
+    const money =
+      invoice.lines.length > 0
+        ? moneyColumns(invoice.lines, invoice.discount, null, invoice.taxes.map(({ label, rate_ppm }) => ({ label, rate_ppm })), invoice.tax_inclusive).columns
+        : { total_cents: invoice.total_cents, description: invoice.description };
     const { data: row, error } = await db
       .insert("invoices", {
+        ...money,
         contact_id: invoice.contact_id,
         opportunity_id: invoice.opportunity_id,
         provider: provider.key,
         status: "draft",
         kind: "invoice",
-        total_cents: invoice.total_cents,
         due_on: addDays(localDate(new Date(), client.timezone), defaults.dueDays),
-        description: invoice.description,
         title: invoice.title ?? defaults.title,
         terms: invoice.terms,
         created_by: userId,
@@ -507,6 +797,7 @@ const FEE_REFUSALS = [
   "Add a contact to this deal first.",
   "This fee is void.",
   "This fee has an invoice reference from another tool. Clear it under Change the fee line first.",
+  "This fee was invoiced in another tool.", // Task 34a re-review
 ];
 const FEE_DRAFT = "This draft bills a fee. Void it instead; the fee can then be invoiced again.";
 const feeWords = (message: string | undefined) => FEE_REFUSALS.find((words) => words === message) ?? "Could not invoice the fee. Please try again.";
@@ -732,4 +1023,193 @@ async function saveSettings(supabase: Supabase, clientId: number, values: Omit<T
     if (inserted.error.code !== "23505") throw dbFailure(inserted.error, what);
   }
   throw fail(`Could not ${what}. Please try again.`);
+}
+
+// ---------------------------------------------------------------- tax rates, late fees, coupons, saved items (Task 34b; owners and admins)
+
+// A percent as typed ("8.875", "8.875%") to parts per million: up to four decimals, above 0 and at most 30%.
+const ratePpm = z
+  .string("Enter a rate")
+  .trim()
+  .transform((text, ctx) => {
+    const match = /^(\d{1,2})(?:\.(\d{1,4}))?%?$/.exec(text);
+    const ppm = match ? Number(match[1]) * 10_000 + Number((match[2] ?? "").padEnd(4, "0")) : null;
+    if (ppm === null || ppm < 1 || ppm > 300_000) ctx.issues.push({ code: "custom", message: "Enter a rate like 8.875 (at most 30)", input: text });
+    return ppm ?? 0;
+  });
+const taxRatesSchema = z.object({
+  client_id: recordId(),
+  rates: z
+    .array(z.object({ label: requiredText("Enter a name", 40), rate: ratePpm }))
+    .max(10, "Use 10 tax rates or fewer")
+    .refine((rates) => new Set(rates.map((r) => r.label.toLowerCase())).size === rates.length, "Give each tax rate its own name"),
+});
+
+/** The client's tax rates (owners and admins), chosen on each invoice by name. Audited with the settings (audit_settings). Invoices
+ *  already made keep the rates they were made with. */
+export async function saveTaxRates(input: { client_id: number; rates: { label: string; rate: string }[] }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(taxRatesSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    return saveSettings(supabase, data.client_id, { tax_rates: data.rates.map((r) => ({ label: r.label, rate_ppm: r.rate })) }, "save the tax rates");
+  });
+}
+
+const wholeOrBlank = (min: number, max: number, message: string) =>
+  z
+    .string()
+    .trim()
+    .transform((text, ctx) => {
+      if (text === "") return null;
+      const n = /^\d{1,4}$/.test(text) ? Number(text) : NaN;
+      if (!(n >= min && n <= max)) ctx.issues.push({ code: "custom", message, input: text });
+      return n;
+    });
+const moneyTyped = (text: string) => toCents(text.replace(/^\$/, "").replace(/%$/, "").replaceAll(",", "").trim());
+const lateFeeSchema = z
+  .object({
+    client_id: recordId(),
+    kind: z.enum(["off", "flat", "percent"], "Choose a late fee"),
+    value: z.string().trim().max(20),
+    grace_days: wholeOrBlank(0, 365, "Enter 0 to 365 days"),
+    every_days: wholeOrBlank(1, 365, "Enter 1 to 365 days, or leave it blank"),
+    max_count: wholeOrBlank(1, 100, "Enter 1 to 100 times"),
+    cap: z.string().trim().max(20),
+  })
+  .transform((data, ctx) => {
+    if (data.kind === "off") return { client_id: data.client_id, late_fee: null };
+    const typed = moneyTyped(data.value);
+    const cap = data.cap === "" ? null : moneyTyped(data.cap);
+    if (data.kind === "flat" && (typed === null || typed < 1 || typed > 10_000_000))
+      ctx.issues.push({ code: "custom", path: ["value"], message: "Enter an amount like 25 (at most $100,000)", input: data.value });
+    if (data.kind === "percent" && (typed === null || typed < 1 || typed > 5_000))
+      ctx.issues.push({ code: "custom", path: ["value"], message: "Enter a percent like 1.5 (at most 50)", input: data.value });
+    if (data.cap !== "" && (cap === null || cap < 1 || cap > MAX_VALUE_CENTS)) ctx.issues.push({ code: "custom", path: ["cap"], message: "Enter an amount like 100, or leave it blank", input: data.cap });
+    if (data.every_days !== null && data.max_count === null) ctx.issues.push({ code: "custom", path: ["max_count"], message: "Enter how many times at most", input: "" });
+    const late_fee = {
+      ...(data.kind === "flat" ? { kind: "flat", cents: typed ?? 0 } : { kind: "percent", bp: typed ?? 0 }),
+      grace_days: data.grace_days ?? 0,
+      ...(data.every_days !== null && { every_days: data.every_days, max_count: data.max_count }),
+      ...(cap !== null && { cap_cents: cap }),
+    };
+    return { client_id: data.client_id, late_fee };
+  });
+export type LateFeeInput = { client_id: number; kind: "off" | "flat" | "percent"; value: string; grace_days: string; every_days: string; max_count: string; cap: string };
+
+/** The late-fee policy (owners and admins): off, or a flat amount or a percent of what is still due, after the grace days, once or again
+ *  every N days up to a count, with an optional cap for all of one invoice's late fees. The hourly pass makes each late fee a draft invoice
+ *  for a member to send (private.invoice_late_fees). Audited with the settings. */
+export async function saveLateFeePolicy(input: LateFeeInput): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(lateFeeSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    return saveSettings(supabase, data.client_id, { late_fee: data.late_fee as Json }, "save the late fee");
+  });
+}
+
+const couponSchema = z
+  .object({
+    client_id: recordId(),
+    coupon_id: recordId().nullish(),
+    code: z.string().trim().max(40),
+    kind: z.enum(["percent", "fixed"], "Choose percent or amount"),
+    value: z.string().trim().max(20),
+    max_redemptions: wholeOrBlank(1, 9999, "Enter 1 to 9,999 uses, or leave it blank"),
+    limit_per_contact: wholeOrBlank(1, 1000, "Enter 1 to 1,000 uses, or leave it blank"),
+    starts_on: optionalDay,
+    ends_on: optionalDay,
+  })
+  .transform((data, ctx) => {
+    const code = couponCode(data.code);
+    if (!code) ctx.issues.push({ code: "custom", path: ["code"], message: "Use 2 to 30 letters, digits, dashes or underscores, like SAVE5", input: data.code });
+    const typed = moneyTyped(data.value);
+    if (data.kind === "percent" && (typed === null || typed < 1 || typed > 10_000))
+      ctx.issues.push({ code: "custom", path: ["value"], message: "Enter a percent from 0.01 to 100", input: data.value });
+    if (data.kind === "fixed" && (typed === null || typed < 1 || typed > MAX_VALUE_CENTS))
+      ctx.issues.push({ code: "custom", path: ["value"], message: "Enter an amount like 5 or 5.50", input: data.value });
+    if (data.starts_on && data.ends_on && data.ends_on < data.starts_on)
+      ctx.issues.push({ code: "custom", path: ["ends_on"], message: "Choose an end on or after the start", input: data.ends_on });
+    return { ...data, code: code ?? "", value: typed ?? 0 };
+  });
+export type CouponInput = {
+  client_id: number;
+  coupon_id?: number | null;
+  code: string;
+  kind: "percent" | "fixed";
+  value: string;
+  max_redemptions: string;
+  limit_per_contact: string;
+  starts_on: string;
+  ends_on: string;
+};
+
+/** A coupon made or changed (owners and admins; the database's own policies refuse staff too). The code is kept in capitals, once per
+ *  client. Audited (audit_money). */
+export async function saveCoupon(input: CouponInput): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(couponSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const values = {
+      code: data.code,
+      kind: data.kind,
+      value: data.value,
+      max_redemptions: data.max_redemptions,
+      limit_per_contact: data.limit_per_contact,
+      starts_on: data.starts_on ?? null,
+      ends_on: data.ends_on ?? null,
+    };
+    const result = data.coupon_id
+      ? await supabase.from("coupons").update(values).eq("id", data.coupon_id).eq("client_id", data.client_id).select("id")
+      : await supabase.from("coupons").insert({ client_id: data.client_id, ...values }).select("id");
+    if (result.error?.code === "23505") throw invalid({ code: "Another coupon already has this code" });
+    if (result.error) throw dbFailure(result.error, "save the coupon");
+    if (!result.data?.length) throw fail("Coupon not found.");
+    return { ok: true, data: { id: result.data[0]!.id } };
+  });
+}
+
+/** A coupon switched on or off (owners and admins). Off, it no longer applies to new invoices; invoices that used it keep it. */
+export async function setCouponActive(input: { coupon_id: number; active: boolean }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(z.object({ coupon_id: recordId(), active: z.boolean() }), input);
+    const { data: coupon, error } = await supabase.from("coupons").select("client_id").eq("id", data.coupon_id).maybeSingle();
+    if (error) throw dbFailure(error, "read the coupon");
+    if (!coupon) throw fail("Coupon not found.");
+    await requireClientAdmin(supabase, userId, coupon.client_id);
+    const { data: rows, error: saveError } = await supabase.from("coupons").update({ active: data.active }).eq("id", data.coupon_id).select("id");
+    if (saveError) throw dbFailure(saveError, "save the coupon");
+    if (!rows?.length) throw fail("Coupon not found.");
+    return { ok: true, data: { id: data.coupon_id } };
+  });
+}
+
+const itemSchema = z.object({ client_id: recordId(), item_id: recordId().nullish(), name: requiredText("Enter a name", 200), price, taxable: z.boolean() });
+
+/** A saved item made or changed (owners and admins), picked into invoice lines. Audited (audit_money). */
+export async function saveInvoiceItem(input: { client_id: number; item_id?: number | null; name: string; price: string; taxable: boolean }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(itemSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const values = { name: data.name, unit_cents: data.price, taxable: data.taxable };
+    const result = data.item_id
+      ? await supabase.from("invoice_items").update(values).eq("id", data.item_id).eq("client_id", data.client_id).select("id")
+      : await supabase.from("invoice_items").insert({ client_id: data.client_id, ...values }).select("id");
+    if (result.error) throw dbFailure(result.error, "save the item");
+    if (!result.data?.length) throw fail("Item not found.");
+    return { ok: true, data: { id: result.data[0]!.id } };
+  });
+}
+
+/** A saved item removed (owners and admins). Invoices that used it keep their lines. */
+export async function removeInvoiceItem(input: { item_id: number }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(z.object({ item_id: recordId() }), input);
+    const { data: item, error } = await supabase.from("invoice_items").select("client_id").eq("id", data.item_id).maybeSingle();
+    if (error) throw dbFailure(error, "read the item");
+    if (!item) throw fail("Item not found.");
+    await requireClientAdmin(supabase, userId, item.client_id);
+    const { error: removeError } = await supabase.from("invoice_items").delete().eq("id", data.item_id);
+    if (removeError) throw dbFailure(removeError, "remove the item");
+    return { ok: true, data: { id: data.item_id } };
+  });
 }

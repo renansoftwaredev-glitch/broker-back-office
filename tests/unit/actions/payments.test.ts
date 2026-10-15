@@ -136,6 +136,7 @@ test("the first save makes the row; staff are refused before anything is written
 const draft = {
   id: 31, client_id: 7, contact_id: 5, opportunity_id: 21, number: "INV-0004", kind: "invoice", status: "draft", provider: "manual", provider_invoice_id: null,
   provider_tried_at: null, total_cents: 125050, amount_paid_cents: 0, description: "Furnace repair", due_on: "2026-11-01", title: "Invoice", terms: null, hosted_url: null, sent_at: null,
+  lines: [], discount: null, taxes: [], tax_inclusive: false, // Task 34b: an invoice that is one amount
 };
 
 test("a draft is changed while no provider has it; anything else is refused in words", async () => {

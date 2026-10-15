@@ -83,6 +83,15 @@ export const AUDIT_LABELS: Record<string, string> = {
   "money.payouts.insert": "Recorded a partner payout",
   "money.payouts.update": "Changed a partner payout",
   "money.payouts.delete": "Removed a partner payout",
+  // invoice money (engine Task 34b): amounts and states, never a line's words
+  "money.invoices.insert": "Made an invoice",
+  "money.invoices.update": "Changed an invoice's amount or state",
+  "money.coupons.insert": "Made a coupon",
+  "money.coupons.update": "Changed a coupon",
+  "money.coupons.delete": "Removed a coupon",
+  "money.invoice_items.insert": "Saved an invoice item",
+  "money.invoice_items.update": "Changed a saved invoice item",
+  "money.invoice_items.delete": "Removed a saved invoice item",
   // Documents & Contracts (engine Tasks 84a and 84b): ids only
   "signing.sent": "Sent a document for signature",
   "signing.signed": "Document signed",

@@ -5,6 +5,7 @@ import { STRIPE_ACCOUNT } from "@/lib/connectors/stripe/connect";
 import { readEvent } from "@/lib/connectors/resend/webhook";
 import { noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { connectEffects, PAID_EVENTS, snapshotPayments } from "@/lib/payments/providers/stripe";
+import { recordProviderPayment } from "@/lib/payments/record";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -67,7 +68,7 @@ async function receive(request: Request) {
       .eq("account_ref", account)
       .maybeSingle();
     if (findError) throw new DbError("find the account's client", findError.code);
-    if (found && found.clients?.deleted_at == null) await apply(scopedDb(admin, found.client_id), stripe, event, account, found);
+    if (found && found.clients?.deleted_at == null) await apply(scopedDb(admin, found.client_id), found.client_id, stripe, event, account, found);
     else if (!found && PAID_EVENTS.has(event.type)) {
       // no connection holds the account any more (disconnected): our own invoice or link by its Stripe id, recorded from the payload
       for (const payment of snapshotPayments(event)) {
@@ -79,8 +80,7 @@ async function receive(request: Request) {
           .maybeSingle();
         if (oursError) throw new DbError("find what the payment is for", oursError.code);
         if (!ours || ours.clients?.deleted_at != null) continue;
-        const { error: recordError } = await scopedDb(admin, ours.client_id).rpc("payment_record", { p_event: { ...payment, provider: "stripe" } });
-        if (recordError) throw new DbError("record the payment", recordError.code);
+        await recordProviderPayment(scopedDb(admin, ours.client_id), ours.client_id, { ...payment, provider: "stripe" });
       }
     }
     const { error: doneError } = await admin.rpc("stripe_event_done", { p_event_id: event.id });
@@ -95,7 +95,7 @@ async function receive(request: Request) {
 // A delivery that fails inside the app counts toward the health check's "webhooks failing" problem (Task 89); refusals are reported above.
 export const POST = watched("stripe", receive);
 
-async function apply(db: ReturnType<typeof scopedDb>, stripe: Stripe, event: Stripe.Event, account: string, connection: { status: string; updated_at: string }) {
+async function apply(db: ReturnType<typeof scopedDb>, clientId: number, stripe: Stripe, event: Stripe.Event, account: string, connection: { status: string; updated_at: string }) {
   // a stopped connection cannot re-fetch: a paid event is recorded from its own payload (Task 34a), anything else as connectEffects says
   const stopped = connection.status !== "connected";
   const effects = stopped && PAID_EVENTS.has(event.type) ? { payments: snapshotPayments(event) } : await connectEffects(stripe, event, account, stopped);
@@ -114,8 +114,7 @@ async function apply(db: ReturnType<typeof scopedDb>, stripe: Stripe, event: Str
       : await db.select("payments", "id").eq("provider", "stripe").eq("provider_payment_id", payment.providerPaymentId).maybeSingle();
     if (ours.error) throw new DbError("find what the payment is for", ours.error.code);
     if (!ours.data) continue;
-    const { error } = await db.rpc("payment_record", { p_event: { ...payment, provider: "stripe" } });
-    if (error) throw new DbError("record the payment", error.code);
+    await recordProviderPayment(db, clientId, { ...payment, provider: "stripe" }); // Task 34b: Stripe's overpaid and void-invoice alerts too
   }
   if (effects.disputed) {
     const { error } = await db.rpc("payment_disputed", { p_provider: "stripe", p_provider_payment_id: effects.disputed });

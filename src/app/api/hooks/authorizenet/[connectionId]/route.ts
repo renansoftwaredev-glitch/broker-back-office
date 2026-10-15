@@ -2,6 +2,7 @@ import { DbError } from "@/lib/automation/errors";
 import { readEvent } from "@/lib/connectors/resend/webhook";
 import { noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { anetCredentials, anetSignatureOk, notificationEffect, TRANS_ID, transactionDetails } from "@/lib/payments/providers/authorizenet";
+import { recordProviderPayment } from "@/lib/payments/record";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -79,9 +80,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/autho
       const ours = await db.select("invoices", "id").eq("provider", "authorize_net").eq("provider_invoice_id", effect.event.providerInvoiceId!).maybeSingle();
       if (ours.error) throw new DbError("find what the payment is for", ours.error.code);
       if (ours.data) {
-        const { error: recordError } = await db.rpc("payment_record", { p_event: { ...effect.event, provider: "authorize_net" } });
-        if (recordError) throw new DbError("record the payment", recordError.code);
-        if (effect.event.type === "succeeded") await flagOddPayment(db, found.client_id, (ours.data as { id: number }).id);
+        await recordProviderPayment(db, found.client_id, { ...effect.event, provider: "authorize_net" }); // with the overpaid or void-invoice alert
       }
     } else if (effect.kind === "refund") {
       const { error: refundError } = await db.rpc("payment_refund_once", {
@@ -112,38 +111,6 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/autho
 }
 
 export const POST = watched("authorize_net", receive);
-
-// Review C1, C2 (Ruling EN193): money that lands where nobody expects it is made visible. A payment on an invoice that is void here (a
-// hosted page opened before the void stays usable for 15 minutes), or one that takes an invoice past its total (paid twice from two tabs),
-// gives the client's owners and admins one alert each and one task, each made once per invoice (their keys). The words name the invoice
-// only, never an amount (EN10).
-async function flagOddPayment(db: ReturnType<typeof scopedDb>, clientId: number, invoiceId: number) {
-  const read = await db.select("invoices", "number, status, total_cents, amount_paid_cents, contact_id").eq("id", invoiceId).maybeSingle();
-  if (read.error) throw new DbError("read the paid invoice", read.error.code);
-  const inv = read.data as { number: string | null; status: string; total_cents: number; amount_paid_cents: number; contact_id: number | null } | null;
-  if (!inv) return;
-  const number = inv.number ?? "an invoice";
-  const odd =
-    inv.status === "void"
-      ? { kind: "void", text: `Payment received on void invoice ${number}` }
-      : inv.total_cents > 0 && inv.amount_paid_cents > inv.total_cents
-        ? { kind: "over", text: `Payment above the amount due on ${number}` }
-        : null;
-  if (!odd) return;
-  const task = await db.upsert(
-    "tasks",
-    { contact_id: inv.contact_id, title: odd.text, due_at: new Date().toISOString(), assignee_user_id: null, engine_key: `payment-${odd.kind}:${invoiceId}` },
-    { onConflict: "client_id,engine_key", ignoreDuplicates: true },
-  );
-  if (task.error) throw new DbError("make the payment's task", task.error.code);
-  const people = await db.rpc("engine_owners_and_admins", {});
-  if (people.error) throw new DbError("read the owners and admins", people.error.code);
-  const link = inv.contact_id !== null ? `/clients/${clientId}/contacts/${inv.contact_id}` : `/clients/${clientId}/invoices`;
-  for (const user of ((people.data as string[] | null) ?? []).slice(0, 50)) {
-    const { error } = await db.rpc("notification_add", { p_user_id: user, p_text: odd.text, p_link: link, p_engine_key: `payment-${odd.kind}:${invoiceId}:${user}` });
-    if (error) throw new DbError("add the alert in the app", error.code);
-  }
-}
 
 export function GET() {
   return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });

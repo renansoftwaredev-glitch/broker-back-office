@@ -96,8 +96,10 @@ export const stripeProvider: PaymentProvider = {
 
   // A refund of a payment recorded by its PaymentIntent id (a partial one when `cents` is less than the payment).
   async refund(ctx, providerPaymentId, cents, key) {
-    const account = await connectedAccount(ctx);
+    // Task 34a review M6: a payment recorded from an event's own payload while the account could not be read has no PaymentIntent here
+    if (/^in_[A-Za-z0-9]{1,250}:paid$/.test(providerPaymentId)) throw new ProviderError("REFUND_IN_STRIPE", 400, false, null);
     if (!/^pi_[A-Za-z0-9]{1,250}$/.test(providerPaymentId)) throw new ProviderError("REFUND_NOT_SUPPORTED", 400, false, null);
+    const account = await connectedAccount(ctx);
     await onAccount(() => stripeClient().refunds.create({ payment_intent: providerPaymentId, amount: cents }, { stripeAccount: account, idempotencyKey: `${key}:refund` }));
   },
 
