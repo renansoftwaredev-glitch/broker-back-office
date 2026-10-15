@@ -1158,3 +1158,4 @@ Ruling EN217 (I1, departs from the plan's client_billing.ai_addon only): a clien
 Task 33 fix round 1 = EN216, I1 (EN217), I2, I3, M1–M5, M7, M8 comment, M11 go-live line, the two design nits, tests as listed. Carry → next apply_pack/gallery change: skip AI-step templates for status-only packs (concern 4). Carry → the task that lets If/else test run values: classify on review runs (concern 5); tag help says it needs a contact now. Accept: M10, concerns 6, deviations 1–7.
 Task 94d: fix round 2 DONE (11751e8a; task-94d-fix-2-report.md; test:db 5393, e2e 62/62). Scoped re-review 2 dispatched.
 Task 94d: re-review 2 Approved (task-94d-re-review-2.md). Carry → Task 92: o1. Task 94d: complete (feat/lane2d pushed at 11751e8a). Release order: 233331 → 002441 → 010438 after 215625, plus the m5 release note.
+Task 87: brief written; implementer dispatched (lane 2, feat/lane2d).
