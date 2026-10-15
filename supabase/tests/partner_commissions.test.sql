@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(81);
+select plan(124);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -140,10 +140,12 @@ reset role;
 select is(
   (select array_agg(has_function_privilege(rl, f, 'execute') order by f, rl)
    from unnest(array['public.commission_rule_save(bigint, bigint, text, integer, bigint)', 'public.commission_rule_clear(bigint, bigint)',
-                     'public.commission_line_approve(bigint, bigint)', 'public.commission_line_void(bigint, bigint)',
-                     'public.payout_record(bigint, bigint, bigint[], bigint, date, text, text)', 'public.partner_documents_on_file(bigint)']) f,
+                     'public.commission_line_approve(bigint, bigint)', 'public.commission_line_void(bigint, bigint, text)',
+                     'public.payout_record(bigint, bigint, bigint[], bigint, date, text, text)', 'public.partner_documents_on_file(bigint)',
+                     'public.commission_line_catch_up(bigint, bigint, text)', 'public.commission_line_adjust(bigint, bigint, bigint, text)',
+                     'public.payout_void(bigint, bigint, text)']) f,
         unnest(array['anon', 'authenticated', 'service_role']) rl),
-  array[false, true, false, false, true, false, false, true, false, false, true, false, false, true, false, false, true, false],
+  (select array_agg(v order by g, o) from generate_series(1, 9) g, unnest(array[false, true, false]) with ordinality u (v, o)),
   'members call the staff functions; anon and the service role cannot');
 select is(
   (select array_agg(has_function_privilege(rl, 'public.partner_earnings_read(text, bytea, text)', 'execute') order by rl)
@@ -158,8 +160,9 @@ select is(
   'members only read the money tables; anon has nothing');
 select is((select count(*) from pg_proc where proname in ('commission_rule_save', 'commission_rule_clear', 'commission_line_approve', 'commission_line_void',
                                                          'payout_record', 'partner_documents_on_file', 'partner_earnings_read', 'partner_session_read',
-                                                         'partner_on_file', 'commission_from_fee')),
-  10::bigint, 'one of each (no overloads)');
+                                                         'partner_on_file', 'commission_from_fee', 'commission_line_catch_up', 'commission_line_adjust',
+                                                         'payout_void', 'commission_amount')),
+  14::bigint, 'one of each (no overloads)');
 select is((select string_agg(p.oid::regprocedure::text, ', ') from pg_proc p
            where p.pronamespace in ('public'::regnamespace, 'private'::regnamespace) and p.prosrc ~ 'errcode = ''PT[0-9]{3}'''), null,
   'no function raises a PT code');
@@ -317,7 +320,7 @@ select is((select array_agg(status order by id) from commission_lines where payo
 select is((select array[method, reference, (created_by = (select g from fx))::text] from payouts), array['check', 'Check 1042', 'true'], 'how, the reference and who');
 select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 1')], 25000, current_date, 'check', null)$$,
   '22023', null, 'a line is in one payout only (acceptance 5)');
-select throws_ok($$select public.commission_line_void((select a from fx), pg_temp.line('Deal 1'))$$, '22023', null, 'a paid line is not cancelled');
+select throws_ok($$select public.commission_line_void((select a from fx), pg_temp.line('Deal 1'), 'Paid already')$$, '22023', null, 'a paid line is not cancelled');
 select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[]::bigint[], 0, current_date, 'check', null)$$,
   '22023', null, 'a payout needs lines');
 
@@ -334,7 +337,7 @@ select pg_temp.as((select g from fx));
 select lives_ok($$select public.commission_line_approve((select a from fx), pg_temp.line('Deal 4', 'reversal'))$$, 'the reversal is approved');
 select throws_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 4', 'reversal')], -30000, current_date, 'check', null)$$,
   '22023', null, 'a payout is above zero');
-select lives_ok($$select public.commission_line_void((select a from fx), pg_temp.line('Deal 4', 'reversal'))$$, 'an approved line can be cancelled');
+select lives_ok($$select public.commission_line_void((select a from fx), pg_temp.line('Deal 4', 'reversal'), 'We forgive the amount')$$, 'an approved line can be cancelled');
 select is((select status from commission_lines where id = pg_temp.line('Deal 4', 'reversal')), 'void', 'and reads cancelled');
 
 -- the rate changes and the partner's own rate is cleared
@@ -375,6 +378,116 @@ select is((select jsonb_array_length(e -> 'lines') from (select public.partner_e
 select is(public.partner_earnings_read((select code from fx), pg_temp.h('nobody'), null), null, 'no session reads nothing');
 select is((select public.partner_session_read((select code from fx), pg_temp.h('s1')) ->> 'earns'), 'true', 'the session says whether the partner earns commission');
 reset role;
+
+-- ---------------------------------------------------------------- fix round 1 (EN215): every money definer, cancel with a reason, void a payout
+
+select pg_temp.as((select s from fx));
+select throws_ok($$select public.commission_rule_clear((select a from fx), null)$$, '42501', 'client not found', 'staff without the grant cannot clear a rate (m3)');
+select throws_ok($$select public.commission_line_void((select a from fx), (select min(id) from commission_lines), 'x')$$, '42501', 'client not found', 'nor cancel a line (m3)');
+select throws_ok($$select public.commission_line_catch_up((select a from fx), (select min(id) from referrals), 'x')$$, '42501', 'client not found', 'nor add a catch-up line');
+select throws_ok($$select public.commission_line_adjust((select a from fx), (select p1 from fx), 100, 'x')$$, '42501', 'client not found', 'nor an adjustment');
+select throws_ok($$select public.payout_void((select a from fx), (select min(id) from payouts), 'x')$$, '42501', 'client not found', 'nor void a payout');
+select pg_temp.as((select m2 from fx));
+select throws_ok($$select public.commission_rule_clear((select a from fx), null)$$, '42501', 'client not found', 'another agency''s owner cannot clear a rate (m3)');
+select throws_ok($$select public.commission_line_void((select a from fx), -1, 'x')$$, '42501', 'client not found', 'nor cancel a line (m3)');
+select throws_ok($$select public.commission_line_catch_up((select a from fx), -1, 'x')$$, '42501', 'client not found', 'nor add a catch-up line');
+select throws_ok($$select public.commission_line_adjust((select a from fx), (select p1 from fx), 100, 'x')$$, '42501', 'client not found', 'nor an adjustment');
+select throws_ok($$select public.payout_void((select a from fx), -1, 'x')$$, '42501', 'client not found', 'nor void a payout');
+select pg_temp.as((select g from fx));
+select throws_ok($$select public.commission_line_void((select a from fx), -1, 'x')$$, '42501', 'client not found', 'an unknown line answers the same (m3)');
+select throws_ok($$select public.commission_line_catch_up((select a from fx), -1, 'x')$$, '42501', 'client not found', 'an unknown referral too');
+select throws_ok($$select public.payout_void((select a from fx), -1, 'x')$$, '42501', 'client not found', 'an unknown payout too');
+select throws_ok($$select public.commission_line_void((select a from fx), pg_temp.line('Deal 4', 'reversal'), '  ')$$, '22023', 'Say why the line is cancelled.',
+  'cancelling a line needs a reason (I3)');
+
+-- I1: a payout is voided with a reason; it stays, and its lines go back to approved
+reset role;
+create temp table py as select id from payouts;
+grant select on py to authenticated;
+select pg_temp.as((select g from fx));
+select throws_ok($$select public.payout_void((select a from fx), (select id from py), '')$$, '22023', 'Say why the payout is voided.', 'voiding needs a reason');
+select lives_ok($$select public.payout_void((select a from fx), (select id from py), 'The check bounced')$$, 'a money holder voids the payout');
+reset role;
+select is((select array[(voided_at is not null)::text, (voided_by = (select g from fx))::text, void_reason, total_cents::text] from payouts),
+  array['true', 'true', 'The check bounced', '55000'], 'the payout stays, voided, with who and why');
+select is((select array_agg(status || ':' || coalesce(payout_id::text, 'none') order by id) from commission_lines where id in (pg_temp.line('Deal 1'), pg_temp.line('Deal 4'))),
+  array['approved:none', 'approved:none'], 'its lines are approved again, in no payout');
+select pg_temp.as((select g from fx));
+select throws_ok($$select public.payout_void((select a from fx), (select id from py), 'Again')$$, '22023', 'This payout is already voided.', 'a payout is voided once');
+reset role;
+set local role service_role;
+select is((select array[e ->> 'paid_year_cents', jsonb_array_length(e -> 'payouts')::text, e ->> 'owed_cents']
+           from (select public.partner_earnings_read((select code from fx), pg_temp.h('s1'), null) as e) x),
+  array['0', '0', '55000'], 'the partner reads no voided payout and nothing paid; the lines are owed again');
+reset role;
+select pg_temp.as((select g from fx));
+select lives_ok($$select public.payout_record((select a from fx), (select p1 from fx), array[pg_temp.line('Deal 1')], 25000, current_date, 'ach', null)$$,
+  'a new payout takes a line again');
+reset role;
+select is((select count(*) from payouts y where y.voided_at is null
+           and y.total_cents <> (select coalesce(sum(l.amount_cents), 0) from commission_lines l where l.payout_id = y.id)), 0::bigint,
+  'a payout not voided has a total equal to its lines');
+select is((select count(*) from audit_log where action = 'money.payouts.update' and after ->> 'void_reason' = 'changed' and after ? 'voided_at'), 1::bigint,
+  'the void is audited, its reason as changed');
+
+-- the Deal 4 line, approved again but its fee voided: cancelled with a reason (I3)
+select pg_temp.as((select g from fx));
+select lives_ok($$select public.commission_line_void((select a from fx), pg_temp.line('Deal 4'), 'The fee was refunded before we paid')$$, 'a line is cancelled with a reason');
+reset role;
+select is((select void_reason from commission_lines where id = pg_temp.line('Deal 4')), 'The fee was refunded before we paid', 'the reason is kept for staff');
+
+-- I2: a catch-up line for a fee already paid; never for a partner who earns no commission
+create temp table rr as
+select (select r.id from referrals r join deal_fees f on f.opportunity_id = r.opportunity_id where f.id = pg_temp.fee('Deal 2')) as r2,
+       (select r.id from referrals r join deal_fees f on f.opportunity_id = r.opportunity_id where f.id = pg_temp.fee('Deal 5')) as r5;
+grant select on rr to authenticated;
+select pg_temp.as((select g from fx));
+select throws_ok($$select public.commission_line_catch_up((select a from fx), (select r2 from rr), 'Credit given late')$$, 'PD010', null,
+  'no catch-up for a partner who earns no commission');
+select throws_ok($$select public.commission_line_adjust((select a from fx), (select p2 from fx), 1000, 'Bonus')$$, 'PD010', null, 'nor an adjustment');
+select throws_ok($$select public.commission_line_catch_up((select a from fx), (select r5 from rr), 'Late')$$, '22023', 'This referral''s fee is not paid.',
+  'a voided fee earns nothing');
+reset role;
+select pg_temp.as((select m from fx));
+select public.partner_set_commission((select a from fx), (select p2 from fx), true);
+select pg_temp.as((select g from fx));
+select throws_ok($$select public.commission_line_catch_up((select a from fx), (select r2 from rr), '')$$, '22023', 'Say why the line is added.', 'a catch-up needs a reason');
+select lives_ok($$select public.commission_line_catch_up((select a from fx), (select r2 from rr), 'Switched to commission after the fee was paid')$$,
+  'switched to Yes later: the catch-up line is made');
+reset role;
+select is((select array[kind, status, amount_cents::text, (rule_id = (select id from commission_rules where partner_id is null))::text]
+           from commission_lines where referral_id = (select r2 from rr)),
+  array['earned', 'pending', '30000', 'true'], 'at the fee trigger''s own amount: 12% of the $2,500.00 fee');
+select pg_temp.as((select g from fx));
+select throws_ok($$select public.commission_line_catch_up((select a from fx), (select r2 from rr), 'Again')$$, '22023', 'This referral already has a commission line.',
+  'one live line per referral');
+select lives_ok($$select public.commission_line_void((select a from fx), (select id from commission_lines where referral_id = (select r2 from rr)), 'Wrong partner')$$,
+  'cancelled by mistake');
+select lives_ok($$select public.commission_line_catch_up((select a from fx), (select r2 from rr), 'Cancelled by mistake')$$,
+  'a cancelled line no longer blocks a new one (I3)');
+reset role;
+select is((select array_agg(status order by id) from commission_lines where referral_id = (select r2 from rr)), array['void', 'pending'],
+  'the cancelled line stays, the new one waits for approval');
+
+-- I2: a plus or minus adjustment with its reason; the partner reads "Adjustment" and the amount only
+select pg_temp.as((select g from fx));
+select throws_ok($$select public.commission_line_adjust((select a from fx), (select p1 from fx), 0, 'Nothing')$$, '22023', null, 'an adjustment is not zero');
+select throws_ok($$select public.commission_line_adjust((select a from fx), (select p1 from fx), -5000, 'SSN 123-45-6789')$$, 'CR020', null,
+  'its reason refuses a sensitive number');
+select lives_ok($$select public.commission_line_adjust((select a from fx), (select p1 from fx), -5000, 'Fee corrected to $2,000 after a partial refund')$$,
+  'a minus adjustment with its reason');
+reset role;
+select is((select array[status, amount_cents::text, coalesce(referral_id::text, 'none')] from commission_lines where kind = 'adjustment'),
+  array['pending', '-5000', 'none'], 'it waits for approval, with no referral');
+set local role service_role;
+create temp table e3 as select public.partner_earnings_read((select code from fx), pg_temp.h('s1'), null) as e;
+reset role;
+select is((select array_agg(distinct k order by k) from e3, jsonb_array_elements(e -> 'lines') l, jsonb_object_keys(l) k),
+  array['amount_cents', 'business', 'date', 'kind', 'paid_on', 'status'], 'an adjustment adds no key');
+select is((select l ->> 'business' from e3, jsonb_array_elements(e -> 'lines') l where l ->> 'kind' = 'adjustment'), null, 'an adjustment names no business');
+select is((select e::text ~* 'refund|corrected|mistake|bounced|reason|note|Check 1042|rate|fee' from e3), false, 'the partner never reads a reason, a reference, a rate or a fee');
+select is((select count(*) from audit_log where action = 'money.commission_lines.insert' and after ->> 'note' = 'changed'), 3::bigint,
+  'catch-ups and adjustments are audited, their reason as changed');
 
 -- ---------------------------------------------------------------- after a change of person
 

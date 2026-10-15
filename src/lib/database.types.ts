@@ -561,14 +561,14 @@ isOneToOne: false
                   ]
                 },"commission_lines": {
                   Row: {
-                    "amount_cents": number,"approved_at": string | null,"approved_by": string | null,"client_id": number,"created_at": string,"id": number,"kind": string,"opportunity_id": number | null,"partner_id": number,"payout_id": number | null,"referral_id": number,"rule_id": number | null,"status": string,"updated_at": string
+                    "amount_cents": number,"approved_at": string | null,"approved_by": string | null,"client_id": number,"created_at": string,"id": number,"kind": string,"note": string | null,"opportunity_id": number | null,"partner_id": number,"payout_id": number | null,"referral_id": number | null,"rule_id": number | null,"status": string,"updated_at": string,"void_reason": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "amount_cents": number,"approved_at"?: string | null,"approved_by"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"kind": string,"opportunity_id"?: number | null,"partner_id": number,"payout_id"?: number | null,"referral_id": number,"rule_id"?: number | null,"status"?: string,"updated_at"?: string
+                    "amount_cents": number,"approved_at"?: string | null,"approved_by"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"kind": string,"note"?: string | null,"opportunity_id"?: number | null,"partner_id": number,"payout_id"?: number | null,"referral_id"?: number | null,"rule_id"?: number | null,"status"?: string,"updated_at"?: string,"void_reason"?: string | null
                   }
                   Update: {
-                    "amount_cents"?: number,"approved_at"?: string | null,"approved_by"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"kind"?: string,"opportunity_id"?: number | null,"partner_id"?: number,"payout_id"?: number | null,"referral_id"?: number,"rule_id"?: number | null,"status"?: string,"updated_at"?: string
+                    "amount_cents"?: number,"approved_at"?: string | null,"approved_by"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"kind"?: string,"note"?: string | null,"opportunity_id"?: number | null,"partner_id"?: number,"payout_id"?: number | null,"referral_id"?: number | null,"rule_id"?: number | null,"status"?: string,"updated_at"?: string,"void_reason"?: string | null
                   }
                   Relationships: [
                     {
@@ -1663,14 +1663,14 @@ isOneToOne: false
                   ]
                 },"payouts": {
                   Row: {
-                    "client_id": number,"created_at": string,"created_by": string | null,"id": number,"method": string,"paid_on": string,"partner_id": number,"reference": string | null,"total_cents": number,"updated_at": string
+                    "client_id": number,"created_at": string,"created_by": string | null,"id": number,"method": string,"paid_on": string,"partner_id": number,"reference": string | null,"total_cents": number,"updated_at": string,"void_reason": string | null,"voided_at": string | null,"voided_by": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"method": string,"paid_on": string,"partner_id": number,"reference"?: string | null,"total_cents": number,"updated_at"?: string
+                    "client_id": number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"method": string,"paid_on": string,"partner_id": number,"reference"?: string | null,"total_cents": number,"updated_at"?: string,"void_reason"?: string | null,"voided_at"?: string | null,"voided_by"?: string | null
                   }
                   Update: {
-                    "client_id"?: number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"method"?: string,"paid_on"?: string,"partner_id"?: number,"reference"?: string | null,"total_cents"?: number,"updated_at"?: string
+                    "client_id"?: number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"method"?: string,"paid_on"?: string,"partner_id"?: number,"reference"?: string | null,"total_cents"?: number,"updated_at"?: string,"void_reason"?: string | null,"voided_at"?: string | null,"voided_by"?: string | null
                   }
                   Relationships: [
                     {
@@ -2769,11 +2769,17 @@ isOneToOne: false
 "commission_clawback":
 { Args: { "p_cents": number,"p_commission_id": number,"p_on": string,"p_reason": string }; Returns: undefined
                            },
+"commission_line_adjust":
+{ Args: { "p_amount_cents": number,"p_client_id": number,"p_partner_id": number,"p_reason": string }; Returns: number
+                           },
 "commission_line_approve":
 { Args: { "p_client_id": number,"p_line_id": number }; Returns: undefined
                            },
+"commission_line_catch_up":
+{ Args: { "p_client_id": number,"p_reason": string,"p_referral_id": number }; Returns: number
+                           },
 "commission_line_void":
-{ Args: { "p_client_id": number,"p_line_id": number }; Returns: undefined
+{ Args: { "p_client_id": number,"p_line_id": number,"p_reason": string }; Returns: undefined
                            },
 "commission_record":
 { Args: { "p_commission_id": number,"p_received_cents": number,"p_received_on": string }; Returns: undefined
@@ -3289,6 +3295,9 @@ isOneToOne: false
                            },
 "payout_record":
 { Args: { "p_client_id": number,"p_line_ids": (number)[],"p_method": string,"p_paid_on": string,"p_partner_id": number,"p_reference": string,"p_total_cents": number }; Returns: number
+                           },
+"payout_void":
+{ Args: { "p_client_id": number,"p_payout_id": number,"p_reason": string }; Returns: undefined
                            },
 "program_mark_submitted":
 { Args: { "p_program_id": number }; Returns: number
