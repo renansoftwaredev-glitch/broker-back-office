@@ -12,6 +12,11 @@ export const isProgramCode = (text: unknown): text is string => typeof text === 
 export const partnerPath = (code: string, rest = "") => `/partners/${code}${rest}`;
 /** "My referrals"' search, kept under the program's path (Task 92-7, C38): never in an address, where hosting logs keep names. */
 export const SEARCH_COOKIE = "partner_search";
+/** Clears the search words (fix round 1, m1): sent at sign-in and sign-out, so the next person on a shared computer starts clean. */
+export function searchCookieCleared(code: string, appOrigin: string): string {
+  const secure = appOrigin.startsWith("https:") ? "; Secure" : "";
+  return `${SEARCH_COOKIE}=; Path=${partnerPath(code)}; Max-Age=0; HttpOnly; SameSite=Lax${secure}`;
+}
 
 /** Every partner POST: the Origin header must be the app's own origin. A missing one (or "null") is refused. */
 export function sameOrigin(request: Request, appOrigin: string): boolean {

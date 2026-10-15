@@ -1,4 +1,4 @@
-import { isProgramCode, partnerPath, sameOrigin, sessionCookie } from "@/lib/partners/auth";
+import { isProgramCode, partnerPath, sameOrigin, searchCookieCleared, sessionCookie } from "@/lib/partners/auth";
 import { appOrigin, forbidden, seeOther, signInPath } from "@/lib/partners/portal";
 import { isLinkToken, newLinkToken, tokenHash } from "@/lib/proposals/token";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -17,5 +17,6 @@ export async function POST(request: Request, { params }: RouteContext<"/partners
     return seeOther(signInPath(code, "?error=retry"));
   }
   if (!data) return seeOther(signInPath(code, "?error=expired"));
-  return seeOther(partnerPath(code), sessionCookie(code, session.token, appOrigin()));
+  // fix round 1 (m1): a new session starts with no search words from whoever used this browser before
+  return seeOther(partnerPath(code), sessionCookie(code, session.token, appOrigin()), searchCookieCleared(code, appOrigin()));
 }

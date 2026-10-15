@@ -150,22 +150,20 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
                 const request = requests.find((r) => r.id === requestId) ?? null;
                 const template = neededTemplate(kind, earns, programRow ?? null);
                 // fix round 2 (R2): also after a change of person, or when the signed one is not the version now needed (No to Yes)
-                const sendable = canSendAgain(
-                  request && {
-                    status: request.status,
-                    template_id: request.template_id,
-                    signerEmail: request.signing_signers.find((s) => s.position === 1)?.email ?? null,
-                    contactEmail: contact?.email ?? null,
-                  },
-                  template,
-                  person?.email ?? null,
-                );
+                const state = request && {
+                  status: request.status,
+                  template_id: request.template_id,
+                  signerEmail: request.signing_signers.find((s) => s.position === 1)?.email ?? null,
+                  contactEmail: contact?.email ?? null,
+                };
+                // fix round 1 (m4): a signed W-9 with no taxpayer ID the payout gate counts can go again, so the partner can give one
+                const sendable = canSendAgain(state, template, person?.email ?? null, kind === "w9" && earns && !tin);
                 return (
                   <li key={kind} className="flex flex-col gap-2 px-4 py-3 [overflow-wrap:anywhere] sm:flex-row sm:items-center sm:justify-between sm:gap-x-6">
                     <div className="flex min-w-0 flex-col gap-0.5">
                       <span className="font-medium">{DOCUMENT_WORDS[kind]}</span>
                       <span className="meta tabular-nums">{documentLine(request, client.timezone, !!template)}</span>
-                      {powers.admin && openOnOtherTemplate(request, template) && (
+                      {powers.admin && openOnOtherTemplate(state, template, person?.email ?? null) && (
                         <span className="meta">{`This one went from another template than the one ${partner.name} needs now. Void it on its page, then send the new one.`}</span>
                       )}
                     </div>
@@ -197,7 +195,9 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
                       ? `Needs a new W-9: the one on file is from ${contact?.email ?? "an earlier person"}, not ${person?.email}.`
                       : tin
                         ? "On file. Opening it needs a reason and a fresh code, and is logged."
-                        : "Not given yet. The partner types it in their portal once the W-9 is sent."}
+                        : requests.find((r) => r.id === partner.w9_request_id)?.status === "signed"
+                          ? "Not given yet. Send a new W-9: the partner types it in their portal while the W-9 waits to be signed."
+                          : "Not given yet. The partner types it in their portal once the W-9 is sent."}
                   </span>
                 </div>
                 {tin && !formerPerson && (

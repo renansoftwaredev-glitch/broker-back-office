@@ -123,6 +123,8 @@ test("sign-in round trip: email, link, button, session, sign-out", async () => {
   const cookie = /^partner_session=([A-Za-z0-9_-]{43}); Path=\/partners\/[a-z0-9]+; Max-Age=604800; HttpOnly; SameSite=Lax/.exec(signedIn.headers.get("set-cookie") ?? "");
   expect(cookie).not.toBeNull();
   const value = cookie![1]!;
+  // Task 92-7 fix round 1 (m1): a new sign-in clears the last person's search words
+  expect(signedIn.headers.getSetCookie()).toContainEqual(expect.stringMatching(/^partner_search=; Path=\/partners\/[a-z0-9]+; Max-Age=0; HttpOnly; SameSite=Lax/));
   expect(await sessionOf(value)).toMatchObject({ person: "Dana Whitfield", partner: "Lakeshore Capital" });
 
   // the link works once
@@ -138,6 +140,7 @@ test("sign-in round trip: email, link, button, session, sign-out", async () => {
   expect(out.status).toBe(303);
   expect(out.headers.get("location")).toBe(`/partners/${code}/sign-in?out=1`);
   expect(out.headers.get("set-cookie")).toContain("partner_session=; Path=/partners/");
+  expect(out.headers.getSetCookie()).toContainEqual(expect.stringMatching(/^partner_search=; Path=\/partners\/[a-z0-9]+; Max-Age=0/)); // m1
   expect(await sessionOf(value)).toBeNull();
 });
 

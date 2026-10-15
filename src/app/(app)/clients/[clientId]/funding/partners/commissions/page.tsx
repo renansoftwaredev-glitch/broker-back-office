@@ -168,9 +168,11 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
               <h2 id="missing-heading" className="section-title">
                 Paid fees with no commission line
               </h2>
-              <p className="meta max-w-[70ch]">
-                The fee was paid before the partner got credit or before Earns commission was switched to Yes. Add the line at today&apos;s rate if they should earn it.
-              </p>
+              {missing.length > 0 && (
+                <p className="meta max-w-[70ch]">
+                  The fee was paid before the partner got credit or before Earns commission was switched to Yes. Add the line at today&apos;s rate if they should earn it.
+                </p>
+              )}
             </div>
             {missing.length > 0 && (
               <ul aria-label="Paid fees with no commission line" className="divide-y rounded-lg border">

@@ -1,4 +1,4 @@
-import { cookieFrom, csrfMatches, isProgramCode, sameOrigin, SESSION_COOKIE, sessionCookie } from "@/lib/partners/auth";
+import { cookieFrom, csrfMatches, isProgramCode, sameOrigin, searchCookieCleared, SESSION_COOKIE, sessionCookie } from "@/lib/partners/auth";
 import { appOrigin, forbidden, seeOther, signInPath } from "@/lib/partners/portal";
 import { isLinkToken, tokenHash } from "@/lib/proposals/token";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -11,7 +11,8 @@ export async function POST(request: Request, { params }: RouteContext<"/partners
   if (!isProgramCode(code)) return new Response("Not found", { status: 404 });
   const token = cookieFrom(request, SESSION_COOKIE);
   const clear = sessionCookie(code, "", appOrigin(), 0);
-  if (!isLinkToken(token)) return seeOther(signInPath(code, "?out=1"), clear);
+  const forget = searchCookieCleared(code, appOrigin()); // fix round 1 (m1): the search words go with the session
+  if (!isLinkToken(token)) return seeOther(signInPath(code, "?out=1"), clear, forget);
   const form = smallBody(request, 4096) ? await request.formData().catch(() => null) : null;
   if (!csrfMatches(token, form?.get("csrf"))) return forbidden();
   const { error } = await createAdminSupabase().rpc("partner_sign_out", { p_code: code, p_session_hash: tokenHash(token) });
@@ -19,5 +20,5 @@ export async function POST(request: Request, { params }: RouteContext<"/partners
     console.error("partner sign-out failed", { code: error.code });
     return seeOther(signInPath(code, "?error=retry"));
   }
-  return seeOther(signInPath(code, "?out=1"), clear);
+  return seeOther(signInPath(code, "?out=1"), clear, forget);
 }

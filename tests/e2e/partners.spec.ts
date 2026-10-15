@@ -611,6 +611,7 @@ test.describe.serial("partner portal", () => {
     const missing = page.getByRole("region", { name: "Paid fees with no commission line" });
     // Task 92-7 (C55): a line staff cancelled is set apart with its reason, folded away
     await expect(missing.getByRole("list", { name: "Paid fees with no commission line" })).toHaveCount(0);
+    await expect(missing).not.toContainText("The fee was paid before the partner got credit"); // fix round 1 (m3): not true of a cancelled line
     await missing.getByText("Lines your team cancelled (1)").click();
     const cancelledLines = missing.getByRole("list", { name: "Lines your team cancelled" });
     await expect(cancelledLines).toContainText("Harbor Street Bakery");

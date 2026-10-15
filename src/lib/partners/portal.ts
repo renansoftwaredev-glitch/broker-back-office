@@ -44,9 +44,9 @@ export const readSession = cache(async (code: string): Promise<PartnerSession | 
 export const cookieToken = async (): Promise<string> => (await cookies()).get(SESSION_COOKIE)?.value ?? "";
 
 /** A 303 to a path of the portal (a path, so the browser resolves it on the app's own origin), optionally with a Set-Cookie. */
-export function seeOther(path: string, cookie?: string): Response {
+export function seeOther(path: string, ...cookies: string[]): Response {
   const headers = new Headers({ Location: path, "Cache-Control": "no-store" });
-  if (cookie) headers.set("Set-Cookie", cookie);
+  for (const cookie of cookies) headers.append("Set-Cookie", cookie);
   return new Response(null, { status: 303, headers });
 }
 

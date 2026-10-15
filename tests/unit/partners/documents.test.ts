@@ -100,15 +100,31 @@ test("an open request waits when its contact's email is the sign-in email now, a
 
 test("an open request on another template than the one now needed says how to go on (C51)", () => {
   const open = { status: "sent", template_id: 13, signerEmail: "dana@example.com" };
-  expect(openOnOtherTemplate(open, 11)).toBe(true);
-  expect(openOnOtherTemplate({ ...open, template_id: 11 }, 11)).toBe(false);
-  expect(openOnOtherTemplate({ ...open, status: "signed" }, 11)).toBe(false);
-  expect(openOnOtherTemplate(open, null)).toBe(false);
-  expect(openOnOtherTemplate(null, 11)).toBe(false);
+  expect(openOnOtherTemplate(open, 11, "dana@example.com")).toBe(true);
+  expect(openOnOtherTemplate({ ...open, template_id: 11 }, 11, "dana@example.com")).toBe(false);
+  expect(openOnOtherTemplate({ ...open, status: "signed" }, 11, "dana@example.com")).toBe(false);
+  expect(openOnOtherTemplate(open, null, "dana@example.com")).toBe(false);
+  expect(openOnOtherTemplate(null, 11, "dana@example.com")).toBe(false);
 });
 
 test("the starter documents' message says what happened (92-6 carry)", () => {
   expect(starterWords(3)).toBe("The starter agreements and W-9 were added as templates and chosen. Have your lawyer review them before you send them.");
   expect(starterWords(1)).toBe("1 starter template was added and chosen. Have your lawyer review it before you send it.");
   expect(starterWords(0)).toBe("Nothing was added: the partner documents already have a template each.");
+});
+
+// Task 92-7 fix round 1
+test("the void hint shows only when Send is not offered (m2)", () => {
+  // Dana's open agreement on the old template; Sam now signs in: Send voids hers itself, so no hint
+  const open = { status: "sent", template_id: 13, signerEmail: "dana@example.com", contactEmail: "dana@example.com" };
+  expect(openOnOtherTemplate(open, 11, "sam@example.com")).toBe(false);
+  expect(openOnOtherTemplate(open, 11, "dana@example.com")).toBe(true);
+});
+
+test("a signed W-9 with no taxpayer ID the payout gate counts can go again (m4)", () => {
+  const signed = { status: "signed", template_id: 12, signerEmail: "dana@example.com" };
+  expect(canSendAgain(signed, 12, "dana@example.com")).toBe(false);
+  expect(canSendAgain(signed, 12, "dana@example.com", true)).toBe(true);
+  // an open one still waits: the partner gives the number while it is open
+  expect(canSendAgain({ ...signed, status: "sent" }, 12, "dana@example.com", true)).toBe(false);
 });

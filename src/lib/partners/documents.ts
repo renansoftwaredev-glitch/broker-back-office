@@ -179,16 +179,27 @@ export function canSendAgain(
   request: { status: string; template_id: number | null; signerEmail: string | null; contactEmail?: string | null } | null,
   needed: number | null,
   currentEmail: string | null,
+  needsTin = false, // fix round 1 (m4): a signed W-9 while the payout gate counts no taxpayer ID (the partner gives it while one is open)
 ): boolean {
   if (!request || CLOSED.includes(request.status)) return true;
   const other = (email: string | null | undefined) => !!currentEmail && (email ?? "").toLowerCase() !== currentEmail.toLowerCase();
   // Task 92-7 (C50): an open one waits when its contact's email now is the sign-in email, as partner_document_send decides (PD004), even
   // if it went to an earlier address of that contact
   if (request.status !== "signed") return other(request.contactEmail === undefined ? request.signerEmail : request.contactEmail);
-  if (other(request.signerEmail)) return true;
+  if (other(request.signerEmail) || needsTin) return true;
   return needed !== null && request.template_id !== needed;
 }
 
-/** An open request from another template than the one now needed (No to Yes): it must be voided before the new one can go (C51). */
-export const openOnOtherTemplate = (request: { status: string; template_id: number | null } | null, needed: number | null): boolean =>
-  !!request && request.status !== "signed" && !CLOSED.includes(request.status) && needed !== null && request.template_id !== needed;
+/** An open request from another template than the one now needed (No to Yes): it must be voided before the new one can go (C51). Not
+ *  when Send is offered anyway (it then voids the old one itself, fix round 1, m2). */
+export const openOnOtherTemplate = (
+  request: { status: string; template_id: number | null; signerEmail: string | null; contactEmail?: string | null } | null,
+  needed: number | null,
+  currentEmail: string | null,
+): boolean =>
+  !!request &&
+  request.status !== "signed" &&
+  !CLOSED.includes(request.status) &&
+  needed !== null &&
+  request.template_id !== needed &&
+  !canSendAgain(request, needed, currentEmail);
