@@ -202,6 +202,9 @@ insert into appointments (client_id, contact_id, title, starts_at, ends_at) sele
 insert into payment_settings (client_id) select id from clients;
 insert into invoices (client_id, contact_id, provider, status, total_cents) select client_id, id, 'manual', 'open', 100 from contacts;
 insert into payments (client_id, invoice_id, provider, provider_payment_id, amount_cents, status) select client_id, id, 'manual', 'm' || id, 100, 'succeeded' from invoices;
+insert into coupons (client_id, code, kind, value) select id, 'C' || id, 'fixed', 100 from clients;
+insert into coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) select i.client_id, k.id, i.contact_id, i.id from invoices i join coupons k on k.client_id = i.client_id;
+insert into invoice_items (client_id, name, unit_cents) select id, 'Item', 100 from clients;
 -- webhooks in (Task 11): an inbound endpoint per client (made by webhook_endpoint_create; owners and admins edit and delete, members read)
 insert into webhook_endpoints (client_id, direction, name, public_id) select id, 'in', 'Hook', rpad(name, 24, 'x') from clients;
 -- the default client fee (Task 36, FR59; written by client_fee_default_set only, read under the money rule): one per client
@@ -508,11 +511,11 @@ select is(
                                  'signing_requests', 'signing_signers', 'signing_events', 'invoices', 'payments', 'review_locations', 'reviews',
                                  'review_settings', 'ai_usage', 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners',
                                  'partner_users', 'referrals', 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items',
-                                 'contact_scores', 'score_events', 'connect_invites') then 'SELECT'
+                                 'contact_scores', 'score_events', 'connect_invites', 'coupon_redemptions') then 'SELECT'
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',
-                                 'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings')
+                                 'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings', 'coupons')
                 then 'INSERT,SELECT,UPDATE'
               when c.relname = 'tradeline_reports' then 'DELETE,INSERT,SELECT'
               when c.relname = 'webhook_endpoints' then 'DELETE,SELECT,UPDATE'

@@ -855,6 +855,64 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"coupon_redemptions": {
+                  Row: {
+                    "client_id": number,"contact_id": number | null,"coupon_id": number,"created_at": string,"id": number,"invoice_id": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"contact_id"?: number | null,"coupon_id": number,"created_at"?: string,"id"?: never,"invoice_id": number,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"contact_id"?: number | null,"coupon_id"?: number,"created_at"?: string,"id"?: never,"invoice_id"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "coupon_redemptions_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "coupon_redemptions_client_id_coupon_id_fkey"
+      columns: ["client_id","coupon_id"]
+isOneToOne: false
+      referencedRelation: "coupons"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "coupon_redemptions_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "coupon_redemptions_client_id_invoice_id_fkey"
+      columns: ["client_id","invoice_id"]
+isOneToOne: false
+      referencedRelation: "invoices"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"coupons": {
+                  Row: {
+                    "active": boolean,"client_id": number,"code": string,"created_at": string,"duration": string,"duration_months": number | null,"ends_on": string | null,"id": number,"kind": string,"limit_per_contact": number | null,"max_redemptions": number | null,"starts_on": string | null,"updated_at": string,"value": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "active"?: boolean,"client_id": number,"code": string,"created_at"?: string,"duration"?: string,"duration_months"?: number | null,"ends_on"?: string | null,"id"?: never,"kind": string,"limit_per_contact"?: number | null,"max_redemptions"?: number | null,"starts_on"?: string | null,"updated_at"?: string,"value": number
+                  }
+                  Update: {
+                    "active"?: boolean,"client_id"?: number,"code"?: string,"created_at"?: string,"duration"?: string,"duration_months"?: number | null,"ends_on"?: string | null,"id"?: never,"kind"?: string,"limit_per_contact"?: number | null,"max_redemptions"?: number | null,"starts_on"?: string | null,"updated_at"?: string,"value"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "coupons_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"deal_fees": {
                   Row: {
                     "amount_cents": number | null,"base_cents": number,"client_id": number,"created_at": string,"created_by": string | null,"id": number,"invoice_id": number | null,"invoice_ref": string | null,"invoiced_on": string | null,"opportunity_id": number,"paid_cents": number | null,"paid_on": string | null,"rate_bp": number,"status": string,"updated_at": string
@@ -1119,16 +1177,36 @@ isOneToOne: true
                   Relationships: [
                     
                   ]
-                },"invoices": {
+                },"invoice_items": {
                   Row: {
-                    "amount_paid_cents": number,"client_id": number,"contact_id": number | null,"created_at": string,"created_by": string | null,"currency": string,"deal_fee_id": number | null,"description": string | null,"due_on": string | null,"hosted_url": string | null,"id": number,"kind": string,"last_viewed_at": string | null,"link_issued_at": string | null,"link_token_hash": string | null,"number": string | null,"opportunity_id": number | null,"paid_at": string | null,"provider": string,"provider_invoice_id": string | null,"provider_number": string | null,"provider_tried_at": string | null,"sent_at": string | null,"status": string,"terms": string | null,"title": string | null,"total_cents": number,"updated_at": string,"viewed_at": string | null
+                    "client_id": number,"created_at": string,"id": number,"name": string,"taxable": boolean,"unit_cents": number,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "amount_paid_cents"?: number,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"deal_fee_id"?: number | null,"description"?: string | null,"due_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"kind"?: string,"last_viewed_at"?: string | null,"link_issued_at"?: string | null,"link_token_hash"?: string | null,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"provider": string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"provider_tried_at"?: string | null,"sent_at"?: string | null,"status": string,"terms"?: string | null,"title"?: string | null,"total_cents": number,"updated_at"?: string,"viewed_at"?: string | null
+                    "client_id": number,"created_at"?: string,"id"?: never,"name": string,"taxable"?: boolean,"unit_cents": number,"updated_at"?: string
                   }
                   Update: {
-                    "amount_paid_cents"?: number,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"deal_fee_id"?: number | null,"description"?: string | null,"due_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"kind"?: string,"last_viewed_at"?: string | null,"link_issued_at"?: string | null,"link_token_hash"?: string | null,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"provider"?: string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"provider_tried_at"?: string | null,"sent_at"?: string | null,"status"?: string,"terms"?: string | null,"title"?: string | null,"total_cents"?: number,"updated_at"?: string,"viewed_at"?: string | null
+                    "client_id"?: number,"created_at"?: string,"id"?: never,"name"?: string,"taxable"?: boolean,"unit_cents"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "invoice_items_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"invoices": {
+                  Row: {
+                    "amount_paid_cents": number,"client_id": number,"contact_id": number | null,"coupon_cents": number,"coupon_code": string | null,"coupon_id": number | null,"created_at": string,"created_by": string | null,"currency": string,"deal_fee_id": number | null,"description": string | null,"discount": Json | null,"discount_cents": number,"due_on": string | null,"hosted_url": string | null,"id": number,"kind": string,"last_viewed_at": string | null,"late_fee_seq": number | null,"lines": NonNullable<Json>,"link_issued_at": string | null,"link_token_hash": string | null,"number": string | null,"opportunity_id": number | null,"paid_at": string | null,"parent_invoice_id": number | null,"processing_fee_cents": number,"provider": string,"provider_invoice_id": string | null,"provider_number": string | null,"provider_tried_at": string | null,"sent_at": string | null,"status": string,"subtotal_cents": number,"tax_cents": number,"tax_inclusive": boolean,"taxes": NonNullable<Json>,"terms": string | null,"tip_cents": number,"title": string | null,"total_cents": number,"updated_at": string,"viewed_at": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "amount_paid_cents"?: number,"client_id": number,"contact_id"?: number | null,"coupon_cents"?: number,"coupon_code"?: string | null,"coupon_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"deal_fee_id"?: number | null,"description"?: string | null,"discount"?: Json | null,"discount_cents"?: number,"due_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"kind"?: string,"last_viewed_at"?: string | null,"late_fee_seq"?: number | null,"lines"?: NonNullable<Json>,"link_issued_at"?: string | null,"link_token_hash"?: string | null,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"parent_invoice_id"?: number | null,"processing_fee_cents"?: number,"provider": string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"provider_tried_at"?: string | null,"sent_at"?: string | null,"status": string,"subtotal_cents"?: number,"tax_cents"?: number,"tax_inclusive"?: boolean,"taxes"?: NonNullable<Json>,"terms"?: string | null,"tip_cents"?: number,"title"?: string | null,"total_cents": number,"updated_at"?: string,"viewed_at"?: string | null
+                  }
+                  Update: {
+                    "amount_paid_cents"?: number,"client_id"?: number,"contact_id"?: number | null,"coupon_cents"?: number,"coupon_code"?: string | null,"coupon_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"deal_fee_id"?: number | null,"description"?: string | null,"discount"?: Json | null,"discount_cents"?: number,"due_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"kind"?: string,"last_viewed_at"?: string | null,"late_fee_seq"?: number | null,"lines"?: NonNullable<Json>,"link_issued_at"?: string | null,"link_token_hash"?: string | null,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"parent_invoice_id"?: number | null,"processing_fee_cents"?: number,"provider"?: string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"provider_tried_at"?: string | null,"sent_at"?: string | null,"status"?: string,"subtotal_cents"?: number,"tax_cents"?: number,"tax_inclusive"?: boolean,"taxes"?: NonNullable<Json>,"terms"?: string | null,"tip_cents"?: number,"title"?: string | null,"total_cents"?: number,"updated_at"?: string,"viewed_at"?: string | null
                   }
                   Relationships: [
                     {
@@ -1150,10 +1228,22 @@ isOneToOne: false
       referencedRelation: "opportunities"
       referencedColumns: ["client_id","id"]
     },{
+      foreignKeyName: "invoices_coupon_fkey"
+      columns: ["client_id","coupon_id"]
+isOneToOne: false
+      referencedRelation: "coupons"
+      referencedColumns: ["client_id","id"]
+    },{
       foreignKeyName: "invoices_deal_fee_fkey"
       columns: ["client_id","deal_fee_id"]
 isOneToOne: false
       referencedRelation: "deal_fees"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "invoices_parent_fkey"
+      columns: ["client_id","parent_invoice_id"]
+isOneToOne: false
+      referencedRelation: "invoices"
       referencedColumns: ["client_id","id"]
     }
                   ]
@@ -1651,14 +1741,14 @@ isOneToOne: false
                   ]
                 },"payment_settings": {
                   Row: {
-                    "business_address": string | null,"business_name": string | null,"business_phone": string | null,"client_id": number,"created_at": string,"default_provider": string,"invoice_due_days": number,"invoice_prefix": string,"invoice_terms": string | null,"invoice_title": string,"logo_url": string | null,"updated_at": string
+                    "business_address": string | null,"business_name": string | null,"business_phone": string | null,"client_id": number,"created_at": string,"default_provider": string,"invoice_due_days": number,"invoice_prefix": string,"invoice_terms": string | null,"invoice_title": string,"late_fee": Json | null,"logo_url": string | null,"tax_rates": NonNullable<Json>,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "business_address"?: string | null,"business_name"?: string | null,"business_phone"?: string | null,"client_id": number,"created_at"?: string,"default_provider"?: string,"invoice_due_days"?: number,"invoice_prefix"?: string,"invoice_terms"?: string | null,"invoice_title"?: string,"logo_url"?: string | null,"updated_at"?: string
+                    "business_address"?: string | null,"business_name"?: string | null,"business_phone"?: string | null,"client_id": number,"created_at"?: string,"default_provider"?: string,"invoice_due_days"?: number,"invoice_prefix"?: string,"invoice_terms"?: string | null,"invoice_title"?: string,"late_fee"?: Json | null,"logo_url"?: string | null,"tax_rates"?: NonNullable<Json>,"updated_at"?: string
                   }
                   Update: {
-                    "business_address"?: string | null,"business_name"?: string | null,"business_phone"?: string | null,"client_id"?: number,"created_at"?: string,"default_provider"?: string,"invoice_due_days"?: number,"invoice_prefix"?: string,"invoice_terms"?: string | null,"invoice_title"?: string,"logo_url"?: string | null,"updated_at"?: string
+                    "business_address"?: string | null,"business_name"?: string | null,"business_phone"?: string | null,"client_id"?: number,"created_at"?: string,"default_provider"?: string,"invoice_due_days"?: number,"invoice_prefix"?: string,"invoice_terms"?: string | null,"invoice_title"?: string,"late_fee"?: Json | null,"logo_url"?: string | null,"tax_rates"?: NonNullable<Json>,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -3078,6 +3168,9 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"coupon_redeem":
+{ Args: { "p_contact_id": number,"p_coupon_id": number,"p_invoice_id": number }; Returns: boolean
+                           },
 "create_client_with_pack":
 { Args: { "p_agency_id": number,"p_location": Json,"p_name": string,"p_pack_key": string,"p_pack_version": number,"p_timezone": string }; Returns: number
                            },
