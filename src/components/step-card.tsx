@@ -265,30 +265,55 @@ export function withValue(params: Params, key: string, next: unknown): Params {
   return copy;
 }
 
-// "Create a payment link"'s amount (Task 24): the deal's value, the invoice total, or an amount typed in dollars and kept as { cents }. An
-// amount being typed that does not read yet is kept as {} (the step then says to enter one), so the box never empties under the typing.
+// "Create a payment link"'s amount (Task 24): the deal's value, a percent of it (a deposit, Task 35: kept as { deal_percent_bp }), the
+// invoice total, or an amount typed in dollars and kept as { cents }. An amount being typed that does not read yet is kept as {} (the step
+// then says to enter one), so the box never empties under the typing.
 function PayAmountInput({ id, label, value, onChange }: { id: string; label: string; value: unknown; onChange: (next: unknown) => void }) {
-  const fixed = typeof value === "object" && value !== null;
+  const object = typeof value === "object" && value !== null;
+  const percentKept = object ? (value as { deal_percent_bp?: unknown }).deal_percent_bp : undefined;
+  const [kind, setKind] = useState<"fixed" | "percent">(typeof percentKept === "number" ? "percent" : "fixed");
+  const fixed = object && kind === "fixed";
+  const percent = object && kind === "percent";
   const cents = fixed ? (value as { cents?: unknown }).cents : undefined;
   const [text, setText] = useState(typeof cents === "number" ? dollarsText(cents) : "");
+  const [share, setShare] = useState(typeof percentKept === "number" ? String(percentKept / 100) : "");
   const read = (typed: string) => toCents(typed.trim().replace(/^\$/, "").replaceAll(",", ""));
+  const readPercent = (typed: string) => (/^\d{1,3}$/.test(typed.trim()) && Number(typed) >= 1 && Number(typed) <= 100 ? Number(typed) * 100 : null);
   return (
     <>
       <SelectField
         id={id}
         label={label}
-        value={fixed ? "fixed" : typeof value === "string" ? value : ""}
+        value={fixed ? "fixed" : percent ? "deal_percent" : typeof value === "string" ? value : ""}
         onChange={(event) => {
           const choice = event.target.value;
           const typed = read(text);
-          onChange(choice === "fixed" ? (typed ? { cents: typed } : {}) : choice || undefined);
+          const bp = readPercent(share);
+          if (choice === "fixed" || choice === "deal_percent") setKind(choice === "fixed" ? "fixed" : "percent");
+          onChange(choice === "fixed" ? (typed ? { cents: typed } : {}) : choice === "deal_percent" ? (bp ? { deal_percent_bp: bp } : {}) : choice || undefined);
         }}
       >
         <option value="">Choose one</option>
         <option value="deal_value">The deal&apos;s value</option>
+        <option value="deal_percent">A percent of the deal&apos;s value (a deposit)</option>
         <option value="invoice_total">The invoice total</option>
         <option value="fixed">An amount I enter</option>
       </SelectField>
+      {percent && (
+        <TextField
+          id={`${id}-percent`}
+          label="Percent of the deal's value"
+          hint="A whole percent from 1 to 100. The amount is rounded to the cent."
+          inputMode="numeric"
+          autoComplete="off"
+          value={share}
+          onChange={(event) => {
+            setShare(event.target.value);
+            const bp = readPercent(event.target.value);
+            onChange(bp ? { deal_percent_bp: bp } : {});
+          }}
+        />
+      )}
       {fixed && (
         <TextField
           id={`${id}-dollars`}

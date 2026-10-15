@@ -3,6 +3,7 @@ import { AppLink } from "@/components/app-link";
 import { PageHeader } from "@/components/page-header";
 import { ContactAppointments } from "@/components/contact-appointments";
 import { InvoiceList, type InvoiceRecord } from "@/components/invoice-list";
+import { INVOICE_LIST_COLUMNS, withPlanRows } from "@/lib/payments/plan-rows";
 import { isStatusOnly } from "@/lib/automation/content";
 import { ContactAutomations } from "@/components/contact-automations";
 import { ContactDnd } from "@/components/contact-dnd";
@@ -90,13 +91,15 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     signingRows(supabase, clientId, { contact_id: contactId }, null, 20), // documents sent to them for signature (Task 84b)
     getClientPowers(clientId), // the vault power: which saved contracts the send form offers
     // the contact's invoices with their payments (Task 24; money data: none for a funding client's staff without the money grant, EN10)
-    supabase.from("invoices").select("id, number, provider_number, description, status, provider, total_cents, amount_paid_cents, due_on, hosted_url, kind, title, terms, sent_at, provider_tried_at, provider_invoice_id, lines, discount, taxes, tax_inclusive, deal_fee_id, parent_invoice_id, coupon:coupons!invoices_coupon_fkey(code, kind, value), payments(id, amount_cents, refunded_cents, method, status, provider, paid_at)").match({ ...mine, contact_id: contactId }).order("id", { ascending: false }),
+    supabase.from("invoices").select(INVOICE_LIST_COLUMNS).match({ ...mine, contact_id: contactId }).order("id", { ascending: false }),
     // the lead score (Task 71) with its latest reasons, and whether this business scores at all
     supabase.from("contact_scores").select("score").match({ ...mine, contact_id: contactId }).maybeSingle(),
     supabase.from("score_events").select("id, event_kind, points, created_at").match({ ...mine, contact_id: contactId }).order("id", { ascending: false }).limit(SCORE_REASONS + 1),
     supabase.from("scoring_rules").select("id").match({ ...mine, enabled: true }).limit(1),
   ]);
   const contact = row(contactResult, "load the contact") ?? notFound();
+  // Task 35: the installments and repeating invoices behind the listed invoices
+  const invoiceRows = await withPlanRows(supabase, rows(invoices, "load the invoices") as InvoiceRecord[] /* lines, discount and taxes: jsonb the database checks (invoices_money_guard) */);
   const vault = isFundingPack(client.pack_key);
   const [powers, team, authorizations, readinessCard] = vaultPart ?? [null, [], null, null];
   const emails = new Map(team.map((m) => [m.userId, m.email]));
@@ -318,7 +321,8 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
               contactId={contactId}
               opportunityId={null}
               timeZone={client.timezone}
-              invoices={rows(invoices, "load the invoices") as InvoiceRecord[] /* lines, discount and taxes: jsonb the database checks (invoices_money_guard) */}
+              invoices={invoiceRows.invoices}
+              recurring={invoiceRows.recurring}
               canSee={!isStatusOnly(client.pack_key) || clientPowers.money}
               billingHold={client.pack_key === "credit-repair"}
               admin={clientPowers.admin}

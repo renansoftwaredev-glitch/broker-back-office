@@ -320,4 +320,84 @@ test.describe.serial("invoices", () => {
       await fresh.close();
     }
   });
+
+  // Task 35, the usability acceptance: one form splits the invoice into a 30% deposit and two payments, and shows the three amounts and
+  // dates before it is sent; each payment is listed under the invoice and on the customer's page.
+  test("an owner splits an invoice into a deposit and two payments", async ({ page, browser }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/contacts/${contactId}`);
+    await invoicesOf(page).getByRole("button", { name: "New invoice" }).click();
+    const editor = page.getByRole("dialog", { name: "New invoice" });
+    await editor.getByLabel("Line 1: what it is").fill("Kitchen remodel, phase 1");
+    await editor.getByLabel("Line 1: price").fill("3,000");
+    await editor.getByRole("checkbox", { name: "Line 1: taxed" }).uncheck();
+    await expect(editor.getByLabel("Totals")).toContainText("Total$3,000.00");
+    await editor.getByText("Split into payments", { exact: true }).click();
+    await editor.getByLabel("Deposit (%)").fill("30");
+    await editor.getByLabel("Payments after it").fill("2");
+    await editor.getByLabel("Days between").fill("30");
+    const plan = editor.getByRole("table", { name: "The payments the customer sees" });
+    await expect(plan.getByRole("row")).toHaveCount(5); // the head, three payments, In all
+    await expect(plan.getByRole("row").nth(1)).toContainText(/Deposit \(30%\).*\$900\.00/);
+    await expect(plan.getByRole("row").nth(2)).toContainText(/Payment 2 of 3.*\$1,050\.00/);
+    await expect(plan.getByRole("row").nth(3)).toContainText(/Payment 3 of 3.*\$1,050\.00/);
+    await expect(plan.getByRole("row").nth(4)).toContainText("In all$3,000.00");
+    await expect(editor.getByText(/^In 3 payments: \$900\.00 due .+, then 2 of \$1,050\.00\.$/)).toBeVisible();
+    await expect(editor.getByLabel("Due date (optional)")).toHaveCount(0); // each payment has its own
+    await axe(page);
+    await editor.getByRole("button", { name: "Save and send" }).click();
+    const notice = invoicesOf(page).getByText(/^ACME-\d{4} was sent by email\.$/);
+    await expect(notice).toBeFocused();
+    const sent = (await notice.textContent())!.match(/ACME-\d{4}/)![0];
+    const row = invoicesOf(page).getByRole("listitem").filter({ hasText: `${sent} · Kitchen remodel` }).first();
+    await expect(row).toContainText("Open · $3,000.00 · in 3 payments");
+    const payments = row.getByRole("list", { name: `The payments of ${sent}` });
+    await expect(payments.getByRole("listitem")).toHaveCount(3);
+    await expect(payments.getByRole("listitem").first()).toContainText("Open · $900.00");
+    expect(account.emails.at(-1)!.text).toContain("$3,000.00 in 3 payments; the first, $900.00, is due");
+
+    const link = /https?:\/\/\S+\/i\/[A-Za-z0-9_-]{43}/.exec(account.emails.at(-1)!.text)![0];
+    const fresh = await browser.newContext();
+    const customer = await fresh.newPage();
+    try {
+      await customer.goto(link);
+      const parts = customer.getByRole("table", { name: "The payments of this invoice" });
+      await expect(parts.getByRole("row")).toHaveCount(4);
+      await expect(parts.getByRole("row").nth(1)).toContainText(/Deposit.*\$900\.00.*Open/);
+      await expect(customer.getByText("In 3 payments")).toBeVisible();
+    } finally {
+      await fresh.close();
+    }
+  });
+
+  // Task 35: Repeat shows the next invoices' dates and amounts before sending; the list says how often and when the next is due, and it
+  // can be stopped.
+  test("an owner repeats an invoice every month, sees the next invoices before sending, then stops it", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/contacts/${contactId}`);
+    await invoicesOf(page).getByRole("button", { name: "New invoice" }).click();
+    const editor = page.getByRole("dialog", { name: "New invoice" });
+    await editor.getByLabel("Line 1: what it is").fill("Maintenance plan");
+    await editor.getByLabel("Line 1: price").fill("49");
+    await editor.getByRole("checkbox", { name: "Line 1: taxed" }).uncheck();
+    await editor.getByText("Repeat", { exact: true }).click();
+    await editor.getByLabel("First due date (optional)").fill("2027-01-31");
+    await editor.getByLabel("After a number of invoices").check();
+    await editor.getByLabel("Invoices in all").fill("6");
+    const next = editor.getByRole("table", { name: "The next invoices" });
+    await expect(next.getByRole("row").nth(1)).toContainText(/Jan 31, 2027.*Now.*\$49\.00/);
+    await expect(next.getByRole("row").nth(2)).toContainText(/Feb 28, 2027.*Feb 21, 2027.*\$49\.00/); // the month's last day, sent 7 days before
+    await expect(editor.getByText(/6 invoices in all, the last due Jun 30, 2027\./)).toBeVisible();
+    await axe(page);
+    await editor.getByRole("button", { name: "Save and send" }).click();
+    const notice = invoicesOf(page).getByText(/^ACME-\d{4} was sent by email\.$/);
+    await expect(notice).toBeFocused();
+    const sent = (await notice.textContent())!.match(/ACME-\d{4}/)![0];
+    const row = invoicesOf(page).getByRole("listitem").filter({ hasText: `${sent} · Maintenance plan` }).first();
+    await expect(row).toContainText("Repeats every month · next due Feb 28, 2027");
+    page.once("dialog", (dialog) => void dialog.accept());
+    await row.getByRole("button", { name: `Stop repeating ${sent}` }).click();
+    await expect(invoicesOf(page).getByText(`${sent} no longer repeats.`)).toBeFocused();
+    await expect(row).toContainText("Repeated every month · stopped");
+  });
 });

@@ -8,7 +8,7 @@ import { type EditorInvoice, InvoiceEditor } from "@/components/invoice-editor";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { recordPayment, voidManualPayment } from "@/lib/actions/payments";
+import { recordPayment, type RepeatPlanRow, type SplitPlanRow, stopRepeating, voidManualPayment } from "@/lib/actions/payments";
 import { INVOICE_WORDS } from "@/lib/automation/conditions";
 import { dollarsText, formatMoney, toCents } from "@/lib/money";
 import { isPaymentProvider, PROVIDER_NAMES, providerActions } from "@/lib/payments/capabilities";
@@ -20,6 +20,8 @@ import { isPaymentProvider, PROVIDER_NAMES, providerActions } from "@/lib/paymen
 // with the money power see any of it (EN10): the others get "—". A credit-repair client gets no invoice while credit repair is on hold.
 // Task 34a: a new invoice is a draft; each invoice has its actions (InvoiceActions: Send, Change, Copy link, Make a copy, Void, Remove).
 // Task 34b: "New invoice" and "Change" open the invoice editor (lines, discount, coupon, taxes; InvoiceEditor); a late fee names its invoice.
+// Task 35: an invoice paid in parts lists its payments under it (each recorded or paid on its own); a repeating invoice says how often and
+// when the next one is due, with "Stop repeating".
 
 export type InvoicePayment = { id: number; amount_cents: number; refunded_cents: number; method: string | null; status: string; provider: string; paid_at: string | null };
 export type InvoiceRecord = {
@@ -48,6 +50,25 @@ export type InvoiceRecord = {
   tax_inclusive?: boolean;
   deal_fee_id?: number | null; // a funding fee's invoice: not taxed (review I-4)
   parent_invoice_id?: number | null; // a late fee's invoice: voided, never removed (review I-2)
+  split_plan?: SplitPlanRow | null; // Task 35: paid in parts
+  repeat_plan?: RepeatPlanRow | null; // Task 35: repeats once sent
+  installment_of?: number | null; // Task 35: one payment of that invoice
+  installment_seq?: number | null;
+  recurring_invoice_id?: number | null; // Task 35: made by a repeating invoice
+};
+// Task 35: a repeating invoice's rule, as the list shows it
+export type RecurringRecord = {
+  id: number;
+  source_invoice_id: number | null;
+  active: boolean;
+  frequency: string;
+  interval: number;
+  next_issue_on: string;
+};
+const UNITS: Record<string, [string, string]> = { weekly: ["week", "weeks"], monthly: ["month", "months"], yearly: ["year", "years"], every_n_days: ["day", "days"] };
+const everyWords = (rule: RecurringRecord) => {
+  const [one, many] = UNITS[rule.frequency] ?? ["time", "times"];
+  return rule.interval === 1 ? `every ${one}` : `every ${rule.interval} ${many}`;
 };
 
 const forEditor = (i: InvoiceRecord): EditorInvoice => ({
@@ -64,6 +85,9 @@ const forEditor = (i: InvoiceRecord): EditorInvoice => ({
   title: i.title,
   terms: i.terms,
   fee: !!i.deal_fee_id,
+  split_plan: i.split_plan ?? null,
+  repeat_plan: i.repeat_plan ?? null,
+  one_payment: !!i.parent_invoice_id || !!i.recurring_invoice_id,
 });
 
 const METHOD_WORDS: Record<string, string> = { cash: "cash", check: "check", other: "another way", card: "card", ach: "bank transfer", wallet: "wallet", financing: "financing" };
@@ -77,6 +101,7 @@ export function InvoiceList(props: {
   opportunityId: number | null;
   timeZone: string;
   invoices: InvoiceRecord[];
+  recurring?: RecurringRecord[]; // Task 35: the repeating invoices these invoices belong to
   canSee: boolean; // EN10: false for a funding or credit-repair client's member without the money power
   billingHold: boolean; // a credit-repair client (EN7)
   admin: boolean;
@@ -121,6 +146,18 @@ export function InvoiceList(props: {
       router.refresh();
     }
   }
+  async function stop(rule: RecurringRecord, name: string) {
+    if (!window.confirm(`Stop repeating ${name}? No more invoices are made from it; the ones already made stay as they are.`)) return;
+    setNotice("");
+    if (await submit(() => stopRepeating({ recurring_id: rule.id }))) {
+      refocus.current = "notice";
+      setNotice(`${name} no longer repeats.`);
+      router.refresh();
+    }
+  }
+  // Task 35: an installment shows under its invoice when the list has it, else on its own
+  const partsOf = (id: number) => invoices.filter((x) => x.installment_of === id).sort((a, b) => (a.installment_seq ?? 0) - (b.installment_seq ?? 0));
+  const shown = invoices.filter((x) => !x.installment_of || !invoices.some((p) => p.id === x.installment_of));
   const said = (words: string, focus?: "notice") => {
     setActionError(null);
     if (focus) refocus.current = "notice";
@@ -132,10 +169,12 @@ export function InvoiceList(props: {
       {invoices.length === 0 && <p className="meta">No invoices yet.</p>}
       {invoices.length > 0 && (
         <ul aria-label="Invoices" className="flex flex-col divide-y text-sm">
-          {invoices.map((invoice) => {
+          {shown.map((invoice) => {
             const name = invoice.number ?? "Invoice";
             const due = invoice.total_cents - invoice.amount_paid_cents;
             const counted = invoice.payments.filter((p) => p.status !== "failed" && p.status !== "pending");
+            const parts = partsOf(invoice.id);
+            const rule = props.recurring?.find((r) => r.source_invoice_id === invoice.id || r.id === invoice.recurring_invoice_id);
             return (
               <li key={invoice.id} className="flex flex-col gap-1 py-2 [overflow-wrap:anywhere]">
                 <span className="font-medium">
@@ -144,7 +183,7 @@ export function InvoiceList(props: {
                 </span>
                 <span className="meta">
                   {INVOICE_WORDS[invoice.status] ?? invoice.status} · {formatMoney(invoice.total_cents)}
-                  {invoice.due_on ? ` · due ${dueWords(invoice.due_on)}` : ""} · paid {formatMoney(invoice.amount_paid_cents)}
+                  {invoice.due_on ? ` · due ${dueWords(invoice.due_on)}` : parts.length ? ` · in ${parts.length} payments` : ""} · paid {formatMoney(invoice.amount_paid_cents)}
                   {isPaymentProvider(invoice.provider) && invoice.provider !== "manual" ? ` · ${PROVIDER_NAMES[invoice.provider]}` : ""}
                   {invoice.provider_number ? ` ${invoice.provider_number}` : ""}
                 </span>
@@ -153,6 +192,70 @@ export function InvoiceList(props: {
                     Pay link for {name}
                     <span className="sr-only"> (opens in a new tab)</span>
                   </a>
+                )}
+                {rule && (
+                  <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="meta">
+                      {rule.active ? `Repeats ${everyWords(rule)} · next due ${dueWords(rule.next_issue_on)}` : `Repeated ${everyWords(rule)} · stopped`}
+                    </span>
+                    {rule.active && rule.source_invoice_id === invoice.id && (
+                      <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Stop repeating ${name}`} onClick={() => stop(rule, name)}>
+                        Stop repeating
+                      </Button>
+                    )}
+                  </span>
+                )}
+                {parts.length > 0 && (
+                  <ul aria-label={`The payments of ${name}`} className="flex flex-col gap-2 border-l-2 pl-3">
+                    {parts.map((part) => {
+                      const partName = part.number ?? "Payment";
+                      const left = part.total_cents - part.amount_paid_cents;
+                      const label = (part.description ?? partName).replace(/ on \S+$/, "");
+                      return (
+                        <li key={part.id} className="flex flex-col gap-1">
+                          <span>
+                            {label} · {partName}
+                          </span>
+                          <span className="meta">
+                            {INVOICE_WORDS[part.status] ?? part.status} · {formatMoney(part.total_cents)}
+                            {part.due_on ? ` · due ${dueWords(part.due_on)}` : ""} · paid {formatMoney(part.amount_paid_cents)}
+                          </span>
+                          {part.hosted_url?.startsWith("https://") && OPEN.has(part.status) && part.status !== "draft" && (
+                            <a href={part.hosted_url} target="_blank" rel="noopener noreferrer" className="w-fit text-sm underline underline-offset-2">
+                              Pay link for {partName}
+                              <span className="sr-only"> (opens in a new tab)</span>
+                            </a>
+                          )}
+                          {OPEN.has(part.status) && part.status !== "draft" && providerActions(part.provider).includes("record") && paying !== part.id && (
+                            <span>
+                              <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Record a payment on ${partName}`}
+                                ref={(element: HTMLButtonElement | null) => void (element ? buttons.current.set(part.id, element) : buttons.current.delete(part.id))}
+                                onClick={() => (setNotice(""), setPaying(part.id))}
+                              >
+                                Record a payment
+                              </Button>
+                            </span>
+                          )}
+                          {paying === part.id && (
+                            <PaymentForm
+                              invoice={part}
+                              due={left}
+                              onDone={(cents) => {
+                                setPaying(null);
+                                refocus.current = cents < left ? part.id : "notice";
+                                setNotice(`${partName}: ${formatMoney(cents)} recorded.`);
+                                router.refresh();
+                              }}
+                              onCancel={() => {
+                                setPaying(null);
+                                refocus.current = part.id;
+                              }}
+                            />
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
                 )}
                 {counted.length > 0 && (
                   <ul aria-label={`Payments on ${name}`} className="flex flex-col gap-1">
@@ -183,7 +286,7 @@ export function InvoiceList(props: {
                   onDone={said}
                   onError={(words) => (setNotice(""), setActionError(words))}
                 />
-                {OPEN.has(invoice.status) && providerActions(invoice.provider).includes("record") && paying !== invoice.id && (
+                {OPEN.has(invoice.status) && parts.length === 0 && !invoice.split_plan && providerActions(invoice.provider).includes("record") && paying !== invoice.id && (
                   <span>
                     <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Record a payment on ${name}`}
                       ref={(element: HTMLButtonElement | null) => void (element ? buttons.current.set(invoice.id, element) : buttons.current.delete(invoice.id))}

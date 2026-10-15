@@ -5,7 +5,7 @@ import { InvoicePageActions } from "@/components/invoice-page-actions";
 import { formatPhone } from "@/lib/contacts/phone";
 import { dayWords } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
-import { percentWords, rateWords } from "@/lib/payments/invoice-math";
+import { lateFeeWords, percentWords, rateWords } from "@/lib/payments/invoice-math";
 import { INVOICE_PAGE_STATUS, readInvoiceView, readVoidedView } from "@/lib/payments/invoice-view";
 import { isLinkToken } from "@/lib/proposals/token";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -21,6 +21,8 @@ const INVOICE_PRINT_CSS = ["@page { size: letter; margin: 0 }", "@media print { 
 // rendering writes nothing: the open is recorded by InvoicePageActions once the page has loaded. Its business details, the customer, the
 // line, the totals, the due date, the status, the pay button when the provider made a page (it opens the provider's own page; card
 // numbers never touch Trifecta), the terms, and Print or save as PDF. No amount is ever in an address. Errors log their code only.
+// Task 35: an invoice paid in parts lists its payments, each with its own Pay button; one payment says which it is; the late fee the
+// business charges, when it applies to this invoice, is said before it is due (the 34b carry).
 export default async function InvoicePage({ params }: PageProps<"/i/[token]">) {
   const { token } = await params;
   if (!isLinkToken(token)) notFound();
@@ -42,6 +44,8 @@ export default async function InvoicePage({ params }: PageProps<"/i/[token]">) {
   const status = INVOICE_PAGE_STATUS[v.status] ?? "Open";
   const payable = v.status === "open" || v.status === "partially_paid";
   const phone = v.business.phone ? (/^\+[1-9]\d{1,14}$/.test(v.business.phone) ? formatPhone(v.business.phone) : v.business.phone) : null;
+  const parts = v.installments;
+  const partPayable = parts.some((part) => part.pay_url && (part.status === "open" || part.status === "partially_paid"));
 
   return (
     <main data-invoice className="mx-auto flex w-full max-w-[52rem] flex-col gap-8 px-4 py-10 sm:px-8">
@@ -63,6 +67,11 @@ export default async function InvoicePage({ params }: PageProps<"/i/[token]">) {
           <h1 className="page-title break-words">
             {v.title} {v.number}
           </h1>
+          {v.installment && (
+            <p className="text-sm">
+              Payment {v.installment.seq} of {v.installment.count} of invoice {v.installment.parent_number}
+            </p>
+          )}
           <p className="text-sm">
             Status: <strong>{status}</strong>
           </p>
@@ -93,7 +102,7 @@ export default async function InvoicePage({ params }: PageProps<"/i/[token]">) {
           <dt className="text-muted-foreground">Issued</dt>
           <dd>{dayWords(v.issued_on)}</dd>
           <dt className="text-muted-foreground">Due</dt>
-          <dd>{v.due_on ? dayWords(v.due_on) : "Not stated"}</dd>
+          <dd>{v.due_on ? dayWords(v.due_on) : parts.length ? `In ${parts.length} payments` : "Not stated"}</dd>
         </dl>
       </div>
 
@@ -163,6 +172,59 @@ export default async function InvoicePage({ params }: PageProps<"/i/[token]">) {
         <dd className="num font-semibold">{formatMoney(v.due_cents)}</dd>
       </dl>
 
+      {parts.length > 0 && (
+        <section aria-labelledby="payments" className="flex flex-col gap-2">
+          <h2 id="payments" className="text-sm font-medium text-muted-foreground">
+            Payments
+          </h2>
+          <div className="overflow-x-auto">
+            <table className="data-table w-full">
+              <caption className="sr-only">The payments of this invoice</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Payment</th>
+                  <th scope="col">Due</th>
+                  <th scope="col" className="num">
+                    Amount
+                  </th>
+                  <th scope="col">Status</th>
+                  <th scope="col" className="print:hidden">
+                    <span className="sr-only">Pay</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {parts.map((part) => {
+                  const open = part.status === "open" || part.status === "partially_paid";
+                  return (
+                    <tr key={part.number}>
+                      <td className="break-words">{part.label.replace(/ on \S+$/, "")}</td>
+                      <td>{part.due_on ? dayWords(part.due_on) : "Not stated"}</td>
+                      <td className="num">{formatMoney(part.amount_cents)}</td>
+                      <td>{INVOICE_PAGE_STATUS[part.status] ?? "Open"}</td>
+                      <td className="print:hidden">
+                        {open && part.pay_url && (
+                          <a href={part.pay_url} rel="noopener noreferrer" className="inline-flex min-h-10 items-center justify-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90">
+                            Pay {formatMoney(Math.max(part.amount_cents - part.paid_cents, 0))}
+                            <span className="sr-only"> for {part.label.replace(/ on \S+$/, "").toLowerCase()}</span>
+                          </a>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {payable && v.late_fee && (
+        <p className="text-sm">
+          <span className="font-medium">If it is paid late, a late fee is charged:</span> {lateFeeWords(v.late_fee)}.
+        </p>
+      )}
+
       {v.terms && (
         <section aria-labelledby="terms" className="flex flex-col gap-1">
           <h2 id="terms" className="text-sm font-medium text-muted-foreground">
@@ -180,7 +242,7 @@ export default async function InvoicePage({ params }: PageProps<"/i/[token]">) {
         )}
         <InvoicePageActions />
       </div>
-      {payable && !v.pay_url && (
+      {payable && !v.pay_url && !partPayable && (
         <p className="text-sm">
           To pay, contact {v.business.name}
           {phone ? ` at ${phone}` : ""}.

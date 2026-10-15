@@ -28,6 +28,8 @@ export type CouponSummary = {
   limit_per_contact: number | null;
   starts_on: string | null;
   ends_on: string | null;
+  duration: "once" | "forever" | "months"; // Task 35: on a repeating invoice
+  duration_months: number | null;
   used: number;
 };
 export type ItemSummary = { id: number; name: string; unit_cents: number; taxable: boolean };
@@ -196,7 +198,9 @@ const couponWords = (c: CouponSummary) => {
   const uses = c.max_redemptions ? `Used ${c.used} of ${c.max_redemptions}` : `Used ${c.used}`;
   const each = c.limit_per_contact ? (c.limit_per_contact === 1 ? "once per customer" : `${c.limit_per_contact} times per customer`) : "no limit per customer";
   const dates = [c.starts_on && `from ${dayWords(c.starts_on)}`, c.ends_on && `until ${dayWords(c.ends_on)}`].filter(Boolean).join(" ");
-  return { off, rest: [uses, each, dates].filter(Boolean).join(" · ") };
+  // Task 35: how long it lasts on a repeating invoice
+  const repeating = c.duration === "forever" ? "every repeating invoice" : c.duration === "months" ? `repeating invoices for ${c.duration_months} months` : "the first repeating invoice";
+  return { off, rest: [uses, each, dates, `on ${repeating}`].filter(Boolean).join(" · ") };
 };
 
 export function CouponsCard({ clientId, coupons }: { clientId: number; coupons: CouponSummary[] }) {
@@ -204,6 +208,7 @@ export function CouponsCard({ clientId, coupons }: { clientId: number; coupons: 
   const { formRef, busy, error, fieldErrors, submit } = useSubmit();
   const [adding, setAdding] = useState(false);
   const [kind, setKind] = useState<"percent" | "fixed">("fixed");
+  const [duration, setDuration] = useState<"once" | "forever" | "months">("once");
   const [saved, setSaved] = useState("");
   const status = useRef<HTMLParagraphElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
@@ -231,6 +236,8 @@ export function CouponsCard({ clientId, coupons }: { clientId: number; coupons: 
           limit_per_contact: text("coupon-each"),
           starts_on: text("coupon-starts"),
           ends_on: text("coupon-ends"),
+          duration,
+          duration_months: text("coupon-months"),
         }),
       `${text("coupon-code").trim().toUpperCase()} added. It is on.`,
     );
@@ -266,6 +273,24 @@ export function CouponsCard({ clientId, coupons }: { clientId: number; coupons: 
             <TextField label="Starts (optional)" id="coupon-starts" type="date" error={fieldErrors.starts_on} />
             <TextField label="Ends (optional)" id="coupon-ends" type="date" error={fieldErrors.ends_on} />
           </div>
+          {/* Task 35: how long it lasts on a repeating invoice (a one-time invoice always takes it once) */}
+          <fieldset className="flex flex-col gap-1.5">
+            <legend className="mb-1 text-sm font-medium">On a repeating invoice</legend>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+              {(["once", "forever", "months"] as const).map((value) => (
+                <label key={value} className="flex min-h-6 items-center gap-2 text-sm">
+                  <input type="radio" name="coupon-duration" value={value} className="size-4" checked={duration === value} onChange={() => setDuration(value)} />
+                  {value === "once" ? "First invoice only" : value === "forever" ? "Every invoice" : "For a number of months"}
+                </label>
+              ))}
+            </div>
+            {duration === "months" && (
+              <div className="w-40">
+                <TextField label="Months" id="coupon-months" inputMode="numeric" autoComplete="off" defaultValue="3" error={fieldErrors.duration_months} />
+              </div>
+            )}
+            <p className="meta">A one-time invoice always takes it once.</p>
+          </fieldset>
           <FormError id="coupon-form-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
           <div className="flex flex-wrap gap-2">
             <Button type="submit" disabled={busy}>

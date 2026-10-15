@@ -29,6 +29,9 @@ export type ActionInvoice = {
   provider_tried_at: string | null;
   provider_invoice_id: string | null;
   parent_invoice_id?: number | null; // a late fee: voided, never removed (Task 34b review I-2)
+  split_plan?: unknown; // Task 35: paid in parts
+  repeat_plan?: unknown; // Task 35: repeats once sent
+  installment_of?: number | null; // Task 35: one payment of an invoice paid in parts: sent, changed and voided with that invoice
 };
 
 type Props = {
@@ -52,8 +55,9 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
   const name = invoice.number;
   const isInvoice = invoice.kind === "invoice";
   const draft = invoice.status === "draft";
-  const editable = draft && !invoice.provider_tried_at && !invoice.provider_invoice_id;
-  const unpaid = invoice.amount_paid_cents === 0 && (draft || invoice.status === "open");
+  const part = !!invoice.installment_of; // Task 35
+  const editable = draft && !part && !invoice.provider_tried_at && !invoice.provider_invoice_id;
+  const unpaid = !part && invoice.amount_paid_cents === 0 && (draft || invoice.status === "open");
 
   async function act<T>(run: () => Promise<ActionResult<T>>, words: (data: T) => string, confirmWords?: string) {
     if (confirmWords && !window.confirm(confirmWords)) return;
@@ -98,7 +102,7 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-2">
-        {isInvoice && (draft || OPEN.has(invoice.status)) && panel !== "send" && (
+        {isInvoice && !part && (draft || OPEN.has(invoice.status)) && panel !== "send" && (
           <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`${draft ? "Send" : "Send again"} ${name}`} onClick={(e) => open("send", e.currentTarget)}>
             {draft ? "Send" : "Send again"}
           </Button>
@@ -121,7 +125,7 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
             Mark as sent
           </Button>
         )}
-        {isInvoice && (
+        {isInvoice && !part && (
           <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Make a copy of ${name}`}
             onClick={() => act(() => copyInvoice({ invoice_id: invoice.id }), (data) => `${data.number} was made as a draft from ${name}.`)}
           >
@@ -137,7 +141,7 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
             Void
           </Button>
         )}
-        {admin && draft && !invoice.parent_invoice_id && (
+        {admin && draft && !part && !invoice.parent_invoice_id && (
           <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Remove the draft ${name}`}
             onClick={() => act(() => removeDraftInvoice({ invoice_id: invoice.id }), () => `The draft ${name} was removed.`, `Remove the draft ${name}? Its number is not used again.`)}
           >
@@ -155,6 +159,7 @@ function SendInvoiceForm({ invoice, hasPhone, statusOnly, onCancel, onSent }: { 
   const { formRef, busy, error, fieldErrors, offer, notice, status, send } = useOneOff();
   const [channel, setChannel] = useState<"sms" | "email">("email");
   const p = `send-${invoice.id}`;
+  const emailOnly = statusOnly && !!(invoice.split_plan || invoice.repeat_plan); // Task 35: the funding offer policy, never by text
   // the form opens on its first choice (the checked channel), else on Send (WCAG 2.4.3)
   useEffect(() => formRef.current?.querySelector<HTMLElement>('input:checked, button[type="submit"]')?.focus(), [formRef]);
   async function go(by: "sms" | "email") {
@@ -162,11 +167,15 @@ function SendInvoiceForm({ invoice, hasPhone, statusOnly, onCancel, onSent }: { 
   }
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void go(channel);
+    void go(emailOnly ? "email" : channel);
   }
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3 rounded-md border p-3">
-      {hasPhone ? <ChannelChoice name={`${p}-channel`} channel={channel} onChange={setChannel} /> : <p className="text-sm">Sent by email: this contact has no phone number.</p>}
+      {hasPhone && !emailOnly ? (
+        <ChannelChoice name={`${p}-channel`} channel={channel} onChange={setChannel} />
+      ) : (
+        <p className="text-sm">{emailOnly && hasPhone ? "Sent by email: a payment plan of this client goes by email." : "Sent by email: this contact has no phone number."}</p>
+      )}
       {statusOnly && hasPhone && <p className="meta">{STATUS_ONLY_HINT}</p>}
       <p className="meta">The message has the invoice&apos;s number, amount due, due date and its link.{invoice.status === "draft" ? "" : " It is the same link as before."}</p>
       <div className="flex flex-wrap gap-2">

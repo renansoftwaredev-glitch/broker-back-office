@@ -2,12 +2,14 @@
 
 import { Package, Plus, Send, Tag, X } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { initialPlan, PlanFields, planInput, planSummary, type PlanState } from "@/components/invoice-plan";
 import { Outcome, STATUS_ONLY_HINT, useOneOff } from "@/components/request-payment";
 import { FormError, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
-import { checkCoupon, type EditorOptions, invoiceEditorOptions, saveInvoiceDraft, sendInvoice } from "@/lib/actions/payments";
+import { checkCoupon, type CouponFacts, type EditorOptions, invoiceEditorOptions, type RepeatPlanRow, saveInvoiceDraft, sendInvoice, type SplitPlanRow } from "@/lib/actions/payments";
 import { dollarsText, formatMoney, toCents } from "@/lib/money";
-import { couponDiscount, type Discount, invoiceTotals, type Line, percentWords, rateWords } from "@/lib/payments/invoice-math";
+import { couponDiscount, type Discount, invoiceTotals, lateFeeWords, type Line, percentWords, rateWords } from "@/lib/payments/invoice-math";
+import { addDays, localDate } from "@/lib/time";
 
 // The invoice editor (engine Task 34b; ghl-gaps #10, #19): a new draft, or "Change" on a draft nothing reached a provider for. It opens
 // in a modal <dialog> (it traps focus, Escape closes it, and focus goes back to the button that opened it), wide on a computer with the
@@ -15,6 +17,8 @@ import { couponDiscount, type Discount, invoiceTotals, type Line, percentWords, 
 // picked in, the invoice discount (percent or amount), a coupon by its code ("Apply" checks it), the client's tax rates, prices that
 // include tax, the due date, title and terms. The totals change while typing (invoice-math, the code the server saves with); only the
 // total is announced. "Save draft" keeps it; "Save and send" saves, then sends its link by email or text through the sending rules.
+// Task 35: "How it is paid" (InvoicePlan): one payment, split into payments, or repeat, each showing its amounts and dates before it is
+// sent; a funding client's plan goes by email only (the funding offer policy). The late fee the customer is told of is said here too.
 
 export type EditorInvoice = {
   id: number;
@@ -23,13 +27,16 @@ export type EditorInvoice = {
   description: string | null;
   total_cents: number;
   discount: Discount | null;
-  coupon: { code: string; kind: "percent" | "fixed"; value: number } | null;
+  coupon: Omit<CouponFacts, "id"> | null;
   taxes: { label: string }[];
   tax_inclusive: boolean;
   due_on: string | null;
   title: string | null;
   terms: string | null;
-  fee: boolean; // it bills a funding fee: no tax (review I-4)
+  fee: boolean; // it bills a funding fee: no tax (review I-4), never repeated (Task 35)
+  split_plan: SplitPlanRow | null; // Task 35
+  repeat_plan: RepeatPlanRow | null;
+  one_payment: boolean; // a late fee, or an invoice a repeating one made: paid in one payment
 };
 
 type Row = { key: number; description: string; quantity: string; price: string; taxable: boolean };
@@ -76,6 +83,9 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
   const [labels, setLabels] = useState<string[]>(invoice?.taxes.map((t) => t.label) ?? []);
   const [inclusive, setInclusive] = useState(invoice?.tax_inclusive ?? false);
   const [channel, setChannel] = useState<"sms" | "email">("email");
+  const [due, setDue] = useState(invoice?.due_on ?? "");
+  const [plan, setPlan] = useState<PlanState>(() => initialPlan(invoice?.split_plan ?? null, invoice?.repeat_plan ?? null, ""));
+  const changePlan = (next: Partial<PlanState>) => setPlan((p) => ({ ...p, ...next }));
   const name = invoice?.number;
   // focus moves once React has drawn the change (a new line, a removed one, the coupon put on or taken off)
   const after = useRef<(() => void) | null>(null);
@@ -96,6 +106,8 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
         setOptions(result.data);
         // a new invoice starts with every tax rate chosen (most work is taxed); Change keeps what was chosen
         if (!invoice) setLabels(result.data.taxRates.map((rate) => rate.label));
+        // a split starts today, on the client's day
+        setPlan((p) => (p.firstDue ? p : { ...p, firstDue: localDate(new Date(), result.data.timezone) }));
       },
       () => live && setLoadError("Could not reach the server. Check your connection and try again."),
     );
@@ -108,6 +120,12 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
   const discount: Discount | null = discountKind === "percent" ? { kind: "percent", bp: Math.min(cents(discountValue), 10_000) } : discountKind === "fixed" ? { kind: "fixed", cents: cents(discountValue) } : null;
   const lines: Line[] = rows.map((r) => ({ description: r.description, quantity: whole(r.quantity), unit_cents: cents(r.price), taxable: r.taxable }));
   const totals = invoiceTotals({ lines, discount, coupon: coupon ? couponDiscount(coupon) : null, taxes: rates, taxInclusive: inclusive });
+  // Task 35: a repeat's first due date (the due date, or today plus the default days), and its later invoices without the coupon
+  const firstDue = due || (options ? addDays(localDate(new Date(), options.timezone), options.dueDays) : "");
+  const plainTotal = coupon ? invoiceTotals({ lines, discount, coupon: null, taxes: rates, taxInclusive: inclusive }).total : totals.total;
+  const summary = planSummary(plan, totals.total);
+  const emailOnly = statusOnly && plan.kind !== "one"; // the funding offer policy: a plan is never offered by text
+  const sendBy = emailOnly ? "email" : channel;
 
   const change = (key: number, values: Partial<Row>) => setRows((all) => all.map((r) => (r.key === key ? { ...r, ...values } : r)));
   function addLine(line?: Partial<Line>) {
@@ -160,9 +178,10 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
         coupon_code: coupon?.code ?? "",
         tax_labels: invoice?.fee ? [] : labels.filter((label) => options?.taxRates.some((rate) => rate.label === label) ?? true),
         tax_inclusive: inclusive,
-        due_on: String(data.get("invoice-due") ?? ""),
+        due_on: plan.kind === "split" ? "" : due,
         title: String(data.get("invoice-title") ?? ""),
         terms: String(data.get("invoice-terms") ?? ""),
+        plan: invoice?.one_payment ? undefined : planInput(plan),
       }),
     );
     if (!saved) return;
@@ -171,8 +190,8 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
     const dropped = saved.couponDropped ? ` The coupon ${coupon?.code} could not be used just now, so it was left off. Add it and save again to try once more.` : "";
     if (saved.couponDropped) setCoupon(null);
     if (!andSend) return close(`${saved.number} saved as a draft (${formatMoney(saved.total_cents)}).${dropped}`);
-    const sent = await send((request_id) => sendInvoice({ invoice_id: saved.id, channel, request_id }));
-    if (sent) close(`${saved.number} was sent by ${channel === "sms" ? "text" : "email"}.${dropped}`);
+    const sent = await send((request_id) => sendInvoice({ invoice_id: saved.id, channel: sendBy, request_id }));
+    if (sent) close(`${saved.number} was sent by ${sendBy === "sms" ? "text" : "email"}.${dropped}`);
   }
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -418,15 +437,31 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
             </fieldset>
             )}
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <TextField
-                label="Due date (optional)"
-                id="invoice-due"
-                type="date"
-                defaultValue={invoice?.due_on ?? ""}
-                hint={options ? `Left blank, it is due ${options.dueDays} days from today.` : undefined}
-                error={fieldErrors.due_on}
+            {!invoice?.one_payment && (
+              <PlanFields
+                plan={plan}
+                onChange={changePlan}
+                totalCents={totals.total}
+                firstDue={firstDue}
+                repeatAmounts={{ first: totals.total, withCoupon: totals.total, plain: plainTotal }}
+                coupon={coupon}
+                canRepeat={!invoice?.fee}
+                fieldErrors={fieldErrors}
               />
+            )}
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              {plan.kind !== "split" && (
+                <TextField
+                  label={plan.kind === "repeat" ? "First due date (optional)" : "Due date (optional)"}
+                  id="invoice-due"
+                  type="date"
+                  value={due}
+                  onChange={(e) => setDue(e.target.value)}
+                  hint={options ? `Left blank, it is due ${options.dueDays} days from today.` : undefined}
+                  error={fieldErrors.due_on}
+                />
+              )}
               {options && <TextField label="Title" id="invoice-title" autoComplete="off" maxLength={60} defaultValue={invoice?.title ?? options.title} error={fieldErrors.title} />}
             </div>
             {options && (
@@ -436,6 +471,12 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
                   <TextAreaField label="Terms and notes (optional)" id="invoice-terms" maxLength={2000} defaultValue={invoice?.terms ?? options.terms ?? ""} hint="Shown on the invoice, for example how to pay by check." error={fieldErrors.terms} />
                 </div>
               </details>
+            )}
+            {/* Task 35 (the 34b carry): the late fee the customer is told of on the invoice's page */}
+            {options?.lateFee && (
+              <p className="meta">
+                If it is paid late, a late fee is charged: {lateFeeWords(options.lateFee)}. The customer sees this on the invoice.
+              </p>
             )}
             <FormError id="invoice-editor-load" message={loadError} />
           </div>
@@ -474,7 +515,12 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
                 </dd>
               </div>
             </dl>
-            {hasPhone ? (
+            {summary && (
+              <p aria-live="polite" className="rounded-md bg-brand-soft px-3.5 py-3 text-sm">
+                {summary}
+              </p>
+            )}
+            {hasPhone && !emailOnly ? (
               <fieldset className="flex flex-col gap-1">
                 <legend className="mb-1 text-sm font-medium">Send by</legend>
                 {(["email", "sms"] as const).map((value) => (
@@ -485,7 +531,7 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
                 ))}
               </fieldset>
             ) : (
-              <p className="text-sm">Sent by email: this contact has no phone number.</p>
+              <p className="text-sm">{emailOnly && hasPhone ? "Sent by email: a payment plan of this client goes by email." : "Sent by email: this contact has no phone number."}</p>
             )}
             {statusOnly && hasPhone && <p className="meta">{STATUS_ONLY_HINT}</p>}
             <p className="meta">The customer gets the invoice&apos;s link, with a Pay button when your payment provider takes cards.</p>

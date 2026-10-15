@@ -5,6 +5,7 @@ import { ReferredBy } from "@/components/partners/referred-by";
 import { ChecklistButton } from "@/components/checklist-button";
 import { ContactAppointments } from "@/components/contact-appointments";
 import { InvoiceList, type InvoiceRecord } from "@/components/invoice-list";
+import { INVOICE_LIST_COLUMNS, withPlanRows } from "@/lib/payments/plan-rows";
 import { isStatusOnly } from "@/lib/automation/content";
 import { TaskForm } from "@/components/contact-forms";
 import { appointmentRows, Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
@@ -123,10 +124,12 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     supabase.from("appointments").select("id, title, starts_at, ends_at, status").match({ ...mine, opportunity_id: id }).order("starts_at").order("id"),
     signingRows(supabase, clientId, { opportunity_id: id }, null, 20), // documents sent from this deal for signature (Task 84b)
     // this deal's own invoices only (GHL row B21), with their payments (Task 24; money data, EN10)
-    supabase.from("invoices").select("id, number, provider_number, description, status, provider, total_cents, amount_paid_cents, due_on, hosted_url, kind, title, terms, sent_at, provider_tried_at, provider_invoice_id, lines, discount, taxes, tax_inclusive, deal_fee_id, parent_invoice_id, coupon:coupons!invoices_coupon_fkey(code, kind, value), payments(id, amount_cents, refunded_cents, method, status, provider, paid_at)").match({ ...mine, opportunity_id: id }).order("id", { ascending: false }),
+    supabase.from("invoices").select(INVOICE_LIST_COLUMNS).match({ ...mine, opportunity_id: id }).order("id", { ascending: false }),
     getClientPowers(clientId),
   ]);
   const deal = row(dealResult, "load the opportunity") ?? notFound();
+  // Task 35: the installments (they carry no deal) and repeating invoices behind the listed invoices
+  const invoiceRows = await withPlanRows(supabase, rows(invoices, "load the invoices") as InvoiceRecord[] /* lines, discount and taxes: jsonb the database checks (invoices_money_guard) */);
   const historyRows = rows(history, "load the history");
   // the engine's texts and emails of the deal's runs (EF20), the documents its signing lines name (Task 84b), and the saved contracts the
   // send form offers (by the vault power), and the team who may countersign (Task 85a)
@@ -478,7 +481,8 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
               contactId={deal.contact_id}
               opportunityId={id}
               timeZone={client.timezone}
-              invoices={rows(invoices, "load the invoices") as InvoiceRecord[] /* lines, discount and taxes: jsonb the database checks (invoices_money_guard) */}
+              invoices={invoiceRows.invoices}
+              recurring={invoiceRows.recurring}
               canSee={!isStatusOnly(client.pack_key) || payPowers.money}
               billingHold={client.pack_key === "credit-repair"}
               admin={payPowers.admin}
