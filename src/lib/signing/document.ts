@@ -46,7 +46,10 @@ export const writtenSchema = z
     for (const b of doc.blocks) {
       if (b.type === "field") fields += 1;
       if (!("lines" in b)) continue;
-      for (const line of b.lines) for (const r of line) "text" in r ? (text += r.text.length) : (fields += 1);
+      for (const line of b.lines) for (const r of line) {
+        if ("text" in r) text += r.text.length;
+        else fields += 1;
+      }
     }
     if (text > MAX_TEXT) ctx.addIssue({ code: "custom", message: "Keep the document to 50,000 characters or fewer" });
     if (fields > MAX_FIELDS) ctx.addIssue({ code: "custom", message: `Use at most ${MAX_FIELDS} signing boxes and values` });
