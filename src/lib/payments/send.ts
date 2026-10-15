@@ -179,11 +179,9 @@ export async function sendIssuedInvoice(
       if (moveError) throw new DbError("save the invoice", moveError.code);
     }
     if (provider.key !== "manual") {
-      try {
-        await hostInvoice(db, { ...invoice, provider: provider.key }, provider, contact);
-      } catch {
-        return { outcome: "failed", code: "PROVIDER" };
-      }
+      // a failure here goes up: the claim is tried again (its keys are the invoice's, so nothing is made twice), and after its last try
+      // the owners and admins are told
+      await hostInvoice(db, { ...invoice, provider: provider.key }, provider, contact);
       payable = true;
     }
   }
