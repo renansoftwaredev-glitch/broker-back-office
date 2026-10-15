@@ -11,14 +11,20 @@
 // What it does (review §4.6, EN181, EN182, EN210, EN212b):
 //  * Partners: admin rows are skipped (staff are CRM members). Each other row becomes a partner with its old TP code, kind "other",
 //    active or paused, Earns commission = No (the old portal paid nobody), no agreement or W-9 (they sign again through the portal), and
-//    one sign-in person with the old email (lower case). Sign-in links and sessions are not copied: everyone signs in fresh.
-//  * Referrals: the contact comes from sync_map (the GoHighLevel import must run first); the deal is the contact's newest deal in a
-//    program pipeline that no referral holds yet, never for a credit-repair-only referral. No contact found: kept with none, listed by
-//    old id. The old consent was the partner's word, not the owner's double opt-in, so no consent is written (owner_consent_at stays
-//    empty); its version and the hash of its text are kept. The old portal asked no business name or purpose: "Not recorded" and
-//    "Not sure yet". The outcome is copied (an old existing_contact referral waits as a claim for staff).
+//    one sign-in person with the old email (lower case). Sign-in links and sessions are not copied: everyone signs in fresh. A person is
+//    added only with a partner this run adds, or to a partner that has none, so a re-run never gives a sign-in back to an email staff
+//    changed since (review I1).
+//  * Referrals: the contact comes from sync_map (the GoHighLevel import must run first). No contact found: kept with none, listed by old
+//    id. A deal is linked only to a referral the old portal created a contact for (outcome "created"; an old "existing_contact" waits as
+//    a claim, and the claim's decision links a deal, as in the new portal, review I2), and never to a credit-repair-only one: the
+//    contact's newest deal in a program pipeline that no referral holds yet. The old consent was the partner's word, not the owner's
+//    double opt-in, so no consent is written (owner_consent_at stays empty); its version and the hash of its text are kept. The old
+//    portal asked no business name or purpose: "Not recorded", and "Not sure yet", or "Credit repair (old portal)" for a
+//    credit-repair-only referral, so staff can tell (EN222). A credit-repair-only "existing_contact" referral comes in as a declined
+//    claim (decided at import), so no one can link it to a funding deal (review I3).
 //  * No engine event, alert or email: these are history, not new referrals.
-//  * Again with --apply adds nothing: a partner is found by its code, its person by email, a referral by partner, date and names.
+//  * Again with --apply adds nothing: a partner is found by its code, its person by email, a referral by partner, date and names
+//    (ceiling: two old referrals by one partner in the same second with the same names come in as one; in practice a double submit).
 //  * The output is counts and old row ids only: never a name, an email or a partner code. A database error prints its code, not its text.
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -34,6 +40,7 @@ const OLD_CONSENT_TEXT = "This person asked me to refer them and agreed to be co
 const OLD_CONSENT_SHA = createHash("sha256").update(OLD_CONSENT_TEXT, "utf8").digest("hex");
 const NOT_RECORDED = "Not recorded";
 const PURPOSE = "Not sure yet";
+const CREDIT_PURPOSE = "Credit repair (old portal)";
 
 type OldPartner = { id: number; partner_code: string | null; name: string; email: string; is_admin: number; active: number };
 type OldReferral = {
@@ -88,7 +95,7 @@ const fitsEmail = (email: string) => email.length <= 254 && /^[^@\s]+@[^@\s]+\.[
 
 // A database error: its code and the step, never its text (which can carry the row's values).
 function dbError(step: string, error: { code?: string } | null): Error {
-  return new Error(`The import stopped: database error ${error?.code ?? "unknown"} while ${step}. What was written before stays; run the same command again once it is fixed (nothing is added twice).`);
+  return new Error(`The import stopped: database error ${error?.code || "unknown"} while ${step}. Check the address and the key. What was written before stays; run the same command again once it is fixed (nothing is added twice).`);
 }
 async function must<T>(step: string, query: PromiseLike<{ data: T; error: { code?: string } | null }>): Promise<T> {
   const { data, error } = await query;
@@ -136,8 +143,14 @@ export async function importPartnerPortal(db: Db, clientId: number, old: ReturnT
         partnerId = (await must(`adding old partner ${p.id}`, db.from("partners").insert(row).select("id").single()))!.id; // single(): a row, or an error
       }
     }
+    // I1: a person only with a partner this run adds, or for a partner that has none (a run that stopped between the two inserts); never
+    // again for a partner whose person staff changed since
     let userId = user?.id ?? null;
-    if (!user && apply) {
+    if (!user && partner) {
+      const people = await list("looking up a partner's person", db.from("partner_users").select("id").eq("client_id", clientId).eq("partner_id", partner.id).order("id").limit(1));
+      userId = people[0]?.id ?? null;
+    }
+    if (userId === null && apply) {
       userId = (await must(`adding old partner ${p.id}'s person`, db.from("partner_users").insert({ client_id: clientId, partner_id: partnerId!, name, email }).select("id").single()))!.id;
     }
     imported.set(p.id, { partnerId, userId });
@@ -182,9 +195,12 @@ export async function importPartnerPortal(db: Db, clientId: number, old: ReturnT
     }
     if (contactId === null) report.referrals.noContact.push(r.id);
 
+    // I2, I3: a deal only for a referral the old portal created a contact for, and never for credit repair only
+    const creditOnly = r.interest === "credit";
+    const outcome = creditOnly && r.outcome === "existing_contact" ? "claim_declined" : r.outcome;
+    if (creditOnly) report.referrals.creditOnly++;
     let dealId: number | null = null;
-    if (r.interest === "credit") report.referrals.creditOnly++;
-    else if (contactId !== null && pipelineIds.length) {
+    if (!creditOnly && r.outcome === "created" && contactId !== null && pipelineIds.length) {
       const deals = await list(
         `finding old referral ${r.id}'s deal`,
         db.from("opportunities").select("id").eq("client_id", clientId).eq("contact_id", contactId).in("pipeline_id", pipelineIds).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(20),
@@ -209,8 +225,9 @@ export async function importPartnerPortal(db: Db, clientId: number, old: ReturnT
         first_name: first,
         last_name: last,
         business_name: NOT_RECORDED,
-        purpose: PURPOSE,
-        outcome: r.outcome,
+        purpose: creditOnly ? CREDIT_PURPOSE : PURPOSE,
+        outcome,
+        decided_at: outcome === "claim_declined" ? new Date().toISOString() : null,
         consent_version: "v1",
         consent_sha256: OLD_CONSENT_SHA,
         created_at: createdAt,
@@ -232,7 +249,7 @@ export function formatReport(report: Report): string {
     `Referrals: ${r.add} ${done}, ${r.already} already imported, ${r.orphans.length + r.skipped.length} not imported.`,
   ];
   if (r.noContact.length) lines.push(`  Kept without a contact (their GoHighLevel contact is not in the CRM), old referral ids: ${r.noContact.join(", ")}`);
-  if (r.creditOnly) lines.push(`  For credit repair only (kept, never linked to a funding deal): ${r.creditOnly}`);
+  if (r.creditOnly) lines.push(`  For credit repair only (kept, never linked to a funding deal; one that was already a contact is filed as a declined claim): ${r.creditOnly}`);
   if (r.orphans.length) lines.push(`  Not imported, referred by a row that was not imported (an admin or a skipped partner), old referral ids: ${r.orphans.join(", ")}`);
   for (const why of [...p.skipped, ...r.skipped]) lines.push(`  Not imported: ${why}`);
   return lines.join("\n");

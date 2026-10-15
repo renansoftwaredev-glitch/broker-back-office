@@ -2,7 +2,10 @@
 // fixture SQLite file built here with known fake strings, never Renan's own. Acceptance (1) the dry run writes nothing, (2) --apply twice adds
 // nothing the second time, (3) the output holds no email, name or partner code, (4) admin rows are skipped, (5) a referral whose GoHighLevel
 // id is not in sync_map is kept with no contact and listed by its old id, (6) old TP codes are kept. Plus: no consent is written (EN210),
-// partners import with Earns commission = No (EN212b), and a non-local Supabase is refused unless --target names it.
+// partners import with Earns commission = No (EN212b), and a non-local Supabase is refused unless --target names it. Fix round 1: a re-run
+// adds no person to a partner whose email staff changed (I1); an old "already a contact" referral gets no deal until its claim is decided
+// (I2); a credit-repair-only referral says so in its purpose and, when it was already a contact, comes in as a declined claim (I3); an
+// email used by another partner and a row that does not fit are listed, not imported (M4).
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
@@ -21,6 +24,8 @@ let clientId = 0;
 let dealId = 0;
 let contactA = 0;
 let contactB = 0;
+let contactC = 0;
+let base = { partners: 0, users: 0, referrals: 0, consents: 0 };
 let oldHash = "";
 const hashOf = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
@@ -42,8 +47,19 @@ const SECRET = {
   r3Last: "Blackthornfixture",
   r4First: `Cornelius${stamp}`,
   r4Last: "Ashdownfixture",
+  r5First: `Theodosia${stamp}`,
+  r5Last: "Fairweatherfixture",
+  r6First: `Barnabas${stamp}`,
+  r6Last: "Hollowayfixture",
+  p3Name: `Cassius Conflictfixture${stamp}`,
+  p3Email: `taken-${stamp}@example.test`,
+  p3Code: "TP-0555",
+  p4Name: `Bad\u0007Name${stamp}`,
+  p4Email: `badname-${stamp}@example.test`,
+  p4Code: "TP-0600",
+  newEmail: `zeb-new-${stamp}@example.test`,
 };
-const GHL = { matched: `ghl-a-${stamp}`, existing: `ghl-b-${stamp}`, missing: `ghl-missing-${stamp}` };
+const GHL = { matched: `ghl-a-${stamp}`, existing: `ghl-b-${stamp}`, existingFunding: `ghl-c-${stamp}`, missing: `ghl-missing-${stamp}` };
 
 // The old portal's tables (partners and referrals as in its src/db.js), filled with fake rows.
 function buildOldDb() {
@@ -61,6 +77,8 @@ function buildOldDb() {
   partner.run(1, null, SECRET.adminName, null, SECRET.adminEmail, 1, 1);
   partner.run(7, SECRET.p1Code, SECRET.p1Name, SECRET.p1Name, SECRET.p1Email, 0, 1);
   partner.run(9, SECRET.p2Code, SECRET.p2Name, SECRET.p2Name, SECRET.p2Email, 0, 0);
+  partner.run(11, SECRET.p3Code, SECRET.p3Name, SECRET.p3Name, SECRET.p3Email, 0, 1); // its email already signs in for a CRM partner
+  partner.run(12, SECRET.p4Code, SECRET.p4Name, SECRET.p4Name, SECRET.p4Email, 0, 1); // a control character in the name
   db.prepare("INSERT INTO login_tokens VALUES ('h1', 7, '2026-09-25T00:00:00Z', NULL)").run();
   db.prepare("INSERT INTO sessions VALUES ('s1', 7, 'c1', '2026-09-30T00:00:00Z')").run();
   const referral = db.prepare(
@@ -70,6 +88,9 @@ function buildOldDb() {
   referral.run(22, 7, GHL.missing, SECRET.r2First, SECRET.r2Last, "both", "created", "2026-09-25T15:00:00Z", "2026-09-25T15:00:00Z");
   referral.run(23, 9, GHL.existing, SECRET.r3First, SECRET.r3Last, "credit", "existing_contact", "2026-09-25T16:00:00Z", "2026-09-25T16:00:00Z");
   referral.run(24, 1, null, SECRET.r4First, SECRET.r4Last, "funding", "created", "2026-09-25T17:00:00Z", "2026-09-25T17:00:00Z");
+  referral.run(25, 7, GHL.existingFunding, SECRET.r5First, SECRET.r5Last, "funding", "existing_contact", "2026-09-25T18:00:00Z", "2026-09-25T18:00:00Z");
+  referral.run(26, 11, null, SECRET.r6First, SECRET.r6Last, "funding", "created", "2026-09-25T19:00:00Z", "2026-09-25T19:00:00Z");
+  referral.run(27, 7, null, "<b>Bold", SECRET.r6Last, "funding", "created", "2026-09-25T20:00:00Z", "2026-09-25T20:00:00Z");
   db.close();
 }
 
@@ -113,13 +134,21 @@ beforeAll(async () => {
   // the GoHighLevel import already ran: two of the three GHL ids are in sync_map
   contactA = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Imported", last_name: "A" }).select("id").single(), "make contact A").id;
   contactB = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Imported", last_name: "B" }).select("id").single(), "make contact B").id;
+  contactC = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Imported", last_name: "C" }).select("id").single(), "make contact C").id;
   ok(await admin.from("sync_map").insert([
     { client_id: clientId, record_type: "contact", local_id: contactA, ghl_id: GHL.matched },
     { client_id: clientId, record_type: "contact", local_id: contactB, ghl_id: GHL.existing },
+    { client_id: clientId, record_type: "contact_alias", local_id: contactC, ghl_id: GHL.existingFunding },
   ]).select("id"), "map the GHL ids");
   dealId = ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline, stage_id: stage, contact_id: contactA, name: "Deal A" }).select("id").single(), "make a deal").id;
   // contact B has a funding deal too, but its old referral was for credit repair only: it is never linked to a funding deal
   ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline, stage_id: stage, contact_id: contactB, name: "Deal B" }).select("id"), "make deal B");
+  // contact C has an open funding deal, but its old referral was "already a contact": no deal until staff decide the claim (I2)
+  ok(await admin.from("opportunities").insert({ client_id: clientId, pipeline_id: pipeline, stage_id: stage, contact_id: contactC, name: "Deal C" }).select("id"), "make deal C");
+  // a partner made in the CRM already signs in with old partner 11's email
+  const made = ok(await admin.from("partners").insert({ client_id: clientId, code: "P-0001", name: "Existing CRM partner", kind: "iso" }).select("id").single(), "make a CRM partner").id;
+  ok(await admin.from("partner_users").insert({ client_id: clientId, partner_id: made, name: "Existing person", email: SECRET.p3Email }).select("id"), "make its person");
+  base = await counts();
 }, 60_000);
 
 afterAll(async () => {
@@ -127,13 +156,14 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("a missing or wrong --client is refused before anything is read", () => {
+test("a missing --client, or a client with no partner program, is refused and nothing is written", async () => {
   const missing = run([]);
   expect(missing.code).toBe(1);
   expect(missing.text).toContain("--client");
   const unknown = run(["--client", "999999999"]);
   expect(unknown.code).toBe(1);
   expect(unknown.text).toContain("No partner program");
+  expect(await counts()).toEqual(base);
 });
 
 test("a Supabase that is not on this machine is refused unless --target names it", async () => {
@@ -145,35 +175,39 @@ test("a Supabase that is not on this machine is refused unless --target names it
   const wrong = run(["--client", String(clientId), "--apply", "--target", "other.supabase.co"], away);
   expect(wrong.code).toBe(1);
   expect(wrong.text).toContain("does not match");
-  expect(await counts()).toEqual({ partners: 0, users: 0, referrals: 0, consents: 0 });
+  expect(await counts()).toEqual(base);
 });
 
 test("the dry run writes nothing and says what it would do, with no name, email or code", async () => {
   const dry = run(["--client", String(clientId)]);
   expect(dry.code, dry.text).toBe(0);
   expect(dry.text).toContain("Dry run");
-  expect(dry.text).toMatch(/Partners: 2 to add, 0 already imported, 1 admin row skipped/);
-  expect(dry.text).toMatch(/Referrals: 3 to add, 0 already imported/);
-  expect(dry.text).toMatch(/without a contact[^\n]*: 22\b/);
-  expect(dry.text).toMatch(/referred by a row that was not imported[^\n]*: 24\b/);
+  expect(dry.text).toMatch(/Partners: 2 to add, 0 already imported, 1 admin row skipped, 2 not imported/);
+  expect(dry.text).toMatch(/Referrals: 4 to add, 0 already imported, 3 not imported/);
+  expect(dry.text).toMatch(/without a contact[^\n]*: 22\n/);
+  expect(dry.text).toMatch(/referred by a row that was not imported[^\n]*: 24, 26\n/);
+  expect(dry.text).toContain("Not imported: old partner 11 (its email already signs in for another partner of this program)");
+  expect(dry.text).toContain("Not imported: old partner 12 (its code, name or email does not fit the new portal)");
+  expect(dry.text).toContain("Not imported: old referral 27 (its names, date, consent version or outcome do not fit the new portal)");
+  expect(dry.text).toMatch(/For credit repair only[^\n]*: 1\n/);
   expectNothingPrivate(dry.text);
-  expect(await counts()).toEqual({ partners: 0, users: 0, referrals: 0, consents: 0 });
+  expect(await counts()).toEqual(base);
 });
 
 test("--apply imports partners with their old codes, skips admins, keeps an unmatched referral, invents no consent", async () => {
   const first = run(["--client", String(clientId), "--apply"]);
   expect(first.code, first.text).toBe(0);
-  expect(first.text).toMatch(/Partners: 2 added, 0 already imported, 1 admin row skipped/);
-  expect(first.text).toMatch(/Referrals: 3 added, 0 already imported/);
+  expect(first.text).toMatch(/Partners: 2 added, 0 already imported, 1 admin row skipped, 2 not imported/);
+  expect(first.text).toMatch(/Referrals: 4 added, 0 already imported, 3 not imported/);
   expect(first.text).toMatch(/without a contact[^\n]*: 22\b/);
   expectNothingPrivate(first.text);
 
-  const partners = ok(await admin.from("partners").select("id, code, name, kind, status, earns_commission, contact_id").eq("client_id", clientId).order("code"), "read partners");
+  const partners = ok(await admin.from("partners").select("id, code, name, kind, status, earns_commission, contact_id").eq("client_id", clientId).like("code", "TP-%").order("code"), "read partners");
   expect(partners.map((p) => [p.code, p.name, p.kind, p.status, p.earns_commission])).toEqual([
     [SECRET.p1Code, SECRET.p1Name, "other", "active", false],
     [SECRET.p2Code, SECRET.p2Name, "other", "paused", false],
   ]);
-  const users = ok(await admin.from("partner_users").select("partner_id, name, email, last_sign_in_at").eq("client_id", clientId).order("email"), "read users");
+  const users = ok(await admin.from("partner_users").select("partner_id, name, email, last_sign_in_at").eq("client_id", clientId).in("partner_id", partners.map((p) => p.id)), "read users");
   expect(users.map((u) => u.email).sort()).toEqual([SECRET.p1Email.toLowerCase(), SECRET.p2Email.toLowerCase()].sort());
   expect(users.every((u) => u.last_sign_in_at === null)).toBe(true);
   expect(users.map((u) => u.email)).not.toContain(SECRET.adminEmail.toLowerCase());
@@ -183,31 +217,45 @@ test("--apply imports partners with their old codes, skips admins, keeps an unma
   expect([links.count, sessions.count]).toEqual([0, 0]);
 
   const referrals = ok(
-    await admin.from("referrals").select("partner_id, first_name, contact_id, opportunity_id, outcome, source, consent_version, consent_sha256, owner_consent_at, confirm_hash, business_name, purpose, created_at").eq("client_id", clientId).order("created_at"),
+    await admin.from("referrals").select("partner_id, first_name, contact_id, opportunity_id, outcome, source, consent_version, consent_sha256, owner_consent_at, confirm_hash, business_name, purpose, decided_at, decided_by, created_at").eq("client_id", clientId).order("created_at"),
     "read referrals",
   );
   const byFirst = Object.fromEntries(referrals.map((r) => [r.first_name, r]));
   const p1 = partners.find((p) => p.code === SECRET.p1Code)!.id;
   expect(byFirst[SECRET.r1First]).toMatchObject({ partner_id: p1, contact_id: contactA, opportunity_id: dealId, outcome: "created", source: "form" });
   expect(byFirst[SECRET.r2First]).toMatchObject({ partner_id: p1, contact_id: null, opportunity_id: null, outcome: "created" });
-  expect(byFirst[SECRET.r3First]).toMatchObject({ contact_id: contactB, opportunity_id: null, outcome: "existing_contact" });
+  // I3: credit repair only, already a contact: a declined claim, never in the queue, never linked; its purpose says so
+  expect(byFirst[SECRET.r3First]).toMatchObject({ contact_id: contactB, opportunity_id: null, outcome: "claim_declined", decided_by: null, purpose: "Credit repair (old portal)" });
+  expect(byFirst[SECRET.r3First]!.decided_at).not.toBeNull();
+  // I2: already a contact (funding): the contact, no deal; the claim waits for staff
+  expect(byFirst[SECRET.r5First]).toMatchObject({ partner_id: p1, contact_id: contactC, opportunity_id: null, outcome: "existing_contact", decided_at: null });
+  const queue = ok(await admin.from("referrals").select("first_name").eq("client_id", clientId).eq("outcome", "existing_contact"), "read the claims");
+  expect(queue.map((q) => q.first_name)).toEqual([SECRET.r5First]);
   expect(byFirst[SECRET.r4First]).toBeUndefined(); // referred by the admin row
+  expect(byFirst[SECRET.r6First]).toBeUndefined(); // referred by the partner whose email was taken
+  expect(referrals.map((r) => r.first_name)).not.toContain("<b>Bold"); // does not fit
   expect(new Date(byFirst[SECRET.r1First]!.created_at).toISOString()).toBe("2026-09-25T14:03:11.000Z");
   for (const r of referrals) {
-    expect(r).toMatchObject({ consent_version: "v1", owner_consent_at: null, confirm_hash: null, business_name: "Not recorded", purpose: "Not sure yet" });
+    expect(r).toMatchObject({ consent_version: "v1", owner_consent_at: null, confirm_hash: null, business_name: "Not recorded" });
+    if (r.first_name !== SECRET.r3First) expect(r.purpose).toBe("Not sure yet");
     expect(r.consent_sha256).toMatch(/^[0-9a-f]{64}$/);
   }
   expect((await counts()).consents).toBe(0);
 });
 
-test("--apply a second time adds nothing", async () => {
+test("--apply a second time adds nothing, not even a person for a partner whose email staff changed", async () => {
+  // staff changed partner TP-0417's sign-in email after the first run (I1)
+  const p1 = ok(await admin.from("partners").select("id").eq("client_id", clientId).eq("code", SECRET.p1Code).single(), "read TP-0417").id;
+  ok(await admin.from("partner_users").update({ email: SECRET.newEmail }).eq("client_id", clientId).eq("partner_id", p1).select("id"), "change the email");
   const before = await counts();
   const second = run(["--client", String(clientId), "--apply"]);
   expect(second.code, second.text).toBe(0);
-  expect(second.text).toMatch(/Partners: 0 added, 2 already imported, 1 admin row skipped/);
-  expect(second.text).toMatch(/Referrals: 0 added, 3 already imported/);
+  expect(second.text).toMatch(/Partners: 0 added, 2 already imported, 1 admin row skipped, 2 not imported/);
+  expect(second.text).toMatch(/Referrals: 0 added, 4 already imported, 3 not imported/);
   expectNothingPrivate(second.text);
   expect(await counts()).toEqual(before);
+  const people = ok(await admin.from("partner_users").select("email").eq("client_id", clientId).eq("partner_id", p1), "read TP-0417's people");
+  expect(people.map((u) => u.email)).toEqual([SECRET.newEmail]);
   // the old database was only read: the file is unchanged and no journal file was made beside it
   expect(hashOf(oldDb)).toBe(oldHash);
   expect(readdirSync(dir)).toEqual(["portal-export.db"]);
