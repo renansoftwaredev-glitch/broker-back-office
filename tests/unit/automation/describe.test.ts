@@ -93,6 +93,10 @@ const NOT_REASONS: Record<string, string> = {
   TWILIO_BASE_URL: "as above",
   A2P_SITE_BASE_URL: "as above",
   AUTHORIZENET_BASE_URL: "as above",
+  CALENDLY_BASE_URL: "as above",
+  // Task 48: Calendly's connect and webhook codes, logged or returned to the route; never a run's reason
+  CALENDLY_ANSWER_INVALID: "connectCalendly's log code for an answer that does not read",
+  MISSING: "verifyCalendly's code for a missing or misshapen signature header (the route answers 401)",
   // Task 47: Google Ads' column ids in the preset's sample lead (user_column_data); never a run's reason
   FULL_NAME: "a Google Ads column id",
   EMAIL: "as above",

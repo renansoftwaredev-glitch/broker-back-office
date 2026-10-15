@@ -188,6 +188,8 @@ const ENGINE_DIRECT_CALLS = [
   // Task 41: the client of the Authorize.net connection whose webhook address this is, by the connection's id (then written through
   // scopedDb only, after that connection's own signature check)
   "src/app/api/hooks/authorizenet/[connectionId]/route.ts: from connections",
+  // Task 48: the same for the Calendly connection whose webhook address this is (its own signing key, then scopedDb only)
+  "src/app/api/hooks/calendly/[connectionId]/route.ts: from connections",
   "src/app/api/hooks/in/[publicId]/route.ts: rpc webhook_endpoint_resolve", // the endpoint and its client, by public id
   "src/app/api/hooks/resend/[publicId]/route.ts: from webhook_endpoints", // the Resend endpoint and its client, by public id (Task 58)
   // Task 25: Trifecta's own Stripe account, after the signature check. Its event ids are Trifecta's, no client's; the event's object is
