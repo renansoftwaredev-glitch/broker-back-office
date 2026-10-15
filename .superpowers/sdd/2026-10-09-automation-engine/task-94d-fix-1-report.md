@@ -112,7 +112,7 @@ The design pass was one batched round. It found no defect: the confirm form fits
 2. **A catch-up line emits no `partner.commission_earned`.** Staff add it themselves, so there is nothing to alert them about.
 3. **The partner sees a status word for an adjustment** (In review, Approved, Paid, Cancelled) next to "Adjustment" and the amount. This is the same as any other line. Partners never see the reason.
 4. **A voided payout is hidden from the partner**, rather than shown as "Cancelled". The review allowed either.
-5. **Voiding a payout does not re-check each line's fee.** A line whose fee was voided after the payout goes back to approved, and its reversal stays as it was. Staff can cancel the line with a reason, as the e2e and pgTAP both show.
+5. *(Superseded by fix round 2, R1: `payout_void` now settles a line whose fee was voided by itself; see task-94d-fix-2-report.md.)*
 
 ## Concerns
 1. **Unit timeout under load.** `tests/unit/proposals/what-if.test.ts` timed out at its 30 s limit twice in the full unit run. The machine's CPU was at 100% from another lane's process. It passes alone in 4 s, and the full suite passes 5044/5044 with `--testTimeout=120000`. This file was not touched in this round.

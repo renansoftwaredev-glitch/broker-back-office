@@ -230,3 +230,45 @@ Inputs: review §6 "94c" and its acceptance (1)–(4), EN181, EN182, the e-sign 
 - **Earns commission (EN212, EN212b):** `partners.earns_commission`, No to start (Add partner form, existing partners). No: the agreement goes from the program's "Partner agreement (no commission)" template (starter: no pay clause), and no W-9 or taxpayer ID is shown, saved or sent. Owners and admins change it on the partner page ("Change commission"; audited `partner.commission_set`); Yes shows the W-9 step.
 - **Portal links at 390 px (I1):** four equal columns, icon over a short word (Home, Refer, Referrals, Documents), the full name as the accessible name; from 640 px the row of links as before.
 - **Staff wording (minor 1):** the taxpayer ID row says "On file", without a source.
+
+---
+
+## 11. Task 94d: commissions and payouts (written before 94d code, 2026-10-14)
+
+Inputs: review §6 "94d" and its acceptance (1)–(8), EN181, EN182 (amounts only, earned on fee paid, never touch lender money), EN10 (money behind the grant), EN212b (only partners with Earns commission = Yes), the 94c carries (payout gate, TIN row after a change of person, review deviation 8). Mode: Operate. Mockups: `mocks/partners/mock-staff-commissions-*.png`, `mock-staff-partner-commission-*.png`, `mock-partner-earnings-*.png`, `mock-partner-earnings-empty-*.png` (source `mock-src/partners-94d.mjs`).
+
+### 11.1 Data (integer cents; basis points; nothing here moves money)
+- `commission_rules`: `id, client_id, partner_id (null = the program rate), kind ('percent' | 'flat'), rate_bp (1..10000, percent only), flat_cents (1..MAX, flat only)`; one per partner and one program rate (unique, nulls not distinct). A rule for a partner who earns no commission is refused (PD010).
+- `commission_lines`: `id, client_id, partner_id, referral_id, opportunity_id, rule_id (set null), kind ('earned' | 'reversal'), amount_cents (earned > 0, reversal < 0), status ('pending' | 'approved' | 'paid' | 'void'), approved_by, approved_at, payout_id`; at most one earned and one reversal line per referral.
+- `payouts`: `id, client_id, partner_id, total_cents (> 0, the sum of its lines), paid_on, method ('check' | 'ach' | 'wire' | 'other'), reference (≤ 100, reject_sensitive), created_by`.
+- All three: read only by money holders (`money_client_ids`), written only by definers and the fee trigger; no member deletes a row; every insert, update and delete audited by `private.audit_money` (rate, amount, status, payout).
+- They **read** `deal_fees` (status, paid_cents, amount_cents) from a trigger; they never write `deal_fees`, `commissions` or `lender_commission_rules`.
+
+### 11.2 When a line is made (the fee trigger on `deal_fees`, security definer)
+- A fee becomes **paid** (insert as paid, or a move to paid; by staff, or by `payment_effects` when its invoice is paid): the deal's referral (outcome `created` or `claim_approved`) whose partner **earns commission** gets one `earned` line, `pending`: percent of the fee paid (`coalesce(paid_cents, amount_cents)`, half up to the cent), or the flat amount. The partner's own rule, else the program rate; none, or a zero amount, makes no line. A second event makes nothing (unique index, `on conflict do nothing`).
+- A fee becomes **void**: an earned line still pending or approved becomes `void`; a paid one gets a `reversal` line of minus its amount, `pending` (taken off the next payout once approved).
+- Each new earned line emits **`partner.commission_earned`** (subject the deal; vars `partner`, `partner_code`). No amount in the event (EN10: run history is readable without the money grant).
+- Earned on fee paid only (EN182). The review's "or on funded per rule" is not built: no rule can choose it.
+
+### 11.3 Functions (money holders; 42501 "client not found" for anyone else, before reading anything: no oracle)
+- `commission_rule_save(client, partner|null, kind, rate_bp, flat_cents)`, `commission_rule_clear(client, partner)` (the partner goes back to the program rate).
+- `commission_line_approve(client, line)` pending → approved; `commission_line_void(client, line)` pending or approved → void.
+- `payout_record(client, partner, line ids, expected total, paid_on, method, reference)`: every line the partner's, approved, in no payout; the sum equals the total shown to the person (else "The lines changed. Reload and try again."); above zero; **the gate** (PD011): the partner earns commission, its agreement is signed from the program's commission template (`agreement_template_id`, so a revised template needs a new signature), the W-9 is signed, both by the current sign-in email, and a taxpayer ID is on file on the contact of that email. Then the payout and the lines `paid`, under the partner row's lock.
+- `partner_documents_on_file(client)` (anyone who reaches the client; no money): per partner `agreement`, `w9`, `tin` as true/false with the rule above. Used by the Partners list (the Documents column), the partner page and Commissions.
+- Partner side (service role, the session's own partner): `partner_earnings_read(code, session, month)` → `earns`, `ready` (the gate), `owed_cents` (pending + approved), `paid_year_cents`, lines (date, business as typed, amount, status) and payouts (date, total, method). Never a rate, fee, base, deal value or reference.
+- `partner_session_read` gains `earns` (re-created from its only body), so the Earnings link shows only for partners who earn commission.
+
+### 11.4 Screens
+- **Staff Commissions** (`/clients/<id>/funding/partners/commissions`; money holders; others read "Commissions are shown to people with money access."): To approve (Approve / Cancel line), Ready to pay per partner with the gate's words and "Record payout of $X" (paid on, how, reference), Payouts, Program rate, Year-end report (CSV: partner, code, total paid in the year, taxpayer ID on file yes/no; no TIN digits).
+- **Partner page**: a "Commission" card for money holders (the gate, the rate, its own rate or the program's, the lines, a link to Commissions). The taxpayer ID row reads "Needs a new W-9" when the stored contact is not the current person's (94c carry).
+- **Partners list**: a "Documents" column (deviation 8): "Ready for payouts", "Agreement signed" (no-commission partners), or what is missing.
+- **Partner Earnings** (`/partners/<code>/earnings`, fifth portal link): waiting to be paid, paid this year, the statement (month filter, CSV, printable), payments to you. A note links to Documents while the gate is not met. Words: In review, Approved, Paid, Cancelled, Reversed.
+
+### 11.5 Fix round 1 (task-94d-review.md; EN215)
+- **Void a payout (I1):** `payout_void(client, payout, reason)`, money holders. The payout stays, with `voided_at`, `voided_by` and `void_reason` (staff only). Its lines go back to approved. A voided payout counts in no "paid" total, is left out of the year-end report, and is not shown to the partner. A payout that is not voided has a total equal to its lines. On Commissions: "Void payout" on each payout, which asks why.
+- **Catch-up line (I2):** `commission_line_catch_up(client, referral, reason)` makes the earned line of a referral whose fee is already paid. This covers a claim credited later, Earns commission switched to Yes later, or a line cancelled by mistake. It uses today's rate through `private.commission_amount`, which the fee trigger shares. On Commissions: "Paid fees with no commission line", with "Add the line".
+- **Adjustment (I2):** `commission_line_adjust(client, partner, ±cents, reason)` adds a line of kind `adjustment` with no referral, pending approval. Use it for a fee corrected after it was paid, or partly refunded (m4: a help line on Commissions says so). On the partner page: "Add an adjustment".
+- **Never for a partner who earns no commission:** both refuse with PD010. Their reasons (`note`) are staff only and audited as "changed". The partner reads "Adjustment" and the amount.
+- **Cancel a line (I3):** "Cancel line" opens in place. It says what changes and asks why (`void_reason`, staff only). "Keep it" changes nothing. A cancelled earned line no longer blocks a new one for its referral.
+- **A payout voided after a fee was voided (fix round 2, R1):** for each returned earned line whose fee is void, the partner was never paid and the fee was refunded. If its reversal was paid in a later payout, the line stays approved and gives back what that reversal took off. Otherwise the line and any unpaid reversal are cancelled with "The fee was voided.". Staff do nothing by hand. A voided payout shows no "recorded" banner.
+- **Owed total (m1):** the partner card's "Waiting to be paid" sums every open line, not just the newest 50.
