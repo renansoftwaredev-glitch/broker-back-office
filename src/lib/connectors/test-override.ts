@@ -30,6 +30,8 @@ export const TEST_OVERRIDES = {
     vendor: "Authorize.net",
     origins: ["https://api.authorize.net", "https://accept.authorize.net", "https://apitest.authorize.net", "https://test.authorize.net"],
   },
+  // engine Task 48: the client's own Calendly account (users/me and its webhook subscriptions)
+  CALENDLY_BASE_URL: { vendor: "Calendly", origins: ["https://api.calendly.com"] },
   // the A2P website read goes through the address guard (safeGet) in production; there is no vendor address to point it at
   A2P_SITE_BASE_URL: { vendor: "A2P website review", origins: [] },
 } as const satisfies Record<string, { vendor: string; origins: readonly string[] }>;

@@ -8,6 +8,7 @@ import { googleActions, googleCard, googleTriggers } from "@/lib/connectors/goog
 import { ghlTextingCard } from "@/lib/connectors/ghl-sms/spec";
 import { resendCard } from "@/lib/connectors/resend/spec";
 import { authorizeNetCard } from "@/lib/connectors/authorizenet/spec";
+import { calendlyCard } from "@/lib/connectors/calendly/spec";
 import { stripeActions, stripeCard, stripeTriggers } from "@/lib/connectors/stripe/spec";
 import { twilioCard } from "@/lib/connectors/twilio/spec";
 import { webhookActions, webhookTriggers } from "@/lib/connectors/webhooks/spec";
@@ -752,7 +753,7 @@ export const listTriggers = (): TriggerSpec[] => [...TRIGGERS];
 // button. Twilio and GoHighLevel texting, Resend email and Stripe (Task 26) are cards, not step connectors: "Send text" and "Send email" are core steps whose
 // sender the sending settings name (Tasks 27, 70 and 58).
 export type ConnectorCard = {
-  key: ConnectorKey | "webhooks_in" | "webhooks_out" | "twilio" | "ghl" | "resend" | "stripe" | "authorize_net";
+  key: ConnectorKey | "webhooks_in" | "webhooks_out" | "twilio" | "ghl" | "resend" | "stripe" | "authorize_net" | "calendly";
   label: string;
   does: string;
   outsideWait: string | null;
@@ -769,4 +770,5 @@ export const CONNECTOR_CARDS: readonly ConnectorCard[] = [
   resendCard,
   stripeCard,
   authorizeNetCard,
+  calendlyCard,
 ];

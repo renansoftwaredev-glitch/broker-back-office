@@ -1,5 +1,6 @@
 "use server";
 
+import { randomBytes } from "node:crypto";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { appUrl } from "@/lib/app-url";
@@ -52,6 +53,8 @@ import { type DomainView, EMAIL_PROVIDER_WORDS, emailSenderChoices, keyWords } f
 import { deauthorizeStripe, stripeAuthorizeUrl, stripeConnectConfigured, stripeRedirectUri } from "@/lib/connectors/stripe/connect";
 import { API_LOGIN_ID, SIGNATURE_KEY, TRANSACTION_KEY } from "@/lib/connectors/authorizenet/spec";
 import { anetConnection, anetCredentials, anetHookUrl, checkKeys, ensureAnetWebhook, removeAnetWebhook, storedKeys } from "@/lib/payments/providers/authorizenet";
+import { addCalendlyWebhook, calendlyHookUrl, calendlyMe, calendlySecret, calendlySecretName, removeCalendlyWebhook } from "@/lib/connectors/calendly/client";
+import { CALENDLY_TOKEN, CALENDLY_TOKEN_MAX } from "@/lib/connectors/calendly/spec";
 import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
 import type { Json, TablesInsert } from "@/lib/database.types";
 import { GhlAuthError } from "@/lib/ghl/types";
@@ -1211,6 +1214,7 @@ async function tellProvider(client: number, provider: string) {
   try {
     if (provider === "google") await revokeGoogle(db);
     if (provider === "authorize_net") return await removeOurWebhook(db);
+    if (provider === "calendly") return await removeCalendly(db, client);
     if (provider !== "stripe") return;
     const { data, error } = await db.select("connections", "status, account_ref").eq("provider", "stripe").maybeSingle();
     if (error) throw dbFailure(error, "read the Stripe connection");
@@ -1233,6 +1237,12 @@ async function tellProvider(client: number, provider: string) {
 async function removeOurWebhook(db: ScopedDb) {
   const row = await anetConnection(db);
   if (row) await removeAnetWebhook(await anetCredentials(db, { stopped: true }), anetHookUrl(row.id));
+}
+
+// Task 48: our webhook leaves the client's Calendly account, with the saved token (best effort: a failure is logged by tellProvider).
+async function removeCalendly(db: ScopedDb, client: number) {
+  const saved = await calendlySecret(db, client);
+  if (saved?.webhook) await removeCalendlyWebhook(saved.token, saved.webhook);
 }
 
 /**
@@ -1850,5 +1860,85 @@ export async function connectAuthorizeNet(input: { client_id: number; api_login_
     const woken = await db.rpc("engine_connection_restored", { p_provider: "authorize_net" });
     if (woken.error) console.error("authorize.net: held runs not woken", { code: `DB_${woken.error.code}`, clientId: client }); // they go on when their hold ends
     return { ok: true, data: { webhook: byHand, madeDefault } };
+  });
+}
+
+// ---------------------------------------------------------------- the client's own Calendly account (Task 48)
+
+const CALENDLY_BAD_TOKEN = "Calendly did not accept this token. Make a new personal access token in Calendly and paste it again.";
+const CALENDLY_NO_ANSWER = "Calendly did not answer. Try again in a minute.";
+const CALENDLY_NO_APP_URL = "This app's web address is not set up yet, so Calendly cannot be connected. Ask whoever runs the app.";
+const CALENDLY_CONNECTED = "Calendly connected. New bookings come in within a minute.";
+// the card's own words for it, without "so no bookings come in" (nothing came in yet)
+const CALENDLY_NO_WEBHOOK = "Calendly would not add the webhook. Webhooks need a paid Calendly plan: check it, then connect again.";
+
+const calendlySchema = z.object({
+  client_id: clientId,
+  token: z
+    .string("Paste the personal access token")
+    .trim()
+    .min(20, "Paste the whole personal access token")
+    .max(CALENDLY_TOKEN_MAX, "That is longer than a Calendly token. Paste the token only.")
+    .regex(CALENDLY_TOKEN, "Paste the token only, with no spaces"),
+});
+
+/**
+ * Connects the client's own Calendly account (engine Task 48) with a personal access token an owner or admin pastes: Calendly must take
+ * it (GET /users/me), else nothing is stored. A webhook made earlier for this client leaves Calendly first (with the token saved then). Our
+ * webhook (the token's own bookings, invitee.created and invitee.canceled) is made for this connection's address with a new signing key;
+ * the token, the key and the webhook's URI go to Vault, and the connection is marked connected (account_ref: the Calendly user's URI).
+ * When Calendly refuses the webhook (a Free plan), the connection says so (CALENDLY_WEBHOOK_REFUSED). The token is never returned or logged.
+ */
+export async function connectCalendly(input: { client_id: number; token: string }): Promise<ActionResult<{ message: string }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(calendlySchema, input);
+    const client = data.client_id;
+    await requireClientAdmin(supabase, userId, client);
+    const { data: row, error } = await supabase.from("clients").select("agencies!clients_agency_id_fkey(is_demo)").eq("id", client).maybeSingle();
+    if (error) throw dbFailure(error, "check the client");
+    if (row?.agencies?.is_demo) throw fail(CODE_MESSAGES.EN004!);
+    try {
+      appUrl("/");
+    } catch {
+      throw fail(CALENDLY_NO_APP_URL);
+    }
+    const failed = (failure: unknown, what: string, words: string): never => {
+      console.error(`calendly: ${what}`, { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+      throw fail(words);
+    };
+    let me: Awaited<ReturnType<typeof calendlyMe>>;
+    try {
+      me = await calendlyMe(data.token);
+    } catch (failure) {
+      return failed(failure, "check the token", failure instanceof ProviderError && failure.status === 401 ? CALENDLY_BAD_TOKEN : CALENDLY_NO_ANSWER);
+    }
+
+    const db = clientDb(client);
+    const before = await calendlySecret(db, client);
+    if (before?.webhook) {
+      try {
+        await removeCalendlyWebhook(before.token, before.webhook);
+      } catch (failure) {
+        console.error("calendly: old webhook not removed", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+      }
+    }
+    const secretName = calendlySecretName(client);
+    const named = await db.upsert("connections", { provider: "calendly", vault_secret_name: secretName }, { onConflict: "client_id,provider" }).select("id").single();
+    if (named.error) throw dbFailure(named.error, "connect Calendly");
+    const signingKey = randomBytes(32).toString("base64url");
+    let webhook: string;
+    try {
+      webhook = await addCalendlyWebhook(data.token, me, calendlyHookUrl((named.data as { id: number }).id), signingKey);
+    } catch (failure) {
+      const refused = failure instanceof ProviderError && failure.status === 403;
+      const marked = await db.update("connections", { status: "invalid", last_error_code: "CALENDLY_WEBHOOK_REFUSED", connected_by: userId }).eq("provider", "calendly");
+      if (marked.error) console.error("calendly: not marked", { code: `DB_${marked.error.code}`, clientId: client });
+      return failed(failure, "webhook not made", refused ? CALENDLY_NO_WEBHOOK : CALENDLY_NO_ANSWER);
+    }
+    const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: JSON.stringify({ token: data.token, signingKey, webhook }) });
+    if (stored.error) throw dbFailure(stored.error, "connect Calendly");
+    const connected = await db.update("connections", { status: "connected", account_ref: me.user, last_error_code: null, connected_by: userId }).eq("provider", "calendly");
+    if (connected.error) throw dbFailure(connected.error, "connect Calendly");
+    return { ok: true, data: { message: CALENDLY_CONNECTED } };
   });
 }
