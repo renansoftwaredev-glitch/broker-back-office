@@ -2007,6 +2007,70 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"signing_bulk_items": {
+                  Row: {
+                    "attempts": number,"bulk_id": number,"client_id": number,"contact_id": number | null,"created_at": string,"id": number,"locked_until": string | null,"not_before": string,"reason": string | null,"request_id": number | null,"status": string,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "attempts"?: number,"bulk_id": number,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"id"?: never,"locked_until"?: string | null,"not_before"?: string,"reason"?: string | null,"request_id"?: number | null,"status"?: string,"updated_at"?: string
+                  }
+                  Update: {
+                    "attempts"?: number,"bulk_id"?: number,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"id"?: never,"locked_until"?: string | null,"not_before"?: string,"reason"?: string | null,"request_id"?: number | null,"status"?: string,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "signing_bulk_items_client_id_bulk_id_fkey"
+      columns: ["client_id","bulk_id"]
+isOneToOne: false
+      referencedRelation: "signing_bulk_sends"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "signing_bulk_items_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "signing_bulk_items_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "signing_bulk_items_client_id_request_id_fkey"
+      columns: ["client_id","request_id"]
+isOneToOne: false
+      referencedRelation: "signing_requests"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"signing_bulk_sends": {
+                  Row: {
+                    "client_id": number,"created_at": string,"created_by": string | null,"id": number,"paused_at": string | null,"selection_label": string,"send_window": Json | null,"template_id": number,"title": string,"total": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"paused_at"?: string | null,"selection_label": string,"send_window"?: Json | null,"template_id": number,"title": string,"total": number,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"created_by"?: string | null,"id"?: never,"paused_at"?: string | null,"selection_label"?: string,"send_window"?: Json | null,"template_id"?: number,"title"?: string,"total"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "signing_bulk_sends_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "signing_bulk_sends_client_id_template_id_fkey"
+      columns: ["client_id","template_id"]
+isOneToOne: false
+      referencedRelation: "signing_templates"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"signing_events": {
                   Row: {
                     "at": string,"client_id": number,"created_at": string,"detail": NonNullable<Json>,"email": string | null,"id": number,"ip": string | null,"kind": string,"signer_id": number,"updated_at": string,"user_agent": string | null
@@ -3366,6 +3430,25 @@ isOneToOne: false
               "client_id": number,"signed": number
             }[]
                            },
+"signing_bulk_claim":
+{ Args: { "p_limit": number }; Returns: {
+              "client_id": number,"item_id": number,"locked_until": string
+            }[]
+                           },
+"signing_bulk_create":
+{ Args: { "p_client_id": number,"p_selection": Json,"p_selection_label": string,"p_send_window": Json,"p_template_id": number }; Returns: number
+                           },
+"signing_bulk_pause":
+{ Args: { "p_bulk_id": number,"p_client_id": number,"p_paused": boolean }; Returns: undefined
+                           },
+"signing_bulk_preview":
+{ Args: { "p_client_id": number,"p_selection": Json,"p_template_id": number }; Returns: {
+              "duplicates": number,"no_email": number,"skipped": Json,"total": number
+            }[]
+                           },
+"signing_bulk_send":
+{ Args: { "p_client_id": number,"p_item_id": number,"p_lock": string,"p_token_hash": string }; Returns: Json
+                           },
 "signing_complete":
 { Args: { "p_client_id": number,"p_date_signed"?: string,"p_initials"?: string,"p_ip": string,"p_method": string,"p_next_token_hash"?: string,"p_signature_document_id"?: number,"p_signed_at": string,"p_signed_document_id": number,"p_signed_name": string,"p_signed_sha256": string,"p_signer_id": number,"p_user_agent": string }; Returns: undefined
                            },
@@ -3407,6 +3490,9 @@ isOneToOne: false
 "signing_field_fill":
 { Args: { "p_client_id": number,"p_signer_id": number,"p_values": Json }; Returns: undefined
                            },
+"signing_hand_off":
+{ Args: { "p_client_id": number,"p_email": string,"p_ip": string,"p_name": string,"p_reason": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: string
+                           },
 "signing_in_person_cancel":
 { Args: { "p_actor": string,"p_client_id": number,"p_signer_id": number }; Returns: undefined
                            },
@@ -3433,6 +3519,9 @@ isOneToOne: false
                            },
 "signing_renew":
 { Args: { "p_client_id": number,"p_expires_at": string,"p_request_id": number }; Returns: number
+                           },
+"signing_replace_signer":
+{ Args: { "p_client_id": number,"p_email": string,"p_name": string,"p_reason": string,"p_signer_id": number }; Returns: Json
                            },
 "signing_send_from_template":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_engine_key": string,"p_expires_at": string,"p_opportunity_id": number,"p_template_id": number,"p_token_hash": string,"p_workflow_id": number }; Returns: number

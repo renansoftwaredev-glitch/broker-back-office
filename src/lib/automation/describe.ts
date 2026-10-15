@@ -113,6 +113,17 @@ export const REASON_TEXT: Record<string, string> = {
   SIGNER_TWICE: "the same person is a signer of the template twice",
   DEAL_NOT_CONTACTS: "the run's deal is not its contact's",
   SIGNER_INVALID: "a signer of the template has no valid name or email address",
+  // Task 87: hand-off and bulk send
+  SG014: "a partner's own document cannot be handed to someone else",
+  SG015: "this person is already on the document",
+  SG016: "this place was handed on too many times",
+  SG017: "at most 500 contacts go in one send",
+  SG018: "no contact matches",
+  SG019: "the contact is not one of the template's signers",
+  DUPLICATE: "they already have this document open",
+  DEMO: "a demo client sends nothing",
+  BLOCKED: "the sending rules stopped it",
+  HELD: "the sending rules held it for now",
   // a signing email whose outcome was lost (Task 84a review I4): it may have gone, so it is never sent again
   OUTCOME_UNKNOWN: "it is not known whether the email went, so it is not sent again",
   // a signing reminder whose fresh link could not be made (Task 84b): nothing went

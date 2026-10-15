@@ -89,6 +89,12 @@ export const AUDIT_LABELS: Record<string, string> = {
   "signing.voided": "Voided a signing request",
   "signing.declined": "Signer declined",
   "signing.in_person_started": "Started in-person signing",
+  // Task 87: hand-off and bulk send
+  "signing.handed_off": "Signer handed a document to someone else",
+  "signing.signer_replaced": "Replaced a signer",
+  "signing.bulk_started": "Sent a template to many contacts",
+  "signing.bulk_paused": "Paused sending a template to many contacts",
+  "signing.bulk_resumed": "Resumed sending a template to many contacts",
   // the automation engine's workflow and run functions (engine Task 4)
   "workflow.published": "Published a workflow",
   "workflow.enabled": "Turned a workflow on",

@@ -110,6 +110,13 @@ export const CODE_MESSAGES: Record<string, string> = {
   SG009: "It is not this signer's turn yet.",
   SG011: "A team member signs from their own email link.",
   SG012: "This team member no longer works on this client.",
+  // Task 87: hand-off and bulk send
+  SG014: "This is a partner's own document, so it cannot be handed to someone else. Send the partner a new one instead.",
+  SG015: "This person is already on this document. Choose someone else.",
+  SG016: "This place was handed on 3 times already. Void it and send a new one.",
+  SG017: "At most 500 contacts go in one send. Narrow the list.",
+  SG018: "No contact matches. Choose other contacts.",
+  SG019: "The contact is not one of this template's signers. Choose another template.",
   // the partner portal (Task 94a)
   // the partner portal (Tasks 94a-94c; EN211): PD, never PT and three digits, which PostgREST reads as the HTTP status to answer with
   PD001: "Start the partner program first.",

@@ -30,6 +30,8 @@ const CODES = [
   "plan.assigned", "plan.addon_added", "plan.addon_removed", "plan.ai_tier_set", "plan.internal_set",
   // Documents & Contracts (engine Tasks 84a, 84b and 85a)
   "signing.sent", "signing.signed", "signing.link_renewed", "signing.tamper_detected", "signing.voided", "signing.declined", "signing.in_person_started",
+  // hand-off and bulk send (Task 87)
+  "signing.handed_off", "signing.signer_replaced", "signing.bulk_started", "signing.bulk_paused", "signing.bulk_resumed",
   // the partner portal (Task 94a)
   "partner.program_saved", "partner.added", "partner.updated", "partner.user_updated", "partner.paused", "partner.resumed", "partner.link_sent",
   // partner referrals (Task 94b)
@@ -55,6 +57,9 @@ test("every action code the database writes has a label in words, and no label i
   expect(auditLabel("signing.voided")).toBe("Voided a signing request");
   expect(auditLabel("signing.declined")).toBe("Signer declined");
   expect(auditLabel("signing.in_person_started")).toBe("Started in-person signing");
+  expect(auditLabel("signing.handed_off")).toBe("Signer handed a document to someone else"); // Task 87
+  expect(auditLabel("signing.signer_replaced")).toBe("Replaced a signer");
+  expect(auditLabel("signing.bulk_started")).toBe("Sent a template to many contacts");
   expect(auditLabel("settings.signing_templates.insert")).toBe("Added a signing template"); // Task 85b
   expect(auditLabel("settings.signing_templates.update")).toBe("Changed a signing template"); // its archive too
   expect(auditLabel("settings.signing_fields.delete")).toBe("Deleted a field of a signing template");
