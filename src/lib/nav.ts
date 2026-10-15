@@ -1,5 +1,5 @@
 import {
-  BadgeCheck, Building2, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, Landmark, ListChecks, type LucideIcon, Package, Receipt, ScrollText,
+  BadgeCheck, Building2, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, Landmark, ListChecks, type LucideIcon, Package, Receipt, ScrollText,
   Settings, ShieldAlert, SquareKanban, Star, Tags, UserCog, Users, Workflow,
 } from "lucide-react";
 import type { ModuleKey } from "@/lib/proposals/modules";
@@ -26,7 +26,14 @@ export type NavGroup = { label: string | null; items: NavItem[] };
 export function clientMenu(clientId: number, { funding }: { funding: boolean }): NavGroup[] {
   const base = `/clients/${clientId}`;
   return [
-    { label: null, items: [{ href: base, label: "Home", icon: House }] },
+    {
+      label: null,
+      items: [
+        { href: base, label: "Home", icon: House },
+        // what the CRM did for the client each month (engine Task 91)
+        { href: `${base}/results`, label: "Results", icon: ChartNoAxesColumn },
+      ],
+    },
     // a funding client's own group comes first: it is that business's day (Funding Task 29, spec §9.3)
     ...(funding
       ? [

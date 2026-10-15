@@ -1,4 +1,5 @@
-import { Search } from "lucide-react";
+import { ChartNoAxesColumn, Search } from "lucide-react";
+import Link from "next/link";
 import { OpenPaletteButton } from "@/components/command-palette";
 import { DuePanel, KeyNumbers, StagePanel } from "@/components/dashboard-panels";
 import { GettingStarted, ShowGettingStarted } from "@/components/getting-started";
@@ -46,6 +47,11 @@ export default async function ClientHomePage({ params }: PageProps<"/clients/[cl
           <>
             {/* a hidden checklist that is not done yet can come back (review M8) */}
             {home.hidden && !home.checklist.complete && <ShowGettingStarted clientId={client.id} />}
+            {/* what the CRM did for the client last month (engine Task 91) */}
+            <Link href={`/clients/${client.id}/results`} className={buttonVariants({ variant: "outline" })}>
+              <ChartNoAxesColumn aria-hidden="true" />
+              Last month&apos;s results
+            </Link>
             <OpenPaletteButton kbd className={`${buttonVariants({ variant: "outline" })} max-md:hidden`}>
               <Search aria-hidden="true" />
               Find anything

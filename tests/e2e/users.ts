@@ -1641,3 +1641,79 @@ export async function seedPaidReferralFee(clientId: number, partnerName: string,
   must(await db.from("deal_fees").update({ status: "paid", paid_on: today, paid_cents: fee.amount_cents }).eq("id", fee.id).select("id"), "pay the fee");
   return deal.id;
 }
+
+// Task 91: a month of results for a client (one superuser statement, rows no API role writes: payments with their effects, messages of
+// runs, audit lines). `month` and `before` are "YYYY-MM"; every row is made on the 10th at 10 AM Chicago time (15:00Z). In `month`:
+// leads Google Ads ×3, Website form ×2, no source ×1; a paid invoice of $1,250 on a Google Ads lead's deal while a workflow ran for it
+// (recovered), an installment of $400 paid on a split invoice of a Website form lead; four texts and two emails sent by a workflow,
+// one text by a missed-call workflow; two review replies (one by a workflow); one approval; two bookings through Calendly. In `before`:
+// Google Ads ×2 and one text.
+export async function seedMonthlyResults(clientId: number, month: string, before: string): Promise<void> {
+  const at = (m: string) => `'${m}-10 15:00Z'::timestamptz`;
+  superuser(`do $$
+declare
+  c bigint := ${Number(clientId)};
+  v_agency bigint;
+  v_pipe bigint;
+  v_stage bigint;
+  v_wf bigint;
+  v_tb bigint;
+  v_ver bigint;
+  v_tbver bigint;
+  k bigint;
+  d bigint;
+  i bigint;
+  r bigint;
+begin
+  select agency_id into v_agency from public.clients where id = c;
+  select p.id, s.id into v_pipe, v_stage from public.pipelines p join public.pipeline_stages s on s.pipeline_id = p.id and s.kind = 'open'
+    where p.client_id = c order by p.position, p.id, s.position limit 1;
+  insert into public.workflows (client_id, name, draft, trigger_kinds) values (c, 'E2E results follow-up', '{}', array['contact.created']) returning id into v_wf;
+  insert into public.workflows (client_id, name, draft, trigger_kinds) values (c, 'E2E results text back', '{}', array['call.missed']) returning id into v_tb;
+  insert into public.workflow_versions (client_id, workflow_id, version, definition) values (c, v_wf, 1, '{"schema": 1, "triggers": [], "settings": {}, "goals": [], "nodes": []}') returning id into v_ver;
+  insert into public.workflow_versions (client_id, workflow_id, version, definition) values (c, v_tb, 1, '{"schema": 1, "triggers": [], "settings": {}, "goals": [], "nodes": []}') returning id into v_tbver;
+  insert into public.contacts (client_id, first_name, last_name, source, created_at)
+    select c, 'Lead', 'Number ' || g, case when g <= 3 then 'Google Ads' when g <= 5 then 'Website form' end, ${at(month)} from generate_series(1, 6) g;
+  insert into public.contacts (client_id, first_name, last_name, source, created_at) select c, 'Earlier', 'Lead ' || g, 'Google Ads', ${at(before)} from generate_series(1, 2) g;
+  -- a paid invoice on a Google Ads lead's deal, while a workflow ran for it
+  select id into k from public.contacts where client_id = c and last_name = 'Number 1';
+  insert into public.opportunities (client_id, pipeline_id, stage_id, contact_id, name, value_cents) values (c, v_pipe, v_stage, k, 'E2E results job', 125000) returning id into d;
+  insert into public.invoices (client_id, contact_id, opportunity_id, provider, status, total_cents, description) values (c, k, d, 'manual', 'open', 125000, 'Furnace repair') returning id into i;
+  insert into public.enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id) values (c, v_wf, v_ver, k, 'invoice', i);
+  insert into public.payments (client_id, invoice_id, provider, provider_payment_id, amount_cents, status, paid_at) values (c, i, 'manual', 'e2e-results-' || i, 125000, 'succeeded', ${at(month)}) returning id into r;
+  perform private.payment_effects(r, null, 0, null);
+  -- a split invoice of a Website form lead: its first installment paid
+  select id into k from public.contacts where client_id = c and last_name = 'Number 4';
+  insert into public.invoices (client_id, contact_id, provider, status, total_cents, description) values (c, k, 'manual', 'open', 100000, 'New system') returning id into i;
+  insert into public.invoices (client_id, contact_id, provider, status, total_cents, description, installment_of, installment_seq)
+    values (c, k, 'manual', 'open', 40000, 'Deposit', i, 1), (c, k, 'manual', 'open', 60000, 'Payment 2 of 2', i, 2);
+  select id into i from public.invoices where client_id = c and description = 'Deposit';
+  insert into public.payments (client_id, invoice_id, provider, provider_payment_id, amount_cents, status, paid_at) values (c, i, 'manual', 'e2e-results-' || i, 40000, 'succeeded', ${at(month)}) returning id into r;
+  perform private.payment_effects(r, null, 0, null);
+  -- what workflows sent
+  select id into k from public.contacts where client_id = c and last_name = 'Number 2';
+  insert into public.enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id) values (c, v_wf, v_ver, k, 'contact', k) returning id into r;
+  insert into public.messages (client_id, contact_id, enrollment_id, channel, direction, purpose, status, created_at)
+    select c, k, r, ch, 'out', 'transactional', st, ${at(month)} from (values ('sms', 'sent'), ('sms', 'sent'), ('sms', 'delivered'), ('sms', 'sent'), ('email', 'sent'), ('email', 'delivered')) v (ch, st);
+  insert into public.messages (client_id, contact_id, enrollment_id, channel, direction, purpose, status, created_at) values (c, k, r, 'sms', 'out', 'transactional', 'sent', ${at(before)});
+  insert into public.enrollment_events (client_id, enrollment_id, workflow_id, kind, created_at) values (c, r, v_wf, 'approved', ${at(month)});
+  insert into public.enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id) values (c, v_tb, v_tbver, k, 'contact', k) returning id into r;
+  insert into public.messages (client_id, contact_id, enrollment_id, channel, direction, purpose, status, created_at) values (c, k, r, 'sms', 'out', 'transactional', 'sent', ${at(month)});
+  insert into public.audit_log (agency_id, client_id, action, actor_user_id, created_at)
+    values (v_agency, c, 'review.replied', null, ${at(month)}),
+           (v_agency, c, 'review.replied', (select m.user_id from public.agency_members m where m.agency_id = v_agency and m.role = 'owner' limit 1), ${at(month)});
+  insert into public.appointments (client_id, contact_id, title, starts_at, ends_at, source, created_at)
+    values (c, k, 'Tune-up', ${at(month)} + interval '3 days', ${at(month)} + interval '3 days 1 hour', 'calendly', ${at(month)}),
+           (c, k, 'Repair', ${at(month)} + interval '4 days', ${at(month)} + interval '4 days 1 hour', 'calendly', ${at(month)});
+end $$`);
+}
+
+// Task 91: the agency's alert client (whose email account sends the agency's own mail, the monthly results among it). Returns the one it
+// replaced, for the spec to put back. `withSender`: the client gets Gmail as its email provider.
+export async function setAlertClient(clientId: number | null, withSender = true): Promise<number | null> {
+  const db = adminClient();
+  const agency = must(await db.from("agencies").select("id, alert_client_id").eq("is_demo", false).limit(1).single(), "find the agency");
+  if (clientId !== null && withSender) must(await db.from("messaging_settings").upsert({ client_id: clientId, email_provider: "gmail" }, { onConflict: "client_id" }).select("client_id"), "give it a sender");
+  must(await db.from("agencies").update({ alert_client_id: clientId }).eq("id", agency.id).select("id"), "set the alert client");
+  return agency.alert_client_id;
+}

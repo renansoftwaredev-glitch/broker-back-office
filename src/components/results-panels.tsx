@@ -1,0 +1,310 @@
+import { ArrowUpRight, CalendarCheck, CircleCheck, Info, type LucideIcon, Mail, MessageCircleReply, PhoneMissed, Send } from "lucide-react";
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { AppLink } from "@/components/app-link";
+import { ResultsEmailToggle } from "@/components/results-email-toggle";
+import { buttonVariants } from "@/components/ui/button";
+import { Chip } from "@/components/ui/chip";
+import { formatCount, formatDateTime, formatMoney } from "@/lib/format";
+import { timeGivenBack, timeWords } from "@/lib/results/minutes";
+import type { EmailStatus } from "@/lib/results/load";
+import { cityOf } from "@/lib/time";
+import { addMonths, bySize, change, DONE_LINES, type MonthResults, monthName, sourceLabel } from "@/lib/results/month";
+
+// The Results page's parts (engine Task 91, EN224; mock design/mock-results*.html). Every number is the database's (results_month) or
+// the [A] estimate of time given back, which says so. Each number links to the list behind it where the app has one; money lines exist only
+// for members with the money power (EN10), the database leaves them null for anyone else.
+
+export type ResultLinks = {
+  leads: (source?: string | null) => string; // the contacts that came in as leads in the month (one source's, when given)
+  payments: string; // the month's payments on the Payments page
+  funding: string; // Funding HQ
+};
+
+const Estimate = () => <Chip tone="brand">[A] estimate</Chip>;
+
+type Cell = { label: string; value: string; context: ReactNode; context_text: string; href?: string; action?: string; extra?: ReactNode };
+
+/** The month in numbers: one card split by hairlines (the dashboard's Key numbers), each cell a link to its list when it has one. */
+export function ResultsBand({ results: r, before: b, month, links }: { results: MonthResults; before: MonthResults; month: string; links: ResultLinks }) {
+  const was = monthName(addMonths(month, -1));
+  const vs = (now: number, then: number, words = formatCount(then)) => `${was} ${words} · ${change(now, then)}`;
+  const time = timeGivenBack(r.done).minutes;
+  const timeBefore = timeGivenBack(b.done).minutes;
+  const cells: Cell[] = [
+    { label: "Leads in", value: formatCount(r.leads.total), context: vs(r.leads.total, b.leads.total), context_text: vs(r.leads.total, b.leads.total), href: links.leads(), action: "Open these contacts" },
+  ];
+  if (r.funding && b.funding) {
+    const f = r.funding;
+    cells.push(
+      { label: "Applications in", value: formatCount(f.applications), context: `${vs(f.applications, b.funding.applications)}`, context_text: vs(f.applications, b.funding.applications), href: links.funding, action: "Open Funding HQ" },
+      { label: "Funded deals", value: formatCount(f.funded), context: `${vs(f.funded, b.funding.funded)} · by funding date`, context_text: `${vs(f.funded, b.funding.funded)} · by funding date`, href: links.funding, action: "Open Funding HQ" },
+    );
+    if (f.fees_cents !== null && b.funding.fees_cents !== null) {
+      const text = `${was} ${formatMoney(b.funding.fees_cents)} · by last payment date`;
+      cells.push({ label: "Fees collected", value: formatMoney(f.fees_cents), context: text, context_text: text }); // fees are not a list of their own
+    }
+  }
+  if (r.revenue && b.revenue) {
+    const text = `${formatCount(r.revenue.invoices)} invoice${r.revenue.invoices === 1 ? "" : "s"} · ${was} ${formatMoney(b.revenue.cents)}`;
+    cells.push({ label: "Revenue from paid invoices", value: formatMoney(r.revenue.cents), context: text, context_text: text, href: links.payments, action: `See ${monthName(month)}'s payments` });
+  }
+  if (r.recovered && b.recovered) {
+    const text = `After reminders, plus installments · ${was} ${formatMoney(b.recovered.cents)}`;
+    cells.push({ label: "Money recovered", value: formatMoney(r.recovered.cents), context: text, context_text: text, href: links.payments, action: `See ${monthName(month)}'s payments` });
+  }
+  const timeText = `${was} ${timeWords(timeBefore)} · how we count is below`;
+  cells.push({ label: "Time given back", value: timeWords(time), context: timeText, context_text: `${timeText}. An [A] estimate`, href: "#time-title", action: "See how we count", extra: <Estimate /> });
+
+  const columns = cells.length >= 4 ? "sm:grid-cols-2 xl:grid-cols-4" : cells.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2";
+  return (
+    <section aria-label="The month in numbers" className="card overflow-hidden">
+      <ul className={`grid gap-px bg-border ${columns}`}>
+        {cells.map(({ label, value, context, context_text, href, action, extra }) => {
+          const body = (
+            <>
+              <span className="meta flex items-start justify-between gap-2">
+                {label}
+                {href && <ArrowUpRight aria-hidden="true" className="size-4 shrink-0" />}
+              </span>
+              <span className="mt-1 text-3xl leading-none font-semibold tracking-[-0.02em]">{value}</span>
+              <span className="meta mt-1">{context}</span>
+              {extra && <span className="mt-1">{extra}</span>}
+            </>
+          );
+          return (
+            <li key={label} className="bg-card sm:max-xl:odd:last:col-span-2">
+              {href ? (
+                <Link href={href} aria-label={`${label} ${value}, ${context_text}. ${action}`} className="flex h-full flex-col gap-1 p-5 hover:bg-accent focus-visible:outline-offset-[-4px]">
+                  {body}
+                </Link>
+              ) : (
+                <div className="flex h-full flex-col gap-1 p-5">{body}</div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+const Note = ({ children, id }: { children: ReactNode; id?: string }) => (
+  <p id={id} className="flex max-w-[72ch] items-start gap-2 text-[0.8125rem] leading-5 text-muted-foreground">
+    <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+    <span>{children}</span>
+  </p>
+);
+
+/** Where the leads came from: each source's leads this month and last, and (money) the revenue its contacts' paid invoices brought. */
+export function SourcesPanel({ results: r, before: b, month, links }: { results: MonthResults; before: MonthResults; month: string; links: ResultLinks }) {
+  const was = monthName(addMonths(month, -1));
+  const revenue = new Map((r.revenue?.sources ?? []).map((s) => [s.source, s.cents]));
+  const earlier = new Map(b.leads.sources.map((s) => [s.source, s.leads]));
+  const leads = new Map(r.leads.sources.map((s) => [s.source, s.leads]));
+  // every source with a lead this month, then any that only earned revenue (an earlier lead paid this month)
+  const names = [...bySize(r.leads.sources, (s) => s.leads).map((s) => s.source), ...bySize(r.revenue?.sources ?? [], (s) => s.cents).map((s) => s.source)];
+  const rows = [...new Set(names)];
+  const most = Math.max(1, ...r.leads.sources.map((s) => s.leads));
+  const money = r.revenue !== null;
+  return (
+    <section aria-labelledby="sources-title" className="card flex flex-col gap-3 p-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 id="sources-title" className="section-title">Where your leads came from</h2>
+        <span className="meta">The source saved on each new contact</span>
+      </div>
+      {rows.length === 0 ? (
+        <p className="text-sm">No leads came in during {monthName(month)}. A lead is a contact added by hand, by a form or by a lead tool; imports are not counted.</p>
+      ) : (
+        <div className="-mx-5 overflow-x-auto">
+          <table className="data-table [&_td:last-child]:pr-5 [&_th:first-child]:pl-5 [&_th:last-child]:pr-5">
+            <caption className="sr-only">Leads in {monthName(month)} by source{money ? ", with revenue from paid invoices" : ""}</caption>
+            <thead>
+              <tr>
+                <th scope="col">Source</th>
+                <th scope="col" className="num">Leads</th>
+                <th scope="col" className="num max-sm:hidden">{was}</th>
+                {money && <th scope="col" className="num">Revenue<span className="max-sm:hidden"> from paid invoices</span></th>}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((source) => {
+                const n = leads.get(source) ?? 0;
+                return (
+                  <tr key={source ?? ""}>
+                    <th scope="row">
+                      {n > 0 ? (
+                        <AppLink href={links.leads(source)} aria-label={`${sourceLabel(source)}: open the ${formatCount(n)} lead${n === 1 ? "" : "s"}`}>{sourceLabel(source)}</AppLink>
+                      ) : (
+                        sourceLabel(source)
+                      )}
+                      <span aria-hidden="true" className="mt-1.5 block h-2 w-full max-w-40 overflow-hidden rounded-full bg-secondary">
+                        <span className="block h-full rounded-full bg-chart-2" style={{ width: `${(n / most) * 100}%` }} />
+                      </span>
+                    </th>
+                    <td className="num">{formatCount(n)}</td>
+                    <td className="num max-sm:hidden">{formatCount(earlier.get(source) ?? 0)}</td>
+                    {money && <td className="num">{formatMoney(revenue.get(source) ?? 0)}</td>}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {money && (
+        <Note>Revenue is the invoices paid in the month, by the source of the deal&apos;s contact. A source can earn revenue in a month it brought no lead.</Note>
+      )}
+    </section>
+  );
+}
+
+/** Money recovered (money only): paid after a reminder or follow-up, and deposits and installments collected. */
+export function RecoveredPanel({ results: r, before: b, month, links }: { results: MonthResults; before: MonthResults; month: string; links: ResultLinks }) {
+  if (!r.recovered || !b.recovered) return null;
+  const was = monthName(addMonths(month, -1));
+  const parts = [
+    { label: "Paid after a reminder or follow-up", cents: r.recovered.after_reminder_cents, n: r.recovered.after_reminder_payments, then: b.recovered.after_reminder_cents },
+    { label: "Deposits and installments collected", cents: r.recovered.installments_cents, n: r.recovered.installments_payments, then: b.recovered.installments_cents },
+  ];
+  return (
+    <section aria-labelledby="recovered-title" className="card flex flex-col gap-3 p-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 id="recovered-title" className="section-title">Money recovered</h2>
+        <AppLink href={links.payments} className="text-sm">See {monthName(month)}&apos;s payments</AppLink>
+      </div>
+      <dl className="grid gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-2">
+        {parts.map((p) => (
+          <div key={p.label} className="flex flex-col gap-0.5 bg-card px-4 py-3.5">
+            <dt className="meta">{p.label}</dt>
+            <dd className="text-xl font-semibold tabular-nums">{formatMoney(p.cents)}</dd>
+            <dd className="meta">
+              {formatCount(p.n)} payment{p.n === 1 ? "" : "s"} · {was} {formatMoney(p.then)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <Note>A payment counts as recovered when a workflow was running for its invoice when it came in. One that is both is counted once in the total.</Note>
+    </section>
+  );
+}
+
+const DONE_ICONS: Record<(typeof DONE_LINES)[number]["key"], { icon: LucideIcon; why: string }> = {
+  text_back: { icon: PhoneMissed, why: "The missed-call reply went out" },
+  review_replies: { icon: MessageCircleReply, why: "On Google, by you or a workflow" },
+  approvals: { icon: CircleCheck, why: "A person approved, the workflow sent it" },
+  appointments: { icon: CalendarCheck, why: "Booked through Calendly or Cal.com" },
+  messages: { icon: Send, why: "To customers; test runs not counted" },
+};
+
+/** Done for you: what the CRM did in the month, with last month beside each. */
+export function DonePanel({ results: r, before: b, month }: { results: MonthResults; before: MonthResults; month: string }) {
+  const was = monthName(addMonths(month, -1));
+  return (
+    <section aria-labelledby="done-title" className="card flex flex-col gap-1 p-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 id="done-title" className="section-title">Done for you</h2>
+        <span className="meta">In {monthName(month)}</span>
+      </div>
+      <ul className="flex flex-col">
+        {DONE_LINES.map(({ key, label }) => {
+          const { icon: Icon, why } = DONE_ICONS[key];
+          return (
+            <li key={key} className="grid grid-cols-[2.25rem_minmax(0,1fr)_auto] items-center gap-3 border-b py-3 last:border-b-0">
+              <span className="flex size-9 items-center justify-center rounded-md bg-secondary">
+                <Icon aria-hidden="true" className="size-4" />
+              </span>
+              <span className="flex flex-col">
+                <span className="text-sm font-medium">{label}</span>
+                <span className="meta">{why}</span>
+              </span>
+              <span className="flex flex-col text-right tabular-nums">
+                <span className="text-lg leading-6 font-semibold">{formatCount(r.done[key])}</span>
+                <span className="meta">
+                  {was} {formatCount(b.done[key])}
+                </span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/** Time given back, an [A] estimate: each counted action, its minutes each, and how we count. */
+export function TimePanel({ results: r, month }: { results: MonthResults; month: string }) {
+  const time = timeGivenBack(r.done);
+  return (
+    <section aria-labelledby="time-title" className="card flex scroll-mt-24 flex-col gap-3 p-5" id="time">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+        <h2 id="time-title" className="section-title flex flex-wrap items-center gap-2">
+          Time given back <Estimate />
+        </h2>
+        <span className="meta">
+          About {timeWords(time.minutes)} in {monthName(month)}
+        </span>
+      </div>
+      <div className="-mx-5 overflow-x-auto">
+        <table className="data-table [&_td:last-child]:pr-5 [&_th:first-child]:pl-5 [&_th:last-child]:pr-5">
+          <caption className="sr-only">How the time given back is counted</caption>
+          <thead>
+            <tr>
+              <th scope="col">What was done</th>
+              <th scope="col" className="num">Count</th>
+              <th scope="col" className="num max-sm:hidden">Minutes each</th>
+              <th scope="col" className="num">Minutes</th>
+            </tr>
+          </thead>
+          <tbody>
+            {time.rows.map((row) => (
+              <tr key={row.key}>
+                <th scope="row">
+                  {row.label}
+                  <span className="meta block sm:hidden">{row.minutes} min each</span>
+                </th>
+                <td className="num">{formatCount(row.count)}</td>
+                <td className="num max-sm:hidden">{row.minutes}</td>
+                <td className="num">{formatCount(row.total)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <Note id="how-we-count">
+        <b className="font-medium text-foreground">How we count.</b> Each action is counted at the minutes shown: our assumption of how long it
+        takes a person by hand, not a measurement. Missed-call replies and approved messages are already in the texts and emails. Nothing a
+        person did in the app is counted.
+      </Note>
+    </section>
+  );
+}
+
+/** The monthly email card: when it goes and to whom, this member's switch (owners), or why it cannot go. */
+export function EmailCard({ clientId, email, timeZone, connectHref }: { clientId: number; email: EmailStatus; timeZone: string; connectHref: string | null }) {
+  const when = `on the 2nd of each month at 9:00 AM ${cityOf(timeZone)} time`;
+  let body: ReactNode;
+  if (email.demo) body = <p className="text-sm">This is a demo agency: no email is sent. Owners of a real agency get these numbers by email {when}.</p>;
+  else if (!email.sender)
+    body = (
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+        <p className="text-sm">Connect an email account to get this by email.</p>
+        {connectHref && (
+          <Link href={connectHref} className={buttonVariants({ variant: "outline" })}>
+            Connect email
+          </Link>
+        )}
+      </div>
+    );
+  else if (!email.owner) body = <p className="text-sm">The agency&apos;s owners get these numbers by email {when}.</p>;
+  else body = <ResultsEmailToggle clientId={clientId} on={email.emailed} when={when} lastSent={email.lastSentAt ? formatDateTime(email.lastSentAt, timeZone) : null} />;
+  return (
+    <section aria-labelledby="email-title" className="card flex flex-col gap-3 p-5">
+      <h2 id="email-title" className="section-title flex items-center gap-2">
+        <Mail aria-hidden="true" className="size-4" />
+        Monthly email
+      </h2>
+      {body}
+    </section>
+  );
+}

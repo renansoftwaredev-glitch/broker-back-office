@@ -1,7 +1,7 @@
 "use server";
 
 import { z } from "zod";
-import { type ContactListRow, NO_OWNER, TAG_FILTER, toListRow } from "@/lib/contacts/search";
+import { type ContactListRow, type LeadsFilter, NO_OWNER, SOURCE_KEY, TAG_FILTER, toListRow } from "@/lib/contacts/search";
 import {
   attempt, begin, changes, checkReferences, customInput, dbFailure, email, fail, idOnly, optionalDay, optionalText, phone, recordId, tagList, teamMember, writtenId,
 } from "./common";
@@ -91,6 +91,9 @@ const searchSchema = z.object({
   tag: z.string().refine((tag) => tag === "" || TAG_FILTER.test(tag), "Tag not valid"),
   page: z.int().min(0),
   owner: z.union([z.literal(""), z.literal(NO_OWNER), z.guid({ error: "Choose an owner from the list" })]),
+  leads: z
+    .object({ from: z.iso.datetime({ offset: true }), to: z.iso.datetime({ offset: true }), sourceKey: z.string().regex(SOURCE_KEY).nullable(), noSource: z.boolean() })
+    .nullable(),
 });
 
 // One page (50 contacts, `page` counts from 0) of a client's contacts in id order: those matching the search text
@@ -104,9 +107,10 @@ export async function searchContacts(
   tag: string,
   page: number,
   owner = "",
+  leads: LeadsFilter | null = null, // engine Task 91: the leads of a month (and one source), from the Results page
 ): Promise<ActionResult<{ contacts: ContactListRow[]; hasMore: boolean }>> {
   return attempt(async () => {
-    const { data, supabase } = await begin(searchSchema, { clientId, q, tag, page, owner });
+    const { data, supabase } = await begin(searchSchema, { clientId, q, tag, page, owner, leads });
     // The function returns one row more than the page: it tells whether another page follows.
     const { data: rows, error } = await supabase.rpc("search_contacts", {
       p_client_id: data.clientId,
@@ -115,6 +119,12 @@ export async function searchContacts(
       p_page: data.page,
       p_owner: data.owner === "" || data.owner === NO_OWNER ? undefined : data.owner,
       p_no_owner: data.owner === NO_OWNER,
+      ...(data.leads && {
+        p_leads_from: data.leads.from,
+        p_leads_to: data.leads.to,
+        ...(data.leads.sourceKey && { p_source_key: data.leads.sourceKey }),
+        p_no_source: data.leads.noSource,
+      }),
     });
     // Code only: an error message can echo the arguments, which hold the search text, and that must not reach the log.
     if (error) throw dbFailure({ code: error.code }, "search the contacts");

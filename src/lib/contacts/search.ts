@@ -8,6 +8,11 @@ export const TAG_FILTER = /^[^,{}"\\]{1,50}$/;
 // ownerId: the owner's user id (Task 86), named from the client's team by the table.
 export type ContactListRow = { id: number; name: string; email: string | null; phone: string; source: string | null; tags: string[]; ownerId: string | null };
 
+// The leads filter of the contacts list (engine Task 91, from the Results page): the contacts that came in as leads in [from, to), of one
+// source (its key: the first 16 hex of the SHA-256 of the trimmed source, never the words) or with none.
+export type LeadsFilter = { from: string; to: string; sourceKey: string | null; noSource: boolean };
+export const SOURCE_KEY = /^[0-9a-f]{16}$/;
+
 // The owner filter of the contacts list (Task 86): blank is anyone's, "none" no owner, else one person's user id.
 export const NO_OWNER = "none";
 

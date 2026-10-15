@@ -4,7 +4,7 @@
 // a step, and no step function stays open across a provider call. A round that claims, starts and polls nothing ends the tick.
 // Not "server-only": the route and the integration tests import it. Service-role access is through scopedDb, one per run's or polled
 // connection's client, except the cross-client claim functions (ruling 53: engine_match_round, engine_fire_schedules, engine_claim_polls,
-// engine_claim, engine_due_alerts, signing_due_reminders, engine_claim_client_messages, signing_bulk_claim, invoice_send_claim) and the read of the run's
+// engine_claim, engine_due_alerts, signing_due_reminders, engine_claim_client_messages, signing_bulk_claim, invoice_send_claim, results_email_claim) and the read of the run's
 // client's own row by its id
 // (tests/unit/admin-client-guard.test.ts pins this list).
 import type Anthropic from "@anthropic-ai/sdk";
@@ -23,6 +23,7 @@ import { emailSenderFor } from "@/lib/connectors/email";
 import { remindSigner, sendBulkItem } from "@/lib/signing/mail";
 import { sendClientMessage } from "@/lib/connectors/client-messages";
 import { sendIssuedInvoice } from "@/lib/payments/send";
+import { outcomeCode, sendResultsEmail } from "@/lib/results/email";
 import { type SafePost, safePost } from "./net";
 import { POLL_BATCH, POLL_MIN_BUDGET_MS, pollSpec } from "./polls";
 import { publishErrors, RUN_CHECKS } from "./publish-check";
@@ -42,6 +43,7 @@ export const BULK_BATCH = 20; // bulk-send items claimed per tick [A] (Task 87)
 const BULK_MS = 1_000; // the budget one bulk-send item is given [A]
 export const INVOICE_SEND_BATCH = 10; // repeating invoices sent per tick [A] (Task 35)
 const INVOICE_SEND_TRIES = 3; // [A] claims of one invoice that end with no outcome before its owners are told to send it
+export const RESULTS_EMAIL_BATCH = 10; // monthly results emails claimed per tick [A] (Task 91)
 
 // The senders. Each connector task defines the interface it first needs: EmailSender lives in src/lib/connectors/email.ts (Task 21),
 // SmsSender in src/lib/connectors/sms.ts (Task 27). A sender given here (tests) replaces the client's own.
@@ -83,10 +85,11 @@ async function readVersion(db: ScopedDb, id: number): Promise<Version | null> {
   return { def: parsed.def, number: data.version };
 }
 
-async function readClient(admin: SupabaseClient<Database>, db: ScopedDb, clientId: number): Promise<ClientFacts & { demo: boolean }> {
+type ReadClient = ClientFacts & { demo: boolean; agencyName: string; alertClientId: number | null };
+async function readClient(admin: SupabaseClient<Database>, db: ScopedDb, clientId: number): Promise<ReadClient> {
   // clients has no client_id column for scopedDb to filter on: this reads the run's own client by its id, and nothing else
   const [client, location, settings] = await Promise.all([
-    admin.from("clients").select("name, timezone, booking_url, review_url, pack_key, agencies!clients_agency_id_fkey(is_demo)").eq("id", clientId).single(),
+    admin.from("clients").select("name, timezone, booking_url, review_url, pack_key, agencies!clients_agency_id_fkey(name, is_demo, alert_client_id)").eq("id", clientId).single(),
     db.select("locations", "phone, address").order("id").limit(1).maybeSingle(),
     db.select("messaging_settings", "*").maybeSingle(),
   ]);
@@ -103,6 +106,8 @@ async function readClient(admin: SupabaseClient<Database>, db: ScopedDb, clientI
     location: location.data ?? null,
     settings: (settings.data as Tables<"messaging_settings"> | null) ?? null,
     demo: row.agencies?.is_demo === true,
+    agencyName: row.agencies?.name ?? "",
+    alertClientId: row.agencies?.alert_client_id ?? null, // the client whose email account sends the agency's own mail (Task 21)
   };
 }
 
@@ -117,7 +122,7 @@ const once = <K, V>(cache: Map<K, Promise<V>>, key: K, load: () => Promise<V>): 
 export async function runEngine(deps: EngineDeps): Promise<{ events: number; started: number; steps: number; stalled: number }> {
   const { admin, now = Date.now, random = Math.random, budgetMs = ENGINE_BUDGET_MS, providers = {}, post = safePost, log = console, alertEmails } = deps;
   const deadline = Date.now() + budgetMs; // wall time, whatever `now` says
-  const clients = new Map<number, Promise<ClientFacts & { demo: boolean }>>(); // read once per client per tick
+  const clients = new Map<number, Promise<ReadClient>>(); // read once per client per tick
   const versions = new Map<number, Promise<Version | null>>(); // parsed once per version per tick
   const totals = { events: 0, started: 0, steps: 0, stalled: 0 };
 
@@ -198,6 +203,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
   if (Date.now() < deadline) await bulkSends();
   if (Date.now() < deadline) await invoiceSends();
   if (alertEmails) await alerts(alertEmails);
+  if (alertEmails && Date.now() < deadline) await resultsEmails(alertEmails);
   return totals;
 
   // Funding and credit-repair client messages (Task 72): the due ones claimed across clients (a 120 s lease each), then each sent through
@@ -361,6 +367,49 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
         for (const to of addresses) await sender.send({ clientId: alert.alert_client_id, to, subject, body });
       } catch (error) {
         log.error("engine: an alert was not sent", { code: failureCode(error), ...ids });
+      }
+    }
+  }
+  // The monthly results email (Task 91, EN224): the rows private.results_email_sweep queued (one per owner, client and month) claimed across
+  // clients with a 5-minute lease each (results_email_claim), then each sent through the email account of the client its agency chose for
+  // its alerts (none, or a demo agency: skipped NO_SENDER, the page says so) to the owner's address from the auth admin API (never logged).
+  // Sent, or skipped with why; a failure is tried again in 15 minutes and fails after 3 tries (results_email_done). A row past the deadline
+  // waits for its lease to run out. One email never fails the tick; logs are codes and ids.
+  async function resultsEmails(emailsOf: (userIds: string[]) => Promise<string[]>) {
+    let due: { client_id: number; user_id: string; month: string; tries: number }[];
+    try {
+      due = await rows(admin.rpc("results_email_claim", { p_limit: RESULTS_EMAIL_BATCH }), "claim the results emails");
+    } catch (error) {
+      return log.error("engine: results emails could not be claimed", { code: failureCode(error) });
+    }
+    for (const row of due) {
+      if (Date.now() >= deadline) break; // the rest wait for their lease to run out
+      const db = scopedDb(admin, row.client_id);
+      const ids = { clientId: row.client_id, month: row.month };
+      const done = async (outcome: "sent" | "skipped" | "retry", code?: string) => {
+        const { error } = await db.rpc("results_email_done", { p_user_id: row.user_id, p_month: row.month, p_outcome: outcome, ...(code && { p_code: outcomeCode(code) }) });
+        if (error) log.error("engine: a results email outcome was not recorded", { code: `DB_${error.code}`, ...ids });
+      };
+      try {
+        const client = await once(clients, row.client_id, () => readClient(admin, db, row.client_id));
+        const from = client.demo || client.alertClientId === null ? null : client.alertClientId;
+        const sending = from === null ? null : scopedDb(admin, from);
+        const facts = sending && from !== null ? await once(clients, from, () => readClient(admin, sending, from)) : null;
+        const sender = sending && facts && !facts.demo ? (providers.email ?? emailSenderFor(sending, facts.settings)) : null;
+        const [to = null] = sender ? await emailsOf([row.user_id]) : [];
+        const sent = await sendResultsEmail({
+          db,
+          sender,
+          senderClientId: from,
+          to,
+          userId: row.user_id,
+          month: row.month,
+          client: { id: row.client_id, name: client.name, packKey: client.packKey, agencyName: client.agencyName },
+        });
+        await done(sent.outcome, sent.code);
+      } catch (error) {
+        log.error("engine: a results email was not sent", { code: failureCode(error), ...ids });
+        await done("retry", failureCode(error));
       }
     }
   }

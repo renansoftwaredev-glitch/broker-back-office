@@ -9,7 +9,7 @@ describe("clientMenu", () => {
   it("holds only the client's jobs, grouped by job, in the order of the day", () => {
     const groups = clientMenu(7, { funding: false });
     expect(groups.map((g) => g.label)).toEqual([null, "Customers", "Automate", "Get paid"]);
-    expect(labels(groups)).toEqual(["Home", "Contacts", "Deals", "Reviews", "Workflows", "Approvals", "Payments", "Documents"]);
+    expect(labels(groups)).toEqual(["Home", "Results", "Contacts", "Deals", "Reviews", "Workflows", "Approvals", "Payments", "Documents"]);
     expect(clientFooter(7).map((i) => i.label)).toEqual(["Settings", "Agency HQ"]);
   });
   it("adds the funding group on a funding client, its hub items gated by the plan", () => {

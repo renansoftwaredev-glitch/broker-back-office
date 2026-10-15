@@ -6,7 +6,7 @@ import { FormError, TextField } from "@/components/text-field";
 import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
 import { searchContacts } from "@/lib/actions/contacts";
-import type { ContactListRow } from "@/lib/contacts/search";
+import type { ContactListRow, LeadsFilter } from "@/lib/contacts/search";
 
 type Shown = { q: string; page: number; contacts: ContactListRow[]; hasMore: boolean };
 
@@ -21,6 +21,7 @@ export function ContactList({
   clientId,
   tag,
   owner = "",
+  leads = null,
   owners,
   canSearch,
   focusSearch = false,
@@ -30,6 +31,7 @@ export function ContactList({
   clientId: number;
   tag: string;
   owner?: string; // the owner filter the search applies too: blank, NO_OWNER or a user id (Task 86)
+  leads?: LeadsFilter | null; // the leads filter the search applies too (engine Task 91)
   owners: Record<string, string>; // each owner's email by user id, for the Owner column
   canSearch: boolean;
   focusSearch?: boolean; // the search field takes focus when the page opens
@@ -40,7 +42,7 @@ export function ContactList({
   const [shown, setShown] = useState<Shown | null>(null);
 
   async function run(q: string, page: number) {
-    const data = await submit(() => searchContacts(clientId, q, tag, page, owner));
+    const data = await submit(() => searchContacts(clientId, q, tag, page, owner, leads));
     if (data) setShown({ q, page, ...data });
   }
 
