@@ -9,7 +9,7 @@ import { AUDIT_LABELS, auditLabel, SETTINGS_ACTION } from "@/lib/audit/labels";
 const CODES = [
   "member.invited", "member.role_changed", "member.assignments_changed", "member.removed", "ghl.connection_saved",
   "client.created", "client.updated", "client.deleted", "client.delete", "client.restore",
-  ...["field_definitions", "pipelines", "pipeline_stages", "locations", "client_billing", "client_closed_days", "messaging_settings", "signing_templates", "signing_fields"].flatMap((table) =>
+  ...["field_definitions", "pipelines", "pipeline_stages", "locations", "client_billing", "client_closed_days", "messaging_settings", "signing_templates", "signing_fields", "scoring_rules"].flatMap((table) =>
     ["insert", "update", "delete"].map((op) => `settings.${table}.${op}`),
   ),
   "settings.agency_offer.insert", "settings.agency_offer.update",
@@ -117,8 +117,15 @@ test("plan actions read in words", () => {
 
 test("a code without a label shows as itself, and the Settings area is settings, client, ghl and connection", () => {
   expect(auditLabel("grant.created")).toBe("grant.created");
-  expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(37); // Task 85b: signing templates and their fields, 3 each
+  expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(40); // Task 85b: signing templates and their fields, 3 each; Task 71: scoring rules, 3
   expect(SETTINGS_ACTION.test("connection.connected")).toBe(true); // engine Task 20: connecting Google (provider only)
   expect(auditLabel("connection.connected")).toBe("Connected an outside account");
   expect(SETTINGS_ACTION.test("member.removed")).toBe(false);
+});
+
+// Task 71 fix round 1 (M1): a scoring rule's change reads in words
+test("scoring rule changes read in words", () => {
+  expect(auditLabel("settings.scoring_rules.insert")).toBe("Added a scoring rule");
+  expect(auditLabel("settings.scoring_rules.update")).toBe("Changed a scoring rule");
+  expect(auditLabel("settings.scoring_rules.delete")).toBe("Deleted a scoring rule");
 });

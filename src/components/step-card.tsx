@@ -17,6 +17,7 @@ import { type ConnectorKey, type DescribeNames, OPTION_WORDS, type ParamField, t
 import { equalShares, SPLIT_PATHS, SPLIT_TOTAL_WORDS, splitNoun } from "@/lib/automation/split";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
 import { dollarsText, formatMoney, toCents } from "@/lib/money";
+import { scoreFilterNote } from "@/lib/automation/scoring";
 import type { SegmentFilter } from "@/lib/segments/schema";
 import { addDays, isoToWallClock as wallClock, localDate, wallClockToIso } from "@/lib/time";
 
@@ -642,8 +643,8 @@ function withOp(condition: FilterCondition, op: FilterCondition["op"]): FilterCo
 
 // `fields`: the client's custom fields when used outside the builder (Task 87's bulk send), else the builder's own
 export function FilterRows({
-  id, legend, filter, onChange, fields: own,
-}: { id: string; legend: string; filter: SegmentFilter | undefined; onChange: (filter: SegmentFilter | undefined) => void; fields?: BuilderOptions["fields"] }) {
+  id, legend, filter, onChange, fields: own, trigger,
+}: { id: string; legend: string; filter: SegmentFilter | undefined; onChange: (filter: SegmentFilter | undefined) => void; fields?: BuilderOptions["fields"]; trigger?: string }) {
   const builder = useContext(BuilderContext);
   const options = { fields: own ?? builder?.options.fields ?? [] };
   const conditions = filter?.all ?? [];
@@ -664,6 +665,7 @@ export function FilterRows({
       {conditions.length === 0 && <p className="meta">Everyone. Add a condition to narrow it down.</p>}
       {conditions.map((condition, i) => {
         const at = `${id}-c${i}`;
+        const note = scoreFilterNote(trigger, condition.field); // Task 71 fix round 1 (M5)
         return (
           <div key={i} className="flex flex-wrap items-end gap-2 rounded-md border p-2">
             <SelectField id={`${at}-field`} label={`Condition ${i + 1}: field`} value={condition.field} onChange={(event) => change(i, withOp({ ...condition, field: event.target.value }, filterOps(event.target.value)[0]!))}>
@@ -682,6 +684,7 @@ export function FilterRows({
             <Button type="button" variant="outline" size="sm" onClick={() => save(conditions.filter((_, j) => j !== i))}>
               Remove<span className="sr-only"> condition {i + 1}</span>
             </Button>
+            {note && <p className="meta basis-full">{note}</p>}
           </div>
         );
       })}

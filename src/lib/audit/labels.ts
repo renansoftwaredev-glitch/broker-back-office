@@ -18,6 +18,8 @@ const SETTINGS = {
   // Documents & Contracts templates (engine Task 85b): a template's create, change and archive, and its fields (M18)
   signing_templates: "a signing template",
   signing_fields: "a field of a signing template",
+  // lead scoring (engine Task 71): a scoring rule's add, change and delete
+  scoring_rules: "a scoring rule",
 } as const;
 const VERBS = { insert: "Added", update: "Changed", delete: "Deleted" } as const;
 

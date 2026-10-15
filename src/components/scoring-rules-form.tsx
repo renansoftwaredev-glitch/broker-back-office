@@ -7,7 +7,7 @@ import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveScoringRules, startSuggestedRules } from "@/lib/actions/scoring";
-import { ruleSentence, SCORING_KINDS, type ScoringKind, scoringDoes, SUGGESTED_SCORING_RULES } from "@/lib/automation/scoring";
+import { pointsOf, ruleSentence, SCORING_KINDS, type ScoringKind, scoringDoes, SUGGESTED_SCORING_RULES } from "@/lib/automation/scoring";
 
 // Settings → Scoring (Task 71): every event a rule may score, each as a sentence ("When someone pays, add 20 points.") with its points and
 // an on/off switch, saved together. Owners and admins edit; staff read the sentences. With no rule yet, one click starts the suggested ones.
@@ -94,13 +94,16 @@ function RulesForm({ clientId, byKind }: { clientId: number; byKind: Map<string,
     // a rule with no points is not saved; one switched on needs them (the server says which, by the kinds sent)
     const sent = SCORING_KINDS.filter((kind) => drafts[kind].enabled || drafts[kind].points.trim() !== "");
     const local: Partial<Record<ScoringKind, string>> = {};
-    for (const kind of sent) if (drafts[kind].points.trim() === "") local[kind] = "Enter the points, or switch it off";
+    for (const kind of sent) {
+      if (drafts[kind].points.trim() === "") local[kind] = "Enter the points, or switch it off";
+      else if (pointsOf(drafts[kind].sign, drafts[kind].points) === null) local[kind] = "Enter a whole number from 1 to 100, with no sign. Choose add or take away.";
+    }
     setErrors(local);
     if (Object.keys(local).length > 0) {
       formRef.current?.querySelector<HTMLElement>(`#points-${SCORING_KINDS.indexOf(Object.keys(local)[0] as ScoringKind)}`)?.focus();
       return;
     }
-    const rules = sent.map((kind) => ({ event_kind: kind, points: (drafts[kind].sign === "take" ? -1 : 1) * Number(drafts[kind].points), enabled: drafts[kind].enabled }));
+    const rules = sent.map((kind) => ({ event_kind: kind, points: pointsOf(drafts[kind].sign, drafts[kind].points)!, enabled: drafts[kind].enabled }));
     const saved = await submit(() => saveScoringRules({ client_id: clientId, rules }));
     if (!saved) return;
     setStatus("Saved. The rules count events from now on.");
@@ -146,7 +149,6 @@ function RulesForm({ clientId, byKind }: { clientId: number; byKind: Map<string,
                         inputMode="numeric"
                         autoComplete="off"
                         value={draft.points}
-                        placeholder="0"
                         aria-invalid={message ? true : undefined}
                         aria-describedby={message ? `points-${i}-error` : undefined}
                         onChange={(event) => set(kind, { points: event.target.value })}

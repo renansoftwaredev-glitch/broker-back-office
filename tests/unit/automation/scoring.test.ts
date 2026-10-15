@@ -70,3 +70,34 @@ describe("the score as a branch condition", () => {
     expect(describeWhen(hot, (field) => CONDITION_FIELDS.find((f) => f.key === field)?.label ?? field)).toBe("Score is at least 30");
   });
 });
+
+// Task 71 fix round 1
+describe("fix round 1", () => {
+  test("I1: the picker and the builder say it starts on every change, and how to start it once", async () => {
+    const { triggerPicks } = await import("@/lib/automation/trigger-picker");
+    const { triggerSpec } = await import("@/lib/automation/catalog");
+    expect(triggerPicks().find((p) => p.kind === "contact.score_changed")?.does).toBe(
+      "Their score goes up or down. Add a filter like Score is at least 50. It starts on every change, so set Runs again to Never to start once per contact.",
+    );
+    expect(triggerSpec("contact.score_changed")?.help).toBe("It starts on every change of score that passes its filter. To start once per contact, set Runs again to Never.");
+  });
+  test("I1: a new workflow started from it runs once per contact; others keep running again after the last run", async () => {
+    const { newReentry } = await import("@/lib/automation/trigger-picker");
+    expect(newReentry("contact.score_changed")).toBe("never");
+    expect(newReentry("lead.received")).toBe("after_end");
+  });
+  test("M3: points are a whole number without a sign; add or take away gives the sign", async () => {
+    const { pointsOf } = await import("@/lib/automation/scoring");
+    expect(pointsOf("add", "5")).toBe(5);
+    expect(pointsOf("take", "5")).toBe(-5);
+    expect(pointsOf("take", " 12 ")).toBe(-12);
+    for (const typed of ["-5", "+5", "2.5", "5a", "", " ", "0", "101"]) expect(pointsOf("take", typed), typed).toBeNull();
+  });
+  test("M5: a filter on the score of any other trigger says it reads the score from before the event", async () => {
+    const { scoreFilterNote } = await import("@/lib/automation/scoring");
+    expect(scoreFilterNote("payment.received", "score")).toBe("This reads the score from before this event. To act when the score reaches a number, use the trigger A score changes.");
+    expect(scoreFilterNote("contact.score_changed", "score")).toBeNull();
+    expect(scoreFilterNote("payment.received", "tags")).toBeNull();
+    expect(scoreFilterNote(undefined, "score")).toBeNull(); // a list of contacts (bulk add, bulk send) reads today's score
+  });
+});

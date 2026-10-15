@@ -567,6 +567,7 @@ const coreTriggers: TriggerSpec[] = [
     label: "Score changed",
     subjects: ["contact"],
     params: z.strictObject({}),
+    help: "It starts on every change of score that passes its filter. To start once per contact, set Runs again to Never.",
     fields: [],
     describe: () => "A contact's score changes",
   }),

@@ -75,6 +75,12 @@ test("creating a workflow with a chosen trigger starts it from that trigger, nam
   const scheduled = fake.one("workflows.insert").payload as { draft: unknown };
   expect(scheduled).toMatchObject({ name: "On a schedule", draft: { triggers: [{ kind: "schedule", params: { daily_at: "09:00" } }], settings: { subject: "client" } } });
   expect(parseDefinition(scheduled.draft, "draft").ok).toBe(true);
+  expect(scheduled).toMatchObject({ draft: { settings: { reentry: "after_end" } } });
+  // Task 71 fix round 1 (I1): "A score changes" starts on every change, so a new workflow from it runs once per contact
+  fake.reset();
+  fake.ok("workflows.insert", [{ id: 16 }]);
+  await createWorkflow({ client_id: 7, trigger_kind: "contact.score_changed" });
+  expect(fake.one("workflows.insert").payload).toMatchObject({ name: "When a score changes", draft: { settings: { subject: "contact", reentry: "never" } } });
   // a kind the catalog does not have is refused before any write
   fake.reset();
   expect(await createWorkflow({ client_id: 7, trigger_kind: "contact.deleted" })).toMatchObject({ ok: false });

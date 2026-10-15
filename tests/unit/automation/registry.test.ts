@@ -155,7 +155,7 @@ test("records change only our own data (internal delivery) and every spec names 
   // Task 31b (EN183): the review is the run's subject, so each review gets its own run, and the builder says so
   expect(triggerSpec("review.received")).toMatchObject({ connector: "google", subjects: ["review"], vars: ["review_id"] });
   expect(triggerSpec("review.received")?.help).toBe("Each new review starts its own run, so reviews that come in together each get one.");
-  expect(TRIGGERS.filter((spec) => spec.help).map((spec) => spec.kind)).toEqual(["review.received"]);
+  expect(TRIGGERS.filter((spec) => spec.help).map((spec) => spec.kind).sort()).toEqual(["contact.score_changed", "review.received"]); // Task 71 fix round 1 (I1)
   for (const spec of TRIGGERS) {
     expect(CONNECTOR_KEYS).toContain(spec.connector);
     expect(spec.subjects.length).toBeGreaterThan(0);

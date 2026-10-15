@@ -60,6 +60,9 @@ test.describe.serial("lead scoring", () => {
     await expect(rules.getByLabel("Points when someone clicks a link", { exact: true })).toHaveValue("5");
     await expect(rules.getByRole("switch", { name: "Score when someone pays" })).toHaveAttribute("aria-checked", "true");
     await expect(rules.getByRole("switch", { name: "Score when someone replies" })).toHaveAttribute("aria-checked", "false");
+    // fix round 1 (M4): a rule with no points shows an empty box, not a grey 0
+    await expect(rules.getByLabel("Points when someone leaves a review", { exact: true })).toHaveValue("");
+    await expect(rules.getByLabel("Points when someone leaves a review", { exact: true })).not.toHaveAttribute("placeholder");
 
     // a rule switched on needs points; then replies take 5 away, saved with the rest
     await rules.getByRole("switch", { name: "Score when someone replies" }).click();
@@ -67,6 +70,11 @@ test.describe.serial("lead scoring", () => {
     await expect(rules.getByLabel("Points when someone replies", { exact: true })).toBeFocused();
     await expect(rules.getByText("Enter the points, or switch it off")).toBeVisible();
     await rules.getByLabel("Add or take away points when someone replies", { exact: true }).selectOption("take");
+    // fix round 1 (M3): a sign typed in the box is refused in words, never saved as the opposite
+    await rules.getByLabel("Points when someone replies", { exact: true }).fill("-5");
+    await rules.getByRole("button", { name: "Save rules" }).click();
+    await expect(rules.getByText("Enter a whole number from 1 to 100, with no sign. Choose add or take away.")).toBeVisible();
+    await expect(rules.getByLabel("Points when someone replies", { exact: true })).toBeFocused();
     await rules.getByLabel("Points when someone replies", { exact: true }).fill("5");
     await rules.getByRole("button", { name: "Save rules" }).click();
     await expect(rules.getByRole("status")).toHaveText("Saved. The rules count events from now on.");

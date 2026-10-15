@@ -12,7 +12,7 @@ import { galleryFor, galleryFrom, latestPacks, WORKFLOW_KEY } from "@/lib/automa
 import { clientFacts } from "@/lib/automation/load";
 import { connectionProviders, neededConnectors } from "@/lib/automation/needs";
 import { publishErrors } from "@/lib/automation/publish-check";
-import { newTriggerParams, triggerWorkflowName } from "@/lib/automation/trigger-picker";
+import { newReentry, newTriggerParams, triggerWorkflowName } from "@/lib/automation/trigger-picker";
 import { describeNames } from "@/lib/automation/registry";
 import { type GateDecision, simulateRun, type TestStep } from "@/lib/automation/test-run";
 import { STATUS_ONLY_REFUSED } from "@/lib/connectors/webhooks/spec";
@@ -106,7 +106,7 @@ export async function createWorkflow(input: { client_id: number; name?: string; 
     const draft: WorkflowDefinition = fitSubject({
       schema: 1,
       triggers: [{ id: newTriggerId(), kind: data.trigger_kind, params: newTriggerParams(data.trigger_kind) }],
-      settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+      settings: { subject: "contact", reentry: newReentry(data.trigger_kind), stop_on_reply: false, pause_on_closed_days: false },
       goals: [],
       nodes: [],
     });

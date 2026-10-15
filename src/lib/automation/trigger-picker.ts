@@ -16,7 +16,7 @@ const PICKS: Record<string, Pick> = {
   "contact.created": { group: "Contacts", title: "A contact is added", does: "Any way a contact gets in: by hand, an import or a new lead", also: "new person customer", top: true },
   "contact.tag_added": { group: "Contacts", title: "A tag is added", does: "For example, tagged “maintenance plan”", also: "label", top: true },
   "contact.tag_removed": { group: "Contacts", title: "A tag is removed", does: "A tag comes off a contact", also: "label" },
-  "contact.score_changed": { group: "Contacts", title: "A score changes", does: "Their score goes up or down. Add a filter like Score is at least 50", also: "lead scoring points hot engaged" },
+  "contact.score_changed": { group: "Contacts", title: "A score changes", does: "Their score goes up or down. Add a filter like Score is at least 50. It starts on every change, so set Runs again to Never to start once per contact.", also: "lead scoring points hot engaged" },
   "referral.received": { group: "Contacts", title: "A partner sends a referral", does: "A partner refers a business from their portal or their link", also: "affiliate partner referral broker" },
   "task.completed": { group: "Contacts", title: "A task is done", does: "Someone on the team marks a task as done", also: "to-do complete" },
   "opportunity.stage_entered": { group: "Deals", title: "A deal moves to a stage", does: "For example, moved to Won or Estimate sent", also: "pipeline opportunity won lost", top: true },
@@ -80,6 +80,10 @@ export function triggerWorkflowName(kind: string): string {
   const title = triggerPick(kind)?.title;
   return title ? `When ${/^[A-Z](?![A-Z])/.test(title) ? title.charAt(0).toLowerCase() + title.slice(1) : title}` : "New workflow";
 }
+
+/** How a new workflow of `kind` runs again (Task 71 fix round 1, I1): "A score changes" starts on every change of score that passes its
+ *  filter, so a workflow made from it runs once per contact; any other runs again after the last run ends. */
+export const newReentry = (kind: string): "never" | "after_end" => (kind === "contact.score_changed" ? "never" : "after_end");
 
 /** The params a new trigger of `kind` starts with: a schedule runs every day at 9:00 until it is changed; any other starts empty. */
 export const newTriggerParams = (kind: string): Record<string, unknown> => (kind === "schedule" ? { daily_at: "09:00" } : {});

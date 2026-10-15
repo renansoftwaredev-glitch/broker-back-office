@@ -1078,7 +1078,7 @@ function TriggerPanel({
           spec && <ParamFields id={id} fields={spec.fields} params={params} where="trigger" onChange={(next) => onChange({ ...trigger, params: next })} />
         )}
         {spec?.subjects.includes("contact") && (
-          <FilterRows id={`${id}-filter`} legend="Only for contacts who…" filter={trigger.filter} onChange={(filter) => onChange(withFilter(trigger, filter))} />
+          <FilterRows id={`${id}-filter`} legend="Only for contacts who…" filter={trigger.filter} trigger={trigger.kind} onChange={(filter) => onChange(withFilter(trigger, filter))} />
         )}
       </div>
       <div className="sticky bottom-0 mt-auto flex flex-wrap items-center justify-between gap-2 border-t bg-card px-5 py-3.5">

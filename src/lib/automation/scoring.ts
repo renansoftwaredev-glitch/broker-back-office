@@ -41,6 +41,21 @@ export function reasonWords(event: { event_kind: string; points: number }): stri
   return `${sign}${Math.abs(event.points)} ${known(event.event_kind) ? WORDS[event.event_kind].did : "for an event that is no longer scored"}`;
 }
 
+/** The points a rule's row means: a whole number typed without a sign, made negative by "take away"; null for anything else ("-5",
+ *  "2.5", blank). Fix round 1 (M3): a typed "-5" with "take away" no longer saves +5. */
+export function pointsOf(sign: "add" | "take", typed: string): number | null {
+  const text = typed.trim();
+  const n = /^\d{1,3}$/.test(text) ? Number(text) : 0;
+  return n >= 1 && n <= 100 ? (sign === "take" ? -n : n) : null;
+}
+
+/** The note under a trigger filter on the score (fix round 1, M5): the matcher checks the filter before the event's own points count, so
+ *  any trigger but "A score changes" reads the score from before the event. A list of contacts (no trigger) reads today's score. */
+export function scoreFilterNote(trigger: string | undefined, field: string): string | null {
+  if (field !== "score" || trigger === undefined || trigger === "contact.score_changed") return null;
+  return "This reads the score from before this event. To act when the score reaches a number, use the trigger A score changes.";
+}
+
 const POINTS = "Enter whole points from -100 to 100, not 0";
 /** saveScoringRules' input: every rule in one save, each kind once. */
 export const scoringRulesSchema = z.strictObject({
