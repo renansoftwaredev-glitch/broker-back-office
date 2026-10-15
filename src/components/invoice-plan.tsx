@@ -121,6 +121,9 @@ export function PlanFields({ plan, onChange, totalCents, firstDue, repeatAmounts
   const split = plan.kind === "split" ? splitPreview(plan, totalCents) : null;
   const repeat = plan.kind === "repeat" ? repeatPreview(plan, firstDue, repeatAmounts, coupon) : null;
   const error = (key: string) => fieldErrors[`plan.${key}`] ?? null;
+  // review M-6: the field the split's problem is about points to it (aria-describedby) and is marked invalid
+  const problemOf = split?.problem ? (/deposit/i.test(split.problem) ? "deposit" : /days between/i.test(split.problem) ? "every" : /due date/i.test(split.problem) ? "first" : "count") : null;
+  const named = (field: "deposit" | "count" | "first" | "every") => (problemOf === field ? "plan-problem" : undefined);
   return (
     <fieldset className="flex min-w-0 flex-col gap-3">
       <legend className="mb-1.5 text-sm font-medium">How it is paid</legend>
@@ -141,14 +144,14 @@ export function PlanFields({ plan, onChange, totalCents, firstDue, repeatAmounts
           </label>
           <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-[minmax(0,7rem)_minmax(0,9rem)_minmax(0,11rem)_minmax(0,8rem)]">
             {plan.deposit && (
-              <TextField label="Deposit (%)" id="plan-deposit" inputMode="decimal" autoComplete="off" value={plan.depositPct} onChange={(e) => onChange({ depositPct: e.target.value })} error={error("deposit")} />
+              <TextField label="Deposit (%)" id="plan-deposit" inputMode="decimal" autoComplete="off" value={plan.depositPct} onChange={(e) => onChange({ depositPct: e.target.value })} error={error("deposit")} errorId={named("deposit")} />
             )}
-            <TextField label={plan.deposit ? "Payments after it" : "Number of payments"} id="plan-count" inputMode="numeric" autoComplete="off" value={plan.count} onChange={(e) => onChange({ count: e.target.value })} error={error("count")} />
-            <TextField label={plan.deposit ? "Deposit due" : "First payment due"} id="plan-first-due" type="date" value={plan.firstDue} onChange={(e) => onChange({ firstDue: e.target.value })} error={error("first_due")} />
-            <TextField label="Days between" id="plan-every" inputMode="numeric" autoComplete="off" value={plan.everyDays} onChange={(e) => onChange({ everyDays: e.target.value })} error={error("every_days")} />
+            <TextField label={plan.deposit ? "Payments after it" : "Number of payments"} id="plan-count" inputMode="numeric" autoComplete="off" value={plan.count} onChange={(e) => onChange({ count: e.target.value })} error={error("count")} errorId={named("count")} />
+            <TextField label={plan.deposit ? "Deposit due" : "First payment due"} id="plan-first-due" type="date" value={plan.firstDue} onChange={(e) => onChange({ firstDue: e.target.value })} error={error("first_due")} errorId={named("first")} />
+            <TextField label="Days between" id="plan-every" inputMode="numeric" autoComplete="off" value={plan.everyDays} onChange={(e) => onChange({ everyDays: e.target.value })} error={error("every_days")} errorId={named("every")} />
           </div>
           {split.problem ? (
-            <p role="status" className="text-sm text-destructive">
+            <p id="plan-problem" role="status" className="text-sm text-destructive">
               {split.problem}
             </p>
           ) : (

@@ -138,7 +138,7 @@ function requestId(invoiceId: number): string {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${(8 | (parseInt(h[16]!, 16) & 3)).toString(16)}${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 
-export type IssuedSend = { outcome: "sent" | "failed" | "held"; code?: string; until?: string };
+export type IssuedSend = { outcome: "sent" | "failed" | "held" | "dropped"; code?: string; until?: string }; // dropped: voided before it went
 
 /**
  * Trifecta's own send of a repeating invoice's next one (Task 35; the engine tick claims it from private.invoice_send_queue): by email,
@@ -155,7 +155,8 @@ export async function sendIssuedInvoice(
   const { data, error } = await db.select("invoices", SEND_COLUMNS).eq("id", invoiceId).maybeSingle();
   if (error) throw new DbError("read the invoice", error.code);
   const invoice = data as SendableInvoice | null;
-  if (!invoice || invoice.kind !== "invoice" || invoice.status === "void" || invoice.contact_id === null) return { outcome: "failed", code: "NO_INVOICE" };
+  if (invoice?.status === "void") return { outcome: "dropped", code: "VOIDED" }; // review M-5: voided meanwhile, nothing to send or tell
+  if (!invoice || invoice.kind !== "invoice" || invoice.contact_id === null) return { outcome: "failed", code: "NO_INVOICE" };
   if (invoice.sent_at) return { outcome: "sent" }; // a member sent it meanwhile
   const { data: person, error: personError } = await db.select("contacts", "first_name, last_name, email").eq("id", invoice.contact_id).maybeSingle();
   if (personError) throw new DbError("read the contact", personError.code);

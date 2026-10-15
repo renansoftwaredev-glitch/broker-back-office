@@ -9,13 +9,14 @@ import { BUSINESS_CREDIT, TIER2_STAGE, tier2Lock, verifiedCount } from "@/lib/fu
 import { amountFieldType, type CalcOp, calculate, isCalcType } from "./calc";
 import type { ChecklistItem } from "@/lib/packs/schema";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { isStatusOnly } from "./content";
 import { DbError } from "./errors";
 
 export type Effect = { kind: string } & { [key: string]: Json | undefined };
 
 // What loadRecord found: the client's zone (due dates), the deal's stage and its checklist, a field value in its stored form, the other
 // workflow's id, and for a calculation the value it read (engine_effect writes the result only while the field still holds it).
-export type EffectRecord = { timezone: string; stage?: { id: number; items: ChecklistItem[] }; value?: Json; workflowId?: number; workflowName?: string; expect?: Json };
+export type EffectRecord = { timezone: string; stage?: { id: number; items: ChecklistItem[] }; value?: Json; workflowId?: number; workflowName?: string; expect?: Json; balance?: number | null };
 
 const HOUR = 3_600_000;
 const dbError = (what: string, error: { code?: string }) => new DbError(what, error.code);
@@ -39,7 +40,7 @@ export function buildEffect(kind: string, params: Record<string, unknown>, recor
     case "move_stage":
       return { kind: "stage_move", pipeline_key: p.pipeline_key, stage_key: p.stage_key };
     case "create_deal":
-      return { kind: "deal_create", name: p.name, pipeline_key: p.pipeline_key, stage_key: p.stage_key, value_cents: p.value_cents };
+      return { kind: "deal_create", name: p.name, pipeline_key: p.pipeline_key, stage_key: p.stage_key, value_cents: p.value === "deal_balance" ? (record.balance ?? undefined) : p.value_cents };
     case "assign_owner":
       // turns: the next person is picked inside engine_apply, under the run's lease, so one step key picks once (Task 68)
       return p.mode === "rotate" ? { kind: "owner_rotate", users: p.users, only_unassigned: p.only_unassigned } : { kind: "owner_assign", user_id: p.user_id };
@@ -95,6 +96,21 @@ export async function loadRecord(
   }
 
   if (kind === "calc") return loadCalc(db, run, params, record);
+
+  // Task 35 review I-3: a new deal valued at what is left to pay on the run's deal (its value less what its invoices collected, never below
+  // 0). A status-only client's deals never carry paid amounts (EN159), so its new deal gets no value.
+  if (kind === "create_deal" && params.value === "deal_balance") {
+    if (run.subject_type !== "opportunity" || isStatusOnly(client.packKey)) return { ok: true, record: { ...record, balance: null } };
+    const [deal, invoices] = await Promise.all([
+      db.select("opportunities", "value_cents").eq("id", run.subject_id).maybeSingle(),
+      db.select("invoices", "amount_paid_cents").eq("opportunity_id", run.subject_id).neq("status", "void"),
+    ]);
+    if (deal.error) throw dbError("read the deal", deal.error);
+    if (invoices.error) throw dbError("read the deal's invoices", invoices.error);
+    const value = (deal.data as { value_cents: number | null } | null)?.value_cents ?? null;
+    const collected = ((invoices.data ?? []) as { amount_paid_cents: number }[]).reduce((sum, i) => sum + i.amount_paid_cents, 0);
+    return { ok: true, record: { ...record, balance: value === null ? null : Math.max(value - collected, 0) } };
+  }
 
   if (kind === "set_field") {
     // as checkReferences does for a person's edit: a field the client defines, with a value of its type, stored in its stored form

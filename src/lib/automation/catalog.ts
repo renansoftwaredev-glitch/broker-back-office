@@ -371,8 +371,11 @@ const coreActions: ActionSpec[] = [
         pipeline_key: key("a pipeline").optional(),
         stage_key: key("a stage").optional(),
         value_cents: z.number().int("Use whole cents").min(0, "Use 0 or more").max(100_000_000_000, "That is too large").optional(),
+        // Task 35 review I-3: the run's deal's value less what its invoices collected (a job after its deposit)
+        value: z.literal("deal_balance", "Choose the deal's balance or leave it empty").optional(),
       })
-      .refine((p) => !p.stage_key || p.pipeline_key, { error: "A stage needs its pipeline", path: ["stage_key"] }),
+      .refine((p) => !p.stage_key || p.pipeline_key, { error: "A stage needs its pipeline", path: ["stage_key"] })
+      .refine((p) => p.value === undefined || p.value_cents === undefined, { error: "Use a value or the deal's balance, not both", path: ["value"] }),
     delivery: "internal",
     defaultOnFail: "stop",
     textFields: ["name"],
@@ -381,6 +384,7 @@ const coreActions: ActionSpec[] = [
       { key: "pipeline_key", label: "Pipeline (optional)", input: "stage", help: "Empty uses the client's first pipeline." },
       { key: "stage_key", label: "Stage (optional)", input: "stage", help: "Empty uses the pipeline's first stage." },
       { key: "value_cents", label: "Value in cents (optional)", input: "number" },
+      { key: "value", label: "Or its value from the deal (optional)", input: "select", options: ["deal_balance"], help: "What is left to pay on this run's deal: its value less what its invoices collected." },
     ],
     describe: ({ name, pipeline_key, stage_key }) => `Create the deal "${clip(name)}"${pipeline_key ? ` in the ${pipeline_key} pipeline` : ""}${stage_key ? `, stage ${stage_key}` : ""}`,
   }),

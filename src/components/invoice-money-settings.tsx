@@ -199,8 +199,9 @@ const couponWords = (c: CouponSummary) => {
   const each = c.limit_per_contact ? (c.limit_per_contact === 1 ? "once per customer" : `${c.limit_per_contact} times per customer`) : "no limit per customer";
   const dates = [c.starts_on && `from ${dayWords(c.starts_on)}`, c.ends_on && `until ${dayWords(c.ends_on)}`].filter(Boolean).join(" ");
   // Task 35: how long it lasts on a repeating invoice
-  const repeating = c.duration === "forever" ? "every repeating invoice" : c.duration === "months" ? `repeating invoices for ${c.duration_months} months` : "the first repeating invoice";
-  return { off, rest: [uses, each, dates, `on ${repeating}`].filter(Boolean).join(" · ") };
+  // review M-7: the control's own words
+  const repeating = c.duration === "forever" ? "every invoice" : c.duration === "months" ? `for ${c.duration_months} month${c.duration_months === 1 ? "" : "s"}` : "first invoice only";
+  return { off, rest: [uses, each, dates, `on a repeating invoice: ${repeating}`].filter(Boolean).join(" · ") };
 };
 
 export function CouponsCard({ clientId, coupons }: { clientId: number; coupons: CouponSummary[] }) {

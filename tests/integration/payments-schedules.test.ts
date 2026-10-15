@@ -252,8 +252,9 @@ test("a recurring invoice issues on its day and its reminder goes 3 days before 
   expect(linkIn(email.sent[0]!.body)).not.toBeNull();
 });
 
-test("a paid deposit puts the job on the Delivery board as Scheduled", async () => {
-  const c = await client("Deposit", "hvac");
+// A job-estimate client's Sales and Delivery pipelines, a deal in Sales, a fake link provider (each call recorded) and the fake email.
+async function jobShop(name: string, value: number) {
+  const c = await client(name, "hvac");
   const ana = await contact(c);
   const pipe = async (key: string, stages: [string, "open" | "won" | "lost"][]) => {
     const pipeline = ok(await admin.from("pipelines").insert({ client_id: c, key, name: key }).select("id").single(), "a pipeline").id;
@@ -264,18 +265,15 @@ test("a paid deposit puts the job on the Delivery board as Scheduled", async () 
     return { pipeline, stage: (k: string) => made.find((s) => s.key === k)!.id };
   };
   const sales = await pipe("sales", [["estimate_sent", "open"], ["won", "won"]]);
-  const delivery = await pipe("delivery", [["scheduled", "open"], ["completed", "open"], ["paid", "won"]]);
-  const job = ok(await admin.from("opportunities").insert({ client_id: c, pipeline_id: sales.pipeline, stage_id: sales.stage("estimate_sent"), contact_id: ana, name: "Furnace", value_cents: 500_000 }).select("id").single(), "a deal").id;
-  const template = loadAllPacks().find((p) => p.key === "hvac")!.workflows!.deposit_on_won!.definition as WorkflowDefinition;
-  const { workflowId } = await publishWorkflow(fx, { id: c }, template);
-
-  // a fake link provider (the step's one call), and the fake email
+  const delivery = await pipe("delivery", [["scheduled", "open"], ["completed", "open"], ["invoiced", "open"], ["paid", "won"]]);
+  const job = ok(await admin.from("opportunities").insert({ client_id: c, pipeline_id: sales.pipeline, stage_id: sales.stage("estimate_sent"), contact_id: ana, name: "Furnace", value_cents: value }).select("id").single(), "a deal").id;
   const links: { cents: number; key: string }[] = [];
   const provider: PaymentProvider = {
     key: "stripe",
     async createLink(_ctx, input, key) {
       links.push({ cents: input.amountCents, key });
-      return { providerInvoiceId: "plink_deposit", url: "https://pay.example.test/plink_deposit" };
+      const id = `plink_${links.length}`;
+      return { providerInvoiceId: id, url: `https://pay.example.test/${id}` };
     },
     async parseWebhook() {
       return null;
@@ -283,24 +281,98 @@ test("a paid deposit puts the job on the Delivery board as Scheduled", async () 
   };
   const payments: PaymentRegistry = { forClient: async () => provider };
   const email = fakeEmail();
+  const ticks = async (n = 2) => {
+    await drain();
+    for (let i = 0; i < n; i++) await tick({ providers: { email: email.sender, payments }, log: quiet });
+  };
+  const template = (key: "deposit_on_won" | "payment_link_on_complete") => loadAllPacks().find((p) => p.key === "hvac")!.workflows![key]!.definition as WorkflowDefinition;
+  const pay = (providerInvoiceId: string, cents: number) =>
+    scopedDb(admin, c).rpc("payment_record", { p_event: { provider: "stripe", type: "succeeded", providerPaymentId: sid("pi"), providerInvoiceId, amountCents: cents, method: "card", occurredAt: new Date().toISOString() } });
+  return { c, ana, sales, delivery, job, links, email, ticks, template, pay };
+}
 
-  ok(await admin.from("opportunities").update({ stage_id: sales.stage("won"), status: "won" }).eq("id", job).select("id"), "win the job");
-  await drain();
-  await tick({ providers: { email: email.sender, payments }, log: quiet });
-  await tick({ providers: { email: email.sender, payments }, log: quiet });
-  expect(links.map((l) => l.cents)).toEqual([150_000]); // 30% of $5,000.00
-  expect(email.sent.map((m) => m.body)).toEqual([expect.stringContaining("https://pay.example.test/plink_deposit")]);
+// Task 35 review I-3: the Delivery job carries what is left to pay (the deal's value less what it collected), so the completion link bills
+// the balance, never the deposit again.
+test("a $3,000 job with a paid 30% deposit is Scheduled at $2,100, and its completion link is $2,100", async () => {
+  const s = await jobShop("Deposit", 300_000);
+  const { workflowId } = await publishWorkflow(fx, { id: s.c }, s.template("deposit_on_won"));
+  await publishWorkflow(fx, { id: s.c }, s.template("payment_link_on_complete"));
+
+  ok(await admin.from("opportunities").update({ stage_id: s.sales.stage("won"), status: "won" }).eq("id", s.job).select("id"), "win the job");
+  await s.ticks();
+  expect(s.links.map((l) => l.cents)).toEqual([90_000]); // 30% of $3,000.00
+  expect(s.email.sent.map((m) => m.body)).toEqual([expect.stringContaining("https://pay.example.test/plink_1")]);
   expect(ok(await admin.from("enrollments").select("status").eq("workflow_id", workflowId).single(), "read the run").status).toBe("active"); // waiting for the payment
 
-  // the deposit is paid: the run goes on and the job is on the Delivery board
-  const paid = await scopedDb(admin, c).rpc("payment_record", {
-    p_event: { provider: "stripe", type: "succeeded", providerPaymentId: sid("pi"), providerInvoiceId: "plink_deposit", amountCents: 150_000, method: "card", occurredAt: new Date().toISOString() },
-  });
-  expect(paid.error).toBeNull();
-  await drain();
-  await tick({ providers: { email: email.sender, payments }, log: quiet });
-  await tick({ providers: { email: email.sender, payments }, log: quiet });
-  const jobs = ok(await admin.from("opportunities").select("name, pipeline_id, stage_id, contact_id").eq("client_id", c).eq("pipeline_id", delivery.pipeline), "read the Delivery board");
-  expect(jobs).toEqual([{ name: "Ana job", pipeline_id: delivery.pipeline, stage_id: delivery.stage("scheduled"), contact_id: ana }]);
+  // the deposit is paid: the run goes on and the job is on the Delivery board, at what is left to pay
+  expect((await s.pay("plink_1", 90_000)).error).toBeNull();
+  await s.ticks();
+  const jobs = ok(await admin.from("opportunities").select("id, name, stage_id, contact_id, value_cents").eq("client_id", s.c).eq("pipeline_id", s.delivery.pipeline), "read the Delivery board");
+  expect(jobs).toEqual([{ id: expect.any(Number), name: "Ana job", stage_id: s.delivery.stage("scheduled"), contact_id: s.ana, value_cents: 210_000 }]);
   expect(ok(await admin.from("enrollments").select("status").eq("workflow_id", workflowId).single(), "read the run").status).toBe("completed");
+
+  // the job is done: its link is the balance
+  ok(await admin.from("opportunities").update({ stage_id: s.delivery.stage("completed") }).eq("id", jobs[0]!.id).select("id"), "complete the job");
+  await s.ticks();
+  expect(s.links.map((l) => l.cents)).toEqual([90_000, 210_000]);
+});
+
+// Task 35 review I-1: a payment that wins the deal (payment_effects moves it to won) must not ask the customer for a deposit on top.
+test("a deal won by its paid invoice gets no deposit link", async () => {
+  const s = await jobShop("Paid first", 300_000);
+  const { workflowId } = await publishWorkflow(fx, { id: s.c }, s.template("deposit_on_won"));
+  ok(
+    await admin.from("invoices").insert({ client_id: s.c, contact_id: s.ana, opportunity_id: s.job, provider: "stripe", provider_invoice_id: "in_paid_first", status: "open", total_cents: 300_000 }).select("id"),
+    "an invoice on the deal",
+  );
+  expect((await s.pay("in_paid_first", 300_000)).error).toBeNull();
+  expect(ok(await admin.from("opportunities").select("status").eq("id", s.job).single(), "read the deal").status).toBe("won"); // the payment won it
+  await s.ticks();
+  expect(s.links).toEqual([]);
+  expect(s.email.sent).toEqual([]);
+  const run = ok(await admin.from("enrollments").select("id, status").eq("workflow_id", workflowId).single(), "read the run");
+  expect(run.status).toBe("completed");
+  const lines = superuserQuery(`select reason_code from public.enrollment_events where enrollment_id = ${run.id} and reason_code is not null`) as { reason_code: string }[];
+  expect(lines.map((l) => l.reason_code)).toEqual(["DEPOSIT_NOT_NEEDED"]); // said in words in the run's history
+});
+
+// Task 35 review M-2, M-3: a repeat is never sent a whole period (or more) ahead, which would make several invoices at once, and never
+// starts in the past, which would bill the back periods.
+test("a repeat is not sent a whole period ahead, nor started before today", async () => {
+  const c = await client("Repeat rules");
+  const ana = await contact(c);
+  session.client = owner.client;
+  const repeat = { kind: "repeat" as const, frequency: "weekly" as const, interval: "1", ends: "never" as const, max_count: "", ends_on: "", send_days_before: "7" };
+  expect(await saveInvoiceDraft(draftOf(c, ana, { due_on: addDays(today(), 10), plan: repeat }))).toMatchObject({
+    ok: false,
+    fieldErrors: { "plan.send_days_before": "Send each one fewer than 7 days before it is due: it repeats every 7 days." },
+  });
+  expect(await saveInvoiceDraft(draftOf(c, ana, { due_on: addDays(today(), -1), plan: { ...repeat, send_days_before: "3" } }))).toMatchObject({
+    ok: false,
+    fieldErrors: { due_on: "Choose a first due date from today on." },
+  });
+  expect(await saveInvoiceDraft(draftOf(c, ana, { due_on: today(), plan: { ...repeat, send_days_before: "6" } }))).toMatchObject({ ok: true });
+});
+
+// Task 35 review M-5: a queued repeating invoice voided before Trifecta sends it leaves the queue quietly.
+test("a repeating invoice voided before it is sent leaves the queue, and nobody is told to send it", async () => {
+  const c = await client("Voided repeat");
+  const ana = await contact(c);
+  session.client = owner.client;
+  const saved = await saveInvoiceDraft(
+    draftOf(c, ana, { due_on: addDays(today(), 3), plan: { kind: "repeat", frequency: "monthly", interval: "1", ends: "never", max_count: "", ends_on: "", send_days_before: "3" } }),
+  );
+  if (!saved.ok) throw new Error(saved.error);
+  fakes.email = fakeEmail().sender;
+  expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
+  const rule = ok(await admin.from("recurring_invoices").select("id").eq("source_invoice_id", saved.data.id).single(), "read the rule");
+  ok(await admin.from("recurring_invoices").update({ next_issue_on: addDays(today(), 3) }).eq("id", rule.id).select("id"), "bring its day to today");
+  expect(superuserQuery("select private.recurring_invoice_sweep() as n")).toEqual([{ n: 1 }]);
+  const issued = ok(await admin.from("invoices").select("id").eq("recurring_invoice_id", rule.id).single(), "read the new invoice");
+  expect(await voidInvoice({ invoice_id: issued.id })).toEqual({ ok: true, data: { id: issued.id } });
+  const email = fakeEmail();
+  await tick({ providers: { email: email.sender }, log: quiet });
+  expect(email.sent).toEqual([]);
+  expect(superuserQuery(`select count(*)::int as n from private.invoice_send_queue where invoice_id = ${issued.id}`)).toEqual([{ n: 0 }]);
+  expect(ok(await admin.from("notifications").select("text").eq("client_id", c), "read the alerts")).toEqual([]);
 });

@@ -14,7 +14,7 @@ import { PAYMENT_PROVIDERS, PROVIDER_NAMES } from "@/lib/payments/capabilities";
 import { issueInvoiceLink } from "@/lib/payments/invoice-link";
 import { type Coupon, couponApplies, couponCode, couponDiscount, type Discount, invoiceTotals, type LateFeePolicy, type Line, type TaxRate } from "@/lib/payments/invoice-math";
 import { paymentProvider, paymentProvidersFor, paymentRegistry } from "@/lib/payments/provider";
-import { issueDate, MAX_INSTALLMENTS, type RepeatRule, splitInstallments, splitProblem } from "@/lib/payments/schedule";
+import { issueDate, MAX_INSTALLMENTS, periodDays, type RepeatRule, splitInstallments, splitProblem } from "@/lib/payments/schedule";
 import { hostInvoice, invoiceMessage, messageValues, planWords } from "@/lib/payments/send";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -476,7 +476,7 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
     const db = scopedDb(createAdminSupabase(), data.client_id);
     const typedDue = data.due_on ?? addDays(localDate(new Date(), client.timezone), settings?.invoice_due_days ?? 30);
     // Task 35: how it is paid (a split invoice has no due date of its own: each payment has one)
-    const plans = planColumns(data.plan, money0(lines, data.discount, coupon, rates, data.tax_inclusive), before, typedDue);
+    const plans = planColumns(data.plan, money0(lines, data.discount, coupon, rates, data.tax_inclusive), before, typedDue, localDate(new Date(), client.timezone));
     const due = plans.split_plan ? null : typedDue;
     let id: number;
     let number: string;
@@ -543,7 +543,7 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
 
 // The plan columns from the editor's "How it is paid" (Task 35), checked: a split into 2 to 24 payments of at least $0.01 each; a repeat
 // whose end is after its second invoice. A late fee or a repeating invoice's own invoice is one payment; a fee invoice is never repeated.
-function planColumns(plan: z.output<typeof planSchema> | undefined, totalCents: number, before: InvoiceRow | null, dueOn: string): { split_plan: SplitPlanRow | null; repeat_plan: RepeatPlanRow | null } {
+function planColumns(plan: z.output<typeof planSchema> | undefined, totalCents: number, before: InvoiceRow | null, dueOn: string, today: string): { split_plan: SplitPlanRow | null; repeat_plan: RepeatPlanRow | null } {
   if (!plan || plan.kind === "one") return { split_plan: null, repeat_plan: null };
   if (before?.parent_invoice_id || before?.recurring_invoice_id) throw invalid({ plan: "A late fee, or an invoice a repeating invoice made, is paid in one payment." });
   if (plan.kind === "split") {
@@ -559,6 +559,13 @@ function planColumns(plan: z.output<typeof planSchema> | undefined, totalCents: 
     return { split_plan: split, repeat_plan: null };
   }
   if (before?.deal_fee_id) throw invalid({ plan: "A fee invoice is not repeated." });
+  // review M-3: a repeat starting in the past would bill the periods gone by; review M-2: sent a whole period ahead, several at once
+  if (dueOn < today) throw invalid({ due_on: "Choose a first due date from today on." });
+  const period = periodDays(plan);
+  if (plan.send_days_before >= period) {
+    const every = plan.frequency === "monthly" ? (plan.interval === 1 ? "month" : `${plan.interval} months`) : plan.frequency === "yearly" ? (plan.interval === 1 ? "year" : `${plan.interval} years`) : `${period} days`;
+    throw invalid({ "plan.send_days_before": `Send each one fewer than ${period} days before it is due: it repeats every ${every}.` });
+  }
   let max: number | undefined;
   let endsOn: string | undefined;
   const second = issueDate({ frequency: plan.frequency, interval: plan.interval, anchor: dueOn }, 1);

@@ -1026,7 +1026,7 @@ async function runExecutor(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   }
   // EN10: a status-only client's run keeps no values from an outside step (amounts and pay links stay out of run vars)
   const vars = out.vars && !ctx.statusOnly ? { vars: out.vars } : {};
-  await finish(ctx, stepRunId, "done", out.providerRef ?? null, out.code && isCode(out.code) ? out.code : null, { node_id: nextNodeId(ctx.def, node.id), ...vars });
+  await finish(ctx, stepRunId, "done", out.providerRef ?? null, out.code && isCode(out.code) ? out.code : null, { node_id: out.end ? null : nextNodeId(ctx.def, node.id), ...vars });
 }
 
 // An executor's own database read (an endpoint, a secret, a record) that failed follows EN43 like a step function's: a broken schema or

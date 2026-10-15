@@ -58,6 +58,11 @@ export function issueDate(rule: RepeatRule, n: number): string {
   return `${y}-${String(m + 1).padStart(2, "0")}-${String(Math.min(day, daysIn(y, m))).padStart(2, "0")}`;
 }
 
+/** The shortest a period of the rule can be, in days (a month is 28 at least): a repeat is sent fewer days than this before it is due
+ *  (Task 35 review M-2; private.invoices_plan_guard says the same). */
+export const periodDays = (rule: Pick<RepeatRule, "frequency" | "interval">) =>
+  rule.interval * (rule.frequency === "weekly" ? 7 : rule.frequency === "monthly" ? 28 : rule.frequency === "yearly" ? 365 : 1);
+
 /** The rule's first date after `after`. */
 export function nextIssueDate(rule: RepeatRule, after: string): string {
   if (!Number.isInteger(rule.interval) || rule.interval < 1) throw new RangeError("interval");

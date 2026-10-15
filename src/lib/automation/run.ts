@@ -292,7 +292,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
 
   // Repeating invoices (Task 35): the next invoices private.recurring_invoice_sweep made, claimed across clients with a 2-minute lease each
   // (invoice_send_claim), then each sent by email through its client's own scoped client (sendIssuedInvoice: its provider's page first, then
-  // the message through the send gate). Sent, it leaves the queue; held by a closed day, it waits until it may go; refused (no email, no
+  // the message through the send gate). Sent, or voided meanwhile (review M-5: quietly), it leaves the queue; held by a closed day, it waits until it may go; refused (no email, no
   // consent, no provider), or still unsent after INVOICE_SEND_TRIES claims, its owners and admins are told to send it themselves. One
   // invoice never fails the tick; logs are codes and ids.
   async function invoiceSends() {

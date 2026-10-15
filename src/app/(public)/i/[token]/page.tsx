@@ -168,6 +168,12 @@ export default async function InvoicePage({ params }: PageProps<"/i/[token]">) {
         <dd className="num">{formatMoney(v.total_cents)}</dd>
         <dt>Paid</dt>
         <dd className="num">{formatMoney(v.paid_cents)}</dd>
+        {v.waived_cents ? (
+          <>
+            <dt>Waived</dt>
+            <dd className="num">{formatMoney(v.waived_cents)}</dd>
+          </>
+        ) : null}
         <dt className="font-semibold">Amount due</dt>
         <dd className="num font-semibold">{formatMoney(v.due_cents)}</dd>
       </dl>

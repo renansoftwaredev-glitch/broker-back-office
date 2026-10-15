@@ -43,7 +43,7 @@ export type Executor = (
   node: ActionNode,
   key: string,
   step: ExecutorStep,
-) => Promise<{ status: "done"; providerRef?: string; vars?: Record<string, string>; code?: string }>;
+) => Promise<{ status: "done"; providerRef?: string; vars?: Record<string, string>; code?: string; end?: true }>; // end: the run is complete (Task 35 review I-1)
 
 // ---------------------------------------------------------------- "Notify the team" (Task 21, Task 82)
 
@@ -387,6 +387,12 @@ const createLink: Executor = async (ctx, node, key, step) => {
   const { amount, description } = node.params as { amount: PayAmount; description: string };
   const invoice = amount === "invoice_total" ? await loadInvoice(ctx.db, ctx.run) : null;
   const deal = amount === "invoice_total" ? null : await runDeal(ctx);
+  // Task 35 review I-1: no deposit on a deal that already has money in (a paid invoice can be what won it); the run ends here, said in words
+  if (typeof amount === "object" && "deal_percent_bp" in amount && deal) {
+    const { data: paid, error } = await ctx.db.select("invoices", "id").eq("opportunity_id", deal.id).gt("amount_paid_cents", 0).neq("status", "void").limit(1);
+    if (error) throw new DbError("read the deal's invoices", error.code);
+    if ((paid ?? []).length > 0) return { status: "done", code: "DEPOSIT_NOT_NEEDED", end: true };
+  }
   const cents =
     typeof amount === "object"
       ? "deal_percent_bp" in amount

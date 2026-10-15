@@ -45,6 +45,7 @@ export type ParamField = {
 // `options` are stored values with no labels; these are the words the app shows for them (the app says "deal", never "opportunity").
 // A value with no entry shows as it is stored. A connector adds the words for its own options here.
 export const OPTION_WORDS: Readonly<Record<string, string>> = {
+  deal_balance: "What is left to pay on the deal", // Task 35 review I-3: its value less what its invoices collected
   contact: "Contact",
   opportunity: "Deal",
   deal: "Deal",

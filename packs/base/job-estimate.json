@@ -1,6 +1,6 @@
 {
   "key": "job-estimate",
-  "version": 6,
+  "version": 7,
   "name": "Job / estimate business",
   "archetype": "job-estimate",
   "pipelines": [
@@ -270,7 +270,8 @@
             "params": {
               "name": "{{contact.first_name}} job",
               "pipeline_key": "delivery",
-              "stage_key": "scheduled"
+              "stage_key": "scheduled",
+              "value": "deal_balance"
             },
             "on_fail": {
               "mode": "task"

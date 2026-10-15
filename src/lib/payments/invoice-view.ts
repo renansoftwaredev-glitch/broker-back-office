@@ -11,6 +11,7 @@ export type InvoiceView = {
   total_cents: number;
   paid_cents: number;
   due_cents: number;
+  waived_cents: number | null; // Task 35 review M-1: a paid invoice's part left unpaid (a payment voided)
   lines: { description: string; quantity: number; unit_cents: number; amount_cents: number }[];
   // Task 34b: the parts of the total, for an invoice made of lines (null for one that is a single amount)
   money: {
@@ -94,6 +95,7 @@ export function readInvoiceView(data: unknown): InvoiceView | null {
     total_cents: total,
     paid_cents: paid,
     due_cents: due,
+    waived_cents: cents(v.waived_cents),
     lines,
     money,
     terms: text(v.terms),

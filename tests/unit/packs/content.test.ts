@@ -1028,7 +1028,7 @@ test("no pack's never list asks the AI to take card numbers", () => {
 // version 6 (version 5 as it was at 27e7d3ff).
 test("every pack carries Task 30's templates as version 4 or later, and every pack has the web_lead tag Speed to lead adds", () => {
   for (const p of packs) {
-    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 9 : p.key === "funding" ? 7 : 6); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link)
+    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 9 : p.key === "funding" || JOB_ESTIMATE(p.key) ? 7 : 6); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1)
     expect(p.tags, p.key).toContain("web_lead");
   }
 });
@@ -1121,8 +1121,12 @@ test("deposit when a job is won: 30% of the deal's value by email, then the job 
     { type: "action", kind: "payment.create_link", params: { amount: { deal_percent_bp: 3000 } } },
     { type: "action", kind: "send_email", purpose: "transactional", params: { body: expect.stringContaining("{{invoice.pay_link}}") } },
     { type: "wait", wait: { kind: "event", event: "payment.received", timeout_minutes: 7 * 1_440, on_timeout: [{ kind: "create_task" }, { type: "exit" }] } },
-    { type: "action", kind: "create_deal", params: { pipeline_key: "delivery", stage_key: "scheduled" } },
+    { type: "action", kind: "create_deal", params: { pipeline_key: "delivery", stage_key: "scheduled", value: "deal_balance" } }, // review I-3: the balance
   ]);
+  // review I-2: roofing's Production starts at Deposit / ACV Check Collected
+  const roofing = parseDefinition(pack("roofing").workflows!.deposit_on_won!.definition, "strict");
+  if (!roofing.ok) throw new Error("roofing's deposit_on_won does not parse");
+  expect(roofing.def.nodes.at(-1)).toMatchObject({ kind: "create_deal", params: { pipeline_key: "delivery", stage_key: "deposit_collected", value: "deal_balance" } });
   expect(JSON.stringify(t.definition)).not.toContain("send_sms");
   for (const key of ["consult", "law-firm", "credit-repair", "funding", "b2b"]) expect(pack(key).workflows!.deposit_on_won, key).toBeUndefined();
 });
@@ -1157,14 +1161,19 @@ test("payment link when a job is done: link for the deal value, an email with it
 });
 
 // Review M2: a template that starts when a deal enters a stage, or moves a deal to one, names a stage its pack has (after the overlay's
-// pipelines are merged onto its base's), so no installed template waits for a stage that can never be entered.
-test("every template's trigger stage and move-to stage exist in its pack's pipelines", () => {
+// pipelines are merged onto its base's), so no installed template waits for a stage that can never be entered. Task 35 review I-2: a
+// trigger's pipeline, and the stage a template makes a deal in, too.
+test("every template's trigger stage, move-to stage and new-deal stage exist in its pack's pipelines", () => {
   let checked = 0;
   for (const p of packs) {
     const has = (pipeline: string, stage: string) => p.pipelines.some((x) => x.key === pipeline && x.stages.some((s) => s.key === stage));
     for (const [key, t] of templates(p)) {
       const def = t.definition as { triggers: { kind: string; params: { pipeline_key?: string; stage_key?: string } }[] };
       for (const trigger of def.triggers) {
+        if (trigger.kind === "opportunity.stage_entered" && trigger.params.pipeline_key && !trigger.params.stage_key) {
+          expect(p.pipelines.some((x) => x.key === trigger.params.pipeline_key), `${p.key}/${key} starts in ${trigger.params.pipeline_key}`).toBe(true);
+          checked++;
+        }
         if (trigger.kind !== "opportunity.stage_entered" || !trigger.params.stage_key) continue;
         expect(has(trigger.params.pipeline_key!, trigger.params.stage_key), `${p.key}/${key} starts at ${trigger.params.pipeline_key}/${trigger.params.stage_key}`).toBe(true);
         checked++;
@@ -1172,9 +1181,10 @@ test("every template's trigger stage and move-to stage exist in its pack's pipel
       const parsed = parseDefinition(t.definition, "strict");
       if (!parsed.ok) continue;
       for (const { node } of walkNodes(parsed.def)) {
-        if (node.type !== "action" || node.kind !== "move_stage") continue;
-        const { pipeline_key, stage_key } = node.params as { pipeline_key: string; stage_key: string };
-        expect(has(pipeline_key, stage_key), `${p.key}/${key} moves to ${pipeline_key}/${stage_key}`).toBe(true);
+        if (node.type !== "action" || (node.kind !== "move_stage" && node.kind !== "create_deal")) continue;
+        const { pipeline_key, stage_key } = node.params as { pipeline_key?: string; stage_key?: string };
+        if (!pipeline_key || !stage_key) continue; // a new deal with no stage goes to the client's first pipeline
+        expect(has(pipeline_key, stage_key), `${p.key}/${key} ${node.kind === "move_stage" ? "moves to" : "makes a deal in"} ${pipeline_key}/${stage_key}`).toBe(true);
         checked++;
       }
     }
