@@ -1197,3 +1197,4 @@ Task 34b: review Changes needed (task-34b-review.md): I-1 new late-fee policy hi
 Task 48: N1, N2 fixed (a8bd1cc8; int 587, e2e connections 13/13). Task 48: complete. Release note: migration 20261015070723_calendly_hook_key.
 Task 71: brief written; implementer dispatched (lane 1).
 Task 71: implementer DONE_WITH_CONCERNS (83473767, 3ae492fe, 21bb5d2a; task-71-report.md; test:db 5610, unit 5151, int 589, e2e 106). Carry → Task 36: add estimate.accepted to scoring kinds. Review dispatched.
+Task 34b: fix round 1 DONE (d6b834f9, e7f55cd2; task-34b-fix-1-report.md; test:db 5637, unit 5145, int 581, full e2e 363/364 — partners.spec:746 focus-after-Escape under load, passes alone 5/5). Carry → Task 92: partners.spec:746 send-to-all focus test flake. Scoped re-review dispatched.
