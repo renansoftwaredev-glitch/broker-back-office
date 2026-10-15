@@ -10,6 +10,8 @@ import { addDays } from "@/lib/time";
 // payments, the first due date and the days between), with the amounts and dates the customer will see before it is sent; or repeat
 // (every N weeks, months, years or days, an end, how many days before each due date it is sent), with the next invoices' dates and
 // amounts. The amounts are worked out with the code the server saves with (schedule.ts); the database splits the same way.
+// Task 36: an estimate names how it is paid once accepted: one payment or a split whose dates count from the day it is accepted
+// (`fromAcceptance`: no first due date to choose; the table says "When accepted" and "N days after"), never a repeat.
 
 export type PlanState = {
   kind: "one" | "split" | "repeat";
@@ -54,6 +56,9 @@ const whole = (typed: string) => (/^\d{1,4}$/.test(typed.trim()) ? Number(typed)
 const day = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" });
 export const dayWords = (date: string) => (/^\d{4}-\d{2}-\d{2}$/.test(date) ? day.format(new Date(`${date}T00:00:00Z`)) : date);
 
+// An estimate's split has no first due date to choose (its dates count from the day it is accepted): any day stands in for the preview
+const ANY_DAY = "2000-01-01";
+
 /** The split as the editor reads it now: the payments, or what is wrong. */
 export function splitPreview(p: PlanState, totalCents: number) {
   const bp = p.deposit ? toCents(p.depositPct.trim().replace(/%$/, "")) : null;
@@ -92,13 +97,14 @@ export function repeatPreview(p: PlanState, firstDue: string, amounts: { first: 
 }
 
 /** The plan in one sentence for the totals column (announced politely). */
-export function planSummary(p: PlanState, totalCents: number): string | null {
+export function planSummary(p: PlanState, totalCents: number, fromAcceptance = false): string | null {
   if (p.kind === "split") {
-    const { problem, rows } = splitPreview(p, totalCents);
+    const { problem, rows } = splitPreview(fromAcceptance ? { ...p, firstDue: ANY_DAY } : p, totalCents);
     if (problem || rows.length === 0) return null;
     const [first, ...rest] = rows;
     const same = rest.every((row) => row.amount_cents === rest[0]!.amount_cents);
     const then = same ? `then ${rest.length} of ${formatMoney(rest[0]!.amount_cents)}` : `then ${rest.length} more`;
+    if (fromAcceptance) return `If accepted, in ${rows.length} payments: ${formatMoney(first!.amount_cents)} due that day, ${then}, ${whole(p.everyDays)} days apart.`;
     return `In ${rows.length} payments: ${formatMoney(first!.amount_cents)} due ${dayWords(first!.due_on)}, ${then}.`;
   }
   if (p.kind === "repeat") return `Repeats ${every(p)}. The first goes now; Trifecta sends the next ones.`;
@@ -112,13 +118,14 @@ type Props = {
   firstDue: string; // the due date field's (repeat)
   repeatAmounts: { first: number; withCoupon: number; plain: number };
   coupon: { code: string; duration: string; duration_months: number | null } | null;
-  canRepeat: boolean; // a fee invoice is never repeated
+  canRepeat: boolean; // a fee invoice is never repeated, nor an estimate
+  fromAcceptance?: boolean; // Task 36: an estimate's split, counted from the day it is accepted
   fieldErrors: Record<string, string>;
 };
 
-export function PlanFields({ plan, onChange, totalCents, firstDue, repeatAmounts, coupon, canRepeat, fieldErrors }: Props) {
+export function PlanFields({ plan, onChange, totalCents, firstDue, repeatAmounts, coupon, canRepeat, fromAcceptance = false, fieldErrors }: Props) {
   const kinds = (["one", "split", "repeat"] as const).filter((kind) => kind !== "repeat" || canRepeat);
-  const split = plan.kind === "split" ? splitPreview(plan, totalCents) : null;
+  const split = plan.kind === "split" ? splitPreview(fromAcceptance ? { ...plan, firstDue: ANY_DAY } : plan, totalCents) : null;
   const repeat = plan.kind === "repeat" ? repeatPreview(plan, firstDue, repeatAmounts, coupon) : null;
   const error = (key: string) => fieldErrors[`plan.${key}`] ?? null;
   // review M-6: the field the split's problem is about points to it (aria-describedby) and is marked invalid
@@ -126,7 +133,7 @@ export function PlanFields({ plan, onChange, totalCents, firstDue, repeatAmounts
   const named = (field: "deposit" | "count" | "first" | "every") => (problemOf === field ? "plan-problem" : undefined);
   return (
     <fieldset className="flex min-w-0 flex-col gap-3">
-      <legend className="mb-1.5 text-sm font-medium">How it is paid</legend>
+      <legend className="mb-1.5 text-sm font-medium">{fromAcceptance ? "If it is accepted, it is paid in" : "How it is paid"}</legend>
       <div className="inline-flex w-fit flex-wrap overflow-hidden rounded-md border border-input">
         {kinds.map((kind) => (
           <label key={kind} className="flex min-h-9 cursor-pointer items-center border-r border-input px-3 text-sm font-medium last:border-r-0 has-[:checked]:bg-primary has-[:checked]:text-primary-foreground has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring">
@@ -142,12 +149,14 @@ export function PlanFields({ plan, onChange, totalCents, firstDue, repeatAmounts
             <input type="checkbox" className="size-4" checked={plan.deposit} onChange={(e) => onChange({ deposit: e.target.checked })} />
             Take a deposit
           </label>
-          <div className="grid grid-cols-2 items-start gap-3 sm:grid-cols-[minmax(0,7rem)_minmax(0,9rem)_minmax(0,11rem)_minmax(0,8rem)]">
+          <div className={`grid grid-cols-2 items-start gap-3 ${fromAcceptance ? "sm:grid-cols-[minmax(0,7rem)_minmax(0,9rem)_minmax(0,8rem)]" : "sm:grid-cols-[minmax(0,7rem)_minmax(0,9rem)_minmax(0,11rem)_minmax(0,8rem)]"}`}>
             {plan.deposit && (
               <TextField label="Deposit (%)" id="plan-deposit" inputMode="decimal" autoComplete="off" value={plan.depositPct} onChange={(e) => onChange({ depositPct: e.target.value })} error={error("deposit")} errorId={named("deposit")} />
             )}
             <TextField label={plan.deposit ? "Payments after it" : "Number of payments"} id="plan-count" inputMode="numeric" autoComplete="off" value={plan.count} onChange={(e) => onChange({ count: e.target.value })} error={error("count")} errorId={named("count")} />
-            <TextField label={plan.deposit ? "Deposit due" : "First payment due"} id="plan-first-due" type="date" value={plan.firstDue} onChange={(e) => onChange({ firstDue: e.target.value })} error={error("first_due")} errorId={named("first")} />
+            {!fromAcceptance && (
+              <TextField label={plan.deposit ? "Deposit due" : "First payment due"} id="plan-first-due" type="date" value={plan.firstDue} onChange={(e) => onChange({ firstDue: e.target.value })} error={error("first_due")} errorId={named("first")} />
+            )}
             <TextField label="Days between" id="plan-every" inputMode="numeric" autoComplete="off" value={plan.everyDays} onChange={(e) => onChange({ everyDays: e.target.value })} error={error("every_days")} errorId={named("every")} />
           </div>
           {split.problem ? (
@@ -165,10 +174,10 @@ export function PlanFields({ plan, onChange, totalCents, firstDue, repeatAmounts
                 </tr>
               </thead>
               <tbody>
-                {split.rows.map((row) => (
+                {split.rows.map((row, i) => (
                   <tr key={row.seq} className="border-t">
                     <td className="px-2.5 py-2 sm:px-3">{row.label}</td>
-                    <td className="px-2.5 py-2 whitespace-nowrap sm:px-3">{dayWords(row.due_on)}</td>
+                    <td className="px-2.5 py-2 whitespace-nowrap sm:px-3">{fromAcceptance ? (i === 0 ? "When accepted" : `${i * whole(plan.everyDays)} days after`) : dayWords(row.due_on)}</td>
                     <td className="px-2.5 py-2 text-right whitespace-nowrap tabular-nums sm:px-3">{formatMoney(row.amount_cents)}</td>
                   </tr>
                 ))}
@@ -181,7 +190,9 @@ export function PlanFields({ plan, onChange, totalCents, firstDue, repeatAmounts
               </tfoot>
             </table>
           )}
-          <p className="meta">Each payment is its own invoice with its own Pay button. The invoice is paid when every payment is. A late fee, if you charge one, is on the late payment only.</p>
+          <p className="meta">
+            {fromAcceptance ? "The dates count from the day the customer accepts. " : ""}Each payment is its own invoice with its own Pay button. The invoice is paid when every payment is. A late fee, if you charge one, is on the late payment only.
+          </p>
         </div>
       )}
 

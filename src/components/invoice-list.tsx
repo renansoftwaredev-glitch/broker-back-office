@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { Plus } from "lucide-react";
+import { FileText, Plus } from "lucide-react";
 import { InvoiceActions } from "@/components/invoice-actions";
 import { type EditorInvoice, InvoiceEditor } from "@/components/invoice-editor";
 import { FormError, SelectField, TextField } from "@/components/text-field";
@@ -11,6 +11,7 @@ import { useSubmit } from "@/components/use-submit";
 import { recordPayment, type RepeatPlanRow, type SplitPlanRow, stopRepeating, voidManualPayment } from "@/lib/actions/payments";
 import { INVOICE_WORDS } from "@/lib/automation/conditions";
 import { dollarsText, formatMoney, toCents } from "@/lib/money";
+import { localDate } from "@/lib/time";
 import { isPaymentProvider, PROVIDER_NAMES, providerActions } from "@/lib/payments/capabilities";
 
 // The contact page's and the deal page's "Invoices" (engine Task 24): each invoice's number, what it is for, its status in words, total,
@@ -22,6 +23,8 @@ import { isPaymentProvider, PROVIDER_NAMES, providerActions } from "@/lib/paymen
 // Task 34b: "New invoice" and "Change" open the invoice editor (lines, discount, coupon, taxes; InvoiceEditor); a late fee names its invoice.
 // Task 35: an invoice paid in parts lists its payments under it (each recorded or paid on its own); a repeating invoice says how often and
 // when the next one is due, with "Stop repeating".
+// Task 36: estimates are listed with the invoices, marked Estimate: open ones with their valid-until day, an accepted one with the invoice
+// it became, a declined one with the customer's reason; they take no payment. "New estimate" opens the editor as an estimate.
 
 export type InvoicePayment = { id: number; amount_cents: number; refunded_cents: number; method: string | null; status: string; provider: string; paid_at: string | null };
 export type InvoiceRecord = {
@@ -55,6 +58,10 @@ export type InvoiceRecord = {
   installment_of?: number | null; // Task 35: one payment of that invoice
   installment_seq?: number | null;
   recurring_invoice_id?: number | null; // Task 35: made by a repeating invoice
+  expires_on?: string | null; // Task 36: an estimate's last valid day
+  decided_at?: string | null; // Task 36: when the customer accepted or declined it
+  decline_reason?: string | null; // Task 36: the customer's reason (masked by the database)
+  estimate_id?: number | null; // Task 36: the accepted estimate this invoice was made from
 };
 // Task 35: a repeating invoice's rule, as the list shows it
 export type RecurringRecord = {
@@ -88,7 +95,12 @@ const forEditor = (i: InvoiceRecord): EditorInvoice => ({
   split_plan: i.split_plan ?? null,
   repeat_plan: i.repeat_plan ?? null,
   one_payment: !!i.parent_invoice_id || !!i.recurring_invoice_id,
+  kind: i.kind === "estimate" ? "estimate" : "invoice",
+  expires_on: i.expires_on ?? null,
 });
+
+// Task 36: an estimate's state in words (a void one was withdrawn)
+const ESTIMATE_WORDS: Record<string, string> = { draft: "Draft", open: "Open", accepted: "Accepted", declined: "Declined", expired: "Expired", void: "Withdrawn" };
 
 const METHOD_WORDS: Record<string, string> = { cash: "cash", check: "check", other: "another way", card: "card", ach: "bank transfer", wallet: "wallet", financing: "financing" };
 const OPEN = new Set(["draft", "open", "partially_paid"]);
@@ -115,7 +127,7 @@ export function InvoiceList(props: {
   const [paying, setPaying] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   // the invoice editor: open for a new invoice (no invoice) or a draft's Change; focus goes back to what opened it
-  const [editing, setEditing] = useState<{ invoice?: InvoiceRecord; opener: HTMLElement | null } | null>(null);
+  const [editing, setEditing] = useState<{ invoice?: InvoiceRecord; startAs?: "invoice" | "estimate"; opener: HTMLElement | null } | null>(null);
   // M1 (WCAG 2.4.3): where focus goes when the payment form closes: the invoice's "Record a payment" button while it still shows (Cancel,
   // or a part payment), else the notice that says what was recorded
   const refocus = useRef<number | "notice" | null>(null);
@@ -175,18 +187,43 @@ export function InvoiceList(props: {
             const counted = invoice.payments.filter((p) => p.status !== "failed" && p.status !== "pending");
             const parts = partsOf(invoice.id);
             const rule = props.recurring?.find((r) => r.source_invoice_id === invoice.id || r.id === invoice.recurring_invoice_id);
+            const isEstimate = invoice.kind === "estimate";
+            const made = isEstimate ? invoices.find((x) => x.estimate_id === invoice.id) : undefined;
+            // an open estimate past its valid-until day (the client's today) has expired, though the hourly sweep may not have marked it yet
+            const status = isEstimate && invoice.status === "open" && invoice.expires_on && invoice.expires_on < localDate(new Date(), timeZone) ? "expired" : invoice.status;
             return (
               <li key={invoice.id} className="flex flex-col gap-1 py-2 [overflow-wrap:anywhere]">
+                {isEstimate && (
+                  <span className="inline-flex w-fit items-center gap-1 text-xs font-medium text-muted-foreground">
+                    <FileText aria-hidden="true" className="size-3.5" />
+                    Estimate
+                  </span>
+                )}
                 <span className="font-medium">
                   {name}
                   {invoice.description ? ` · ${invoice.description}` : ""}
                 </span>
+                {isEstimate ? (
+                  <>
+                    <span className="meta">
+                      {ESTIMATE_WORDS[status] ?? status}
+                      {invoice.decided_at ? ` ${paidOn(invoice.decided_at)}` : ""} · {formatMoney(invoice.total_cents)}
+                      {(status === "draft" || status === "open" || status === "expired") && invoice.expires_on ? ` · valid until ${dueWords(invoice.expires_on)}` : ""}
+                      {invoice.split_plan ? ` · ${invoice.split_plan.deposit_bp ? `a ${invoice.split_plan.deposit_bp / 100}% deposit, then ` : ""}${invoice.split_plan.count} payments` : ""}
+                      {made ? ` · became invoice ${made.number ?? ""}` : ""}
+                    </span>
+                    {invoice.status === "declined" && invoice.decline_reason && (
+                      <span className="w-fit max-w-prose rounded-md bg-muted px-2.5 py-1.5 text-sm">Their reason: “{invoice.decline_reason}”</span>
+                    )}
+                  </>
+                ) : (
                 <span className="meta">
                   {INVOICE_WORDS[invoice.status] ?? invoice.status} · {formatMoney(invoice.total_cents)}
                   {invoice.due_on ? ` · due ${dueWords(invoice.due_on)}` : parts.length ? ` · in ${parts.length} payments` : ""} · paid {formatMoney(invoice.amount_paid_cents)}
                   {isPaymentProvider(invoice.provider) && invoice.provider !== "manual" ? ` · ${PROVIDER_NAMES[invoice.provider]}` : ""}
                   {invoice.provider_number ? ` ${invoice.provider_number}` : ""}
                 </span>
+                )}
                 {invoice.hosted_url?.startsWith("https://") && OPEN.has(invoice.status) && (
                   <a href={invoice.hosted_url} target="_blank" rel="noopener noreferrer" className="w-fit text-sm underline underline-offset-2">
                     Pay link for {name}
@@ -277,7 +314,7 @@ export function InvoiceList(props: {
                   </ul>
                 )}
                 <InvoiceActions
-                  invoice={{ ...invoice, number: name }}
+                  invoice={{ ...invoice, number: name, status }}
                   onChange={(opener) => (setNotice(""), setEditing({ invoice, opener }))}
                   admin={props.admin}
                   hasPhone={props.hasPhone}
@@ -286,7 +323,7 @@ export function InvoiceList(props: {
                   onDone={said}
                   onError={(words) => (setNotice(""), setActionError(words))}
                 />
-                {OPEN.has(invoice.status) && parts.length === 0 && !invoice.split_plan && providerActions(invoice.provider).includes("record") && paying !== invoice.id && (
+                {!isEstimate && OPEN.has(invoice.status) && parts.length === 0 && !invoice.split_plan && providerActions(invoice.provider).includes("record") && paying !== invoice.id && (
                   <span>
                     <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Record a payment on ${name}`}
                       ref={(element: HTMLButtonElement | null) => void (element ? buttons.current.set(invoice.id, element) : buttons.current.delete(invoice.id))}
@@ -326,10 +363,16 @@ export function InvoiceList(props: {
       ) : props.contactId === null ? (
         <p className="meta">Add a contact to this deal to make an invoice.</p>
       ) : (
-        <Button type="button" variant="outline" className="w-fit" disabled={busy} onClick={(e) => (setNotice(""), setEditing({ opener: e.currentTarget }))}>
-          <Plus aria-hidden="true" />
-          New invoice
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" className="w-fit" disabled={busy} onClick={(e) => (setNotice(""), setEditing({ opener: e.currentTarget }))}>
+            <Plus aria-hidden="true" />
+            New invoice
+          </Button>
+          <Button type="button" variant="outline" className="w-fit" disabled={busy} onClick={(e) => (setNotice(""), setEditing({ startAs: "estimate", opener: e.currentTarget }))}>
+            <Plus aria-hidden="true" />
+            New estimate
+          </Button>
+        </div>
       )}
       {editing && props.contactId !== null && (
         <InvoiceEditor
@@ -339,6 +382,7 @@ export function InvoiceList(props: {
           hasPhone={props.hasPhone}
           statusOnly={props.statusOnly}
           invoice={editing.invoice ? forEditor(editing.invoice) : undefined}
+          startAs={editing.startAs}
           onClose={(words) => {
             const opener = editing.opener;
             setEditing(null);

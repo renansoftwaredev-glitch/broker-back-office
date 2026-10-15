@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ChannelChoice, Outcome, STATUS_ONLY_HINT, useOneOff } from "@/components/request-payment";
 import { Button } from "@/components/ui/button";
-import { copyInvoice, invoiceLink, markInvoiceSent, removeDraftInvoice, sendInvoice, voidInvoice } from "@/lib/actions/payments";
+import { copyInvoice, estimateLink, invoiceLink, markInvoiceSent, removeDraftInvoice, sendEstimate, sendInvoice, voidInvoice } from "@/lib/actions/payments";
 import type { ActionResult } from "@/lib/actions/result";
 
 // What a member does with one invoice (engine Task 34a, ghl-gaps #5): Send (a draft: made at the default provider when it hosts invoices,
@@ -12,6 +12,8 @@ import type { ActionResult } from "@/lib/actions/result";
 // handed over another way, owners and admins, review M5); Change a draft nothing was sent (Task 34b: in the invoice editor)
 // for; Copy link (a sent invoice's /i/ link); Make a copy (a new draft); Void an unpaid one; Remove a draft (owners and admins). Each
 // result is said in the list's live notice; focus goes to the notice when the button that had it is gone (WCAG 2.4.3).
+// Task 36: an estimate has Send (its /e/ link, where the customer accepts or declines it) and Send again while open, Change while a draft,
+// Copy link once sent, Withdraw (its link then says so, and its follow-up ends) and Remove a draft; no copy, no payment.
 
 export type ActionInvoice = {
   id: number;
@@ -54,6 +56,7 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
   const opener = useRef<HTMLButtonElement | null>(null);
   const name = invoice.number;
   const isInvoice = invoice.kind === "invoice";
+  const isEstimate = invoice.kind === "estimate"; // Task 36
   const draft = invoice.status === "draft";
   const part = !!invoice.installment_of; // Task 35
   const editable = draft && !part && !invoice.provider_tried_at && !invoice.provider_invoice_id;
@@ -77,7 +80,7 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
   async function copyLink() {
     setWorking(true);
     try {
-      const result = await invoiceLink({ invoice_id: invoice.id });
+      const result = await (isEstimate ? estimateLink : invoiceLink)({ invoice_id: invoice.id });
       if (!result.ok) onError(result.error);
       else {
         const copied = await navigator.clipboard?.writeText(result.data.link).then(() => true, () => false);
@@ -102,7 +105,7 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-2">
-        {isInvoice && !part && (draft || OPEN.has(invoice.status)) && panel !== "send" && (
+        {(isInvoice || (isEstimate && invoice.status !== "partially_paid")) && !part && (draft || OPEN.has(invoice.status)) && panel !== "send" && (
           <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`${draft ? "Send" : "Send again"} ${name}`} onClick={(e) => open("send", e.currentTarget)}>
             {draft ? "Send" : "Send again"}
           </Button>
@@ -112,7 +115,7 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
             Change
           </Button>
         )}
-        {isInvoice && invoice.sent_at && invoice.status !== "void" && (
+        {(isInvoice || isEstimate) && invoice.sent_at && invoice.status !== "void" && (
           <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Copy link to ${name}`} onClick={copyLink}>
             Copy link
           </Button>
@@ -132,7 +135,16 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
             Make a copy
           </Button>
         )}
-        {unpaid && (
+        {unpaid && isEstimate && (
+          <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Withdraw ${name}`}
+            onClick={() =>
+              act(() => voidInvoice({ invoice_id: invoice.id }), () => `${name} is withdrawn.`, `Withdraw ${name}? Its link then says it was withdrawn, so the customer can no longer accept it, and its follow-up stops.`)
+            }
+          >
+            Withdraw
+          </Button>
+        )}
+        {unpaid && !isEstimate && (
           <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Void ${name}`}
             onClick={() =>
               act(() => voidInvoice({ invoice_id: invoice.id }), () => `${name} is void.`, `Void ${name}? The customer can no longer pay it, and reminders about it stop.`)
@@ -159,11 +171,12 @@ function SendInvoiceForm({ invoice, hasPhone, statusOnly, onCancel, onSent }: { 
   const { formRef, busy, error, fieldErrors, offer, notice, status, send } = useOneOff();
   const [channel, setChannel] = useState<"sms" | "email">("email");
   const p = `send-${invoice.id}`;
-  const emailOnly = statusOnly && !!(invoice.split_plan || invoice.repeat_plan); // Task 35: the funding offer policy, never by text
+  const isEstimate = invoice.kind === "estimate"; // Task 36
+  const emailOnly = statusOnly && (isEstimate || !!(invoice.split_plan || invoice.repeat_plan)); // Tasks 35, 36: the funding offer policy, never by text
   // the form opens on its first choice (the checked channel), else on Send (WCAG 2.4.3)
   useEffect(() => formRef.current?.querySelector<HTMLElement>('input:checked, button[type="submit"]')?.focus(), [formRef]);
   async function go(by: "sms" | "email") {
-    if (await send((request_id) => sendInvoice({ invoice_id: invoice.id, channel: by, request_id }))) onSent(`${invoice.number} was sent by ${by === "sms" ? "text" : "email"}.`);
+    if (await send((request_id) => (isEstimate ? sendEstimate : sendInvoice)({ invoice_id: invoice.id, channel: by, request_id }))) onSent(`${invoice.number} was sent by ${by === "sms" ? "text" : "email"}.`);
   }
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -174,10 +187,13 @@ function SendInvoiceForm({ invoice, hasPhone, statusOnly, onCancel, onSent }: { 
       {hasPhone && !emailOnly ? (
         <ChannelChoice name={`${p}-channel`} channel={channel} onChange={setChannel} />
       ) : (
-        <p className="text-sm">{emailOnly && hasPhone ? "Sent by email: a payment plan of this client goes by email." : "Sent by email: this contact has no phone number."}</p>
+        <p className="text-sm">{emailOnly && hasPhone ? (isEstimate ? "Sent by email: an estimate of this client goes by email." : "Sent by email: a payment plan of this client goes by email.") : "Sent by email: this contact has no phone number."}</p>
       )}
       {statusOnly && hasPhone && <p className="meta">{STATUS_ONLY_HINT}</p>}
-      <p className="meta">The message has the invoice&apos;s number, amount due, due date and its link.{invoice.status === "draft" ? "" : " It is the same link as before."}</p>
+      <p className="meta">
+        {isEstimate ? "The message has the estimate's number, total, valid-until day and its link, where the customer accepts or declines it." : "The message has the invoice's number, amount due, due date and its link."}
+        {invoice.status === "draft" ? "" : " It is the same link as before."}
+      </p>
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={busy}>
           Send

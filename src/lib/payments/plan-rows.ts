@@ -6,7 +6,7 @@ import type { InvoiceRecord, RecurringRecord } from "@/components/invoice-list";
 import type { createServerSupabase } from "@/lib/supabase/server";
 
 export const INVOICE_LIST_COLUMNS =
-  "id, number, provider_number, description, status, provider, total_cents, amount_paid_cents, due_on, hosted_url, kind, title, terms, sent_at, provider_tried_at, provider_invoice_id, lines, discount, taxes, tax_inclusive, deal_fee_id, parent_invoice_id, split_plan, repeat_plan, installment_of, installment_seq, recurring_invoice_id, coupon:coupons!invoices_coupon_fkey(code, kind, value, duration, duration_months), payments(id, amount_cents, refunded_cents, method, status, provider, paid_at)";
+  "id, number, provider_number, description, status, provider, total_cents, amount_paid_cents, due_on, hosted_url, kind, title, terms, sent_at, provider_tried_at, provider_invoice_id, lines, discount, taxes, tax_inclusive, deal_fee_id, parent_invoice_id, split_plan, repeat_plan, installment_of, installment_seq, recurring_invoice_id, expires_on, decided_at, decline_reason, estimate_id, coupon:coupons!invoices_coupon_fkey(code, kind, value, duration, duration_months), payments(id, amount_cents, refunded_cents, method, status, provider, paid_at)";
 
 type Supabase = Awaited<ReturnType<typeof createServerSupabase>>;
 
