@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(54);
+select plan(57);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -254,6 +254,14 @@ reset role;
 select is((select status from invoices where description = 'All void'), 'void', 'every payment void: the invoice is void');
 select is((select count(*) from private.automation_events where kind = 'invoice.voided' and subject_id = (select id from invoices where description = 'All void')), 1::bigint,
   'and invoice.voided once for it');
+-- re-review N-1: the member's own void of the invoice (its payments voided it first) is still audited in their name, once
+set local role service_role;
+select is(invoice_void((select a from fx), (select id from invoices where description = 'All void'), '11111111-1111-1111-1111-111111111111'), true,
+  'voiding an invoice its payments already voided answers true');
+select is(invoice_void((select a from fx), (select id from invoices where description = 'All void'), '11111111-1111-1111-1111-111111111111'), true, 'and again');
+reset role;
+select is((select count(*) from audit_log where action = 'invoice.void' and object_id = (select id::text from invoices where description = 'All void')
+           and actor_user_id = '11111111-1111-1111-1111-111111111111'), 1::bigint, 'audited once, in the member''s name');
 set local role authenticated;
 select payment_record_manual(x.id, x.total_cents, 'other', null) from invoices x join invoices p on p.id = x.installment_of where p.description = 'One waived' and x.status = 'open';
 reset role;

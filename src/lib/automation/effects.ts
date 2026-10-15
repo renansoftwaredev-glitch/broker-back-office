@@ -103,7 +103,7 @@ export async function loadRecord(
     if (run.subject_type !== "opportunity" || isStatusOnly(client.packKey)) return { ok: true, record: { ...record, balance: null } };
     const [deal, invoices] = await Promise.all([
       db.select("opportunities", "value_cents").eq("id", run.subject_id).maybeSingle(),
-      db.select("invoices", "amount_paid_cents").eq("opportunity_id", run.subject_id).neq("status", "void"),
+      db.select("invoices", "amount_paid_cents").eq("opportunity_id", run.subject_id).neq("status", "void").is("parent_invoice_id", null), // re-review N-3: a late fee is not the job's price
     ]);
     if (deal.error) throw dbError("read the deal", deal.error);
     if (invoices.error) throw dbError("read the deal's invoices", invoices.error);

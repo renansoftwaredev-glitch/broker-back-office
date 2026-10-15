@@ -28,6 +28,9 @@ const NOT_CONNECTED = "The default payment provider is not connected. Choose one
 const NO_LINKS = "Connect a payment provider to send a payment link."; // EF35: Manual makes no link
 const NOT_FOUND = "Invoice not found.";
 const PART_OF_PLAN = "This is one payment of an invoice paid in parts. Change, send or void that invoice instead."; // Task 35
+// re-review N-2: a repeat draft sent after its first due date would bill the periods gone by (the sweep counts from that date)
+const FIRST_DUE_PASSED = "The first due date has passed. Change it, then send.";
+const staleRepeat = (invoice: InvoiceRow, timezone: string) => !!invoice.repeat_plan && invoice.status === "draft" && !!invoice.due_on && invoice.due_on < localDate(new Date(), timezone);
 const STAND_IN_LINK = `https://pay.example.test/${"x".repeat(60)}`; // [A] longer than a provider's hosted link (Stripe's is about 45 characters)
 const STAND_IN_INVOICE_LINK = `https://app.example.test/i/${"x".repeat(43)}`; // as long as an /i/ link on a short app address
 
@@ -749,6 +752,7 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
     if (invoice.contact_id === null) throw fail("This invoice has no contact to send it to.");
     const statusOnly = isStatusOnly(client.pack_key);
     if (statusOnly && data.channel === "sms" && (invoice.split_plan || invoice.repeat_plan)) throw fail(PLAN_BY_EMAIL);
+    if (staleRepeat(invoice, client.timezone)) throw fail(FIRST_DUE_PASSED);
     const to = await recipientOf(supabase, invoice.contact_id);
     const db = scopedDb(createAdminSupabase(), invoice.client_id);
 
@@ -924,9 +928,11 @@ export async function markInvoiceSent(input: { invoice_id: number }): Promise<Ac
     const { data, supabase, userId } = await begin(z.object({ invoice_id: recordId() }), input);
     const invoice = await readInvoice(supabase, data.invoice_id);
     await requireClientAdmin(supabase, userId, invoice.client_id);
-    await requireMoney(supabase, invoice.client_id, await clientPack(supabase, invoice.client_id));
+    const client = await clientRow(supabase, invoice.client_id);
+    await requireMoney(supabase, invoice.client_id, client.pack_key);
     if (invoice.installment_of) throw fail(PART_OF_PLAN);
     if (invoice.kind !== "invoice" || invoice.status !== "draft") throw fail("Only a draft invoice can be marked as sent.");
+    if (staleRepeat(invoice, client.timezone)) throw fail(FIRST_DUE_PASSED);
     if (invoice.provider !== "manual" || invoice.provider_invoice_id || (invoice.provider_tried_at && !invoice.split_plan)) throw fail("Only a Manual invoice can be marked as sent. Send this one instead.");
     const db = scopedDb(createAdminSupabase(), invoice.client_id);
     if (invoice.split_plan) await makeInstallments(supabase, db, invoice, paymentProvider("manual")!, { first_name: null, last_name: null, email: null });

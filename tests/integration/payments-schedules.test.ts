@@ -12,8 +12,9 @@ const fakes = vi.hoisted(() => ({ email: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
 
-import { type InvoiceDraftInput, saveCoupon, saveInvoiceDraft, saveTaxRates, sendInvoice, voidInvoice } from "@/lib/actions/payments";
+import { type InvoiceDraftInput, markInvoiceSent, saveCoupon, saveInvoiceDraft, saveTaxRates, sendInvoice, voidInvoice } from "@/lib/actions/payments";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
+import { loadRecord } from "@/lib/automation/effects";
 import { loadAllPacks } from "@/lib/packs/load";
 import type { PaymentProvider, PaymentRegistry } from "@/lib/payments/provider";
 import { issueDate, splitInstallments } from "@/lib/payments/schedule";
@@ -375,4 +376,39 @@ test("a repeating invoice voided before it is sent leaves the queue, and nobody 
   expect(email.sent).toEqual([]);
   expect(superuserQuery(`select count(*)::int as n from private.invoice_send_queue where invoice_id = ${issued.id}`)).toEqual([{ n: 0 }]);
   expect(ok(await admin.from("notifications").select("text").eq("client_id", c), "read the alerts")).toEqual([]);
+});
+
+// Re-review N-2: a repeat draft saved earlier and sent after its first due date passed would bill the periods gone by; it is refused
+// before anything is made.
+test("a repeat whose first due date has passed is not sent until it is changed", async () => {
+  const c = await client("Old repeat");
+  const ana = await contact(c);
+  session.client = owner.client;
+  const saved = await saveInvoiceDraft(
+    draftOf(c, ana, { due_on: today(), plan: { kind: "repeat", frequency: "monthly", interval: "1", ends: "never", max_count: "", ends_on: "", send_days_before: "3" } }),
+  );
+  if (!saved.ok) throw new Error(saved.error);
+  ok(await admin.from("invoices").update({ due_on: addDays(today(), -40) }).eq("id", saved.data.id).select("id"), "the draft grows old");
+  fakes.email = fakeEmail().sender;
+  const refused = { ok: false, error: "The first due date has passed. Change it, then send." };
+  expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toEqual(refused);
+  expect(await markInvoiceSent({ invoice_id: saved.data.id })).toEqual(refused);
+  expect(ok(await admin.from("recurring_invoices").select("id").eq("source_invoice_id", saved.data.id), "read the rules")).toEqual([]);
+  expect(ok(await admin.from("invoices").select("status").eq("id", saved.data.id).single(), "read it").status).toBe("draft");
+});
+
+// Re-review N-3: a paid late fee is not part of the job's price, so it does not lower the balance a new deal carries.
+test("the deal's balance leaves out late fees", async () => {
+  const c = await client("Balance");
+  const ana = await contact(c);
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c, key: "sales", name: "Sales" }).select("id").single(), "a pipeline").id;
+  const stage = ok(await admin.from("pipeline_stages").insert({ client_id: c, pipeline_id: pipeline, key: "won", name: "Won", kind: "won", position: 1 }).select("id").single(), "a stage").id;
+  const job = ok(await admin.from("opportunities").insert({ client_id: c, pipeline_id: pipeline, stage_id: stage, contact_id: ana, name: "Job", value_cents: 300_000 }).select("id").single(), "a deal").id;
+  const deposit = ok(await admin.from("invoices").insert({ client_id: c, contact_id: ana, opportunity_id: job, provider: "manual", status: "paid", total_cents: 90_000, amount_paid_cents: 90_000 }).select("id").single(), "a paid deposit").id;
+  ok(
+    await admin.from("invoices").insert({ client_id: c, contact_id: ana, opportunity_id: job, provider: "manual", status: "paid", total_cents: 2_500, amount_paid_cents: 2_500, parent_invoice_id: deposit, late_fee_seq: 1 }).select("id"),
+    "a paid late fee on it",
+  );
+  const loaded = await loadRecord(scopedDb(admin, c), { subject_type: "opportunity", subject_id: job, contact_id: ana }, "create_deal", { value: "deal_balance" }, { timezone: ZONE, packKey: "hvac" });
+  expect(loaded).toEqual({ ok: true, record: { timezone: ZONE, balance: 210_000 } });
 });
