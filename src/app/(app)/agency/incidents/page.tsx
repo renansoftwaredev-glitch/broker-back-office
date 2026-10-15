@@ -47,7 +47,7 @@ export default async function IncidentsPage() {
         <IncidentForm incident={null} />
       </RecordIncident>
       {incidents.length === 0 ? (
-        <EmptyState icon={ShieldCheck} title="No incidents recorded">When one happens, record it here and the notices it calls for are listed with their due dates.</EmptyState>
+        <EmptyState icon={ShieldCheck} title="No incidents recorded">When one happens, record it with the button above and the notices it calls for are listed with their due dates.</EmptyState>
       ) : (
         incidents.map((row) => {
           const incident: IncidentRow = { ...row, consumers_by_state: counts(row.consumers_by_state) };

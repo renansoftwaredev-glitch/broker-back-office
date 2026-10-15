@@ -56,7 +56,14 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
             {setUp !== null && count > 0 && (
               <>
                 {" · "}
-                <AppLink href="/clients">{`${setUp.toLocaleString("en-US")} of ${count.toLocaleString("en-US")} set up`}</AppLink>
+                {setUp.next === null ? (
+                  `${setUp.done.toLocaleString("en-US")} of ${count.toLocaleString("en-US")} set up`
+                ) : (
+                  <AppLink
+                    href={`/clients/${setUp.next}`}
+                    aria-label={`${setUp.done.toLocaleString("en-US")} of ${count.toLocaleString("en-US")} set up. Open the first one not set up yet: ${clients.find((c) => c.client_id === setUp.next)?.name ?? "a client"}`}
+                  >{`${setUp.done.toLocaleString("en-US")} of ${count.toLocaleString("en-US")} set up`}</AppLink>
+                )}
               </>
             )}
           </>

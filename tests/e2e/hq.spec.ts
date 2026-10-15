@@ -45,7 +45,8 @@ test.describe.serial("agency hq", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Agency HQ" })).toBeVisible();
     await expect(page.getByText("3 active clients", { exact: true })).toBeVisible();
     // carry C33 (98-1 fix I-2): none of the seeded clients has finished Getting started (no contact, no sender, no workflow on)
-    await expect(page.locator('[data-slot="page-header"]').getByRole("link", { name: "0 of 3 set up" })).toHaveAttribute("href", "/clients");
+    // 98-1 re-review N-2: the count opens the first client not set up yet (its Home holds the checklist)
+    await expect(page.locator('[data-slot="page-header"]').getByRole("link", { name: /^0 of 3 set up\. Open the first one not set up yet: / })).toHaveAttribute("href", /^\/clients\/\d+$/);
     // Task 98-1c: four tiles (no "Clients needing attention" for owners: Needs you lists them); collected is the Won tile's line
     const tiles = page.getByRole("region", { name: "Agency numbers" });
     await expect(tiles.getByRole("link")).toHaveCount(4);

@@ -49,7 +49,9 @@ async function loadSetup(supabase: Supabase, ids: number[]): Promise<{ rows: Set
 // ponytail: PostgREST returns at most 1,000 rows (max_rows in supabase/config.toml), so an agency with more clients sees a partial HQ.
 // Page the call, or move the totals into SQL, when an agency gets near that. The same cap holds for the open funding files across all
 // clients (one row per deal): past 1,000 some stuck files go uncounted; count them in SQL then.
-export async function loadHq(): Promise<{ clients: HqListClient[]; tiles: HqTiles; money: boolean; stuck: StuckFile[]; setUp: number | null }> {
+const setUpSummary = (ids: number[], done: Set<number>) => ({ done: done.size, next: ids.find((id) => !done.has(id)) ?? null });
+
+export async function loadHq(): Promise<{ clients: HqListClient[]; tiles: HqTiles; money: boolean; stuck: StuckFile[]; setUp: { done: number; next: number | null } | null }> {
   const supabase = await createServerSupabase();
   const [summary, funding, roles, packs, agencies] = await Promise.all([
     supabase.rpc("agency_hq_summary"),
@@ -82,6 +84,7 @@ export async function loadHq(): Promise<{ clients: HqListClient[]; tiles: HqTile
     tiles,
     money,
     stuck: stuckFiles(files, now),
-    setUp: setup ? setUpClients(ids, setup.rows).size : null,
+    // 98-1 re-review N-2: the count links to the first client not set up yet (its Home holds the checklist), in the table's order
+    setUp: setup ? setUpSummary(ids, setUpClients(ids, setup.rows)) : null,
   };
 }

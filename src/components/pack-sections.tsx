@@ -57,7 +57,7 @@ function More({ count, what, children }: { count: number; what?: string; childre
 }
 
 // One row on a wide screen (review M-6): as many columns as needs, up to four (Tailwind needs the whole class names).
-const COLUMNS: Record<number, string> = { 3: "lg:grid-cols-3", 4: "lg:grid-cols-4" };
+const COLUMNS: Record<number, string> = { 3: "lg:grid-cols-3", 4: "2xl:grid-cols-4" }; // 4-up only once the page is wide enough beside the "On this page" rail (98-1 re-review N-1)
 
 /** What the pack helps with: its needs, money ones with a dollar icon and time ones with a clock (the need's own section in the pack). */
 export function PackHelps({ pack }: { pack: Pick<PackDefinition, "roi"> }) {
