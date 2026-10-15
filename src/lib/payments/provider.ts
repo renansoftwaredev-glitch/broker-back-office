@@ -36,7 +36,13 @@ export type ProviderSubscription = {
   trialEndsAt: string | null;
   cancelAtPeriodEnd: boolean;
   canceledAt: string | null;
+  startedAt: string | null; // when it started at the provider (fix round 1, I-2)
+  syncedAt: string; // when this copy was fetched: an older copy never overwrites a newer one (M-1)
+  amountVaries: boolean; // a metered or tiered price has no fixed amount (M-4)
 };
+
+/** Where a failed invoice stands at its provider, read just before a retry (EN230). */
+export type RetryState = "paid" | "provider_retrying" | "chargeable" | "closed";
 
 /** One part of a hosted invoice (Task 35): a line (quantity × unit price), or an amount (a discount or coupon below 0, a tax above). The
  *  parts add up to the invoice total; a provider that cannot show parts shows the total only. */
@@ -67,6 +73,10 @@ export type PaymentProvider = {
   retryCharge?(ctx: PayContext, providerInvoiceId: string, key: string): Promise<void>;
   // Task 37: a subscription ended now, or at the end of its period; the provider's subscription as it is after the change
   cancelSubscription?(ctx: PayContext, providerSubscriptionId: string, atPeriodEnd: boolean, key: string): Promise<ProviderSubscription>;
+  // Task 37 fix round 1: the subscription as the provider has it now (null: not found), to settle a cancel whose outcome was lost (I-3)
+  fetchSubscription?(ctx: PayContext, providerSubscriptionId: string): Promise<ProviderSubscription | null>;
+  // EN230: the invoice as the provider has it now: paid, retried by the provider itself (its next attempt is set), or open to charge
+  retryState?(ctx: PayContext, providerInvoiceId: string): Promise<RetryState>;
   parseWebhook(raw: string, headers: Headers, secret: string, now: number): Promise<PaymentEvent[] | null>;
 };
 

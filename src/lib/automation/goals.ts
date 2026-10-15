@@ -92,13 +92,13 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Get paid",
     title: "Remind before each renewal",
     when: "When a subscription renews in 3 days",
-    rest: ", text the customer the day it renews, or email it when a text cannot go.",
+    rest: ", text the customer the day of their next payment, or email it when a text cannot go.",
   },
   plan_change: {
     goal: "Get paid",
     title: "End the old plan on an upgrade",
     when: "When a subscription starts",
-    rest: ", cancel the contact's older subscriptions at the same provider when their paid period ends.",
+    rest: ", cancel every other plan of that contact at the same provider that started before it, add-ons too, when its paid period ends.",
   },
   agency_dunning: {
     goal: "Get paid",

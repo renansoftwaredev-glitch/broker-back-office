@@ -79,8 +79,8 @@ export const paymentActions: ActionSpec[] = [
     describe: (params) => `Send the estimate by ${(params as { channel?: string } | null)?.channel === "sms" ? "text" : "email"}`,
   }),
   // Task 37: a subscription at its provider (the run's own: the event's, else its invoice's, else the contact's newest running one) ended at
-  // the end of the period it is paid for, or now; "older_active" ends the contact's other running subscriptions at the same provider, so
-  // an upgrade ends the old plan (GHL row M16). Each subscription is cancelled at the provider once, however often the step runs.
+  // the end of the period it is paid for, or now; "older_active" ends every other running plan of the contact at the same provider that
+  // started there before this one, add-ons too, so an upgrade ends the old plan (GHL row M16). Each subscription is cancelled at the provider once, however often the step runs.
   defineAction({
     kind: "payment.cancel_subscription",
     connector: "core",
@@ -99,7 +99,7 @@ export const paymentActions: ActionSpec[] = [
         label: "Which subscription",
         input: "select",
         options: ["this", "older_active"],
-        help: "Subscriptions live at the payment provider (Stripe), which charges the saved card. Repeating invoices are not subscriptions: stop those on the contact's page.",
+        help: "Subscriptions live at the payment provider (Stripe), which charges the saved card. The contact's other subscriptions means every other running plan of this contact at that provider that started before this one, add-ons too. Repeating invoices are not subscriptions: stop those on the contact's page.",
       },
       { key: "at_period_end", label: "Let it run to the end of the period already paid", input: "checkbox", checked: true, help: "Untick it to end it now." },
     ],

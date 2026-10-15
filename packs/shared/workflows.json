@@ -771,10 +771,10 @@
           "kind": "send_sms",
           "purpose": "transactional",
           "params": {
-            "body": "Hi {{contact.first_name}}, a reminder from {{business.name}}: your plan renews on {{event.renews_on}}. Reply here if you have a question.",
+            "body": "Hi {{contact.first_name}}, a reminder from {{business.name}}: your next payment for your plan is on {{event.renews_on}}. Reply here if you have a question.",
             "email_fallback": {
-              "subject": "Your plan with {{business.name}} renews on {{event.renews_on}}",
-              "body": "Hi {{contact.first_name}},\n\nA reminder that your plan with {{business.name}} renews on {{event.renews_on}}.\n\nIf you have a question, reply to this email."
+              "subject": "Your next payment to {{business.name}} is on {{event.renews_on}}",
+              "body": "Hi {{contact.first_name}},\n\nA reminder that your next payment for your plan with {{business.name}} is on {{event.renews_on}}.\n\nIf you have a question, reply to this email."
             }
           },
           "on_fail": { "mode": "task" }

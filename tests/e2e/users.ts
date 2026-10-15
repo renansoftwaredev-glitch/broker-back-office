@@ -1728,6 +1728,7 @@ export async function seedSubscription(clientId: number, email: string, provider
     p_client_id: clientId, p_provider: "stripe", p_subscription_id: providerId, p_customer_id: "cus_e2e_subscriber", p_email: email, p_status: "active",
     p_description: description, p_amount_cents: 4_900, p_interval: "month", p_interval_count: 1, p_next_charge_at: new Date(Date.now() + 20 * 86_400_000).toISOString(),
     p_trial_ends_at: null as unknown as string, p_cancel_at_period_end: false, p_canceled_at: null as unknown as string,
+    p_started_at: new Date(Date.now() - 90 * 86_400_000).toISOString(), p_synced_at: new Date(Date.now() - 60_000).toISOString(), p_amount_varies: false, // Task 37 fix round 1
   });
   if (error) throw error;
   return data as number;

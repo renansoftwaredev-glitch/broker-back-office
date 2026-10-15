@@ -29,7 +29,7 @@ import { findNode, inApprovalTimeout, nextNodeId, senderDetails, type SendWindow
 import { failureTitle } from "./describe";
 import { buildEffect, type Effect, loadRecord } from "./effects";
 import { AUTH_WAIT_MS, classify, DbError, GATE_ERROR_HOLD_MS, IDEMPOTENCY_SAFE_MS, ProviderError, retryDelayMs } from "./errors";
-import { type ActionNode, chargesSavedCard, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor } from "./executors";
+import { type ActionNode, type Executor, EXECUTOR_SENDS, type ExecutorStep, executorFor, renewalRetryState } from "./executors";
 import { linkToken } from "./links";
 import { connectionProviders } from "./needs";
 import { PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKeys, renderText } from "./placeholders";
@@ -76,7 +76,7 @@ type RunContext = Pick<StepContext, "db" | "run" | "now" | "random"> & { version
 type Next = { node_id: string | null; next_run_at?: string; wait?: Json; goto?: { node: string; count: number }; vars?: Record<string, string> };
 type Detail = Record<string, string | number | boolean | null>;
 type Texts = { subject?: string; body: string };
-type StepRow = { id: number; status: string; error_code: string | null };
+type StepRow = { id: number; status: string; error_code: string | null; provider: string | null };
 type GateDecision = { go: false; decision: "hold" | "block"; reason?: string; until?: string; fallback?: "email" | "task" | "none" };
 type Begun = { applied: false } | { existing: string } | GateDecision | { go: true; step_run_id: number; message_id: number | null; first_sms: boolean; to: Json };
 
@@ -258,7 +258,7 @@ async function begin(ctx: StepContext, node: ActionNode, spec: ActionSpec, provi
 
 async function stepAt(ctx: StepContext, visitNo = ctx.run.visit_no): Promise<StepRow | null> {
   const { data, error } = await ctx.db
-    .select("step_runs", "id, status, error_code")
+    .select("step_runs", "id, status, error_code, provider")
     .eq("enrollment_id", ctx.run.id)
     .eq("node_id", ctx.run.node_id)
     .eq("visit_no", visitNo)
@@ -796,11 +796,24 @@ async function sendEstimate(ctx: StepContext, node: ActionNode, spec: ActionSpec
 // step's key); any other open invoice gets its pay link again through the same path as every message: the provider's pay page when the
 // invoice has one (Task 36 re-review carry: never a second link), else its own /i/ page. A funding client's goes by email whatever the
 // step says (the funding offer policy). One already paid or closed sends nothing.
+// EN230 (fix round 1, I-1): a renewal at a provider that keeps the card is read again there first: paid → the executor ends it as
+// ALREADY_PAID with no call; the provider will retry it itself (its next attempt is set) → the hosted page by message, never a second
+// charge; open with no next attempt → the charge. On a resumed step the kind it began as is kept (a message has a sending provider, the
+// charge is the core connector's), so a step never changes its way half done.
 async function retryPayment(ctx: StepContext, node: ActionNode, spec: ActionSpec, chosen: "sms" | "email") {
   const invoice = await loadInvoice(ctx.db, ctx.run);
-  if (chargesSavedCard(invoice)) return runOutside(ctx, node, { ...spec, delivery: "idempotent_key" }); // the step's key makes a retry safe
+  const charge = { ...spec, delivery: "idempotent_key" as const }; // the step's key makes a retried charge safe
+  const begun = await stepAt(ctx);
+  if (begun) {
+    if (begun.provider === spec.connector) return runOutside(ctx, node, charge);
+  } else {
+    // a read that fails goes the charge's way: the executor reads again, and its failure is handled as a provider's (held, retried)
+    const state = ctx.demo ? null : await renewalRetryState(ctx, invoice).catch(() => "chargeable" as const); // a demo client reaches no provider
+    if (state === "paid" || state === "chargeable") return runOutside(ctx, node, charge);
+    if (state === "closed") return fail(ctx, node, spec, "INVOICE_CLOSED", {});
+  }
   const channel = ctx.statusOnly ? "email" : chosen;
-  if (!(await stepAt(ctx)) && (!invoice || !invoiceOpen(invoice) || invoice.status === "draft"))
+  if (!begun && (!invoice || !invoiceOpen(invoice) || invoice.status === "draft"))
     return fail(ctx, node, spec, invoice?.status === "paid" ? "ALREADY_PAID" : "NO_INVOICE", {}, { channel });
   const texts = invoice?.hosted_url ? RETRY_TEXTS.pay : RETRY_TEXTS.page;
   // a text falls back to the same words by email when it cannot go (as a text step's email fallback does)

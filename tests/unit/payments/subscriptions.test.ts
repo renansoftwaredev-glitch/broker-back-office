@@ -6,6 +6,7 @@ vi.mock("server-only", () => ({}));
 
 import { chargesSavedCard } from "@/lib/automation/executors";
 import { RETRY_TEXTS } from "@/lib/payments/spec";
+import { priceWords } from "@/lib/payments/subscription-view";
 import { mirrorOf } from "@/lib/payments/providers/stripe";
 
 const item = (cents: number, quantity: number, end: number, interval = "month", count = 1) => ({
@@ -49,4 +50,15 @@ test("the pay link sent again names no amount and uses the provider's page when 
   for (const texts of [RETRY_TEXTS.pay, RETRY_TEXTS.page]) for (const text of [texts.sms.body, texts.email.subject, texts.email.body]) expect(text).not.toMatch(/\$|amount|total/i);
   expect(RETRY_TEXTS.pay.sms.body).toContain("{{invoice.pay_link}}");
   expect(RETRY_TEXTS.page.email.body).toContain("{{invoice.link}}");
+});
+
+// Task 37 fix round 1: Stripe's start (I-2), when the copy was read (M-1), and a price with no fixed amount (M-4)
+test("the mirror keeps Stripe's start and when it was read, and marks a metered or tiered price as varying", () => {
+  const at = new Date("2026-10-15T12:00:00Z");
+  const metered = { ...item(0, 1, 1_800_000_000), price: { unit_amount: null, nickname: null, recurring: { interval: "month", interval_count: 1 } } };
+  const m = mirrorOf(sub({ start_date: 1_700_000_000, items: { data: [item(4_900, 1, 1_800_000_000), metered] } }), null, at);
+  expect(m).toMatchObject({ startedAt: new Date(1_700_000_000_000).toISOString(), syncedAt: at.toISOString(), amountVaries: true });
+  expect(mirrorOf(sub({ items: { data: [item(4_900, 1, 1_800_000_000)] } }), null).amountVaries).toBe(false);
+  expect(priceWords({ amount_cents: 0, amount_varies: true, interval: "month", interval_count: 1 })).toBe("Varies a month");
+  expect(priceWords({ amount_cents: 4_900, amount_varies: false, interval: "month", interval_count: 3 })).toBe("$49.00 every 3 months");
 });

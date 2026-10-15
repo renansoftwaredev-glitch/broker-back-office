@@ -9,7 +9,7 @@ import { DbError, ProviderError } from "@/lib/automation/errors";
 import { stripeClient, stripeFailure } from "@/lib/connectors/stripe/client";
 import { STRIPE_ACCOUNT } from "@/lib/connectors/stripe/connect";
 import { stripSensitive } from "@/lib/funding/sensitive";
-import type { PayContext, PaymentEvent, PaymentProvider, ProviderSubscription } from "../provider";
+import type { PayContext, PaymentEvent, PaymentProvider, ProviderSubscription, RetryState } from "../provider";
 
 /**
  * The client's connected account: a missing connection (or one that never finished) is CONNECTION_MISSING; one Stripe stopped (or a
@@ -143,6 +143,30 @@ export const stripeProvider: PaymentProvider = {
     return mirrorOf(changed, null);
   },
 
+  // Fix round 1 (I-3): the subscription now, to settle a cancel whose answer was lost or whose run stopped half way
+  async fetchSubscription(ctx, providerSubscriptionId) {
+    if (!/^sub_[A-Za-z0-9]{1,250}$/.test(providerSubscriptionId)) throw new ProviderError("NO_SUBSCRIPTION", 400, false, null);
+    const account = await connectedAccount(ctx);
+    try {
+      return mirrorOf(await stripeClient().subscriptions.retrieve(providerSubscriptionId, { expand: PLAN_EXPAND }, { stripeAccount: account }), null);
+    } catch (error) {
+      if (error instanceof Stripe.errors.StripeError && error.statusCode === 404) return null;
+      throw error instanceof ProviderError ? error : stripeFailure(error);
+    }
+  },
+
+  // EN230: the failed renewal read again just before a retry (a GET, no key). Paid: nothing to do. next_payment_attempt set: Stripe will
+  // retry it itself, so the workflow sends the hosted page instead of charging the card a second time. Open with no next attempt: the
+  // workflow may charge it. Anything else (void, uncollectible, draft) is closed.
+  async retryState(ctx, providerInvoiceId): Promise<RetryState> {
+    if (!/^in_[A-Za-z0-9]{1,250}$/.test(providerInvoiceId)) throw new ProviderError("NO_INVOICE", 400, false, null);
+    const account = await connectedAccount(ctx);
+    const invoice = await onAccount(() => stripeClient().invoices.retrieve(providerInvoiceId, {}, { stripeAccount: account }));
+    if (invoice.status === "paid") return "paid";
+    if (invoice.status !== "open") return "closed";
+    return invoice.next_payment_attempt ? "provider_retrying" : "chargeable";
+  },
+
   // The interface's webhook reader: the event checked on its exact text, then connectEffects on its account. The Connect route
   // (api/hooks/stripe/connect) does the same with its event-id dedupe and the client lookup around it.
   async parseWebhook(raw, headers, secret) {
@@ -186,7 +210,7 @@ const isoOf = (seconds: number | null | undefined) => (typeof seconds === "numbe
  */
 // The first item's product, so the plan has its product's name (4 levels, Stripe's expand limit).
 const PLAN_EXPAND = ["items.data.price.product"];
-export function mirrorOf(sub: Stripe.Subscription, email: string | null): ProviderSubscription {
+export function mirrorOf(sub: Stripe.Subscription, email: string | null, fetchedAt: Date = new Date()): ProviderSubscription {
   const items = sub.items?.data ?? [];
   const first = items[0];
   const recurring = first?.price?.recurring;
@@ -203,12 +227,15 @@ export function mirrorOf(sub: Stripe.Subscription, email: string | null): Provid
     status,
     description: words ? stripSensitive(words).text.slice(0, 200) : null,
     amountCents: items.reduce((sum, item) => sum + (item.price?.unit_amount ?? 0) * (item.quantity ?? 1), 0),
+    amountVaries: items.some((item) => typeof item.price?.unit_amount !== "number"), // metered or tiered: no fixed amount (M-4)
     interval: recurring && INTERVALS.has(recurring.interval) ? (recurring.interval as ProviderSubscription["interval"]) : "month",
     intervalCount: Math.min(Math.max(recurring?.interval_count ?? 1, 1), 365),
     nextChargeAt: ends.length > 0 ? isoOf(Math.min(...ends)) : null,
     trialEndsAt: isoOf(sub.trial_end),
     cancelAtPeriodEnd: sub.cancel_at_period_end === true,
     canceledAt: isoOf(sub.canceled_at),
+    startedAt: isoOf(sub.start_date),
+    syncedAt: fetchedAt.toISOString(),
   };
 }
 
@@ -251,9 +278,12 @@ export async function connectEffects(stripe: Stripe, event: Stripe.Event, accoun
       case "invoice.payment_failed": {
         const invoice = await stripe.invoices.retrieve(id, {}, opts);
         if (invoice.status !== "open" || invoice.attempt_count < 1) return NOTHING;
-        // Task 37: a subscription's renewal (parent.subscription_details, EN163) is kept here first when that subscription is mirrored
+        // Task 37: a subscription's renewal (parent.subscription_details, EN163) is kept here first when that subscription is mirrored;
+        // fix round 1 (M-2): the subscription is re-fetched too, so one not mirrored yet (events come in any order) is mirrored first
         const subscription = idOf(invoice.parent?.subscription_details?.subscription);
+        const mirrored = subscription ? await subscriptionWithEmail(stripe, subscription, opts) : null;
         return {
+          ...(mirrored && { subscription: mirrored }),
           payments: [{ type: "failed", providerPaymentId: `${id}:attempt:${invoice.attempt_count}`, providerInvoiceId: id, amountCents: invoice.amount_due, method: "other", failureCode: "STRIPE_PAYMENT_FAILED", occurredAt: at(event.created) }],
           ...(subscription && { subscriptionInvoice: { providerSubscriptionId: subscription, providerInvoiceId: id, number: invoice.number ?? null, totalCents: invoice.amount_due, url: invoice.hosted_invoice_url ?? null } }),
         };
@@ -264,12 +294,8 @@ export async function connectEffects(stripe: Stripe, event: Stripe.Event, accoun
       case "customer.subscription.deleted":
       case "customer.subscription.paused":
       case "customer.subscription.resumed": {
-        const sub = await stripe.subscriptions.retrieve(id, { expand: PLAN_EXPAND }, opts);
-        if (!SUB_STATUS[sub.status]) return NOTHING;
-        const customerId = idOf(sub.customer);
-        const customer = customerId ? await stripe.customers.retrieve(customerId, {}, opts) : null;
-        const email = customer && !customer.deleted ? (customer.email ?? null) : null;
-        return { payments: [], subscription: mirrorOf(sub, email) };
+        const mirrored = await subscriptionWithEmail(stripe, id, opts);
+        return mirrored ? { payments: [], subscription: mirrored } : NOTHING;
       }
       case "invoice.voided":
       case "invoice.marked_uncollectible": {
@@ -300,6 +326,17 @@ export async function connectEffects(stripe: Stripe, event: Stripe.Event, accoun
     }
     throw stripeFailure(error);
   }
+}
+
+// A subscription re-fetched on its account, with its customer's email (to find the contact); null for a status Stripe adds later.
+async function subscriptionWithEmail(stripe: Stripe, id: string, opts: { stripeAccount: string }): Promise<ProviderSubscription | null> {
+  const sub = await stripe.subscriptions.retrieve(id, { expand: PLAN_EXPAND }, opts);
+  if (!SUB_STATUS[sub.status]) return null;
+  const fetchedAt = new Date();
+  const customerId = idOf(sub.customer);
+  const customer = customerId ? await stripe.customers.retrieve(customerId, {}, opts) : null;
+  const email = customer && !customer.deleted ? (customer.email ?? null) : null;
+  return mirrorOf(sub, email, fetchedAt);
 }
 
 // The paid events a payload alone can record (Task 26 re-review carry, Task 34a).

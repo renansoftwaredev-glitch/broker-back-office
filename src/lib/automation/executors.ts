@@ -504,8 +504,9 @@ async function runSubscription(ctx: StepContext): Promise<SubscriptionRow | null
   return (data as SubscriptionRow | null) ?? null;
 }
 
-// "Cancel the subscription": the run's subscription, or (older_active) the contact's running subscriptions at the same provider mirrored
-// before it (an upgrade ends the old plan), each cancelled at its provider once (cancelAtProvider), keyed per subscription. The step names
+// "Cancel the subscription": the run's subscription, or (older_active) the contact's running subscriptions at the same provider that
+// started there before it (an upgrade ends the old plan, add-ons too), each cancelled at its provider once (cancelAtProvider), keyed per
+// subscription and renewal. The step names
 // the provider's connection, so a refusal for access holds it (CONNECTION_INVALID).
 const cancelSubscription: Executor = async (ctx, node, key, step) => {
   const { at_period_end: atPeriodEnd, which } = node.params as { at_period_end: boolean; which: "this" | "older_active" };
@@ -514,13 +515,16 @@ const cancelSubscription: Executor = async (ctx, node, key, step) => {
   let targets = [sub];
   if (which === "older_active") {
     if (sub.contact_id === null) return { status: "done", code: "NO_OTHER_SUBSCRIPTION" };
+    // fix round 1 (I-2): "older" is Stripe's own start, not the order the mirror saw them in
+    if (!sub.provider_started_at) return { status: "done", code: "NO_OTHER_SUBSCRIPTION" };
     const { data, error } = await ctx.db
       .select("subscriptions", SUBSCRIPTION_COLUMNS)
       .eq("contact_id", sub.contact_id)
       .eq("provider", sub.provider)
-      .lt("id", sub.id)
+      .neq("id", sub.id)
+      .lt("provider_started_at", sub.provider_started_at)
       .in("status", RUNNING)
-      .order("id")
+      .order("provider_started_at")
       .limit(20);
     if (error) throw new DbError("read the contact's subscriptions", error.code);
     targets = (data ?? []) as SubscriptionRow[];
@@ -533,7 +537,9 @@ const cancelSubscription: Executor = async (ctx, node, key, step) => {
 };
 
 // "Try the payment again", when the provider keeps the customer's card (step.ts sends the pay link otherwise): the run's subscription
-// renewal charged again under the step's key. One paid since is done with nothing sent.
+// renewal read again at the provider (EN230), then charged under the step's key only when the provider has stopped retrying it. One paid
+// since is done (ALREADY_PAID); one the provider will retry itself is done with nothing charged (PROVIDER_RETRYING: step.ts sends the
+// hosted page in that case, so this is only a race between its read and this one).
 const retryPayment: Executor = async (ctx, _node, key, step) => {
   const invoice = await loadInvoice(ctx.db, ctx.run);
   if (!invoice) throw new ProviderError("NO_INVOICE", 400, false, null);
@@ -542,9 +548,20 @@ const retryPayment: Executor = async (ctx, _node, key, step) => {
   const provider = isPaymentProvider(invoice.provider) ? paymentProvider(invoice.provider) : null;
   if (!provider?.retryCharge || !invoice.provider_invoice_id) throw new ProviderError("RETRY_NOT_SUPPORTED", 400, false, null);
   step.connection = provider.key;
+  const state = provider.retryState ? await provider.retryState(payContext(ctx), invoice.provider_invoice_id) : "chargeable";
+  if (state === "paid") return { status: "done", code: "ALREADY_PAID" };
+  if (state === "provider_retrying") return { status: "done", code: "PROVIDER_RETRYING" };
+  if (state === "closed") throw new ProviderError("INVOICE_CLOSED", 400, false, null);
   await provider.retryCharge(payContext(ctx), invoice.provider_invoice_id, key);
   return { status: "done", providerRef: invoice.provider_invoice_id };
 };
+
+/** EN230: where a renewal that charges a saved card stands at its provider now (null when it charges no saved card here). */
+export async function renewalRetryState(ctx: StepContext, invoice: { provider: string; provider_invoice_id: string | null; subscription_id: number | null } | null) {
+  if (!chargesSavedCard(invoice) || !invoice?.provider_invoice_id || !isPaymentProvider(invoice.provider)) return null;
+  const provider = paymentProvider(invoice.provider);
+  return provider?.retryState ? provider.retryState(payContext(ctx), invoice.provider_invoice_id) : "chargeable";
+}
 
 /** Whether "Try the payment again" charges the saved card (Task 37): a subscription renewal kept here, at a provider that retries off
  *  session. Anything else gets its pay link again. */

@@ -6,7 +6,7 @@ import { formatMoney } from "@/lib/money";
 import { isPaymentProvider, PROVIDER_NAMES } from "./capabilities";
 
 export const SUBSCRIPTION_VIEW_COLUMNS =
-  "id, contact_id, provider, status, description, amount_cents, interval, interval_count, next_charge_on, trial_ends_on, cancel_at_period_end, canceled_at";
+  "id, contact_id, provider, status, description, amount_cents, amount_varies, interval, interval_count, next_charge_on, trial_ends_on, cancel_at_period_end, canceled_at";
 export type SubscriptionView = {
   id: number;
   contact_id: number | null;
@@ -14,6 +14,7 @@ export type SubscriptionView = {
   status: string;
   description: string | null;
   amount_cents: number;
+  amount_varies: boolean; // a metered or tiered price: no fixed amount
   interval: string;
   interval_count: number;
   next_charge_on: string | null;
@@ -26,10 +27,10 @@ export const planName = (s: Pick<SubscriptionView, "description">) => s.descript
 export const providerName = (key: string) => (isPaymentProvider(key) ? PROVIDER_NAMES[key] : key);
 
 const UNITS: Record<string, string> = { day: "day", week: "week", month: "month", year: "year" };
-/** "$49.00 a month", "$120.00 every 3 months". */
-export function priceWords(s: Pick<SubscriptionView, "amount_cents" | "interval" | "interval_count">): string {
+/** "$49.00 a month", "$120.00 every 3 months"; "Varies a month" for a metered or tiered price (never $0.00). */
+export function priceWords(s: Pick<SubscriptionView, "amount_cents" | "amount_varies" | "interval" | "interval_count">): string {
   const unit = UNITS[s.interval] ?? s.interval;
-  return `${formatMoney(s.amount_cents)} ${s.interval_count > 1 ? `every ${s.interval_count} ${unit}s` : `a ${unit}`}`;
+  return `${s.amount_varies ? "Varies" : formatMoney(s.amount_cents)} ${s.interval_count > 1 ? `every ${s.interval_count} ${unit}s` : `a ${unit}`}`;
 }
 
 /** A running subscription can be cancelled here (owners and admins, at a provider that cancels). */

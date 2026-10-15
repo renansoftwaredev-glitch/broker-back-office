@@ -2645,14 +2645,14 @@ isOneToOne: false
                   ]
                 },"subscriptions": {
                   Row: {
-                    "amount_cents": number,"cancel_at_period_end": boolean,"canceled_at": string | null,"client_id": number,"contact_id": number | null,"created_at": string,"description": string | null,"id": number,"interval": string,"interval_count": number,"next_charge_on": string | null,"provider": string,"provider_customer_id": string | null,"provider_subscription_id": string,"reminded_for": string | null,"started_at": string | null,"status": string,"trial_ends_on": string | null,"updated_at": string
+                    "amount_cents": number,"amount_varies": boolean,"cancel_at_period_end": boolean,"canceled_at": string | null,"client_id": number,"contact_id": number | null,"created_at": string,"description": string | null,"id": number,"interval": string,"interval_count": number,"next_charge_on": string | null,"provider": string,"provider_customer_id": string | null,"provider_started_at": string | null,"provider_subscription_id": string,"reminded_for": string | null,"started_at": string | null,"status": string,"synced_at": string | null,"trial_ends_on": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "amount_cents": number,"cancel_at_period_end"?: boolean,"canceled_at"?: string | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"description"?: string | null,"id"?: never,"interval": string,"interval_count"?: number,"next_charge_on"?: string | null,"provider": string,"provider_customer_id"?: string | null,"provider_subscription_id": string,"reminded_for"?: string | null,"started_at"?: string | null,"status": string,"trial_ends_on"?: string | null,"updated_at"?: string
+                    "amount_cents": number,"amount_varies"?: boolean,"cancel_at_period_end"?: boolean,"canceled_at"?: string | null,"client_id": number,"contact_id"?: number | null,"created_at"?: string,"description"?: string | null,"id"?: never,"interval": string,"interval_count"?: number,"next_charge_on"?: string | null,"provider": string,"provider_customer_id"?: string | null,"provider_started_at"?: string | null,"provider_subscription_id": string,"reminded_for"?: string | null,"started_at"?: string | null,"status": string,"synced_at"?: string | null,"trial_ends_on"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "amount_cents"?: number,"cancel_at_period_end"?: boolean,"canceled_at"?: string | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"description"?: string | null,"id"?: never,"interval"?: string,"interval_count"?: number,"next_charge_on"?: string | null,"provider"?: string,"provider_customer_id"?: string | null,"provider_subscription_id"?: string,"reminded_for"?: string | null,"started_at"?: string | null,"status"?: string,"trial_ends_on"?: string | null,"updated_at"?: string
+                    "amount_cents"?: number,"amount_varies"?: boolean,"cancel_at_period_end"?: boolean,"canceled_at"?: string | null,"client_id"?: number,"contact_id"?: number | null,"created_at"?: string,"description"?: string | null,"id"?: never,"interval"?: string,"interval_count"?: number,"next_charge_on"?: string | null,"provider"?: string,"provider_customer_id"?: string | null,"provider_started_at"?: string | null,"provider_subscription_id"?: string,"reminded_for"?: string | null,"started_at"?: string | null,"status"?: string,"synced_at"?: string | null,"trial_ends_on"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -3974,7 +3974,7 @@ isOneToOne: false
 { Args: { "p_actor": string,"p_at_period_end": boolean,"p_client_id": number,"p_subscription_id": number }; Returns: boolean
                            },
 "subscription_from_provider":
-{ Args: { "p_amount_cents": number,"p_cancel_at_period_end": boolean,"p_canceled_at": string,"p_client_id": number,"p_customer_id": string,"p_description": string,"p_email": string,"p_interval": string,"p_interval_count": number,"p_next_charge_at": string,"p_provider": string,"p_status": string,"p_subscription_id": string,"p_trial_ends_at": string }; Returns: number
+{ Args: { "p_amount_cents": number,"p_amount_varies": boolean,"p_cancel_at_period_end": boolean,"p_canceled_at": string,"p_client_id": number,"p_customer_id": string,"p_description": string,"p_email": string,"p_interval": string,"p_interval_count": number,"p_next_charge_at": string,"p_provider": string,"p_started_at": string,"p_status": string,"p_subscription_id": string,"p_synced_at": string,"p_trial_ends_at": string }; Returns: number
                            },
 "subscription_invoice_keep":
 { Args: { "p_client_id": number,"p_hosted_url": string,"p_invoice_id": string,"p_number": string,"p_provider": string,"p_subscription_id": string,"p_total_cents": number }; Returns: number

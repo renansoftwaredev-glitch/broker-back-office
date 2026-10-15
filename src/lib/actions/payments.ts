@@ -1547,16 +1547,20 @@ export async function cancelSubscription(input: { subscription_id: number; when:
     if (error) throw dbFailure(error, "cancel the subscription");
     const db = scopedDb(createAdminSupabase(), row.client_id);
     const name = isPaymentProvider(row.provider) ? PROVIDER_NAMES[row.provider] : "The provider";
+    let changed: boolean;
     try {
-      await cancelAtProvider({ clientId: row.client_id, db }, row, atPeriodEnd, `subscription:${row.client_id}:${row.id}:${data.when}`, userId);
+      changed = await cancelAtProvider({ clientId: row.client_id, db }, row, atPeriodEnd, `subscription:${row.client_id}:${row.id}:${data.when}`, userId);
     } catch (failure) {
       const code = failure instanceof ProviderError || failure instanceof DbError ? failure.code : "UNEXPECTED";
       console.error("subscription: not cancelled", { code, clientId: row.client_id, subscriptionId: row.id });
       if (code === "CONNECTION_MISSING" || code === "STRIPE_DEAUTHORIZED" || code === "STRIPE_DISCONNECTING")
         throw fail(`${name} is not connected, so this cannot be cancelled there. Connect it again on the Connections page, or cancel it in ${name}.`);
       if (code === "CANCEL_IN_PROGRESS") throw fail("A cancel of this subscription is being sent right now. Refresh the page in a minute.");
+      if (code === "CANCEL_OUT_OF_DATE") throw fail(`${name} has changed this subscription since this page was loaded. Refresh the page, then try again.`);
       throw fail(`${name} did not cancel this. Please try again, or cancel it in ${name}.`);
     }
+    // fix round 1 (I-3): a success sentence only when something changed
+    if (!changed) throw fail(atPeriodEnd ? "Nothing to change: this subscription already ends at the end of its period." : "Nothing to change: this subscription is already cancelled.");
     return { ok: true, data: { id: row.id } };
   });
 }

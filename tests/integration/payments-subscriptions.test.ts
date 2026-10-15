@@ -16,10 +16,11 @@ import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { STRIPE_API_VERSION } from "@/lib/connectors/stripe/spec";
 import type { Json } from "@/lib/database.types";
 import { loadAllPacks } from "@/lib/packs/load";
+import { cancelRequestKey } from "@/lib/payments/subscriptions";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
-import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+import { fakeEmail, fakeSms, publishWorkflow, tick } from "./engine-fixture";
 import { startStripeMock, type StripeMock } from "./mocks/stripe";
 
 const admin = localAdmin();
@@ -46,6 +47,10 @@ const deliver = async (e: object) => {
   expect(res.status).toBe(200);
 };
 const today = () => localDate(new Date(), ZONE);
+// A zone where the hour now is between 12:00 and 18:59 (a text goes now; templates-sms.test.ts's helper).
+const ZONES = ["Pacific/Honolulu", "America/Los_Angeles", "America/Chicago", "America/Sao_Paulo", "Europe/London", "Europe/Moscow", "Asia/Kolkata", "Asia/Shanghai", "Australia/Sydney", "Pacific/Auckland"];
+const hourIn = (timeZone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" }).format(new Date()));
+const openZone = () => ZONES.find((z) => hourIn(z) >= 12 && hourIn(z) <= 18)!;
 
 async function client(name: string, packKey: string | null = null): Promise<number> {
   const id = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `${name} ${randomUUID().slice(0, 6)}`, timezone: ZONE, pack_key: packKey }).select("id").single(), "make a client").id;
@@ -65,12 +70,13 @@ async function stripeShop(name: string) {
   return { c, account };
 }
 // A subscription on the account: its customer (by email), one item, the period ending `days` from now; delivered as `type`.
-function subscription(account: string, email: string, days: number, over: Partial<{ status: string; cents: number }> = {}) {
+// `started`: when it started at Stripe, in seconds (default: now, a new plan; I-2).
+function subscription(account: string, email: string, days: number, over: Partial<{ status: string; cents: number; started: number }> = {}) {
   const customer = sid("cus");
   stripe.customers.set(customer, { id: customer, object: "customer", email, name: "Ana Lopez", account });
   const s = {
     id: sid("sub"), object: "subscription" as const, customer, status: over.status ?? "active", account, cancel_at_period_end: false, canceled_at: null, trial_end: null,
-    description: "Gold membership",
+    description: "Gold membership", start_date: over.started ?? Math.floor(Date.now() / 1000),
     items: [{ ...stripe.item({}, over.cents ?? 4_900), current_period_end: Math.floor((Date.now() + days * DAY) / 1000), quantity: 1 }],
   };
   stripe.subscriptions.set(s.id, s);
@@ -189,8 +195,11 @@ test("cancel at period end calls the provider once even when retried", async () 
 test("a new subscription for a contact with an active one cancels the old one once", async () => {
   const { c, account } = await stripeShop("Upgrade gym");
   const ana = await contact(c);
-  const old = subscription(account, "ana@example.test", 12, { cents: 2_900 });
+  const old = subscription(account, "ana@example.test", 12, { cents: 2_900, started: Math.floor((Date.now() - 400 * DAY) / 1000) });
   await deliver(event("customer.subscription.created", { id: old.id, object: "subscription" }, account));
+  // I-2: a plan mirrored before the upgrade but started at Stripe after it is not "older" (the order is Stripe's start, not ours)
+  const later = subscription(account, "ana@example.test", 12, { cents: 1_900, started: Math.floor((Date.now() + 60_000) / 1000) });
+  await deliver(event("customer.subscription.created", { id: later.id, object: "subscription" }, account));
   await drain();
   const { workflowId } = await publishWorkflow(fx, { id: c }, template("plan_change"));
   // an upgrade: the new plan starts incomplete (nothing yet), then active (subscription.created, once, however often Stripe says so)
@@ -206,6 +215,7 @@ test("a new subscription for a contact with an active one cancels the old one on
   expect((await runsOf(workflowId)).map((r) => r.status)).toEqual(["completed"]);
   expect(cancels(old.id)).toHaveLength(1);
   expect(cancels(upgrade.id)).toHaveLength(0);
+  expect(cancels(later.id)).toHaveLength(0);
   expect(await mirror(old.id)).toMatchObject({ contact_id: ana, cancel_at_period_end: true, status: "active" });
   expect(await mirror(upgrade.id)).toMatchObject({ contact_id: ana, cancel_at_period_end: false, status: "active" });
   // Stripe ends the old plan at its period's end: subscription.cancelled, the old plan canceled here; nothing is cancelled again
@@ -217,7 +227,7 @@ test("a new subscription for a contact with an active one cancels the old one on
   expect(cancels(old.id)).toHaveLength(1);
 });
 
-test("Stripe's retry pays the open invoice with the step's idempotency key", async () => {
+test("Stripe's retry pays the open invoice with the step's idempotency key once Stripe has stopped retrying", async () => {
   const { c, account } = await stripeShop("Retry gym");
   const ana = await contact(c);
   const s = subscription(account, "ana@example.test", 30);
@@ -227,7 +237,7 @@ test("Stripe's retry pays the open invoice with the step's idempotency key", asy
   // the renewal's charge fails at Stripe: the invoice is kept here (ours to chase), payment.failed starts the template
   const inv = sid("in");
   stripe.invoices.set(inv, {
-    id: inv, object: "invoice", customer: s.customer, status: "open", attempt_count: 1, amount_due: 4_900, amount_paid: 0, number: "GOLD-0007",
+    id: inv, object: "invoice", customer: s.customer, status: "open", attempt_count: 4, next_payment_attempt: null, amount_due: 4_900, amount_paid: 0, number: "GOLD-0007",
     hosted_invoice_url: `https://invoice.stripe.com/i/${account}/${inv}`, parent: { type: "subscription_details", subscription_details: { subscription: s.id } }, account,
   });
   await deliver(event("invoice.payment_failed", { id: inv, object: "invoice" }, account));
@@ -249,12 +259,88 @@ test("Stripe's retry pays the open invoice with the step's idempotency key", asy
   expect(email.sent.filter((m) => m.to === "ana@example.test")).toEqual([]); // Stripe charges the saved card: no message
 });
 
+// EN230 (fix round 1, I-1): a renewal Stripe will still retry itself (next_payment_attempt set) is never charged by the workflow too: the
+// customer gets the hosted page through the send gate instead; one Stripe already says is paid is done, with no call.
+async function failedRenewal(name: string, invoice: { next_payment_attempt: number | null; status?: string }) {
+  const { c, account } = await stripeShop(name);
+  await contact(c);
+  const s = subscription(account, "ana@example.test", 30);
+  await deliver(event("customer.subscription.created", { id: s.id, object: "subscription" }, account));
+  await drain();
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("failed_payment"));
+  const inv = sid("in");
+  stripe.invoices.set(inv, {
+    id: inv, object: "invoice", customer: s.customer, status: "open", attempt_count: 1, next_payment_attempt: invoice.next_payment_attempt, amount_due: 4_900, amount_paid: 0,
+    number: "GOLD-0009", hosted_invoice_url: `https://invoice.stripe.com/i/${account}/${inv}`, parent: { type: "subscription_details", subscription_details: { subscription: s.id } }, account,
+  });
+  await deliver(event("invoice.payment_failed", { id: inv, object: "invoice" }, account));
+  if (invoice.status) stripe.invoices.get(inv)!.status = invoice.status; // paid at Stripe since; invoice.paid has not reached us yet
+  await drain();
+  const email = fakeEmail();
+  await ticks(email, 2);
+  const [run] = await runsOf(workflowId);
+  await due(run!.id);
+  await ticks(email, 2);
+  const pays = stripe.requests.filter((r) => r.method === "POST" && r.path === `/v1/invoices/${inv}/pay`);
+  const step = ok(await admin.from("step_runs").select("status, provider_ref, error_code, message_id").eq("enrollment_id", run!.id).eq("node_id", "n_fpretry1").maybeSingle(), "read the step");
+  return { inv, account, pays, email, step, runId: run!.id };
+}
+
+test("EN230: while Stripe will retry the renewal itself, the workflow sends the hosted page instead of charging the card", async () => {
+  const { inv, account, pays, email, step } = await failedRenewal("Stripe retrying gym", { next_payment_attempt: Math.floor((Date.now() + 2 * DAY) / 1000) });
+  expect(pays).toEqual([]);
+  const sent = email.sent.filter((m) => m.to === "ana@example.test");
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.body).toContain(`https://invoice.stripe.com/i/${account}/${inv}`);
+  expect(sent[0]!.body).not.toMatch(/\$|49\.00/);
+  expect(step).toMatchObject({ status: "done" });
+  expect(step!.message_id).not.toBeNull();
+});
+
+test("EN230: once Stripe has stopped retrying, the workflow charges the card once under the step's key", async () => {
+  const { pays, email, step, runId } = await failedRenewal("Stripe stopped gym", { next_payment_attempt: null });
+  expect(pays).toHaveLength(1);
+  const { visit_no } = ok(await admin.from("step_runs").select("visit_no").eq("enrollment_id", runId).eq("node_id", "n_fpretry1").single(), "read the step");
+  expect(pays[0]!.idempotencyKey).toBe(`${runId}:n_fpretry1:${visit_no}:pay`);
+  expect(email.sent.filter((m) => m.to === "ana@example.test")).toEqual([]);
+  expect(step).toMatchObject({ status: "done", message_id: null });
+});
+
+test("EN230: a renewal Stripe says is paid already is done with no charge and no message", async () => {
+  const { pays, email, step } = await failedRenewal("Stripe paid gym", { next_payment_attempt: null, status: "paid" });
+  expect(pays).toEqual([]);
+  expect(email.sent.filter((m) => m.to === "ana@example.test")).toEqual([]);
+  expect(step).toMatchObject({ status: "done", error_code: "ALREADY_PAID" });
+});
+
+// M-2: Stripe sends events in any order; a failed renewal of a subscription not mirrored yet mirrors it first, so the failure is kept
+test("a failed renewal that arrives before its subscription is mirrored is kept all the same", async () => {
+  const { c, account } = await stripeShop("Out of order gym");
+  const ana = await contact(c);
+  const s = subscription(account, "ana@example.test", 30, { started: Math.floor((Date.now() - 200 * DAY) / 1000) });
+  const inv = sid("in");
+  stripe.invoices.set(inv, {
+    id: inv, object: "invoice", customer: s.customer, status: "open", attempt_count: 1, next_payment_attempt: null, amount_due: 4_900, amount_paid: 0, number: "GOLD-0010",
+    hosted_invoice_url: `https://invoice.stripe.com/i/${account}/${inv}`, parent: { type: "subscription_details", subscription_details: { subscription: s.id } }, account,
+  });
+  await deliver(event("invoice.payment_failed", { id: inv, object: "invoice" }, account));
+  expect(await mirror(s.id)).toMatchObject({ contact_id: ana, status: "active" });
+  const kept = ok(await admin.from("invoices").select("id, status").eq("provider_invoice_id", inv).single(), "the kept invoice");
+  expect(ok(await admin.from("payments").select("status").eq("invoice_id", kept.id), "the failure")).toEqual([{ status: "failed" }]);
+});
+
 test("a provider without off-session retry gets the pay link again", async () => {
-  // Authorize.net (hosted page only, no saved card: CAPABILITIES offSessionRetry false) and a funding client, whose retry is email only
+  // Authorize.net (hosted page only, no saved card: CAPABILITIES offSessionRetry false). Both clients text through Twilio and Ana agreed to
+  // texts: the plain shop's step texts her; the funding client's goes by email whatever the step says (the funding offer policy; M-5)
   for (const pack of [null, "funding"]) {
     const c = await client(`Link again ${pack ?? "shop"}`, pack);
+    ok(await admin.from("messaging_settings").update({ sms_provider: "twilio", a2p_status: "approved", a2p_provider: "twilio" }).eq("client_id", c).select("client_id"), "text through Twilio");
     const ana = await contact(c);
-    ok(await admin.from("contacts").update({ phone: "+13125550142" }).eq("id", ana).select("id"), "give Ana a phone");
+    ok(await admin.from("contacts").update({ phone: "+13125550142", timezone: openZone() }).eq("id", ana).select("id"), "give Ana a phone");
+    ok(
+      await admin.from("consents").insert({ client_id: c, contact_id: ana, channel: "sms", purpose: "transactional", status: "granted", source: "form", captured_at: new Date(Date.now() - 60_000).toISOString() }).select("id"),
+      "Ana agreed to texts",
+    );
     const pay = `${APP}/pay/${randomBytes(12).toString("hex")}`;
     const ref = `T${randomBytes(9).toString("hex")}`;
     const inv = ok(
@@ -275,12 +361,15 @@ test("a provider without off-session retry gets the pay link again", async () =>
     expect(recorded.error).toBeNull();
     await drain();
     const email = fakeEmail();
-    await ticks(email);
+    const sms = fakeSms();
+    for (let i = 0; i < 3; i++) await tick({ providers: { email: email.sender, sms: sms.sender }, log: quiet });
     const runs = await runsOf(workflowId);
     expect(runs.map((r) => r.status), `${pack}`).toEqual(["completed"]);
-    // no SMS provider here, so even the plain shop's text goes by its email fallback; the funding client's goes by email by rule
-    const sent = email.sent.filter((m) => m.to === "ana@example.test");
-    expect(sent, `${pack}`).toHaveLength(1);
+    const texts = sms.sent.map((m) => m.body);
+    const emails = email.sent.filter((m) => m.to === "ana@example.test");
+    if (pack === "funding") expect([texts.length, emails.length], "funding: email only").toEqual([0, 1]);
+    else expect([texts.length, emails.length], "plain: a text").toEqual([1, 0]);
+    const sent = pack === "funding" ? emails : sms.sent;
     expect(sent[0]!.body).toContain(pay);
     expect(sent[0]!.body).toContain(inv.number);
     expect(sent[0]!.body).not.toMatch(/\$120|12,000/);
@@ -334,6 +423,58 @@ test("failed payment: tag, retries on days 1, 4 and 9, a task after the second f
   expect((await runsOf(failed.workflowId)).map((r) => r.status)).toEqual(["completed"]);
   expect((await runsOf(recovered.workflowId)).map((r) => r.status)).toEqual(["completed"]);
   expect(await tagsOf(ana)).not.toContain("past_due");
+});
+
+// I-3: one cancel per renewal and state of the plan, never a silent "cancelled", and the crash rule (re-read Stripe, done when it shows it)
+test("after the customer keeps the plan at Stripe, a second cancel is sent again", async () => {
+  const { c, account } = await stripeShop("Uncancel gym");
+  await contact(c);
+  const s = subscription(account, "ana@example.test", 20);
+  await deliver(event("customer.subscription.created", { id: s.id, object: "subscription" }, account));
+  const row = (await mirror(s.id))!;
+  session.client = owner.client;
+  expect(await cancelSubscription({ subscription_id: row.id, when: "period_end" })).toEqual({ ok: true, data: { id: row.id } });
+  // Ana keeps her plan from Stripe's customer portal: the flag goes back to false, and Stripe says so
+  stripe.subscriptions.get(s.id)!.cancel_at_period_end = false;
+  await deliver(event("customer.subscription.updated", { id: s.id, object: "subscription" }, account));
+  expect(await mirror(s.id)).toMatchObject({ cancel_at_period_end: false });
+  expect(await cancelSubscription({ subscription_id: row.id, when: "period_end" })).toEqual({ ok: true, data: { id: row.id } });
+  expect(cancels(s.id)).toHaveLength(2);
+  expect(stripe.subscriptions.get(s.id)!.cancel_at_period_end).toBe(true);
+});
+
+test("a cancel left half done is finished from what Stripe shows, without a second call", async () => {
+  const { c, account } = await stripeShop("Crash gym");
+  await contact(c);
+  const s = subscription(account, "ana@example.test", 20);
+  await deliver(event("customer.subscription.created", { id: s.id, object: "subscription" }, account));
+  const row = (await mirror(s.id))!;
+  // a run sent the cancel and crashed before recording it: Stripe has the flag, our request still says "sending"
+  stripe.subscriptions.get(s.id)!.cancel_at_period_end = true;
+  superuserQuery(`insert into private.provider_requests (client_id, provider, request_key) values (${c}, 'stripe', '${cancelRequestKey(row, true)}') returning 1 as n`);
+  session.client = owner.client;
+  expect(await cancelSubscription({ subscription_id: row.id, when: "period_end" })).toEqual({ ok: true, data: { id: row.id } });
+  expect(cancels(s.id)).toHaveLength(0);
+  expect(await mirror(s.id)).toMatchObject({ cancel_at_period_end: true });
+  // and when there is nothing left to change, it says so in words
+  expect(await cancelSubscription({ subscription_id: row.id, when: "period_end" })).toEqual({ ok: false, error: "This subscription already ends at the end of its period." });
+});
+
+test("a cancel now whose answer is lost ends done, not \"did not cancel\"", async () => {
+  const { c, account } = await stripeShop("Lost delete gym");
+  await contact(c);
+  const s = subscription(account, "ana@example.test", 20);
+  await deliver(event("customer.subscription.created", { id: s.id, object: "subscription" }, account));
+  const row = (await mirror(s.id))!;
+  stripe.failOn.push({ path: new RegExp(`^/v1/subscriptions/${s.id}`), times: 1, lose: true }); // Stripe cancels it, the answer is lost
+  session.client = owner.client;
+  expect(await cancelSubscription({ subscription_id: row.id, when: "now" })).toEqual({ ok: true, data: { id: row.id } });
+  expect(stripe.subscriptions.get(s.id)!.status).toBe("canceled");
+  expect(await mirror(s.id)).toMatchObject({ status: "canceled" });
+  // the client library tried the DELETE again and Stripe refused it (already canceled); the read after it settled the cancel as done
+  const calls = stripe.requests.filter((r) => r.path.startsWith(`/v1/subscriptions/${s.id}`)).map((r) => r.method);
+  expect(calls.at(-1)).toBe("GET");
+  expect(calls.filter((m) => m === "DELETE").length).toBeGreaterThanOrEqual(1);
 });
 
 test("an owner cancels a subscription from its contact page, in words; staff cannot", async () => {

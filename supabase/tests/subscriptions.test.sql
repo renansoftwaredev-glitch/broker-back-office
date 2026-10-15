@@ -42,25 +42,25 @@ grant select on fx to authenticated, service_role;
 
 -- incomplete first (its first payment not made yet): mirrored, nothing emitted
 select is(public.subscription_from_provider((select a from fx), 'stripe', 'sub_one', 'cus_one', 'ANA@example.test', 'incomplete', 'Gold plan', 4900,
-                                            'month', 1, now() + interval '30 days', null, false, null) > 0, true, 'an incomplete subscription is mirrored');
+                                            'month', 1, now() + interval '30 days', null, false, null, now(), now(), false) > 0, true, 'an incomplete subscription is mirrored');
 create temp table one as select id from subscriptions where provider_subscription_id = 'sub_one';
 grant select on one to authenticated, service_role;
 select is((select contact_id from subscriptions where id = (select id from one)), (select ana from fx), 'the contact is found by the customer''s email, any case');
 select is((select count(*) from private.automation_events where kind = 'subscription.created'), 0::bigint, 'an incomplete one emits nothing');
 -- then active: subscription.created once, with the subscription in the run's vars
 select lives_ok($$select public.subscription_from_provider((select a from fx), 'stripe', 'sub_one', 'cus_one', null, 'active', 'Gold plan', 4900,
-                                            'month', 1, now() + interval '30 days', null, false, null)$$, 'the same subscription, now active');
+                                            'month', 1, now() + interval '30 days', null, false, null, now(), now(), false)$$, 'the same subscription, now active');
 select lives_ok($$select public.subscription_from_provider((select a from fx), 'stripe', 'sub_one', 'cus_one', null, 'active', 'Gold plan', 4900,
-                                            'month', 1, now() + interval '30 days', null, false, null)$$, 'the same event again');
+                                            'month', 1, now() + interval '30 days', null, false, null, now(), now(), false)$$, 'the same event again');
 select is((select array_agg(format('%s %s %s', subject_type, subject_id = (select ana from fx), payload -> 'vars' ->> 'subscription_id' = (select id from one)::text))
            from private.automation_events where kind = 'subscription.created'), array['contact t t'], 'subscription.created is emitted once, for the contact');
 select is((select count(*) from subscriptions), 1::bigint, 'one row per provider subscription');
 select is((select contact_id from subscriptions where id = (select id from one)), (select ana from fx), 'the contact found is kept when an event has no email');
-select throws_ok($$select public.subscription_from_provider((select a from fx), 'stripe', 'sub_x', null, null, 'gone', null, 100, 'month', 1, null, null, false, null)$$,
+select throws_ok($$select public.subscription_from_provider((select a from fx), 'stripe', 'sub_x', null, null, 'gone', null, 100, 'month', 1, null, null, false, null, now(), now(), false)$$,
   '23514', null, 'a status outside the provider''s words is refused');
-select throws_ok($$select public.subscription_from_provider((select a from fx), 'manual', 'sub_x', null, null, 'active', null, 100, 'month', 1, null, null, false, null)$$,
+select throws_ok($$select public.subscription_from_provider((select a from fx), 'manual', 'sub_x', null, null, 'active', null, 100, 'month', 1, null, null, false, null, now(), now(), false)$$,
   '22023', 'not a provider subscription', 'Manual has no subscriptions');
-select throws_ok($$select public.subscription_from_provider((select a from fx), 'stripe', 'sub_x', null, null, 'active', null, -1, 'month', 1, null, null, false, null)$$,
+select throws_ok($$select public.subscription_from_provider((select a from fx), 'stripe', 'sub_x', null, null, 'active', null, -1, 'month', 1, null, null, false, null, now(), now(), false)$$,
   '23514', null, 'amounts are whole cents from 0');
 
 -- ---------------------------------------------------------------- renewal reminders
@@ -123,7 +123,7 @@ select is(public.subscription_cancelled_here((select a from fx), (select id from
 select is((select count(*) from private.automation_events where kind = 'subscription.cancelled'), 1::bigint, 'subscription.cancelled is emitted once');
 -- the provider's later event says the same: no second event, and a canceled subscription stays canceled
 select lives_ok($$select public.subscription_from_provider((select a from fx), 'stripe', 'sub_one', 'cus_one', null, 'active', 'Gold plan', 4900,
-                                            'month', 1, now() + interval '30 days', null, false, null)$$, 'a late event');
+                                            'month', 1, now() + interval '30 days', null, false, null, now(), now(), false)$$, 'a late event');
 select is((select format('%s %s', status, (select count(*) from private.automation_events where kind = 'subscription.cancelled')) from subscriptions where id = (select id from one)),
   'canceled 1', 'a canceled subscription stays canceled');
 

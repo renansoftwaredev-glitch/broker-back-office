@@ -22,46 +22,108 @@ export async function keepSubscription(db: ScopedDb, provider: string, sub: Prov
     p_trial_ends_at: sub.trialEndsAt as string,
     p_cancel_at_period_end: sub.cancelAtPeriodEnd,
     p_canceled_at: sub.canceledAt as string,
+    p_started_at: sub.startedAt as string,
+    p_synced_at: sub.syncedAt,
+    p_amount_varies: sub.amountVaries,
   });
   if (error) throw new DbError("keep the subscription", error.code);
   return data as number;
 }
 
-export type SubscriptionRow = { id: number; contact_id: number | null; provider: string; provider_subscription_id: string; status: string; cancel_at_period_end: boolean };
-export const SUBSCRIPTION_COLUMNS = "id, contact_id, provider, provider_subscription_id, status, cancel_at_period_end";
+export type SubscriptionRow = {
+  id: number;
+  contact_id: number | null;
+  provider: string;
+  provider_subscription_id: string;
+  status: string;
+  cancel_at_period_end: boolean;
+  next_charge_on: string | null;
+  synced_at: string | null;
+  provider_started_at: string | null;
+};
+export const SUBSCRIPTION_COLUMNS = "id, contact_id, provider, provider_subscription_id, status, cancel_at_period_end, next_charge_on, synced_at, provider_started_at";
+
+const shows = (now: ProviderSubscription, atPeriodEnd: boolean) => now.status === "canceled" || (atPeriodEnd && now.cancelAtPeriodEnd);
 
 /**
- * One subscription cancelled at its provider, at most once per subscription and way (now, or at the period's end): the request is
- * recorded first (provider_request_begin), so a second run, a retried step or a second click finds it done and the provider is not called
- * again; a refusal or a lost answer frees it (the update carries the same idempotency key on the next try, so the provider applies it
- * once). Then the cancel is recorded and audited (subscription_cancelled_here; actor null = an engine step), and the provider's answer
- * written into the mirror.
- * Returns false when there was nothing to do (already cancelled, or already ending at its period's end).
+ * The cancel's own request key (fix round 1, I-3): the subscription, the way, its renewal and the copy of it the cancel was asked on. A
+ * plan the customer kept at the provider since (its copy changed) gets a new key, so a second cancel is sent again; the same click or
+ * run twice on the same copy gets the same key, so the provider is asked once.
+ */
+export function cancelRequestKey(sub: Pick<SubscriptionRow, "provider_subscription_id" | "next_charge_on" | "synced_at">, atPeriodEnd: boolean): string {
+  const copy = sub.synced_at ? Date.parse(sub.synced_at) : 0;
+  return `subscription-cancel:${sub.provider_subscription_id}:${atPeriodEnd ? "period_end" : "now"}:${sub.next_charge_on ?? "none"}:${copy}`;
+}
+
+/**
+ * One subscription cancelled at its provider, once per request key (cancelRequestKey). The request is recorded first
+ * (provider_request_begin). The crash rule (review I-3): both ways do the same if sent twice, so an outcome that is not known (a run that
+ * stopped half way, an answer that was lost, a refusal) is never final: the subscription is read at the provider, and when it already
+ * shows the cancel, the request is done and the cancel recorded; otherwise the request is freed (and, for one left half way, sent again).
+ * The provider's key carries the renewal and the copy too, so a retry within its 24 hours is applied once. Then the cancel is recorded
+ * and audited (subscription_cancelled_here; actor null = an engine step), and the provider's copy written into the mirror.
+ * Returns false when there was nothing to change (already cancelled, or already ending at its period's end).
  */
 export async function cancelAtProvider(ctx: PayContext, sub: SubscriptionRow, atPeriodEnd: boolean, key: string, actor: string | null): Promise<boolean> {
   if (sub.status === "canceled" || (atPeriodEnd && sub.cancel_at_period_end)) return false;
   const provider = isPaymentProvider(sub.provider) ? paymentProvider(sub.provider) : null;
   if (!provider?.cancelSubscription || !isPaymentProvider(sub.provider) || !CAPABILITIES[sub.provider].cancelSubscription) throw new ProviderError("CANCEL_NOT_SUPPORTED", 400, false, null);
-  const requestKey = `subscription-cancel:${sub.provider_subscription_id}:${atPeriodEnd ? "period_end" : "now"}`;
-  const begun = await ctx.db.rpc("provider_request_begin", { p_provider: sub.provider, p_request_key: requestKey });
-  if (begun.error) throw new DbError("start the cancel", begun.error.code);
-  if (begun.data === "done") return false;
-  if (begun.data !== "go") throw new ProviderError("CANCEL_IN_PROGRESS", 409, false, null);
+  const requestKey = cancelRequestKey(sub, atPeriodEnd);
+  const providerKey = `${key}:${sub.next_charge_on ?? "none"}:${sub.synced_at ? Date.parse(sub.synced_at) : 0}`;
+  const begin = async () => {
+    const { data, error } = await ctx.db.rpc("provider_request_begin", { p_provider: sub.provider, p_request_key: requestKey });
+    if (error) throw new DbError("start the cancel", error.code);
+    return data as string;
+  };
   const finish = async (status: "done" | "failed") => {
     const { error } = await ctx.db.rpc("provider_request_finish", { p_provider: sub.provider, p_request_key: requestKey, p_status: status });
     if (error) throw new DbError("record the cancel", error.code);
   };
+  const record = async (now: ProviderSubscription) => {
+    // the cancel recorded (audited, and subscription.cancelled for one ended now) before the provider's copy is written over it
+    const { error } = await ctx.db.rpc("subscription_cancelled_here", { p_subscription_id: sub.id, p_at_period_end: atPeriodEnd, p_actor: actor as string });
+    if (error) throw new DbError("record the cancel", error.code);
+    await keepSubscription(ctx.db, sub.provider, now);
+  };
+  const fetchNow = async () => (provider.fetchSubscription ? provider.fetchSubscription(ctx, sub.provider_subscription_id) : null);
+
+  let begun = await begin();
+  if (begun === "done") {
+    // asked and answered on this very copy, but the mirror did not follow (its write failed): settle it from the provider
+    const now = await fetchNow();
+    if (now && shows(now, atPeriodEnd)) {
+      await record(now);
+      return true;
+    }
+    throw new ProviderError("CANCEL_OUT_OF_DATE", 409, false, null);
+  }
+  if (begun !== "go") {
+    // left "sending" by a run that stopped half way (or one in flight): read the provider before anything is sent again
+    const now = await fetchNow();
+    if (now && shows(now, atPeriodEnd)) {
+      await finish("done");
+      await record(now);
+      return true;
+    }
+    await finish("failed");
+    begun = await begin();
+    if (begun !== "go") throw new ProviderError("CANCEL_IN_PROGRESS", 409, false, null);
+  }
   let changed: ProviderSubscription;
   try {
-    changed = await provider.cancelSubscription(ctx, sub.provider_subscription_id, atPeriodEnd, key);
+    changed = await provider.cancelSubscription(ctx, sub.provider_subscription_id, atPeriodEnd, providerKey);
   } catch (error) {
+    // refused, or done with its answer lost: the provider says which
+    const now = await fetchNow().catch(() => null);
+    if (now && shows(now, atPeriodEnd)) {
+      await finish("done");
+      await record(now);
+      return true;
+    }
     await finish("failed");
     throw error;
   }
   await finish("done");
-  // the cancel recorded (audited, and subscription.cancelled for one ended now) before the provider's copy is written over it
-  const { error } = await ctx.db.rpc("subscription_cancelled_here", { p_subscription_id: sub.id, p_at_period_end: atPeriodEnd, p_actor: actor as string });
-  if (error) throw new DbError("record the cancel", error.code);
-  await keepSubscription(ctx.db, sub.provider, changed);
+  await record(changed);
   return true;
 }

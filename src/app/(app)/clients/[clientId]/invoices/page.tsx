@@ -186,7 +186,7 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
       {subscriptions.length > 0 && (
         <section aria-labelledby="subscriptions-title" className="flex flex-col gap-2">
           <h2 id="subscriptions-title" className="section-title">Subscriptions</h2>
-          <p className="meta">Plans at your payment provider, which charges the saved card. Cancel one on its customer&apos;s page. Repeating invoices are in the list above.</p>
+          <p className="meta">Plans at your payment provider, which charges the saved card. Cancel one on its customer&apos;s page. Repeating invoices are different: this app sends them, and they are under Invoices.</p>
           <div className="card relative overflow-x-auto">
             <table className="data-table">
               <caption className="sr-only">Subscriptions, running first</caption>
@@ -208,8 +208,8 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
                       <th scope="row" className="font-normal">
                         {sub.contacts && sub.contact_id ? <AppLink href={`/clients/${clientId}/contacts/${sub.contact_id}#subscriptions`}>{contactName(sub.contacts)}</AppLink> : "No contact"}
                       </th>
-                      <td className="[overflow-wrap:anywhere]">{planName(sub)}</td>
-                      <td className="num whitespace-nowrap">{priceWords(sub)}</td>
+                      <td className="min-w-36 break-words">{planName(sub)}</td>
+                      <td className="num min-w-24">{priceWords(sub)}</td>
                       <td>
                         <Chip tone={state.tone} dot>
                           {state.words}

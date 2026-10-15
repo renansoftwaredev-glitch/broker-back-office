@@ -263,6 +263,8 @@ export const REASON_TEXT: Record<string, string> = {
   RETRY_NOT_SUPPORTED: "the invoice's provider cannot charge the saved card again",
   PAYMENT_DECLINED: "the card was declined again",
   STRIPE_UNKNOWN_STATUS: "Stripe gave the subscription a status this app does not know yet",
+  PROVIDER_RETRYING: "the payment provider will try this payment again itself, so the card was not charged twice", // EN230
+  CANCEL_OUT_OF_DATE: "the subscription changed at the payment provider since; the next run sees it as it is now",
   // the daily summary (Task 23)
   DIGEST_EMPTY: "there was nothing to report for the day",
   NO_EMAIL_SENDER: "no email is connected for this client",

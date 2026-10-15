@@ -44,6 +44,7 @@ export type MockSubscription = {
   canceled_at?: number | null;
   trial_end?: number | null;
   description?: string | null;
+  start_date?: number; // Task 37 fix round 1 (I-2): when it started at Stripe
 };
 export type MockInvoice = {
   id: string;
@@ -51,6 +52,7 @@ export type MockInvoice = {
   customer: string;
   status: string;
   attempt_count: number;
+  next_payment_attempt?: number | null; // Task 37 fix round 1 (EN230): Stripe will retry it itself at this time
   hosted_invoice_url: string | null;
   parent: { type: "subscription_details"; subscription_details: { subscription: string } } | null;
   account?: string; // a connected account's (Task 26)
