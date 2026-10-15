@@ -9,9 +9,23 @@ import { VaultOpenDialog } from "@/components/funding/vault-open-dialog";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { addPartner, decidePartnerClaim, type LinkOutcome, savePartnerDocuments, savePartnerProgram, sendPartnerSignInLink, setPartnerCommission, setPartnerStatus, updatePartner, updatePartnerPerson } from "@/lib/actions/partners";
+import {
+  addPartner,
+  type BulkLinks,
+  decidePartnerClaim,
+  type LinkOutcome,
+  savePartnerDocuments,
+  savePartnerProgram,
+  sendAllPartnerSignInLinks,
+  sendPartnerSignInLink,
+  setPartnerCommission,
+  setPartnerStatus,
+  updatePartner,
+  updatePartnerPerson,
+} from "@/lib/actions/partners";
 import { addPartnerStarterDocuments, sendPartnerDocument } from "@/lib/actions/signing";
 import type { DocumentKind } from "@/lib/partners/documents";
+import { plural } from "@/lib/format";
 import { PARTNER_KINDS, PROGRAM_KINDS } from "@/lib/partners/auth";
 
 // The partner portal's staff forms (Task 94a; mockups mock-partners-list and mock-partner-detail). Each says what happened in a status
@@ -267,6 +281,79 @@ export function SendLinkButton({ clientId, userId, email, paused }: { clientId: 
       <FormError id="send-link-error" message={error} />
       <Status message={status} />
     </form>
+  );
+}
+
+/** What "Send a sign-in link to all active partners" did, in counts only (never who). */
+export function bulkWords(result: BulkLinks): string {
+  if (result.noSender) return "No email went: connect an email account in Settings, Connections, then try again.";
+  const words = [`Sent ${plural(result.sent, "sign-in link")}.`];
+  if (result.limited) words.push(`${plural(result.limited, "partner")} already had 3 links that still work, so got no new one.`);
+  if (result.failed) words.push(`${plural(result.failed, "email")} did not go. Try again in a few minutes.`);
+  return words.join(" ");
+}
+
+/** "Send a sign-in link to all active partners" (EN222; owners and admins): one confirm step, then one fresh link to the person of each
+ *  active partner, with the same limits as one link. Focus never falls to the page: Cancel, Escape and a finished send put it back on the
+ *  button. */
+export function SendAllLinks({ clientId, active }: { clientId: number; active: number }) {
+  const { busy, error, submit } = useSubmit();
+  const [asking, setAsking] = useState(false);
+  const [status, setStatus] = useState("");
+  const openRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const close = () => {
+    setAsking(false);
+    requestAnimationFrame(() => openRef.current?.focus());
+  };
+  async function send() {
+    setStatus("");
+    const done = await submit(() => sendAllPartnerSignInLinks({ client_id: clientId }));
+    if (!done) return;
+    setStatus(bulkWords(done));
+    close();
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      {asking ? (
+        <div
+          role="group"
+          aria-labelledby="send-all-question"
+          className="flex flex-col gap-2 rounded-lg border bg-card p-3"
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !busy) close();
+          }}
+        >
+          <p id="send-all-question" className="text-sm font-medium">{`Email a sign-in link to all ${plural(active, "active partner")}? Each link works once, for 15 minutes.`}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button ref={confirmRef} type="button" disabled={busy} onClick={send}>
+              Send the links
+            </Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={close}>
+              Cancel
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div>
+          <Button
+            ref={openRef}
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setStatus("");
+              setAsking(true);
+              requestAnimationFrame(() => confirmRef.current?.focus());
+            }}
+          >
+            <Send aria-hidden="true" />
+            Send a sign-in link to all active partners
+          </Button>
+        </div>
+      )}
+      <FormError id="send-all-error" message={error} />
+      <Status message={status} />
+    </div>
   );
 }
 

@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Collapsible } from "@/components/collapsible";
 import { EmptyState } from "@/components/empty-state";
-import { AddPartnerForm, type Claim, ClaimsSection, CopyAddress, PartnerDocumentsForm, ProgramForm } from "@/components/funding/partner-forms";
+import { AddPartnerForm, type Claim, ClaimsSection, CopyAddress, PartnerDocumentsForm, ProgramForm, SendAllLinks } from "@/components/funding/partner-forms";
 import { type PartnerRow, PartnersTable } from "@/components/funding/partner-list";
 import { PageHeader } from "@/components/page-header";
 import { buttonVariants } from "@/components/ui/button";
@@ -135,6 +135,7 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
         </span>
       </p>
       <ClaimsSection clientId={client.id} claims={claims} canDecide={powers.admin} />
+      {powers.admin && active > 0 && <SendAllLinks clientId={client.id} active={active} />}
       {partners.length > 0 ? (
         <PartnersTable clientId={client.id} partners={partners} />
       ) : (

@@ -17,6 +17,7 @@ const SHOTS_DIR = "docs/screenshots/partners"; // untracked: never staged
 const SHOTS_94B = "docs/screenshots/partners-94b"; // untracked: never staged
 const SHOTS_94C = "docs/screenshots/partners-94c"; // untracked: never staged
 const SHOTS_94D = "docs/screenshots/partners-94d"; // untracked: never staged
+const SHOTS_94E = "docs/screenshots/partners-94e"; // untracked: never staged
 const MARCUS = "marcus@northgate.example.net";
 const PRIYA = "priya@meridianbooks.example.com";
 const MARIA = "maria@gonzalezlandscaping.example.com";
@@ -48,6 +49,11 @@ async function shot94d(page: Page, name: string) {
   mkdirSync(SHOTS_94D, { recursive: true });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await page.screenshot({ path: `${SHOTS_94D}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+}
+async function shot94e(page: Page, name: string) {
+  mkdirSync(SHOTS_94E, { recursive: true });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.screenshot({ path: `${SHOTS_94E}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
 const linkIn = (text: string) => /https?:\/\/\S+\/partners\/[a-z0-9]+\/sign-in\/[A-Za-z0-9_-]{43}/.exec(text)?.[0] ?? null;
 
@@ -733,5 +739,39 @@ test.describe.serial("partner portal", () => {
     // Task 94d: no payout until Ana signs
     await expect(page.getByRole("region", { name: "Commission" })).toContainText("Needs the agreement, the W-9 and the taxpayer ID before a payout can be recorded.");
     await shot94d(page, "staff-partner-new-person-1440");
+  });
+
+  // EN222 (Task 94e fix round 1, I6): one confirm, then a fresh link to each active partner; the paused one gets none; the status says
+  // counts only. Lakeshore was paused in the first test; Meridian (Priya) and Northgate (Ana) are active.
+  test("an owner sends a sign-in link to all active partners at once", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/funding/partners`);
+    await hydrated(page);
+    const before = { priya: account.emails.filter((e) => e.to.includes(PRIYA)).length, ana: account.emails.filter((e) => e.to.includes("ana@northgate.example.net")).length, dana: account.emails.filter((e) => e.to.includes("dana.w@lakeshore.example.com")).length };
+    const open = page.getByRole("button", { name: "Send a sign-in link to all active partners" });
+    await open.click();
+    const question = page.getByRole("group", { name: "Email a sign-in link to all 2 active partners? Each link works once, for 15 minutes." });
+    await expect(question.getByRole("button", { name: "Send the links" })).toBeFocused();
+    await axe(page);
+    await shot94e(page, "send-all-confirm-1440");
+    await page.keyboard.press("Escape");
+    await expect(open).toBeFocused();
+    await open.click();
+    await question.getByRole("button", { name: "Send the links" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Sent 2 sign-in links." })).toHaveText("Sent 2 sign-in links.");
+    await expect(open).toBeFocused();
+    expect(account.emails.filter((e) => e.to.includes(PRIYA))).toHaveLength(before.priya + 1);
+    expect(account.emails.filter((e) => e.to.includes("ana@northgate.example.net"))).toHaveLength(before.ana + 1);
+    expect(account.emails.filter((e) => e.to.includes("dana.w@lakeshore.example.com"))).toHaveLength(before.dana); // paused
+    await axe(page);
+    await shot94e(page, "send-all-done-1440");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fits(page, 390);
+    await shot94e(page, "send-all-done-390");
+    await open.click();
+    await expect(question).toBeVisible();
+    await fits(page, 390);
+    await shot94e(page, "send-all-confirm-390");
   });
 });

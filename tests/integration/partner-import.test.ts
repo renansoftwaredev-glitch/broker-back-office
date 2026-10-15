@@ -25,7 +25,7 @@ let dealId = 0;
 let contactA = 0;
 let contactB = 0;
 let contactC = 0;
-let base = { partners: 0, users: 0, referrals: 0, consents: 0 };
+let base: Awaited<ReturnType<typeof counts>>;
 let oldHash = "";
 const hashOf = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 

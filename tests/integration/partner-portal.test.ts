@@ -166,3 +166,44 @@ test("a malformed address or email gets plain answers", async () => {
   expect((await ask("not-an-email")).headers.get("location")).toBe(`/partners/${code}/sign-in?error=email`);
   expect((await confirm("short")).headers.get("location")).toBe(`/partners/${code}/sign-in?error=expired`);
 });
+
+// EN222 (Task 94e fix round 1, I6): "Send a sign-in link to all active partners". One link per active partner, with the same limits as one
+// link (a person with 3 live links gets none; a paused partner gets none); owners and admins only; the answer is counts, never who.
+test("send a sign-in link to all active partners", async () => {
+  const bEmail = `bulk-b-${stamp}@example.test`;
+  const cEmail = `bulk-c-${stamp}@example.test`;
+  const dEmail = `bulk-d-${stamp}@example.test`;
+  for (const [name, email] of [["Bulk B", bEmail], ["Bulk C", cEmail], ["Bulk D", dEmail]] as const) {
+    expect(await addPartner({ client_id: clientId, name, kind: "iso", person: name, email, earns_commission: false })).toMatchObject({ ok: true });
+  }
+  const users = ok(await admin.from("partner_users").select("id, partner_id, email").eq("client_id", clientId), "read the people");
+  const by = (email: string) => users.find((u) => u.email === email)!;
+  expect((await owner.client.rpc("partner_set_status", { p_client_id: clientId, p_partner_id: by(cEmail).partner_id, p_status: "paused" })).error).toBeNull();
+  // start clean: only D keeps live links (its invite plus two more: 3 that still work)
+  ok(await admin.from("partner_login_links").delete().eq("client_id", clientId).neq("partner_user_id", by(dEmail).id).select("id"), "clear links");
+  for (const n of [1, 2]) {
+    ok(await admin.from("partner_login_links").insert({ client_id: clientId, partner_user_id: by(dEmail).id, token_hash: tokenHash(`bulk-${stamp}-${n}`), expires_at: new Date(Date.now() + 600_000).toISOString() }).select("id"), "add a live link");
+  }
+  const { sendAllPartnerSignInLinks } = await import("@/lib/actions/partners");
+
+  // staff may not
+  const staff = await fx.member("staff", [clientId]);
+  session.client = staff.client;
+  const refused = await sendAllPartnerSignInLinks({ client_id: clientId });
+  session.client = owner.client;
+  expect(refused.ok).toBe(false);
+
+  const before = { dana: emailsTo(realEmail).length, b: emailsTo(bEmail).length, c: emailsTo(cEmail).length, d: emailsTo(dEmail).length };
+  const sent = await sendAllPartnerSignInLinks({ client_id: clientId });
+  expect(sent).toEqual({ ok: true, data: { sent: 2, limited: 1, failed: 0, noSender: false } }); // Dana and B; D has 3; C is paused
+  expect(JSON.stringify(sent)).not.toMatch(/@|Bulk|Lakeshore|Dana/);
+  expect(emailsTo(realEmail)).toHaveLength(before.dana + 1);
+  expect(emailsTo(bEmail)).toHaveLength(before.b + 1);
+  expect(emailsTo(cEmail)).toHaveLength(before.c);
+  expect(emailsTo(dEmail)).toHaveLength(before.d);
+  const live = ok(await admin.from("partner_login_links").select("partner_user_id").eq("client_id", clientId).is("used_at", null).gt("expires_at", new Date().toISOString()), "read the links");
+  const count = (id: number) => live.filter((l) => l.partner_user_id === id).length;
+  expect([count(by(realEmail).id), count(by(bEmail).id), count(by(cEmail).id), count(by(dEmail).id)]).toEqual([1, 1, 0, 3]);
+  const audit = ok(await admin.from("audit_log").select("action").eq("client_id", clientId).eq("action", "partner.link_sent"), "read the audit");
+  expect(audit.length).toBeGreaterThanOrEqual(2);
+});
