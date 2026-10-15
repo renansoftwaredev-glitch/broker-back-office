@@ -173,6 +173,8 @@ test.describe.serial("monthly results", () => {
     await open(page, `/clients/${fundingId}/results`);
     await expect(card).toContainText(`Agency mail goes out from ${FUNDING}'s email account, which is not connected.`);
     await expect(card.getByRole("link", { name: `Open ${FUNDING}'s Connections` })).toHaveAttribute("href", `/clients/${fundingId}/settings/connections`);
+    await page.setViewportSize({ width: 390, height: 844 }); // the long link wraps on a phone
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await setAlertClient(clientId);
   });
 

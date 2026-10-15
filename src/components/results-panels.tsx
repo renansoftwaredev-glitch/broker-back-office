@@ -1,6 +1,7 @@
 import { ArrowUpRight, CalendarCheck, CircleCheck, Info, type LucideIcon, Mail, MessageCircleReply, PhoneMissed, Send, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { cn } from "cn";
 import { AppLink } from "@/components/app-link";
 import { ResultsEmailToggle } from "@/components/results-email-toggle";
 import { buttonVariants } from "@/components/ui/button";
@@ -297,7 +298,8 @@ export function EmailCard({ clientId, email, timeZone }: { clientId: number; ema
   const from = email.alertClientName;
   const connections = (id: number) => `/clients/${id}/settings/connections`;
   const open = (href: string, words: string) => (
-    <Link href={href} className={buttonVariants({ variant: "outline" })}>
+    // a long client name wraps instead of widening a phone screen
+    <Link href={href} className={cn(buttonVariants({ variant: "outline" }), "h-auto min-h-9 max-w-full shrink py-1.5 text-left whitespace-normal")}>
       {words}
     </Link>
   );
