@@ -2265,14 +2265,14 @@ isOneToOne: false
                   ]
                 },"signing_written_files": {
                   Row: {
-                    "client_id": number,"created_at": string,"document_id": number
+                    "client_id": number,"created_at": string,"document_id": number,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"created_at"?: string,"document_id": number
+                    "client_id": number,"created_at"?: string,"document_id": number,"updated_at"?: string
                   }
                   Update: {
-                    "client_id"?: number,"created_at"?: string,"document_id"?: number
+                    "client_id"?: number,"created_at"?: string,"document_id"?: number,"updated_at"?: string
                   }
                   Relationships: [
                     {

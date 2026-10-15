@@ -167,7 +167,7 @@ select is(
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries')
                 then 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
               when c.relname in ('signing_requests', 'signing_signers') then 'authenticated:SELECT,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
-              when c.relname in ('sync_jobs', 'proposal_versions', 'consents')
+              when c.relname in ('sync_jobs', 'proposal_versions', 'consents', 'signing_written_files')
                 then 'authenticated:INSERT,authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'offers', 'clients')
                 then 'authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
