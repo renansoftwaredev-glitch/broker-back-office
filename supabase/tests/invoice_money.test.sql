@@ -166,8 +166,8 @@ select is(array[private.late_fee_due(50000, date '2026-10-01', date '2026-11-05'
   array[0, 1500, 0]::bigint[], 'the second fee waits 30 days, stops at the cap ($40.00 in all) and at the count');
 
 -- the hourly pass: one draft late fee linked to its open invoice, once; the owner is told with no amount
-insert into invoices (client_id, contact_id, provider, status, total_cents, description, due_on)
-  select a, ana, 'manual', 'open', 50000, 'Old job', (now() at time zone 'America/Chicago')::date - 6 from fx;
+insert into invoices (client_id, contact_id, provider, status, total_cents, description, due_on, sent_at)
+  select a, ana, 'manual', 'open', 50000, 'Old job', (now() at time zone 'America/Chicago')::date - 6, now() from fx; -- sent once the policy was on (fix round 1, I-1)
 update fx set parent = (select id from invoices where description = 'Old job');
 select is(private.invoice_late_fees(), 1, 'one late fee made');
 select is((select row(status, total_cents, title, contact_id = (select ana from fx), late_fee_seq, lines -> 0 ->> 'taxable')::text from invoices where parent_invoice_id = (select parent from fx)),
