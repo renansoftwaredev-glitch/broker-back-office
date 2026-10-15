@@ -136,7 +136,8 @@ test.describe.serial("monthly results", () => {
     await expect(band(page).getByRole("link", { name: /^Leads in 6,/ })).toBeVisible();
     await expect(page.getByText(/Revenue|Money recovered|\$1,650/)).toHaveCount(0);
     await expect(page.getByText("Money lines are shown to owners, admins and staff with the money permission.")).toBeVisible();
-    await expect(page.getByRole("region", { name: "Monthly email" })).toContainText("The agency's owners get these numbers by email on the 2nd of each month");
+    // N-2: staff read "the email account the agency chose", never another client's name
+    await expect(page.getByRole("region", { name: "Monthly email" })).toContainText("The agency's owners get these numbers by email on the 2nd of each month at 9:00 AM Chicago time, from the email account the agency chose.");
     await expect(page.getByRole("button", { name: /email/i })).toHaveCount(0);
     await axe(page);
     // with no client chosen for agency mail, staff are told who can fix it (review I-4)

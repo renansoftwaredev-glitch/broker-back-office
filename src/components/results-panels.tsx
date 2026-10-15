@@ -295,6 +295,8 @@ export function TimePanel({ results: r, month }: { results: MonthResults; month:
  * go, what is missing and who can fix it. Agency mail goes out from one client's email (the agency's alert client, Task 21). */
 export function EmailCard({ clientId, email, timeZone }: { clientId: number; email: EmailStatus; timeZone: string }) {
   const when = `on the 2nd of each month at 9:00 AM ${cityOf(timeZone)} time`;
+  // N-2: only owners read the sending client's name; anyone else reads the account the agency chose
+  const account = email.alertClientName ? `${email.alertClientName}'s email account` : "the email account the agency chose";
   const from = email.alertClientName;
   const connections = (id: number) => `/clients/${id}/settings/connections`;
   const open = (href: string, words: string) => (
@@ -320,13 +322,13 @@ export function EmailCard({ clientId, email, timeZone }: { clientId: number; ema
   else if (!email.sender)
     body = email.owner ? (
       <Row>
-        <p className="text-sm">Agency mail goes out from {from}&apos;s email account, which is not connected. Connect it to get this by email.</p>
+        <p className="text-sm">Agency mail goes out from {account}, which is not connected. Connect it to get this by email.</p>
         {open(connections(email.alertClientId), `Open ${from}'s Connections`)}
       </Row>
     ) : (
-      <p className="text-sm">Agency mail goes out from {from}&apos;s email account, which is not connected. Ask an owner to connect it.</p>
+      <p className="text-sm">Agency mail goes out from {account}, which is not connected. Ask an owner to connect it.</p>
     );
-  else if (!email.owner) body = <p className="text-sm">The agency&apos;s owners get these numbers by email {when}, from {from}&apos;s email account.</p>;
+  else if (!email.owner) body = <p className="text-sm">The agency&apos;s owners get these numbers by email {when}, from {account}.</p>;
   else {
     const failed = email.last && email.last.status !== "sent" && email.last.status !== "queued" && email.last.code !== "UNSUBSCRIBED" ? email.last : null;
     body = (
@@ -337,7 +339,7 @@ export function EmailCard({ clientId, email, timeZone }: { clientId: number; ema
             Your {monthWords(failed.month.slice(0, 7))} results email could not be sent: {reasonText(failed.code)}.
           </p>
         )}
-        <ResultsEmailToggle clientId={clientId} on={email.emailed} when={`${when}, from ${from}'s email account`} lastSent={email.lastSentAt ? formatDateTime(email.lastSentAt, timeZone) : null} />
+        <ResultsEmailToggle clientId={clientId} on={email.emailed} when={`${when}, from ${account}`} lastSent={email.lastSentAt ? formatDateTime(email.lastSentAt, timeZone) : null} />
       </>
     );
   }

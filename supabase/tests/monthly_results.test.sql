@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(73);
+select plan(75);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -101,7 +101,9 @@ select (select id from clients where name = 'A') as a, (select id from clients w
        (select id from clients where name = 'T') as t, (select id from clients where name = 'Y') as y, (select id from clients where name = 'N') as n,
        pg_temp.run('Follow up', 'k8', 'invoice') as e_inv, pg_temp.run('Text back', 'k1') as e_tb, pg_temp.run('Follow up', 'k2') as e_gen,
        pg_temp.run('Follow up', 'k4', 'contact', true) as e_test, pg_temp.run('Follow up', 'k1', 'invoice') as e_on, pg_temp.run('Follow up', 'k3', 'invoice') as e_k3;
+update invoices set created_at = '2025-05-01 15:00Z' where client_id = (select a from fx);
 update invoices set sent_at = '2025-06-11 15:00Z' where description = 'Job k1';
+update invoices set sent_at = '2025-06-25 14:50Z' where description = 'Job k3';
 grant select on fx to authenticated, service_role;
 insert into payments (client_id, invoice_id, provider, provider_payment_id, amount_cents, status, paid_at)
   select i.client_id, i.id, 'manual', 'm' || i.id, i.total_cents, 'succeeded', v.at
@@ -122,11 +124,12 @@ insert into messages (client_id, enrollment_id, channel, direction, purpose, sta
   select a, e_gen, 'email', 'out', 'internal', 'sent', '2025-06-09 15:00Z' from fx;
 -- EN227: the invoices' own runs. i8's run sent a reminder (June 15) before it was paid (June 20): recovered. i1's run sent one email before
 -- the invoice itself went (June 11 14:00, sent_at 15:00) and a text after it was paid (June 13): paid on time, not recovered. i9's run sent
--- only the invoice (kind invoice, June 25) before it was paid in July: not a reminder.
+-- the pay-link text at once (10 minutes after the invoice went, June 25) and it was paid in July: EN228, a message within the first hour
+-- after the invoice went (or was made, when it was never sent) is the invoice, not a reminder.
 insert into messages (client_id, contact_id, enrollment_id, channel, direction, purpose, kind, status, created_at)
   select a, k.id, v.run, v.ch, 'out', 'transactional', v.kind, 'sent', v.at
   from fx, (values ('k8', (select e_inv from fx), 'email', null::text, timestamptz '2025-06-15 15:00Z'), ('k1', (select e_on from fx), 'email', null, '2025-06-11 14:00Z'),
-                   ('k1', (select e_on from fx), 'sms', null, '2025-06-13 15:00Z'), ('k3', (select e_k3 from fx), 'email', 'invoice', '2025-06-25 15:00Z')) v (n, run, ch, kind, at)
+                   ('k1', (select e_on from fx), 'sms', null, '2025-06-13 15:00Z'), ('k3', (select e_k3 from fx), 'sms', null, '2025-06-25 15:00Z')) v (n, run, ch, kind, at)
   join contacts k on k.first_name = v.n;
 select private.payment_effects(id, null, 0, null) from payments order by id; -- as payment_record does: the invoice paid, recovered_by set
 -- review replies (one by a workflow, one by M, one in July), approvals (one in a test run), appointments booked online and otherwise
@@ -155,7 +158,7 @@ select is((select p.recovered_by_enrollment_id from payments p join invoices i o
 select is((select p.recovered_by_enrollment_id from payments p join invoices i on i.id = p.invoice_id where i.description = 'Job k1'), null,
   'paid on time: a message before the invoice went and one after the payment are no reminder');
 select is((select p.recovered_by_enrollment_id from payments p join invoices i on i.id = p.invoice_id where i.description = 'Job k3'), null,
-  'the invoice itself sent by the run is no reminder');
+  'a pay-link text sent at once (within the hour after the invoice went), then paid, is no reminder (EN228)');
 
 -- ---------------------------------------------------------------- the numbers, as an owner
 
@@ -175,7 +178,7 @@ select is(pg_temp.r((select a from fx)) -> 'installments', '{"cents": 4000, "pay
 select is((pg_temp.r((select a from fx)) -> 'recovered' ->> 'cents')::bigint,
   (select recovered_cents from payment_summary((select a from fx), '2025-06-01', '2025-06-30')), 'the recovered part is payment_summary''s');
 select is(pg_temp.r((select a from fx)) -> 'done',
-  '{"texts": 3, "messages": 7, "approvals": 1, "text_back": 1, "appointments": 1, "review_replies": 2, "review_replies_auto": 1, "messages_one_to_one": 6}'::jsonb,
+  '{"texts": 4, "messages": 7, "approvals": 1, "text_back": 1, "appointments": 1, "review_replies": 2, "review_replies_auto": 1, "messages_one_to_one": 6}'::jsonb,
   'done for you: workflow messages sent (no failed, internal, test or May one), the one-to-one (transactional) ones, the text-back run, approvals, replies, bookings');
 select is(pg_temp.r((select a from fx)) -> 'funding', 'null'::jsonb, 'no funding results for a client off the funding pack');
 select is((pg_temp.r((select a from fx)) ->> 'money')::boolean, true, 'an owner holds the money power');
@@ -247,6 +250,10 @@ insert into messaging_settings (client_id, email_provider) select a, 'gmail' fro
 set local role authenticated;
 select is((select sender from results_email_status((select a from fx))), true, 'the agency''s alert client has an email sender');
 select is((select alert_client_id from results_email_status((select fd from fx))), (select a from fx), 'the card names the client the agency''s mail goes out from');
+select is((select alert_client_name from results_email_status((select a from fx))), 'A', 'an owner reads that client''s name');
+select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
+select is((select alert_client_name from results_email_status((select a from fx))), null, 'staff do not: another client''s name is outside their assignment (N-2)');
+select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 reset role;
 
 -- ---------------------------------------------------------------- the sweep

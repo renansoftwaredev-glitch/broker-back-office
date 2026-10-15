@@ -226,6 +226,8 @@ export const REASON_TEXT: Record<string, string> = {
   RESEND_COMPLAINED: "the contact marked the email as spam, so marketing email to them stopped",
   EMAIL_BOUNCED: "email to this address bounced before, so it is not emailed again until the address changes",
   // the monthly results email (Task 91): why one was not sent to an owner
+  NO_SENDER: "no email account was set to send the agency's mail",
+  NO_ADDRESS: "this person has no email address",
   NOT_OWNER: "this person is no longer an owner of the agency",
   UNSUBSCRIBED: "this person turned the email off",
   CLIENT_CLOSED: "the client is deleted or not active",

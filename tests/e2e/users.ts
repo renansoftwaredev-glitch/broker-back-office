@@ -1678,9 +1678,9 @@ begin
   -- a paid invoice on a Google Ads lead's deal, while a workflow ran for it
   select id into k from public.contacts where client_id = c and last_name = 'Number 1';
   insert into public.opportunities (client_id, pipeline_id, stage_id, contact_id, name, value_cents) values (c, v_pipe, v_stage, k, 'E2E results job', 125000) returning id into d;
-  insert into public.invoices (client_id, contact_id, opportunity_id, provider, status, total_cents, description) values (c, k, d, 'manual', 'open', 125000, 'Furnace repair') returning id into i;
+  insert into public.invoices (client_id, contact_id, opportunity_id, provider, status, total_cents, description, created_at) values (c, k, d, 'manual', 'open', 125000, 'Furnace repair', ${at(month)} - interval '3 days') returning id into i;
   insert into public.enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id) values (c, v_wf, v_ver, k, 'invoice', i) returning id into r;
-  -- its reminder went an hour before the payment (EN227: recovered means a reminder went first)
+  -- made 3 days before, its reminder went an hour before the payment (EN227, EN228: a reminder went first, not at once)
   insert into public.messages (client_id, contact_id, enrollment_id, channel, direction, purpose, status, created_at)
     values (c, k, r, 'sms', 'out', 'transactional', 'sent', ${at(month)} - interval '1 hour');
   insert into public.payments (client_id, invoice_id, provider, provider_payment_id, amount_cents, status, paid_at) values (c, i, 'manual', 'e2e-results-' || i, 125000, 'succeeded', ${at(month)}) returning id into r;
