@@ -45,3 +45,8 @@ export const STRIPE_TEST = { key: "rk_test_e2e_stripe_mock_only", connectClientI
 // too. Clear of 3100, 4695-4699, 553xx and 543xx.
 export const ANET_MOCK_PORT = parsePort(process.env.ANET_MOCK_PORT, 4694, "ANET_MOCK_PORT");
 export const ANET_MOCK_URL = `http://127.0.0.1:${ANET_MOCK_PORT}`;
+
+// The port of the Calendly mock (tests/integration/mocks/calendly.ts, engine Task 48): the app is started with CALENDLY_BASE_URL pointing
+// at it, so an e2e run never reaches Calendly. Clear of 3100, 4694-4699, 553xx and 543xx.
+export const CALENDLY_MOCK_PORT = parsePort(process.env.CALENDLY_MOCK_PORT, 4693, "CALENDLY_MOCK_PORT");
+export const CALENDLY_MOCK_URL = `http://127.0.0.1:${CALENDLY_MOCK_PORT}`;

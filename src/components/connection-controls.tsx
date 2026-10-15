@@ -5,7 +5,7 @@ import { type FormEvent, useEffect, useId, useRef, useState, useTransition } fro
 import { FormError, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { connectAuthorizeNet, disconnectProvider, startStripeConnect } from "@/lib/actions/connections";
+import { connectAuthorizeNet, connectCalendly, disconnectProvider, startStripeConnect } from "@/lib/actions/connections";
 
 // "Connect Stripe" on the Stripe card (engine Task 26), for owners and admins: the first of two clicks. The action sends the browser to
 // Stripe's own page (the second click is Stripe's Connect) and answers only when it refuses, in words shown here. Its redirect is Next's
@@ -154,6 +154,51 @@ export function AuthorizeNetConnect({ clientId, again }: { clientId: number; aga
           </>
         )}
       </p>
+    </form>
+  );
+}
+
+// "Connect" on the Calendly card (engine Task 48), for owners and admins: paste a personal access token, press Connect. The token is a
+// password field, cleared after each try and never filled back in; the app keeps it in Vault and adds its one webhook in Calendly.
+export function CalendlyConnect({ clientId, again }: { clientId: number; again: boolean }) {
+  const router = useRouter();
+  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
+  const [status, setStatus] = useState("");
+  const errorId = useId();
+  const statusRef = useRef<HTMLParagraphElement>(null);
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setStatus("");
+    const field = event.currentTarget.elements.namedItem("calendly_token") as HTMLInputElement;
+    const token = field.value;
+    field.value = ""; // never kept on the page
+    const done = await submit(() => connectCalendly({ client_id: clientId, token }));
+    if (!done) return;
+    setStatus(done.message);
+    statusRef.current?.focus();
+    router.refresh();
+  }
+
+  return (
+    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex max-w-md flex-col gap-3" aria-label="Connect Calendly">
+      <TextField
+        label="Personal access token"
+        id="calendly_token"
+        type="password"
+        autoComplete="off"
+        spellCheck={false}
+        hint="Paste it once. It is kept locked away and never shown again."
+        error={fieldErrors.token}
+      />
+      <div>
+        <Button type="submit" disabled={busy} aria-describedby={error ? errorId : undefined}>
+          {busy ? "Connecting…" : again ? "Connect again" : "Connect"}
+        </Button>
+      </div>
+      <p className="meta">Connecting adds one webhook to your Calendly account. Disconnect removes it.</p>
+      <FormError id={errorId} message={error} />
+      <p ref={statusRef} tabIndex={-1} role="status" className="min-h-5 text-sm outline-none">{status}</p>
     </form>
   );
 }

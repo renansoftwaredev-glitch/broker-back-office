@@ -18,7 +18,7 @@ import { CALENDLY_EVENTS, calendlyCard } from "@/lib/connectors/calendly/spec";
 import { loadAllPacks } from "@/lib/packs/load";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
-import { type CalendlyMock, inviteeUri, type MockCalendlyAccount, startCalendlyMock } from "./mocks/calendly";
+import { type CalendlyMock, inviteeUri, startCalendlyMock } from "./mocks/calendly";
 
 const admin = localAdmin();
 const APP = "https://app.example.test";

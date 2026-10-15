@@ -1,8 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { signStandardWebhook } from "../../src/lib/automation/webhooks";
+import { startCalendlyMock } from "../integration/mocks/calendly";
 import { startGoogleMock } from "../integration/mocks/google";
-import { APP_URL, GOOGLE_MOCK_PORT, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT } from "./app-url";
+import { APP_URL, CALENDLY_MOCK_PORT, GOOGLE_MOCK_PORT, GOOGLE_MOCK_URL, GOOGLE_TEST_CLIENT } from "./app-url";
 import { type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
 import { createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, heldWorkflowIds, seedPublishedWorkflow, setWorkflowDeleted } from "./users";
 
@@ -309,13 +310,59 @@ test.describe.serial("connections", () => {
     }
   });
 
+  // Task 48: paste a Calendly token, a booking arrives through the signed webhook, the card says when; Disconnect removes our webhook
+  test("an owner connects Calendly with a token and a booking shows as received", async ({ page, request }) => {
+    const calendly = await startCalendlyMock({ port: CALENDLY_MOCK_PORT });
+    try {
+      const account = calendly.addAccount();
+      await loginWithMfa(page, owner);
+      await open(page, connections());
+      const card = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Calendly", exact: true }) });
+      await expect(card).toContainText("Not connected");
+      await expect(card).toContainText("Invitees get no texts from your workflows until they agree to texts.");
+      await card.getByText("Connect Calendly", { exact: true }).click();
+      const token = card.getByLabel("Personal access token");
+      await token.fill(account.token);
+      await card.getByRole("button", { name: "Connect", exact: true }).click();
+      await expect(card.getByRole("status").filter({ hasText: "Calendly connected. New bookings come in within a minute." })).toBeFocused();
+      await expect(token).toHaveValue(""); // never kept on the page
+      await expect(card).toContainText("Waiting for the first booking.");
+      expect(account.webhooks).toHaveLength(1);
+      const hook = account.webhooks[0]!.callback_url;
+      expect(hook).toMatch(new RegExp(`^${APP_URL}/api/hooks/calendly/\\d+$`));
+
+      // a wrong signature is refused; Calendly's own signed booking is saved
+      const start = Date.now() + 3 * 86_400_000;
+      const booking = { start: new Date(start).toISOString(), end: new Date(start + 3_600_000).toISOString(), email: `e2e-calendly-${stamp}@example.com` };
+      const forged = calendly.deliver(account, "invitee.created", booking, { key: "not-ours" });
+      expect((await request.post(hook, { headers: forged.headers, data: forged.raw })).status()).toBe(401);
+      const signed = calendly.deliver(account, "invitee.created", booking);
+      expect((await request.post(hook, { headers: signed.headers, data: signed.raw })).status()).toBe(200);
+      await page.reload();
+      await hydrated(page);
+      await expect(card).toContainText("Connected");
+      await expect(card).toContainText(/Last booking received [A-Z][a-z]{2} \d{1,2}, \d{4}/);
+      await axe(page);
+
+      await card.getByRole("button", { name: "Disconnect", exact: true }).click();
+      await card.getByRole("button", { name: "Yes, disconnect Calendly", exact: true }).click();
+      await expect(card.getByRole("status").filter({ hasText: "Disconnected. We removed our webhook from Calendly" })).toBeVisible();
+      await expect(card).toContainText("Not connected");
+      expect(account.webhooks).toEqual([]);
+    } finally {
+      await calendly.close();
+    }
+  });
+
   test("staff see the cards and no buttons that change them", async ({ page }) => {
     await loginWithMfa(page, staff);
     await open(page, connections());
     const tabs = page.getByRole("navigation", { name: "Settings pages" });
     await expect(tabs.getByRole("link", { name: "Connections", exact: true })).toBeVisible();
     await expect(tabs.getByRole("link", { name: "Closed days", exact: true })).toBeVisible();
-    await expect(page.getByRole("list", { name: "Connections", exact: true }).getByRole("listitem")).toHaveCount(8); // GoHighLevel texting (engine Task 70), Resend email (Task 58), Stripe (Task 26) and Authorize.net (Task 41) join
+    await expect(page.getByRole("list", { name: "Connections", exact: true }).getByRole("listitem")).toHaveCount(9); // GoHighLevel texting (engine Task 70), Resend email (Task 58), Stripe (Task 26), Authorize.net (Task 41) and Calendly (Task 48) join
+    // the Calendly card in words (disconnected by the owner above), with no token field for staff
+    await expect(page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Calendly", exact: true }) })).toContainText("Not connected");
     // the Google card in words (connected by the owner above), with no Connect button for staff
     const google = page.getByRole("list", { name: "Connections" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Google", exact: true }) });
     await expect(google).toContainText("Connected");

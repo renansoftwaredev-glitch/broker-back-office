@@ -1,5 +1,5 @@
 import { ChevronDown } from "lucide-react";
-import { AuthorizeNetConnect, DisconnectControl, StripeConnect } from "@/components/connection-controls";
+import { AuthorizeNetConnect, CalendlyConnect, DisconnectControl, StripeConnect } from "@/components/connection-controls";
 import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
 import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
 import { GhlTextingControls } from "@/components/ghl-texting-card";
@@ -9,6 +9,7 @@ import { TwilioControls } from "@/components/twilio-card";
 import { Chip, type ChipTone } from "@/components/ui/chip";
 import { GHL_INVALID_WORDS, ghlTextingMissing } from "@/lib/connectors/ghl-sms/spec";
 import { ANET_INVALID_WORDS } from "@/lib/connectors/authorizenet/spec";
+import { CALENDLY_INVALID_WORDS, CALENDLY_TEXTS } from "@/lib/connectors/calendly/spec";
 import { allowedLine, INVALID_WORDS as GOOGLE_INVALID_WORDS, notAllowedLine } from "@/lib/connectors/google/spec";
 import { RESEND_INVALID_WORDS } from "@/lib/connectors/resend/spec";
 import { STRIPE_INVALID_WORDS } from "@/lib/connectors/stripe/spec";
@@ -17,14 +18,15 @@ import { CALLS_BILLED, type NumberCalls, textBackLine, TWILIO_INVALID_WORDS } fr
 
 // The connection cards of a client's Connections page (engine Task 15), one per CONNECTOR_CARDS entry: its status in words, what it does,
 // who bills for it, and what must happen first. Every member sees them; owners and admins also get a card's own connect button (Google,
-// Task 20; Twilio's fields and buttons, Task 27; Stripe's connect and every Disconnect, Task 26; Authorize.net's three keys, Task 41). What can be changed for webhooks lives in the cards below them. A card whose
+// Task 20; Twilio's fields and buttons, Task 27; Stripe's connect and every Disconnect, Task 26; Authorize.net's three keys, Task 41; Calendly's token, Task 48). What can be changed for webhooks lives in the cards below them. A card whose
 // hiddenForPacks holds the client's pack is not shown (Twilio for funding and credit repair, whose texts go through GoHighLevel only).
 
 type Connection = { provider: string; status: string; last_error_code?: string | null; scopes?: string[]; account_ref?: string | null };
 // numbers: the client's Twilio numbers that text through Trifecta (phone_numbers), shown to every member; a2p: its A2P status through
 // Twilio (Task 29), in words for every member; ghl: the core GHL connection's status ("none" without one) and whether this client's own
 // GoHighLevel campaign is confirmed (Task 70); calls: each Twilio number's call settings (Task 83), for every member in words and for
-// owners and admins as a form while Twilio is connected; business: the client's name, which the usual voicemail greeting says
+// owners and admins as a form while Twilio is connected; business: the client's name, which the usual voicemail greeting says;
+// lastBooking: when the newest Calendly booking came in, in words in the client's zone, or null for none yet (Task 48)
 type Facts = {
   connections: Connection[];
   endpoints: { direction: string; enabled: boolean }[];
@@ -34,14 +36,16 @@ type Facts = {
   ghl?: { sync: string; a2p: boolean };
   calls?: NumberCalls[];
   business?: string;
+  lastBooking?: string | null;
 };
-const INVALID_WORDS: Readonly<Record<string, string>> = { ...GOOGLE_INVALID_WORDS, ...TWILIO_INVALID_WORDS, ...GHL_INVALID_WORDS, ...RESEND_INVALID_WORDS, ...STRIPE_INVALID_WORDS, ...ANET_INVALID_WORDS };
+const INVALID_WORDS: Readonly<Record<string, string>> = { ...GOOGLE_INVALID_WORDS, ...TWILIO_INVALID_WORDS, ...GHL_INVALID_WORDS, ...RESEND_INVALID_WORDS, ...STRIPE_INVALID_WORDS, ...ANET_INVALID_WORDS, ...CALENDLY_INVALID_WORDS };
 
 // What stops after a Disconnect, asked before it (Google and Stripe, Task 26; Authorize.net, Task 41). Twilio and Resend ask in their own controls.
 const DISCONNECT_QUESTIONS: Readonly<Record<string, string>> = {
   google: "Disconnect Google? Workflow email through Gmail and calendar bookings stop until it is connected again.",
   stripe: "Disconnect Stripe? Payment links and invoices stop until it is connected again. Your payments stay in your Stripe account.",
   authorize_net: "Disconnect Authorize.net? Payment links and invoices stop until it is connected again. Your payments stay in your Authorize.net account.",
+  calendly: "Disconnect Calendly? New bookings stop coming in. Appointments already here stay.",
 };
 
 // The status chip's colour: a working connection, one that needs a person (stopped, or waiting for DNS), or none yet. Always with words.
@@ -138,12 +142,21 @@ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: n
                 <NumberCallSettings key={n.id} clientId={clientId} number={n} business={facts.business ?? ""} admin={admin && connection.status === "connected"} />
               ))}
             {missing && <p className="text-sm">Still needed: {missing}</p>}
+            {card.key === "calendly" && connection?.status === "connected" && (
+              <p className="text-sm">{facts.lastBooking ? <><span className="font-medium">Last booking received</span> {facts.lastBooking}</> : "Waiting for the first booking."}</p>
+            )}
+            {card.key === "calendly" && <p className="meta">{CALENDLY_TEXTS}</p>}
             {card.key === "resend" && connection?.account_ref && <p className="text-sm [overflow-wrap:anywhere]">Sends from {connection.account_ref}</p>}
             {card.key === "google" && admin && <GoogleConnect clientId={clientId} again={!!connection} />}
             {card.key === "stripe" && admin && <StripeConnect clientId={clientId} again={!!connection} />}
             {card.key === "authorize_net" && admin && (
               <Controls label={card.label} connected={!!connection}>
                 <AuthorizeNetConnect clientId={clientId} again={!!connection} />
+              </Controls>
+            )}
+            {card.key === "calendly" && admin && (
+              <Controls label={card.label} connected={!!connection}>
+                <CalendlyConnect clientId={clientId} again={!!connection} />
               </Controls>
             )}
             {admin && Object.hasOwn(DISCONNECT_QUESTIONS, card.key) && (
