@@ -1202,3 +1202,4 @@ Task 34b: re-review 1 Approved (task-34b-re-review-1.md). Carry → Task 92: N-1
 Task 71: review Changes needed (task-71-review.md): I1 "A score changes" restarts on every change (copy + default re-entry Never when this trigger is picked). Fix round 1 = I1 (with the default), M1–M6; M2 in a NEW migration (never edit 075808). Rule: no amount, invoice id or provider ever in score_events or reasons. Carry → Task 36: estimate.accepted scoring kind. Carry → next action emitting a scored kind: pass caused_by_enrollment_id. Deviations 1–8, concerns accepted.
 Task 71: fix round 1 DONE (49817aa5, fa6c3945; task-71-fix-1-report.md; test:db 5616, unit 5156, int 589, e2e 106). Scoped re-review dispatched.
 Task 71: re-review 1 Approved (task-71-re-review-1.md). Task 71: complete. Release note: 20261015075808, 20261015084337.
+Task 69: brief written; implementer dispatched (lane 1).
