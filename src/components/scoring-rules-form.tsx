@@ -46,7 +46,8 @@ export function ScoringRules({ clientId, rules, admin }: { clientId: number; rul
   return (
     <>
       {rules.length === 0 && <StartSuggested clientId={clientId} />}
-      <RulesForm clientId={clientId} byKind={byKind} />
+      {/* the suggested rules arrive by a refresh: the form starts again from them (a save keeps the form as typed) */}
+      <RulesForm key={rules.length === 0 ? "none" : "some"} clientId={clientId} byKind={byKind} />
     </>
   );
 }

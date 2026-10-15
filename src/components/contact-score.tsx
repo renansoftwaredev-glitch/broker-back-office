@@ -13,7 +13,7 @@ export function ContactScore({ clientId, score, events, more, timeZone, scoring 
   return (
     <>
       <p className="flex items-baseline gap-2">
-        <span className="font-heading text-4xl font-semibold tabular-nums">{score}</span>
+        <span className="font-heading text-4xl font-semibold tabular-nums">{score}</span>{" "}
         <span className="meta">{score === 1 ? "point" : "points"}</span>
       </p>
       {events.length === 0 ? (
