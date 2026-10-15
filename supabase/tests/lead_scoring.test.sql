@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(39);
+select plan(40);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -101,7 +101,9 @@ update scoring_rules set points = 15 where event_kind = 'appointment.booked';
 select is((select score from contact_scores where contact_id = (select j from fx)), 10, 'changing a rule does not recount');
 
 -- ---------------------------------------------------------------- the rules' checks
-select throws_ok($$insert into scoring_rules (client_id, event_kind, points) select a, 'estimate.accepted', 5 from fx$$, '23514', null, 'only kinds the engine records can score');
+select throws_ok($$insert into scoring_rules (client_id, event_kind, points) select a, 'estimate.declined', 5 from fx$$, '23514', null, 'only kinds the engine records can score');
+select lives_ok($$insert into scoring_rules (client_id, event_kind, points) select a, 'estimate.accepted', 5 from fx$$, 'an accepted estimate can score (Merge 36)');
+delete from scoring_rules where event_kind = 'estimate.accepted';
 select throws_ok($$insert into scoring_rules (client_id, event_kind, points) select a, 'link.clicked', 0 from fx$$, '23514', null, 'zero points is not a rule');
 select throws_ok($$insert into scoring_rules (client_id, event_kind, points) select a, 'link.clicked', 101 from fx$$, '23514', null, 'points stay within -100 and 100');
 select throws_ok($$insert into scoring_rules (client_id, event_kind, points) select a, 'payment.received', 5 from fx$$, '23505', null, 'one rule per kind per client');

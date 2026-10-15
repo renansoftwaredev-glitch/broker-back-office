@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(68);
+select plan(69);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -131,6 +131,8 @@ select pg_temp.issue((select id from e3), 'c');
 
 -- ---------------------------------------------------------------- accept: one invoice, the deal won, once
 
+-- Merge 36 (Task 71 D2): a client's rule for an accepted estimate scores the estimate's contact
+insert into scoring_rules (client_id, event_kind, points) select a, 'estimate.accepted', 25 from fx;
 create temp table acc as select estimate_decide(pg_temp.tok('c'), 'accept', null) as r;
 select is((select r ->> 'outcome' from acc), 'accepted', 'the customer accepts');
 select is((select status from invoices where id = (select id from e3)), 'accepted', 'the estimate is accepted');
@@ -142,6 +144,8 @@ select is((select (r ->> 'invoice_id')::bigint from acc), (select id from invoic
 select is((select due_on from invoices where estimate_id = (select id from e3)), (select today + 30 from fx), 'the invoice is due after the client''s default days');
 select is((select count(*) from private.automation_events where kind = 'estimate.accepted' and subject_id = (select id from e3)), 1::bigint,
   'estimate.accepted is emitted');
+update private.automation_events set processed_at = now() where kind = 'estimate.accepted' and subject_id = (select id from e3);
+select is((select score from contact_scores where contact_id = (select ana from fx)), 25, 'the accepted estimate, once the engine processes it, adds the rule''s points to its contact');
 select is((select format('%s %s', o.status, o.value_cents) from opportunities o where o.id = (select deal from fx)), 'won 300000',
   'the deal is won, at the estimate''s total');
 select ok(exists (select 1 from activities where contact_id = (select ana from fx) and body ->> 'text' = 'Estimate EST-0003 accepted'),

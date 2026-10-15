@@ -24,8 +24,13 @@ describe("words", () => {
       { event_kind: "link.clicked", points: 5 },
     ]);
   });
-  test("only kinds the engine records with a contact; a partner referral and estimates are not scored", () => {
-    expect([...SCORING_KINDS]).toEqual(["appointment.booked", "payment.received", "link.clicked", "message.replied", "lead.received", "review.received"]);
+  test("only kinds the engine records with a contact; a partner referral is not scored", () => {
+    expect([...SCORING_KINDS]).toEqual(["appointment.booked", "payment.received", "link.clicked", "message.replied", "lead.received", "review.received", "estimate.accepted"]);
+  });
+  test("an accepted estimate reads in words (Merge 36)", () => {
+    expect(ruleSentence({ event_kind: "estimate.accepted", points: 25 })).toBe("When someone accepts an estimate, add 25 points.");
+    expect(reasonWords({ event_kind: "estimate.accepted", points: 25 })).toBe("+25 accepted an estimate");
+    expect(scoringRulesSchema.safeParse({ client_id: 1, rules: [{ event_kind: "estimate.accepted", points: 25, enabled: true }] }).success).toBe(true);
   });
 });
 

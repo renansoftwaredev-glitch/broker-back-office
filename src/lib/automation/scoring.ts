@@ -4,8 +4,8 @@
 import { z } from "zod";
 
 /** The kinds a rule may score: the ones the engine emits today with a contact (scoring_rules' check). Calendly books through the
- *  appointments table, so its bookings are "appointment.booked". estimate.accepted waits until something emits it (Task 36). */
-export const SCORING_KINDS = ["appointment.booked", "payment.received", "link.clicked", "message.replied", "lead.received", "review.received"] as const;
+ *  appointments table, so its bookings are "appointment.booked". estimate.accepted comes from estimate_decide (Task 36, Merge 36). */
+export const SCORING_KINDS = ["appointment.booked", "payment.received", "link.clicked", "message.replied", "lead.received", "review.received", "estimate.accepted"] as const;
 export type ScoringKind = (typeof SCORING_KINDS)[number];
 
 const WORDS: Record<ScoringKind, { does: string; did: string }> = {
@@ -15,6 +15,7 @@ const WORDS: Record<ScoringKind, { does: string; did: string }> = {
   "message.replied": { does: "replies", did: "replied" },
   "lead.received": { does: "comes in as a new lead", did: "came in as a new lead" },
   "review.received": { does: "leaves a review", did: "left a review" },
+  "estimate.accepted": { does: "accepts an estimate", did: "accepted an estimate" },
 };
 const known = (kind: string): kind is ScoringKind => (SCORING_KINDS as readonly string[]).includes(kind);
 /** What someone does, for a kind: "books an appointment". */
