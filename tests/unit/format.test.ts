@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { contactName, formatCustomValue, formatPhone } from "@/lib/contacts/phone";
-import { formatDateTime, formatMoney } from "@/lib/format";
+import { formatDateTime, formatMoney, formatMoneyShort, humanize } from "@/lib/format";
 
 describe("formatCustomValue", () => {
   it("shows stored cents as dollars", () => {
@@ -71,5 +71,23 @@ describe("relativeTime", async () => {
   it("gives the date past a week, in the client's time zone", () => {
     expect(relativeTime("2026-09-30T02:00:00Z", now, "America/Chicago")).toBe("Sep 29");
     expect(relativeTime("2025-12-30T12:00:00Z", now, "UTC")).toBe("Dec 30, 2025");
+  });
+});
+
+// Task 98-1: large sums in whole dollars (S8), keys in words (S7).
+describe("formatMoneyShort and humanize", () => {
+  it("drops the cents from $10,000 up", () => {
+    expect(formatMoneyShort(14_251_450)).toBe("$142,515");
+    expect(formatMoneyShort(1_000_000)).toBe("$10,000");
+    expect(formatMoneyShort(999_999)).toBe("$9,999.99");
+    expect(formatMoneyShort(0)).toBe("$0.00");
+  });
+  it("reads a key as words", () => {
+    expect(humanize("do_not_contact")).toBe("Do not contact");
+    expect(humanize("new_lead")).toBe("New lead");
+    expect(humanize("VIP")).toBe("VIP");
+    expect(humanize("vip")).toBe("VIP");
+    expect(humanize("ai_lead")).toBe("AI lead");
+    expect(humanize("")).toBe("");
   });
 });

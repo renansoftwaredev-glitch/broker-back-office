@@ -259,45 +259,71 @@ test.describe.serial("client settings and packs", () => {
     );
   });
 
+  // Task 98-1: open every "Show N more" and the Trifecta-only row, so a check sees the whole page.
+  const openAll = (page: Page) => page.locator("main details").evaluateAll((all) => all.forEach((d) => ((d as HTMLDetailsElement).open = true)));
+
   test("lists the packs and shows a pack's detail", async ({ page }) => {
     await page.goto("/clients");
-    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Packs" }).click();
+    await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Industry packs" }).click();
     await expect(page).toHaveURL(/\/packs$/);
-    await expect(page.getByRole("heading", { level: 1, name: "Packs" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Industry packs" })).toBeVisible(); // the menu's word (Task 98-1a)
     await expect(page.getByText(PACK_HELP.list)).toBeVisible();
-    const card = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 2, name, exact: true }) });
+    await hydrated(page);
+    const card = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3, name, exact: true }) });
     const hvac = card("HVAC");
-    await expect(hvac).toContainText("Based on: Job / estimate business"); // the archetype by its pack's name, not job-estimate
-    await expect(card("Job / estimate business")).toContainText("This is a base setup.");
     const hvacPack = loadAllPacks().find((p) => p.key === "hvac")!;
-    for (const { text } of packSummary(hvacPack)) await expect(hvac.getByRole("listitem").filter({ hasText: text })).toBeVisible();
-    await expect(hvac.getByRole("link", { name: "Use this setup of HVAC" })).toBeVisible(); // an owner creates clients
-    // The funding and credit-repair packs (estimates with why_basis "business") parse too: real contents, not "could not be read".
-    for (const [key, name] of [["funding", "Funding brokerage"], ["credit-repair", "Credit repair"]] as const) {
-      const shown = card(name);
-      await expect(shown).not.toContainText("could not be read");
-      for (const { text } of packSummary(loadAllPacks().find((p) => p.key === key)!)) await expect(shown.getByRole("listitem").filter({ hasText: text })).toBeVisible();
+    // what it helps with, in the pack's own words, and its counts with the ready-made workflows first
+    await expect(hvac).toContainText("Helps with");
+    await expect(hvac).toContainText(hvacPack.roi!.estimates[0]!.need);
+    for (const { text } of packSummary(hvacPack).slice(0, 3)) await expect(hvac).toContainText(text);
+    await expect(hvac.getByRole("link", { name: "Use for a new client: HVAC" })).toHaveAttribute("href", "/clients/new?pack=hvac"); // an owner creates clients
+    // the base setups are rows under General starting points
+    const bases = page.getByRole("region", { name: "General starting points" });
+    await expect(bases.getByRole("link", { name: "Job / estimate business", exact: true })).toBeVisible();
+    await expect(bases.getByRole("link", { name: "Use Job / estimate business for a new client" })).toBeVisible();
+    // Trifecta's own packs sit closed at the bottom; their rows read their real contents (estimates with why_basis "business" parse too)
+    await openAll(page);
+    for (const key of ["funding", "credit-repair"] as const) {
+      const pack = loadAllPacks().find((p) => p.key === key)!;
+      await expect(page.getByRole("listitem").filter({ has: page.getByRole("link", { name: pack.name, exact: true }) })).toContainText(
+        `${Object.keys(pack.workflows ?? {}).length} workflows`,
+      );
     }
     await axe(page);
 
-    await hvac.getByRole("link", { name: "View setup of HVAC" }).click();
+    // search as you type: "roof" leaves Roofing alone
+    await page.getByRole("searchbox", { name: "Search packs" }).fill("roof");
+    await expect(page.getByRole("region", { name: /^Industries/ }).getByRole("heading", { level: 3 })).toHaveText(["Roofing"]);
+    await expect(page.getByRole("region", { name: "General starting points" })).toHaveCount(0);
+    await expect(page.getByRole("status").filter({ hasText: "1 pack matches “roof”." })).toBeVisible();
+    await page.getByRole("searchbox", { name: "Search packs" }).fill("");
+
+    await hvac.getByRole("link", { name: "HVAC", exact: true }).click();
     await expect(page).toHaveURL(/\/packs\/hvac\/8$/); // Task 93 bumped every pack (EN64); Task 35 took hvac to v7, Task 36 to v8
-    await expect(page.getByRole("heading", { level: 1, name: "HVAC setup" })).toBeVisible();
-    await expect(page.getByText("Based on: Job / estimate business")).toBeVisible();
-    for (const section of ["Pipelines", "Fields", "Tags", "Saved lists", "Things to keep in mind"]) {
-      await expect(page.getByRole("heading", { level: 2, name: section })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "HVAC" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Back to Industry packs" })).toHaveAttribute("href", "/packs");
+    await expect(page.getByText(/· Built on Job \/ estimate business/)).toBeVisible();
+    for (const section of ["Ready-made workflows", "Pipelines", "Fields", "Tags", "Saved lists", "Keep in mind"]) {
+      await expect(page.getByRole("heading", { level: 2, name: new RegExp(`^${section}`) })).toBeVisible();
     }
-    const pipelines = page.getByRole("region", { name: "Pipelines", exact: true });
-    await expect(pipelines.getByRole("heading", { level: 3, name: "Service and install" })).toBeVisible();
-    await expect(pipelines.getByText("Dispatched / Diagnostic Booked").first()).toBeVisible();
-    const fields = page.getByRole("region", { name: "Fields", exact: true });
-    await expect(fields.getByRole("listitem").filter({ hasText: "Equipment brand" })).toContainText("Carrier, Trane");
-    await expect(page.getByRole("region", { name: "Tags", exact: true })).toContainText("maintenance_member");
-    const lists = page.getByRole("region", { name: "Saved lists", exact: true });
+    await expect(page.getByRole("region", { name: "What it helps with" })).toContainText("Calls nobody answers");
+    const ready = page.getByRole("region", { name: /^Ready-made workflows/ });
+    await expect(ready.getByRole("list", { name: "Win new leads" })).toContainText("Never lose a missed call");
+    await expect(ready).toContainText("When a call is missed, tell your team at once");
+    await openAll(page);
+    const pipelinesRegion = page.getByRole("region", { name: /^Pipelines/ });
+    await expect(pipelinesRegion.getByRole("heading", { level: 3, name: "Service and install" })).toBeVisible();
+    await expect(pipelinesRegion.getByText("Dispatched / Diagnostic Booked").first()).toBeVisible();
+    const fieldsRegion = page.getByRole("region", { name: /^Fields/ });
+    await expect(fieldsRegion.getByRole("listitem").filter({ hasText: "Equipment brand" })).toContainText("Carrier, Trane");
+    await expect(page.getByRole("region", { name: /^Tags/ })).toContainText("Maintenance member"); // a tag in words, not maintenance_member
+    const lists = page.getByRole("region", { name: /^Saved lists/ });
     await expect(lists).toContainText("Plan past its renewal date");
     // The pack's field labels, not custom.<key>, and not_empty reads "is filled in".
     await expect(lists).toContainText("Contacts whose Maintenance plan is filled in and Plan renewal date is more than 1 day ago");
-    await expect(page.getByRole("region", { name: "Things to keep in mind", exact: true })).toContainText("Membership auto renewal");
+    await expect(page.getByRole("region", { name: /^Keep in mind/ })).toContainText("Plans that renew on their own");
+    // Done when 2: no raw key anywhere on the page, every part open
+    expect(await page.locator("main").innerText()).not.toMatch(/_|\breg z\b/i);
     await expect(page.getByRole("form")).toHaveCount(0); // read-only
     await expect(page.getByRole("textbox")).toHaveCount(0);
 
@@ -306,23 +332,20 @@ test.describe.serial("client settings and packs", () => {
   });
 
   // FR33: the funding and credit-repair packs are only for Trifecta's own businesses.
-  test("internal packs are labelled, never offer Use this setup, and show as internal on the New client form", async ({ page }) => {
-    await page.goto("/packs");
-    const card = (name: string) => page.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 2, name, exact: true }) });
-    for (const name of ["Funding brokerage", "Credit repair"]) {
-      await expect(card(name)).toContainText(INTERNAL_PACK_LABEL);
-      await expect(card(name)).toContainText(PACK_HELP.internal);
-      await expect(card(name).getByRole("link", { name: "View setup of " + name })).toBeVisible();
-      await expect(card(name).getByRole("link", { name: /Use this setup/ })).toHaveCount(0);
-    }
-    await expect(card("HVAC")).not.toContainText(INTERNAL_PACK_LABEL);
-    await expect(card("HVAC").getByRole("link", { name: "Use this setup of HVAC" })).toBeVisible();
+  test("internal packs are labelled, never offer Use for a new client, and show as internal on the New client form", async ({ page }) => {
+    await open(page, "/packs");
+    const trifecta = page.locator("details").filter({ has: page.locator("summary", { hasText: "Trifecta only (2)" }) });
+    await expect(trifecta.locator("summary")).toContainText(`Credit repair, Funding brokerage: ${PACK_HELP.internal.charAt(0).toLowerCase()}${PACK_HELP.internal.slice(1)}`);
+    await trifecta.locator("summary").click();
+    for (const name of ["Funding brokerage", "Credit repair"]) await expect(trifecta.getByRole("link", { name, exact: true })).toBeVisible();
+    await expect(trifecta.getByRole("link", { name: /^Use/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Use for a new client: HVAC" })).toBeVisible();
 
     await page.goto("/packs/funding/8"); // Task 93 bumped every pack (EN64); Task 94b took funding to v6, Task 35 to v7, Task 36 to v8
-    await expect(page.getByRole("heading", { level: 1, name: "Funding brokerage setup" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Funding brokerage" })).toBeVisible();
     await expect(page.getByText(INTERNAL_PACK_LABEL, { exact: true })).toBeVisible();
     await expect(page.getByText(`${PACK_HELP.page} ${PACK_HELP.internal}`, { exact: true })).toBeVisible();
-    await expect(page.getByRole("link", { name: /Use this setup/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /Use for a new client/ })).toHaveCount(0);
     await axe(page);
 
     // Owners and admins still set up Trifecta's own funding client from it. FR56: credit repair is on hold (FR55), so the form does not
@@ -336,61 +359,62 @@ test.describe.serial("client settings and packs", () => {
     await expect(page.getByLabel("Industry pack (required)")).toHaveValue("");
   });
 
-  test("the AI agency setup in plain words: header, summary, pipeline flows, field groups and how to use each part", async ({ page }) => {
+  test("the AI agency setup in plain words: header, what each part is, pipeline stages, field groups", async ({ page }) => {
     const pack = loadAllPacks().find((p) => p.key === "ai-agency")!;
+    await page.setViewportSize({ width: 1440, height: 900 });
     await open(page, `/packs/ai-agency/${pack.version}`);
-    await expect(page.getByRole("heading", { level: 1, name: "AI agency setup" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "AI agency" })).toBeVisible();
     await expect(page.getByText(PACK_HELP.page)).toBeVisible();
-    await expect(page.getByText("Based on: B2B services and coaching")).toBeVisible();
-    await expect(page.getByText(new RegExp(`^Version ${pack.version} · Published [A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4}$`))).toBeVisible();
+    await expect(page.getByText(new RegExp(`^Version ${pack.version} · Published [A-Z][a-z]{2} [0-9]{1,2}, [0-9]{4} · Built on B2B services and coaching`))).toBeVisible();
     // one version: no switcher; with several in the database (Task 25 review M7), the switcher marks this version as the one shown
     const versions = page.getByRole("navigation", { name: "Versions" });
     if ((await versions.count()) > 0) await expect(versions.locator('[aria-current="page"]')).toHaveText(`Version ${pack.version}`);
     await expect(page.getByText("ai-agency", { exact: true })).toHaveCount(0); // no key row
 
-    // The summary: each count links to its section.
-    const summary = page.getByRole("navigation", { name: "In this setup" });
-    await expect(summary.getByRole("link")).toHaveText(packSummary(pack).map((i) => i.text));
-    await summary.getByRole("link", { name: /saved lists$/ }).click();
-    await expect(page).toHaveURL(/#saved-lists-heading$/);
+    // "On this page": each part with its count, linking to it
+    const contents = page.getByRole("navigation", { name: "On this page" });
+    await expect(contents.getByRole("link", { name: /^Ready-made workflows/ })).toHaveText(`Ready-made workflows${Object.keys(pack.workflows!).length}`);
+    await contents.getByRole("link", { name: /^Saved lists/ }).click();
+    await expect(page).toHaveURL(/#saved-lists$/);
 
-    // Every part says how to use it.
-    const region = (name: string) => page.getByRole("region", { name, exact: true });
+    // Every part says what it is.
+    const region = (name: string) => page.getByRole("region", { name: new RegExp(`^${name}`) });
+    await expect(region("Ready-made workflows")).toContainText(PACK_HELP.workflows);
     await expect(region("Pipelines")).toContainText(`${PACK_HELP.pipelines} ${PACK_HELP.tasks}`);
     await expect(region("Fields")).toContainText(PACK_HELP.fields);
     await expect(region("Tags")).toContainText(PACK_HELP.tags);
     await expect(region("Saved lists")).toContainText(PACK_HELP.savedLists);
-    await expect(region("Things to keep in mind")).toContainText(PACK_HELP.keepInMind);
+    await expect(region("Keep in mind")).toContainText(PACK_HELP.keepInMind);
 
-    // A pipeline is a flow of stages; Won and Lost say so in words; a stage with tasks opens to their titles and due days.
+    // A pipeline is a row of stages; Won and Lost say so in words; a stage with tasks opens to their titles and due days.
     const sales = region("Pipelines").getByRole("list", { name: "Sales", exact: true });
     const stages = sales.locator(":scope > li");
     await expect(stages).toHaveCount(pack.pipelines[0]!.stages.length);
-    await expect(stages.filter({ hasText: "Won" }).locator('[data-slot="status-badge"]')).toHaveText("Won");
-    await expect(stages.filter({ hasText: "Lost / Nurture" }).locator('[data-slot="status-badge"]')).toHaveText("Lost");
+    await expect(sales.locator('[data-stage-kind="won"]')).toContainText("(won)");
+    await expect(sales.locator('[data-stage-kind="lost"]').filter({ hasText: "Lost / Nurture" })).toContainText("(lost)");
     const discovery = stages.filter({ hasText: "Discovery held" });
-    await discovery.getByText("5 tasks", { exact: true }).focus();
+    await discovery.locator("summary").focus();
     await page.keyboard.press("Enter"); // a native <details>: the keyboard opens it
+    await expect(discovery.locator("summary")).toContainText("· 5 tasks");
     await expect(discovery.getByRole("listitem").first()).toContainText("(due the day it is added)");
     await expect(discovery).toContainText("Write the business breakdown and review it (due in 2 days)");
     await axe(page);
 
     // Fields by where they live, each type in words.
+    await openAll(page);
     const fields = region("Fields");
-    for (const group of ["On each contact", "On each company", "On each deal"]) await expect(fields.getByRole("heading", { level: 3, name: group })).toBeVisible();
+    for (const group of ["On each contact", "On each company", "On each deal"]) await expect(fields.getByRole("heading", { level: 3, name: new RegExp(`^${group}`) })).toBeVisible();
     await expect(fields).toContainText(PACK_HELP.company); // company fields come with the setup, but no screen shows their values
     await expect(fields.getByRole("listitem").filter({ hasText: /^Industry/ })).toContainText("Dropdown: HVAC, Plumbing, Roofing, Law firm, Other");
     await expect(fields.getByRole("listitem").filter({ hasText: /^Average job value/ })).toContainText("Money");
 
-    // Under 640 px the flow is a list down the page and nothing scrolls sideways.
+    // At 320 px nothing scrolls sideways.
     await page.setViewportSize({ width: 320, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    const [first, second] = await stages.evaluateAll((items) => items.slice(0, 2).map((li) => li.getBoundingClientRect().top));
-    expect(second!).toBeGreaterThan(first!);
     await page.setViewportSize({ width: 1280, height: 720 });
 
-    // Use this setup opens the new-client form with the pack chosen; a key the form does not offer is ignored.
-    await page.getByRole("link", { name: "Use this setup", exact: true }).click();
+    // Use for a new client opens the new-client form with the pack chosen; a key the form does not offer is ignored.
+    await page.getByRole("link", { name: "Use for a new client", exact: true }).click();
     await expect(page).toHaveURL(/\/clients\/new\?pack=ai-agency$/);
     await expect(page.getByLabel("Industry pack (required)")).toHaveValue(`ai-agency@${pack.version}`);
     for (const key of ["nope", "__proto__", "ai-agency@1"]) {
@@ -399,18 +423,18 @@ test.describe.serial("client settings and packs", () => {
     }
   });
 
-  test("staff see the packs but never Use this setup", async ({ browser }) => {
+  test("staff see the packs but never Use for a new client", async ({ browser }) => {
     const context = await browser.newContext();
     const page = await context.newPage();
     try {
       await loginWithMfa(page, staff);
       await page.goto("/packs");
-      await expect(page.getByRole("heading", { level: 2, name: "AI agency", exact: true })).toBeVisible();
-      await expect(page.getByRole("link", { name: /^View setup/ }).first()).toBeVisible();
-      await expect(page.getByRole("link", { name: /Use this setup/ })).toHaveCount(0);
+      await expect(page.getByRole("heading", { level: 3, name: "AI agency", exact: true })).toBeVisible();
+      await expect(page.getByRole("link", { name: "AI agency", exact: true })).toBeVisible();
+      await expect(page.getByRole("link", { name: /^Use|New client/ })).toHaveCount(0);
       await page.goto(`/packs/ai-agency/${loadAllPacks().find((p) => p.key === "ai-agency")!.version}`);
-      await expect(page.getByRole("heading", { level: 1, name: "AI agency setup" })).toBeVisible();
-      await expect(page.getByRole("link", { name: /Use this setup/ })).toHaveCount(0);
+      await expect(page.getByRole("heading", { level: 1, name: "AI agency" })).toBeVisible();
+      await expect(page.getByRole("link", { name: /Use for a new client/ })).toHaveCount(0);
     } finally {
       await context.close();
     }

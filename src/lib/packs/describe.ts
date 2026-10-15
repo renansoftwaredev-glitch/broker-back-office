@@ -1,4 +1,5 @@
 import type { PackDefinition } from "@/lib/packs/schema";
+import { humanize } from "@/lib/format";
 import { usdExact } from "@/lib/proposals/offer";
 import type { SegmentFilter } from "@/lib/segments/schema";
 
@@ -48,7 +49,7 @@ export function segmentSentence(filter: SegmentFilter, contactFields: readonly P
     if (field === "created_at" && (op === "eq" || op === "neq" || op === "gte" || op === "lte")) return null;
     if ((op === "gte" || op === "lte") && !(custom?.type === "number" || custom?.type === "money" || custom?.type === "date")) return null;
     const shown =
-      custom?.type === "boolean" ? (value === true || value === "true" ? "Yes" : "No") : custom?.type === "money" ? usdExact(Number(value)) : String(value);
+      custom?.type === "boolean" ? (value === true || value === "true" ? "Yes" : "No") : custom?.type === "money" ? usdExact(Number(value)) : field === "tags" ? humanize(String(value)) : String(value);
     let words: string;
     switch (op) {
       case "eq": words = list ? `include ${shown}` : `is ${shown}`; break;
@@ -86,9 +87,13 @@ export function fieldTypeWords(field: Pick<PackField, "type" | "options">): stri
   }
 }
 
-// What a pack holds, as counts with their section ids; a count of 0 is left out.
-export function packSummary(pack: Pick<PackDefinition, "pipelines" | "fields" | "tags" | "segments" | "compliance_flags">): { id: string; text: string }[] {
+// What a pack holds, as counts with their section ids, ready-made workflows first (Task 98-1: what a pack brings comes before its parts); a
+// count of 0 is left out.
+export function packSummary(
+  pack: Pick<PackDefinition, "pipelines" | "fields" | "tags" | "segments" | "compliance_flags"> & { workflows?: Record<string, unknown> },
+): { id: string; text: string }[] {
   const items = [
+    ["workflows", Object.keys(pack.workflows ?? {}).length, "ready-made workflow", "ready-made workflows"],
     ["pipelines", pack.pipelines.length, "pipeline", "pipelines"],
     ["fields", pack.fields.length, "field", "fields"],
     ["tags", pack.tags.length, "tag", "tags"],
@@ -96,6 +101,17 @@ export function packSummary(pack: Pick<PackDefinition, "pipelines" | "fields" | 
     ["keep-in-mind", pack.compliance_flags.length, "thing to keep in mind", "things to keep in mind"],
   ] as const;
   return items.filter(([, n]) => n > 0).map(([id, n, one, many]) => ({ id, text: `${n} ${n === 1 ? one : many}` }));
+}
+
+// What a pack helps with (Task 98-1, EN226): each need its ROI block names, in its own words. Words in brackets become the sub-line ("Calls
+// nobody answers (mid-job, nights, summer)" is "Calls nobody answers" over "Mid-job, nights, summer"); nothing is added to what the pack says.
+export function packHelps(pack: { roi?: { estimates: { need: string }[] } }): { title: string; note: string | null }[] {
+  return (pack.roi?.estimates ?? []).map(({ need }) => {
+    const bracket = /^(.*?)\s*\(([^()]+)\)\s*$/.exec(need);
+    if (!bracket) return { title: need, note: null };
+    const note = bracket[2]!.trim();
+    return { title: bracket[1]!, note: note.charAt(0).toUpperCase() + note.slice(1) };
+  });
 }
 
 // A stage's checklist item due day, as the deal page's button sets it: the end of the day `n` days after the press.
@@ -110,22 +126,83 @@ export const flagWords = (flag: string): string =>
     .map((word, i) => (UPPER.has(word) ? word.toUpperCase() : word === "linkedin" ? "LinkedIn" : i === 0 ? word.charAt(0).toUpperCase() + word.slice(1) : word))
     .join(" ");
 
-// "How to use this" under each section of a pack's page. Each sentence is what the CRM does today (the report lists the code behind each).
+// Each compliance flag's plain "Keep in mind" label (Task 98-1, ruling EN226): the topic the key names, in words an owner reads, with the
+// law's name in brackets where the key names one. Nothing the key does not say: no deadline, no penalty, no advice. A flag added later
+// without a label reads as flagWords until it gets one (a unit test checks every pack's flags has one).
+export const KEEP_IN_MIND: Readonly<Record<string, string>> = {
+  tcpa_outbound_consent: "Consent for outbound calls and texts (TCPA)",
+  tcpa_revocation_any_method: "Opt-outs by any method count (TCPA)",
+  sms_mode: "Reminder texts kept apart from marketing texts",
+  voice_ai_outbound: "Outbound calls made by an AI voice",
+  no_cold_outbound_ai_voice: "No cold calls by an AI voice",
+  review_requests: "How you ask for reviews",
+  review_request_no_incentives: "No rewards for reviews",
+  can_spam: "Marketing email rules (CAN-SPAM)",
+  bulk_sender_authentication: "Sender authentication for bulk email",
+  shared_suppression_list: "One shared unsubscribe list",
+  linkedin_no_automation: "No automated LinkedIn messages",
+  ccpa_b2b_contacts: "California privacy law for business contacts (CCPA)",
+  earnings_claims_ban: "No earnings claims",
+  consent_evidence_required: "Keep proof of consent",
+  dnc_scrub: "Check numbers against Do Not Call lists",
+  quiet_hours: "Quiet hours for texts and calls",
+  reg_z_financing_copy: "Financing wording in ads (Regulation Z)",
+  license_display_in_ads: "Show the license number in ads",
+  ftc_cooling_off_rule: "The cooling-off rule (FTC)",
+  membership_auto_renewal: "Plans that renew on their own",
+  affirmative_auto_renew_consent: "A clear yes to automatic renewal",
+  renewal_reminder_and_price_change_notice: "Renewal reminders and price change notices",
+  cancel_channel_parity: "Cancel the same way they signed up",
+  cancel_request_timestamp: "Record when a cancel request arrives",
+  save_offer_non_blocking: "A save offer never blocks a cancel",
+  cooling_off_period_days: "Cooling-off days after sign-up",
+  refund_sla_days: "Days allowed to send a refund",
+  gas_co_emergency_script_needs_owner_counsel_insurer_signoff: "Gas and carbon monoxide script: owner, lawyer and insurer sign off",
+  roofing_deductible_rebate_ban: "No rebates of insurance deductibles",
+  storm_outreach_consent: "Consent for storm outreach",
+  door_to_door_cancellation_forms: "Cancellation forms for door-to-door sales",
+  a2p_10dlc_shaft_age_gate: "Age check for restricted-content texts (A2P 10DLC)",
+  pci_no_card_data: "Never keep card numbers (PCI)",
+  loyalty_privacy_notice: "Privacy notice for the loyalty program",
+  ai_no_legal_advice: "The AI never gives legal advice",
+  prospective_client_disclaimer: "Disclaimer for prospective clients",
+  confidential_intake: "Keep intake details confidential",
+  conflict_check_required_before_consult: "Conflict check before the consult",
+  aba_rule_7_3: "Rules on soliciting clients (ABA Rule 7.3)",
+  aba_formal_opinion_512: "Lawyers using AI tools (ABA Formal Opinion 512)",
+  advertising_disclaimer_by_state: "Advertising disclaimers by state",
+  referral_fee_rules: "Referral fee rules",
+  croa: "Credit Repair Organizations Act (CROA)",
+  tsr_advance_fee: "Fees paid in advance (Telemarketing Sales Rule)",
+  state_credit_services_registration: "State registration for credit services",
+  fcra_disputes: "Credit report disputes (FCRA)",
+  fcra_permissible_purpose: "A permissible purpose before pulling credit (FCRA)",
+  no_sms_credit_repair_promotion: "No texts promoting credit repair",
+  glba_safeguards: "Safeguards for customers' financial data (GLBA)",
+  commercial_financing_disclosures: "Commercial financing disclosures",
+  broker_registration: "Broker registration",
+  no_card_stacking_bulk_apply: "No stacking or bulk applications to lenders",
+  sba_form_159: "SBA Form 159 for fees",
+};
+export const keepInMindLabel = (flag: string): string => (Object.hasOwn(KEEP_IN_MIND, flag) ? KEEP_IN_MIND[flag]! : flagWords(flag));
+
+// The one sentence under each part of a pack's page (Task 98-1: the page is a catalog, so it says what each part is; how to work the board
+// is on the board). Each says only what the CRM does today.
 export const PACK_HELP = {
-  page: "What a new client gets when you pick this industry.",
-  list: "Each industry pack is the setup a new client starts with. The client gets its own copy of the pipelines, fields, tags and saved lists, so changing a client's setup never changes a pack.",
-  pipelines:
-    "Every deal moves through these stages: on the client's Pipelines page, drag it to another stage or choose a stage on its card and press Move, and a deal moved into Won or Lost is marked won or lost.",
+  page: "What a new client gets on day one. The client gets its own copy to change later; this pack stays as it is.",
+  list: "The setup a new client starts with: ready-made workflows, pipelines and fields for its kind of business. Each client gets its own copy, so you can change it later.",
+  workflows: "Added to the client switched off. Nothing runs until someone switches it on.",
+  pipelines: "Where each deal stands. A deal moved into a won or lost stage is marked won or lost.",
   // Shown after `pipelines` when a stage has a checklist.
-  tasks: "When a deal is in a stage with tasks, its page has a button that adds them, assigned to you and each due the given number of days after you press it.",
-  fields: "Extra details kept on each contact and deal. Fill them in on the contact's or the deal's page; saved lists can match on contact fields.",
+  tasks: "A stage with tasks adds them to the deal from a button on the deal's page.",
+  fields: "Extra details kept on each contact and deal.",
   // Under "On each company": the client's Fields settings list these fields, but no screen shows or fills a company's values.
   company: "Company fields come with the setup, but no screen shows a company's values yet; the client's Fields settings list them.",
-  tags: "Labels for contacts. Add them in a contact's Tags box, then pick one in the Tag filter on the Contacts page and press Apply to see who has it.",
-  savedLists: "Ready-made filters for the client's contacts. On the Contacts page, pick one in the Segment filter and press Apply to see who matches right now.",
-  keepInMind: "Rules and risks to check for this industry's clients. They are reminders only: the CRM does not check or enforce them.",
-  // FR33: on an internal pack's card, and after `page` on its own page
-  internal: "Only for Trifecta's own businesses; not offered to clients.",
+  tags: "Labels for sorting contacts.",
+  savedLists: "Ready-made filters on the client's Contacts page.",
+  keepInMind: "Rules to check for this industry. They are reminders only: the CRM does not check them for you.",
+  // FR33: on an internal pack's row, and after `page` on its own page
+  internal: "For Trifecta's own businesses, never offered to clients.",
 } as const;
 
 // FR33: the badge on an internal pack

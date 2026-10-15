@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { describeFilter, dueWords, fieldTypeWords, flagWords, PACK_HELP, packSummary, segmentSentence } from "@/lib/packs/describe";
+import { describeFilter, dueWords, fieldTypeWords, flagWords, KEEP_IN_MIND, keepInMindLabel, PACK_HELP, packHelps, packSummary, segmentSentence } from "@/lib/packs/describe";
 import { loadAllPacks } from "@/lib/packs/load";
 import { packSchema } from "@/lib/packs/schema";
 
@@ -51,9 +51,9 @@ test("a saved list is one sentence that says what contacts_in_segment matches", 
     "Contacts whose Maintenance plan is filled in and Plan renewal date is more than 1 day ago",
   );
   expect(sentence({ field: "created_at", op: "newer_than_days", value: 7 })).toBe("Contacts whose Date added is 7 days ago or later");
-  expect(sentence({ field: "tags", op: "contains", value: "vip" })).toBe("Contacts whose Tags include vip");
-  expect(sentence({ field: "tags", op: "eq", value: "vip" })).toBe("Contacts whose Tags include vip"); // tags eq is "among the tags"
-  expect(sentence({ field: "tags", op: "neq", value: "vip" })).toBe("Contacts whose Tags do not include vip");
+  expect(sentence({ field: "tags", op: "contains", value: "vip" })).toBe("Contacts whose Tags include VIP");
+  expect(sentence({ field: "tags", op: "eq", value: "vip" })).toBe("Contacts whose Tags include VIP"); // tags eq is "among the tags"
+  expect(sentence({ field: "tags", op: "neq", value: "vip" })).toBe("Contacts whose Tags do not include VIP");
   expect(sentence({ field: "tags", op: "is_empty" })).toBe("Contacts whose Tags are empty");
   expect(sentence({ field: "custom.services", op: "eq", value: "Repair" })).toBe("Contacts whose Services include Repair");
   expect(sentence({ field: "custom.loyalty_member", op: "eq", value: true })).toBe("Contacts whose Loyalty member is Yes");
@@ -119,13 +119,15 @@ test("the summary counts each part, in words, and leaves out a count of 0", () =
   expect(packSummary(empty)).toEqual([]);
   const ai = loadAllPacks().find((p) => p.key === "ai-agency")!;
   expect(packSummary(ai).map((i) => i.text)).toEqual([
+    `${Object.keys(ai.workflows!).length} ready-made workflows`,
     `${ai.pipelines.length} pipelines`,
     `${ai.fields.length} fields`,
     `${ai.tags.length} tags`,
     `${ai.segments.length} saved lists`,
     `${ai.compliance_flags.length} things to keep in mind`,
   ]);
-  expect(packSummary({ ...empty, tags: ["vip"], compliance_flags: ["quiet_hours"] })).toEqual([
+  expect(packSummary({ ...empty, tags: ["vip"], compliance_flags: ["quiet_hours"], workflows: { a: { name: "A", definition: {} } } })).toEqual([
+    { id: "workflows", text: "1 ready-made workflow" },
     { id: "tags", text: "1 tag" },
     { id: "keep-in-mind", text: "1 thing to keep in mind" },
   ]);
@@ -144,4 +146,27 @@ test("flags read as words and due days as the deal page's button sets them", () 
 
 test("each how-to text is one or two sentences", () => {
   for (const [key, text] of Object.entries(PACK_HELP)) expect(text.match(/[.!?](\s|$)/g)?.length ?? 0, key).toBeLessThanOrEqual(2);
+});
+
+// Task 98-1 (EN226): every compliance flag in every pack reads as a plain label: no underscore, no key word left lowercase like "reg z".
+test("every pack's compliance flag has a plain Keep in mind label", () => {
+  const flags = new Set(loadAllPacks().flatMap((p) => p.compliance_flags));
+  for (const flag of flags) {
+    const label = keepInMindLabel(flag);
+    expect(Object.hasOwn(KEEP_IN_MIND, flag), flag).toBe(true); // a written label, not the key read aloud
+    expect(label, flag).not.toMatch(/_|\breg z\b/i);
+  }
+  expect(keepInMindLabel("reg_z_financing_copy")).toBe("Financing wording in ads (Regulation Z)");
+  expect(keepInMindLabel("some_new_flag")).toBe("Some new flag"); // a flag added later reads as its key's words until it gets a label
+});
+
+// What a pack helps with: its ROI needs, the words in brackets as the sub-line; none without an ROI block.
+test("a pack's needs read as what it helps with", () => {
+  const hvac = loadAllPacks().find((p) => p.key === "hvac")!;
+  expect(packHelps(hvac).slice(0, 2)).toEqual([
+    { title: "Calls nobody answers", note: "Mid-job, nights, summer" },
+    { title: "Unsold replacement estimates", note: null },
+  ]);
+  expect(packHelps({ roi: undefined })).toEqual([]);
+  for (const pack of loadAllPacks()) for (const help of packHelps(pack)) expect(help.title, pack.key).not.toMatch(/[()]/);
 });

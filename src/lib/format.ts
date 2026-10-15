@@ -13,7 +13,14 @@ export const dayWords = (iso: string) => dayFormat.format(new Date(iso));
 // "1 task", "3 tasks"; `many` for a noun that does not just add an s.
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-export { formatMoney } from "@/lib/money";
+export { formatMoney, formatMoneyShort } from "@/lib/money";
+
+// A stored key as words (Task 98-1, S7): "do_not_contact" is "Do not contact". Only the key's own words, nothing added.
+const ACRONYMS = new Set(["vip", "sms", "ai", "b2b", "dnc"]);
+export const humanize = (key: string): string => {
+  const words = key.replace(/[_-]+/g, " ").trim().split(" ").map((word) => (ACRONYMS.has(word) ? word.toUpperCase() : word)).join(" ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
 
 // In the client's own time zone, which is the one its customers and appointments live in.
 export const formatDateTime = (iso: string, timeZone: string) =>

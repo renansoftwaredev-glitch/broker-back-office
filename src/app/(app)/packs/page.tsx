@@ -1,68 +1,77 @@
+import { Package, Plus } from "lucide-react";
 import Link from "next/link";
-import { AppLink } from "@/components/app-link";
-import { PackSummary } from "@/components/pack-sections";
-import { StatusBadge } from "@/components/status-badge";
+import { EmptyState } from "@/components/empty-state";
+import { PageHeader } from "@/components/page-header";
+import { type PackItem, PackList } from "@/components/pack-list";
 import { buttonVariants } from "@/components/ui/button";
-import { canManageBilling, getMemberRoles, rows } from "@/lib/data/load";
-import { INTERNAL_PACK_LABEL, PACK_HELP } from "@/lib/packs/describe";
-import { isInternalPack, packSchema } from "@/lib/packs/schema";
+import { canManageBilling, getClients, getMemberRoles, rows } from "@/lib/data/load";
+import { PACK_HELP, packHelps } from "@/lib/packs/describe";
+import { HELD_PACKS, isInternalPack, packSchema } from "@/lib/packs/schema";
 import { createServerSupabase } from "@/lib/supabase/server";
 
-export const metadata = { title: "Packs" };
+export const metadata = { title: "Industry packs" };
 
-
-// Every industry pack, read-only: a card per pack with its newest version. Packs come from the JSON files in the repo (npm run seed:packs).
+// Every pack, read-only, at its newest version (Task 98-1a): industries as cards, the base setups as rows, Trifecta's own packs closed at the
+// bottom. "In use" counts the viewer's clients on each pack (clients.pack_key, through row-level security). Packs come from the JSON files in
+// the repo (npm run seed:packs).
 export default async function PacksPage() {
   const supabase = await createServerSupabase();
   // Highest version first, so the first row seen for a key is its latest version.
-  const [result, roles] = await Promise.all([
+  const [result, roles, clientRows] = await Promise.all([
     supabase.from("packs").select("key, version, name, archetype, definition").order("key").order("version", { ascending: false }),
     getMemberRoles(),
+    getClients(),
   ]);
   const all = rows(result, "load the packs");
   const latest = new Map<string, (typeof all)[number]>();
   for (const pack of all) if (!latest.has(pack.key)) latest.set(pack.key, pack);
-  const packs = [...latest.values()].sort((a, b) => a.name.localeCompare(b.name));
-  // An archetype is the key of a base pack, so it is shown by that pack's name.
-  const archetypeName = (archetype: string) => latest.get(archetype)?.name ?? archetype;
-  const canUse = canManageBilling(roles); // owners and admins create clients
+  const inUse = new Map<string, number>();
+  for (const client of rows(clientRows, "load the clients")) if (client.pack_key) inUse.set(client.pack_key, (inUse.get(client.pack_key) ?? 0) + 1);
+  const canCreate = canManageBilling(roles); // owners and admins create clients
+
+  const packs: PackItem[] = [...latest.values()]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((pack) => {
+      const parsed = packSchema.safeParse(pack.definition);
+      if (!parsed.success) console.error("could not read a pack definition", { key: pack.key, version: pack.version });
+      const def = parsed.data;
+      const internal = isInternalPack(pack.definition); // FR33: never offered for a new client from here
+      return {
+        key: pack.key,
+        version: pack.version,
+        name: pack.name,
+        group: internal ? "internal" : pack.key === pack.archetype ? "base" : "industry",
+        helps: def ? packHelps(def).map((help, i) => ({ title: help.title, full: def.roi!.estimates[i]!.need })) : [],
+        workflows: Object.keys(def?.workflows ?? {}).length,
+        pipelines: def?.pipelines.length ?? 0,
+        fields: def?.fields.length ?? 0,
+        clients: inUse.get(pack.key) ?? 0,
+        canUse: canCreate && !internal && !HELD_PACKS.includes(pack.key),
+      };
+    });
 
   return (
-    <div className="flex flex-col gap-6">
-      <h1 className="page-title">Packs</h1>
-      <p className="meta max-w-prose">{PACK_HELP.list}</p>
+    <div className="flex flex-col gap-7">
+      <PageHeader
+        title="Industry packs"
+        intro={PACK_HELP.list}
+        actions={
+          canCreate && (
+            <Link
+              href="/clients/new"
+              data-pinned-bar
+              className={`${buttonVariants()} max-md:fixed max-md:inset-x-4 max-md:bottom-4 max-md:z-20 max-md:h-12 max-md:shadow-md`}
+            >
+              <Plus aria-hidden="true" />
+              New client
+            </Link>
+          )
+        }
+      />
       {packs.length === 0 ? (
-        <p className="meta">No packs yet. Run npm run seed:packs to load them.</p>
+        <EmptyState icon={Package} title="No packs yet">Run npm run seed:packs to load them.</EmptyState>
       ) : (
-        <ul className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-          {packs.map((pack) => {
-            const definition = packSchema.safeParse(pack.definition);
-            const internal = isInternalPack(pack.definition); // FR33: labelled, and never offered for a new client from here
-            return (
-              <li key={pack.key} className="card flex min-w-0 flex-col gap-3 p-5">
-                <h2 className="section-title break-words">{pack.name}</h2>
-                {internal && (
-                  <div className="flex flex-col items-start gap-1">
-                    <StatusBadge status={INTERNAL_PACK_LABEL} />
-                    <p className="meta">{PACK_HELP.internal}</p>
-                  </div>
-                )}
-                <p className="text-sm">{pack.key === pack.archetype ? "This is a base setup." : `Based on: ${archetypeName(pack.archetype)}`}</p>
-                {definition.success ? <PackSummary pack={definition.data} /> : <p className="meta">Its contents could not be read.</p>}
-                <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
-                  <AppLink href={`/packs/${pack.key}/${pack.version}`} className="text-sm font-medium">
-                    View setup<span className="sr-only">{` of ${pack.name}`}</span>
-                  </AppLink>
-                  {canUse && !internal && (
-                    <Link href={`/clients/new?pack=${encodeURIComponent(pack.key)}`} className={buttonVariants({ variant: "outline", size: "sm" })}>
-                      Use this setup<span className="sr-only">{` of ${pack.name}`}</span>
-                    </Link>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+        <PackList packs={packs} internalNote={PACK_HELP.internal} />
       )}
     </div>
   );

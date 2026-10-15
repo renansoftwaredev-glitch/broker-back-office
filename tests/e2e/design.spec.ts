@@ -897,7 +897,7 @@ test.describe("screenshots", () => {
         ["deal", `${base}/opportunities/${shotSeed.dealId}`, "Design open A", []],
         ["tasks", "/tasks", "My tasks", []],
         ["settings", `${base}/settings/locations`, "Settings", []],
-        ["packs", "/packs", "Packs", []],
+        ["packs", "/packs", "Industry packs", []], // Task 98-1a: the menu's word
       ] as const;
       for (const [i, [name, path, h1, extra]] of apps.entries()) {
         await capture(page, i + 1, name, h1, true, async () => void (await page.goto(path)), extra);
