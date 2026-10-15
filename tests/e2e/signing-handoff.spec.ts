@@ -87,6 +87,9 @@ test.describe.serial("hand-off and bulk send", () => {
     await expect(sign.getByRole("heading", { level: 1 })).toHaveText("Handed to Jo Lane");
     await expect(sign.getByRole("status")).toContainText(`We emailed Jo Lane a link to sign "E2E Handoff".`);
     await shot(sign, "sign-handed-end-390");
+    await sign.setViewportSize({ width: 1440, height: 900 });
+    await shot(sign, "sign-handed-end-1440");
+    await sign.setViewportSize({ width: 390, height: 844 });
     // the old link is dead; Jo's own opens and signs
     expect((await sign.goto(`/s/${first}`))?.status()).toBe(404);
     const email = account.emails.findLast((e) => e.to.includes(JO))!;
@@ -110,6 +113,15 @@ test.describe.serial("hand-off and bulk send", () => {
     await loginWithMfa(page, owner);
     await sendFromDeal(page, "E2E Replace");
     const first = tokenTo(SIGNER);
+    // the signing page on a desktop, with "Someone else should sign this" open (nothing sent)
+    const desk = await page.context().browser()!.newContext({ viewport: { width: 1440, height: 900 } });
+    const signer = await desk.newPage();
+    await signer.goto(`/s/${first}`);
+    await hydrated(signer);
+    await signer.getByText("Someone else should sign this").click();
+    await expect(signer.getByLabel("Their full name")).toBeVisible();
+    await shot(signer, "sign-hand-off-1440");
+    await desk.close();
     await page.getByRole("region", { name: "Documents for signature" }).getByRole("link", { name: "E2E Replace" }).click();
     await hydrated(page);
     const signers = page.getByRole("region", { name: "Signers" });
