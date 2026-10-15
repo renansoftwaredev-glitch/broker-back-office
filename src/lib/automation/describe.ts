@@ -607,10 +607,23 @@ const REFUSED: Readonly<Record<number, string>> = {
   422: "no name, email or phone came through. Check the names under Data: first_name, last_name, email, phone.",
 };
 
-/** A lead source's last post for its Connections card: none yet, received, or refused with the fix. Words only, never a status code. */
-export function leadSourceStatus(at: string | null, status: number | null, zone: string): { tone: "wait" | "ok" | "bad"; chip: string; title: string; text: string | null } {
+/**
+ * A lead source's last post for its Connections card: none yet, a test lead (the route stores 202: saved with the tag test_lead, starting
+ * nothing, so the card keeps waiting for a live one; fix round 2, N1), received, or refused with the fix. Words only, never a status code.
+ * `testField`: the tool marks a test with a `test` field the owner added, which must come out before the tool goes live.
+ */
+export function leadSourceStatus(
+  at: string | null,
+  status: number | null,
+  zone: string,
+  opts: { testField?: boolean } = {},
+): { tone: "wait" | "ok" | "bad"; chip: string; title: string; text: string | null } {
   if (at === null || status === null) return { tone: "wait", chip: "Waiting for a test lead", title: "Waiting for a test lead.", text: null };
   const when = new Intl.DateTimeFormat("en-US", { timeZone: zone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(at));
+  if (status === 202) {
+    const takeOut = opts.testField ? " Take “test” out before you turn it on." : "";
+    return { tone: "wait", chip: "Test lead received", title: "Test lead received", text: `${when}: saved with the tag test_lead, and it started nothing.${takeOut}` };
+  }
   if (status >= 200 && status < 300) return { tone: "ok", chip: "Receiving leads", title: "Lead received", text: `${when}. It was saved.` };
   const why = REFUSED[status] ?? "something went wrong on our side. The tool can send it again.";
   return { tone: "bad", chip: "Last post refused", title: "Last post refused", text: `${when}: ${why}` };

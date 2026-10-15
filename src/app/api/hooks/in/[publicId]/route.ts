@@ -21,16 +21,18 @@ const PUBLIC_ID = /^[A-Za-z0-9_-]{24}$/;
 
 type Endpoint = Database["public"]["Functions"]["webhook_endpoint_resolve"]["Returns"][number];
 // eventId: the event this delivery added, the only answer that kicks the engine (M6); stored: the status the Connections card shows when it
-// is not the one answered (a signed sender's post with nothing to save: 200, stored as 422)
-type Answer = { status: number; body: Record<string, unknown>; eventId?: number; stored?: number };
+// is not the one answered (a signed sender's post with nothing to save: 200, stored as 422; a test lead: 200, stored as 202); refused: a
+// post refused before the key was found good, the only kind the rate limit counts (fix round 2, N3)
+type Answer = { status: number; body: Record<string, unknown>; eventId?: number; stored?: number; refused?: true };
 
 // Every answer, whatever it says, is never cached (spec §11).
 const reply = ({ status, body }: Answer) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const TOO_LARGE: Answer = { status: 413, body: { error: "Too large" } };
 // One answer for an id of the wrong shape, an unknown id and a switched-off endpoint, so none of them can be told apart.
 const NOT_FOUND: Answer = { status: 404, body: { error: "Not found" } };
-const UNAUTHORIZED: Answer = { status: 401, body: { error: "Unauthorized" } };
+const UNAUTHORIZED: Answer = { status: 401, body: { error: "Unauthorized" }, refused: true };
 const INVALID_JSON: Answer = { status: 400, body: { error: "Invalid JSON" } };
+const INVALID_JSON_UNKEYED: Answer = { ...INVALID_JSON, refused: true }; // payload-key mode: the key cannot be read yet
 const FAILED: Answer = { status: 500, body: { error: "Failed" } };
 const NOTHING: Answer = { status: 422, body: { error: "No name, email or phone" } };
 
@@ -61,7 +63,7 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/i
       console.error("webhook failed", { code: failureCode(failure), endpointId: endpoint.id });
     }
     // the endpoint's last delivery and its answer, whatever it was (the Connections page shows it; GHL row Q2)
-    if (answer.status === 401 || answer.status === 400) hookRefused(publicId);
+    if (answer.refused) hookRefused(publicId);
     const saved = await db.update("webhook_endpoints", { last_delivery_at: new Date().toISOString(), last_status: answer.stored ?? answer.status }).eq("id", endpoint.id);
     if (saved.error) console.error("webhook status not saved", { code: `DB_${saved.error.code}`, endpointId: endpoint.id });
     if (answer.eventId !== undefined) kickEngine(); // a new event only; after the answer, so the lead's first steps run within the minute
@@ -124,7 +126,7 @@ async function deliver(db: ScopedDb, endpoint: Endpoint, headers: Headers, raw: 
   } else if (endpoint.auth_mode === "header_key") {
     if (!endpoint.header_name || !keyMatches(secret, headers.get(endpoint.header_name))) return UNAUTHORIZED;
   } else if (endpoint.auth_mode === "payload_key") {
-    if (!parse()) return INVALID_JSON;
+    if (!parse()) return INVALID_JSON_UNKEYED;
     const path = endpoint.payload_key_path ?? preset.payload_key_path;
     const key = path === undefined ? undefined : readPath(body, path);
     if (typeof key !== "string" || !keyMatches(secret, key)) return UNAUTHORIZED;
@@ -180,5 +182,7 @@ async function deliver(db: ScopedDb, endpoint: Endpoint, headers: Headers, raw: 
   const delivered = data?.[0];
   if (!delivered) throw new DbError("save the delivery", "no_result");
   if (delivered.duplicate) return { status: 200, body: { ok: true, duplicate: true } };
-  return { status: 200, body: { ok: true }, eventId: delivered.event_id ?? undefined }; // a test lead adds no event, so nothing to kick
+  // a test lead adds no event, so nothing to kick; the card is told it was a test (202), never a live lead (fix round 2, N1)
+  if (test) return { status: 200, body: { ok: true }, stored: 202 };
+  return { status: 200, body: { ok: true }, eventId: delivered.event_id ?? undefined };
 }

@@ -124,6 +124,19 @@ test("past 120 refused posts in a minute an address answers 503 with Retry-After
   expect(ok(await admin.from("contacts").select("id").eq("client_id", h.clientId), "read contacts")).toEqual([]);
 });
 
+// fix round 2, N3: a sender with the right key that sends a form body is told 400 each time, and never locks itself out
+test("400s after a good key are not counted: a keyed sender is never closed off by its own form bodies", async () => {
+  const h = await toolHook("zapier");
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2032-01-01T00:00:00Z"));
+  const statuses = new Set<number>();
+  for (let i = 0; i < 121; i++) {
+    const request = new Request(`http://localhost/api/hooks/in/${h.publicId}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-trifecta-key": h.secret }, body: `first_name=Ann&n=${i}` });
+    statuses.add((await POST(request as never, { params: Promise.resolve({ publicId: h.publicId }) })).status);
+  }
+  expect([...statuses]).toEqual([400]);
+  expect((await post(h.publicId, PRESETS.zapier!.sample, { "x-trifecta-key": h.secret })).status).toBe(200);
+});
+
 // fix round 1, I3: a post whose names match nothing is refused in words, so the tool's test step shows it and the card never says "saved"
 test("a post with no name, email or phone answers 422 and the card says what to check", async () => {
   const h = await toolHook("zapier");
@@ -141,6 +154,8 @@ test("a tool's own test record with test true is saved, tagged test_lead and sta
   const { workflowId } = await publishWorkflow(fx, { id: h.clientId }, speedToLead());
   expect((await post(h.publicId, { ...PRESETS.zapier!.sample, test: "true" }, { "x-trifecta-key": h.secret })).status).toBe(200);
   expect(ok(await admin.from("contacts").select("tags").eq("client_id", h.clientId), "read contacts")).toEqual([{ tags: ["test_lead"] }]);
+  // fix round 2, N1: the card is told it was a test lead (202), so it never shows a live lead as saved
+  expect(ok(await admin.from("webhook_endpoints").select("last_status").eq("id", h.id).single(), "read the endpoint").last_status).toBe(202);
   expect(fx.automationEvents({ id: h.clientId } as TestClient)).toBe(0);
   await tick();
   expect(ok(await admin.from("enrollments").select("id").eq("workflow_id", workflowId), "read runs")).toEqual([]);

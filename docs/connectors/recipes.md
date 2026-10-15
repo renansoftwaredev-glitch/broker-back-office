@@ -28,6 +28,10 @@ presets in `src/lib/automation/webhooks.ts` cannot drift apart.
   256 KB, `422` no name, email or phone came through (check the names), `500` a fault on our side (safe to send again), `503` with
   `Retry-After: 60` when an address had more than 120 refused posts (wrong key or not JSON) in one minute (send again after a minute; a
   sender with the right key is never slowed down otherwise).
+- **A leaked address.** A new key does not change the address. If someone floods your address, delete this lead source and set it up
+  again for a new address and key.
+- **A test lead** (`test` true, or Google's "Send test data") is saved with the tag `test_lead` and starts nothing; the card says "Test
+  lead received" and keeps waiting for a live one. Take `test` out before you turn the tool on.
 
 ## Zapier
 
@@ -84,7 +88,10 @@ Check Make's own plan page for what your plan includes; Make bills you for it, n
 3. **URL**: the address. **Method**: POST.
 4. **Headers**: add `x-trifecta-key` with the key as its value.
 5. **Body content type**: application/json. **Body input method**: JSON string, then the names below mapped to your earlier modules.
-6. Press **Run once** (it sends a real lead; see above). Trifecta's card shows "Lead received" within a few seconds.
+6. In the scenario settings, turn on **Store incomplete executions**, then add a **Break** error handler to the HTTP module. Make switches a
+   scenario started by an instant trigger off at its first error (Make's scenario settings, checked 2026-10-15); with these, a refused
+   post is kept as an incomplete execution to try again, and the scenario stays on.
+7. Press **Run once** (it sends a real lead; see above). Trifecta's card shows "Lead received" within a few seconds.
 
 ```json lead
 {

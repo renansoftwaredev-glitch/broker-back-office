@@ -377,6 +377,17 @@ test("a lead source's status names the last post's outcome and the fix, never a 
   expect(leadSourceStatus(null, null, zone)).toEqual({ tone: "wait", chip: "Waiting for a test lead", title: "Waiting for a test lead.", text: null });
   expect(leadSourceStatus(at, 200, zone)).toEqual({ tone: "ok", chip: "Receiving leads", title: "Lead received", text: "Oct 9, 9:02 AM. It was saved." });
   expect(leadSourceStatus(at, 401, zone)).toMatchObject({ tone: "bad", chip: "Last post refused", text: "Oct 9, 9:02 AM: the key did not match. Copy the key again, or make a new one." });
+  // fix round 2, N1: a test lead is not a live lead, so the card keeps waiting and says what to take out
+  expect(leadSourceStatus(at, 202, zone)).toEqual({
+    tone: "wait",
+    chip: "Test lead received",
+    title: "Test lead received",
+    text: "Oct 9, 9:02 AM: saved with the tag test_lead, and it started nothing.",
+  });
+  expect(leadSourceStatus(at, 202, zone, { testField: true }).text).toBe(
+    "Oct 9, 9:02 AM: saved with the tag test_lead, and it started nothing. Take “test” out before you turn it on.",
+  );
+  expect(leadSourceStatus(at, 200, zone, { testField: true }).text).toBe("Oct 9, 9:02 AM. It was saved.");
   expect(leadSourceStatus(at, 422, zone).text).toBe("Oct 9, 9:02 AM: no name, email or phone came through. Check the names under Data: first_name, last_name, email, phone.");
   for (const status of [400, 413, 422, 500, 404, 0]) {
     const words = leadSourceStatus(at, status, zone);

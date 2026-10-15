@@ -122,8 +122,8 @@ test("test data is accepted and tagged test_lead", async () => {
   expect(kickEngine).not.toHaveBeenCalled();
   await tick();
   expect(await runsOf(workflowId)).toEqual([]);
-  // the card shows that the test came through
-  expect(ok(await admin.from("webhook_endpoints").select("last_status").eq("id", h.id).single(), "read the endpoint").last_status).toBe(200);
+  // the card shows that a test came through, not a live lead (fix round 2, N1)
+  expect(ok(await admin.from("webhook_endpoints").select("last_status").eq("id", h.id).single(), "read the endpoint").last_status).toBe(202);
 });
 
 // fix round 1, I2: a business lead form asks for a work email and a work phone

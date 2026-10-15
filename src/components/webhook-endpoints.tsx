@@ -400,7 +400,7 @@ function MappingForm({ endpoint: e, say }: { endpoint: EndpointRow; say: Say }) 
       <fieldset aria-describedby={groupError ? `${p}paths-error` : undefined} className="flex min-w-0 flex-col gap-3">
         <legend className="text-sm font-medium">Where each value is</legend>
         <FormError id={`${p}paths-error`} message={groupError} />
-        <p className="text-sm text-muted-foreground">The name of the value in what the sender posts, like email or contact.email. Several, separated by commas, are tried in order. Leave one empty to skip it.</p>
+        <p className="text-sm text-muted-foreground">The name of the value in what the sender posts, like email or contact.email. Several, separated by commas, are tried in order, so a path with a comma in it cannot be entered here. Leave one empty to skip it.</p>
         <div className="grid gap-3 sm:grid-cols-2">
           {path("first_name", "First name")}
           {path("last_name", "Last name")}

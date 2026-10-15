@@ -76,6 +76,10 @@ const TOOLS: Readonly<Record<string, Tool>> = {
       <>Add the module {b("HTTP")}, then {b("Make a request")}. Paste the address into {b("URL")} and choose {b("POST")}.</>,
       <>Under {b("Headers")}, add {code("x-trifecta-key")} with your key as its value.</>,
       <>Set {b("Body content type")} to {b("application/json")} and send {names}.</>,
+      <>
+        In the scenario settings, turn on {b("Store incomplete executions")}, then add a {b("Break")} error handler to the HTTP module. Make
+        switches a webhook-started scenario off at its first error; this keeps a refused post to try again instead.
+      </>,
       <>Press {b("Run once")}. {realLead} The status below changes within a few seconds.</>,
     ],
     waiting: "Press “Run once” in Make.",

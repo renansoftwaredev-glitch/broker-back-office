@@ -140,7 +140,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
     return {
       key,
       endpoint: e ? { id: e.id, address: e.public_id ? addressOf(e.public_id) : null, enabled: e.enabled } : null,
-      status: e ? leadSourceStatus(e.last_delivery_at, e.last_status, client.timezone) : null,
+      status: e ? leadSourceStatus(e.last_delivery_at, e.last_status, client.timezone, { testField: PRESETS[key]!.test_path === "test" }) : null,
       headerName: PRESETS[key]!.header_name ?? null,
       sample: JSON.stringify(PRESETS[key]!.sample ?? {}, null, 2),
     };

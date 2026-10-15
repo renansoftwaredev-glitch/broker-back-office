@@ -153,8 +153,11 @@ test.describe.serial("connections", () => {
     const test = { ...sample, lead_id: `TeSter-${stamp}`, is_test: true, google_key: key, user_column_data: [{ column_id: "FULL_NAME", string_value: "Test Lead" }, { column_id: "EMAIL", string_value: `test.${stamp}@example.com` }] };
     expect((await request.post(address, { data: { ...test, google_key: "wrong" } })).status()).toBe(401);
     expect((await request.post(address, { data: test })).status()).toBe(200);
-    await expect(google).toContainText("Receiving leads", { timeout: 15_000 }); // no reload (fix round 1, I4)
-    await expect(google).toContainText("Lead received");
+    // no reload (fix round 1, I4); a test is said as a test, never as a live lead, and the card keeps waiting (fix round 2, N1)
+    await expect(google).toContainText("Test lead received", { timeout: 15_000 });
+    await expect(google).toContainText("saved with the tag test_lead, and it started nothing.");
+    await expect(google).not.toContainText("Take “test” out"); // Google marks its own tests
+    await expect(google.getByRole("button", { name: "Check again" })).toBeVisible();
     await open(page, `/clients/${clientId}/contacts`);
     await expect(page.getByRole("link", { name: "Test Lead", exact: true })).toBeVisible(); // its test_lead tag: hooks-google-ads.test.ts
   });
