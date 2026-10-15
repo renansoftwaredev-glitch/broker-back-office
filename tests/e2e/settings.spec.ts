@@ -281,7 +281,7 @@ test.describe.serial("client settings and packs", () => {
     await axe(page);
 
     await hvac.getByRole("link", { name: "View setup of HVAC" }).click();
-    await expect(page).toHaveURL(/\/packs\/hvac\/7$/); // Task 93 bumped every pack (EN64); Task 35 took hvac to v7
+    await expect(page).toHaveURL(/\/packs\/hvac\/8$/); // Task 93 bumped every pack (EN64); Task 35 took hvac to v7, Task 36 to v8
     await expect(page.getByRole("heading", { level: 1, name: "HVAC setup" })).toBeVisible();
     await expect(page.getByText("Based on: Job / estimate business")).toBeVisible();
     for (const section of ["Pipelines", "Fields", "Tags", "Saved lists", "Things to keep in mind"]) {
@@ -318,7 +318,7 @@ test.describe.serial("client settings and packs", () => {
     await expect(card("HVAC")).not.toContainText(INTERNAL_PACK_LABEL);
     await expect(card("HVAC").getByRole("link", { name: "Use this setup of HVAC" })).toBeVisible();
 
-    await page.goto("/packs/funding/7"); // Task 93 bumped every pack (EN64); Task 94b took funding to v6, Task 35 to v7
+    await page.goto("/packs/funding/8"); // Task 93 bumped every pack (EN64); Task 94b took funding to v6, Task 35 to v7, Task 36 to v8
     await expect(page.getByRole("heading", { level: 1, name: "Funding brokerage setup" })).toBeVisible();
     await expect(page.getByText(INTERNAL_PACK_LABEL, { exact: true })).toBeVisible();
     await expect(page.getByText(`${PACK_HELP.page} ${PACK_HELP.internal}`, { exact: true })).toBeVisible();
