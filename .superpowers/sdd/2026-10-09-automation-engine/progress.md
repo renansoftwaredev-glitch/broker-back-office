@@ -1204,3 +1204,4 @@ Task 71: fix round 1 DONE (49817aa5, fa6c3945; task-71-fix-1-report.md; test:db 
 Task 71: re-review 1 Approved (task-71-re-review-1.md). Task 71: complete. Release note: 20261015075808, 20261015084337.
 Task 69: brief written; implementer dispatched (lane 1).
 Task 69: implementer DONE_WITH_CONCERNS (9bef9ef0, a9545c99, 5e116552, 0615c601; task-69-report.md; test:db 5677, unit 5164, int 595, e2e 64). Review dispatched.
+Task 69: review Changes needed (task-69-review.md): I1 failed connect burns the invite (reopen + plain words), I2 Google invite asks for Business Profile (use GOOGLE_CONNECT_SCOPES), I3 dead state shows an unbranded "no longer active" (branded retry page). Fix round 1 = I1–I3, M1–M6. M1 goes in a NEW migration (drop the 1-arg connect_invite_finish and create the 2-arg one; never edit 9bef9ef0's committed migration). Lawyer packet: a misleading client business name on the invite page (concern 3). Deviations 1–6, 8 accepted; 7 overruled.
