@@ -1,4 +1,5 @@
 import { BusinessProfile } from "@/components/business-profile";
+import type { InviteView } from "@/components/connect-invite";
 import { ConnectionsPanel } from "@/components/connections-panel";
 import { type LeadSourceRow, LeadSources } from "@/components/lead-sources";
 import { MessageLinksForm, PauseWorkflowsForm, type SendingRules, SendingRulesForm } from "@/components/sending-rules-form";
@@ -27,6 +28,21 @@ const isA2pStatus = (value: string): value is A2pStatus => (A2P_STATUSES as read
 // here with ?connected=google or ?error=<kind> (Task 20), Stripe with ?connected=stripe or ?error=stripe_<kind> (Task 26): the words for it
 // are shown at the top, and any other value shows nothing.
 
+// The newest invite link of a provider (Task 69) in words, in the client's zone; a cancelled one says nothing (the card then offers a new one).
+type InviteRow = { id: number; created_at: string; expires_at: string; used_at: string | null; revoked_at: string | null; account_ref: string | null };
+function inviteView(row: InviteRow | undefined, timeZone: string): InviteView | undefined {
+  if (!row || row.revoked_at) return undefined;
+  const day = (iso: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone }).format(new Date(iso));
+  if (row.used_at) {
+    const line = row.account_ref
+      ? `Connected through the invite on ${day(row.used_at)} (${row.account_ref}).`
+      : `The invite was opened on ${day(row.used_at)} but did not connect. Send a new one.`;
+    return { id: row.id, line, open: false };
+  }
+  if (Date.parse(row.expires_at) <= Date.now()) return { id: row.id, line: `The invite sent on ${day(row.created_at)} ran out without being used.`, open: false };
+  return { id: row.id, line: `Invite sent on ${day(row.created_at)}, not used yet. It works until ${day(row.expires_at)}.`, open: true };
+}
+
 // The defaults the gate reads when a client has no sending settings yet (messaging_settings' column defaults).
 const DEFAULT_RULES: SendingRules = { quiet_start: "09:00", quiet_end: "20:00", sunday_start: "12:00", marketing_sms_per_day: 3, sms_per_day: 5, hold_all: false, held_workflow_ids: [], sms_provider: "twilio", email_provider: null, ai_cap_cents: 2_000 };
 
@@ -44,7 +60,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
   const query = await searchParams;
   const returned = googleReturnNotice(query) ?? stripeReturnNotice(query); // Google (Task 20) or Stripe (Task 26) sent the owner back
   const supabase = await createServerSupabase();
-  const [client, powers, userId, links, connections, endpoints, settings, workflows, numbers, ghl, locations, booking] = await Promise.all([
+  const [client, powers, userId, links, connections, endpoints, settings, workflows, numbers, ghl, locations, booking, invites] = await Promise.all([
     getClient(clientId),
     getClientPowers(clientId),
     getUserId(),
@@ -72,6 +88,8 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
     supabase.from("review_locations").select("location_ref, title, polled_at, note_code").eq("client_id", clientId).order("title").order("id"),
     // the newest booking Calendly brought in (Task 48), for the card's "Last booking received"
     supabase.from("appointments").select("created_at").eq("client_id", clientId).eq("source", "calendly").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    // the invite links (Task 69): owners and admins read them, anyone else reads none
+    supabase.from("connect_invites").select("id, provider, created_at, expires_at, used_at, revoked_at, account_ref").eq("client_id", clientId).order("id", { ascending: false }).limit(20),
   ]);
   const admin = powers.admin;
   const numberRows = rows(numbers, "load the numbers");
@@ -155,6 +173,8 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
   const alerts = { chosen: one(business?.agencies)?.alert_client_id === clientId, owner: role?.role === "owner" };
   const google = connectionRows.find((c) => c.provider === "google");
   const lastBooking = row(booking, "load the last Calendly booking")?.created_at;
+  const inviteRows = rows(invites, "load the invite links");
+  const latestInvite = (provider: string) => inviteView(inviteRows.find((i) => i.provider === provider), client.timezone);
   const chosen = rows(locations, "load the Business Profile locations").map((l) => ({
     ref: l.location_ref,
     title: l.title,
@@ -176,6 +196,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
           calls: numberRows,
           business: client.name,
           lastBooking: lastBooking ? formatDateTime(lastBooking, client.timezone) : null,
+          invites: { google: latestInvite("google"), stripe: latestInvite("stripe") },
           packKey: client.pack_key,
           // the A2P status through Twilio (Task 29), in words for every member
           a2p: s?.a2p_provider === "twilio" && isA2pStatus(s.a2p_status) ? s.a2p_status : "not_started",

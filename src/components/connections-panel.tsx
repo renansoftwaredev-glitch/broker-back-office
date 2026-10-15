@@ -1,5 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { AuthorizeNetConnect, CalendlyConnect, DisconnectControl, StripeConnect } from "@/components/connection-controls";
+import { ConnectInvite, type InviteView } from "@/components/connect-invite";
 import { AlertClientForm, GoogleConnect } from "@/components/google-connect";
 import { CONNECTOR_CARDS, type ConnectorCard } from "@/lib/automation/catalog";
 import { GhlTextingControls } from "@/components/ghl-texting-card";
@@ -18,7 +19,7 @@ import { CALLS_BILLED, type NumberCalls, textBackLine, TWILIO_INVALID_WORDS } fr
 
 // The connection cards of a client's Connections page (engine Task 15), one per CONNECTOR_CARDS entry: its status in words, what it does,
 // who bills for it, and what must happen first. Every member sees them; owners and admins also get a card's own connect button (Google,
-// Task 20; Twilio's fields and buttons, Task 27; Stripe's connect and every Disconnect, Task 26; Authorize.net's three keys, Task 41; Calendly's token, Task 48). What can be changed for webhooks lives in the cards below them. A card whose
+// Task 20; Twilio's fields and buttons, Task 27; Stripe's connect and every Disconnect, Task 26; "Send an invite link" on Google and Stripe, Task 69; Authorize.net's three keys, Task 41; Calendly's token, Task 48). What can be changed for webhooks lives in the cards below them. A card whose
 // hiddenForPacks holds the client's pack is not shown (Twilio for funding and credit repair, whose texts go through GoHighLevel only).
 
 type Connection = { provider: string; status: string; last_error_code?: string | null; scopes?: string[]; account_ref?: string | null };
@@ -26,7 +27,8 @@ type Connection = { provider: string; status: string; last_error_code?: string |
 // Twilio (Task 29), in words for every member; ghl: the core GHL connection's status ("none" without one) and whether this client's own
 // GoHighLevel campaign is confirmed (Task 70); calls: each Twilio number's call settings (Task 83), for every member in words and for
 // owners and admins as a form while Twilio is connected; business: the client's name, which the usual voicemail greeting says;
-// lastBooking: when the newest Calendly booking came in, in words in the client's zone, or null for none yet (Task 48)
+// lastBooking: when the newest Calendly booking came in, in words in the client's zone, or null for none yet (Task 48); invites: the
+// newest invite link per provider, in words, for owners and admins (Task 69)
 type Facts = {
   connections: Connection[];
   endpoints: { direction: string; enabled: boolean }[];
@@ -37,6 +39,7 @@ type Facts = {
   calls?: NumberCalls[];
   business?: string;
   lastBooking?: string | null;
+  invites?: Partial<Record<"google" | "stripe", InviteView>>;
 };
 const INVALID_WORDS: Readonly<Record<string, string>> = { ...GOOGLE_INVALID_WORDS, ...TWILIO_INVALID_WORDS, ...GHL_INVALID_WORDS, ...RESEND_INVALID_WORDS, ...STRIPE_INVALID_WORDS, ...ANET_INVALID_WORDS, ...CALENDLY_INVALID_WORDS };
 
@@ -149,6 +152,9 @@ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: n
             {card.key === "resend" && connection?.account_ref && <p className="text-sm [overflow-wrap:anywhere]">Sends from {connection.account_ref}</p>}
             {card.key === "google" && admin && <GoogleConnect clientId={clientId} again={!!connection} />}
             {card.key === "stripe" && admin && <StripeConnect clientId={clientId} again={!!connection} />}
+            {(card.key === "google" || card.key === "stripe") && admin && (
+              <ConnectInvite clientId={clientId} provider={card.key} label={card.label} invite={facts.invites?.[card.key] ?? null} />
+            )}
             {card.key === "authorize_net" && admin && (
               <Controls label={card.label} connected={!!connection}>
                 <AuthorizeNetConnect clientId={clientId} again={!!connection} />
