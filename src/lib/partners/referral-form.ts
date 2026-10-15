@@ -121,3 +121,32 @@ const ownerWords = (message: string) =>
 /** The status words a partner sees (spec §9.4), in the order a referral moves. */
 export const PARTNER_WORDS = ["Received", "In review", "Approved", "Funded", "Not a fit"] as const;
 export type PartnerWord = (typeof PARTNER_WORDS)[number];
+
+// ---------------------------------------------------------------- what staff read on the partner's page (Task 92-7)
+
+const OLD_CREDIT = "Credit repair (old portal)"; // scripts/import-partner-portal.ts's purpose for a credit-repair-only referral (EN222)
+
+/** Where a referral stands for staff: the deal's stage (staff may see it), or the claim's state. An old portal's credit-repair-only
+ *  referral is said as what it was, never as a staff decision (C59). */
+export function staffReferralStage(r: { outcome: string; funded_at: string | null; purpose: string; consent_version: string; stage: string | null }): string {
+  if (r.consent_version === "v1" && r.purpose === OLD_CREDIT) return `${OLD_CREDIT}: no funding deal`;
+  if (r.outcome === "existing_contact") return "Already a contact: check it on Partners";
+  if (r.outcome === "claim_declined") return "Already a contact: no credit";
+  if (r.funded_at) return "Funded";
+  return r.stage ? `Stage: ${r.stage}` : "No deal";
+}
+
+const SENDING_MS = 10 * 60_000; // the confirmation goes after the answer; "not sent" only once it plainly did not go
+
+/** Whether the owner agreed to be contacted (double opt-in, EN210). A known contact is never emailed by a referral; the old portal asked no
+ *  confirmation; a referral of the last minutes is still being emailed (C41). */
+export function staffConsentWords(
+  r: { outcome: string; owner_consent_at: string | null; confirm_sent_at: string | null; consent_version: string; created_at: string },
+  now: number,
+): string {
+  if (r.owner_consent_at) return "Owner agreed to be contacted";
+  if (r.consent_version === "v1") return "From the old portal: no confirmation asked";
+  if (r.outcome !== "created") return "Already a contact: no confirmation asked";
+  if (r.confirm_sent_at) return "Waiting for the owner to confirm";
+  return now - Date.parse(r.created_at) < SENDING_MS ? "Sending the confirmation email" : "Confirmation email not sent";
+}

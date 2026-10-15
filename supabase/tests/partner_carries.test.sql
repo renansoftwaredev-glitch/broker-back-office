@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(43);
+select plan(45);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -186,6 +186,9 @@ select public.partner_document_send((select a from fx), (select p2 from fx), 'w9
 reset role;
 create temp table k2 as select id from contacts where email = 'priya@example.com';
 grant select on k2 to authenticated, service_role;
+-- Task 92-7: the payout gate counts the taxpayer ID the partner gave, not any number in the contact's file
+select is((select tin from private.partner_on_file((select a from fx), (select p2 from fx))), false,
+  'a number the partner never gave does not count for a payout (92-7)');
 set local role service_role;
 select is(public.partner_tin_save((select code from fx), pg_temp.h('s2'), (select id from k2), 'ssn', '4444', '\xdddd', '\x03', 'v1'), 'on_file',
   'another SSN than the one in her file is not saved (I1)');
@@ -203,6 +206,7 @@ select is((select after from audit_log where action = 'partner.tin_saved' and ob
 select is((select array_agg(l.action || ' ' || coalesce(l.source, 'none')) from vault_access_log l
            join vault_values v on v.id = l.item_id and l.item_kind = 'value' where v.contact_id = (select id from k2)),
   array['confirm partner_portal'], 'and the vault log says the partner portal confirmed it');
+select is((select tin from private.partner_on_file((select a from fx), (select p2 from fx))), true, 'once it is theirs, it counts (92-7)');
 
 -- ---------------------------------------------------------------- C48: the vault log names the partner portal
 

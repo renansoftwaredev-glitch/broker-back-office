@@ -3,7 +3,7 @@
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
-import { csrfMatches, partnerPath, SESSION_COOKIE } from "./auth";
+import { csrfMatches, isProgramCode, partnerPath, SEARCH_COOKIE, SESSION_COOKIE } from "./auth";
 import { appOrigin, programByCode } from "./portal";
 import type { ReferralState } from "./referral-form";
 import { submitReferral } from "./referrals";
@@ -49,4 +49,21 @@ export async function referFromLink(code: string, refCode: string, _previous: Re
   if (!outcome.ok) return outcome.state;
   after(outcome.mail);
   redirect(partnerPath(code, `/r/${refCode}?sent=1`));
+}
+
+/** "Search" on "My referrals" (Task 92-7, C38): the words go in a post and an HttpOnly cookie under the program's path for 30 minutes, so the
+ *  page's address never carries a name. An empty search clears it; a post from another site sets nothing. */
+export async function searchReferrals(code: string, form: FormData): Promise<void> {
+  if (!isProgramCode(code)) redirect("/");
+  if ((await headers()).get("origin") === appOrigin()) {
+    const q = String(form.get("q") ?? "").trim().slice(0, 100);
+    (await cookies()).set(SEARCH_COOKIE, q, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: appOrigin().startsWith("https:"),
+      path: partnerPath(code),
+      maxAge: q ? 1800 : 0,
+    });
+  }
+  redirect(partnerPath(code, "/referrals"));
 }

@@ -10,6 +10,8 @@ const SESSION_SECONDS = 7 * 86_400;
 export const isProgramCode = (text: unknown): text is string => typeof text === "string" && /^[a-z0-9]{8,32}$/.test(text);
 
 export const partnerPath = (code: string, rest = "") => `/partners/${code}${rest}`;
+/** "My referrals"' search, kept under the program's path (Task 92-7, C38): never in an address, where hosting logs keep names. */
+export const SEARCH_COOKIE = "partner_search";
 
 /** Every partner POST: the Origin header must be the app's own origin. A missing one (or "null") is refused. */
 export function sameOrigin(request: Request, appOrigin: string): boolean {

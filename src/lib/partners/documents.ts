@@ -175,8 +175,20 @@ const CLOSED = ["declined", "voided", "expired", "paper_requested"];
  * person than the one who signs in now (the email changed); or the signed one is not the version now needed (signed without commission, and
  * the partner now earns it). An open one to the same person waits (Send again lives on the request; the database refuses a second, PD004).
  */
-export function canSendAgain(request: { status: string; template_id: number | null; signerEmail: string | null } | null, needed: number | null, currentEmail: string | null): boolean {
+export function canSendAgain(
+  request: { status: string; template_id: number | null; signerEmail: string | null; contactEmail?: string | null } | null,
+  needed: number | null,
+  currentEmail: string | null,
+): boolean {
   if (!request || CLOSED.includes(request.status)) return true;
-  if (currentEmail && (request.signerEmail ?? "").toLowerCase() !== currentEmail.toLowerCase()) return true;
-  return request.status === "signed" && needed !== null && request.template_id !== needed;
+  const other = (email: string | null | undefined) => !!currentEmail && (email ?? "").toLowerCase() !== currentEmail.toLowerCase();
+  // Task 92-7 (C50): an open one waits when its contact's email now is the sign-in email, as partner_document_send decides (PD004), even
+  // if it went to an earlier address of that contact
+  if (request.status !== "signed") return other(request.contactEmail === undefined ? request.signerEmail : request.contactEmail);
+  if (other(request.signerEmail)) return true;
+  return needed !== null && request.template_id !== needed;
 }
+
+/** An open request from another template than the one now needed (No to Yes): it must be voided before the new one can go (C51). */
+export const openOnOtherTemplate = (request: { status: string; template_id: number | null } | null, needed: number | null): boolean =>
+  !!request && request.status !== "signed" && !CLOSED.includes(request.status) && needed !== null && request.template_id !== needed;

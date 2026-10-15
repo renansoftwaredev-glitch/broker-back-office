@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { earningsCsv, lineName, lineWord, onFileWords, PAYOUT_METHODS, rateWords, yearEndCsv } from "@/lib/partners/commissions";
+import { earningsCsv, firstPerson, paidWithoutLine, lineName, lineWord, onFileWords, PAYOUT_METHODS, rateWords, yearEndCsv } from "@/lib/partners/commissions";
+import { bulkWords } from "@/components/funding/partner-forms";
 
 // Task 94d: the words and spreadsheets of partner commissions. Partners read amounts and words only (EN182): never a rate, a fee, a base,
 // a deal value or a payout's reference.
@@ -61,4 +62,32 @@ test("the year-end report is one line per partner paid in the year, with whether
   expect(csv).toBe(
     "Partner,Partner code,Paid in 2026,Payouts,Taxpayer ID on file\r\nLakeshore Capital,P-0001,550.00,1,No\r\nNorthgate Accounting,P-0002,1020.00,3,Yes\r\n",
   );
+});
+
+// Task 92-7
+test("the person a payout's documents must be signed by is the lowest id, as the database reads it (C53)", () => {
+  expect(firstPerson([{ id: 9, email: "b@example.com" }, { id: 4, email: "a@example.com" }])?.email).toBe("a@example.com");
+  expect(firstPerson([])).toBeNull();
+});
+
+test("sending a link to all active partners counts a partner with no one to sign in (C60)", () => {
+  expect(bulkWords({ sent: 3, limited: 0, failed: 0, noSender: false, noPerson: 1 })).toBe("Sent 3 sign-in links. 1 partner has no one to sign in, so got none: add a person on its page.");
+  expect(bulkWords({ sent: 2, limited: 0, failed: 0, noSender: false, noPerson: 0 })).toBe("Sent 2 sign-in links.");
+});
+
+test("paid fees with no live line: a line staff cancelled on purpose is set apart with its reason (C55)", () => {
+  const referrals = [
+    { id: 1, business_name: "Harbor Street Bakery", partner_id: 7, opportunity_id: 101 },
+    { id: 2, business_name: "Ortega Plumbing", partner_id: 7, opportunity_id: 102 },
+    { id: 3, business_name: "Live Line Co", partner_id: 7, opportunity_id: 103 },
+    { id: 4, business_name: "Unpaid Co", partner_id: 7, opportunity_id: 104 },
+    { id: 5, business_name: "No Commission Co", partner_id: 8, opportunity_id: 105 },
+  ];
+  const voids = [
+    { referral_id: 2, void_reason: "Wrong partner", created_at: "2026-10-02T00:00:00Z" },
+    { referral_id: 2, void_reason: "Older reason", created_at: "2026-10-01T00:00:00Z" },
+  ];
+  const result = paidWithoutLine(referrals, new Set([7]), new Set([101, 102, 103, 105]), new Set([3]), voids);
+  expect(result.open.map((r) => r.id)).toEqual([1]);
+  expect(result.cancelled).toEqual([{ ...referrals[1], reason: "Wrong partner" }]);
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { confirmWords, consentSha, consentTicks, parseReferral, PURPOSES } from "@/lib/partners/referral-form";
+import { confirmWords, consentSha, consentTicks, parseReferral, PURPOSES, staffConsentWords, staffReferralStage } from "@/lib/partners/referral-form";
 
 // The referral form's checks (Task 94b; spec §9.2, §9.5): acceptance (1) and (8) on the app side, before the database checks again.
 const form = (fields: Record<string, string>) => {
@@ -87,4 +87,27 @@ test("the ticks are our own words: business owners only, email and phone, never 
   expect(consentSha(partner.owner, partner.consent)).not.toBe(consentSha(owner.owner, owner.consent));
   expect(confirmWords("Trifecta Funding", "Gonzalez Landscaping")).toBe("Yes, Trifecta Funding may contact me by email and phone about funding for Gonzalez Landscaping.");
   expect(PURPOSES).not.toContain("Personal");
+});
+
+// Task 92-7: what staff read about a referral on the partner's page
+test("staff read the deal's stage, a claim's state, and an old portal's credit-repair referral as what it was (C59)", () => {
+  const r = { outcome: "created", funded_at: null, purpose: "Equipment", consent_version: "v2", stage: "In Review" };
+  expect(staffReferralStage(r)).toBe("Stage: In Review");
+  expect(staffReferralStage({ ...r, stage: null })).toBe("No deal");
+  expect(staffReferralStage({ ...r, funded_at: "2026-10-01T00:00:00Z" })).toBe("Funded");
+  expect(staffReferralStage({ ...r, outcome: "existing_contact" })).toBe("Already a contact: check it on Partners");
+  expect(staffReferralStage({ ...r, outcome: "claim_declined" })).toBe("Already a contact: no credit");
+  expect(staffReferralStage({ ...r, outcome: "claim_declined", consent_version: "v1", purpose: "Credit repair (old portal)" })).toBe("Credit repair (old portal): no funding deal");
+  expect(staffReferralStage({ ...r, consent_version: "v1", purpose: "Credit repair (old portal)", stage: null })).toBe("Credit repair (old portal): no funding deal");
+});
+
+test("staff read the owner's confirmation; a fresh one is on its way, an imported one was never asked (C41)", () => {
+  const now = Date.parse("2026-10-15T12:00:00Z");
+  const r = { outcome: "created", owner_consent_at: null, confirm_sent_at: null, consent_version: "v2", created_at: "2026-10-15T11:59:30Z" };
+  expect(staffConsentWords(r, now)).toBe("Sending the confirmation email");
+  expect(staffConsentWords({ ...r, created_at: "2026-10-15T11:00:00Z" }, now)).toBe("Confirmation email not sent");
+  expect(staffConsentWords({ ...r, confirm_sent_at: "2026-10-15T11:59:40Z" }, now)).toBe("Waiting for the owner to confirm");
+  expect(staffConsentWords({ ...r, owner_consent_at: "2026-10-15T11:59:50Z" }, now)).toBe("Owner agreed to be contacted");
+  expect(staffConsentWords({ ...r, outcome: "existing_contact" }, now)).toBe("Already a contact: no confirmation asked");
+  expect(staffConsentWords({ ...r, consent_version: "v1", created_at: "2025-01-01T00:00:00Z" }, now)).toBe("From the old portal: no confirmation asked");
 });

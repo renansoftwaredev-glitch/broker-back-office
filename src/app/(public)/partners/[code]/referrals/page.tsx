@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, CircleCheck, Inbox, Search, Send } from "lucide-react";
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { PortalFrame } from "@/components/partners/portal-frame";
@@ -7,7 +8,8 @@ import { ReferralWord } from "@/components/partners/referral-word";
 import { control } from "@/components/text-field";
 import { buttonVariants } from "@/components/ui/button";
 import { plural } from "@/lib/format";
-import { partnerPath } from "@/lib/partners/auth";
+import { partnerPath, SEARCH_COOKIE } from "@/lib/partners/auth";
+import { searchReferrals } from "@/lib/partners/referral-actions";
 import { cookieToken, programByCode, readSession, signInPath } from "@/lib/partners/portal";
 import { partnerReferrals } from "@/lib/partners/referrals";
 
@@ -17,7 +19,7 @@ const PAGE = 25;
 const day = (iso: string, timeZone: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone }).format(new Date(iso));
 
 // "My referrals" (Task 94b; spec §9.4, §9.7; mockup mock-partner-referrals): the signed-in partner's own referrals, newest first, 25 a page,
-// with a search by name or business. Each shows one of five words; never a stage name, an amount, a fee or a rate. The list comes from
+// with a search by name or business (posted and kept in a cookie, never in the address: Task 92-7, C38). Each shows one of five words; never a stage name, an amount, a fee or a rate. The list comes from
 // partner_referrals_list, which filters by the session's own partner in SQL (nothing in the address can widen it).
 export default async function ReferralsPage({ params, searchParams }: PageProps<"/partners/[code]/referrals">) {
   const { code } = await params;
@@ -25,12 +27,12 @@ export default async function ReferralsPage({ params, searchParams }: PageProps<
   const program = (await programByCode(code)) ?? notFound();
   const session = await readSession(code);
   if (!session) redirect(signInPath(code));
-  const search = typeof query.q === "string" ? query.q.trim().slice(0, 100) : "";
+  const search = ((await cookies()).get(SEARCH_COOKIE)?.value ?? "").trim().slice(0, 100);
   const page = Math.min(Math.max(Number.parseInt(typeof query.page === "string" ? query.page : "1", 10) || 1, 1), 1000);
   const list = await partnerReferrals(code, await cookieToken(), { search, limit: PAGE, offset: (page - 1) * PAGE });
   if (!list) redirect(signInPath(code));
   const pages = Math.max(Math.ceil(list.total / PAGE), 1);
-  const href = (p: number) => partnerPath(code, `/referrals?${new URLSearchParams({ ...(search && { q: search }), page: String(p) })}`);
+  const href = (p: number) => partnerPath(code, `/referrals?page=${p}`);
 
   return (
     <PortalFrame code={code} current="referrals" program={program.name} person={session.person} earns={session.earns} signOut={{ action: partnerPath(code, "/sign-out"), csrf: session.csrf }}>
@@ -50,7 +52,7 @@ export default async function ReferralsPage({ params, searchParams }: PageProps<
           {"Referral sent. If we need the owner to confirm, we'll email them."}
         </p>
       )}
-      <form method="get" action={partnerPath(code, "/referrals")} role="search" className="mt-6 flex max-w-xl gap-2">
+      <form method="post" action={searchReferrals.bind(null, code)} role="search" className="mt-6 flex max-w-xl gap-2">
         <label htmlFor="q" className="sr-only">
           Search by name or business
         </label>

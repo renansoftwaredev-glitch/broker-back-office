@@ -72,3 +72,31 @@ export function yearEndCsv(year: number, partners: { name: string; code: string;
     ...[...partners].sort((a, b) => a.name.localeCompare(b.name)).map((p) => [p.name, p.code, amount(p.paid_cents), p.payouts, p.tin ? "Yes" : "No"]),
   ]);
 }
+
+/** The person who signs in for a partner, as the database reads it: the lowest id (C53). */
+export const firstPerson = <T extends { id: number }>(users: T[]): T | null => users.reduce<T | null>((a, u) => (a === null || u.id < a.id ? u : a), null);
+
+type PaidReferral = { id: number; business_name: string; partner_id: number; opportunity_id: number | null };
+
+/** Paid fees of an earning partner's referral with no live line, for the catch-up list: `open` (credit given or Earns commission switched on
+ *  after the fee was paid), and `cancelled`: a line staff cancelled on purpose, with the newest reason, set apart so it does not ask again
+ *  and again (C55). */
+export function paidWithoutLine<R extends PaidReferral>(
+  referrals: R[],
+  earning: Set<number>,
+  paidDeals: Set<number | null>,
+  live: Set<number | null>,
+  voids: { referral_id: number | null; void_reason: string | null; created_at: string }[],
+): { open: R[]; cancelled: (R & { reason: string })[] } {
+  const missing = referrals.filter((r) => earning.has(r.partner_id) && r.opportunity_id && paidDeals.has(r.opportunity_id) && !live.has(r.id));
+  const reason = (id: number) =>
+    voids.filter((v) => v.referral_id === id && v.void_reason).sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.void_reason ?? null;
+  const open: R[] = [];
+  const cancelled: (R & { reason: string })[] = [];
+  for (const r of missing) {
+    const why = reason(r.id);
+    if (why === null) open.push(r);
+    else cancelled.push({ ...r, reason: why });
+  }
+  return { open, cancelled };
+}

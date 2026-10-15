@@ -155,7 +155,7 @@ export async function sendPartnerSignInLink(input: z.input<typeof linkSchema>): 
 const clientSchema = z.object({ client_id: recordId() });
 
 /** What "Send a sign-in link to all active partners" did: counts only, never who. */
-export type BulkLinks = { sent: number; limited: number; failed: number; noSender: boolean };
+export type BulkLinks = { sent: number; limited: number; failed: number; noSender: boolean; noPerson: number };
 
 /** "Send a sign-in link to all active partners" (EN222; owners and admins, after one confirm): one fresh link to the person of each active
  *  partner, with partner_link_issue's own limits (a person who has 3 links that still work gets none). With no email account connected,
@@ -165,7 +165,7 @@ export async function sendAllPartnerSignInLinks(input: z.input<typeof clientSche
     const { data, supabase, userId } = await begin(clientSchema, input);
     await requireClientAdmin(supabase, userId, data.client_id);
     const code = await programCode(supabase, data.client_id);
-    const result: BulkLinks = { sent: 0, limited: 0, failed: 0, noSender: false };
+    const result: BulkLinks = { sent: 0, limited: 0, failed: 0, noSender: false, noPerson: 0 };
     if (!(await businessEmail(scopedDb(createAdminSupabase(), data.client_id))).sender) return { ok: true, data: { ...result, noSender: true } };
     const { data: partners, error } = await supabase
       .from("partners")
@@ -177,7 +177,10 @@ export async function sendAllPartnerSignInLinks(input: z.input<typeof clientSche
     // ponytail: one email after another inside the request; a background job if a program ever has hundreds of active partners
     for (const partner of partners) {
       const person = partner.partner_users.map((u) => u.id).sort((a, b) => a - b)[0]; // one link per partner
-      if (person === undefined) continue;
+      if (person === undefined) {
+        result.noPerson++; // Task 92-7 (C60): counted, so "Sent 3" under "4 active partners" says why
+        continue;
+      }
       let outcome: Awaited<ReturnType<typeof issueAndMail>>;
       try {
         outcome = await issueAndMail(data.client_id, code, person, userId, false);

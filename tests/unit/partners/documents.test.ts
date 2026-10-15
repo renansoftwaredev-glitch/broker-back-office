@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { clientCopyProblem } from "@/lib/automation/content";
-import { canSendAgain, neededTemplate, STARTER_KINDS, starterDocument, STARTER_TEXT } from "@/lib/partners/documents";
+import { canSendAgain, neededTemplate, openOnOtherTemplate, STARTER_KINDS, starterDocument, STARTER_TEXT } from "@/lib/partners/documents";
+import { starterWords } from "@/components/funding/partner-forms";
 import { fieldsSchema, signersWithoutSignature } from "@/lib/signing/fields";
 import { checkPdf, stampSigned } from "@/lib/signing/pdf";
 
@@ -86,4 +87,28 @@ test("staff may send again when nothing was sent, it closed, it went to another 
   expect(canSendAgain(sent("signed", 13), 11, "dana@example.com")).toBe(true);
   // an open one on the old template waits: void it first (the database refuses a second open one to the same person)
   expect(canSendAgain(sent("sent", 13), 11, "dana@example.com")).toBe(false);
+});
+
+// Task 92-7
+test("an open request waits when its contact's email is the sign-in email now, as the database decides (C50)", () => {
+  // staff fixed the sign-in email to dana@new and the contact's email too: the same contact, its open request blocks (PD004)
+  const open = { status: "sent", template_id: 11, signerEmail: "dana@old.example", contactEmail: "dana@new.example" };
+  expect(canSendAgain(open, 11, "dana@new.example")).toBe(false);
+  // only the sign-in email changed: another contact gets the new one, and the old one is voided
+  expect(canSendAgain({ ...open, contactEmail: "dana@old.example" }, 11, "dana@new.example")).toBe(true);
+});
+
+test("an open request on another template than the one now needed says how to go on (C51)", () => {
+  const open = { status: "sent", template_id: 13, signerEmail: "dana@example.com" };
+  expect(openOnOtherTemplate(open, 11)).toBe(true);
+  expect(openOnOtherTemplate({ ...open, template_id: 11 }, 11)).toBe(false);
+  expect(openOnOtherTemplate({ ...open, status: "signed" }, 11)).toBe(false);
+  expect(openOnOtherTemplate(open, null)).toBe(false);
+  expect(openOnOtherTemplate(null, 11)).toBe(false);
+});
+
+test("the starter documents' message says what happened (92-6 carry)", () => {
+  expect(starterWords(3)).toBe("The starter agreements and W-9 were added as templates and chosen. Have your lawyer review them before you send them.");
+  expect(starterWords(1)).toBe("1 starter template was added and chosen. Have your lawyer review it before you send it.");
+  expect(starterWords(0)).toBe("Nothing was added: the partner documents already have a template each.");
 });

@@ -142,13 +142,15 @@ test("nothing goes before the templates are chosen; the starter agreement and W-
     ["W-9 tax form (starter)", "W-9 tax form"],
   ]);
   // Task 92 C46: a second press adds nothing; only a slot with no live template gets a new starter, chosen as soon as it is made
-  expect(await addPartnerStarterDocuments({ client_id: clientId })).toEqual(made);
+  expect(made.data.added).toBe(3);
+  expect(await addPartnerStarterDocuments({ client_id: clientId })).toEqual({ ok: true, data: { ...made.data, added: 0 } }); // Task 92-7: says nothing was added
   ok(await admin.from("signing_templates").update({ archived_at: new Date().toISOString() }).eq("id", made.data.w9).select("id"), "archive the W-9 template");
   const refilled = await addPartnerStarterDocuments({ client_id: clientId });
   if (!refilled.ok) throw new Error(refilled.error);
   expect(refilled.data.agreement).toBe(made.data.agreement);
   expect(refilled.data.unpaid_agreement).toBe(made.data.unpaid_agreement);
   expect(refilled.data.w9).not.toBe(made.data.w9);
+  expect(refilled.data.added).toBe(1);
   expect(ok(await admin.from("signing_templates").select("id").eq("client_id", clientId).is("archived_at", null), "read the live templates")).toHaveLength(3);
 });
 

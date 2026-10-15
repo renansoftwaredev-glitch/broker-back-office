@@ -10,7 +10,8 @@ import { control } from "@/components/text-field";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
 import { plural } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
-import { lineName, methodWord, onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
+import { firstPerson, lineName, methodWord, onFileWords, type OnFile, paidWithoutLine, rateWords } from "@/lib/partners/commissions";
+import { Collapsible } from "@/components/collapsible";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
 
@@ -39,7 +40,7 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
   const supabase = await createServerSupabase();
   const today = localDate(new Date(), client.timezone);
   const year = today.slice(0, 4);
-  const [ruleRow, lineRows, partnerRows, onFileRows, payoutRows, yearRows, referralRows, feeRows, liveRows] = await Promise.all([
+  const [ruleRow, lineRows, partnerRows, onFileRows, payoutRows, yearRows, referralRows, feeRows, liveRows, voidRows, paidRow] = await Promise.all([
     supabase.from("commission_rules").select("kind, rate_bp, flat_cents").eq("client_id", client.id).is("partner_id", null).maybeSingle(),
     supabase
       .from("commission_lines")
@@ -48,7 +49,7 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
       .in("status", ["pending", "approved"])
       .order("created_at")
       .limit(500),
-    supabase.from("partners").select("id, name, earns_commission, partner_users(email)").eq("client_id", client.id).order("name"),
+    supabase.from("partners").select("id, name, earns_commission, partner_users(id, email)").eq("client_id", client.id).order("name"),
     supabase.rpc("partner_documents_on_file", { p_client_id: client.id }),
     supabase
       .from("payouts")
@@ -63,6 +64,12 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
     supabase.from("referrals").select("id, business_name, partner_id, opportunity_id").eq("client_id", client.id).in("outcome", ["created", "claim_approved"]).not("opportunity_id", "is", null).limit(1000),
     supabase.from("deal_fees").select("opportunity_id").eq("client_id", client.id).eq("status", "paid").limit(1000),
     supabase.from("commission_lines").select("referral_id").eq("client_id", client.id).eq("kind", "earned").neq("status", "void").limit(5000),
+    // Task 92-7 (C55): earned lines staff cancelled, with their reason
+    supabase.from("commission_lines").select("referral_id, void_reason, created_at").eq("client_id", client.id).eq("kind", "earned").eq("status", "void").limit(5000),
+    // Task 92-7 (C54): the payout just recorded, wherever it falls in the list
+    Number.isSafeInteger(paidId) && paidId > 0
+      ? supabase.from("payouts").select("total_cents, voided_at, partners(name)").eq("client_id", client.id).eq("id", paidId).maybeSingle()
+      : null,
   ]);
   const rule = row(ruleRow, "load the program rate");
   const lines = rows(lineRows, "load the commission lines");
@@ -76,13 +83,18 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
     .filter((p) => p.lines.length > 0);
   const sum = (ls: { amount_cents: number }[]) => ls.reduce((s, l) => s + l.amount_cents, 0);
   const business = (l: (typeof lines)[number]) => lineName({ kind: l.kind, business: l.referrals?.business_name ?? null });
-  const justPaid = payouts.find((p) => p.id === paidId && !p.voided_at); // a payout voided since says nothing (re-review n1)
-  // paid fees of an earning partner's referral with no live line: a claim credited later, Earns commission switched on later, or a line
-  // cancelled by mistake (catch-up, fix round 1)
+  const paid = paidRow ? row(paidRow, "load the payout") : null;
+  const justPaid = paid && !paid.voided_at ? paid : null; // a payout voided since says nothing (re-review n1)
+  // paid fees of an earning partner's referral with no live line: a claim credited later or Earns commission switched on later; a line staff
+  // cancelled is set apart with its reason (catch-up, fix round 1; Task 92-7, C55)
   const earning = new Map(partners.filter((p) => p.earns_commission).map((p) => [p.id, p.name]));
-  const paidDeals = new Set(rows(feeRows, "load the paid fees").map((f) => f.opportunity_id));
-  const live = new Set(rows(liveRows, "load the lines").map((l) => l.referral_id));
-  const missing = rows(referralRows, "load the referrals").filter((r) => earning.has(r.partner_id) && r.opportunity_id && paidDeals.has(r.opportunity_id) && !live.has(r.id));
+  const { open: missing, cancelled } = paidWithoutLine(
+    rows(referralRows, "load the referrals"),
+    new Set(earning.keys()),
+    new Set(rows(feeRows, "load the paid fees").map((f) => f.opportunity_id)),
+    new Set(rows(liveRows, "load the lines").map((l) => l.referral_id)),
+    rows(voidRows, "load the cancelled lines"),
+  );
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -150,29 +162,49 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
           </p>
         </section>
 
-        {missing.length > 0 && (
+        {(missing.length > 0 || cancelled.length > 0) && (
           <section aria-labelledby="missing-heading" className="card flex flex-col gap-4 p-5">
             <div className="flex flex-col gap-1">
               <h2 id="missing-heading" className="section-title">
                 Paid fees with no commission line
               </h2>
               <p className="meta max-w-[70ch]">
-                The fee was paid before the partner got credit or before Earns commission was switched to Yes, or the line was cancelled. Add the line at today&apos;s rate if they should earn it.
+                The fee was paid before the partner got credit or before Earns commission was switched to Yes. Add the line at today&apos;s rate if they should earn it.
               </p>
             </div>
-            <ul aria-label="Paid fees with no commission line" className="divide-y rounded-lg border">
-              {missing.map((r) => (
-                <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 [overflow-wrap:anywhere]">
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <AppLink href={`/clients/${client.id}/opportunities/${r.opportunity_id}`} className="font-medium">
-                      {r.business_name}
-                    </AppLink>
-                    <span className="meta">{earning.get(r.partner_id)}</span>
-                  </div>
-                  <CatchUpButton clientId={client.id} referralId={r.id} label={`${earning.get(r.partner_id)}'s line for ${r.business_name}`} />
-                </li>
-              ))}
-            </ul>
+            {missing.length > 0 && (
+              <ul aria-label="Paid fees with no commission line" className="divide-y rounded-lg border">
+                {missing.map((r) => (
+                  <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 [overflow-wrap:anywhere]">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <AppLink href={`/clients/${client.id}/opportunities/${r.opportunity_id}`} className="font-medium">
+                        {r.business_name}
+                      </AppLink>
+                      <span className="meta">{earning.get(r.partner_id)}</span>
+                    </div>
+                    <CatchUpButton clientId={client.id} referralId={r.id} label={`${earning.get(r.partner_id)}'s line for ${r.business_name}`} />
+                  </li>
+                ))}
+              </ul>
+            )}
+            {cancelled.length > 0 && (
+              <Collapsible title={`Lines your team cancelled (${cancelled.length})`} flat>
+                <ul aria-label="Lines your team cancelled" className="divide-y rounded-lg border">
+                  {cancelled.map((r) => (
+                    <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 [overflow-wrap:anywhere]">
+                      <div className="flex min-w-0 flex-col gap-0.5">
+                        <AppLink href={`/clients/${client.id}/opportunities/${r.opportunity_id}`} className="font-medium">
+                          {r.business_name}
+                        </AppLink>
+                        <span className="meta">{earning.get(r.partner_id)}</span>
+                        <span className="meta">{`Cancelled: ${r.reason}`}</span>
+                      </div>
+                      <CatchUpButton clientId={client.id} referralId={r.id} label={`${earning.get(r.partner_id)}'s line for ${r.business_name}`} />
+                    </li>
+                  ))}
+                </ul>
+              </Collapsible>
+            )}
           </section>
         )}
 
@@ -219,7 +251,7 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
                       <span>
                         {total <= 0
                           ? "The approved lines add up to nothing to pay yet. They go in the next payout once more is earned."
-                          : `A payout needs the partner agreement with commission and a W-9, both signed by ${p.partner_users[0]?.email ?? "the person who signs in"}, and their taxpayer ID. `}
+                          : `A payout needs the partner agreement with commission and a W-9, both signed by ${firstPerson(p.partner_users)?.email ?? "the person who signs in"}, and the taxpayer ID they gave. `}
                         {total > 0 && (
                           <Link href={`/clients/${client.id}/funding/partners/${p.id}#documents`} className="font-medium underline underline-offset-2">
                             {`Open ${p.name}'s documents`}

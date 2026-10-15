@@ -678,7 +678,7 @@ const starterSchema = z.object({ client_id: recordId() });
  * and a failure part way leaves no template unchosen (the next press fills the rest).
  * ponytail: two presses at the same moment can both fill an empty slot; the button is disabled while it works.
  */
-export async function addPartnerStarterDocuments(input: { client_id: number }): Promise<ActionResult<Record<StarterKind, number>>> {
+export async function addPartnerStarterDocuments(input: { client_id: number }): Promise<ActionResult<Record<StarterKind, number> & { added: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(starterSchema, input);
     await requireClientAdmin(supabase, userId, data.client_id);
@@ -699,6 +699,7 @@ export async function addPartnerStarterDocuments(input: { client_id: number }): 
       w9: isLive(program.w9_template_id),
     };
     const admin = createAdminSupabase();
+    let added = 0; // Task 92-7: the message says when nothing was added
     for (const kind of STARTER_KINDS) {
       if (ids[kind] !== null) continue;
       const doc = await starterDocument(kind, program.name);
@@ -718,6 +719,7 @@ export async function addPartnerStarterDocuments(input: { client_id: number }): 
       });
       if (!saved.ok) return saved;
       ids[kind] = saved.data.template_id;
+      added++;
       const { error } = await supabase.rpc("partner_documents_save", {
         p_client_id: data.client_id,
         p_agreement_template_id: ids.agreement as number,
@@ -726,7 +728,7 @@ export async function addPartnerStarterDocuments(input: { client_id: number }): 
       });
       if (error) throw dbFailure(error, "choose the partner documents");
     }
-    return { ok: true, data: { agreement: ids.agreement!, unpaid_agreement: ids.unpaid_agreement!, w9: ids.w9! } };
+    return { ok: true, data: { agreement: ids.agreement!, unpaid_agreement: ids.unpaid_agreement!, w9: ids.w9!, added } };
   });
 }
 

@@ -193,9 +193,12 @@ test("send a sign-in link to all active partners", async () => {
   session.client = owner.client;
   expect(refused.ok).toBe(false);
 
+  // Task 92-7 (C60): an active partner with no one to sign in is counted, not skipped silently
+  const lonely = ok(await owner.client.rpc("partner_add", { p_client_id: clientId, p_name: `Nobody ${stamp}`, p_kind: "other", p_person_name: "Gone Person", p_email: `gone-${stamp}@example.test` }), "add") as { partner_id: number };
+  ok(await admin.from("partner_users").delete().eq("partner_id", lonely.partner_id).select("id"), "remove its person");
   const before = { dana: emailsTo(realEmail).length, b: emailsTo(bEmail).length, c: emailsTo(cEmail).length, d: emailsTo(dEmail).length };
   const sent = await sendAllPartnerSignInLinks({ client_id: clientId });
-  expect(sent).toEqual({ ok: true, data: { sent: 2, limited: 1, failed: 0, noSender: false } }); // Dana and B; D has 3; C is paused
+  expect(sent).toEqual({ ok: true, data: { sent: 2, limited: 1, failed: 0, noSender: false, noPerson: 1 } }); // Dana and B; D has 3; C is paused; Nobody has no one
   expect(JSON.stringify(sent)).not.toMatch(/@|Bulk|Lakeshore|Dana/);
   expect(emailsTo(realEmail)).toHaveLength(before.dana + 1);
   expect(emailsTo(bEmail)).toHaveLength(before.b + 1);

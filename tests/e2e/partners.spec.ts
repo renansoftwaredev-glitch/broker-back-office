@@ -18,6 +18,7 @@ const SHOTS_94B = "docs/screenshots/partners-94b"; // untracked: never staged
 const SHOTS_94C = "docs/screenshots/partners-94c"; // untracked: never staged
 const SHOTS_94D = "docs/screenshots/partners-94d"; // untracked: never staged
 const SHOTS_94E = "docs/screenshots/partners-94e"; // untracked: never staged
+const SHOTS_927 = "docs/screenshots/partners-92-7"; // untracked: never staged
 const MARCUS = "marcus@northgate.example.net";
 const PRIYA = "priya@meridianbooks.example.com";
 const MARIA = "maria@gonzalezlandscaping.example.com";
@@ -49,6 +50,11 @@ async function shot94d(page: Page, name: string) {
   mkdirSync(SHOTS_94D, { recursive: true });
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await page.screenshot({ path: `${SHOTS_94D}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
+}
+async function shot927(page: Page, name: string) {
+  mkdirSync(SHOTS_927, { recursive: true });
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.screenshot({ path: `${SHOTS_927}/${name}.png`, fullPage: true, animations: "disabled", style: "nextjs-portal { display: none !important; }" });
 }
 async function shot94e(page: Page, name: string) {
   mkdirSync(SHOTS_94E, { recursive: true });
@@ -292,6 +298,17 @@ test.describe.serial("partner portal", () => {
     await phone.getByRole("button", { name: "Send referral" }).click();
     await expect(phone.getByRole("list", { name: "Referrals" }).getByRole("listitem")).toHaveCount(2);
     await expect(phone.getByRole("list", { name: "Referrals" }).getByRole("listitem").filter({ hasText: "Ortega Plumbing" })).toContainText("Received");
+    // Task 92-7 (C38): the search is posted and kept in a cookie: the address never carries the name
+    await hydrated(phone);
+    await phone.getByRole("searchbox", { name: "Search by name or business" }).fill("Ortega");
+    await phone.getByRole("button", { name: "Search" }).click();
+    await expect(phone.getByRole("list", { name: "Referrals" }).getByRole("listitem")).toHaveCount(1);
+    expect(phone.url()).not.toMatch(/Ortega|q=/);
+    await expect(phone.getByRole("searchbox", { name: "Search by name or business" })).toHaveValue("Ortega");
+    await shot927(phone, "partner-referrals-search-390");
+    await phone.getByRole("searchbox", { name: "Search by name or business" }).fill("");
+    await phone.getByRole("button", { name: "Search" }).click();
+    await expect(phone.getByRole("list", { name: "Referrals" }).getByRole("listitem")).toHaveCount(2);
 
     // acceptance 9: the deal value never reaches the partner's pages; acceptance 4: nothing in the address widens the list
     await setDealValues(clientId, 7654321);
@@ -374,8 +391,13 @@ test.describe.serial("partner portal", () => {
     await expect(referrals.getByRole("listitem").filter({ hasText: "Gonzalez Landscaping" })).toContainText("Owner agreed to be contacted");
     await expect(referrals.getByRole("listitem").filter({ hasText: "Brightline Logistics" })).toContainText("Waiting for the owner to confirm"); // double opt-in (EN210)
     await expect(referrals.getByRole("listitem").filter({ hasText: "Ortega Plumbing" })).toContainText("Already a contact: no confirmation asked");
+    await expect(referrals.getByRole("listitem").filter({ hasText: "Ortega Plumbing" })).toContainText("For: Payroll"); // Task 92-7 (C59)
     await axe(page);
     await shot94b(page, "staff-partner-referrals-1440");
+    await shot927(page, "staff-partner-referrals-1440");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await shot927(page, "staff-partner-referrals-390");
+    await page.setViewportSize({ width: 1440, height: 900 });
     await page.setViewportSize({ width: 390, height: 844 });
     await fits(page, 390);
     await shot94b(page, "staff-partner-referrals-390");
@@ -587,7 +609,18 @@ test.describe.serial("partner portal", () => {
     await expect(toApprove).toContainText("Nothing to approve.");
     // fix round 1 (I2): the paid fee with no live line can be caught up, with a reason
     const missing = page.getByRole("region", { name: "Paid fees with no commission line" });
-    await expect(missing).toContainText("Harbor Street Bakery");
+    // Task 92-7 (C55): a line staff cancelled is set apart with its reason, folded away
+    await expect(missing.getByRole("list", { name: "Paid fees with no commission line" })).toHaveCount(0);
+    await missing.getByText("Lines your team cancelled (1)").click();
+    const cancelledLines = missing.getByRole("list", { name: "Lines your team cancelled" });
+    await expect(cancelledLines).toContainText("Harbor Street Bakery");
+    await expect(cancelledLines).toContainText("Cancelled: Entered by mistake");
+    await axe(page);
+    await shot927(page, "staff-commissions-cancelled-1440");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fits(page, 390);
+    await shot927(page, "staff-commissions-cancelled-390");
+    await page.setViewportSize({ width: 1440, height: 900 });
     await missing.getByRole("button", { name: "Add the line: Northgate Growth's line for Harbor Street Bakery" }).click();
     await missing.getByLabel("Why (only your team sees this)").fill("Cancelled by mistake");
     await shot94d(page, "staff-commissions-catch-up-1440");
@@ -711,7 +744,9 @@ test.describe.serial("partner portal", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await fits(page, 390);
     await shot94c(page, "staff-partner-documents-390");
+    await shot927(page, "staff-partner-documents-390");
     await page.setViewportSize({ width: 1440, height: 900 });
+    await shot927(page, "staff-partner-documents-1440");
     await documents.getByRole("button", { name: "Reveal the EIN" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Review").check();

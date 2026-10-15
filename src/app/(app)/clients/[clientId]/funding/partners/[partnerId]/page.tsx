@@ -8,20 +8,22 @@ import { AppLink } from "@/components/app-link";
 import { CopyLink } from "@/components/partners/copy-link";
 import { LineWord } from "@/components/partners/line-word";
 import { formatMoney } from "@/lib/money";
-import { lineName, onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
+import { firstPerson, lineName, onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
+import { staffConsentWords, staffReferralStage } from "@/lib/partners/referral-form";
 import { localDate } from "@/lib/time";
 import { appUrl } from "@/lib/app-url";
 import { partnerPath } from "@/lib/partners/auth";
 import { PageHeader } from "@/components/page-header";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
 import { formatDateTime } from "@/lib/format";
-import { canSendAgain, DOCUMENT_KINDS, DOCUMENT_WORDS, neededTemplate } from "@/lib/partners/documents";
+import { canSendAgain, DOCUMENT_KINDS, DOCUMENT_WORDS, neededTemplate, openOnOtherTemplate } from "@/lib/partners/documents";
 import { VALUE_LABELS } from "@/lib/vault/files";
 import { kindWord } from "@/lib/partners/auth";
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Partner" };
 
+const renderedAt = () => Date.now(); // read when the page is rendered, on every request
 const added = (iso: string, timeZone: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone }).format(new Date(iso));
 
 // One partner of a funding client's program (Task 94a; spec §5, mockup mock-partner-detail): the person who signs in, the partner's
@@ -36,7 +38,7 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
     getClientPowers(client.id),
     supabase
       .from("partners")
-      .select("id, code, name, kind, status, created_at, ref_code, earns_commission, contact_id, agreement_request_id, w9_request_id, partner_users(id, name, email, last_sign_in_at)")
+      .select("id, code, name, kind, status, created_at, ref_code, earns_commission, contact_id, tin_value_id, agreement_request_id, w9_request_id, partner_users(id, name, email, last_sign_in_at)")
       .eq("client_id", client.id)
       .eq("id", id)
       .maybeSingle(),
@@ -44,7 +46,7 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
     // the partner's referrals, newest first (Task 94b): staff see the deal's real stage; the partner sees only a word
     supabase
       .from("referrals")
-      .select("id, created_at, first_name, last_name, business_name, source, outcome, owner_consent_at, confirm_sent_at, funded_at, contact_id, opportunity_id, opportunities(name, pipeline_stages(name))")
+      .select("id, created_at, first_name, last_name, business_name, purpose, source, outcome, consent_version, owner_consent_at, confirm_sent_at, funded_at, contact_id, opportunity_id, opportunities(name, pipeline_stages(name))")
       .eq("client_id", client.id)
       .eq("partner_id", id)
       .order("created_at", { ascending: false })
@@ -61,19 +63,22 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
   const requestIds = [partner.agreement_request_id, earns ? partner.w9_request_id : null].filter((r): r is number => r !== null);
   const [requestRows, tinRows, contactRow, commission] = await Promise.all([
     requestIds.length > 0 ? supabase.from("signing_requests").select("id, status, created_at, signed_at, template_id, signing_signers(email, position)").eq("client_id", client.id).in("id", requestIds) : null,
-    partner.contact_id && earns
-      ? supabase.from("vault_values").select("id, kind, last4").eq("client_id", client.id).eq("contact_id", partner.contact_id).in("kind", ["ssn", "ein"]).is("disposed_at", null).order("updated_at", { ascending: false }).limit(1)
+    // Task 92-7 (92-6 carry): the taxpayer ID the partner gave (partners.tin_value_id), not any number in the contact's file
+    partner.contact_id && partner.tin_value_id && earns
+      ? supabase.from("vault_values").select("id, kind, last4").eq("client_id", client.id).eq("id", partner.tin_value_id).eq("contact_id", partner.contact_id).is("disposed_at", null).limit(1)
       : null,
-    // the stored signer's email: after a change of person the taxpayer ID on file is the former person's (Task 94d, 94c carry)
-    partner.contact_id && earns ? supabase.from("contacts").select("email").eq("client_id", client.id).eq("id", partner.contact_id).maybeSingle() : null,
+    // the stored contact's email: after a change of person the taxpayer ID on file is the former person's (Task 94d, 94c carry), and an open
+    // request to it waits while that email is the sign-in email (Task 92-7, C50)
+    partner.contact_id ? supabase.from("contacts").select("email").eq("client_id", client.id).eq("id", partner.contact_id).maybeSingle() : null,
     powers.money ? loadCommission(supabase, client.id, partner.id, localDate(new Date(), client.timezone).slice(0, 4)) : null,
   ]);
   const requests = requestRows ? rows(requestRows, "load the partner's documents") : [];
   const tin = tinRows ? (rows(tinRows, "load the taxpayer ID")[0] ?? null) : null;
-  const person = partner.partner_users[0] ?? null;
+  const person = firstPerson(partner.partner_users); // the lowest id, as the database reads it (C53)
   const paused = partner.status === "paused";
   const contact = contactRow ? row(contactRow, "load the partner's contact") : null;
   const formerPerson = !!tin && !!person && (contact?.email ?? "").toLowerCase() !== person.email;
+  const now = renderedAt(); // a referral of the last minutes is still being emailed (C41)
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -146,7 +151,12 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
                 const template = neededTemplate(kind, earns, programRow ?? null);
                 // fix round 2 (R2): also after a change of person, or when the signed one is not the version now needed (No to Yes)
                 const sendable = canSendAgain(
-                  request && { status: request.status, template_id: request.template_id, signerEmail: request.signing_signers.find((s) => s.position === 1)?.email ?? null },
+                  request && {
+                    status: request.status,
+                    template_id: request.template_id,
+                    signerEmail: request.signing_signers.find((s) => s.position === 1)?.email ?? null,
+                    contactEmail: contact?.email ?? null,
+                  },
                   template,
                   person?.email ?? null,
                 );
@@ -155,6 +165,9 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
                     <div className="flex min-w-0 flex-col gap-0.5">
                       <span className="font-medium">{DOCUMENT_WORDS[kind]}</span>
                       <span className="meta tabular-nums">{documentLine(request, client.timezone, !!template)}</span>
+                      {powers.admin && openOnOtherTemplate(request, template) && (
+                        <span className="meta">{`This one went from another template than the one ${partner.name} needs now. Void it on its page, then send the new one.`}</span>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
                       {request && (
@@ -234,10 +247,11 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
                         <span className="font-medium">{r.business_name}</span>
                       )}
                       <span className="meta">{`${r.first_name} ${r.last_name} · ${r.source === "link" ? "Sent their own details" : "Referred by the partner"} · ${added(r.created_at, client.timezone)}`}</span>
+                      <span className="meta">{`For: ${r.purpose}`}</span>
                     </div>
                     <div className="flex flex-col items-start gap-0.5 text-sm sm:items-end sm:text-right">
-                      <span>{referralStage(r)}</span>
-                      <span className="meta">{consentWords(r)}</span>
+                      <span>{staffReferralStage({ ...r, stage: r.opportunities?.pipeline_stages?.name ?? null })}</span>
+                      <span className="meta">{staffConsentWords(r, now)}</span>
                     </div>
                   </li>
                 ))}
@@ -248,21 +262,6 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
       </div>
     </div>
   );
-}
-
-// What staff read about where a referral stands: the deal's stage (staff may see it), or the claim's state.
-function referralStage(r: { outcome: string; funded_at: string | null; opportunities: { name: string; pipeline_stages: { name: string } | null } | null }): string {
-  if (r.outcome === "existing_contact") return "Already a contact: check it on Partners";
-  if (r.outcome === "claim_declined") return "Already a contact: no credit";
-  if (r.funded_at) return "Funded";
-  return r.opportunities?.pipeline_stages?.name ? `Stage: ${r.opportunities.pipeline_stages.name}` : "No deal";
-}
-
-// Whether the owner agreed to be contacted (double opt-in, EN210). A known contact is never emailed by a referral.
-function consentWords(r: { outcome: string; owner_consent_at: string | null; confirm_sent_at: string | null }): string {
-  if (r.owner_consent_at) return "Owner agreed to be contacted";
-  if (r.outcome !== "created") return "Already a contact: no confirmation asked";
-  return r.confirm_sent_at ? "Waiting for the owner to confirm" : "Confirmation email not sent";
 }
 
 const REQUEST_WORDS: Record<string, string> = {

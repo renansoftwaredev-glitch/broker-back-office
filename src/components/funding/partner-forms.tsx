@@ -285,11 +285,23 @@ export function SendLinkButton({ clientId, userId, email, paused }: { clientId: 
 }
 
 /** What "Send a sign-in link to all active partners" did, in counts only (never who). */
+/** What "Add the starter documents" says: what was added, or that nothing was (92-6 carry). */
+export function starterWords(added: number): string {
+  if (added === 0) return "Nothing was added: the partner documents already have a template each.";
+  if (added === 3 /* the agreement, its version without pay, the W-9 */) return "The starter agreements and W-9 were added as templates and chosen. Have your lawyer review them before you send them.";
+  return added === 1
+    ? "1 starter template was added and chosen. Have your lawyer review it before you send it."
+    : `${added} starter templates were added and chosen. Have your lawyer review them before you send them.`;
+}
+
 export function bulkWords(result: BulkLinks): string {
   if (result.noSender) return "No email went: connect an email account in Settings, Connections, then try again.";
   const words = [`Sent ${plural(result.sent, "sign-in link")}.`];
   if (result.limited) words.push(`${plural(result.limited, "partner")} already had 3 links that still work, so got no new one.`);
   if (result.failed) words.push(`${plural(result.failed, "email")} did not go. Try again in a few minutes.`);
+  // Task 92-7 (C60)
+  if (result.noPerson === 1) words.push("1 partner has no one to sign in, so got none: add a person on its page.");
+  else if (result.noPerson > 1) words.push(`${result.noPerson} partners have no one to sign in, so got none: add a person on their pages.`);
   return words.join(" ");
 }
 
@@ -626,7 +638,7 @@ export function PartnerDocumentsForm({ clientId, templates, current }: { clientI
     setStatus("");
     const made = await starter.submit(() => addPartnerStarterDocuments({ client_id: clientId }));
     if (made) {
-      setStatus("The starter agreements and W-9 were added as templates and chosen. Have your lawyer review them before you send them.");
+      setStatus(starterWords(made.added));
       router.refresh();
     }
   }
