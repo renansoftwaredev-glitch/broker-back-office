@@ -32,6 +32,9 @@ test("the description a team sees has long numbers masked and is at most 200 cha
   expect(m.description).not.toContain("4242 4242 4242 4242");
   expect(m.description!.length).toBeLessThanOrEqual(200);
   expect(mirrorOf(sub({}), null).description).toBeNull();
+  // the product's name when Stripe gives it (expanded), after the subscription's own words and the price's nickname
+  const named = { ...item(4_900, 1, 1_800_000_000), price: { ...item(4_900, 1, 1_800_000_000).price, product: { id: "prod_1", name: "Gold membership" } } };
+  expect(mirrorOf(sub({ items: { data: [named] } }), null).description).toBe("Gold membership");
 });
 
 test("only a subscription renewal at a provider that keeps the card is charged again; anything else gets its pay link", () => {

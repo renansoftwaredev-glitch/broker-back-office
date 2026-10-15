@@ -137,8 +137,8 @@ export const stripeProvider: PaymentProvider = {
     const stripe = stripeClient();
     const changed = await onAccount(() =>
       atPeriodEnd
-        ? stripe.subscriptions.update(providerSubscriptionId, { cancel_at_period_end: true }, { stripeAccount: account, idempotencyKey: `${key}:cancel` })
-        : stripe.subscriptions.cancel(providerSubscriptionId, {}, { stripeAccount: account }),
+        ? stripe.subscriptions.update(providerSubscriptionId, { cancel_at_period_end: true, expand: PLAN_EXPAND }, { stripeAccount: account, idempotencyKey: `${key}:cancel` })
+        : stripe.subscriptions.cancel(providerSubscriptionId, { expand: PLAN_EXPAND }, { stripeAccount: account }),
     );
     return mirrorOf(changed, null);
   },
@@ -181,9 +181,11 @@ const isoOf = (seconds: number | null | undefined) => (typeof seconds === "numbe
 /**
  * A Stripe subscription as Trifecta mirrors it (Task 37): the amount is each item's unit amount times its quantity, in cents; the interval
  * is the first item's; the next charge is the earliest item's current_period_end (on the items since API version 2025-03-31.basil). A
- * status Stripe adds later is STRIPE_UNKNOWN_STATUS. The description is the subscription's own, else its first price's nickname, with long
- * numbers masked (the team sees it).
+ * status Stripe adds later is STRIPE_UNKNOWN_STATUS. The description is the subscription's own, else its first price's nickname, else its
+ * product's name, with long numbers masked (the team sees it).
  */
+// The first item's product, so the plan has its product's name (4 levels, Stripe's expand limit).
+const PLAN_EXPAND = ["items.data.price.product"];
 export function mirrorOf(sub: Stripe.Subscription, email: string | null): ProviderSubscription {
   const items = sub.items?.data ?? [];
   const first = items[0];
@@ -191,7 +193,9 @@ export function mirrorOf(sub: Stripe.Subscription, email: string | null): Provid
   const status = SUB_STATUS[sub.status];
   if (!status) throw new ProviderError("STRIPE_UNKNOWN_STATUS", 400, false, null);
   const ends = items.map((item) => item.current_period_end).filter((value): value is number => typeof value === "number");
-  const words = (sub.description ?? first?.price?.nickname ?? "").trim();
+  const product = first?.price?.product;
+  const productName = product && typeof product === "object" && !product.deleted ? product.name : null; // read with expand (PLAN_EXPAND)
+  const words = (sub.description ?? first?.price?.nickname ?? productName ?? "").trim();
   return {
     providerSubscriptionId: sub.id,
     customerId: idOf(sub.customer),
@@ -260,7 +264,7 @@ export async function connectEffects(stripe: Stripe, event: Stripe.Event, accoun
       case "customer.subscription.deleted":
       case "customer.subscription.paused":
       case "customer.subscription.resumed": {
-        const sub = await stripe.subscriptions.retrieve(id, {}, opts);
+        const sub = await stripe.subscriptions.retrieve(id, { expand: PLAN_EXPAND }, opts);
         if (!SUB_STATUS[sub.status]) return NOTHING;
         const customerId = idOf(sub.customer);
         const customer = customerId ? await stripe.customers.retrieve(customerId, {}, opts) : null;
