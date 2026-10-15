@@ -203,6 +203,9 @@ insert into invoices (client_id, contact_id, provider, status, total_cents) sele
 insert into payments (client_id, invoice_id, provider, provider_payment_id, amount_cents, status) select client_id, id, 'manual', 'm' || id, 100, 'succeeded' from invoices;
 insert into coupons (client_id, code, kind, value) select id, 'C' || id, 'fixed', 100 from clients;
 insert into coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) select i.client_id, k.id, i.contact_id, i.id from invoices i join coupons k on k.client_id = i.client_id;
+insert into recurring_invoices (client_id, contact_id, description, lines, money, frequency, interval, anchor_on, next_issue_on)
+  select distinct on (client_id) client_id, id, 'Lawn care', '[{"description": "Lawn care", "quantity": 1, "unit_cents": 100, "taxable": false}]', '{}',
+         'monthly', 1, current_date, current_date + 30 from contacts order by client_id, id;
 insert into invoice_items (client_id, name, unit_cents) select id, 'Item', 100 from clients;
 -- webhooks in (Task 11): an inbound endpoint per client
 insert into webhook_endpoints (client_id, direction, name, public_id) select id, 'in', 'Hook', rpad('access' || name, 24, 'x') from clients;
