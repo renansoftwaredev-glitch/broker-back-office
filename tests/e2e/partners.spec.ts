@@ -543,6 +543,13 @@ test.describe.serial("partner portal", () => {
     await rate.getByRole("textbox", { name: "Percent" }).fill("10");
     await rate.getByRole("button", { name: "Save rate" }).click();
     await expect(rate).toContainText("Now: 10% of the fee");
+    // fix round 1 (m2): the partner's Earnings before anything is earned
+    await phone.setViewportSize({ width: 390, height: 844 });
+    await phone.goto(`/partners/${code}/earnings`);
+    await expect(phone.getByText("No earnings yet")).toBeVisible();
+    await axe(phone);
+    await fits(phone, 390);
+    await shot94d(phone, "partner-earnings-empty-390");
     await seedPaidReferralFee(clientId, "Northgate Growth", "Harbor Street Bakery", 2_500_000, 98_765_432); // a $2,500.00 fee
     await page.reload();
     await hydrated(page);
@@ -556,12 +563,46 @@ test.describe.serial("partner portal", () => {
     await fits(page, 390);
     await shot94d(page, "staff-commissions-to-approve-390");
     await page.setViewportSize({ width: 1440, height: 900 });
+    // fix round 1 (I3): cancelling asks why and says what changes; Keep it changes nothing
+    await line.getByRole("button", { name: "Cancel line: Northgate Growth's line for Harbor Street Bakery" }).click();
+    await expect(line).toContainText("Cancel Northgate Growth's line for Harbor Street Bakery of $250.00? The partner sees it as Cancelled");
+    await expect(line.getByLabel("Why (only your team sees this)")).toBeFocused();
+    await line.getByRole("button", { name: "Keep it" }).click();
+    await expect(line.getByRole("button", { name: "Cancel line: Northgate Growth's line for Harbor Street Bakery" })).toBeFocused();
+    await line.getByRole("button", { name: "Cancel line: Northgate Growth's line for Harbor Street Bakery" }).click();
+    await line.getByLabel("Why (only your team sees this)").fill("Entered by mistake");
+    await axe(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fits(page, 390);
+    await shot94d(page, "staff-commissions-cancel-390");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await shot94d(page, "staff-commissions-cancel-1440");
+    await line.getByRole("button", { name: "Cancel the line" }).click();
+    await expect(toApprove).toContainText("Nothing to approve.");
+    // fix round 1 (I2): the paid fee with no live line can be caught up, with a reason
+    const missing = page.getByRole("region", { name: "Paid fees with no commission line" });
+    await expect(missing).toContainText("Harbor Street Bakery");
+    await missing.getByRole("button", { name: "Add the line: Northgate Growth's line for Harbor Street Bakery" }).click();
+    await missing.getByLabel("Why (only your team sees this)").fill("Cancelled by mistake");
+    await shot94d(page, "staff-commissions-catch-up-1440");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fits(page, 390);
+    await shot94d(page, "staff-commissions-catch-up-390");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await missing.getByRole("button", { name: "Add the line", exact: true }).click();
+    await expect(missing).toHaveCount(0);
+    await expect(line).toContainText("Why: Cancelled by mistake");
+    await expect(line).toContainText("$250.00");
     await line.getByRole("button", { name: "Approve Northgate Growth's line for Harbor Street Bakery" }).click();
     await expect(toApprove).toContainText("Nothing to approve.");
     const ready = page.getByRole("region", { name: "Ready to pay" });
     await expect(ready).toContainText("Ready for payouts");
     await axe(page);
     await shot94d(page, "staff-commissions-ready-1440");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fits(page, 390);
+    await shot94d(page, "staff-commissions-ready-390");
+    await page.setViewportSize({ width: 1440, height: 900 });
     const payout = ready.getByRole("form", { name: "Record a payout to Northgate Growth" });
     await payout.getByLabel("How").selectOption({ label: "Check" });
     await payout.getByLabel("Reference (optional)").fill("Check 1042");
@@ -571,6 +612,24 @@ test.describe.serial("partner portal", () => {
     const payouts = page.getByRole("region", { name: "Payouts" });
     await expect(payouts.getByRole("listitem").filter({ hasText: "Northgate Growth" })).toContainText("Check 1042");
     await expect(payouts).toContainText("$250.00");
+    // fix round 1 (I1): a payout recorded by mistake is voided with a reason; its line is ready to pay again
+    const recorded = payouts.getByRole("listitem").filter({ hasText: "Check 1042" });
+    await recorded.getByRole("button", { name: "Void payout: $250.00 payout to Northgate Growth" }).click();
+    await recorded.getByLabel("Why (only your team sees this)").fill("The check bounced");
+    await shot94d(page, "staff-commissions-void-1440");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fits(page, 390);
+    await shot94d(page, "staff-commissions-void-390");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await recorded.getByRole("button", { name: "Void the payout" }).click();
+    await expect(recorded).toContainText("Voided");
+    await expect(recorded).toContainText("The check bounced");
+    await expect(payouts).toContainText(`Paid in ${new Date().getFullYear()}: $0.00`);
+    await expect(ready).toContainText("Ready for payouts");
+    await ready.getByRole("form", { name: "Record a payout to Northgate Growth" }).getByLabel("Reference (optional)").fill("Check 1043");
+    await ready.getByRole("button", { name: "Record payout of $250.00" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Payout of" })).toHaveText("Payout of $250.00 to Northgate Growth recorded.");
+    await expect(payouts).toContainText(`Paid in ${new Date().getFullYear()}: $250.00`);
     await axe(page);
     await shot94d(page, "staff-commissions-paid-1440");
     await page.setViewportSize({ width: 390, height: 844 });
@@ -591,9 +650,10 @@ test.describe.serial("partner portal", () => {
     await expect(statement).toContainText("Harbor Street Bakery");
     await expect(statement).toContainText("$250.00");
     await expect(statement).toContainText("Paid");
-    await expect(phone.getByRole("region", { name: "Payments to you" })).toContainText("Check");
+    await expect(phone.getByRole("region", { name: "Payments to you" }).getByRole("listitem")).toHaveCount(1); // the voided payout is not shown
+    await expect(statement).toContainText("Cancelled");
     const earningsText = await phone.locator("main").innerText();
-    expect(earningsText).not.toMatch(/%|\bfees?\b|\brates?\b|\bbase\b|2,500|25,000|987,654|Check 1042/i); // EN182: never the rate, the fee, its base, the deal value or the reference
+    expect(earningsText).not.toMatch(/%|\bfees?\b|\brates?\b|\bbase\b|2,500|25,000|987,654|Check 104|bounced|mistake/i); // EN182: never the rate, the fee, its base, the deal value or the reference
     await axe(phone);
     await fits(phone, 390);
     await shot94d(phone, "partner-earnings-390");
@@ -603,7 +663,7 @@ test.describe.serial("partner portal", () => {
     expect(csv.headers()["content-type"]).toContain("text/csv");
     const csvText = await csv.text();
     expect(csvText).toContain("Harbor Street Bakery,250.00,Paid,");
-    expect(csvText).not.toMatch(/fee|rate|base|2500|25000|98765432|Check 1042/i);
+    expect(csvText).not.toMatch(/fee|rate|base|2500|25000|98765432|Check 104|bounced|mistake/i);
     await context.close();
 
     // staff: the partner's Commission card, and the Documents column on Partners
@@ -612,7 +672,15 @@ test.describe.serial("partner portal", () => {
     const card = page.getByRole("region", { name: "Commission" });
     await expect(card).toContainText("Rate: 10% of the fee (the program rate)");
     await expect(card).toContainText("Payouts can be recorded.");
-    await expect(card.getByRole("listitem").filter({ hasText: "Harbor Street Bakery" })).toContainText("Paid");
+    await expect(card.getByRole("listitem").filter({ hasText: "Harbor Street Bakery" }).first()).toContainText("Paid");
+    // fix round 1 (I2): a plus or minus adjustment with a reason only staff see
+    await card.getByText("Add an adjustment").click();
+    await card.getByRole("textbox", { name: "Amount in dollars" }).fill("50");
+    await card.getByRole("textbox", { name: "Why (only your team sees this)" }).fill("Bonus for the first referral");
+    await card.getByRole("button", { name: "Add the adjustment" }).click();
+    await expect(card.getByRole("status")).toHaveText("Adjustment added. Approve it on Commissions.");
+    await expect(card).toContainText("Waiting to be paid: $50.00");
+    await expect(card.getByRole("listitem").filter({ hasText: "Adjustment" })).toContainText("Why: Bonus for the first referral");
     await axe(page);
     await shot94d(page, "staff-partner-commission-1440");
     await page.setViewportSize({ width: 390, height: 844 });

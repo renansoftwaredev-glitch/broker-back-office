@@ -4,7 +4,7 @@ import { csvCell } from "@/lib/payments/invoice-list";
 // Partner commissions and payouts (Task 94d; spec §11): the words staff and partners read, and the two spreadsheets. Partners read amounts
 // and words only (EN182): never a rate, a fee, a base, a deal value or a payout's reference. Client-safe (no server imports).
 
-export type LineKind = "earned" | "reversal";
+export type LineKind = "earned" | "reversal" | "adjustment";
 export type LineStatus = "pending" | "approved" | "paid" | "void";
 export type OnFile = { agreement: boolean; w9: boolean; tin: boolean };
 
@@ -29,6 +29,9 @@ export function lineWord(line: { kind: string; status: string }, who: "partner" 
   return (who === "partner" ? PARTNER_WORDS : STAFF_WORDS)[status] ?? line.status;
 }
 
+/** What a line is about: the business the partner typed, or "Adjustment" (fix round 1, I2: never its reason). */
+export const lineName = (line: { kind: string; business: string | null }): string => (line.kind === "adjustment" || !line.business ? "Adjustment" : line.business);
+
 /** A rate in words, for staff (partners never see it). */
 export function rateWords(rule: { kind: string; rate_bp: number | null; flat_cents: number | null } | null): string {
   if (!rule) return "No rate set";
@@ -50,14 +53,14 @@ const amount = (cents: number) => ({ raw: (cents < 0 ? "-" : "") + (Math.abs(cen
 const csv = (rows: (string | number | null | { raw: string })[][]) =>
   rows.map((row) => row.map((v) => (v !== null && typeof v === "object" ? v.raw : csvCell(v))).join(",")).join("\r\n") + "\r\n";
 
-export type EarningsLine = { date: string; business: string; kind: string; amount_cents: number; status: string; paid_on: string | null };
+export type EarningsLine = { date: string; business: string | null; kind: string; amount_cents: number; status: string; paid_on: string | null };
 
 /** The partner's statement: one row per line and a total of the lines not cancelled. */
 export function earningsCsv(lines: EarningsLine[]): string {
   const total = lines.filter((l) => l.status !== "void").reduce((sum, l) => sum + l.amount_cents, 0);
   return csv([
     ["Date", "Business", "Amount", "Status", "Paid on"],
-    ...lines.map((l) => [l.date, l.business, amount(l.amount_cents), lineWord(l, "partner"), l.paid_on ?? ""]),
+    ...lines.map((l) => [l.date, lineName(l), amount(l.amount_cents), lineWord(l, "partner"), l.paid_on ?? ""]),
     ["Total", "", amount(total), "", ""],
   ]);
 }

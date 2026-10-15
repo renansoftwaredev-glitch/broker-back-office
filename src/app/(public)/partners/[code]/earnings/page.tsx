@@ -8,7 +8,7 @@ import { control } from "@/components/text-field";
 import { buttonVariants } from "@/components/ui/button";
 import { formatMoney } from "@/lib/money";
 import { partnerPath } from "@/lib/partners/auth";
-import { methodWord } from "@/lib/partners/commissions";
+import { lineName, methodWord } from "@/lib/partners/commissions";
 import { partnerEarnings, statementMonth } from "@/lib/partners/earnings";
 import { cookieToken, programByCode, readSession, signInPath } from "@/lib/partners/portal";
 import { localDate } from "@/lib/time";
@@ -129,7 +129,7 @@ export default async function EarningsPage({ params, searchParams }: PageProps<"
                   <tr key={i}>
                     <td className="whitespace-nowrap text-muted-foreground tabular-nums">{day(l.date)}</td>
                     <th scope="row" className="font-medium">
-                      {l.business}
+                      {lineName(l)}
                     </th>
                     <td>
                       <span className="inline-flex flex-wrap items-center gap-2">
@@ -146,7 +146,7 @@ export default async function EarningsPage({ params, searchParams }: PageProps<"
               {earnings.lines.map((l, i) => (
                 <li key={i} className="flex flex-col gap-1.5 px-4 py-3">
                   <div className="flex items-start justify-between gap-3">
-                    <span className="min-w-0 font-medium">{l.business}</span>
+                    <span className="min-w-0 font-medium">{lineName(l)}</span>
                     <span className={`font-medium whitespace-nowrap tabular-nums ${l.amount_cents < 0 ? "text-destructive" : ""}`}>{formatMoney(l.amount_cents)}</span>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2">

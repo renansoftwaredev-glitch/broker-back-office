@@ -1,14 +1,14 @@
 import { notFound } from "next/navigation";
 import { Collapsible } from "@/components/collapsible";
 import { Details, Section } from "@/components/contact-sections";
-import { ClearRuleButton, RuleForm } from "@/components/funding/commission-forms";
+import { AdjustForm, ClearRuleButton, RuleForm } from "@/components/funding/commission-forms";
 import { CommissionForm, PartnerDetailsForm, PersonForm, SendDocumentButton, SendLinkButton, StatusButton, TinReveal } from "@/components/funding/partner-forms";
 import { PartnerStatus } from "@/components/funding/partner-list";
 import { AppLink } from "@/components/app-link";
 import { CopyLink } from "@/components/partners/copy-link";
 import { LineWord } from "@/components/partners/line-word";
 import { formatMoney } from "@/lib/money";
-import { onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
+import { lineName, onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
 import { localDate } from "@/lib/time";
 import { appUrl } from "@/lib/app-url";
 import { partnerPath } from "@/lib/partners/auth";
@@ -291,18 +291,20 @@ function documentLine(
 }
 
 // The partner's commission (Task 94d; mockup mock-staff-partner-commission), for money holders: its rate (its own or the program's), what a
-// payout still needs, what it is owed and was paid this year, and its newest lines.
+// payout still needs, what it is owed (every open line: fix round 1, m1) and was paid this year (voided payouts left out, I1), its newest
+// lines with their staff-only reasons, and an adjustment form.
 async function loadCommission(supabase: Awaited<ReturnType<typeof createServerSupabase>>, clientId: number, partnerId: number, year: string) {
-  const [rules, lines, paid, onFile] = await Promise.all([
+  const [rules, lines, open, paid, onFile] = await Promise.all([
     supabase.from("commission_rules").select("partner_id, kind, rate_bp, flat_cents").eq("client_id", clientId).or(`partner_id.is.null,partner_id.eq.${partnerId}`),
     supabase
       .from("commission_lines")
-      .select("id, created_at, kind, amount_cents, status, opportunity_id, referrals(business_name)")
+      .select("id, created_at, kind, amount_cents, status, note, void_reason, opportunity_id, referrals(business_name)")
       .eq("client_id", clientId)
       .eq("partner_id", partnerId)
       .order("created_at", { ascending: false })
       .limit(50),
-    supabase.from("payouts").select("total_cents").eq("client_id", clientId).eq("partner_id", partnerId).gte("paid_on", `${year}-01-01`).lte("paid_on", `${year}-12-31`),
+    supabase.from("commission_lines").select("amount_cents").eq("client_id", clientId).eq("partner_id", partnerId).in("status", ["pending", "approved"]).limit(10000),
+    supabase.from("payouts").select("total_cents").eq("client_id", clientId).eq("partner_id", partnerId).is("voided_at", null).gte("paid_on", `${year}-01-01`).lte("paid_on", `${year}-12-31`),
     supabase.rpc("partner_documents_on_file", { p_client_id: clientId }),
   ]);
   const ruleList = rows(rules, "load the rates");
@@ -310,6 +312,7 @@ async function loadCommission(supabase: Awaited<ReturnType<typeof createServerSu
     own: ruleList.find((r) => r.partner_id === partnerId) ?? null,
     program: ruleList.find((r) => r.partner_id === null) ?? null,
     lines: rows(lines, "load the partner's commission"),
+    owed: rows(open, "load the partner's open lines").reduce((s, l) => s + l.amount_cents, 0),
     paidYear: rows(paid, "load the partner's payouts").reduce((s, p) => s + p.total_cents, 0),
     year,
     onFile: rows(onFile, "load the partner's documents").find((f) => f.partner_id === partnerId) as OnFile | undefined,
@@ -320,17 +323,16 @@ function CommissionSection({
   clientId,
   partner,
   earns,
-
   timeZone,
   own,
   program,
   lines,
+  owed,
   paidYear,
   year,
   onFile,
 }: Awaited<ReturnType<typeof loadCommission>> & { clientId: number; partner: { id: number; name: string }; earns: boolean; timeZone: string }) {
   const docs = onFileWords(onFile, earns);
-  const owed = lines.filter((l) => l.status === "pending" || l.status === "approved").reduce((s, l) => s + l.amount_cents, 0);
   return (
     <Section id="commission" title="Commission">
       {!earns ? (
@@ -351,6 +353,9 @@ function CommissionSection({
               <RuleForm clientId={clientId} partnerId={partner.id} rule={own} />
             </Collapsible>
             {own && <ClearRuleButton clientId={clientId} partnerId={partner.id} />}
+            <Collapsible title="Add an adjustment" flat>
+              <AdjustForm clientId={clientId} partnerId={partner.id} />
+            </Collapsible>
           </div>
         </>
       )}
@@ -361,12 +366,14 @@ function CommissionSection({
               <div className="flex min-w-0 flex-col gap-0.5">
                 {l.opportunity_id ? (
                   <AppLink href={`/clients/${clientId}/opportunities/${l.opportunity_id}`} className="font-medium">
-                    {l.referrals?.business_name ?? "A referral"}
+                    {lineName({ kind: l.kind, business: l.referrals?.business_name ?? null })}
                   </AppLink>
                 ) : (
-                  <span className="font-medium">{l.referrals?.business_name ?? "A referral"}</span>
+                  <span className="font-medium">{lineName({ kind: l.kind, business: l.referrals?.business_name ?? null })}</span>
                 )}
                 <span className="meta tabular-nums">{added(l.created_at, timeZone)}</span>
+                {l.note && <span className="meta">{`Why: ${l.note}`}</span>}
+                {l.status === "void" && l.void_reason && <span className="meta">{`Cancelled: ${l.void_reason}`}</span>}
               </div>
               <div className="flex items-center gap-3">
                 <LineWord line={l} who="staff" />

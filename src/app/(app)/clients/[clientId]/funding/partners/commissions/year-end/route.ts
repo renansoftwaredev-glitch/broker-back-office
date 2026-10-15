@@ -2,7 +2,7 @@ import { positiveInt } from "@/lib/ids";
 import { yearEndCsv } from "@/lib/partners/commissions";
 import { createServerSupabase } from "@/lib/supabase/server";
 
-// The year-end payout report (Task 94d; spec §11.4): the total paid to each partner in ?year=YYYY (paid_on), the number of payouts, and
+// The year-end payout report (Task 94d; spec §11.4): the total paid to each partner in ?year=YYYY (paid_on; voided payouts left out), the number of payouts, and
 // whether a taxpayer ID is on file for the person who signs in now (never a digit of it). The member's own session: money holders only
 // (the payouts' policy; anyone else gets 403), never cached.
 const reply = (status: number, text: string) => new Response(text, { status, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
@@ -18,7 +18,7 @@ export async function GET(request: Request, { params }: RouteContext<"/clients/[
   if (powersError) return reply(500, "Could not make the report. Please try again.");
   if (!powers?.[0]?.money) return reply(403, "Only owners, admins and staff with the money permission see partner payouts.");
   const [payoutRows, partnerRows, onFileRows] = await Promise.all([
-    supabase.from("payouts").select("partner_id, total_cents").eq("client_id", clientId).gte("paid_on", `${year}-01-01`).lte("paid_on", `${year}-12-31`).limit(10000),
+    supabase.from("payouts").select("partner_id, total_cents").eq("client_id", clientId).is("voided_at", null).gte("paid_on", `${year}-01-01`).lte("paid_on", `${year}-12-31`).limit(10000),
     supabase.from("partners").select("id, name, code").eq("client_id", clientId),
     supabase.rpc("partner_documents_on_file", { p_client_id: clientId }),
   ]);

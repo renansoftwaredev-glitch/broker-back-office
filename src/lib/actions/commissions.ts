@@ -61,14 +61,77 @@ export async function clearCommissionRule(input: z.input<typeof partnerSchema>):
   });
 }
 
-const lineSchema = z.object({ client_id: recordId(), id: recordId(), approve: z.boolean() });
+// A staff-only reason (fix round 1): never shown to the partner; the database refuses a sensitive number (CR020)
+const reason = (message: string) =>
+  z
+    .string()
+    .trim()
+    .min(1, message)
+    .max(500, "Use at most 500 characters")
+    .refine((t) => !/[\u0000-\u001f\u007f]/.test(t), "Use letters, numbers and punctuation only");
 
-/** Approves a line waiting for approval, or cancels one not yet paid. */
-export async function decideCommissionLine(input: z.input<typeof lineSchema>): Promise<ActionResult<{ id: number }>> {
+const lineSchema = z.object({ client_id: recordId(), id: recordId() });
+
+/** Approves a line waiting for approval. */
+export async function approveCommissionLine(input: z.input<typeof lineSchema>): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(lineSchema, input);
-    const { error } = await supabase.rpc(data.approve ? "commission_line_approve" : "commission_line_void", { p_client_id: data.client_id, p_line_id: data.id });
-    if (error) throw failure(error, data.approve ? "approve the line" : "cancel the line");
+    const { error } = await supabase.rpc("commission_line_approve", { p_client_id: data.client_id, p_line_id: data.id });
+    if (error) throw failure(error, "approve the line");
+    return { ok: true, data: { id: data.id } };
+  });
+}
+
+const cancelSchema = lineSchema.extend({ reason: reason("Say why the line is cancelled") });
+
+/** Cancels a line not yet paid, with the reason (I3). */
+export async function cancelCommissionLine(input: z.input<typeof cancelSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(cancelSchema, input);
+    const { error } = await supabase.rpc("commission_line_void", { p_client_id: data.client_id, p_line_id: data.id, p_reason: data.reason });
+    if (error) throw failure(error, "cancel the line");
+    return { ok: true, data: { id: data.id } };
+  });
+}
+
+const catchUpSchema = z.object({ client_id: recordId(), referral_id: recordId(), reason: reason("Say why the line is added") });
+
+/** The earned line of a referral whose fee is already paid (a claim credited later, or Earns commission switched on later). */
+export async function catchUpCommissionLine(input: z.input<typeof catchUpSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(catchUpSchema, input);
+    const { data: id, error } = await supabase.rpc("commission_line_catch_up", { p_client_id: data.client_id, p_referral_id: data.referral_id, p_reason: data.reason });
+    if (error) throw failure(error, "add the line");
+    return { ok: true, data: { id: id as number } };
+  });
+}
+
+const adjustSchema = z
+  .object({ client_id: recordId(), partner_id: recordId(), direction: z.enum(["add", "take"], { error: "Choose add or take off" }), amount: z.string().trim(), reason: reason("Say why") })
+  .transform((v, ctx) => {
+    const cents = typedCents(v.amount);
+    if (cents === null || cents < 1 || cents > MAX_VALUE_CENTS) ctx.issues.push({ code: "custom", path: ["amount"], message: "Enter an amount above zero, like 50 or 50.00", input: v.amount });
+    return { ...v, cents: (v.direction === "take" ? -1 : 1) * (cents ?? 0) };
+  });
+
+/** A plus or minus adjustment to what a partner earns, with its reason (pending approval). */
+export async function adjustCommission(input: z.input<typeof adjustSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(adjustSchema, input);
+    const { data: id, error } = await supabase.rpc("commission_line_adjust", { p_client_id: data.client_id, p_partner_id: data.partner_id, p_amount_cents: data.cents, p_reason: data.reason });
+    if (error) throw failure(error, "add the adjustment");
+    return { ok: true, data: { id: id as number } };
+  });
+}
+
+const voidPayoutSchema = z.object({ client_id: recordId(), id: recordId(), reason: reason("Say why the payout is voided") });
+
+/** Voids a recorded payout (I1): it stays, marked voided, and its lines are approved again. */
+export async function voidPayout(input: z.input<typeof voidPayoutSchema>): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(voidPayoutSchema, input);
+    const { error } = await supabase.rpc("payout_void", { p_client_id: data.client_id, p_payout_id: data.id, p_reason: data.reason });
+    if (error) throw failure(error, "void the payout");
     return { ok: true, data: { id: data.id } };
   });
 }

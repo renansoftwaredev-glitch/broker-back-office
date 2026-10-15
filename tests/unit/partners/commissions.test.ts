@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { earningsCsv, lineWord, onFileWords, PAYOUT_METHODS, rateWords, yearEndCsv } from "@/lib/partners/commissions";
+import { earningsCsv, lineName, lineWord, onFileWords, PAYOUT_METHODS, rateWords, yearEndCsv } from "@/lib/partners/commissions";
 
 // Task 94d: the words and spreadsheets of partner commissions. Partners read amounts and words only (EN182): never a rate, a fee, a base,
 // a deal value or a payout's reference.
@@ -13,6 +13,10 @@ test("a line reads one word, for the partner and for staff", () => {
   expect(lineWord({ kind: "reversal", status: "pending" }, "partner")).toBe("Reversed");
   expect(lineWord({ kind: "reversal", status: "pending" }, "staff")).toBe("Reversal to approve");
   expect(lineWord({ kind: "reversal", status: "void" }, "partner")).toBe("Cancelled");
+  // fix round 1 (I2): an adjustment reads its status like any line; its name is "Adjustment" (lineName)
+  expect(lineWord({ kind: "adjustment", status: "pending" }, "partner")).toBe("In review");
+  expect(lineName({ kind: "adjustment", business: null })).toBe("Adjustment");
+  expect(lineName({ kind: "earned", business: "Harbor Street Bakery" })).toBe("Harbor Street Bakery");
 });
 
 test("a rate in words, for staff only", () => {
@@ -40,10 +44,11 @@ test("the partner's statement is dates, businesses, amounts and words, with a to
     { date: "2026-10-12", business: "=Ridgeline, Auto", kind: "earned", amount_cents: 30000, status: "pending", paid_on: null },
     { date: "2026-10-01", business: "Bayview", kind: "reversal", amount_cents: -30000, status: "approved", paid_on: null },
     { date: "2026-09-20", business: "Westfield", kind: "earned", amount_cents: 42000, status: "paid", paid_on: "2026-10-01" },
+    { date: "2026-09-18", business: null, kind: "adjustment", amount_cents: -2000, status: "approved", paid_on: null },
   ]);
   expect(csv).toBe(
-    'Date,Business,Amount,Status,Paid on\r\n2026-10-12,"\'=Ridgeline, Auto",300.00,In review,\r\n2026-10-01,Bayview,-300.00,Reversed,\r\n2026-09-20,Westfield,420.00,Paid,2026-10-01\r\n' +
-      "Total,,420.00,,\r\n",
+    'Date,Business,Amount,Status,Paid on\r\n2026-10-12,"\'=Ridgeline, Auto",300.00,In review,\r\n2026-10-01,Bayview,-300.00,Reversed,\r\n2026-09-20,Westfield,420.00,Paid,2026-10-01\r\n2026-09-18,Adjustment,-20.00,Approved,\r\n' +
+      "Total,,400.00,,\r\n",
   );
   expect(csv).not.toMatch(/rate|fee|base|value/i);
 });

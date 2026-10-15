@@ -2,7 +2,7 @@ import { CircleCheck, Download, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
-import { LineButtons, PayoutForm, RuleForm } from "@/components/funding/commission-forms";
+import { CatchUpButton, LineButtons, PayoutForm, RuleForm, VoidPayoutButton } from "@/components/funding/commission-forms";
 import { LineWord } from "@/components/partners/line-word";
 import { PageHeader } from "@/components/page-header";
 import { buttonVariants } from "@/components/ui/button";
@@ -10,7 +10,7 @@ import { control } from "@/components/text-field";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
 import { plural } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
-import { methodWord, onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
+import { lineName, methodWord, onFileWords, type OnFile, rateWords } from "@/lib/partners/commissions";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
 
@@ -39,19 +39,30 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
   const supabase = await createServerSupabase();
   const today = localDate(new Date(), client.timezone);
   const year = today.slice(0, 4);
-  const [ruleRow, lineRows, partnerRows, onFileRows, payoutRows, yearRows] = await Promise.all([
+  const [ruleRow, lineRows, partnerRows, onFileRows, payoutRows, yearRows, referralRows, feeRows, liveRows] = await Promise.all([
     supabase.from("commission_rules").select("kind, rate_bp, flat_cents").eq("client_id", client.id).is("partner_id", null).maybeSingle(),
     supabase
       .from("commission_lines")
-      .select("id, created_at, kind, amount_cents, status, partner_id, opportunity_id, partners(name), referrals(business_name)")
+      .select("id, created_at, kind, amount_cents, status, note, partner_id, opportunity_id, partners(name), referrals(business_name)")
       .eq("client_id", client.id)
       .in("status", ["pending", "approved"])
       .order("created_at")
       .limit(500),
     supabase.from("partners").select("id, name, earns_commission, partner_users(email)").eq("client_id", client.id).order("name"),
     supabase.rpc("partner_documents_on_file", { p_client_id: client.id }),
-    supabase.from("payouts").select("id, paid_on, method, reference, total_cents, partners(name), commission_lines(count)").eq("client_id", client.id).order("paid_on", { ascending: false }).order("id", { ascending: false }).limit(50),
-    supabase.from("payouts").select("total_cents").eq("client_id", client.id).gte("paid_on", `${year}-01-01`).lte("paid_on", `${year}-12-31`),
+    supabase
+      .from("payouts")
+      .select("id, paid_on, method, reference, total_cents, voided_at, void_reason, partners(name), commission_lines(count)")
+      .eq("client_id", client.id)
+      .order("paid_on", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(50),
+    // a voided payout counts in no paid total (fix round 1, I1)
+    supabase.from("payouts").select("total_cents").eq("client_id", client.id).is("voided_at", null).gte("paid_on", `${year}-01-01`).lte("paid_on", `${year}-12-31`),
+    // fix round 1 (I2): referrals that gave credit for a deal whose fee is paid, and the referrals that already have a live earned line
+    supabase.from("referrals").select("id, business_name, partner_id, opportunity_id").eq("client_id", client.id).in("outcome", ["created", "claim_approved"]).not("opportunity_id", "is", null).limit(1000),
+    supabase.from("deal_fees").select("opportunity_id").eq("client_id", client.id).eq("status", "paid").limit(1000),
+    supabase.from("commission_lines").select("referral_id").eq("client_id", client.id).eq("kind", "earned").neq("status", "void").limit(5000),
   ]);
   const rule = row(ruleRow, "load the program rate");
   const lines = rows(lineRows, "load the commission lines");
@@ -64,8 +75,14 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
     .map((p) => ({ ...p, lines: lines.filter((l) => l.status === "approved" && l.partner_id === p.id) }))
     .filter((p) => p.lines.length > 0);
   const sum = (ls: { amount_cents: number }[]) => ls.reduce((s, l) => s + l.amount_cents, 0);
-  const business = (l: (typeof lines)[number]) => l.referrals?.business_name ?? "A referral";
+  const business = (l: (typeof lines)[number]) => lineName({ kind: l.kind, business: l.referrals?.business_name ?? null });
   const justPaid = payouts.find((p) => p.id === paidId);
+  // paid fees of an earning partner's referral with no live line: a claim credited later, Earns commission switched on later, or a line
+  // cancelled by mistake (catch-up, fix round 1)
+  const earning = new Map(partners.filter((p) => p.earns_commission).map((p) => [p.id, p.name]));
+  const paidDeals = new Set(rows(feeRows, "load the paid fees").map((f) => f.opportunity_id));
+  const live = new Set(rows(liveRows, "load the lines").map((l) => l.referral_id));
+  const missing = rows(referralRows, "load the referrals").filter((r) => earning.has(r.partner_id) && r.opportunity_id && paidDeals.has(r.opportunity_id) && !live.has(r.id));
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -106,6 +123,7 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
                     ) : (
                       <span className="font-medium">{business(l)}</span>
                     )}
+                    {l.note && <span className="meta">{`Why: ${l.note}`}</span>}
                     <span className="meta">
                       <Link href={`/clients/${client.id}/funding/partners/${l.partner_id}`} className="underline-offset-4 hover:underline">
                         {l.partners.name}
@@ -117,12 +135,46 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
                     <LineWord line={l} who="staff" />
                     <span className={`font-medium whitespace-nowrap tabular-nums ${l.amount_cents < 0 ? "text-destructive" : ""}`}>{formatMoney(l.amount_cents)}</span>
                   </div>
-                  <LineButtons clientId={client.id} lineId={l.id} label={`${l.partners.name}'s line for ${business(l)}`} />
+                  <LineButtons
+                    clientId={client.id}
+                    lineId={l.id}
+                    label={l.kind === "adjustment" ? `${l.partners.name}'s adjustment` : `${l.partners.name}'s line for ${business(l)}`}
+                    amount={formatMoney(l.amount_cents)}
+                  />
                 </li>
               ))}
             </ul>
           )}
+          <p className="meta">
+            If a fee changes after it is paid, or is partly refunded, add an adjustment on the partner&apos;s page. If it is refunded in full, void the fee on the deal: a paid line then gets a reversal.
+          </p>
         </section>
+
+        {missing.length > 0 && (
+          <section aria-labelledby="missing-heading" className="card flex flex-col gap-4 p-5">
+            <div className="flex flex-col gap-1">
+              <h2 id="missing-heading" className="section-title">
+                Paid fees with no commission line
+              </h2>
+              <p className="meta max-w-[70ch]">
+                The fee was paid before the partner got credit or before Earns commission was switched to Yes, or the line was cancelled. Add the line at today&apos;s rate if they should earn it.
+              </p>
+            </div>
+            <ul aria-label="Paid fees with no commission line" className="divide-y rounded-lg border">
+              {missing.map((r) => (
+                <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 [overflow-wrap:anywhere]">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <AppLink href={`/clients/${client.id}/opportunities/${r.opportunity_id}`} className="font-medium">
+                      {r.business_name}
+                    </AppLink>
+                    <span className="meta">{earning.get(r.partner_id)}</span>
+                  </div>
+                  <CatchUpButton clientId={client.id} referralId={r.id} label={`${earning.get(r.partner_id)}'s line for ${r.business_name}`} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         <section aria-labelledby="pay-heading" className="card flex flex-col gap-4 p-5">
           <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
@@ -197,9 +249,19 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
                 <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-4 py-3 [overflow-wrap:anywhere]">
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <span className="font-medium">{p.partners.name}</span>
-                    <span className="meta tabular-nums">{[day(p.paid_on), methodWord(p.method), p.reference, plural(p.commission_lines[0]?.count ?? 0, "line")].filter(Boolean).join(" · ")}</span>
+                    <span className="meta tabular-nums">
+                      {[day(p.paid_on), methodWord(p.method), p.reference, p.voided_at ? null : plural(p.commission_lines[0]?.count ?? 0, "line")].filter(Boolean).join(" · ")}
+                    </span>
+                    {p.voided_at && <span className="meta">{`Voided ${day(localDate(new Date(p.voided_at), client.timezone))}: ${p.void_reason}`}</span>}
                   </div>
-                  <span className="font-medium tabular-nums">{formatMoney(p.total_cents)}</span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {p.voided_at ? (
+                      <span className="inline-flex h-6 items-center gap-1 rounded-full bg-secondary px-2 text-xs font-medium text-muted-foreground">Voided</span>
+                    ) : (
+                      <VoidPayoutButton clientId={client.id} payoutId={p.id} label={`${formatMoney(p.total_cents)} payout to ${p.partners.name}`} />
+                    )}
+                    <span className={`font-medium tabular-nums ${p.voided_at ? "text-muted-foreground line-through" : ""}`}>{formatMoney(p.total_cents)}</span>
+                  </div>
                 </li>
               ))}
             </ul>
