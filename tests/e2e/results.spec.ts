@@ -76,7 +76,7 @@ test.describe.serial("monthly results", () => {
     await expect(recovered).toContainText("Paid after a reminder or follow-up$1,250.00");
     await expect(recovered).toContainText("Deposits and installments collected$400.00");
     const done = page.getByRole("region", { name: "Done for you" });
-    for (const [label, n] of [["Missed calls answered by text", "1"], ["Review replies posted", "2"], ["Messages approved and sent", "1"], ["Appointments booked online", "2"], ["Texts and emails sent by workflows", "7"]])
+    for (const [label, n] of [["Missed calls answered by text", "1"], ["Review replies posted", "2"], ["Messages approved and sent", "1"], ["Appointments booked online", "2"], ["Texts and emails sent by workflows", "7"]] as const)
       await expect(done.getByRole("listitem").filter({ hasText: label })).toContainText(n);
     const time = page.getByRole("region", { name: /Time given back/ });
     await expect(time.getByRole("row", { name: /Texts and emails sent by workflows/ })).toContainText("14");
