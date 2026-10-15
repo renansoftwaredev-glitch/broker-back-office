@@ -1,5 +1,7 @@
 import { degrees, PDFArray, PDFDict, PDFDocument, type PDFFont, type PDFImage, PDFName, type PDFPage, rgb, StandardFonts } from "@pdfme/pdf-lib";
-import { fieldName, type FieldKind } from "./fields";
+import { PLACEHOLDERS } from "@/lib/automation/placeholders";
+import { type Run, type TextBlockType, type WRITE_FIELD_KINDS, type WrittenDocument } from "./document";
+import { FIELD_WORDS, fieldName, type FieldKind, type PrefillKey } from "./fields";
 
 // The signing PDFs (Task 84a), pure so the routes, the send action and the tests share them: checking an uploaded PDF before it is sent,
 // turning typed text into a PDF, and building the signed copy (the original pages, flat, with a footer; a signature page; a certificate).
@@ -136,6 +138,222 @@ export async function textToPdf(title: string, body: string, business: string): 
   if (doc.getPageCount() > MAX_PDF_PAGES) throw new RangeError("SG007");
   setMetadata(doc, title, business);
   return doc.save();
+}
+
+// ---------------------------------------------------------------- a document written in the app (Task 88)
+
+// The space a value from the record takes on its line, in points [A]; a longer value shrinks to fit its box when it is filled in, and the
+// certificate keeps it whole.
+const MERGE_WIDTH: Record<PrefillKey, number> = {
+  "contact.first_name": 96,
+  "contact.last_name": 108,
+  "contact.email": 180,
+  "opportunity.name": 156,
+  "opportunity.value": 84,
+  "business.name": 156,
+  "business.address": 240,
+  "business.phone": 108,
+};
+// a signing box: width and height in points [A]
+const BOX: Record<(typeof WRITE_FIELD_KINDS)[number], [number, number]> = { signature: [216, 42], initials: [72, 30], date_signed: [144, 20], text: [216, 20] };
+const STYLE: Record<TextBlockType, { size: number; before: number; after: number; indent: number }> = {
+  heading: { size: 18, before: 14, after: 6, indent: 0 },
+  subheading: { size: 14, before: 10, after: 4, indent: 0 },
+  paragraph: { size: 11, before: 0, after: 8, indent: 0 },
+  bullets: { size: 11, before: 0, after: 8, indent: 22 },
+  numbers: { size: 11, before: 0, after: 8, indent: 22 },
+};
+const LOGO_MAX: [number, number] = [216, 54]; // [A] points
+
+type Fonts = { regular: PDFFont; bold: PDFFont; italic: PDFFont; boldItalic: PDFFont };
+type Piece = { word: string; font: PDFFont; width: number } | { merge: PrefillKey; width: number } | { gap: true; width: number };
+
+// A line's runs as unbreakable units (the pieces between spaces, so "**bo**ld" or a value and its comma stay together), each with the
+// width of the space before it.
+function units(runs: Run[], fonts: Fonts, size: number): { space: number; pieces: Piece[] }[] {
+  const out: { space: number; pieces: Piece[] }[] = [];
+  let space = 0;
+  let current: Piece[] | null = null;
+  const push = (piece: Piece) => {
+    if (!current) out.push({ space, pieces: (current = []) });
+    current.push(piece);
+  };
+  for (const r of runs) {
+    if ("merge" in r) {
+      push({ merge: r.merge, width: MERGE_WIDTH[r.merge] });
+      continue;
+    }
+    const font = r.bold && r.italic ? fonts.boldItalic : r.bold ? fonts.bold : r.italic ? fonts.italic : fonts.regular;
+    for (const part of winAnsi(r.text).split(/( +)/)) {
+      if (part === "") continue;
+      if (part.startsWith(" ")) {
+        current = null;
+        space = font.widthOfTextAtSize(part, size);
+      } else push({ word: part, font, width: font.widthOfTextAtSize(part, size) });
+    }
+  }
+  return out;
+}
+
+// The units laid out in lines no wider than `width`: greedy; a unit too wide for a line of its own is cut by character.
+function layout(list: { space: number; pieces: Piece[] }[], width: number, size: number): Piece[][] {
+  const lines: Piece[][] = [];
+  let line: Piece[] = [];
+  let used = 0;
+  const flush = () => {
+    lines.push(line);
+    line = [];
+    used = 0;
+  };
+  for (const unit of list) {
+    const total = unit.pieces.reduce((sum, p) => sum + p.width, 0);
+    if (line.length > 0 && used + unit.space + total > width) flush();
+    if (line.length > 0) {
+      used += unit.space;
+      line.push({ gap: true, width: unit.space });
+    }
+    for (const piece of unit.pieces) {
+      if (!("word" in piece) || used + piece.width <= width) {
+        if (used + piece.width > width && line.length > 0) flush();
+        line.push(piece);
+        used += piece.width;
+        continue;
+      }
+      let rest = piece.word;
+      while (rest) {
+        let cut = rest.length;
+        while (cut > 1 && piece.font.widthOfTextAtSize(rest.slice(0, cut), size) > width - used) cut -= 1;
+        if (piece.font.widthOfTextAtSize(rest.slice(0, cut), size) > width - used && line.length > 0) {
+          flush();
+          continue;
+        }
+        const word = rest.slice(0, cut);
+        line.push({ word, font: piece.font, width: piece.font.widthOfTextAtSize(word, size) });
+        used += line.at(-1)!.width;
+        rest = rest.slice(cut);
+        if (rest) flush();
+      }
+    }
+  }
+  if (line.length > 0 || lines.length === 0) lines.push(line);
+  return lines;
+}
+
+/** A field made from a written document: as fieldSchema's input. */
+export type ComposedField = {
+  signer_position: number;
+  kind: FieldKind;
+  page: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  required: boolean;
+  label: string | null;
+  prefill: PrefillKey | null;
+};
+
+/**
+ * A written document as a Letter PDF (Task 88): the logo (a PNG, checked by the caller) at the top of page 1, then each block in order;
+ * every signing box and value from the record becomes a field in its place (fractions of the page, top-left origin). `roles` names the
+ * signers under their boxes. Over 100 pages throws RangeError("SG007").
+ */
+export async function composePdf(
+  written: WrittenDocument,
+  { title, business, roles, logo }: { title: string; business: string; roles: string[]; logo?: Uint8Array | null },
+): Promise<{ bytes: Uint8Array; fields: ComposedField[]; pages: number }> {
+  const doc = await PDFDocument.create({ updateMetadata: false });
+  const fonts: Fonts = {
+    regular: await doc.embedFont(StandardFonts.Helvetica),
+    bold: await doc.embedFont(StandardFonts.HelveticaBold),
+    italic: await doc.embedFont(StandardFonts.HelveticaOblique),
+    boldItalic: await doc.embedFont(StandardFonts.HelveticaBoldOblique),
+  };
+  const fields: ComposedField[] = [];
+  const top = LETTER[1] - MARGIN;
+  let page = doc.addPage(LETTER);
+  let y = top;
+  const newPage = () => {
+    if (doc.getPageCount() >= MAX_PDF_PAGES) throw new RangeError("SG007");
+    page = doc.addPage(LETTER);
+    y = top;
+  };
+  // room for `height` points below y, else a new page
+  const room = (height: number) => {
+    if (y - height < MARGIN && y < top) newPage();
+  };
+  const place = (f: Omit<ComposedField, "page" | "x" | "y" | "w" | "h">, left: number, upper: number, width: number, height: number) =>
+    fields.push({ ...f, page: doc.getPageCount(), x: left / LETTER[0], y: (LETTER[1] - upper) / LETTER[1], w: width / LETTER[0], h: height / LETTER[1] });
+  const grey = rgb(0.45, 0.45, 0.45);
+
+  if (logo) {
+    const image = await doc.embedPng(logo);
+    const scale = Math.min(LOGO_MAX[0] / image.width, LOGO_MAX[1] / image.height, 1);
+    const height = image.height * scale;
+    page.drawImage(image, { x: MARGIN, y: y - height, width: image.width * scale, height });
+    y -= height + 18;
+  }
+
+  for (const b of written.blocks) {
+    if (b.type === "page_break") {
+      newPage();
+      continue;
+    }
+    if (b.type === "field") {
+      const [width, height] = BOX[b.kind];
+      const caption = winAnsi(b.label?.trim() || (b.kind === "text" ? roles[b.signer - 1] ?? `Signer ${b.signer}` : `${FIELD_WORDS[b.kind]}: ${roles[b.signer - 1] ?? `Signer ${b.signer}`}`));
+      room(12 + height + 14);
+      y -= 12;
+      place({ signer_position: b.signer, kind: b.kind, required: b.kind === "text" ? b.required : true, label: b.label?.trim() || null, prefill: null }, MARGIN, y, width, height);
+      y -= height;
+      page.drawLine({ start: { x: MARGIN, y }, end: { x: MARGIN + width, y }, thickness: 0.75, color: rgb(0.2, 0.2, 0.2) });
+      page.drawText(caption, { x: MARGIN, y: y - 10, size: 8.5, font: fonts.regular, color: grey });
+      y -= 14;
+      continue;
+    }
+    const style = STYLE[b.type];
+    const size = style.size;
+    const step = size * (b.type === "heading" || b.type === "subheading" ? 1.25 : 1.4);
+    const bold = b.type === "heading" || b.type === "subheading";
+    if (y < top) y -= style.before;
+    b.lines.forEach((runs, item) => {
+      const styled = bold ? runs.map((r) => ("text" in r ? { ...r, bold: true } : r)) : runs;
+      const laid = layout(units(styled, fonts, size), WIDTH - style.indent, size);
+      laid.forEach((line, n) => {
+        room(step);
+        const baseline = y - size * 1.1;
+        if (n === 0 && b.type === "bullets") page.drawText(winAnsi("•"), { x: MARGIN + 6, y: baseline, size, font: fonts.regular });
+        if (n === 0 && b.type === "numbers") page.drawText(`${item + 1}.`, { x: MARGIN, y: baseline, size, font: fonts.regular });
+        let x = MARGIN + style.indent;
+        // words of one font are drawn as one string with their spaces, so the PDF's text reads (and copies) as written
+        let run: { text: string; font: PDFFont; x: number } | null = null;
+        const flush = () => {
+          if (run?.text.trim()) page.drawText(run.text.trimEnd(), { x: run.x, y: baseline, size, font: run.font, color: rgb(0, 0, 0) });
+          run = null;
+        };
+        for (const piece of line) {
+          if ("merge" in piece) {
+            flush();
+            const label = PLACEHOLDERS[piece.merge]?.label ?? null;
+            place({ signer_position: 1, kind: "text", required: true, label, prefill: piece.merge }, x, baseline + size, piece.width, size * 1.3);
+            page.drawLine({ start: { x, y: baseline - 2 }, end: { x: x + piece.width, y: baseline - 2 }, thickness: 0.5, color: rgb(0.7, 0.7, 0.7) });
+          } else if ("word" in piece) {
+            if (run && run.font !== piece.font) flush();
+            run ??= { text: "", font: piece.font, x };
+            run.text += piece.word;
+          } else if (run) run.text += " ";
+          x += piece.width;
+        }
+        flush();
+        y -= step;
+      });
+      if (b.type === "bullets" || b.type === "numbers") y -= 3;
+    });
+    y -= style.after;
+  }
+
+  setMetadata(doc, title, business);
+  return { bytes: await doc.save(), fields, pages: doc.getPageCount() };
 }
 
 // ---------------------------------------------------------------- the signed copy

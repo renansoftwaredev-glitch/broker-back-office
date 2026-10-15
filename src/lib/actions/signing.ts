@@ -6,8 +6,9 @@ import { businessEmail, sendSigningRequest, sendSigningTurn, tellStopped } from 
 import { issueInPersonLink, issueSigningLink } from "@/lib/signing/link";
 import { PLACEHOLDERS, type PlaceholderContext } from "@/lib/automation/placeholders";
 import { type Field, fieldsSchema, missingPrefill, prefillValues, signersWithoutSignature } from "@/lib/signing/fields";
-import { checkPdf, type StampField, stampSigned, textToPdf } from "@/lib/signing/pdf";
-import { type Roles, rolesSchema } from "@/lib/signing/signers";
+import { checkPdf, checkPng, composePdf, type StampField, stampSigned, textToPdf } from "@/lib/signing/pdf";
+import { MAX_LOGO_BYTES, type WrittenDocument, writtenSchema } from "@/lib/signing/document";
+import { MAX_SIGNERS, type Roles, rolesSchema } from "@/lib/signing/signers";
 import { bytea, putSealed, readSealed, sha256Hex } from "@/lib/signing/store";
 import { DOCUMENT_KINDS, type DocumentKind, neededTemplate, STARTER_KINDS, type StarterKind, starterDocument } from "@/lib/partners/documents";
 import type { Json } from "@/lib/database.types";
@@ -385,18 +386,56 @@ async function checkPrefill(
   }
 }
 
-const templateSchema = z.object({
-  client_id: recordId(),
-  template_id: recordId().nullable(),
-  name: z.string().trim().min(1, "Give the template a name").max(120, "Use 120 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL),
-  title: z.string().trim().min(1, "Give the document a title").max(200, "Use 200 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL),
-  document_id: recordId(message("SG002")),
-  roles: rolesSchema,
-  expires_in_days: z.int("Use 1 to 60 days").min(1, "Use 1 to 60 days").max(60, "Use 1 to 60 days"),
-  remind_every_days: z.int("Use 0 to 14 days").min(0, "Use 0 to 14 days").max(14, "Use 0 to 14 days"),
-  fields: fieldsSchema.min(1, "Place a signature field for each signer"),
-  not_excluded: z.boolean(),
-});
+const LOGO_WORDS = "Choose a PNG or JPG logo of 200 KB or less";
+const UNREADABLE_LOGO = "This logo could not be read. Choose another PNG or JPG.";
+// Task 88: the logo as the editor sends it, a PNG in base64 (at most MAX_LOGO_BYTES once decoded)
+const logoSchema = z.base64(LOGO_WORDS).max(Math.ceil(MAX_LOGO_BYTES / 3) * 4, LOGO_WORDS).nullish();
+const titleSchema = z.string().trim().min(1, "Give the document a title").max(200, "Use 200 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL);
+
+const templateSchema = z
+  .object({
+    client_id: recordId(),
+    template_id: recordId().nullable(),
+    name: z.string().trim().min(1, "Give the template a name").max(120, "Use 120 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL),
+    title: titleSchema,
+    // an uploaded PDF and the fields placed on it, or (Task 88) a document written in the app, whose signing boxes are its fields
+    document_id: recordId(message("SG002")).optional(),
+    content: writtenSchema.optional(),
+    logo: logoSchema,
+    roles: rolesSchema,
+    expires_in_days: z.int("Use 1 to 60 days").min(1, "Use 1 to 60 days").max(60, "Use 1 to 60 days"),
+    remind_every_days: z.int("Use 0 to 14 days").min(0, "Use 0 to 14 days").max(14, "Use 0 to 14 days"),
+    fields: fieldsSchema.min(1, "Place a signature field for each signer").optional(),
+    not_excluded: z.boolean(),
+  })
+  .refine((v) => (v.content === undefined) === (v.document_id !== undefined && v.fields !== undefined), { path: ["document_id"], message: message("SG002") });
+
+// The words a written document holds (its text and box labels), for the funding copy rules.
+const writtenWords = (doc: WrittenDocument) =>
+  doc.blocks.flatMap((b) => ("lines" in b ? b.lines.map((line) => line.map((r) => ("text" in r ? r.text : "")).join("")) : b.type === "field" ? [b.label ?? ""] : [])).join("\n");
+
+// The logo's bytes: a PNG of at most 200 KB and 1200 x 400 pixels (as a drawn signature), else refused in words.
+function logoBytes(logo: string | null | undefined): Uint8Array | null {
+  if (!logo) return null;
+  const bytes = new Uint8Array(Buffer.from(logo, "base64"));
+  if (bytes.length > MAX_LOGO_BYTES || !checkPng(bytes)) throw fail(LOGO_WORDS);
+  return bytes;
+}
+
+// Task 88: a written document as a PDF and its fields (fieldsSchema's own checks), or its refusal in words.
+async function compose(content: WrittenDocument, title: string, business: string, roles: string[], logo: Uint8Array | null) {
+  let composed: Awaited<ReturnType<typeof composePdf>>;
+  try {
+    composed = await composePdf(content, { title, business, roles, logo });
+  } catch (caught) {
+    if (caught instanceof RangeError) throw fail(message("SG007"));
+    if (logo) throw fail(UNREADABLE_LOGO);
+    throw caught;
+  }
+  const fields = fieldsSchema.safeParse(composed.fields);
+  if (!fields.success) throw fail(fields.error.issues[0]?.message ?? UNPREPARED);
+  return { bytes: composed.bytes, fields: fields.data, pages: composed.pages };
+}
 
 /**
  * Saves a template (owners and admins): a stored contract PDF of the client, who signs it in order, and the fields each fills, placed on its
@@ -410,36 +449,85 @@ export async function saveSigningTemplate(input: z.input<typeof templateSchema>)
     await requireClientAdmin(supabase, userId, data.client_id);
     const client = await memberClient(supabase, data.client_id);
     if (!data.not_excluded) throw fail(message("SG006"));
-    if (isStatusOnly(client.pack_key) && (clientCopyProblem(data.title) || clientCopyProblem(data.name))) throw fail(COPY_RULES);
+    if (isStatusOnly(client.pack_key) && (clientCopyProblem(data.title) || clientCopyProblem(data.name) || (data.content && clientCopyProblem(writtenWords(data.content))))) {
+      throw fail(COPY_RULES);
+    }
     const admin = createAdminSupabase();
     let bytes: Uint8Array;
-    try {
-      bytes = await readSealed(scopedDb(admin, data.client_id), admin, data.document_id, userId);
-    } catch (caught) {
-      if ((caught as { code?: unknown }).code === "SG002") throw fail(message("SG002"));
-      throw caught;
+    let fields: Field[];
+    const logo = data.content ? logoBytes(data.logo) : null;
+    if (data.content) {
+      // Task 88: rendered here, on the server, then checked as any upload before it is stored
+      const roles = [...data.roles].sort((a, b) => a.position - b.position).map((r) => r.role);
+      ({ bytes, fields } = await compose(data.content, data.title, client.name, roles, logo));
+    } else {
+      fields = data.fields!;
+      try {
+        bytes = await readSealed(scopedDb(admin, data.client_id), admin, data.document_id!, userId);
+      } catch (caught) {
+        if ((caught as { code?: unknown }).code === "SG002") throw fail(message("SG002"));
+        throw caught;
+      }
     }
     const checked = await checkPdf(bytes);
     if ("error" in checked) throw fail(checked.markup ? MARKUP : message("SG007"));
-    checkFields(data.fields, checked.pages, data.roles.length);
-    await dryRun(bytes, data.title, client, data.fields);
+    checkFields(fields, checked.pages, data.roles.length);
+    await dryRun(bytes, data.title, client, fields);
+    // a written document is stored as the template's contract, unless it is the very file the template already has (same version)
+    let documentId = data.document_id!;
+    if (data.content) {
+      const same = data.template_id ? await currentFile(supabase, data.client_id, data.template_id, sha256Hex(bytes)) : null;
+      // a template's file belongs to no contact or deal (the generated type cannot say a bigint argument may be null)
+      documentId = same ?? (await storeText(supabase, admin, { client_id: data.client_id, contact_id: null as unknown as number, opportunity_id: null }, bytes));
+    }
     const { data: id, error } = await supabase.rpc("signing_template_save", {
       p_client_id: data.client_id,
       p_template_id: data.template_id as number, // null makes a new one (the generated type cannot say a bigint argument may be null)
       p_name: data.name,
       p_title: data.title,
-      p_document_id: data.document_id,
+      p_document_id: documentId,
       p_original_sha256: bytea(sha256Hex(bytes)),
       p_page_count: checked.pages,
       p_roles: data.roles,
       p_expires_in_days: data.expires_in_days,
       p_remind_every_days: data.remind_every_days,
-      p_fields: data.fields,
+      p_fields: fields,
       p_not_excluded: data.not_excluded,
+      // Task 88: the written content and its logo, or none (an uploaded PDF: any written content is removed)
+      ...(data.content && { p_content: data.content as Json, ...(logo && { p_logo: bytea(logo) }) }),
     });
     if (error?.code === "42501") throw fail(data.template_id ? TEMPLATE_GONE : "Only owners and admins can save templates.");
     if (error || id === null) throw dbFailure(error ?? {}, "save the template");
     return { ok: true, data: { template_id: id } };
+  });
+}
+
+// The template's document id when its stored hash is `sha256` (a written document saved again unchanged keeps its file and version).
+async function currentFile(supabase: Supabase, clientId: number, templateId: number, sha256: string): Promise<number | null> {
+  const { data, error } = await supabase.from("signing_templates").select("document_id, original_sha256").eq("id", templateId).eq("client_id", clientId).maybeSingle();
+  if (error) throw dbFailure(error, "read the template");
+  return data && data.original_sha256.replace(/^\\x/, "") === sha256 ? data.document_id : null;
+}
+
+const previewSchema = z.object({
+  client_id: recordId(),
+  title: titleSchema,
+  roles: z.array(z.string().trim().max(60).refine((t) => !CONTROL.test(t), NO_CONTROL)).min(1).max(MAX_SIGNERS),
+  content: writtenSchema,
+  logo: logoSchema,
+});
+
+/**
+ * The page-size preview of a written document (Task 88; owners and admins, as the template editor): the PDF exactly as Save would render
+ * it, in base64, and its fields (signing boxes and values) to outline on its pages. Nothing is stored.
+ */
+export async function previewWrittenDocument(input: z.input<typeof previewSchema>): Promise<ActionResult<{ pdf: string; fields: Field[] }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(previewSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const client = await memberClient(supabase, data.client_id);
+    const composed = await compose(data.content, data.title, client.name, data.roles, logoBytes(data.logo));
+    return { ok: true, data: { pdf: Buffer.from(composed.bytes).toString("base64"), fields: composed.fields } };
   });
 }
 
