@@ -7,7 +7,7 @@ import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { previewWrittenDocument } from "@/lib/actions/signing";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
-import { MAX_LOGO_BYTES, type Run, type TextBlockType, WRITE_FIELD_KINDS, type WrittenBlock, type WrittenDocument, writtenSchema } from "@/lib/signing/document";
+import { MAX_LOGO_BYTES, type Run, type TextBlockType, unprintable, WRITE_FIELD_KINDS, type WrittenBlock, type WrittenDocument, writtenSchema } from "@/lib/signing/document";
 import { FIELD_WORDS, PREFILL_KEYS, type PrefillKey } from "@/lib/signing/fields";
 import { sniffType } from "@/lib/vault/files";
 
@@ -62,6 +62,8 @@ function chip(key: PrefillKey): HTMLElement {
   span.dataset.merge = key;
   span.className = CHIP;
   span.textContent = PLACEHOLDERS[key]?.label ?? key;
+  // read aloud as a value (fix round 1, Minor 3); readLines takes data-merge before any text, so this never reaches the document
+  span.append(Object.assign(document.createElement("span"), { className: "sr-only", textContent: " (filled in from the record)" }));
   return span;
 }
 
@@ -225,7 +227,23 @@ async function logoPng(file: File): Promise<{ png: string } | { error: string }>
 }
 
 // One section of text: drawn from its blocks once, when it mounts; from then on the browser edits it and React never touches its children.
-function Section({ id, blocks, roots, label, onFocus, onPaste }: { id: number; blocks: WrittenBlock[]; roots: RefObject<Map<number, HTMLElement>>; label: string; onFocus: () => void; onPaste: (event: ClipboardEvent<HTMLDivElement>) => void }) {
+function Section({
+  id,
+  blocks,
+  roots,
+  label,
+  onFocus,
+  onPaste,
+  onInput,
+}: {
+  id: number;
+  blocks: WrittenBlock[];
+  roots: RefObject<Map<number, HTMLElement>>;
+  label: string;
+  onFocus: () => void;
+  onPaste: (event: ClipboardEvent<HTMLDivElement>) => void;
+  onInput: () => void;
+}) {
   const element = useRef<HTMLDivElement>(null);
   const [first] = useState(blocks);
   useLayoutEffect(() => {
@@ -246,11 +264,19 @@ function Section({ id, blocks, roots, label, onFocus, onPaste }: { id: number; b
       aria-label={label}
       onFocus={onFocus}
       onPaste={onPaste}
+      onInput={onInput}
       onDrop={(event) => event.preventDefault()}
       className="min-h-8 outline-none focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring/60 [&_h3]:mt-4 [&_h3]:mb-2 [&_h3]:text-2xl [&_h3]:leading-8 [&_h3]:font-bold [&_h4]:mt-3 [&_h4]:mb-1.5 [&_h4]:text-lg [&_h4]:font-bold [&_li]:mb-1 [&_ol]:mb-3 [&_ol]:ml-6 [&_ol]:list-decimal [&_p]:mb-3 [&_ul]:mb-3 [&_ul]:ml-6 [&_ul]:list-disc"
     />
   );
 }
+
+const currentMarks = () => ({
+  bold: document.queryCommandState("bold"),
+  italic: document.queryCommandState("italic"),
+  bullets: document.queryCommandState("insertUnorderedList"),
+  numbers: document.queryCommandState("insertOrderedList"),
+});
 
 // ---------------------------------------------------------------- the editor
 
@@ -261,7 +287,9 @@ export function DocumentWriter({
   signers,
   title,
   api,
+  hidden = false,
 }: {
+  hidden?: boolean;
   clientId: number;
   initial: { blocks: WrittenBlock[] } | null;
   initialLogo: string | null;
@@ -302,12 +330,19 @@ export function DocumentWriter({
   const [boxSigner, setBoxSigner] = useState(signers[0]?.key ?? 0);
   const [boxLabel, setBoxLabel] = useState("");
   const [style, setStyle] = useState("paragraph");
-  const [marks, setMarks] = useState({ bold: false, italic: false });
+  const [marks, setMarks] = useState({ bold: false, italic: false, bullets: false, numbers: false });
+  const [odd, setOdd] = useState<string[]>([]); // characters the PDF cannot print (fix round 1, Minor 1)
   const [tab, setTab] = useState<"write" | "preview">("write");
   const [preview, setPreview] = useState<{ pdf: Uint8Array; fields: { signer_position: number; kind: string; page: number; x: number; y: number; w: number; h: number; prefill: string | null; label: string | null }[] } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [announce, setAnnounce] = useState("");
+  const [editing, setEditing] = useState<number[]>([]); // the signing boxes showing their settings
+  const [announce, setSaid] = useState("");
+  // the same words twice in a row are said twice (fix round 1, Minor 3): the region is emptied, then filled
+  const setAnnounce = (words: string) => {
+    setSaid("");
+    setTimeout(() => setSaid(words), 60);
+  };
   const toolbar = useRef<HTMLDivElement>(null);
   const logoInput = useRef<HTMLInputElement>(null);
   const menuId = useId();
@@ -337,7 +372,7 @@ export function DocumentWriter({
         while (node && node.parentNode !== root) node = node.parentNode;
         const tag = node instanceof HTMLElement ? node.tagName : "P";
         setStyle(tag === "H3" ? "heading" : tag === "H4" ? "subheading" : "paragraph");
-        setMarks({ bold: document.queryCommandState("bold"), italic: document.queryCommandState("italic") });
+        setMarks(currentMarks());
       }
     };
     document.addEventListener("selectionchange", onSelection);
@@ -361,7 +396,18 @@ export function DocumentWriter({
     if (!restore()) return;
     document.execCommand("defaultParagraphSeparator", false, "p");
     document.execCommand(name, false, value);
-    setMarks({ bold: document.queryCommandState("bold"), italic: document.queryCommandState("italic") });
+    setMarks(currentMarks());
+  }
+
+  function closeMenu() {
+    const opener = menu;
+    setMenu(null);
+    if (opener) requestAnimationFrame(() => document.getElementById(`${menuId}-${opener}-button`)?.focus());
+  }
+
+  // Minor 1: the characters the PDF cannot print, from every section's text, as it is typed
+  function checkCharacters() {
+    setOdd(unprintable(Array.from(roots.current.values(), (root) => root.textContent ?? "").join("\n")));
   }
 
   function insertValue(merge: PrefillKey) {
@@ -495,18 +541,31 @@ export function DocumentWriter({
   function onPaste(event: ClipboardEvent<HTMLDivElement>) {
     event.preventDefault(); // plain text only: pasted styles, links and scripts never reach the page
     document.execCommand("insertText", false, event.clipboardData.getData("text/plain"));
+    checkCharacters();
   }
 
   const TB = "inline-flex h-9 min-w-9 items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring aria-pressed:bg-primary aria-pressed:text-primary-foreground";
   const sections = new Map(items.filter((i) => i.type === "text").map((i, n) => [i.key, n + 1]));
 
   return (
-    <section aria-labelledby="writer-title" className="card flex min-w-0 flex-col gap-4 p-4">
+    <section aria-labelledby="writer-title" hidden={hidden} className="card flex min-w-0 flex-col gap-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="writer-title" className="section-title">
           The document
         </h2>
-        <div role="tablist" aria-label="Write or preview" className="inline-flex gap-0.5 rounded-md bg-secondary p-0.5">
+        <div
+          role="tablist"
+          aria-label="Write or preview"
+          className="inline-flex gap-0.5 rounded-md bg-secondary p-0.5"
+          onKeyDown={(event) => {
+            if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            const next = event.key === "Home" ? "write" : event.key === "End" ? "preview" : tab === "write" ? "preview" : "write";
+            if (next === "preview") void showPreview();
+            else setTab("write");
+            requestAnimationFrame(() => document.getElementById(`writer-tab-${next}`)?.focus());
+          }}
+        >
           {(
             [
               ["write", "Write", PenLine],
@@ -519,6 +578,7 @@ export function DocumentWriter({
               role="tab"
               id={`writer-tab-${value}`}
               aria-selected={tab === value}
+              tabIndex={tab === value ? 0 : -1}
               aria-controls={`writer-panel-${value}`}
               onClick={() => (value === "preview" ? void showPreview() : setTab("write"))}
               className="inline-flex h-8 items-center gap-1.5 rounded px-3 text-sm font-medium text-muted-foreground aria-selected:bg-card aria-selected:text-foreground aria-selected:shadow-sm"
@@ -532,10 +592,16 @@ export function DocumentWriter({
       <p role="status" aria-live="polite" className="sr-only">
         {announce}
       </p>
+      {odd.length > 0 && (
+        <p className="rounded-md border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning">
+          {`These characters cannot be printed in the PDF and will show as ?: ${odd.slice(0, 12).join(" ")}${odd.length > 12 ? " …" : ""}. Use other letters or symbols.`}
+        </p>
+      )}
 
       <div id="writer-panel-write" role="tabpanel" aria-labelledby="writer-tab-write" hidden={tab !== "write"} className="flex min-w-0 flex-col gap-3">
         <p className="text-sm text-muted-foreground">
-          Type as in any editor. Values in brass are filled in from the record for each person you send it to. Each signer needs a signature box.
+          Type as in any editor. Values from the record (shaded, like Contact first name) are filled in for each person you send it to. Each signer needs a
+          signature box.
         </p>
         <div className="rounded-lg border bg-surface-2 px-2 pb-4 sm:px-6 sm:pb-8">
           <div
@@ -572,18 +638,18 @@ export function DocumentWriter({
             <button type="button" {...tool()} aria-pressed={marks.italic} aria-label="Italic" onClick={() => command("italic")} className={TB}>
               <Italic aria-hidden="true" className="size-4" />
             </button>
-            <button type="button" {...tool()} aria-label="Bulleted list" onClick={() => command("insertUnorderedList")} className={TB}>
+            <button type="button" {...tool()} aria-pressed={marks.bullets} aria-label="Bulleted list" onClick={() => command("insertUnorderedList")} className={TB}>
               <List aria-hidden="true" className="size-4" />
             </button>
-            <button type="button" {...tool()} aria-label="Numbered list" onClick={() => command("insertOrderedList")} className={TB}>
+            <button type="button" {...tool()} aria-pressed={marks.numbers} aria-label="Numbered list" onClick={() => command("insertOrderedList")} className={TB}>
               <ListOrdered aria-hidden="true" className="size-4" />
             </button>
             <span aria-hidden="true" className="mx-1 hidden h-6 w-px bg-border sm:block" />
-            <button type="button" {...tool()} aria-expanded={menu === "value"} aria-controls={`${menuId}-value`} onClick={() => setMenu(menu === "value" ? null : "value")} className={TB}>
+            <button type="button" {...tool()} id={`${menuId}-value-button`} aria-expanded={menu === "value"} aria-controls={`${menuId}-value`} onClick={() => setMenu(menu === "value" ? null : "value")} className={TB}>
               <Braces aria-hidden="true" className="size-4" />
               Insert a value
             </button>
-            <button type="button" {...tool()} aria-expanded={menu === "box"} aria-controls={`${menuId}-box`} onClick={() => setMenu(menu === "box" ? null : "box")} className={TB}>
+            <button type="button" {...tool()} id={`${menuId}-box-button`} aria-expanded={menu === "box"} aria-controls={`${menuId}-box`} onClick={() => setMenu(menu === "box" ? null : "box")} className={TB}>
               <Signature aria-hidden="true" className="size-4" />
               Add a signing box
             </button>
@@ -599,7 +665,7 @@ export function DocumentWriter({
           </div>
 
           {menu === "value" && (
-            <div id={`${menuId}-value`} role="group" aria-label="Insert a value" className="mx-auto mb-4 flex max-w-[51rem] flex-col gap-2 rounded-lg border bg-card p-3 shadow-md" onKeyDown={(event) => event.key === "Escape" && setMenu(null)}>
+            <div id={`${menuId}-value`} role="group" aria-label="Insert a value" className="mx-auto mb-4 flex max-w-[51rem] flex-col gap-2 rounded-lg border bg-card p-3 shadow-md" onKeyDown={(event) => event.key === "Escape" && closeMenu()}>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 {GROUPS.map(([group, keys]) => (
                   <div key={group} role="group" aria-label={group} className="flex flex-col gap-1">
@@ -616,7 +682,7 @@ export function DocumentWriter({
             </div>
           )}
           {menu === "box" && (
-            <div id={`${menuId}-box`} role="group" aria-label="Add a signing box" className="mx-auto mb-4 flex max-w-[51rem] flex-col gap-3 rounded-lg border bg-card p-3 shadow-md" onKeyDown={(event) => event.key === "Escape" && setMenu(null)}>
+            <div id={`${menuId}-box`} role="group" aria-label="Add a signing box" className="mx-auto mb-4 flex max-w-[51rem] flex-col gap-3 rounded-lg border bg-card p-3 shadow-md" onKeyDown={(event) => event.key === "Escape" && closeMenu()}>
               <fieldset className="flex flex-col gap-1.5">
                 <legend className="mb-1 text-sm font-medium">Kind of box</legend>
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -641,6 +707,7 @@ export function DocumentWriter({
                   type="button"
                   onClick={() => {
                     const item: Item = { key: key(), type: "field", kind: boxKind, signer: boxSigner, label: boxLabel, required: true };
+                    setEditing((open) => [...open, item.key]);
                     addItem(item, boxWords(item));
                     setBoxLabel("");
                   }}
@@ -675,6 +742,7 @@ export function DocumentWriter({
                       if (!saved.current || saved.current.section !== item.key) saved.current = null;
                     }}
                     onPaste={onPaste}
+                    onInput={checkCharacters}
                   />
                 );
               }
@@ -713,11 +781,31 @@ export function DocumentWriter({
                   style={{ borderColor: colour, backgroundColor: `color-mix(in oklch, ${colour} 6%, white)` }}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <p className="text-sm font-semibold" style={{ color: colour }}>
-                      {`${KIND_WORDS[item.kind]} · ${position(item.signer) > 0 ? `Signer ${position(item.signer)} (${signers[position(item.signer) - 1]!.role.trim() || "no role yet"})` : "Choose who fills it"}`}
-                    </p>
-                    {moves}
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <p className="text-sm font-semibold" style={{ color: colour }}>
+                        {`${KIND_WORDS[item.kind]} · ${position(item.signer) > 0 ? `Signer ${position(item.signer)} (${signers[position(item.signer) - 1]!.role.trim() || "no role yet"})` : "Choose who fills it"}`}
+                      </p>
+                      <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">
+                        {item.kind === "date_signed" ? "Filled in when they sign. " : ""}
+                        {`Says under it: ${item.label.trim() || defaultCaption(item)}`}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-0.5">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        aria-expanded={editing.includes(item.key)}
+                        aria-controls={`wbox-edit-${item.key}`}
+                        onClick={() => setEditing((open) => (open.includes(item.key) ? open.filter((k) => k !== item.key) : [...open, item.key]))}
+                      >
+                        {editing.includes(item.key) ? "Done" : "Edit"}
+                        <span className="sr-only">{`: ${boxWords(item)}`}</span>
+                      </Button>
+                      {moves}
+                    </div>
                   </div>
+                  <div id={`wbox-edit-${item.key}`} hidden={!editing.includes(item.key)} className="flex flex-col gap-3">
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <SelectField label="Who fills it" id={`wbox-signer-${item.key}`} value={position(item.signer) > 0 ? item.signer : ""} onChange={(event) => change(item.key, { signer: Number(event.target.value) })}>
                       {position(item.signer) === 0 && <option value="">Choose who fills it</option>}
@@ -733,7 +821,8 @@ export function DocumentWriter({
                       They must fill it in
                     </label>
                   )}
-                  {item.kind !== "date_signed" && <span aria-hidden="true" className="block h-8 w-64 max-w-full border-b border-neutral-700" />}
+                  </div>
+                  {item.kind !== "date_signed" && <span aria-hidden="true" className="block h-6 w-64 max-w-full border-b border-neutral-700" />}
                 </div>
               );
             })}
@@ -748,6 +837,7 @@ export function DocumentWriter({
           <>
             <p role="status" className="text-sm text-muted-foreground">
               This is the PDF your signers get. The boxes show where each one signs and where values are filled in.
+              <span className="sm:hidden"> To read the pages, turn your phone sideways or use a computer.</span>
             </p>
             <ul className="flex flex-wrap gap-x-5 gap-y-2 text-sm text-muted-foreground" aria-label="What the boxes mean">
               {signers.map((s, i) => (

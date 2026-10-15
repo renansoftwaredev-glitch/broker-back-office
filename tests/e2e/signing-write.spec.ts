@@ -115,7 +115,18 @@ test.describe.serial("write your own document", () => {
     await expect(page.getByRole("button", { name: "Bold" })).toBeFocused();
     await page.getByRole("button", { name: "Insert a value" }).click();
     await shot(page, "write-document-1440");
+    // fix round 1 (Minor 3): Escape inside the panel closes it and puts focus back on its button
+    await page.getByRole("group", { name: "Insert a value" }).getByRole("button", { name: "Last name" }).focus();
     await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Insert a value" })).toBeFocused();
+    await expect(page.getByRole("group", { name: "Insert a value" })).toHaveCount(0);
+    // the tabs move with the arrow keys
+    await page.getByRole("tab", { name: "Write" }).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("tab", { name: "Preview pages" })).toBeFocused();
+    await expect(page.getByRole("tab", { name: "Preview pages" })).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("ArrowLeft");
+    await expect(page.getByRole("tab", { name: "Write" })).toHaveAttribute("aria-selected", "true");
 
     await page.getByRole("tab", { name: "Preview pages" }).click();
     await expect(page.getByText("Page 1 of 1")).toBeVisible();
@@ -131,7 +142,7 @@ test.describe.serial("write your own document", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(TEMPLATE);
     await expect(page.getByText("Version 1. Documents already sent keep the version they were sent with.")).toBeVisible();
     await expect(page.getByLabel("Write it here")).toBeChecked();
-    await expect(page.getByRole("textbox", { name: "Document text, part 1" }).locator("[data-merge='contact.first_name']")).toHaveText("Contact first name");
+    await expect(page.getByRole("textbox", { name: "Document text, part 1" }).locator("[data-merge='contact.first_name']")).toContainText("Contact first name");
     await expect(page.getByRole("group", { name: "Signature box for signer 1 (Client)" })).toBeVisible();
     expect(await page.evaluate(() => (window as { pwned?: number }).pwned)).toBeUndefined();
 
@@ -142,6 +153,29 @@ test.describe.serial("write your own document", () => {
     await page.getByRole("tab", { name: "Preview pages" }).click();
     await expect(page.getByText("Page 1 of 1")).toBeVisible();
     await shot(page, "write-preview-390");
+    await page.getByRole("tab", { name: "Write" }).click();
+    const boxGroup = page.getByRole("group", { name: "Signature box for signer 1 (Client)" });
+    await boxGroup.getByRole("button", { name: /^Edit/ }).click();
+    await expect(page.getByLabel("Label under it (optional)").last()).toBeVisible();
+    await page.getByRole("group", { name: "Signature box for signer 1 (Client)" }).scrollIntoViewIfNeeded();
+    await shot(page, "write-signing-box-390");
+  });
+
+  // fix round 1 (I1, Minor 1): switching "The document" and back keeps what was written; characters the PDF cannot print are named
+  test("writing survives a switch to Upload a PDF and back, and unprintable characters are named", async ({ page }) => {
+    await loginWithMfa(page, owner);
+    await page.goto(`/clients/${clientId}/documents/templates/new`);
+    await hydrated(page);
+    await page.getByLabel("Write it here").check();
+    const text = page.getByRole("textbox", { name: "Document text, part 1" });
+    await text.click();
+    await page.keyboard.type("Two pages of careful terms for Łódź.");
+    await expect(page.getByText("These characters cannot be printed in the PDF and will show as ?: Ł ź. Use other letters or symbols.")).toBeVisible();
+    await page.getByLabel("Upload a PDF or photos").check();
+    await expect(text).toBeHidden();
+    await expect(page.getByLabel("Or photos or scans of the pages")).toBeVisible();
+    await page.getByLabel("Write it here").check();
+    await expect(text).toContainText("Two pages of careful terms for Łódź.");
   });
 
   test("the written template is sent from the deal and the signer sees the value filled in", async ({ page, browser }) => {

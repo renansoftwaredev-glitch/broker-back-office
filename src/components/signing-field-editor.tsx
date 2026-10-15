@@ -483,16 +483,16 @@ export function SigningFieldEditor({
         {way === "pdf" && footer}
       </form>
 
-      {way === "write" && (
-        <DocumentWriter
-          clientId={clientId}
-          initial={template?.content ?? null}
-          initialLogo={template?.logo ?? null}
-          signers={signers.map((s) => ({ key: s.key, role: s.role }))}
-          title={() => (formRef.current?.elements.namedItem("template_title") as HTMLInputElement | null)?.value ?? ""}
-          api={writer}
-        />
-      )}
+      {/* fix round 1 (I1): always mounted, hidden while a PDF is chosen, so switching back never loses what was written */}
+      <DocumentWriter
+        hidden={way !== "write"}
+        clientId={clientId}
+        initial={template?.content ?? null}
+        initialLogo={template?.logo ?? null}
+        signers={signers.map((s) => ({ key: s.key, role: s.role }))}
+        title={() => (formRef.current?.elements.namedItem("template_title") as HTMLInputElement | null)?.value ?? ""}
+        api={writer}
+      />
       {/* Task 88: a written document's Save comes after it, where the writing ends (the button submits the form above) */}
       {way === "write" && <div className="card flex flex-col gap-2 p-4">{footer}</div>}
       <section aria-labelledby="template-fields" hidden={way !== "pdf"} className="card flex min-w-0 flex-col gap-4 p-4">
