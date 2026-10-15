@@ -179,6 +179,7 @@ insert into signing_templates (client_id, name, title, document_id, original_sha
   from vault_documents where class = 'contract';
 insert into signing_fields (client_id, template_id, signer_position, kind, page, x, y, w, h)
   select client_id, id, 1, 'signature', 1, 0.1, 0.1, 0.3, 0.05 from signing_templates;
+insert into signing_template_contents (client_id, template_id, content) select client_id, id, '{"blocks": []}' from signing_templates; -- Task 88
 insert into signing_fields (client_id, request_id, signer_position, kind, page, x, y, w, h)
   select client_id, id, 1, 'signature', 1, 0.1, 0.1, 0.3, 0.05 from signing_requests;
 -- Task 87: a bulk send per client from its template, with an item per contact (written by the bulk functions only)
@@ -263,7 +264,7 @@ $$;
 create function pg_temp.admin_only() returns text[] language sql as $$
   select coalesce(array_agg(t order by t collate "C"), '{}')
   from unnest(array['a2p_registrations', 'audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commission_lines', 'commission_rules', 'commissions', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'payouts', 'proposal_versions',
-                    'proposals', 'usage_counters', 'vault_access_log']) t
+                    'proposals', 'signing_template_contents', 'usage_counters', 'vault_access_log']) t
   where to_regclass('public.' || t) is not null
 $$;
 
