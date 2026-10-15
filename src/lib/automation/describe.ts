@@ -598,6 +598,24 @@ export function deliveryWords(at: string | null, status: number | null, zone: st
   return `Failed ${when} (${status === 0 ? "no answer" : `answer ${status}`})`;
 }
 
+// Why the route refused a post, and what the owner can do (Tasks 45, 47). The answers are the inbound route's.
+const REFUSED: Readonly<Record<number, string>> = {
+  400: "what was sent was not JSON. Set the body type to JSON.",
+  401: "the key did not match. Copy the key again, or make a new one.",
+  404: "this address is switched off or gone.",
+  413: "it was larger than 256 KB.",
+  429: "more than 120 posts came in one minute. Send fewer at a time.",
+};
+
+/** A lead source's last post for its Connections card: none yet, received, or refused with the fix. Words only, never a status code. */
+export function leadSourceStatus(at: string | null, status: number | null, zone: string): { tone: "wait" | "ok" | "bad"; chip: string; title: string; text: string | null } {
+  if (at === null || status === null) return { tone: "wait", chip: "Waiting for a test lead", title: "Waiting for a test lead.", text: null };
+  const when = new Intl.DateTimeFormat("en-US", { timeZone: zone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }).format(new Date(at));
+  if (status >= 200 && status < 300) return { tone: "ok", chip: "Receiving leads", title: "Lead received", text: `${when}. It was saved.` };
+  const why = REFUSED[status] ?? "something went wrong on our side. The tool can send it again.";
+  return { tone: "bad", chip: "Last post refused", title: "Last post refused", text: `${when}: ${why}` };
+}
+
 const channelOf = (detail: Record<string, unknown>) => (detail.channel === "sms" || detail.channel === "email" ? detail.channel : undefined);
 const channelWord = (channel: "sms" | "email") => (channel === "sms" ? "text" : "email");
 

@@ -56,7 +56,7 @@ test.describe.serial("connections", () => {
     await hydrated(page);
     const cards = page.getByRole("list", { name: "Connections" });
     await expect(cards.getByRole("listitem").filter({ hasText: "Webhooks in" })).toContainText("Not connected");
-    await expect(cards.getByRole("listitem").filter({ hasText: "Webhooks in" })).toContainText("Receive leads from forms and other tools.");
+    await expect(cards.getByRole("listitem").filter({ hasText: "Webhooks in" })).toContainText("Receive leads from forms and other tools, such as Zapier, Make and n8n.");
     await expect(cards.getByRole("listitem").filter({ hasText: "Webhooks out" })).toContainText("Send records to Zapier, Make, n8n or any tool.");
 
     // 2 clicks after typing a name: Add inbound webhook, Create
@@ -87,6 +87,44 @@ test.describe.serial("connections", () => {
     expect(res.status()).toBe(200);
     await open(page, `/clients/${clientId}/contacts`);
     await expect(page.getByRole("link", { name: "Wendy", exact: true })).toBeVisible();
+  });
+
+  // Task 45: a tool's setup in plain words, its address, header and key each with Copy, and its last post in words
+  test("an owner sets up Zapier and a lead posted with the header key shows as received", async ({ page, request, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await loginWithMfa(page, owner);
+    await open(page, connections());
+    const sources = page.getByRole("region", { name: "Bring in leads from other tools" });
+    const zapier = sources.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Zapier", exact: true }) });
+    await expect(zapier).toContainText("Not set up");
+    await zapier.getByRole("button", { name: "Set up" }).click(); // click 1
+    await expect(zapier.getByRole("button", { name: "Hide setup" })).toHaveAttribute("aria-expanded", "true");
+    await expect(zapier.getByRole("listitem").filter({ hasText: "Webhooks by Zapier" })).toBeVisible();
+    await zapier.getByRole("button", { name: "Make the address and key" }).click(); // click 2
+    const shown = zapier.getByRole("region", { name: /^Zapier is set up\./ });
+    const address = await shown.getByLabel("Address", { exact: true }).inputValue();
+    const key = await shown.getByLabel("Key", { exact: true }).inputValue();
+    expect(address).toMatch(/\/api\/hooks\/in\/[A-Za-z0-9_-]{24}$/);
+    expect(address).not.toContain(key.slice(6, 20)); // never a key in the address
+    await expect(shown.getByLabel("Key", { exact: true })).toBeFocused();
+    await shown.getByRole("button", { name: "Copy the key" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Copied the key." })).toBeVisible();
+    await expect(zapier).toContainText("Waiting for a test lead");
+    await expect(zapier.getByLabel(/^Header name/)).toHaveValue("x-trifecta-key");
+
+    // what Zapier's POST sends: the sample, with the key in x-trifecta-key; a wrong key is refused and nothing is saved
+    const sample = JSON.parse(await zapier.locator("pre").textContent() ?? "{}") as Record<string, unknown>;
+    expect((await request.post(address, { data: { ...sample, id: "wrong" }, headers: { "x-trifecta-key": "nope" } })).status()).toBe(401);
+    expect((await request.post(address, { data: { ...sample, email: `maria.${stamp}@example.com` }, headers: { "x-trifecta-key": key } })).status()).toBe(200);
+    await page.reload();
+    await hydrated(page);
+    await expect(zapier).toContainText("Receiving leads");
+    await zapier.getByRole("button", { name: "Show setup" }).click();
+    await expect(zapier).toContainText(/Lead received \w{3} \d{1,2}, \d{1,2}:\d{2} [AP]M\. It was saved\./);
+    await expect(page.getByLabel("Key", { exact: true })).toHaveCount(0); // shown once only
+    await axe(page);
+    await open(page, `/clients/${clientId}/contacts`);
+    await expect(page.getByRole("link", { name: "Maria Lopez", exact: true })).toBeVisible();
   });
 
   test("the secret is not shown again after a reload", async ({ page }) => {
@@ -255,12 +293,16 @@ test.describe.serial("connections", () => {
     await expect(page.getByRole("region", { name: "Sending rules" })).toContainText("9:00 AM to 8:00 PM, from 12:00 PM on Sundays, in the contact's time zone");
     await expect(page.getByRole("region", { name: "Workflows for this client" })).toContainText("Workflows run as usual.");
     await expect(page.getByRole("region", { name: "Links in messages" })).toContainText("Booking link");
-    // the only buttons in the settings are Copy buttons; nothing switches, saves, adds or deletes
+    // the only buttons in the settings are Copy buttons and the lead sources' setup to read (Task 45); nothing switches, saves, adds or deletes
     const names = await page.locator("main section").getByRole("button").allInnerTexts();
     expect(names.length).toBeGreaterThan(0);
-    for (const name of names) expect(name).toMatch(/^Copy/);
+    for (const name of names) expect(name).toMatch(/^(Copy|Set up|Show setup)/);
     await expect(page.getByRole("switch")).toHaveCount(0);
-    await expect(page.locator("main details")).toHaveCount(0);
+    await expect(page.locator("main details").filter({ hasNotText: "Sample lead" })).toHaveCount(0);
+    const zapier = page.getByRole("region", { name: "Bring in leads from other tools" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Zapier", exact: true }) });
+    await zapier.getByRole("button", { name: "Show setup" }).click();
+    await expect(zapier).toContainText("Lost it? An owner or admin can make a new one.");
+    await expect(zapier.getByRole("button", { name: /^Make/ })).toHaveCount(0);
     await expect(page.locator("main input:not([readonly]), main select, main textarea")).toHaveCount(0);
 
     await open(page, closedDays());

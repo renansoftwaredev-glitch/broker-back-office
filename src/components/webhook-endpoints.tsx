@@ -35,8 +35,9 @@ export type EndpointRow = {
   fieldList: string[];
 };
 
-type Shown = { title: string; address: string | null; secret: string };
-type Say = (message: string) => void;
+// secretLabel: what the receiving tool calls it ("Key" for a lead source, Tasks 45 and 47); "Secret" when not given
+export type Shown = { title: string; address: string | null; secret: string; addressLabel?: string; secretLabel?: string };
+export type Say = (message: string) => void;
 
 const OFFLINE = "Could not reach the server. Check your connection and try again.";
 const AUTH_WORDS: Record<AuthMode, string> = {
@@ -96,7 +97,7 @@ export function WebhookEndpoints({
 }
 
 // A value to copy (an address, a secret): a read-only field, so it can also be selected by hand, and one Copy button.
-function CopyField({ id, label, labelSuffix, value, say }: { id: string; label: string; labelSuffix?: string; value: string; say: Say }) {
+export function CopyField({ id, label, labelSuffix, value, say }: { id: string; label: string; labelSuffix?: string; value: string; say: Say }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <label htmlFor={id} className="text-sm font-medium">
@@ -125,16 +126,18 @@ function CopyField({ id, label, labelSuffix, value, say }: { id: string; label: 
 }
 
 // The secret, right after it was made: the only time it is ever shown.
-function SecretBox({ shown, say, onDone }: { shown: Shown; say: Say; onDone: () => void }) {
+export function SecretBox({ shown, say, onDone }: { shown: Shown; say: Say; onDone: () => void }) {
   const ref = useRef<HTMLInputElement>(null);
   const id = useId();
+  const label = shown.secretLabel ?? "Secret";
+  const word = label.toLowerCase();
   useEffect(() => ref.current?.focus(), [shown]);
   return (
     <section aria-labelledby={`${id}-title`} className="flex flex-col gap-3 rounded-md border border-primary p-4">
       <h3 id={`${id}-title`} className="font-medium">{shown.title}</h3>
-      {shown.address && <CopyField id={`${id}-address`} label="Address" value={shown.address} say={say} />}
+      {shown.address && <CopyField id={`${id}-address`} label={shown.addressLabel ?? "Address"} value={shown.address} say={say} />}
       <div className="flex min-w-0 flex-col gap-1.5">
-        <label htmlFor={`${id}-secret`} className="text-sm font-medium">Secret</label>
+        <label htmlFor={`${id}-secret`} className="text-sm font-medium">{label}</label>
         <div className="flex min-w-0 items-center gap-2">
           <input ref={ref} id={`${id}-secret`} readOnly value={shown.secret} aria-describedby={`${id}-once`} onFocus={(event) => event.currentTarget.select()}
             className="h-9 min-w-0 flex-1 rounded-md border border-input bg-muted px-3 font-mono text-sm" />
@@ -144,13 +147,13 @@ function SecretBox({ shown, say, onDone }: { shown: Shown; say: Say; onDone: () 
             onClick={async () => {
               try {
                 await navigator.clipboard.writeText(shown.secret);
-                say("Copied the secret.");
+                say(`Copied the ${word}.`);
               } catch {
-                say("Could not copy. Select the secret and copy it yourself.");
+                say(`Could not copy. Select the ${word} and copy it yourself.`);
               }
             }}
           >
-            Copy<span className="sr-only"> the secret</span>
+            Copy<span className="sr-only"> the {word}</span>
           </Button>
         </div>
         <p id={`${id}-once`} className="text-sm font-medium">Copy it now: it will not be shown again.</p>
@@ -348,7 +351,7 @@ function MappingForm({ endpoint: e, say }: { endpoint: EndpointRow; say: Say }) 
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const text = (name: string) => String(data.get(`${p}${name}`) ?? "").trim();
-    const paths = Object.fromEntries((["first_name", "last_name", "email", "phone"] as const).flatMap((key) => (text(key) ? [[key, text(key)]] : [])));
+    const paths = Object.fromEntries((["first_name", "last_name", "full_name", "email", "phone"] as const).flatMap((key) => (text(key) ? [[key, text(key)]] : [])));
     const source = text("source") ? text("source") : typeof fields.source === "object" ? fields.source : undefined;
     const sms = text("consent_sms");
     const email = text("consent_email");
@@ -379,7 +382,7 @@ function MappingForm({ endpoint: e, say }: { endpoint: EndpointRow; say: Say }) 
   // "Map at least a first name, last name, email or phone" belongs to the paths as a group: said in their fieldset, each path marked with it
   const groupError = fieldErrors["mapping.fields"] ?? null;
   const pathField = (key: string) => ({ ...field(key, `mapping.fields.${key}`), errorId: groupError ? `${p}paths-error` : undefined });
-  const path = (key: "first_name" | "last_name" | "email" | "phone", label: string) => (
+  const path = (key: "first_name" | "last_name" | "full_name" | "email" | "phone", label: string) => (
     <TextField label={label} autoComplete="off" {...pathField(key)} defaultValue={fields[key] ?? ""} />
   );
   return (
@@ -396,6 +399,7 @@ function MappingForm({ endpoint: e, say }: { endpoint: EndpointRow; say: Say }) 
         <div className="grid gap-3 sm:grid-cols-2">
           {path("first_name", "First name")}
           {path("last_name", "Last name")}
+          {path("full_name", "Full name (used when there is no first or last name)")}
           {path("email", "Email")}
           {path("phone", "Phone")}
           <TextField label="Source" autoComplete="off" {...pathField("source")} defaultValue={typeof fields.source === "string" ? fields.source : ""} />

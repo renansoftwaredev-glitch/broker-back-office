@@ -3540,12 +3540,12 @@ isOneToOne: false
 { Args: { "p_ciphertext": string,"p_client_id": number,"p_contact_id": number,"p_kek_version": string,"p_kind": string,"p_last4": string,"p_wrapped_key": string }; Returns: number
                            },
 "webhook_delivery":
-{ Args: { "p_client_id": number,"p_consents": Json,"p_endpoint_id": number,"p_external_id": string,"p_row": Json }; Returns: {
+{ Args: { "p_client_id": number,"p_consents": Json,"p_endpoint_id": number,"p_external_id": string,"p_row": Json,"p_test"?: boolean }; Returns: {
               "contact_id": number,"duplicate": boolean,"event_id": number,"warnings": (string)[]
             }[]
                            },
 "webhook_endpoint_create":
-{ Args: { "p_client_id": number,"p_direction": string,"p_field_list"?: (string)[],"p_lead_source"?: boolean,"p_name": string,"p_preset"?: string,"p_url"?: string }; Returns: {
+{ Args: { "p_auth_mode"?: string,"p_client_id": number,"p_direction": string,"p_field_list"?: (string)[],"p_header_name"?: string,"p_lead_source"?: boolean,"p_name": string,"p_payload_key_path"?: string,"p_preset"?: string,"p_url"?: string }; Returns: {
               "id": number,"public_id": string,"secret": string
             }[]
                            },

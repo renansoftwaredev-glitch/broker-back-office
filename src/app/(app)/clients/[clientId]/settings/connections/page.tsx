@@ -1,10 +1,11 @@
 import { BusinessProfile } from "@/components/business-profile";
 import { ConnectionsPanel } from "@/components/connections-panel";
+import { type LeadSourceRow, LeadSources } from "@/components/lead-sources";
 import { MessageLinksForm, PauseWorkflowsForm, type SendingRules, SendingRulesForm } from "@/components/sending-rules-form";
 import { type EndpointRow, WebhookEndpoints } from "@/components/webhook-endpoints";
 import { appUrl } from "@/lib/app-url";
 import { isStatusOnly } from "@/lib/automation/content";
-import { deliveryWords } from "@/lib/automation/describe";
+import { deliveryWords, leadSourceStatus } from "@/lib/automation/describe";
 import { type AuthMode, mappingSchema, PRESETS } from "@/lib/automation/webhooks";
 import { GOOGLE_SCOPES, googleReturnNotice, locationNote } from "@/lib/connectors/google/spec";
 import { formatDateTime } from "@/lib/format";
@@ -15,6 +16,9 @@ import { getClient, getClientPowers, getUserId, one, parseId, row, rows } from "
 import { createServerSupabase } from "@/lib/supabase/server";
 
 export const metadata = { title: "Connection settings" };
+
+// The tools on "Bring in leads from other tools" (Tasks 45, 47), in this order; each is a preset in PRESETS.
+const LEAD_SOURCE_PRESETS = ["zapier", "make", "n8n"] as const;
 
 const isA2pStatus = (value: string): value is A2pStatus => (A2P_STATUSES as readonly string[]).includes(value);
 
@@ -129,6 +133,18 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
       fieldList: e.field_list,
     };
   });
+  // each tool's endpoint: the first one made with its preset, a switched-on one first
+  const leadSources: LeadSourceRow[] = LEAD_SOURCE_PRESETS.map((key) => {
+    const mine = endpointRows.filter((e) => e.direction === "in" && e.preset === key);
+    const e = mine.find((m) => m.enabled) ?? mine[0];
+    return {
+      key,
+      endpoint: e ? { id: e.id, address: e.public_id ? addressOf(e.public_id) : null, enabled: e.enabled } : null,
+      status: e ? leadSourceStatus(e.last_delivery_at, e.last_status, client.timezone) : null,
+      headerName: PRESETS[key]!.header_name ?? null,
+      sample: JSON.stringify(PRESETS[key]!.sample ?? {}, null, 2),
+    };
+  });
   const business = row(links, "load the message links");
   // the agency's owner chooses the client whose email sends the agency's daily "Workflow failing" alerts (Task 21)
   const role = business
@@ -166,6 +182,8 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
         admin={admin}
         alerts={alerts}
       />
+
+      <LeadSources sources={leadSources} admin={admin} clientId={clientId} />
 
       <BusinessProfile clientId={clientId} admin={admin} allowed={google?.status === "connected" && !!google.scopes?.includes(GOOGLE_SCOPES.gbp)} chosen={chosen} />
 

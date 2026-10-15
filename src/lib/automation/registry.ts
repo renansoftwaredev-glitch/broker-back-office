@@ -52,6 +52,10 @@ export const OPTION_WORDS: Readonly<Record<string, string>> = {
   won: "Won",
   lost: "Lost",
   webhook: "Webhook",
+  // lead sources from other tools (Tasks 45, 47)
+  zapier: "Zapier",
+  make: "Make",
+  n8n: "n8n",
   owners_and_admins: "The owners and admins", // the daily summary's "Who gets it" (Task 23)
   // the ways "Notify the team" tells them (Task 82; email as below)
   task: "Task",

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(43);
+select plan(46);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -186,6 +186,18 @@ select is((select array_agg(p.proname || ':' || p.prosecdef || ':' || pg_get_use
                                 or has_function_privilege('service_role', p.oid, 'execute')))
            from pg_trigger t join pg_proc p on p.oid = t.tgfoid where t.tgrelid = 'public.webhook_endpoints'::regclass and t.tgname = 'webhook_endpoint_deleted'),
   array['webhook_endpoint_deleted:true:postgres:true:false'], 'the delete trigger is a postgres-owned definer no API role calls');
+
+-- ---------------------------------------------------------------- a preset's sender check at creation (Tasks 45, 47)
+
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"55555555-5555-5555-5555-555555555555","aal":"aal2"}';
+select lives_ok($$select * from webhook_endpoint_create((select a from fx), 'in', 'Zapier leads', null, 'zapier', true, null, 'header_key', 'x-trifecta-key')$$,
+  'a Zapier endpoint is made with its header key');
+select throws_ok($$select * from webhook_endpoint_create((select a from fx), 'in', 'No header', null, 'zapier', true, null, 'header_key')$$, '23514', null,
+  'a header key needs its header name');
+reset role;
+select is((select auth_mode || ' ' || header_name || ' ' || preset from webhook_endpoints where name = 'Zapier leads'), 'header_key x-trifecta-key zapier',
+  '... and keeps how its sender proves it is them');
 
 select * from finish();
 rollback;

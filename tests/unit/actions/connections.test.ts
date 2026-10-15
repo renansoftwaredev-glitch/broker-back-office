@@ -52,8 +52,22 @@ test("an endpoint is created through the RPC and the secret is returned once", a
     data: { id: 31, address: "http://localhost:3100/api/hooks/in/AbCdEfGhIjKlMnOpQrStUvWx", secret: SECRET },
   });
   expect(fake.one("rpc.webhook_endpoint_create").payload).toEqual({
-    p_client_id: 7, p_direction: "in", p_name: "Site form", p_preset: "generic", p_lead_source: false, p_field_list: [],
+    p_client_id: 7, p_direction: "in", p_name: "Site form", p_preset: "generic", p_lead_source: false, p_field_list: [], p_auth_mode: "standard",
   });
+
+  // a tool's preset (Tasks 45, 47) is made with its own sender check: the key in a header, or in Google's payload
+  for (const [preset, check] of [
+    ["zapier", { p_auth_mode: "header_key", p_header_name: "x-trifecta-key" }],
+  ] as const) {
+    fake.reset();
+    fake.ok("clients.select", { agency_id: 1 });
+    fake.ok("agency_members.select", { role: "admin" });
+    fake.ok("rpc.webhook_endpoint_create", [{ id: 33, public_id: "AbCdEfGhIjKlMnOpQrStUvWx", secret: SECRET }]);
+    expect((await createWebhookEndpoint({ client_id: 7, direction: "in", name: "Leads", preset })).ok).toBe(true);
+    expect(fake.one("rpc.webhook_endpoint_create").payload).toEqual({
+      p_client_id: 7, p_direction: "in", p_name: "Leads", p_preset: preset, p_lead_source: true, p_field_list: [], ...check,
+    });
+  }
 
   // an outbound one: an https address and the values it may carry, no address of ours
   fake.reset();

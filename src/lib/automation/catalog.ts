@@ -761,7 +761,7 @@ export type ConnectorCard = {
   afterDisconnect?: string;
 };
 export const CONNECTOR_CARDS: readonly ConnectorCard[] = [
-  { key: "webhooks_in", label: "Webhooks in", does: "Receive leads from forms and other tools.", outsideWait: null },
+  { key: "webhooks_in", label: "Webhooks in", does: "Receive leads from forms and other tools, such as Zapier, Make and n8n.", outsideWait: null },
   { key: "webhooks_out", label: "Webhooks out", does: "Send records to Zapier, Make, n8n or any tool.", outsideWait: null },
   googleCard,
   twilioCard,

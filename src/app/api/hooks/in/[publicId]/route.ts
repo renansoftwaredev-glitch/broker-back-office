@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { DbError } from "@/lib/automation/errors";
 import { kickEngine } from "@/lib/automation/kick";
-import { keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, verifyStandardWebhook } from "@/lib/automation/webhooks";
+import { hookAllowed, keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, verifyStandardWebhook } from "@/lib/automation/webhooks";
 import { prepareImportRows } from "@/lib/contacts/prepare-import";
 import type { Database, Json } from "@/lib/database.types";
 import type { FieldDefinition } from "@/lib/fields/validate";
@@ -35,10 +35,12 @@ const FAILED: Answer = { status: 500, body: { error: "Failed" } };
 export async function POST(request: Request, context: RouteContext<"/api/hooks/in/[publicId]">) {
   try {
     if (Number(request.headers.get("content-length")) > MAX_BODY) return reply(TOO_LARGE);
-    const raw = await readCapped(request);
-    if (raw === null) return reply(TOO_LARGE);
     const { publicId } = await context.params;
     if (!PUBLIC_ID.test(publicId)) return reply(NOT_FOUND);
+    // a flood to one address is cut off before the body is read or the database is asked (HOOK_LIMIT a minute)
+    if (!hookAllowed(publicId)) return Response.json({ error: "Too many requests" }, { status: 429, headers: { "Cache-Control": "no-store", "Retry-After": "60" } });
+    const raw = await readCapped(request);
+    if (raw === null) return reply(TOO_LARGE);
 
     const admin = createAdminSupabase();
     // the one cross-client lookup (ruling 53); everything after it is scoped to the endpoint's client
@@ -142,6 +144,9 @@ async function deliver(db: ScopedDb, endpoint: Endpoint, headers: Headers, raw: 
     mapping = { fields: PRESETS.generic!.mapping.fields };
   }
   const mapped = mapPayload(mapping, body);
+  // a tool's test lead (Google's "Send test data", Task 47) is saved with the tag test_lead and starts nothing
+  const test = preset.test_path !== undefined && readPath(body, preset.test_path) === true;
+  if (test) mapped.row.tags = [...(mapped.row.tags ?? []), "test_lead"];
   let defs: FieldDefinition[] = [];
   if (mapped.row.custom) {
     const { data, error } = await db.select("field_definitions", "key, type, options, required").eq("object", "contact");
@@ -161,9 +166,11 @@ async function deliver(db: ScopedDb, endpoint: Endpoint, headers: Headers, raw: 
     p_external_id: externalId,
     p_row: { ...row, missing_required: [] } as unknown as Json,
     p_consents: mapped.consent as unknown as Json,
+    p_test: test,
   });
   if (error) throw new DbError("save the delivery", error.code);
   const delivered = data?.[0];
   if (!delivered) throw new DbError("save the delivery", "no_result");
-  return delivered.duplicate ? { status: 200, body: { ok: true, duplicate: true } } : { status: 200, body: { ok: true }, eventId: delivered.event_id };
+  if (delivered.duplicate) return { status: 200, body: { ok: true, duplicate: true } };
+  return { status: 200, body: { ok: true }, eventId: delivered.event_id ?? undefined }; // a test lead adds no event, so nothing to kick
 }

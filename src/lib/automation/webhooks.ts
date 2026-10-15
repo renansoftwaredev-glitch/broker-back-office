@@ -90,13 +90,15 @@ export const mappingSchema = z.strictObject({
     .strictObject({
       first_name: path.optional(),
       last_name: path.optional(),
+      // one value with the whole name (Google Ads' FULL_NAME, a form's "name"): split at the first space when no first or last name came
+      full_name: path.optional(),
       email: path.optional(),
       phone: path.optional(),
       source: z.union([path, z.strictObject({ const: z.string().min(1).max(100) })]).optional(),
       tags: z.array(path).max(20).optional(),
       custom: z.record(z.string().min(1).max(60), path).optional(),
     })
-    .refine((f) => [f.first_name, f.last_name, f.email, f.phone].some((value) => value !== undefined), "Map at least a first name, last name, email or phone"),
+    .refine((f) => [f.first_name, f.last_name, f.full_name, f.email, f.phone].some((value) => value !== undefined), "Map at least a first name, last name, email or phone"),
   // With an evidence path, consent is recorded only for a payload that answers yes there (EN49, EN52b); marketing consent needs one
   // (EN52). Deals come from a workflow's create_deal (Task 17), never from a mapping (EN50).
   consent: z
@@ -108,6 +110,8 @@ export const mappingSchema = z.strictObject({
     .optional(),
 });
 export type Mapping = z.infer<typeof mappingSchema>;
+
+const UTM = ["utm_source", "utm_medium", "utm_campaign"];
 
 export type MappedConsent = { channel: "sms" | "email"; purpose: string; evidence: string };
 
@@ -141,13 +145,27 @@ export function mapPayload(mapping: Mapping, body: unknown): { row: ImportRow; c
     const value = text(fields[key]);
     if (value !== undefined) row[key] = value;
   }
+  const full = row.first_name || row.last_name ? undefined : text(fields.full_name)?.trim();
+  if (full) {
+    const [first, ...rest] = full.split(/\s+/);
+    row.first_name = first!;
+    if (rest.length > 0) row.last_name = rest.join(" ");
+  }
   const phone = text(fields.phone);
   if (phone !== undefined && phone.trim() !== "") {
     const normalized = normalizePhone(phone);
     if (normalized) row.phone = normalized;
     else warnings.add("Phone not valid");
   }
-  const source = typeof fields.source === "object" ? clean(fields.source.const) : text(fields.source);
+  // First touch (roadmap R3): with no source sent, the UTM tags name it ("facebook / paid_social / fall_tune_up"). A fixed source (Google
+  // Ads) is never replaced. A contact keeps the first source it was given: the import fills it only while it is empty (R42).
+  let source = typeof fields.source === "object" ? clean(fields.source.const) : text(fields.source);
+  // Only for a person: UTM tags alone are not a lead (M6).
+  const person = [row.first_name, row.last_name, row.email, row.phone].some((value) => !!value?.trim());
+  if (person && typeof fields.source !== "object" && !source?.trim()) {
+    const utm = UTM.map((at) => text(at)?.trim()).filter((value) => !!value);
+    if (utm.length > 0) source = utm.join(" / ");
+  }
   if (source !== undefined) row.source = source;
   const tags = (fields.tags ?? []).flatMap((at) => {
     const value = readPath(body, at);
@@ -189,13 +207,80 @@ export function mapPayload(mapping: Mapping, body: unknown): { row: ImportRow; c
 
 // ---------------------------------------------------------------- presets
 
-export type Preset = { label: string; auth_mode: AuthMode; id_path?: string; payload_key_path?: string; mapping: Mapping };
+// header_name / payload_key_path: where the key comes, set on the endpoint when it is made; test_path: a payload value that is true for a
+// tool's test lead (saved with the tag test_lead, starting nothing); sample: the lead the Connections page shows, the same as the one in
+// docs/connectors/recipes.md (tests/unit/connectors/recipes.test.ts).
+export type Preset = {
+  label: string;
+  auth_mode: AuthMode;
+  header_name?: string;
+  payload_key_path?: string;
+  id_path?: string;
+  test_path?: string;
+  mapping: Mapping;
+  sample?: Record<string, unknown>;
+};
 
-// One per tool; Tasks 45 (Zapier, Make, n8n) and 47 (Google Ads) add theirs. An endpoint with no mapping of its own uses its preset's.
+// Zapier, Make and n8n (Task 45): their webhooks can set a header but not sign (Zapier) or not easily sign the Standard Webhooks way (Make,
+// n8n), so the key comes in x-trifecta-key, never in the address (spec §6). `message` is kept in a custom field with that key, if the client
+// has one.
+const HEADER_KEY = "x-trifecta-key";
+const toolPreset = (label: string, sample: Record<string, unknown>): Preset => ({
+  label,
+  auth_mode: "header_key",
+  header_name: HEADER_KEY,
+  id_path: "id",
+  mapping: { fields: { first_name: "first_name", last_name: "last_name", email: "email", phone: "phone", source: "source", custom: { message: "message" } } },
+  sample,
+});
+
+// One per tool. An endpoint with no mapping of its own uses its preset's.
 export const PRESETS: Record<string, Preset> = {
   generic: {
     label: "Any form or tool (signed)",
     auth_mode: "standard",
     mapping: { fields: { first_name: "first_name", last_name: "last_name", email: "email", phone: "phone", source: "source" } },
   },
+  zapier: toolPreset("Zapier", {
+    id: "zap-1001",
+    first_name: "Maria",
+    last_name: "Lopez",
+    email: "maria.lopez@example.com",
+    phone: "(312) 555-0142",
+    message: "Can someone look at my furnace this week?",
+    utm_source: "facebook",
+    utm_medium: "paid_social",
+    utm_campaign: "fall_tune_up",
+  }),
+  make: toolPreset("Make", {
+    id: "make-2001",
+    first_name: "James",
+    last_name: "Carter",
+    email: "james.carter@example.com",
+    phone: "+13125550157",
+    source: "Website form",
+    message: "Quote for a new AC unit, please.",
+  }),
+  n8n: toolPreset("n8n", { id: "n8n-3001", first_name: "Priya", email: "priya.shah@example.com", phone: "+1 312 555 0163", utm_source: "google", utm_medium: "cpc" }),
 };
+
+// ---------------------------------------------------------------- rate limit
+
+// Posts a minute one inbound address takes; past it the route answers 429 before any database work.
+export const HOOK_LIMIT = 120;
+const hits = new Map<string, { start: number; count: number }>();
+/**
+ * Whether one more post to this address fits in its minute. ponytail: in memory, per server instance, so each instance counts on its own;
+ * Vercel Firewall rate limits on /api/hooks/* at go-live (spec "Abuse") are the shared guard. The map is emptied past 10,000 addresses so
+ * random ids cannot grow it without end.
+ */
+export function hookAllowed(address: string, now = Date.now()): boolean {
+  const hit = hits.get(address);
+  if (!hit || now - hit.start >= 60_000) {
+    if (hits.size >= 10_000) hits.clear();
+    hits.set(address, { start: now, count: 1 });
+    return true;
+  }
+  hit.count += 1;
+  return hit.count <= HOOK_LIMIT;
+}

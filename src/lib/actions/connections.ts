@@ -158,7 +158,7 @@ export async function createWebhookEndpoint(input: {
       p_client_id: data.client_id,
       p_direction: data.direction,
       p_name: data.name,
-      ...(inbound ? { p_preset: data.preset ?? "generic" } : { p_url: data.url!.trim() }),
+      ...(inbound ? { p_preset: data.preset ?? "generic", ...senderCheck(data.preset ?? "generic") } : { p_url: data.url!.trim() }),
       p_lead_source: inbound ? (data.lead_source ?? true) : true,
       p_field_list: inbound ? [] : (data.field_list ?? []),
     });
@@ -167,6 +167,16 @@ export async function createWebhookEndpoint(input: {
     if (!row) throw fail("Could not add the webhook. Please try again.");
     return { ok: true, data: { id: row.id, address: row.public_id ? addressOf(row.public_id) : null, secret: row.secret } };
   });
+}
+
+// How a preset's sender proves it is them, set when the endpoint is made (Tasks 45, 47): Standard Webhooks, a header key or a payload key.
+function senderCheck(key: string) {
+  const preset = PRESETS[key]!;
+  return {
+    p_auth_mode: preset.auth_mode,
+    ...(preset.header_name ? { p_header_name: preset.header_name } : {}),
+    ...(preset.payload_key_path ? { p_payload_key_path: preset.payload_key_path } : {}),
+  };
 }
 
 // The address a sender posts to: APP_URL's (EF14), http on a dev machine.

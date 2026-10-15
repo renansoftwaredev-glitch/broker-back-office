@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(39);
+select plan(44);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -239,9 +239,30 @@ select throws_ok($$select * from webhook_delivery((select a from fx), (select ea
 reset role;
 select is((select count(*) from contacts where email in ('x@example.com', 'v@example.com')), 0::bigint, '... and a refused delivery saves nothing');
 
+-- ---------------------------------------------------------------- lead sources from other tools (Tasks 45, 47)
+
+insert into webhook_endpoints (client_id, direction, name, public_id, lead_source, preset)
+  select fx.a, 'in', v.n, rpad(v.n, 24, 'x'), true, v.p from fx, (values ('Zapier', 'zapier'), ('Google_Ads', 'google_ads')) v (n, p);
+set local role service_role;
+update fx set ev1 = (select d.event_id from webhook_delivery(fx.a, (select id from webhook_endpoints where name = 'Zapier'), 'zap-1', pg_temp.lead('Zed', 'zed@example.com', null), '[]') d);
+reset role;
+select is((select kind || ' ' || (payload -> 'match' ->> 'source') from private.automation_events where id = (select ev1 from fx)), 'lead.received zapier',
+  'a lead from a preset endpoint carries the preset as its source');
+select is((select payload -> 'match' ->> 'source' from private.automation_events where external_id = 'msg_1'), 'webhook', '... and any other endpoint stays "webhook"');
+
+set local role service_role;
+update fx set (c1, ev1, dup) = (select d.contact_id, d.event_id, d.duplicate
+                                from webhook_delivery(fx.a, (select id from webhook_endpoints where name = 'Google_Ads'), 'gtest-1',
+                                                      pg_temp.lead('Test', 'test.lead@example.com', null) || '{"tags": ["test_lead"]}', '[]', true) d);
+reset role;
+select ok((select c1 is not null and ev1 is null and not dup from fx), 'a test lead is saved and adds no event');
+select is((select count(*) from private.automation_events where contact_id = (select c1 from fx)), 0::bigint, '... so it starts no workflow');
+select is((select imported_at is not null and tags = array['test_lead'] from contacts where id = (select c1 from fx)), true,
+  '... is not counted as a new lead, and keeps its test_lead tag');
+
 select is((select array[has_function_privilege('anon', p.oid, 'execute'), has_function_privilege('authenticated', p.oid, 'execute'),
                         has_function_privilege('service_role', p.oid, 'execute'), p.prosecdef, p.proconfig @> array['search_path=""']]
-           from pg_proc p where p.oid = 'public.webhook_delivery(bigint, bigint, text, jsonb, jsonb)'::regprocedure),
+           from pg_proc p where p.oid = 'public.webhook_delivery(bigint, bigint, text, jsonb, jsonb, boolean)'::regprocedure),
   array[false, false, true, true, true], 'only the service role delivers; a definer with an empty search path');
 
 select * from finish();

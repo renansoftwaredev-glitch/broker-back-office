@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import {
-  atTime, bulkPreviewSentence, reviewSubject, bulkState, deliveryWords, describeEvent, duration, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary, windowWords,
+  atTime, bulkPreviewSentence, reviewSubject, bulkState, deliveryWords, describeEvent, leadSourceStatus, duration, failureTitle, type LogContext, type LogEvent, REASON_TEXT, reasonText, runStatus, startReason, stepLabel, stepName, triggerSummary, windowWords,
 } from "@/lib/automation/describe";
 
 const ctx: LogContext = { stepLabel: (id) => (id === "n_mail01" ? "Thanks for your request" : "Call them"), zone: "America/Chicago" };
@@ -364,6 +364,20 @@ test("a webhook's last delivery in words, in the client's zone; status 0 is no a
   expect(deliveryWords(at, 401, "America/Chicago")).toBe("Failed Oct 9, 9:02 AM (answer 401)");
   expect(deliveryWords(at, 0, "America/Chicago")).toBe("Failed Oct 9, 9:02 AM (no answer)");
   expect(deliveryWords(null, null, "America/Chicago")).toBe("No delivery yet");
+});
+
+// Tasks 45, 47: a lead source's card says whether its last post came through, and what to do when it did not
+test("a lead source's status names the last post's outcome and the fix, never a bare code", () => {
+  const at = "2026-10-09T14:02:00Z";
+  const zone = "America/Chicago";
+  expect(leadSourceStatus(null, null, zone)).toEqual({ tone: "wait", chip: "Waiting for a test lead", title: "Waiting for a test lead.", text: null });
+  expect(leadSourceStatus(at, 200, zone)).toEqual({ tone: "ok", chip: "Receiving leads", title: "Lead received", text: "Oct 9, 9:02 AM. It was saved." });
+  expect(leadSourceStatus(at, 401, zone)).toMatchObject({ tone: "bad", chip: "Last post refused", text: "Oct 9, 9:02 AM: the key did not match. Copy the key again, or make a new one." });
+  for (const status of [400, 413, 429, 500, 404, 0]) {
+    const words = leadSourceStatus(at, status, zone);
+    expect(words.tone, String(status)).toBe("bad");
+    if (status > 0) expect(words.text, String(status)).not.toContain(String(status));
+  }
 });
 
 // Task 31b: a run for a review names the review by its date and stars, never by the reviewer's name; a purged one says it is gone

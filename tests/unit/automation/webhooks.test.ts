@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, test } from "vitest";
-import { keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, signStandardWebhook, verifyStandardWebhook } from "@/lib/automation/webhooks";
+import { HOOK_LIMIT, hookAllowed, keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, signStandardWebhook, verifyStandardWebhook } from "@/lib/automation/webhooks";
 import { SENSITIVE_REMOVED } from "@/lib/funding/sensitive";
 
 // Webhooks in (Task 11): Standard Webhooks signatures, the key modes, paths into a payload, and the mapping to an import row.
@@ -214,5 +214,43 @@ describe("mapPayload", () => {
       phone: "+12125550123",
       source: "Website form",
     });
+  });
+});
+
+describe("first-touch source and full names (Tasks 45, 47)", () => {
+  const mapping: Mapping = { fields: { first_name: "first_name", last_name: "last_name", full_name: "name", email: "email", source: "source" } };
+
+  test("with no source sent, the UTM tags name it; a source sent wins", () => {
+    expect(mapPayload(mapping, { email: "a@b.co", utm_source: "facebook", utm_medium: "paid_social", utm_campaign: "fall" }).row.source).toBe("facebook / paid_social / fall");
+    expect(mapPayload(mapping, { email: "a@b.co", utm_source: "google", utm_campaign: " " }).row.source).toBe("google");
+    expect(mapPayload(mapping, { email: "a@b.co", source: "Website form", utm_source: "google" }).row.source).toBe("Website form");
+    expect(mapPayload(mapping, { email: "a@b.co", source: "", utm_source: "google" }).row.source).toBe("google");
+    expect(mapPayload(mapping, { email: "a@b.co", utm_source: { nested: true } }).row.source).toBeUndefined();
+    expect(mapPayload(mapping, { utm_source: "google" }).row, "UTM tags alone are not a lead").toEqual({});
+    // a fixed source (Google Ads) is never replaced
+    expect(mapPayload({ fields: { email: "email", source: { const: "Google Ads" } } }, { email: "a@b.co", utm_source: "x" }).row.source).toBe("Google Ads");
+  });
+
+  test("the UTM tags are cleaned like any other text", () => {
+    const { row, warnings } = mapPayload(mapping, { email: "a@b.co", utm_campaign: "card 4111 1111 1111 1111" });
+    expect(row.source).not.toContain("4111");
+    expect(warnings).toContain(SENSITIVE_REMOVED);
+  });
+
+  test("a full name fills the first and last name only when neither was sent", () => {
+    expect(mapPayload(mapping, { name: "  Ana  Maria Lima " }).row).toEqual({ first_name: "Ana", last_name: "Maria Lima" });
+    expect(mapPayload(mapping, { name: "Cher" }).row).toEqual({ first_name: "Cher" });
+    expect(mapPayload(mapping, { name: "Ana Lima", first_name: "Ann" }).row).toEqual({ first_name: "Ann" });
+    expect(mappingSchema.safeParse({ fields: { full_name: "name" } }).success).toBe(true); // a full name alone is a person
+  });
+});
+
+describe("hookAllowed", () => {
+  test(`takes ${HOOK_LIMIT} posts a minute to one address, then refuses until the minute is over`, () => {
+    const t = 1_000_000;
+    for (let i = 0; i < HOOK_LIMIT; i++) expect(hookAllowed("addr-a", t + i)).toBe(true);
+    expect(hookAllowed("addr-a", t + 59_999)).toBe(false);
+    expect(hookAllowed("addr-b", t + 59_999), "another address has its own count").toBe(true);
+    expect(hookAllowed("addr-a", t + 60_000)).toBe(true);
   });
 });
