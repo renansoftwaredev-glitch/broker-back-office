@@ -419,3 +419,64 @@ test("a long reason in another script is accepted up to 500 characters, and dire
   const reason = ok(await admin.from("invoices").select("decline_reason").eq("id", est.id).single(), "read it").decline_reason!;
   expect(reason).toBe(`${"é".repeat(480)}abc 👩‍🔧`);
 });
+
+// ---------------------------------------------------------------- fix round 2 (task-36-re-review-1.md N-1)
+
+// A provider that records each link it is asked for
+function linkProvider() {
+  const links: number[] = [];
+  const provider = {
+    key: "stripe",
+    async createLink(_ctx: unknown, input: { amountCents: number }) {
+      links.push(input.amountCents);
+      return { providerInvoiceId: sid("plink"), url: "https://pay.example.test/whole" };
+    },
+  } as unknown as PaymentProvider;
+  const payments: PaymentRegistry = { forClient: async () => provider };
+  return { links, payments };
+}
+const linkOnAccept = {
+  schema: 1,
+  triggers: [{ id: "t_eacc0002", kind: "estimate.accepted", params: {} }],
+  settings: { subject: "invoice", reentry: "never", stop_on_reply: false, pause_on_closed_days: false },
+  goals: [],
+  nodes: [{ id: "n_plink002", type: "action", kind: "payment.create_link", params: { amount: "invoice_total", description: "Your job" }, on_fail: { mode: "task" } }],
+} as unknown as WorkflowDefinition;
+
+// N-1 A: an invoice paid in parts takes no link for its whole total (each part has its own Pay button), whether the estimate named the split
+// or the invoice was split when sent
+test("a payment link for an invoice paid in parts is refused before the provider is asked", async () => {
+  const c = await client("Parts link");
+  const { ana } = await customer(c);
+  const { links, payments } = linkProvider();
+  const { workflowId } = await publishWorkflow(fx, { id: c }, linkOnAccept);
+  const est = await sent(c, ana, null, { plan: { kind: "split", deposit: "30", count: "2", first_due: today(), every_days: "30" } });
+  expect((await answer(est.token, "accept")).status).toBe(303);
+  await drain();
+  await tick({ providers: { email: fakeEmail().sender, payments }, log: quiet });
+  expect(links).toEqual([]);
+  expect(stepReasons(workflowId)).toContain("INVOICE_IN_PARTS");
+  const made = ok(await admin.from("invoices").select("provider_invoice_id, hosted_url").eq("estimate_id", est.id).single(), "read its invoice");
+  expect(made).toEqual({ provider_invoice_id: null, hosted_url: null });
+});
+
+// N-1 B: the invoice held for review (the deal already had a payment request) is a draft: the step waits for it to be sent, and asks the
+// provider for nothing meanwhile
+test("a payment link for an accepted estimate's invoice held as a draft waits and asks the provider for nothing", async () => {
+  const c = await client("Held link");
+  const { ana, deal } = await customer(c);
+  ok(
+    await admin.from("invoices").insert({ client_id: c, contact_id: ana, opportunity_id: deal, provider: "manual", kind: "invoice", status: "open", total_cents: 90_000, description: "Deposit" }).select("id"),
+    "an invoice already on the deal",
+  );
+  const { links, payments } = linkProvider();
+  const { workflowId } = await publishWorkflow(fx, { id: c }, linkOnAccept);
+  const est = await sent(c, ana, deal);
+  expect((await answer(est.token, "accept")).status).toBe(303);
+  expect(ok(await admin.from("invoices").select("status").eq("estimate_id", est.id).single(), "read its invoice").status).toBe("draft");
+  await drain();
+  await tick({ providers: { email: fakeEmail().sender, payments }, log: quiet });
+  expect(links).toEqual([]);
+  expect(await runOf(workflowId)).toMatchObject({ status: "active", error_code: "TRANSIENT" }); // waiting on the retry ladder
+  expect(ok(await admin.from("invoices").select("provider_invoice_id, hosted_url").eq("estimate_id", est.id).single(), "read its invoice")).toEqual({ provider_invoice_id: null, hosted_url: null });
+});

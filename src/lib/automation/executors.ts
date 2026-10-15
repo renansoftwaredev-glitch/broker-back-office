@@ -394,6 +394,18 @@ const createLink: Executor = async (ctx, node, key, step) => {
     if (!made) throw new ProviderError("NO_INVOICE", 400, false, null);
     invoice = made;
   }
+  // Task 36 re-review N-1: an invoice paid in parts takes no link for its whole total (each part has its own Pay button, and a payment on the
+  // whole is refused); a draft made from an estimate is not sent yet (the page opens it, or the owners hold it for review), so the step waits
+  if (invoice) {
+    const [{ data: row, error }, { data: parts, error: partsError }] = await Promise.all([
+      ctx.db.select("invoices", "split_plan, estimate_id, status").eq("id", invoice.id).maybeSingle(),
+      ctx.db.select("invoices", "id").eq("installment_of", invoice.id).limit(1),
+    ]);
+    if (error || partsError) throw new DbError("read the invoice's plan", (error ?? partsError)!.code);
+    const plan = row as { split_plan: unknown; estimate_id: number | null; status: string } | null;
+    if (plan?.split_plan || (parts ?? []).length > 0) throw new ProviderError("INVOICE_IN_PARTS", 400, false, null);
+    if (plan?.estimate_id && plan.status === "draft") throw new ProviderError("INVOICE_NOT_SENT", null, false, null);
+  }
   const deal = amount === "invoice_total" ? null : await runDeal(ctx);
   // Task 35 review I-1: no deposit on a deal that already has money in (a paid invoice can be what won it), nor (Task 36) on one whose
   // accepted estimate made its invoice (that invoice bills the deposit the estimate named); the run ends here, said in words

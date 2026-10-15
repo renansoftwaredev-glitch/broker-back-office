@@ -244,6 +244,8 @@ export const REASON_TEXT: Record<string, string> = {
   NO_INVOICE: "there is no open invoice to work from",
   // estimates (Task 36)
   NO_ESTIMATE: "there is no draft or open estimate to send",
+  INVOICE_IN_PARTS: "this invoice is paid in parts; each part has its own Pay button", // Task 36 re-review N-1
+  INVOICE_NOT_SENT: "the invoice made from the estimate is not sent yet",
   ESTIMATE_BY_EMAIL: "an estimate of this client is sent by email, never by text",
   ESTIMATE_PAST_DATE: "the estimate's valid-until day has passed",
   INVOICE_CLOSED: "the invoice was paid or closed",
