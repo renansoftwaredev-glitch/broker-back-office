@@ -855,8 +855,9 @@ const AI_KINDS: Record<string, AiKind> = { ai_classify: "classify", ai_draft: "d
 // What a demo client's AI step writes: no call, no cost (a demo agency never spends on Trifecta's key).
 const DEMO_AI = { draft: "Thank you for taking the time to share this. We are glad you visited and hope to see you again soon.", summarize: "Demo summary: the AI writes the real one for a client with the AI add-on." };
 
-// One AI step: the funding and credit exclusion before anything is read, then the add-on, the pack's healthcare flag and the monthly cap
-// (ai_step_facts), the values ticked (whitelisted), the call on Trifecta's key, its cost added to the month (a refused or unusable answer is
+// One AI step: the funding and credit exclusion before anything is read, then having AI (the plan's tier, Stripe's add-on or the agency's
+// own client, EN217), the pack's healthcare flag and the dollar cap (ai_step_facts), the values ticked (whitelisted, card numbers and SSNs
+// masked), the plan's written replies (usage_take), the call on Trifecta's key, its cost added to the month (a refused or unusable answer is
 // billed too), then one engine_apply: the label as vars.ai_label and its tag, the draft as vars.draft_<name>, or the summary as a note.
 // It reaches no customer, so a repeat after a lost lease is one more call, counted. A call Claude could not answer waits on the retry
 // ladder; any other failure takes the step's on_fail. Logs keep the model, the token counts and the label, never a prompt or an output.
@@ -878,6 +879,13 @@ async function runAi(ctx: StepContext, node: ActionNode, spec: ActionSpec, param
   let output: string;
   if (ctx.demo) output = kind === "classify" ? labels![0]! : DEMO_AI[kind];
   else {
+    // EN217: a plan's AI tier counts each call against the plan's written replies, taken under a row lock before the call; at the limit
+    // nothing is called. Stripe's add-on alone and the agency's own client are held by the dollar cap only (their plan has no count).
+    if (facts!.plan_counts) {
+      const taken = await ctx.db.rpc("usage_take", { p_metric: "ai_messages", p_qty: 1, p_always: false });
+      if (taken.error) throw new DbError("count the written replies", taken.error.code);
+      if (taken.data === "limit") return fail(ctx, node, spec, "AI_REPLIES_USED_UP");
+    }
     try {
       const out = await runAiStep({
         kind,
@@ -929,7 +937,8 @@ async function aiInput(ctx: StepContext, keys: AiInputKey[]): Promise<Record<str
     const id = run.subject_type === "review" ? run.subject_id : Number(objectOf(run.vars).review_id);
     const review = Number.isSafeInteger(id) && id > 0 ? await one<{ comment: string | null; rating: number | null }>(ctx.db.select("reviews", "comment, rating").eq("id", id).maybeSingle(), "the review") : null;
     if (!review && run.subject_type === "review") return "REVIEW_GONE";
-    if (keys.includes("review.comment") && review?.comment) input["review.comment"] = review.comment;
+    // review M2: a card number or SSN a customer typed never reaches the model
+    if (keys.includes("review.comment") && review?.comment) input["review.comment"] = stripSensitive(review.comment).text;
     if (keys.includes("review.rating") && review?.rating) input["review.rating"] = `${review.rating} of 5`;
   }
   if (keys.includes("contact.first_name") && run.contact_id !== null) {
@@ -945,7 +954,7 @@ async function aiInput(ctx: StepContext, keys: AiInputKey[]): Promise<Record<str
   if (keys.includes("message.last_inbound") && run.contact_id !== null) {
     const last = ctx.db.select("messages", "body").eq("contact_id", run.contact_id).eq("direction", "in").order("created_at", { ascending: false }).limit(1).maybeSingle();
     const message = await one<{ body: string | null }>(last, "the last message");
-    if (message?.body) input["message.last_inbound"] = message.body;
+    if (message?.body) input["message.last_inbound"] = stripSensitive(message.body).text;
   }
   return input;
 }

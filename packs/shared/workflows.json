@@ -486,7 +486,8 @@
           "params": {
             "name": "reply",
             "instructions": "Thank the reviewer in two or three warm sentences. If the review is unhappy, apologize and invite them to call the business so it can make things right.",
-            "inputs": ["review.comment", "review.rating", "business.name"]
+            "inputs": ["review.comment", "review.rating", "business.name"],
+            "model": "default"
           },
           "on_fail": {
             "mode": "path",

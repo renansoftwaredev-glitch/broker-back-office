@@ -68,6 +68,12 @@ async function reviewsClient(name: string): Promise<number> {
   return id;
 }
 const withAddon = async (clientId: number) => ok(await admin.from("client_billing").upsert({ client_id: clientId, ai_addon: "growth" }, { onConflict: "client_id" }).select("client_id"), "give the AI add-on");
+// EN217: the Starter plan includes AI Plus (1,500 written replies a month); no Stripe add-on
+const onStarter = async (clientId: number) => ok(await admin.from("client_plans").upsert({ client_id: clientId, plan_key: "starter" }, { onConflict: "client_id" }).select("client_id"), "put the client on Starter");
+// The 1st of this month in the client's zone (America/Chicago), as private.usage_month keys usage_counters
+const clientMonth = () => `${new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit" }).format(new Date())}-01`;
+const repliesUsed = async (clientId: number) =>
+  ok(await admin.from("usage_counters").select("used").eq("client_id", clientId).eq("metric", "ai_messages").eq("month", clientMonth()), "read the written replies")[0]?.used ?? 0;
 async function poll(clientId: number, ai: Anthropic) {
   ok(await admin.from("connections").update({ next_poll_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", clientId).select("id"), "make the poll due");
   ok(await admin.from("review_locations").update({ next_poll_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", clientId).select("id"), "make the location due");
@@ -181,6 +187,32 @@ test("the monthly cap stops AI steps into on_fail", async () => {
   expect((await tasksOf(c)).map((t) => t.title)).toEqual(["Reply to the new review yourself: no draft could be written"]);
   expect((await runsOf(workflowId))[0]).toMatchObject({ status: "exited" });
   expect(gbp.replies).toEqual([]);
+});
+
+// Fix round 1 (EN217, review I1): AI from the plan, counted against its written replies
+test("a Starter client (AI tier from its plan) runs the draft, counted against its written replies", async () => {
+  const c = await reviewsClient("Starter");
+  await onStarter(c);
+  const { workflowId } = await publishWorkflow(fx, { id: c }, reviewReply());
+  const ai = fakeAi();
+  await newReview(c, ai.client);
+  expect(ai.create).toHaveBeenCalledTimes(1);
+  expect((await runsOf(workflowId))[0]).toMatchObject({ status: "active", node_id: "n_appr0001", vars: { draft_reply: DRAFT } });
+  expect(await repliesUsed(c)).toBe(1);
+});
+
+test("written replies at the plan's limit stop the step into on_fail, with nothing called", async () => {
+  const c = await reviewsClient("Used up");
+  await onStarter(c);
+  ok(await admin.from("usage_counters").insert({ client_id: c, metric: "ai_messages", month: clientMonth(), used: 1_500 }).select("client_id"), "use up the written replies");
+  const { workflowId } = await publishWorkflow(fx, { id: c }, reviewReply());
+  const ai = fakeAi();
+  await newReview(c, ai.client);
+  expect(ai.create).not.toHaveBeenCalled();
+  expect(await failedLines(workflowId)).toEqual(["AI_REPLIES_USED_UP"]);
+  expect((await tasksOf(c)).map((t) => t.title)).toEqual(["Reply to the new review yourself: no draft could be written"]);
+  expect(await repliesUsed(c)).toBe(1_500); // a refused take adds nothing
+  expect(await usageOf(c)).toEqual([]);
 });
 
 test("a client without the AI add-on, and a funding client, call nothing", async () => {

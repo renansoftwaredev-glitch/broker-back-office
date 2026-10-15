@@ -314,9 +314,10 @@ export const REASON_TEXT: Record<string, string> = {
   AI_NEEDS_APPROVAL: "a draft must be approved before it is sent",
   // the AI steps (Task 33)
   AI_PACK_EXCLUDED: "AI steps are off for funding and credit clients",
-  AI_ADDON_NEEDED: "this client does not have the AI add-on",
+  AI_ADDON_NEEDED: "this client has no AI on its plan and no AI add-on",
   AI_HEALTHCARE_EXCLUDED: "AI steps are off for healthcare clients",
   AI_CAP_REACHED: "this month's AI spending cap is reached (Sending rules)",
+  AI_REPLIES_USED_UP: "this month's written replies are used up", // EN217: the plan's ai_messages
   AI_NOT_CONFIGURED: "AI not configured",
   AI_REFUSED: "the AI declined to write this",
   AI_AMOUNT: "the AI wrote an amount of money, so the draft was not kept (amounts come from fields)",
