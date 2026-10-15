@@ -3714,6 +3714,28 @@ isOneToOne: false
 "resend_event":
 { Args: { "p_bounce_type": string,"p_client_id": number,"p_email_id": string,"p_event_id": string,"p_to": string,"p_type": string }; Returns: string
                            },
+"results_email_claim":
+{ Args: { "p_limit": number }; Returns: {
+              "client_id": number,"month": string,"tries": number,"user_id": string
+            }[]
+                           },
+"results_email_done":
+{ Args: { "p_client_id": number,"p_code"?: string,"p_month": string,"p_outcome": string,"p_user_id": string }; Returns: undefined
+                           },
+"results_email_gate":
+{ Args: { "p_client_id": number,"p_email": string,"p_sender_client_id": number,"p_user_id": string }; Returns: string
+                           },
+"results_email_set":
+{ Args: { "p_client_id": number,"p_on": boolean }; Returns: undefined
+                           },
+"results_email_status":
+{ Args: { "p_client_id": number }; Returns: {
+              "demo": boolean,"emailed": boolean,"last_sent_at": string,"owner": boolean,"sender": boolean
+            }[]
+                           },
+"results_month":
+{ Args: { "p_client_id": number,"p_month": string }; Returns: Json
+                           },
 "review_auto_reply_set":
 { Args: { "p_client_id": number,"p_on": boolean }; Returns: undefined
                            },
