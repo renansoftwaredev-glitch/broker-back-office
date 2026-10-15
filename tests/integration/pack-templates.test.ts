@@ -64,12 +64,13 @@ test("version 2 applied to a client on version 1 adds only the templates and the
   expect(client.tag_options.at(-1)).toBe("web_lead");
 
   // every template installed, each switched off (Task 23's four with Speed to lead, Task 83's missed-call template, and Task 26's invoice
-  // chaser, payment receipt and payment link when a job is done; Task 33's review reply; Task 35's invoice reminders and deposit; Task 36's estimate follow-up)
+  // chaser, payment receipt and payment link when a job is done; Task 33's review reply; Task 35's invoice reminders and deposit; Task 36's estimate follow-up;
+  // Task 37's failed payment, payment recovered, plan change and subscription reminder)
   const all = await installed(clientId);
   expect(all.map((w) => [w.key, w.enabled])).toEqual(
     [
-      "appointment_reminders", "daily_digest", "deposit_on_won", "estimate_follow_up", "invoice_chaser", "invoice_reminders", "missed_call_text_back", "no_show_rebook", "payment_link_on_complete", "payment_receipt", "review_reply", "review_request",
-      "speed_to_lead",
+      "appointment_reminders", "daily_digest", "deposit_on_won", "estimate_follow_up", "failed_payment", "invoice_chaser", "invoice_reminders", "missed_call_text_back", "no_show_rebook",
+      "payment_link_on_complete", "payment_receipt", "payment_recovered", "plan_change", "review_reply", "review_request", "speed_to_lead", "subscription_reminder",
     ].map((key) => [key, false]),
   );
   const speed = all.find((w) => w.key === "speed_to_lead");

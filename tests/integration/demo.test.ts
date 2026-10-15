@@ -189,6 +189,8 @@ const EXECUTOR_SAMPLES: Record<string, (clientId: number) => Promise<Record<stri
   "payment.create_link": async () => ({ amount: { cents: 12_550 }, description: "Tune-up" }), // Task 24: no link is made for a demo client
   "payment.refund": async () => ({}), // Task 24: nor a refund
   "stripe.invoice_pay_link": async () => ({}), // Task 25: no Stripe call for a demo client
+  "payment.cancel_subscription": async () => ({ at_period_end: true, which: "this" }), // Task 37: no cancel at the provider
+  "payment.retry": async () => ({ channel: "email" }), // Task 37: no charge (and no invoice here: it fails into its task)
 };
 
 // Task 21 (EN85): a demo client set up to send through Gmail (a Google connection with the Gmail permission and an account, Gmail chosen as
@@ -229,7 +231,9 @@ test("no connector executor runs for a demo agency's client", async () => {
   for (let i = 0; i < kinds.length + 1; i++) await engineTick();
 
   for (const spy of spies) expect(spy).not.toHaveBeenCalled();
-  expect(await steps(c.id)).toEqual(nodes.map((node) => ({ node_id: node.id, status: "done", provider_ref: "demo" })));
+  // Task 37: "Try the payment again" here has no invoice to work from, so it fails into its task (a step with no provider reference);
+  // nothing reaches a provider
+  expect(await steps(c.id)).toEqual(nodes.map((node) => ({ node_id: node.id, status: "done", provider_ref: node.type === "action" && node.kind === "payment.retry" ? null : "demo" })));
   expect((await runOf(workflowId)).status).toBe("completed");
 });
 
