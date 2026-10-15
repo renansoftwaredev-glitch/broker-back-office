@@ -322,7 +322,7 @@ test("a voided fee invoice is billed again and its payment marks the fee paid; d
   if (!first.ok) throw new Error(first.error);
   expect(await removeDraftInvoice({ invoice_id: first.data.id })).toEqual({ ok: false, error: "This draft bills a fee. Void it instead; the fee can then be invoiced again." });
   expect(await copyInvoice({ invoice_id: first.data.id })).toEqual({ ok: false, error: "This fee is already invoiced." }); // the first is still live
-  expect(await invoiceFee({ fee_id: typed })).toEqual({ ok: false, error: "This fee has an invoice reference from another tool. Clear it under Change the fee line first." });
+  expect(await invoiceFee({ fee_id: typed })).toEqual({ ok: false, error: "This fee was invoiced in another tool." }); // Task 34b: the line is invoiced, so no "Clear it"
 
   expect(await voidInvoice({ invoice_id: first.data.id })).toEqual({ ok: true, data: { id: first.data.id } });
   const again = await copyInvoice({ invoice_id: first.data.id }); // "Make a copy" of the void one bills the same fee
