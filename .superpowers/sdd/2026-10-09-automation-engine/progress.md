@@ -1203,3 +1203,4 @@ Task 71: review Changes needed (task-71-review.md): I1 "A score changes" restart
 Task 71: fix round 1 DONE (49817aa5, fa6c3945; task-71-fix-1-report.md; test:db 5616, unit 5156, int 589, e2e 106). Scoped re-review dispatched.
 Task 71: re-review 1 Approved (task-71-re-review-1.md). Task 71: complete. Release note: 20261015075808, 20261015084337.
 Task 69: brief written; implementer dispatched (lane 1).
+Task 69: implementer DONE_WITH_CONCERNS (9bef9ef0, a9545c99, 5e116552, 0615c601; task-69-report.md; test:db 5677, unit 5164, int 595, e2e 64). Review dispatched.
