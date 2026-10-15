@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { type DragEvent, type FormEvent, type KeyboardEvent, type PointerEvent, useId, useRef, useState } from "react";
+import { DocumentWriter, type WriterApi } from "@/components/document-writer";
 import { StepUp } from "@/components/funding/step-up";
 import { PdfPages, type PageSize } from "@/components/pdf-pages";
 import { FormError, SelectField, TextField } from "@/components/text-field";
@@ -9,6 +10,8 @@ import { Button } from "@/components/ui/button";
 import { saveSigningTemplate } from "@/lib/actions/signing";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import { FIELD_KINDS, FIELD_WORDS, type FieldKind, MAX_FIELDS, PREFILL_KEYS } from "@/lib/signing/fields";
+import type { WrittenBlock } from "@/lib/signing/document";
+import { photosToPdf } from "@/lib/signing/photos";
 import { MAX_SIGNERS, type Roles } from "@/lib/signing/signers";
 import { uploadContract } from "@/lib/signing/upload";
 
@@ -17,7 +20,8 @@ import { uploadContract } from "@/lib/signing/upload";
 // ways to place one (WCAG 2.5.7): drag a kind from the list onto a page, or "Add field" (the chosen kind, signer and page, at the page's
 // centre). A field is a button: arrows move it 1 %, Shift+arrows 10 %, Delete removes it, and its page, place and size have number boxes.
 // Every field says its kind, its signer and its page in words; colour only repeats the signer. Errors come back in words; the outcome is
-// said in a live region.
+// said in a live region. Task 88: the document can also be photos or scans of its pages (made into one PDF in this browser, then uploaded
+// as any PDF), or written here (DocumentWriter: its signing boxes are the fields, and the server renders the PDF when it is saved).
 
 type Signer = { key: number; role: string; who: string; name: string; email: string };
 type Box = { key: number; signer: number; kind: FieldKind; page: number; x: number; y: number; w: number; h: number; required: boolean; label: string; prefill: string };
@@ -30,6 +34,9 @@ export type EditorTemplate = {
   expires_in_days: number;
   remind_every_days: number;
   fields: { signer_position: number; kind: FieldKind; page: number; x: number; y: number; w: number; h: number; required: boolean; label: string | null; prefill: string | null }[];
+  // Task 88: a template written in the app, and its logo (a PNG in base64)
+  content: { blocks: WrittenBlock[] } | null;
+  logo: string | null;
 };
 
 // a new field's size, as fractions of the page as displayed [A]
@@ -73,7 +80,10 @@ export function SigningFieldEditor({
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const listId = useId();
-  const [documentId, setDocumentId] = useState(template ? String(template.document_id) : "");
+  const formId = useId();
+  const [documentId, setDocumentId] = useState(template && !template.content ? String(template.document_id) : "");
+  const [way, setWay] = useState<"pdf" | "write">(template?.content ? "write" : "pdf");
+  const writer = useRef<WriterApi | null>(null);
   const [signers, setSigners] = useState<Signer[]>(() => (template ? toSigners(template.roles) : [{ key: 0, role: "Client", who: "contact", name: "", email: "" }]));
   const nextSigner = useRef(signers.length);
   const [boxes, setBoxes] = useState<Box[]>(() =>
@@ -229,6 +239,20 @@ export function SigningFieldEditor({
     setDocumentId(String(result.id));
   }
 
+  // Task 88: photos or scans of the pages, made into one PDF here, then uploaded as any PDF
+  async function onPhotos(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    const chosen = Array.from(files);
+    setError(null);
+    setFieldErrors({});
+    const made = await photosToPdf(chosen, setStatus).catch(() => ({ error: "The photos could not be read. Choose them again." }));
+    if ("error" in made) return stop(null, { template_photos: made.error });
+    const result = await uploadContract(made.pdf, { clientId, contactId: null, opportunityId: null }, setStatus).catch(() => ({ error: UNREACHABLE }));
+    if ("error" in result) return stop(null, { template_photos: result.error });
+    setStatus(`Made a ${chosen.length}-page PDF from your photos. Place the fields on its pages below.`);
+    setDocumentId(String(result.id));
+  }
+
   // ---------------------------------------------------------------- save
 
   async function save(form: HTMLFormElement) {
@@ -236,7 +260,7 @@ export function SigningFieldEditor({
     const fields: Record<string, string> = {};
     if (!String(data.get("template_name") ?? "").trim()) fields.template_name = "Give the template a name";
     if (!String(data.get("template_title") ?? "").trim()) fields.template_title = "Give the document a title";
-    if (!documentId) fields.template_document = "Choose a saved contract or upload a PDF";
+    if (way === "pdf" && !documentId) fields.template_document = "Choose a saved contract or upload a PDF";
     const days = Number(data.get("template_days"));
     const every = Number(data.get("template_remind"));
     if (!Number.isInteger(days) || days < 1 || days > 60) fields.template_days = "Use 1 to 60 days";
@@ -247,15 +271,20 @@ export function SigningFieldEditor({
       if (s.who === "other" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s.email.trim())) fields[`tsigner-email-${s.key}`] = "Type the signer's email address";
     });
     if (Object.keys(fields).length > 0) return stop(null, fields);
-    const missing = signers.filter((s) => !boxes.some((b) => b.signer === s.key && b.kind === "signature"));
-    if (missing.length > 0) return stop(`Add a signature field for ${missing.map((s) => signerWords(s.key)).join(" and ")}.`);
-    setStatus("Saving…");
+    const written = way === "write" ? (writer.current?.read() ?? { error: "Write the document first" }) : null;
+    if (written && "error" in written) return stop(written.error);
+    const blocks = written?.content.blocks;
+    const missing = signers.filter((s, i) =>
+      blocks ? !blocks.some((b) => b.type === "field" && b.kind === "signature" && b.signer === i + 1) : !boxes.some((b) => b.signer === s.key && b.kind === "signature"),
+    );
+    if (missing.length > 0) return stop(`Add a ${blocks ? "signature box" : "signature field"} for ${missing.map((s) => signerWords(s.key)).join(" and ")}.`);
+    setStatus(written ? "Making the PDF and saving…" : "Saving…");
     const result = await saveSigningTemplate({
       client_id: clientId,
       template_id: template?.id ?? null,
       name: String(data.get("template_name") ?? ""),
       title: String(data.get("template_title") ?? ""),
-      document_id: Number(documentId),
+      ...(written ? { content: written.content, logo: written.logo } : { document_id: Number(documentId), fields: boxFields() }),
       roles: signers.map((s, i) => ({
         position: i + 1,
         role: s.role.trim(),
@@ -263,18 +292,6 @@ export function SigningFieldEditor({
       })),
       expires_in_days: days,
       remind_every_days: every,
-      fields: boxes.map((b) => ({
-        signer_position: position(b.signer),
-        kind: b.kind,
-        page: b.page,
-        x: b.x,
-        y: b.y,
-        w: b.w,
-        h: b.h,
-        required: b.kind === "text" || b.kind === "checkbox" ? b.required : true,
-        label: b.label.trim() || null,
-        prefill: b.kind === "text" && b.prefill ? (b.prefill as (typeof PREFILL_KEYS)[number]) : null,
-      })),
       not_excluded: data.get("template_not_excluded") === "on",
     });
     if (!result.ok) {
@@ -286,6 +303,21 @@ export function SigningFieldEditor({
     setStatus("Saved the template.");
     if (!template) router.push(`/clients/${clientId}/documents/templates/${result.data.template_id}?saved=1`);
     else router.refresh();
+  }
+
+  function boxFields() {
+    return boxes.map((b) => ({
+      signer_position: position(b.signer),
+      kind: b.kind,
+      page: b.page,
+      x: b.x,
+      y: b.y,
+      w: b.w,
+      h: b.h,
+      required: b.kind === "text" || b.kind === "checkbox" ? b.required : true,
+      label: b.label.trim() || null,
+      prefill: b.kind === "text" && b.prefill ? (b.prefill as (typeof PREFILL_KEYS)[number]) : null,
+    }));
   }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -301,16 +333,50 @@ export function SigningFieldEditor({
   }
 
   const chosen = boxes.find((b) => b.key === selected) ?? null;
+  const footer = (
+    <>
+      <FormError id="template-error" message={error} />
+      <p role="status" className="meta min-h-5">
+        {status}
+      </p>
+      <div>
+        <Button type="submit" form={formId} disabled={busy}>
+          Save template
+        </Button>
+      </div>
+    </>
+  );
   const pageCount = pages.length;
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <form ref={formRef} method="post" noValidate onSubmit={onSubmit} className="card flex min-w-0 flex-col gap-4 p-4">
+      <form ref={formRef} id={formId} method="post" noValidate onSubmit={onSubmit} className="card flex min-w-0 flex-col gap-4 p-4">
         <h2 className="section-title">Template</h2>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <TextField label="Template name" id="template_name" maxLength={120} autoComplete="off" defaultValue={template?.name ?? ""} error={fieldErrors.template_name} hint="Only your team sees it." />
           <TextField label="Document title" id="template_title" maxLength={200} autoComplete="off" defaultValue={template?.title ?? ""} error={fieldErrors.template_title} hint="The signers see it." />
         </div>
+        <fieldset className="flex min-w-0 flex-col gap-2">
+          <legend className="mb-1 text-sm font-medium">The document</legend>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {(
+              [
+                ["pdf", "Upload a PDF or photos", "A contract you already have, or photos or scans of its pages."],
+                ["write", "Write it here", "Headings, text, lists, your logo, values from the record and signing boxes."],
+              ] as const
+            ).map(([value, words, more]) => (
+              <label key={value} className="flex min-h-11 items-start gap-3 rounded-lg border bg-card p-3 has-checked:border-primary has-checked:ring-1 has-checked:ring-primary">
+                <input type="radio" name="template_way" value={value} checked={way === value} onChange={() => setWay(value)} className="mt-0.5 size-4 shrink-0" />
+                <span className="flex flex-col">
+                  <span className="text-sm font-medium">{words}</span>
+                  <span className="text-sm text-muted-foreground">{more}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        {way === "pdf" && (
+          <>
         <SelectField
           label="Document"
           id="template_document"
@@ -329,10 +395,22 @@ export function SigningFieldEditor({
           id="template_file"
           type="file"
           accept=".pdf,application/pdf"
-          hint="Up to 10 MB and 100 pages. It is encrypted before it leaves this browser and saved as a contract."
+          hint="Up to 10 MB and 100 pages. It is encrypted before it leaves this browser and saved as a contract. A Word or Google Docs file? Save it as PDF first."
           error={fieldErrors.template_file}
           onChange={(event) => void onFile(event.target.files?.[0])}
         />
+        <TextField
+          label="Or photos or scans of the pages"
+          id="template_photos"
+          type="file"
+          multiple
+          accept="image/jpeg,image/png"
+          hint="JPG or PNG, 1 to 20 pages, in the order you choose them. Each photo is turned upright, fitted to a Letter page and compressed, and its camera and location details are removed in this browser before it is encrypted and uploaded."
+          error={fieldErrors.template_photos}
+          onChange={(event) => void onPhotos(event.target.files)}
+        />
+          </>
+        )}
 
         <fieldset className="flex min-w-0 flex-col gap-3">
           <legend className="mb-1 text-sm font-medium">Signers, in the order they sign</legend>
@@ -402,18 +480,22 @@ export function SigningFieldEditor({
             ))}
           </ul>
         </div>
-        <FormError id="template-error" message={error} />
-        <p role="status" className="meta min-h-5">
-          {status}
-        </p>
-        <div>
-          <Button type="submit" disabled={busy}>
-            Save template
-          </Button>
-        </div>
+        {way === "pdf" && footer}
       </form>
 
-      <section aria-labelledby="template-fields" className="card flex min-w-0 flex-col gap-4 p-4">
+      {way === "write" && (
+        <DocumentWriter
+          clientId={clientId}
+          initial={template?.content ?? null}
+          initialLogo={template?.logo ?? null}
+          signers={signers.map((s) => ({ key: s.key, role: s.role }))}
+          title={() => (formRef.current?.elements.namedItem("template_title") as HTMLInputElement | null)?.value ?? ""}
+          api={writer}
+        />
+      )}
+      {/* Task 88: a written document's Save comes after it, where the writing ends (the button submits the form above) */}
+      {way === "write" && <div className="card flex flex-col gap-2 p-4">{footer}</div>}
+      <section aria-labelledby="template-fields" hidden={way !== "pdf"} className="card flex min-w-0 flex-col gap-4 p-4">
         <h2 id="template-fields" className="section-title">
           Fields
         </h2>

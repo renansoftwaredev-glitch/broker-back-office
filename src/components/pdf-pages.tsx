@@ -28,7 +28,7 @@ export async function loadPdf(data: Uint8Array): Promise<PDFDocumentProxy> {
 export type PageSize = { width: number; height: number };
 
 /**
- * Fetches `src` (the same origin, no cache) and draws every page to a canvas as wide as its column. `overlay(page, size)` draws over a page
+ * Fetches `src` (the same origin, no cache), or takes its bytes (Task 88: a preview made by the server), and draws every page to a canvas as wide as its column. `overlay(page, size)` draws over a page
  * (the fields); `onPages` gets each page's displayed size once loaded; `onRefused` gets a refusal (its status and text, such as 401 for a
  * fresh MFA code) and `retry` changes to fetch again.
  */
@@ -39,13 +39,13 @@ export function PdfPages({
   onPages,
   onRefused,
 }: {
-  src: string;
+  src: string | Uint8Array;
   retry?: number;
   overlay?: (page: number, size: PageSize) => ReactNode;
   onPages?: (sizes: PageSize[]) => void;
   onRefused?: (status: number, text: string) => void;
 }) {
-  const want = `${src}#${retry}`;
+  const want = typeof src === "string" ? `${src}#${retry}` : `bytes#${retry}`;
   const [loaded, setLoaded] = useState<{ key: string; doc: PDFDocumentProxy | null; sizes: PageSize[] } | null>(null);
   const hooks = useRef({ onPages, onRefused });
   useEffect(() => {
@@ -61,9 +61,13 @@ export function PdfPages({
       hooks.current.onRefused?.(status, text);
     };
     (async () => {
-      const answer = await fetch(src, { cache: "no-store", credentials: "same-origin" });
-      if (!answer.ok) return failed(answer.status, answer.headers.get("content-type")?.startsWith("text/plain") ? await answer.text() : "");
-      opened = await loadPdf(new Uint8Array(await answer.arrayBuffer()));
+      let data: Uint8Array;
+      if (typeof src === "string") {
+        const answer = await fetch(src, { cache: "no-store", credentials: "same-origin" });
+        if (!answer.ok) return failed(answer.status, answer.headers.get("content-type")?.startsWith("text/plain") ? await answer.text() : "");
+        data = new Uint8Array(await answer.arrayBuffer());
+      } else data = src.slice(); // pdf.js takes the buffer it is given
+      opened = await loadPdf(data);
       const found: PageSize[] = [];
       for (let n = 1; n <= Math.min(opened.numPages, MAX_PAGES); n += 1) {
         const { width, height } = (await opened.getPage(n)).getViewport({ scale: 1 });
