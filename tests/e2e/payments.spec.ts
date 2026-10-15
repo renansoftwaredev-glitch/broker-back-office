@@ -151,12 +151,12 @@ test.describe.serial("payments", () => {
 
     await open(page, `/clients/${clientId}/contacts/${seeded.contactId}`);
     const invoices = page.getByRole("region", { name: "Invoices" });
-    const newInvoice = invoices.locator("details", { has: page.locator("summary", { hasText: "New invoice" }) }); // "Request a payment" has the same labels
-    await newInvoice.locator("summary").click();
-    await newInvoice.getByLabel("What it is for").fill("Duct cleaning");
-    await newInvoice.getByLabel("Amount", { exact: true }).fill("300");
-    await newInvoice.getByRole("button", { name: "Make the invoice" }).click();
-    await expect(invoices.getByText("The invoice was made as a draft. Select Send when it is ready.")).toBeFocused();
+    await invoices.getByRole("button", { name: "New invoice" }).click(); // Task 34b: the invoice editor
+    const editor = page.getByRole("dialog", { name: "New invoice" });
+    await editor.getByLabel("Line 1: what it is").fill("Duct cleaning");
+    await editor.getByLabel("Line 1: price").fill("300");
+    await editor.getByRole("button", { name: "Save draft" }).click();
+    await expect(invoices.getByText(/ saved as a draft \(\$300\.00\)\.$/)).toBeFocused();
     await expect(invoices).toContainText("Duct cleaning");
     await expect(invoices).toContainText("Draft · $300.00");
     await expect(invoices.getByRole("link", { name: /^Pay link for/ })).toHaveCount(0);

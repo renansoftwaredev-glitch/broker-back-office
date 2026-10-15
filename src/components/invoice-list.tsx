@@ -2,12 +2,13 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
+import { Plus } from "lucide-react";
 import { InvoiceActions } from "@/components/invoice-actions";
+import { type EditorInvoice, InvoiceEditor } from "@/components/invoice-editor";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
-import { createInvoice, recordPayment, voidManualPayment } from "@/lib/actions/payments";
+import { recordPayment, voidManualPayment } from "@/lib/actions/payments";
 import { INVOICE_WORDS } from "@/lib/automation/conditions";
 import { dollarsText, formatMoney, toCents } from "@/lib/money";
 import { isPaymentProvider, PROVIDER_NAMES, providerActions } from "@/lib/payments/capabilities";
@@ -18,6 +19,7 @@ import { isPaymentProvider, PROVIDER_NAMES, providerActions } from "@/lib/paymen
 // "New invoice" makes one on the client's default provider (Manual: a record, no link). For a funding or credit-repair client only members
 // with the money power see any of it (EN10): the others get "—". A credit-repair client gets no invoice while credit repair is on hold.
 // Task 34a: a new invoice is a draft; each invoice has its actions (InvoiceActions: Send, Change, Copy link, Make a copy, Void, Remove).
+// Task 34b: "New invoice" and "Change" open the invoice editor (lines, discount, coupon, taxes; InvoiceEditor); a late fee names its invoice.
 
 export type InvoicePayment = { id: number; amount_cents: number; refunded_cents: number; method: string | null; status: string; provider: string; paid_at: string | null };
 export type InvoiceRecord = {
@@ -38,7 +40,28 @@ export type InvoiceRecord = {
   provider_tried_at: string | null;
   provider_invoice_id: string | null;
   payments: InvoicePayment[];
+  // Task 34b: the invoice's money parts (empty lines: an invoice that is one amount)
+  lines?: EditorInvoice["lines"];
+  discount?: EditorInvoice["discount"];
+  coupon?: EditorInvoice["coupon"];
+  taxes?: EditorInvoice["taxes"];
+  tax_inclusive?: boolean;
 };
+
+const forEditor = (i: InvoiceRecord): EditorInvoice => ({
+  id: i.id,
+  number: i.number ?? "Invoice",
+  lines: i.lines ?? [],
+  description: i.description,
+  total_cents: i.total_cents,
+  discount: i.discount ?? null,
+  coupon: i.coupon ?? null,
+  taxes: i.taxes ?? [],
+  tax_inclusive: i.tax_inclusive ?? false,
+  due_on: i.due_on,
+  title: i.title,
+  terms: i.terms,
+});
 
 const METHOD_WORDS: Record<string, string> = { cash: "cash", check: "check", other: "another way", card: "card", ach: "bank transfer", wallet: "wallet", financing: "financing" };
 const OPEN = new Set(["draft", "open", "partially_paid"]);
@@ -63,6 +86,8 @@ export function InvoiceList(props: {
   const [notice, setNotice] = useState("");
   const [paying, setPaying] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // the invoice editor: open for a new invoice (no invoice) or a draft's Change; focus goes back to what opened it
+  const [editing, setEditing] = useState<{ invoice?: InvoiceRecord; opener: HTMLElement | null } | null>(null);
   // M1 (WCAG 2.4.3): where focus goes when the payment form closes: the invoice's "Record a payment" button while it still shows (Cancel,
   // or a part payment), else the notice that says what was recorded
   const refocus = useRef<number | "notice" | null>(null);
@@ -147,6 +172,7 @@ export function InvoiceList(props: {
                 )}
                 <InvoiceActions
                   invoice={{ ...invoice, number: name }}
+                  onChange={(opener) => (setNotice(""), setEditing({ invoice, opener }))}
                   admin={props.admin}
                   hasPhone={props.hasPhone}
                   statusOnly={props.statusOnly}
@@ -194,9 +220,28 @@ export function InvoiceList(props: {
       ) : props.contactId === null ? (
         <p className="meta">Add a contact to this deal to make an invoice.</p>
       ) : (
-        <Collapsible flat title="New invoice">
-          <InvoiceForm clientId={props.clientId} contactId={props.contactId} opportunityId={props.opportunityId} onMade={() => said("The invoice was made as a draft. Select Send when it is ready.", "notice")} />
-        </Collapsible>
+        <Button type="button" variant="outline" className="w-fit" disabled={busy} onClick={(e) => (setNotice(""), setEditing({ opener: e.currentTarget }))}>
+          <Plus aria-hidden="true" />
+          New invoice
+        </Button>
+      )}
+      {editing && props.contactId !== null && (
+        <InvoiceEditor
+          clientId={props.clientId}
+          contactId={props.contactId}
+          opportunityId={props.opportunityId}
+          hasPhone={props.hasPhone}
+          statusOnly={props.statusOnly}
+          invoice={editing.invoice ? forEditor(editing.invoice) : undefined}
+          onClose={(words) => {
+            const opener = editing.opener;
+            setEditing(null);
+            if (words) {
+              said(words, "notice");
+              router.refresh();
+            } else queueMicrotask(() => opener?.focus());
+          }}
+        />
       )}
     </div>
   );
@@ -235,45 +280,6 @@ function PaymentForm({ invoice, due, onDone, onCancel }: { invoice: InvoiceRecor
         </Button>
       </div>
       <FormError id={`${p}error`} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
-    </form>
-  );
-}
-
-function InvoiceForm({ clientId, contactId, opportunityId, onMade }: { clientId: number; contactId: number; opportunityId: number | null; onMade: () => void }) {
-  const router = useRouter();
-  const close = useCloseCollapsible();
-  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const data = new FormData(form);
-    const saved = await submit(() =>
-      createInvoice({
-        client_id: clientId,
-        contact_id: contactId,
-        opportunity_id: opportunityId,
-        description: String(data.get("invoice-description") ?? ""),
-        amount: String(data.get("invoice-amount") ?? ""),
-        due_on: String(data.get("invoice-due") ?? ""),
-      }),
-    );
-    if (saved) {
-      form.reset();
-      close();
-      onMade();
-      router.refresh();
-    }
-  }
-  return (
-    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
-      <TextField label="What it is for" id="invoice-description" name="invoice-description" autoComplete="off" maxLength={200} error={fieldErrors.description} />
-      <TextField label="Amount" id="invoice-amount" name="invoice-amount" inputMode="decimal" autoComplete="off" error={fieldErrors.amount} />
-      <TextField label="Due date (optional)" id="invoice-due" name="invoice-due" type="date" hint="Left blank, it is due after the client's default number of days." error={fieldErrors.due_on} />
-      <p className="meta">It is saved as a draft. Nothing goes to the customer until you select Send.</p>
-      <Button type="submit" disabled={busy} className="w-fit">
-        Make the invoice
-      </Button>
-      <FormError id="invoice-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
     </form>
   );
 }

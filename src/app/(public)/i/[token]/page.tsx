@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { Fragment } from "react";
 import { InvoicePageActions } from "@/components/invoice-page-actions";
 import { formatPhone } from "@/lib/contacts/phone";
 import { dayWords } from "@/lib/format";
 import { formatMoney } from "@/lib/money";
+import { percentWords, rateWords } from "@/lib/payments/invoice-math";
 import { INVOICE_PAGE_STATUS, readInvoiceView, readVoidedView } from "@/lib/payments/invoice-view";
 import { isLinkToken } from "@/lib/proposals/token";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -126,6 +128,33 @@ export default async function InvoicePage({ params }: PageProps<"/i/[token]">) {
       </div>
 
       <dl aria-label="Totals" className="grid grid-cols-[auto_auto] justify-end gap-x-6 gap-y-1 text-sm">
+        {v.money && (
+          <>
+            <dt>Subtotal</dt>
+            <dd className="num">{formatMoney(v.money.subtotal_cents)}</dd>
+            {v.money.discount_cents > 0 && (
+              <>
+                <dt>Discount{v.money.discount_bp !== null ? ` ${percentWords(v.money.discount_bp)}` : ""}</dt>
+                <dd className="num">−{formatMoney(v.money.discount_cents)}</dd>
+              </>
+            )}
+            {v.money.coupon_cents > 0 && (
+              <>
+                <dt>Coupon {v.money.coupon_code}</dt>
+                <dd className="num">−{formatMoney(v.money.coupon_cents)}</dd>
+              </>
+            )}
+            {v.money.taxes.map((tax) => (
+              <Fragment key={tax.label}>
+                <dt>
+                  {tax.label} {rateWords(tax.rate_ppm)}
+                  {v.money!.tax_inclusive ? " (included)" : ""}
+                </dt>
+                <dd className="num">{formatMoney(tax.cents)}</dd>
+              </Fragment>
+            ))}
+          </>
+        )}
         <dt>Total</dt>
         <dd className="num">{formatMoney(v.total_cents)}</dd>
         <dt>Paid</dt>

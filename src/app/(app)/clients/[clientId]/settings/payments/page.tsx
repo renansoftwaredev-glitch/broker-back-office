@@ -1,8 +1,10 @@
 import { notFound } from "next/navigation";
+import { CouponsCard, LateFeeCard, SavedItemsCard, TaxRatesCard } from "@/components/invoice-money-settings";
 import { InvoiceSettingsForm } from "@/components/invoice-settings-form";
 import { PaymentSettingsForm } from "@/components/payment-settings-form";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
 import { isPaymentProvider, PROVIDER_NAMES } from "@/lib/payments/capabilities";
+import type { LateFeePolicy, TaxRate } from "@/lib/payments/invoice-math";
 import { paymentProvidersFor } from "@/lib/payments/provider";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -10,20 +12,28 @@ export const metadata = { title: "Payment settings" };
 
 // The client's default payment provider (engine Task 24): owners and admins only (EN16); anyone else gets a 404, and the database refuses
 // staff the change as well. The choices are paymentProvidersFor's: Manual (cash, check) and the providers the client connected; a funding
-// or credit-repair client is never offered Stripe (EN3, PY001). Task 34a: the invoice defaults below it (InvoiceSettingsForm).
+// or credit-repair client is never offered Stripe (EN3, PY001). Task 34a: the invoice defaults below it (InvoiceSettingsForm). Task 34b: tax
+// rates, late fees, coupons and saved items (invoice-money-settings); no surcharge setting (GHL-PARITY M23).
 export default async function PaymentSettingsPage({ params }: PageProps<"/clients/[clientId]/settings/payments">) {
   const clientId = parseId((await params).clientId);
   const [client, powers] = await Promise.all([getClient(clientId), getClientPowers(clientId)]);
   if (!powers.admin) notFound();
   const supabase = await createServerSupabase();
-  const [settings, live, location] = await Promise.all([
+  const [settings, live, location, coupons, items] = await Promise.all([
     supabase
       .from("payment_settings")
-      .select("default_provider, invoice_prefix, invoice_due_days, invoice_title, invoice_terms, business_name, business_address, business_phone, logo_url")
+      .select("default_provider, invoice_prefix, invoice_due_days, invoice_title, invoice_terms, business_name, business_address, business_phone, logo_url, tax_rates, late_fee")
       .eq("client_id", clientId)
       .maybeSingle(),
     supabase.from("connections").select("provider").eq("client_id", clientId).eq("status", "connected"),
     supabase.from("locations").select("address, phone").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
+    supabase
+      .from("coupons")
+      .select("id, code, kind, value, active, max_redemptions, limit_per_contact, starts_on, ends_on, coupon_redemptions(count)")
+      .eq("client_id", clientId)
+      .order("active", { ascending: false })
+      .order("code"),
+    supabase.from("invoice_items").select("id, name, unit_cents, taxable").eq("client_id", clientId).order("name"),
   ]);
   const stored = row(settings, "load the payment settings");
   const saved = stored?.default_provider ?? "manual";
@@ -51,6 +61,15 @@ export default async function PaymentSettingsPage({ params }: PageProps<"/client
         }}
         fallback={{ name: client.name, address: first?.address ?? null, phone: first?.phone ?? null }}
       />
+      <div className="flex max-w-xl flex-col gap-6">
+        <TaxRatesCard clientId={clientId} rates={(stored?.tax_rates ?? []) as TaxRate[]} />
+        <LateFeeCard clientId={clientId} policy={(stored?.late_fee ?? null) as LateFeePolicy | null} />
+        <CouponsCard
+          clientId={clientId}
+          coupons={rows(coupons, "load the coupons").map(({ coupon_redemptions, kind, ...c }) => ({ ...c, kind: kind as "percent" | "fixed", used: coupon_redemptions[0]?.count ?? 0 }))}
+        />
+        <SavedItemsCard clientId={clientId} items={rows(items, "load the saved items")} />
+      </div>
     </div>
   );
 }

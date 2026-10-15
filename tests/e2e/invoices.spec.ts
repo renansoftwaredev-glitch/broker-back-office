@@ -87,12 +87,14 @@ test.describe.serial("invoices", () => {
     await expect(details).toContainText("9 Elm St, Austin, TX 78701");
 
     const invoices = invoicesOf(page);
-    const newInvoice = invoices.locator("details", { has: page.locator("summary", { hasText: "New invoice" }) });
-    await newInvoice.locator("summary").click();
-    await newInvoice.getByLabel("What it is for").fill("Boiler service");
-    await newInvoice.getByLabel("Amount", { exact: true }).fill("450");
-    await newInvoice.getByRole("button", { name: "Make the invoice" }).click();
-    await expect(invoices.getByText("The invoice was made as a draft. Select Send when it is ready.")).toBeFocused();
+    // Task 34b: "New invoice" opens the invoice editor
+    await invoices.getByRole("button", { name: "New invoice" }).click();
+    const editor = page.getByRole("dialog", { name: "New invoice" });
+    await expect(editor.getByLabel("Line 1: what it is")).toBeFocused();
+    await editor.getByLabel("Line 1: what it is").fill("Boiler service");
+    await editor.getByLabel("Line 1: price").fill("450");
+    await editor.getByRole("button", { name: "Save draft" }).click();
+    await expect(invoices.getByText(/^ACME-\d{4} saved as a draft \(\$450\.00\)\.$/)).toBeFocused();
     const row = invoices.getByRole("listitem").filter({ hasText: "Boiler service" }).first();
     number = (await row.textContent())!.match(/ACME-\d{4}/)![0]; // the new prefix, on the client's own sequence
     await expect(row).toContainText("Draft · $450.00");
@@ -100,10 +102,11 @@ test.describe.serial("invoices", () => {
 
     // changed while a draft: 480
     await row.getByRole("button", { name: `Change ${number}` }).click();
-    await expect(row.getByLabel("Title")).toBeFocused();
-    await row.getByLabel("Amount", { exact: true }).fill("480");
-    await row.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(invoices.getByText(`${number} saved.`)).toBeFocused();
+    const change = page.getByRole("dialog", { name: `Change ${number}` });
+    await expect(change.getByLabel("Line 1: what it is")).toHaveValue("Boiler service");
+    await change.getByLabel("Line 1: price").fill("480");
+    await change.getByRole("button", { name: "Save draft" }).click();
+    await expect(invoices.getByText(`${number} saved as a draft ($480.00).`)).toBeFocused();
     await expect(row).toContainText("Draft · $480.00");
 
     // sent by email (Ivy has no phone): the invoice opens, and the email holds its link
@@ -187,7 +190,7 @@ test.describe.serial("invoices", () => {
     await expect(copied).toBeFocused();
     const copy = (await copied.textContent())!.match(/^ACME-\d{4}/)![0];
     const sent = account.emails.length;
-    await invoices.getByRole("button", { name: `Mark ${copy} as sent` }).click();
+    await invoices.getByRole("button", { name: `Mark as sent: ${copy}` }).click();
     await expect(invoices.getByText(`${copy} is marked as sent. No message went to the customer.`)).toBeFocused();
     const row = invoices.getByRole("listitem").filter({ hasText: copy }).first();
     await expect(row).toContainText("Open · $480.00");
@@ -243,5 +246,78 @@ test.describe.serial("invoices", () => {
     await expect(page.locator("main")).not.toContainText("2,500");
     const exported = await page.request.get(`/clients/${fundingId}/invoices/export`);
     expect(exported.status()).toBe(403);
+  });
+
+  // Task 34b, the plan's usability acceptance: an owner builds a two-line invoice with a coupon and tax and sends it in under a minute, the
+  // totals changing while typing; the customer's page shows each part. Tax rates, a saved item and a coupon are set first in Settings.
+  test("an owner sends a two-line invoice with tax and a coupon", async ({ page, browser }) => {
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/settings/payments`);
+    const taxes = page.getByRole("region", { name: "Tax rates" });
+    for (const [label, rate] of [["State tax", "8.875"], ["City tax", "1"]] as const) {
+      await taxes.getByLabel("Name").fill(label);
+      await taxes.getByLabel("Rate (%)").fill(rate);
+      await taxes.getByRole("button", { name: "Add the rate" }).click();
+      await expect(taxes.getByRole("status")).toHaveText(`${label} added.`);
+    }
+    const items = page.getByRole("region", { name: "Saved items" });
+    await items.getByLabel("Item").fill("Furnace tune-up");
+    await items.getByLabel("Price ($)").fill("150");
+    await items.getByRole("button", { name: "Save the item" }).click();
+    await expect(items.getByRole("status")).toHaveText("Furnace tune-up saved.");
+    const coupons = page.getByRole("region", { name: "Coupons" });
+    await coupons.getByRole("button", { name: "New coupon" }).click();
+    await coupons.getByLabel("Code").fill("save5");
+    await coupons.getByLabel("Amount ($)").fill("5");
+    await coupons.getByRole("button", { name: "Add the coupon" }).click();
+    await expect(coupons.getByRole("status")).toHaveText("SAVE5 added. It is on.");
+    await expect(coupons.getByRole("listitem").filter({ hasText: "SAVE5" })).toContainText("$5.00 off");
+    await expect(page.locator("main")).not.toContainText(/surcharg/i); // no surcharge control anywhere (M23)
+    await axe(page);
+
+    await open(page, `/clients/${clientId}/contacts/${contactId}`);
+    const started = Date.now();
+    await invoicesOf(page).getByRole("button", { name: "New invoice" }).click();
+    const editor = page.getByRole("dialog", { name: "New invoice" });
+    const totals = editor.getByLabel("Totals");
+    await editor.getByLabel("Add a saved item").selectOption({ label: "Furnace tune-up · $150.00" });
+    await editor.getByLabel("Line 2: quantity").fill("2");
+    await editor.getByLabel("Line 1: what it is").fill("Air filter");
+    await editor.getByLabel("Line 1: price").fill("25");
+    await editor.getByRole("checkbox", { name: "Line 1: taxed" }).uncheck();
+    await expect(totals).toContainText("Subtotal$325.00");
+    await editor.getByText("Percent", { exact: true }).click();
+    await editor.getByLabel("Discount percent").fill("10");
+    await editor.getByLabel("Coupon code (optional)").fill("save5");
+    await editor.getByRole("button", { name: "Apply" }).click();
+    await expect(editor.getByRole("button", { name: "Take off the coupon SAVE5" })).toBeFocused();
+    await expect(totals).toContainText("Coupon SAVE5−$5.00");
+    await expect(totals).toContainText("State tax 8.875%$23.55");
+    await expect(totals).toContainText("Total$313.70"); // the totals changed while typing
+    await axe(page);
+    await editor.getByRole("button", { name: "Save and send" }).click();
+    const notice = invoicesOf(page).getByText(/^ACME-\d{4} was sent by email\.$/);
+    await expect(notice).toBeFocused();
+    expect(Date.now() - started).toBeLessThan(60_000);
+    const sent = (await notice.textContent())!.match(/ACME-\d{4}/)![0];
+    const row = invoicesOf(page).getByRole("listitem").filter({ hasText: sent }).first();
+    await expect(row).toContainText("Air filter and 1 more");
+    await expect(row).toContainText("Open · $313.70");
+
+    const link = /https?:\/\/\S+\/i\/[A-Za-z0-9_-]{43}/.exec(account.emails.at(-1)!.text)![0];
+    const fresh = await browser.newContext();
+    const customer = await fresh.newPage();
+    try {
+      await customer.goto(link);
+      const paper = customer.getByLabel("Totals");
+      await expect(paper).toContainText("Subtotal$325.00");
+      await expect(paper).toContainText("Discount 10%−$32.50");
+      await expect(paper).toContainText("Coupon SAVE5−$5.00");
+      await expect(paper).toContainText("City tax 1%$2.65");
+      await expect(paper).toContainText("Amount due$313.70");
+      await expect(customer.getByRole("row").filter({ hasText: "Furnace tune-up" })).toContainText("$300.00");
+    } finally {
+      await fresh.close();
+    }
   });
 });

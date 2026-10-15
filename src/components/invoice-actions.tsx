@@ -3,16 +3,13 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { ChannelChoice, Outcome, STATUS_ONLY_HINT, useOneOff } from "@/components/request-payment";
-import { FormError, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
-import { useSubmit } from "@/components/use-submit";
-import { copyInvoice, editInvoice, invoiceLink, markInvoiceSent, removeDraftInvoice, sendInvoice, voidInvoice } from "@/lib/actions/payments";
+import { copyInvoice, invoiceLink, markInvoiceSent, removeDraftInvoice, sendInvoice, voidInvoice } from "@/lib/actions/payments";
 import type { ActionResult } from "@/lib/actions/result";
-import { dollarsText } from "@/lib/money";
 
 // What a member does with one invoice (engine Task 34a, ghl-gaps #5): Send (a draft: made at the default provider when it hosts invoices,
 // then sent with its /i/ link by email or text through the sending rules) and Send again (the same link); Mark as sent (a Manual draft
-// handed over another way, owners and admins, review M5); Change a draft nothing was sent
+// handed over another way, owners and admins, review M5); Change a draft nothing was sent (Task 34b: in the invoice editor)
 // for; Copy link (a sent invoice's /i/ link); Make a copy (a new draft); Void an unpaid one; Remove a draft (owners and admins). Each
 // result is said in the list's live notice; focus goes to the notice when the button that had it is gone (WCAG 2.4.3).
 
@@ -33,13 +30,22 @@ export type ActionInvoice = {
   provider_invoice_id: string | null;
 };
 
-type Props = { invoice: ActionInvoice; admin: boolean; hasPhone: boolean; statusOnly: boolean; busy: boolean; onDone: (words: string, focus?: "notice") => void; onError: (words: string) => void };
+type Props = {
+  invoice: ActionInvoice;
+  admin: boolean;
+  hasPhone: boolean;
+  statusOnly: boolean;
+  busy: boolean;
+  onDone: (words: string, focus?: "notice") => void;
+  onError: (words: string) => void;
+  onChange: (opener: HTMLButtonElement) => void; // Task 34b: Change opens the invoice editor
+};
 
 const OPEN = new Set(["open", "partially_paid"]);
 
-export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onDone, onError }: Props) {
+export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onDone, onError, onChange }: Props) {
   const router = useRouter();
-  const [panel, setPanel] = useState<"send" | "edit" | null>(null);
+  const [panel, setPanel] = useState<"send" | null>(null);
   const [working, setWorking] = useState(false);
   const opener = useRef<HTMLButtonElement | null>(null);
   const name = invoice.number;
@@ -79,7 +85,7 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
   }
 
   const disabled = busy || working;
-  const open = (which: "send" | "edit", button: HTMLButtonElement) => {
+  const open = (which: "send", button: HTMLButtonElement) => {
     opener.current = button;
     setPanel(which);
   };
@@ -96,8 +102,8 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
             {draft ? "Send" : "Send again"}
           </Button>
         )}
-        {editable && panel !== "edit" && (
-          <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Change ${name}`} onClick={(e) => open("edit", e.currentTarget)}>
+        {editable && (
+          <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Change ${name}`} onClick={(e) => onChange(e.currentTarget)}>
             Change
           </Button>
         )}
@@ -108,7 +114,7 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
         )}
         {/* review M5: a Manual draft handed over another way opens with no message (owners and admins) */}
         {admin && isInvoice && editable && invoice.provider === "manual" && (
-          <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Mark ${name} as sent`}
+          <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Mark as sent: ${name}`}
             onClick={() => act(() => markInvoiceSent({ invoice_id: invoice.id }), () => `${name} is marked as sent. No message went to the customer.`)}
           >
             Mark as sent
@@ -139,7 +145,6 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
         )}
       </div>
       {panel === "send" && <SendInvoiceForm invoice={invoice} hasPhone={hasPhone} statusOnly={statusOnly} onCancel={close} onSent={(words) => (setPanel(null), onDone(words, "notice"))} />}
-      {panel === "edit" && <EditInvoiceForm invoice={invoice} onCancel={close} onSaved={() => (setPanel(null), onDone(`${name} saved.`, "notice"), router.refresh())} />}
     </div>
   );
 }
@@ -172,37 +177,6 @@ function SendInvoiceForm({ invoice, hasPhone, statusOnly, onCancel, onSent }: { 
         </Button>
       </div>
       <Outcome id={p} error={error} fieldErrors={fieldErrors} offer={offer} notice={notice} status={status} busy={busy} onEmail={() => (setChannel("email"), void go("email"))} />
-    </form>
-  );
-}
-
-function EditInvoiceForm({ invoice, onCancel, onSaved }: { invoice: ActionInvoice; onCancel: () => void; onSaved: () => void }) {
-  const { formRef, busy, error, fieldErrors, submit } = useSubmit();
-  const p = `edit-${invoice.id}-`;
-  const first = useRef<HTMLInputElement>(null);
-  useEffect(() => first.current?.focus(), []);
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const text = (field: string) => String(data.get(`${p}${field}`) ?? "");
-    if (await submit(() => editInvoice({ invoice_id: invoice.id, description: text("description"), amount: text("amount"), due_on: text("due"), title: text("title"), terms: text("terms") }))) onSaved();
-  }
-  return (
-    <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3 rounded-md border p-3">
-      <TextField ref={first} label="Title" id={`${p}title`} autoComplete="off" maxLength={60} defaultValue={invoice.title ?? "Invoice"} error={fieldErrors.title} />
-      <TextField label="What it is for" id={`${p}description`} autoComplete="off" maxLength={200} defaultValue={invoice.description ?? ""} error={fieldErrors.description} />
-      <TextField label="Amount" id={`${p}amount`} inputMode="decimal" autoComplete="off" defaultValue={dollarsText(invoice.total_cents)} error={fieldErrors.amount} />
-      <TextField label="Due date (optional)" id={`${p}due`} type="date" defaultValue={invoice.due_on ?? ""} error={fieldErrors.due_on} />
-      <TextAreaField label="Terms and notes (optional)" id={`${p}terms`} maxLength={2000} defaultValue={invoice.terms ?? ""} hint="Shown on the invoice, for example how to pay by check." error={fieldErrors.terms} />
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={busy}>
-          Save
-        </Button>
-        <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-      <FormError id={`${p}error`} message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
     </form>
   );
 }

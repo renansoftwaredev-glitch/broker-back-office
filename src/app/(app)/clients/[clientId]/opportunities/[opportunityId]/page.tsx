@@ -4,7 +4,7 @@ import { PageHeader } from "@/components/page-header";
 import { ReferredBy } from "@/components/partners/referred-by";
 import { ChecklistButton } from "@/components/checklist-button";
 import { ContactAppointments } from "@/components/contact-appointments";
-import { InvoiceList } from "@/components/invoice-list";
+import { InvoiceList, type InvoiceRecord } from "@/components/invoice-list";
 import { isStatusOnly } from "@/lib/automation/content";
 import { TaskForm } from "@/components/contact-forms";
 import { appointmentRows, Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
@@ -123,7 +123,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     supabase.from("appointments").select("id, title, starts_at, ends_at, status").match({ ...mine, opportunity_id: id }).order("starts_at").order("id"),
     signingRows(supabase, clientId, { opportunity_id: id }, null, 20), // documents sent from this deal for signature (Task 84b)
     // this deal's own invoices only (GHL row B21), with their payments (Task 24; money data, EN10)
-    supabase.from("invoices").select("id, number, provider_number, description, status, provider, total_cents, amount_paid_cents, due_on, hosted_url, kind, title, terms, sent_at, provider_tried_at, provider_invoice_id, payments(id, amount_cents, refunded_cents, method, status, provider, paid_at)").match({ ...mine, opportunity_id: id }).order("id", { ascending: false }),
+    supabase.from("invoices").select("id, number, provider_number, description, status, provider, total_cents, amount_paid_cents, due_on, hosted_url, kind, title, terms, sent_at, provider_tried_at, provider_invoice_id, lines, discount, taxes, tax_inclusive, coupon:coupons!invoices_coupon_fkey(code, kind, value), payments(id, amount_cents, refunded_cents, method, status, provider, paid_at)").match({ ...mine, opportunity_id: id }).order("id", { ascending: false }),
     getClientPowers(clientId),
   ]);
   const deal = row(dealResult, "load the opportunity") ?? notFound();
@@ -478,7 +478,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
               contactId={deal.contact_id}
               opportunityId={id}
               timeZone={client.timezone}
-              invoices={rows(invoices, "load the invoices")}
+              invoices={rows(invoices, "load the invoices") as InvoiceRecord[] /* lines, discount and taxes: jsonb the database checks (invoices_money_guard) */}
               canSee={!isStatusOnly(client.pack_key) || payPowers.money}
               billingHold={client.pack_key === "credit-repair"}
               admin={payPowers.admin}
