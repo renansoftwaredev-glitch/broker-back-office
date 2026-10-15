@@ -84,7 +84,9 @@ test("an owner gets the month's results once, through the agency's sender, with 
   expect(sent!.body).toContain(`${APP}/clients/${c}/results?month=2026-09`);
   expect(sent!.body).not.toMatch(/Zed|zed@/); // no contact data
   expect(sent!.idempotencyKey).toBe(`results:${c}:${owner.id}:2026-09`);
-  expect(rowOf(c)).toEqual({ status: "sent", code: null, tries: 1, sent: true });
+  expect(sent!.fromName).toMatch(/^Integration \d+$/); // M-3: the agency's name beside the sending client's address
+  expect(sent!.body.split("\n")[0]).toMatch(/^Northside [0-9a-f]{6}: your September 2026 in numbers, from your own records\. August is in brackets\.$/);
+  expect(rowOf(c)).toEqual({ status: "sent", code: null, tries: 0, sent: true }); // M-1: tries count failures, not claims
 
   await tick({ providers: { email: mail.sender }, alertEmails: emailsOf });
   expect(mail.sent).toHaveLength(1); // one email per owner per month
@@ -114,13 +116,13 @@ test("a failed send is tried again after its wait, then sent once", async () => 
   const mail = email(1);
   await tick({ providers: { email: mail.sender }, alertEmails: emailsOf });
   expect(mail.sent).toHaveLength(0);
-  expect(rowOf(c)).toMatchObject({ status: "queued", code: "EMAIL_NETWORK", tries: 1 });
+  expect(rowOf(c)).toMatchObject({ status: "queued", code: "EMAIL_NETWORK", tries: 1 }); // the failure is the try
   await tick({ providers: { email: mail.sender }, alertEmails: emailsOf });
   expect(mail.sent).toHaveLength(0); // still waiting its 15 minutes
   superuserExec(`update private.results_emails set lease_until = now() - interval '1 second' where client_id = ${c}`);
   await tick({ providers: { email: mail.sender }, alertEmails: emailsOf });
   expect(mail.sent).toHaveLength(1);
-  expect(rowOf(c)).toMatchObject({ status: "sent", tries: 2 });
+  expect(rowOf(c)).toMatchObject({ status: "sent", tries: 1 });
 });
 
 test("a funding client's email is in its own words: no sources, no revenue, nothing about lenders or AI", async () => {
@@ -137,4 +139,15 @@ test("a funding client's email is in its own words: no sources, no revenue, noth
   expect(body).toContain("Funded deals: 0 (0)");
   expect(body).toContain("Fees collected: $0.00 ($0.00)");
   expect(body).not.toMatch(/sources|Revenue|recovered|lender|\bAI\b|Zed/i);
+});
+
+test("an alert client in Deleted sends nothing: skipped NO_SENDER (review I-4)", async () => {
+  const from = await alertClient();
+  ok(await admin.from("clients").update({ deleted_at: new Date().toISOString() }).eq("id", from).select("id"), "move the alert client to Deleted");
+  const c = await client("Orphaned");
+  queue(c, owner.id);
+  const mail = email();
+  await tick({ providers: { email: mail.sender }, alertEmails: emailsOf });
+  expect(mail.sent).toHaveLength(0);
+  expect(rowOf(c)).toMatchObject({ status: "skipped", code: "NO_SENDER" });
 });

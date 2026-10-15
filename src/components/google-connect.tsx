@@ -42,8 +42,9 @@ export function GoogleConnect({ clientId, again }: { clientId: number; again: bo
   );
 }
 
-// "Use this client's email for agency alerts" (Task 21), for the agency's owner: the daily "Workflow failing" emails to the owners and
-// admins go out through this client's own email sender. A refusal shows in words; done, the page shows the choice.
+// "Use this client's email for agency alerts and the monthly results" (Task 21; Task 91 review I-4), for the agency's owner: the daily
+// "Workflow failing" emails to the owners and admins, and every client's monthly results to the owners, go out through this client's own
+// email sender. A refusal shows in words; done, the page shows the choice.
 export function AlertClientForm({ clientId }: { clientId: number }) {
   const router = useRouter();
   const { formRef, busy, error, submit } = useSubmit();
@@ -53,14 +54,14 @@ export function AlertClientForm({ clientId }: { clientId: number }) {
     event.preventDefault();
     setStatus("");
     if (!(await submit(() => chooseAlertClient({ client_id: clientId })))) return;
-    setStatus("Agency alerts now go out from this client's email.");
+    setStatus("Agency alerts and the monthly results now go out from this client's email.");
     router.refresh();
   }
 
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2">
       <div>
-        <Button type="submit" variant="outline" disabled={busy}>Use this client&apos;s email for agency alerts</Button>
+        <Button type="submit" variant="outline" disabled={busy}>Use this client&apos;s email for agency alerts and the monthly results</Button>
       </div>
       <FormError id="alert-client-error" message={error} />
       <p role="status" className="min-h-5 text-sm">{status}</p>

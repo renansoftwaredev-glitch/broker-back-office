@@ -1644,8 +1644,8 @@ export async function seedPaidReferralFee(clientId: number, partnerName: string,
 
 // Task 91: a month of results for a client (one superuser statement, rows no API role writes: payments with their effects, messages of
 // runs, audit lines). `month` and `before` are "YYYY-MM"; every row is made on the 10th at 10 AM Chicago time (15:00Z). In `month`:
-// leads Google Ads ×3, Website form ×2, no source ×1; a paid invoice of $1,250 on a Google Ads lead's deal while a workflow ran for it
-// (recovered), an installment of $400 paid on a split invoice of a Website form lead; four texts and two emails sent by a workflow,
+// leads Google Ads ×3, Website form ×2, no source ×1; a paid invoice of $1,250 on a Google Ads lead's deal, paid after its workflow's
+// reminder text went (recovered), an installment of $400 paid on a split invoice of a Website form lead; four texts and two emails sent by a workflow,
 // one text by a missed-call workflow; two review replies (one by a workflow); one approval; two bookings through Calendly. In `before`:
 // Google Ads ×2 and one text.
 export async function seedMonthlyResults(clientId: number, month: string, before: string): Promise<void> {
@@ -1679,7 +1679,10 @@ begin
   select id into k from public.contacts where client_id = c and last_name = 'Number 1';
   insert into public.opportunities (client_id, pipeline_id, stage_id, contact_id, name, value_cents) values (c, v_pipe, v_stage, k, 'E2E results job', 125000) returning id into d;
   insert into public.invoices (client_id, contact_id, opportunity_id, provider, status, total_cents, description) values (c, k, d, 'manual', 'open', 125000, 'Furnace repair') returning id into i;
-  insert into public.enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id) values (c, v_wf, v_ver, k, 'invoice', i);
+  insert into public.enrollments (client_id, workflow_id, version_id, contact_id, subject_type, subject_id) values (c, v_wf, v_ver, k, 'invoice', i) returning id into r;
+  -- its reminder went an hour before the payment (EN227: recovered means a reminder went first)
+  insert into public.messages (client_id, contact_id, enrollment_id, channel, direction, purpose, status, created_at)
+    values (c, k, r, 'sms', 'out', 'transactional', 'sent', ${at(month)} - interval '1 hour');
   insert into public.payments (client_id, invoice_id, provider, provider_payment_id, amount_cents, status, paid_at) values (c, i, 'manual', 'e2e-results-' || i, 125000, 'succeeded', ${at(month)}) returning id into r;
   perform private.payment_effects(r, null, 0, null);
   -- a split invoice of a Website form lead: its first installment paid

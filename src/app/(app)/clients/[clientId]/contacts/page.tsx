@@ -146,7 +146,12 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
 
       <ContactList clientId={clientId} tag={segmentId ? "" : tag} owner={segmentId ? "" : owner} leads={leads} owners={owners} canSearch={!segmentId} focusSearch={param(query.search) === "1"} filters={filterForm}>
         {contacts.length === 0 ? (
-          problem ? null : filtered ? (
+          problem ? null : leadsMonth ? (
+            // M-5: the leads of a month (and a source) found none
+            <EmptyState icon={SearchX} title="No leads here">
+              No leads came in that month{leads?.noSource ? " with no source" : leads?.sourceKey ? " from this source" : ""}. <AppLink href={`/clients/${clientId}/results?month=${leadsMonth}`}>Back to Results</AppLink>
+            </EmptyState>
+          ) : filtered ? (
             <EmptyState icon={SearchX} title="No contacts match these filters">Change the tag, owner or segment, or clear the filters.</EmptyState>
           ) : (
             <EmptyState icon={Users} title="No contacts yet">Add one or import a CSV file.</EmptyState>

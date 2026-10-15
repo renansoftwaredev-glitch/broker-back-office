@@ -85,11 +85,11 @@ async function readVersion(db: ScopedDb, id: number): Promise<Version | null> {
   return { def: parsed.def, number: data.version };
 }
 
-type ReadClient = ClientFacts & { demo: boolean; agencyName: string; alertClientId: number | null };
+type ReadClient = ClientFacts & { demo: boolean; deleted: boolean; agencyName: string; alertClientId: number | null };
 async function readClient(admin: SupabaseClient<Database>, db: ScopedDb, clientId: number): Promise<ReadClient> {
   // clients has no client_id column for scopedDb to filter on: this reads the run's own client by its id, and nothing else
   const [client, location, settings] = await Promise.all([
-    admin.from("clients").select("name, timezone, booking_url, review_url, pack_key, agencies!clients_agency_id_fkey(name, is_demo, alert_client_id)").eq("id", clientId).single(),
+    admin.from("clients").select("name, timezone, booking_url, review_url, pack_key, deleted_at, agencies!clients_agency_id_fkey(name, is_demo, alert_client_id)").eq("id", clientId).single(),
     db.select("locations", "phone, address").order("id").limit(1).maybeSingle(),
     db.select("messaging_settings", "*").maybeSingle(),
   ]);
@@ -106,6 +106,7 @@ async function readClient(admin: SupabaseClient<Database>, db: ScopedDb, clientI
     location: location.data ?? null,
     settings: (settings.data as Tables<"messaging_settings"> | null) ?? null,
     demo: row.agencies?.is_demo === true,
+    deleted: row.deleted_at !== null,
     agencyName: row.agencies?.name ?? "",
     alertClientId: row.agencies?.alert_client_id ?? null, // the client whose email account sends the agency's own mail (Task 21)
   };
@@ -395,7 +396,8 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
         const from = client.demo || client.alertClientId === null ? null : client.alertClientId;
         const sending = from === null ? null : scopedDb(admin, from);
         const facts = sending && from !== null ? await once(clients, from, () => readClient(admin, sending, from)) : null;
-        const sender = sending && facts && !facts.demo ? (providers.email ?? emailSenderFor(sending, facts.settings)) : null;
+        // an alert client in Deleted sends nothing (review I-4; results_email_status says so too)
+        const sender = sending && facts && !facts.demo && !facts.deleted ? (providers.email ?? emailSenderFor(sending, facts.settings)) : null;
         const [to = null] = sender ? await emailsOf([row.user_id]) : [];
         const sent = await sendResultsEmail({
           db,

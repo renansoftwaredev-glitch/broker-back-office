@@ -57,6 +57,7 @@ export async function sendResultsEmail({
     link: appUrl(`/clients/${client.id}/results?month=${m}`),
   });
   // one key per owner, client and month: a sender that takes one (Resend) sends it once whatever the retries
-  await sender.send({ clientId: senderClientId, to, subject, body, idempotencyKey: `results:${client.id}:${userId}:${m}` });
+  // fromName (M-3): the agency's name beside the sending client's own address
+  await sender.send({ clientId: senderClientId, to, subject, body, fromName: client.agencyName || undefined, idempotencyKey: `results:${client.id}:${userId}:${m}` });
   return { outcome: "sent" };
 }

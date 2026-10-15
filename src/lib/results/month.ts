@@ -73,10 +73,18 @@ const schema = z.object({
   money: z.boolean(),
   leads: z.object({ total: count, sources: z.array(z.object({ source, leads: count })) }),
   revenue: z.object({ cents, invoices: count, sources: z.array(z.object({ source, cents, invoices: count })) }).nullable(),
-  recovered: z
-    .object({ cents, after_reminder_cents: cents, after_reminder_payments: count, installments_cents: cents, installments_payments: count })
-    .nullable(),
-  done: z.object({ messages: count, texts: count, text_back: count, review_replies: count, review_replies_auto: count, approvals: count, appointments: count }),
+  recovered: z.object({ cents, payments: count }).nullable(), // paid after a reminder went (EN227)
+  installments: z.object({ cents, payments: count }).nullable(), // deposits and installments collected, never summed into recovered
+  done: z.object({
+    messages: count,
+    messages_one_to_one: count,
+    texts: count,
+    text_back: count,
+    review_replies: count,
+    review_replies_auto: count,
+    approvals: count,
+    appointments: count,
+  }),
   funding: z.object({ applications: count, funded: count, fees_cents: cents.nullable() }).nullable(),
 });
 export type MonthResults = z.infer<typeof schema>;
@@ -100,7 +108,7 @@ export const bySize = <T extends { source: string | null }>(rows: T[], size: (ro
 /** What "Done for you" lists, in its order (the page and the email). */
 export const DONE_LINES = [
   { key: "text_back", label: "Missed calls answered by text" },
-  { key: "review_replies", label: "Review replies posted" },
+  { key: "review_replies_auto", label: "Review replies posted by a workflow" }, // never the replies a person wrote (I-2)
   { key: "approvals", label: "Messages approved and sent" },
   { key: "appointments", label: "Appointments booked online" },
   { key: "messages", label: "Texts and emails sent by workflows" },
@@ -134,7 +142,7 @@ export function resultsEmail({
   const n = (v: number, was: number) => `${formatCount(v)} (${formatCount(was)})`;
   const money = (v: number, was: number) => `${formatMoney(v)} (${formatMoney(was)})`;
   const lines: string[] = [
-    `Here is what Trifecta did for ${clientName} in ${monthWords(month)}, counted from your records. ${monthName(addMonths(month, -1))} is in brackets.`,
+    `${clientName}: your ${monthWords(month)} in numbers, from your own records. ${monthName(addMonths(month, -1))} is in brackets.`,
     "",
     `Leads in: ${n(r.leads.total, p.leads.total)}`,
   ];
@@ -150,19 +158,14 @@ export function resultsEmail({
   if (!statusOnly && r.revenue && p.revenue) {
     lines.push("", `Revenue from paid invoices: ${money(r.revenue.cents, p.revenue.cents)}`);
   }
-  if (!statusOnly && r.recovered && p.recovered) {
-    lines.push(
-      `Money recovered: ${money(r.recovered.cents, p.recovered.cents)}`,
-      `- Paid after a reminder or follow-up: ${formatMoney(r.recovered.after_reminder_cents)}`,
-      `- Deposits and installments collected: ${formatMoney(r.recovered.installments_cents)}`,
-    );
-  }
+  if (!statusOnly && r.recovered && p.recovered) lines.push(`Money recovered after a reminder: ${money(r.recovered.cents, p.recovered.cents)}`);
+  if (!statusOnly && r.installments && p.installments) lines.push(`Deposits and installments collected: ${money(r.installments.cents, p.installments.cents)}`);
   lines.push("", "Done for you:", ...DONE_LINES.map((d) => `- ${d.label}: ${n(r.done[d.key], p.done[d.key])}`));
   const now = timeGivenBack(r.done).minutes;
   const was = timeGivenBack(p.done).minutes;
   lines.push(
     "",
-    `Time given back: about ${timeWords(now)} (${timeWords(was)}). This is an [A] estimate: each action is counted at a set number of minutes, shown under "How we count" on the page.`,
+    `Time given back: about ${timeWords(now)} (${timeWords(was)}). This is an estimate: each action is counted at a set number of minutes, shown under "How we count" on the page.`,
     "",
     "See every number and the lists behind them:",
     link,

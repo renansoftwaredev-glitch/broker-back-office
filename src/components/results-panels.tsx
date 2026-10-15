@@ -1,4 +1,4 @@
-import { ArrowUpRight, CalendarCheck, CircleCheck, Info, type LucideIcon, Mail, MessageCircleReply, PhoneMissed, Send } from "lucide-react";
+import { ArrowUpRight, CalendarCheck, CircleCheck, Info, type LucideIcon, Mail, MessageCircleReply, PhoneMissed, Send, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { AppLink } from "@/components/app-link";
@@ -9,7 +9,8 @@ import { formatCount, formatDateTime, formatMoney } from "@/lib/format";
 import { timeGivenBack, timeWords } from "@/lib/results/minutes";
 import type { EmailStatus } from "@/lib/results/load";
 import { cityOf } from "@/lib/time";
-import { addMonths, bySize, change, DONE_LINES, type MonthResults, monthName, sourceLabel } from "@/lib/results/month";
+import { reasonText } from "@/lib/automation/describe";
+import { addMonths, bySize, change, DONE_LINES, type MonthResults, monthName, monthWords, sourceLabel } from "@/lib/results/month";
 
 // The Results page's parts (engine Task 91, EN224; mock design/mock-results*.html). Every number is the database's (results_month) or
 // the [A] estimate of time given back, which says so. Each number links to the list behind it where the app has one; money lines exist only
@@ -21,7 +22,8 @@ export type ResultLinks = {
   funding: string; // Funding HQ
 };
 
-const Estimate = () => <Chip tone="brand" className="font-sans tracking-normal">[A] estimate</Chip>; // Geist, also inside a Petrona title
+// EN227 (d): owners read "Estimate", with How we count beside it; the [A] notation stays in the code and the ledger
+const Estimate = () => <Chip tone="brand" className="font-sans tracking-normal">Estimate</Chip>; // Geist, also inside a Petrona title
 
 type Cell = { label: string; value: string; context: ReactNode; context_text: string; href?: string; action?: string; extra?: ReactNode };
 
@@ -50,11 +52,11 @@ export function ResultsBand({ results: r, before: b, month, links }: { results: 
     cells.push({ label: "Revenue from paid invoices", value: formatMoney(r.revenue.cents), context: text, context_text: text, href: links.payments, action: `See ${monthName(month)}'s payments` });
   }
   if (r.recovered && b.recovered) {
-    const text = `After reminders, plus installments · ${was} ${formatMoney(b.recovered.cents)}`;
+    const text = `Paid after a reminder went · ${was} ${formatMoney(b.recovered.cents)}`;
     cells.push({ label: "Money recovered", value: formatMoney(r.recovered.cents), context: text, context_text: text, href: links.payments, action: `See ${monthName(month)}'s payments` });
   }
   const timeText = `${was} ${timeWords(timeBefore)} · how we count is below`;
-  cells.push({ label: "Time given back", value: timeWords(time), context: timeText, context_text: `${timeText}. An [A] estimate`, href: "#time-title", action: "See how we count", extra: <Estimate /> });
+  cells.push({ label: "Time given back", value: timeWords(time), context: timeText, context_text: `${timeText}. An estimate`, href: "#time-title", action: "See how we count", extra: <Estimate /> });
 
   // one row from 1280 px whatever the count (2 to 5 cells), so no empty slot shows the hairline colour
   const columns = { 2: "sm:grid-cols-2", 3: "sm:grid-cols-3", 4: "sm:grid-cols-2 xl:grid-cols-4", 5: "sm:grid-cols-2 xl:grid-cols-5" }[cells.length] ?? "sm:grid-cols-2";
@@ -160,39 +162,45 @@ export function SourcesPanel({ results: r, before: b, month, links }: { results:
   );
 }
 
-/** Money recovered (money only): paid after a reminder or follow-up, and deposits and installments collected. */
+/** Money recovered (money only): paid after a reminder from the invoice's workflow went (EN227); then deposits and installments collected,
+ * a line of its own, never summed into recovered. */
 export function RecoveredPanel({ results: r, before: b, month, links }: { results: MonthResults; before: MonthResults; month: string; links: ResultLinks }) {
-  if (!r.recovered || !b.recovered) return null;
+  if (!r.recovered || !b.recovered || !r.installments || !b.installments) return null;
   const was = monthName(addMonths(month, -1));
-  const parts = [
-    { label: "Paid after a reminder or follow-up", cents: r.recovered.after_reminder_cents, n: r.recovered.after_reminder_payments, then: b.recovered.after_reminder_cents },
-    { label: "Deposits and installments collected", cents: r.recovered.installments_cents, n: r.recovered.installments_payments, then: b.recovered.installments_cents },
-  ];
+  const payments = (n: number) => `${formatCount(n)} payment${n === 1 ? "" : "s"}`;
   return (
     <section aria-labelledby="recovered-title" className="card flex flex-col gap-3 p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h2 id="recovered-title" className="section-title">Money recovered</h2>
         <AppLink href={links.payments} className="text-sm">See {monthName(month)}&apos;s payments</AppLink>
       </div>
-      <dl className="grid gap-px overflow-hidden rounded-md border bg-border sm:grid-cols-2">
-        {parts.map((p) => (
-          <div key={p.label} className="flex flex-col gap-0.5 bg-card px-4 py-3.5">
-            <dt className="meta">{p.label}</dt>
-            <dd className="text-xl font-semibold tabular-nums">{formatMoney(p.cents)}</dd>
-            <dd className="meta">
-              {formatCount(p.n)} payment{p.n === 1 ? "" : "s"} · {was} {formatMoney(p.then)}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      <Note>A payment counts as recovered when a workflow was running for its invoice when it came in. One that is both is counted once in the total.</Note>
+      <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <span className="text-xl font-semibold tabular-nums">{formatMoney(r.recovered.cents)}</span>
+        <span className="meta">
+          paid after a reminder went · {payments(r.recovered.payments)} · {was} {formatMoney(b.recovered.cents)}
+        </span>
+      </p>
+      <Note>
+        A payment counts as recovered when a reminder or follow-up from a workflow on its invoice went before it was paid. A payment made before
+        any reminder is not counted.
+      </Note>
+      <div className="flex flex-col gap-1 border-t pt-3">
+        <h3 className="text-sm font-medium">Deposits and installments collected</h3>
+        <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <span className="text-lg font-semibold tabular-nums">{formatMoney(r.installments.cents)}</span>
+          <span className="meta">
+            {payments(r.installments.payments)} on split invoices · {was} {formatMoney(b.installments.cents)}
+          </span>
+        </p>
+        <p className="meta">Collected on schedule, so it is not counted as recovered.</p>
+      </div>
     </section>
   );
 }
 
 const DONE_ICONS: Record<(typeof DONE_LINES)[number]["key"], { icon: LucideIcon; why: string }> = {
   text_back: { icon: PhoneMissed, why: "The missed-call reply went out" },
-  review_replies: { icon: MessageCircleReply, why: "On Google, by you or a workflow" },
+  review_replies_auto: { icon: MessageCircleReply, why: "Posted on Google by a workflow" },
   approvals: { icon: CircleCheck, why: "A person approved, the workflow sent it" },
   appointments: { icon: CalendarCheck, why: "Booked through Calendly or Cal.com" },
   messages: { icon: Send, why: "To customers; test runs not counted" },
@@ -275,30 +283,62 @@ export function TimePanel({ results: r, month }: { results: MonthResults; month:
       <Note id="how-we-count">
         <b className="font-medium text-foreground">How we count.</b> Each action is counted at the minutes shown: our assumption of how long it
         takes a person by hand, not a measurement. Missed-call replies and approved messages are already in the texts and emails. Nothing a
-        person did in the app is counted.
+        person did in the app is counted. Only one-to-one sends (replies, reminders, confirmations) are timed: marketing sends such as a
+        newsletter are not, because nobody writes those one by one.
       </Note>
     </section>
   );
 }
 
-/** The monthly email card: when it goes and to whom, this member's switch (owners), or why it cannot go. */
-export function EmailCard({ clientId, email, timeZone, connectHref }: { clientId: number; email: EmailStatus; timeZone: string; connectHref: string | null }) {
+/** The monthly email card (I-4, M-2): when it goes and to whom, this owner's switch and the last email that could not go; or, when it cannot
+ * go, what is missing and who can fix it. Agency mail goes out from one client's email (the agency's alert client, Task 21). */
+export function EmailCard({ clientId, email, timeZone }: { clientId: number; email: EmailStatus; timeZone: string }) {
   const when = `on the 2nd of each month at 9:00 AM ${cityOf(timeZone)} time`;
+  const from = email.alertClientName;
+  const connections = (id: number) => `/clients/${id}/settings/connections`;
+  const open = (href: string, words: string) => (
+    <Link href={href} className={buttonVariants({ variant: "outline" })}>
+      {words}
+    </Link>
+  );
   let body: ReactNode;
   if (email.demo) body = <p className="text-sm">This is a demo agency: no email is sent. Owners of a real agency get these numbers by email {when}.</p>;
-  else if (!email.sender)
-    body = (
-      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <p className="text-sm">Connect an email account to get this by email.</p>
-        {connectHref && (
-          <Link href={connectHref} className={buttonVariants({ variant: "outline" })}>
-            Connect email
-          </Link>
-        )}
-      </div>
+  else if (email.alertClientId === null)
+    body = email.owner ? (
+      <Row>
+        <p className="text-sm">
+          Agency mail, these monthly results among it, goes out from one client&apos;s email account, and none is chosen yet. In that client&apos;s
+          Connections, connect its email, then choose &ldquo;Use this client&apos;s email for agency alerts and the monthly results&rdquo;.
+        </p>
+        {open(connections(clientId), "Open Connections")}
+      </Row>
+    ) : (
+      <p className="text-sm">Agency mail goes out from one client&apos;s email account, and none is chosen yet. Ask an owner to choose one.</p>
     );
-  else if (!email.owner) body = <p className="text-sm">The agency&apos;s owners get these numbers by email {when}.</p>;
-  else body = <ResultsEmailToggle clientId={clientId} on={email.emailed} when={when} lastSent={email.lastSentAt ? formatDateTime(email.lastSentAt, timeZone) : null} />;
+  else if (!email.sender)
+    body = email.owner ? (
+      <Row>
+        <p className="text-sm">Agency mail goes out from {from}&apos;s email account, which is not connected. Connect it to get this by email.</p>
+        {open(connections(email.alertClientId), `Open ${from}'s Connections`)}
+      </Row>
+    ) : (
+      <p className="text-sm">Agency mail goes out from {from}&apos;s email account, which is not connected. Ask an owner to connect it.</p>
+    );
+  else if (!email.owner) body = <p className="text-sm">The agency&apos;s owners get these numbers by email {when}, from {from}&apos;s email account.</p>;
+  else {
+    const failed = email.last && email.last.status !== "sent" && email.last.status !== "queued" && email.last.code !== "UNSUBSCRIBED" ? email.last : null;
+    body = (
+      <>
+        {failed && (
+          <p className="flex items-start gap-2 text-sm text-destructive">
+            <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            Your {monthWords(failed.month.slice(0, 7))} results email could not be sent: {reasonText(failed.code)}.
+          </p>
+        )}
+        <ResultsEmailToggle clientId={clientId} on={email.emailed} when={`${when}, from ${from}'s email account`} lastSent={email.lastSentAt ? formatDateTime(email.lastSentAt, timeZone) : null} />
+      </>
+    );
+  }
   return (
     <section aria-labelledby="email-title" className="card flex flex-col gap-3 p-5">
       <h2 id="email-title" className="section-title flex items-center gap-2">
@@ -309,3 +349,5 @@ export function EmailCard({ clientId, email, timeZone, connectHref }: { clientId
     </section>
   );
 }
+
+const Row = ({ children }: { children: ReactNode }) => <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">{children}</div>;

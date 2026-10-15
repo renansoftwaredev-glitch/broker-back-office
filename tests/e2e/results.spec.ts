@@ -55,16 +55,18 @@ test.describe.serial("monthly results", () => {
     // the dev server builds the page on its first visit: give that one load the time a cold build takes
     await expect(page.getByRole("heading", { level: 1, name: "Results" })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Results", exact: true })).toHaveAttribute("aria-current", "page");
-    await expect(page.getByText(`What Trifecta did for ${CLIENT} in ${monthWords(month)}, counted from your own records.`)).toBeVisible();
+    await expect(page.getByText(`Your ${monthWords(month)} in numbers, from your own records.`)).toBeVisible();
     await expect(page.getByLabel("Month", { exact: true })).toHaveValue(month);
 
     const was = monthName(before);
     const cells = band(page);
     await expect(cells.getByRole("link", { name: `Leads in 6, ${was} 2 · up 4. Open these contacts` })).toBeVisible();
     await expect(cells.getByRole("link", { name: new RegExp(`^Revenue from paid invoices \\$1,650\\.00, 2 invoices · ${was} \\$0\\.00\\.`) })).toBeVisible();
-    await expect(cells.getByRole("link", { name: new RegExp(`^Money recovered \\$1,650\\.00, After reminders, plus installments · ${was} \\$0\\.00\\.`) })).toBeVisible();
-    await expect(cells.getByRole("link", { name: new RegExp(`^Time given back 25 min, ${was} 2 min .*An \\[A\\] estimate\\. See how we count$`) })).toBeVisible();
-    await expect(cells.getByText("[A] estimate")).toBeVisible();
+    // EN227: recovered is the payment made after its reminder went; the installment is not in it
+    await expect(cells.getByRole("link", { name: new RegExp(`^Money recovered \\$1,250\\.00, Paid after a reminder went · ${was} \\$0\\.00\\.`) })).toBeVisible();
+    await expect(cells.getByRole("link", { name: new RegExp(`^Time given back 27 min, ${was} 2 min .*An estimate\\. See how we count$`) })).toBeVisible();
+    await expect(cells.getByText("Estimate", { exact: true })).toBeVisible();
+    await expect(page.getByText("[A]")).toHaveCount(0);
 
     const sources = page.getByRole("table", { name: /^Leads in .* by source, with revenue from paid invoices$/ });
     await expect(sources.getByRole("row")).toHaveCount(4); // the header and three sources
@@ -74,14 +76,16 @@ test.describe.serial("monthly results", () => {
     await expect(sources.getByRole("row", { name: /No source/ })).toContainText("1");
 
     const recovered = page.getByRole("region", { name: "Money recovered" });
-    await expect(recovered).toContainText("Paid after a reminder or follow-up$1,250.00");
-    await expect(recovered).toContainText("Deposits and installments collected$400.00");
+    await expect(recovered).toContainText("$1,250.00paid after a reminder went · 1 payment");
+    await expect(recovered.getByRole("heading", { name: "Deposits and installments collected" })).toBeVisible();
+    await expect(recovered).toContainText("$400.001 payment on split invoices");
     const done = page.getByRole("region", { name: "Done for you" });
-    for (const [label, n] of [["Missed calls answered by text", "1"], ["Review replies posted", "2"], ["Messages approved and sent", "1"], ["Appointments booked online", "2"], ["Texts and emails sent by workflows", "7"]] as const)
+    for (const [label, n] of [["Missed calls answered by text", "1"], ["Review replies posted by a workflow", "1"], ["Messages approved and sent", "1"], ["Appointments booked online", "2"], ["Texts and emails sent by workflows", "8"]] as const)
       await expect(done.getByRole("listitem").filter({ hasText: label })).toContainText(n);
     const time = page.getByRole("region", { name: /Time given back/ });
-    await expect(time.getByRole("row", { name: /Texts and emails sent by workflows/ })).toContainText("14");
+    await expect(time.getByRole("row", { name: /One-to-one texts and emails sent by workflows/ })).toContainText("16");
     await expect(time.getByText("How we count.")).toBeVisible();
+    await expect(time).toContainText("marketing sends such as a newsletter are not");
     await axe(page);
 
     // every link carries ids and plain words only: no source words, no contact data
@@ -113,7 +117,7 @@ test.describe.serial("monthly results", () => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/results`);
     const card = page.getByRole("region", { name: "Monthly email" });
-    await expect(card).toContainText("You get these numbers by email on the 2nd of each month at 9:00 AM Chicago time.");
+    await expect(card).toContainText(`You get these numbers by email on the 2nd of each month at 9:00 AM Chicago time, from ${CLIENT}'s email account.`);
     await card.getByRole("button", { name: "Stop emailing me this" }).click();
     await expect(card.getByRole("status")).toHaveText("You will not get this email any more.");
     await expect(card.getByRole("button", { name: "Email me this each month" })).toBeVisible();
@@ -135,6 +139,22 @@ test.describe.serial("monthly results", () => {
     await expect(page.getByRole("region", { name: "Monthly email" })).toContainText("The agency's owners get these numbers by email on the 2nd of each month");
     await expect(page.getByRole("button", { name: /email/i })).toHaveCount(0);
     await axe(page);
+    // with no client chosen for agency mail, staff are told who can fix it (review I-4)
+    await setAlertClient(null);
+    await open(page, `/clients/${clientId}/results`);
+    await expect(page.getByRole("region", { name: "Monthly email" })).toContainText("none is chosen yet. Ask an owner to choose one.");
+    await expect(page.getByRole("region", { name: "Monthly email" }).getByRole("link")).toHaveCount(0);
+    await setAlertClient(clientId);
+  });
+
+  test("an owner sees why last month's email could not go (review M-2)", async ({ page }) => {
+    const ownerId = localQuery<{ id: string }>(`select id from auth.users where email = '${ownerEmail}'`)[0]!.id;
+    localQuery(`insert into private.results_emails (client_id, user_id, month, status, code, tries) values (${clientId}, '${ownerId}', '${month}-01', 'failed', 'GMAIL_HTTP_500', 3) returning month`);
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${clientId}/results`);
+    await expect(page.getByRole("region", { name: "Monthly email" })).toContainText(`Your ${monthWords(month)} results email could not be sent:`);
+    await axe(page);
+    localQuery(`delete from private.results_emails where client_id = ${clientId} returning month`);
   });
 
   test("a funding client reads its own words; with no sender the page says how to get the email", async ({ page }) => {
@@ -144,9 +164,15 @@ test.describe.serial("monthly results", () => {
     const cells = band(page);
     for (const label of ["Leads in", "Applications in", "Funded deals", "Fees collected", "Time given back"]) await expect(cells.getByText(label, { exact: true })).toBeVisible();
     await expect(page.getByText(/Revenue from paid invoices|Money recovered/)).toHaveCount(0);
-    await expect(page.getByRole("region", { name: "Monthly email" })).toContainText("Connect an email account to get this by email.");
-    await expect(page.getByRole("link", { name: "Connect email" })).toHaveAttribute("href", `/clients/${fundingId}/settings/connections`);
+    // review I-4: the card says what is missing and where to fix it
+    const card = page.getByRole("region", { name: "Monthly email" });
+    await expect(card).toContainText("Agency mail, these monthly results among it, goes out from one client's email account, and none is chosen yet.");
+    await expect(card.getByRole("link", { name: "Open Connections" })).toHaveAttribute("href", `/clients/${fundingId}/settings/connections`);
     await axe(page);
+    await setAlertClient(fundingId, false); // chosen, with no email provider
+    await open(page, `/clients/${fundingId}/results`);
+    await expect(card).toContainText(`Agency mail goes out from ${FUNDING}'s email account, which is not connected.`);
+    await expect(card.getByRole("link", { name: `Open ${FUNDING}'s Connections` })).toHaveAttribute("href", `/clients/${fundingId}/settings/connections`);
     await setAlertClient(clientId);
   });
 

@@ -1,17 +1,18 @@
 // Time given back (engine Task 91, EN224): an [A] ESTIMATE, never a measurement. Each thing the CRM did on its own is counted at the
 // minutes a person would take to do it by hand. These minutes are our assumptions, written here once so they can be changed in one place;
 // the Results page shows them under "How we count" and the email says it is an estimate. No outside benchmark is claimed.
-// Only actions no person did are counted: a missed-call reply and an approved message are already inside "messages" (counted once), and a
-// review reply a person wrote is not counted (review_replies_auto is the workflow's own).
+// Only actions no person did are counted: a missed-call reply and an approved message are already inside the one-to-one sends (counted
+// once), and a review reply a person wrote is not counted (review_replies_auto is the workflow's own). Only one-to-one (transactional)
+// sends are timed (EN227 c): nobody writes a newsletter or an offer to 3,000 people one by one, so marketing sends are not.
 
-export type DoneCounts = { messages: number; review_replies_auto: number; appointments: number };
+export type DoneCounts = { messages_one_to_one: number; review_replies_auto: number; appointments: number };
 
 export const MINUTES = [
   {
-    key: "messages",
-    label: "Texts and emails sent by workflows",
+    key: "messages_one_to_one",
+    label: "One-to-one texts and emails sent by workflows",
     minutes: 2,
-    why: "[A] Looking up the customer, writing one short text or email and sending it by hand.",
+    why: "[A] Looking up the customer, writing one reply, reminder or confirmation and sending it by hand.",
   },
   {
     key: "review_replies_auto",

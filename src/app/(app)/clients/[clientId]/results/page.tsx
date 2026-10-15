@@ -38,7 +38,7 @@ export default async function ResultsPage({ params, searchParams }: PageProps<"/
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Results"
-        intro={`What Trifecta did for ${client.name} in ${monthWords(month)}, counted from your own records.`}
+        intro={`Your ${monthWords(month)} in numbers, from your own records.`}
         meta={`${monthName(month)} 1 to ${Number(last.slice(8))}, ${cityOf(client.timezone)} time, beside ${monthName(addMonths(month, -1))}.${month === choices[0]!.value ? " This month so far." : ""}`}
         actions={
           <form method="get" aria-label="Choose a month" className="flex items-end gap-2 max-md:w-full">
@@ -68,7 +68,7 @@ export default async function ResultsPage({ params, searchParams }: PageProps<"/
         <DonePanel results={results} before={before} month={month} />
       </div>
       <TimePanel results={results} month={month} />
-      <EmailCard clientId={client.id} email={email} timeZone={client.timezone} connectHref={`${base}/settings/connections`} />
+      <EmailCard clientId={client.id} email={email} timeZone={client.timezone} />
     </div>
   );
 }

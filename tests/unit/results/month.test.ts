@@ -10,8 +10,9 @@ const results = (over: Partial<MonthResults> = {}): MonthResults => ({
   money: true,
   leads: { total: 42, sources: [{ source: "Google Ads", leads: 14 }, { source: "Website form", leads: 11 }, { source: "Facebook ad", leads: 8 }, { source: null, leads: 9 }] },
   revenue: { cents: 1_843_000, invoices: 11, sources: [{ source: "Google Ads", cents: 794_000, invoices: 4 }] },
-  recovered: { cents: 235_000, after_reminder_cents: 185_000, after_reminder_payments: 3, installments_cents: 50_000, installments_payments: 2 },
-  done: { messages: 214, texts: 120, text_back: 6, review_replies: 9, review_replies_auto: 4, approvals: 3, appointments: 7 },
+  recovered: { cents: 185_000, payments: 3 },
+  installments: { cents: 50_000, payments: 2 },
+  done: { messages: 214, messages_one_to_one: 150, texts: 120, text_back: 6, review_replies: 9, review_replies_auto: 4, approvals: 3, appointments: 7 },
   funding: null,
   ...over,
 });
@@ -66,13 +67,14 @@ describe("change and source words", () => {
   });
 });
 
-describe("time given back [A]", () => {
+describe("time given back (an estimate)", () => {
   it("is each automated action times its minutes, in one place", () => {
-    expect(MINUTES.map((m) => [m.key, m.minutes])).toEqual([["messages", 2], ["review_replies_auto", 5], ["appointments", 3]]);
+    // one-to-one (transactional) sends only: nobody writes a newsletter one by one (EN227 c)
+    expect(MINUTES.map((m) => [m.key, m.minutes])).toEqual([["messages_one_to_one", 2], ["review_replies_auto", 5], ["appointments", 3]]);
     const time = timeGivenBack(results().done);
-    expect(time.rows.map((r) => r.total)).toEqual([428, 20, 21]);
-    expect(time.minutes).toBe(469);
-    expect(timeWords(469)).toBe("7 h 49 min");
+    expect(time.rows.map((r) => r.total)).toEqual([300, 20, 21]);
+    expect(time.minutes).toBe(341);
+    expect(timeWords(341)).toBe("5 h 41 min");
     expect(timeWords(45)).toBe("45 min");
     expect(timeWords(120)).toBe("2 h");
   });
@@ -87,30 +89,35 @@ describe("resultsEmail", () => {
   it("gives the headline numbers with last month in brackets and the page's link", () => {
     const { subject, body } = resultsEmail({ ...base, packKey: "hvac", results: results(), previous: results({ leads: { total: 35, sources: [] } }) });
     expect(subject).toBe("Northside Heating & Air: your September 2026 results");
-    expect(body).toContain("Here is what Trifecta did for Northside Heating & Air in September 2026, counted from your records. August is in brackets.");
+    expect(body).toContain("Northside Heating & Air: your September 2026 in numbers, from your own records. August is in brackets.");
+    expect(body).not.toContain("Trifecta did"); // the leads and the paid invoices are the business's own (I-2)
     expect(body).toContain("Leads in: 42 (35)");
     expect(body).toContain("Top sources: Google Ads 14, Website form 11, No source 9, and 1 more");
     expect(body).toContain("Revenue from paid invoices: $18,430.00 ($18,430.00)");
-    expect(body).toContain("Money recovered: $2,350.00 ($2,350.00)");
+    expect(body).toContain("Money recovered after a reminder: $1,850.00 ($1,850.00)");
+    expect(body).toContain("Deposits and installments collected: $500.00 ($500.00)");
+    expect(body).toContain("- Review replies posted by a workflow: 4 (4)");
     expect(body).toContain("- Missed calls answered by text: 6 (6)");
-    expect(body).toContain("Time given back: about 7 h 49 min (7 h 49 min). This is an [A] estimate");
+    expect(body).toContain("Time given back: about 5 h 41 min (5 h 41 min). This is an estimate");
+    expect(body).not.toContain("[A]");
     expect(body).toContain(base.link);
     expect(body).toContain('You get this email because you are an owner at Trifecta Demo. To stop it, open the page above and choose "Stop emailing me this".');
   });
 
   it("for a funding client: its own words, no sources, no revenue or recovery lines, nothing about AI or lenders", () => {
-    const funding = results({ revenue: null, recovered: null, funding: { applications: 9, funded: 3, fees_cents: 750_000 } });
+    const funding = results({ revenue: null, recovered: null, installments: null, funding: { applications: 9, funded: 3, fees_cents: 750_000 } });
     const { body } = resultsEmail({ ...base, clientName: "Summit Business Capital", packKey: "funding", results: funding, previous: funding });
     expect(body).toContain("Applications in: 9 (9)");
     expect(body).toContain("Funded deals: 3 (3)");
     expect(body).toContain("Fees collected: $7,500.00 ($7,500.00)");
-    expect(body).not.toMatch(/sources|Revenue|recovered/i);
+    expect(body).not.toMatch(/sources|Revenue|recovered|installments/i);
     expect(body).not.toMatch(/\bAI\b|artificial|lender/i);
   });
 
   it("leaves out a money line the reader may not see", () => {
-    const { body } = resultsEmail({ ...base, packKey: "hvac", results: results({ revenue: null, recovered: null }), previous: results({ revenue: null, recovered: null }) });
+    const { body } = resultsEmail({ ...base, packKey: "hvac", results: results({ revenue: null, recovered: null, installments: null }), previous: results({ revenue: null, recovered: null, installments: null }) });
     expect(body).not.toContain("Revenue");
     expect(body).not.toContain("Money recovered");
+    expect(body).not.toContain("installments");
   });
 });
