@@ -21,7 +21,7 @@ export type ResultLinks = {
   funding: string; // Funding HQ
 };
 
-const Estimate = () => <Chip tone="brand">[A] estimate</Chip>;
+const Estimate = () => <Chip tone="brand" className="font-sans tracking-normal">[A] estimate</Chip>; // Geist, also inside a Petrona title
 
 type Cell = { label: string; value: string; context: ReactNode; context_text: string; href?: string; action?: string; extra?: ReactNode };
 
@@ -56,7 +56,8 @@ export function ResultsBand({ results: r, before: b, month, links }: { results: 
   const timeText = `${was} ${timeWords(timeBefore)} · how we count is below`;
   cells.push({ label: "Time given back", value: timeWords(time), context: timeText, context_text: `${timeText}. An [A] estimate`, href: "#time-title", action: "See how we count", extra: <Estimate /> });
 
-  const columns = cells.length >= 4 ? "sm:grid-cols-2 xl:grid-cols-4" : cells.length === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2";
+  // one row from 1280 px whatever the count (2 to 5 cells), so no empty slot shows the hairline colour
+  const columns = { 2: "sm:grid-cols-2", 3: "sm:grid-cols-3", 4: "sm:grid-cols-2 xl:grid-cols-4", 5: "sm:grid-cols-2 xl:grid-cols-5" }[cells.length] ?? "sm:grid-cols-2";
   return (
     <section aria-label="The month in numbers" className="card overflow-hidden">
       <ul className={`grid gap-px bg-border ${columns}`}>
