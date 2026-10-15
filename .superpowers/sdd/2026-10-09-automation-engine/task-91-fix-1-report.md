@@ -146,3 +146,54 @@ DONE. Commits c4df53f3, b7482699, 6a6456d2.
 Tests: pgTAP 5882/119 PASS, unit 5200/222, integration 620/69, typecheck clean, lint 0 errors, build OK, gen:types no diff. E2E: results, navigation, funding-hq and invoices gave 26 passed and 1 failed; that failure, invoices.spec:375 (a timing failure this round does not touch), passed in an 8/8 rerun alone. results.spec is 6/6 on the final tree. Shots retaken. demo:reset done.
 
 Concerns: none new. The review's carries stand.
+
+## Fix round 2 (re-review 1: N-1, N-2, N-4; Ruling EN228)
+
+**Status: DONE.** Commit **148558d7** "fix(results): a reminder goes more than an hour after the invoice; the sending client's name for owners only; words for NO_SENDER and NO_ADDRESS (Task 91 fix round 2: N-1, N-2, N-4, EN228)". Not pushed.
+
+Migration: `supabase/migrations/20261015160231_results_recovered_hour.sql`, made with `npx supabase migration new`. It is the newest in the folder.
+
+### N-1 (EN228)
+- `private.payment_effects` is re-created from its newest body (`20261015152741_monthly_results_fixes.sql`).
+- A message of the invoice's run counts as a reminder only when it went **more than 1 hour [A] after `coalesce(sent_at, created_at)`** and before the payment.
+- The `m.kind is distinct from 'invoice'` clause is dropped.
+- I diffed the old body against the new: only the comment and those two lines changed. Grants are restated. No overload.
+- N-3: no backfill, as the ruling says.
+
+### N-2
+- `results_email_status` is re-created with the same return type (`create or replace`), and its grants are restated.
+- `alert_client_name` is returned only to an owner; the client id is still returned to every member.
+- The card reads "the email account the agency chose" for non-owners. That applies to "sender not connected" and to "owners get it … from …".
+
+### N-4
+- `REASON_TEXT` has words for both codes:
+  - `NO_SENDER`: "no email account was set to send the agency's mail"
+  - `NO_ADDRESS`: "this person has no email address"
+- `describe.test.ts` now also scans `src/lib/results`, so a new code there without words fails the test.
+
+### Tests seen failing first
+- **pgTAP `monthly_results.test.sql`** (73 → 75 tests), before the migration: 3 failed.
+  - #3: the new case. i9's pay-link text went 10 minutes after the invoice, then it was paid, and it still counted as recovered.
+  - #43: staff read the sending client's name.
+  - #10: the "done" count, because the fixture's message changed from an email to a text. That is a fixture change; I updated the expected count, and the code needed nothing for it.
+
+  Fixture changes: A's invoices are dated May 1, so i8's June 15 reminder is still more than an hour after it. The new owner-name check makes up the second added test. After the migration: 75/75.
+- **Unit `describe.test.ts`** "every code … has words" failed on `NO_SENDER` and `NO_ADDRESS` (`src/lib/results/email.ts`) once that folder was scanned. With the words added it passes.
+- **E2E:**
+  - The seed's invoice is now made 3 days before its reminder.
+  - The staff test expects "from the email account the agency chose".
+  - These were written with the code, not seen red.
+
+### Gate
+
+| Step | Result |
+|---|---|
+| `npx supabase db reset` + `seed:packs` (13) + `demo:seed` | OK |
+| `npm run test:db` | **119 files, 5884 tests, PASS** |
+| Unit | **222 files, 5200 tests passed** |
+| `npm run test:int` | **69 files, 620 tests passed** |
+| typecheck | clean |
+| lint | 0 errors; 2 warnings, both in other sessions' ledger mock files |
+| `gen:types` | no diff (the return shape did not change) |
+| e2e results.spec | **6/6** |
+| `npm run demo:reset` | done |
