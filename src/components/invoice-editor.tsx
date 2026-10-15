@@ -2,7 +2,7 @@
 
 import { FileText, Package, Plus, Send, Tag, X } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { initialPlan, PlanFields, planInput, planSummary, type PlanState } from "@/components/invoice-plan";
+import { dayWords, initialPlan, PlanFields, planInput, planSummary, type PlanState } from "@/components/invoice-plan";
 import { Outcome, STATUS_ONLY_HINT, useOneOff } from "@/components/request-payment";
 import { FormError, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -494,7 +494,7 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
                   type="date"
                   value={expires}
                   onChange={(e) => setExpires(e.target.value)}
-                  hint={options ? `Left blank, it is valid for ${options.estimateDays} days. After that its link says it expired.` : undefined}
+                  hint={options ? `Left blank, it is valid until ${dayWords(addDays(localDate(new Date(), options.timezone), options.estimateDays))}. After that its link says it expired.` : undefined}
                   error={fieldErrors.expires_on}
                 />
               ) : plan.kind !== "split" && (

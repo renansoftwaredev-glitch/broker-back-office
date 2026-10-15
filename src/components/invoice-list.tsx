@@ -180,7 +180,7 @@ export function InvoiceList(props: {
     <div className="flex min-w-0 flex-col gap-3">
       {invoices.length === 0 && <p className="meta">No invoices yet.</p>}
       {invoices.length > 0 && (
-        <ul aria-label="Invoices" className="flex flex-col divide-y text-sm">
+        <ul aria-label={invoices.some((x) => x.kind === "estimate") ? "Invoices and estimates" : "Invoices"} className="flex flex-col divide-y text-sm">
           {shown.map((invoice) => {
             const name = invoice.number ?? "Invoice";
             const due = invoice.total_cents - invoice.amount_paid_cents;

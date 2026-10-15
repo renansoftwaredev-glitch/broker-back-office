@@ -63,14 +63,25 @@ test.describe.serial("invoices", () => {
     await loginWithMfa(page, owner);
     await open(page, `/clients/${clientId}/settings/payments`);
     const form = page.locator("form").filter({ has: page.getByRole("heading", { name: "Invoices" }) });
-    await form.getByLabel("Number prefix").fill("acme-");
+    await form.getByLabel("Number prefix", { exact: true }).fill("acme-");
     await form.getByLabel("Days until due").fill("14");
     await form.getByLabel("Terms and notes (optional)").fill("Pay by check to Acme Heating.");
     await form.getByLabel("Business name (optional)").fill("Acme Heating");
     await form.getByRole("button", { name: "Save the invoice settings" }).click();
     await expect(form.getByRole("status")).toHaveText("Saved.");
     await page.reload();
-    await expect(form.getByLabel("Number prefix")).toHaveValue("ACME-");
+    await expect(form.getByLabel("Number prefix", { exact: true })).toHaveValue("ACME-");
+    // Task 36 review I-2: the estimates' own prefix (never the invoice prefix) and how long a new estimate is valid
+    await form.getByLabel("Estimate number prefix").fill("acme-");
+    await form.getByRole("button", { name: "Save the invoice settings" }).click();
+    await expect(form.getByText("Use a prefix different from the invoice prefix.")).toBeVisible();
+    await form.getByLabel("Estimate number prefix").fill("q-");
+    await form.getByLabel("Days an estimate is valid").fill("21");
+    await form.getByRole("button", { name: "Save the invoice settings" }).click();
+    await expect(form.getByRole("status")).toHaveText("Saved.");
+    await page.reload();
+    await expect(form.getByLabel("Estimate number prefix")).toHaveValue("Q-");
+    await expect(form.getByLabel("Days an estimate is valid")).toHaveValue("21");
     await axe(page);
   });
 

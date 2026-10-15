@@ -284,3 +284,138 @@ test("a job won by its accepted estimate gets no deposit link on top", async () 
   expect(links).toEqual([]);
   expect(await runOf(workflowId)).toMatchObject({ status: "completed" });
 });
+
+// ---------------------------------------------------------------- fix round 1 (task-36-review.md)
+
+const stepReasons = (workflowId: number) =>
+  (superuserQuery(`select reason_code from public.enrollment_events e join public.enrollments r on r.id = e.enrollment_id where r.workflow_id = ${workflowId} and reason_code is not null`) as { reason_code: string }[]).map((r) => r.reason_code);
+
+// C-1: "Create a payment link" for the run's invoice total, on a workflow that starts from an estimate, links the invoice the estimate made;
+// the estimate itself never holds a provider link (so its payment is always recorded on the invoice)
+test("a payment link for an accepted estimate's total links the invoice it made, never the estimate", async () => {
+  const c = await client("Estimate link");
+  const { ana } = await customer(c);
+  const links: { cents: number }[] = [];
+  const provider = {
+    key: "stripe",
+    async createLink(_ctx: unknown, input: { amountCents: number }) {
+      links.push({ cents: input.amountCents });
+      return { providerInvoiceId: sid("plink"), url: "https://pay.example.test/estimate" };
+    },
+  } as unknown as PaymentProvider;
+  const payments: PaymentRegistry = { forClient: async () => provider };
+  const def = {
+    schema: 1,
+    triggers: [{ id: "t_eacc0001", kind: "estimate.accepted", params: {} }],
+    settings: { subject: "invoice", reentry: "never", stop_on_reply: false, pause_on_closed_days: false },
+    goals: [],
+    nodes: [{ id: "n_plink001", type: "action", kind: "payment.create_link", params: { amount: "invoice_total", description: "Your job" }, on_fail: { mode: "task" } }],
+  } as unknown as WorkflowDefinition;
+  const { workflowId } = await publishWorkflow(fx, { id: c }, def);
+  const est = await sent(c, ana, null);
+  expect((await answer(est.token, "accept")).status).toBe(303);
+  await drain();
+  await tick({ providers: { email: fakeEmail().sender, payments }, log: quiet });
+  expect(links).toEqual([{ cents: 300_000 }]);
+  expect(ok(await admin.from("invoices").select("provider_invoice_id, hosted_url").eq("id", est.id).single(), "read the estimate")).toEqual({ provider_invoice_id: null, hosted_url: null });
+  expect(ok(await admin.from("invoices").select("hosted_url").eq("estimate_id", est.id).single(), "read its invoice").hosted_url).toBe("https://pay.example.test/estimate");
+  expect(await runOf(workflowId)).toMatchObject({ status: "completed" });
+
+  // a declined one has no invoice to link: the step fails before any provider call
+  const declined = await sent(c, ana, null);
+  const second = await publishWorkflow(fx, { id: c }, { ...def, triggers: [{ id: "t_edec0001", kind: "estimate.declined", params: {} }] } as WorkflowDefinition);
+  expect((await answer(declined.token, "decline")).status).toBe(303);
+  await drain();
+  await tick({ providers: { email: fakeEmail().sender, payments }, log: quiet });
+  expect(links).toHaveLength(1);
+  expect(stepReasons(second.workflowId)).toContain("NO_INVOICE");
+});
+
+// I-1: the deal already has a payment request (here a deposit link made when it was won): the acceptance makes the invoice but holds it as a
+// draft, starts nothing, and tells the owners why
+test("an estimate accepted on a deal that already has a payment request leaves its invoice a draft for the owners to check", async () => {
+  const shop = await stripeShop("Held");
+  const { ana, deal } = await customer(shop.c);
+  ok(
+    await admin
+      .from("invoices")
+      .insert({ client_id: shop.c, contact_id: ana, opportunity_id: deal, provider: "stripe", provider_invoice_id: sid("plink"), kind: "payment_link", status: "open", total_cents: 90_000, description: "Deposit" })
+      .select("id"),
+    "a deposit link already on the deal",
+  );
+  const est = await sent(shop.c, ana, deal);
+  expect((await answer(est.token, "accept")).status).toBe(303);
+  const made = ok(await admin.from("invoices").select("id, number, status, sent_at, provider_invoice_id").eq("estimate_id", est.id).single(), "read the invoice");
+  expect(made).toMatchObject({ status: "draft", sent_at: null, provider_invoice_id: null });
+  expect(shop.onStripe()).toEqual([]); // nothing reached Stripe
+  expect(fx.automationEventRows({ id: shop.c }).filter((e) => e.kind === "invoice.sent")).toEqual([]);
+  const alerts = ok(await admin.from("notifications").select("text").eq("client_id", shop.c), "read the alerts").map((a) => a.text);
+  expect(alerts).toContain(`Invoice ${made.number} from accepted estimate ${est.number} is a draft: this deal already has a payment request. Check it before sending.`);
+  const view = ok(await admin.rpc("estimate_view", { p_token: est.token }), "read the page") as { status: string; invoice: { open: boolean } };
+  expect(view).toMatchObject({ status: "accepted", invoice: { open: false } }); // the page says the business will send it
+});
+
+// M-3: "Send an estimate" in a workflow: the contact's draft estimate goes by email, opened once; a run with no estimate fails NO_ESTIMATE;
+// a funding client's by text fails before any send
+test("the Send an estimate step sends the contact's draft once, needs an estimate, and refuses a funding client's text", async () => {
+  const step = (channel: "email" | "sms") =>
+    ({
+      schema: 1,
+      triggers: [{ id: "t_quote001", kind: "contact.tag_added", params: { tag: "quote" } }],
+      settings: { subject: "contact", reentry: "after_end", stop_on_reply: false, pause_on_closed_days: false },
+      goals: [],
+      nodes: [{ id: "n_est00001", type: "action", kind: "estimate.send", purpose: "transactional", params: { channel }, on_fail: { mode: "task" } }],
+    }) as unknown as WorkflowDefinition;
+
+  const c = await client("Estimate step");
+  const { ana } = await customer(c);
+  session.client = owner.client;
+  const draft = await saveInvoiceDraft(estimateOf(c, ana, null));
+  if (!draft.ok) throw new Error(draft.error);
+  const { workflowId } = await publishWorkflow(fx, { id: c }, step("email"));
+  ok(await admin.from("contacts").update({ tags: ["quote"] }).eq("id", ana).select("id"), "tag Ana");
+  const email = fakeEmail();
+  await drain();
+  await tick({ providers: { email: email.sender }, log: quiet });
+  expect(email.sent).toHaveLength(1);
+  expect(email.sent[0]!.subject).toBe(`Estimate ${draft.data.number} from ${ok(await admin.from("clients").select("name").eq("id", c).single(), "the name").name}`);
+  const token = tokenIn(email.sent[0]!.body)!;
+  expect(ok(await admin.from("invoices").select("status, sent_at").eq("id", draft.data.id).single(), "read it")).toMatchObject({ status: "open", sent_at: expect.any(String) });
+  expect((ok(await admin.rpc("estimate_view", { p_token: token }), "read the page") as { status: string }).status).toBe("open"); // its link opens
+  expect(fx.automationEventRows({ id: c }).filter((e) => e.kind === "estimate.sent")).toHaveLength(1);
+  expect(await runOf(workflowId)).toMatchObject({ status: "completed" });
+
+  // no estimate: the step fails in words, nothing goes
+  const bare = await client("Estimate step none");
+  const nobody = await customer(bare);
+  const none = await publishWorkflow(fx, { id: bare }, step("email"));
+  ok(await admin.from("contacts").update({ tags: ["quote"] }).eq("id", nobody.ana).select("id"), "tag the contact");
+  await drain();
+  await tick({ providers: { email: email.sender }, log: quiet });
+  expect(email.sent).toHaveLength(1);
+  expect(stepReasons(none.workflowId)).toContain("NO_ESTIMATE");
+
+  // a funding client's estimate by text: refused before any send
+  const fund = await client("Estimate step funding", "funding");
+  const fana = await customer(fund);
+  ok(await admin.from("contacts").update({ phone: "+13125550142" }).eq("id", fana.ana).select("id"), "give the contact a phone");
+  const fdraft = await saveInvoiceDraft(estimateOf(fund, fana.ana, null));
+  if (!fdraft.ok) throw new Error(fdraft.error);
+  const text = await publishWorkflow(fx, { id: fund }, step("sms"));
+  ok(await admin.from("contacts").update({ tags: ["quote"] }).eq("id", fana.ana).select("id"), "tag the contact");
+  await drain();
+  await tick({ providers: { email: email.sender }, log: quiet });
+  expect(stepReasons(text.workflowId)).toContain("ESTIMATE_BY_EMAIL");
+  expect(ok(await admin.from("invoices").select("status").eq("id", fdraft.data.id).single(), "read it").status).toBe("draft");
+});
+
+// M-1, M-6: a long reason in another script is never a dead link; invisible direction marks are taken out (a joiner in an emoji stays)
+test("a long reason in another script is accepted up to 500 characters, and direction marks are removed", async () => {
+  const c = await client("Reason");
+  const { ana, deal } = await customer(c);
+  const est = await sent(c, ana, deal);
+  expect((await answer(est.token, "decline", "あ".repeat(501))).status).toBe(400); // too long: said as such, never "link not active"
+  expect((await answer(est.token, "decline", `${"é".repeat(480)}‮abc 👩‍🔧`)).status).toBe(303);
+  const reason = ok(await admin.from("invoices").select("decline_reason").eq("id", est.id).single(), "read it").decline_reason!;
+  expect(reason).toBe(`${"é".repeat(480)}abc 👩‍🔧`);
+});

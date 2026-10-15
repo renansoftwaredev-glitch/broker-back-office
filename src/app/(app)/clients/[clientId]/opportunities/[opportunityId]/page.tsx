@@ -475,7 +475,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             />
           </Section>
 
-          <Section id="invoices" title="Invoices">
+          <Section id="invoices" title={invoiceRows.invoices.some((x) => x.kind === "estimate") ? "Invoices and estimates" : "Invoices"}>
             <InvoiceList
               clientId={clientId}
               contactId={deal.contact_id}

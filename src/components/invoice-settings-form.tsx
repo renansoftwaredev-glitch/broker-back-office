@@ -9,7 +9,8 @@ import { saveInvoiceSettings } from "@/lib/actions/payments";
 
 // The client's invoice defaults (engine Task 34a, ghl-gaps #6, #7), owners and admins: the number prefix (future invoices only; the
 // sequence goes on), the days until an invoice is due, its title and terms, and the business details every invoice and its page show.
-// A blank business detail uses the client's name and its first location's address and phone (`fallback`, shown as the hint).
+// A blank business detail uses the client's name and its first location's address and phone (`fallback`, shown as the hint). Task 36: the
+// estimates' own number prefix and how many days a new estimate is valid.
 
 export type InvoiceSettings = {
   invoice_prefix: string;
@@ -20,9 +21,11 @@ export type InvoiceSettings = {
   business_address: string | null;
   business_phone: string | null;
   logo_url: string | null;
+  estimate_prefix: string; // Task 36
+  estimate_expiry_days: number;
 };
 
-const FIELDS = ["invoice_prefix", "invoice_due_days", "invoice_title", "invoice_terms", "business_name", "business_address", "business_phone", "logo_url"] as const;
+const FIELDS = ["invoice_prefix", "invoice_due_days", "invoice_title", "invoice_terms", "business_name", "business_address", "business_phone", "logo_url", "estimate_prefix", "estimate_expiry_days"] as const;
 
 export function InvoiceSettingsForm({ clientId, settings, fallback }: { clientId: number; settings: InvoiceSettings; fallback: { name: string; address: string | null; phone: string | null } }) {
   const router = useRouter();
@@ -53,6 +56,15 @@ export function InvoiceSettingsForm({ clientId, settings, fallback }: { clientId
       <TextAreaField label="Terms and notes (optional)" id="invoice_terms" maxLength={2000} defaultValue={settings.invoice_terms ?? ""}
         hint="Copied onto each new invoice, for example how to pay by check." error={fieldErrors.invoice_terms}
       />
+      <fieldset className="flex flex-col gap-4">
+        <legend className="mb-2 font-medium">Estimates</legend>
+        <TextField label="Estimate number prefix" id="estimate_prefix" autoComplete="off" maxLength={12} defaultValue={settings.estimate_prefix}
+          hint="Letters, digits and dashes, like EST- or Q-, different from the invoice prefix. Only new estimates get a new prefix." error={fieldErrors.estimate_prefix}
+        />
+        <TextField label="Days an estimate is valid" id="estimate_expiry_days" type="number" inputMode="numeric" min={1} max={365} defaultValue={settings.estimate_expiry_days}
+          hint="A new estimate is valid this many days from when it is saved, unless you choose a date. After that its link says it expired." error={fieldErrors.estimate_expiry_days}
+        />
+      </fieldset>
       <fieldset className="flex flex-col gap-4">
         <legend className="mb-2 font-medium">Business details on invoices</legend>
         <TextField label="Business name (optional)" id="business_name" autoComplete="off" maxLength={120} defaultValue={settings.business_name ?? ""} hint={uses(fallback.name)} error={fieldErrors.business_name} />

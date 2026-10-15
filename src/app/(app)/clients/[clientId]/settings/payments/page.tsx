@@ -22,7 +22,7 @@ export default async function PaymentSettingsPage({ params }: PageProps<"/client
   const [settings, live, location, coupons, items] = await Promise.all([
     supabase
       .from("payment_settings")
-      .select("default_provider, invoice_prefix, invoice_due_days, invoice_title, invoice_terms, business_name, business_address, business_phone, logo_url, tax_rates, late_fee")
+      .select("default_provider, invoice_prefix, invoice_due_days, invoice_title, invoice_terms, business_name, business_address, business_phone, logo_url, tax_rates, late_fee, estimate_prefix, estimate_expiry_days")
       .eq("client_id", clientId)
       .maybeSingle(),
     supabase.from("connections").select("provider").eq("client_id", clientId).eq("status", "connected"),
@@ -58,6 +58,8 @@ export default async function PaymentSettingsPage({ params }: PageProps<"/client
           business_address: stored?.business_address ?? null,
           business_phone: stored?.business_phone ?? null,
           logo_url: stored?.logo_url ?? null,
+          estimate_prefix: stored?.estimate_prefix ?? "EST-",
+          estimate_expiry_days: stored?.estimate_expiry_days ?? 30,
         }}
         fallback={{ name: client.name, address: first?.address ?? null, phone: first?.phone ?? null }}
       />
@@ -70,7 +72,7 @@ export default async function PaymentSettingsPage({ params }: PageProps<"/client
             ...c,
             kind: kind as "percent" | "fixed",
             duration: duration as "once" | "forever" | "months",
-            used: coupon_redemptions.filter((use) => use.invoices?.status !== "void").length, // as the limit counts (review M-2)
+            used: coupon_redemptions.filter((use) => !["void", "declined", "expired"].includes(use.invoices?.status ?? "")).length, // as the limit counts (review M-2; Task 36 review I-3)
           }))}
         />
         <SavedItemsCard clientId={clientId} items={rows(items, "load the saved items")} />

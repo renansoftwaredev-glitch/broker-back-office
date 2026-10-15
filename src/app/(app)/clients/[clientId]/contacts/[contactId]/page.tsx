@@ -315,7 +315,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             />
           </Section>
 
-          <Section id="invoices" title="Invoices">
+          <Section id="invoices" title={invoiceRows.invoices.some((x) => x.kind === "estimate") ? "Invoices and estimates" : "Invoices"}>
             <InvoiceList
               clientId={clientId}
               contactId={contactId}

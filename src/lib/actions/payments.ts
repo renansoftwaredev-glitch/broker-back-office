@@ -332,10 +332,11 @@ async function findCoupon(supabase: Supabase, clientId: number, typed: string): 
   return data as CouponRow;
 }
 
-// Its uses that count (not on a void invoice), in all and by this contact, for the editor's check before saving; coupon_redeem decides.
+// Its uses that count (not on a void invoice, nor on a declined or expired estimate, Task 36 review I-3), in all and by this contact, for the
+// editor's check before saving; coupon_redeem decides.
 async function couponUses(supabase: Supabase, couponId: number, contactId: number, invoiceId: number | null) {
   const count = async (contact: boolean) => {
-    let query = supabase.from("coupon_redemptions").select("id, invoices!inner(status)", { count: "exact", head: true }).eq("coupon_id", couponId).neq("invoices.status", "void");
+    let query = supabase.from("coupon_redemptions").select("id, invoices!inner(status)", { count: "exact", head: true }).eq("coupon_id", couponId).not("invoices.status", "in", "(void,declined,expired)");
     if (contact) query = query.eq("contact_id", contactId);
     if (invoiceId) query = query.neq("invoice_id", invoiceId);
     const { count: n, error } = await query;
@@ -1286,15 +1287,24 @@ const settingsSchema = z.object({
   business_address: blankOr(300),
   business_phone: blankOr(40),
   logo_url: blankOr(2048).refine((v) => v === null || /^https:\/\/\S+$/.test(v), "Use a link that starts with https://"),
+  // Task 36 review I-2: an estimate's own prefix (never the invoice prefix) and how long a new one is valid
+  estimate_prefix: z
+    .string()
+    .trim()
+    .transform((v) => v.toUpperCase())
+    .pipe(z.string().regex(/^[A-Z0-9-]{1,12}$/, "Use 1 to 12 letters, digits or dashes, like EST-")),
+  estimate_expiry_days: z.coerce.number("Enter a number of days").int("Enter whole days").min(1, "Enter 1 to 365 days").max(365, "Enter 1 to 365 days"),
 });
 export type InvoiceSettingsInput = { [K in keyof z.input<typeof settingsSchema>]: K extends "client_id" ? number : string };
 
 /** The invoice defaults (#6, #7), owners and admins: the prefix (future numbers only), due-after days, title, terms, and the business details
- *  shown on every invoice (each blank falls back to the client's name and first location). */
+ *  shown on every invoice (each blank falls back to the client's name and first location). Task 36: the estimate prefix and how many days a
+ *  new estimate is valid. */
 export async function saveInvoiceSettings(input: InvoiceSettingsInput): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(settingsSchema, input);
     await requireClientAdmin(supabase, userId, data.client_id);
+    if (data.estimate_prefix === data.invoice_prefix) throw invalid({ estimate_prefix: "Use a prefix different from the invoice prefix." });
     const { client_id, ...values } = data;
     return saveSettings(supabase, client_id, values, "save the invoice settings");
   });

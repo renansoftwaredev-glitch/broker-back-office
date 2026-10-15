@@ -19,7 +19,7 @@ import { newLinkToken } from "@/lib/proposals/token";
 import { missingPrefill, prefillValues } from "@/lib/signing/fields";
 import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
 import { localDate } from "@/lib/time";
-import { appointmentOpen, loadAppointment, loadInvoice } from "./conditions";
+import { appointmentOpen, loadAppointment, loadInvoice, loadInvoiceById } from "./conditions";
 import { contentCheck } from "./content";
 import type { WorkflowNode } from "./definition";
 import { DbError, ProviderError } from "./errors";
@@ -385,7 +385,15 @@ async function runDeal(ctx: StepContext): Promise<{ id: number; value_cents: num
 const createLink: Executor = async (ctx, node, key, step) => {
   if (ctx.client.packKey === "credit-repair") throw new ProviderError("CREDIT_REPAIR_CHARGE_ONLY", 400, false, null);
   const { amount, description } = node.params as { amount: PayAmount; description: string };
-  const invoice = amount === "invoice_total" ? await loadInvoice(ctx.db, ctx.run) : null;
+  let invoice = amount === "invoice_total" ? await loadInvoice(ctx.db, ctx.run) : null;
+  // Task 36 review C-1: an estimate never takes money; its total is billed on the invoice its acceptance made (none yet: nothing to link)
+  if (invoice?.kind === "estimate") {
+    const { data, error } = await ctx.db.select("invoices", "id").eq("estimate_id", invoice.id).neq("status", "void").maybeSingle();
+    if (error) throw new DbError("read the estimate's invoice", error.code);
+    const made = data ? await loadInvoiceById(ctx.db, ctx.run.client_id, (data as { id: number }).id) : null;
+    if (!made) throw new ProviderError("NO_INVOICE", 400, false, null);
+    invoice = made;
+  }
   const deal = amount === "invoice_total" ? null : await runDeal(ctx);
   // Task 35 review I-1: no deposit on a deal that already has money in (a paid invoice can be what won it), nor (Task 36) on one whose
   // accepted estimate made its invoice (that invoice bills the deposit the estimate named); the run ends here, said in words

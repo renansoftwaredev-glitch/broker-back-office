@@ -202,10 +202,18 @@ test("the invoice settings: a prefix of capitals, digits and dashes (typed in an
   fake.ok("payment_settings.update", [{ client_id: 7 }]);
   const settings = {
     client_id: 7, invoice_prefix: "acme-", invoice_due_days: "14", invoice_title: "Invoice", invoice_terms: "", business_name: "Acme Air", business_address: "", business_phone: "", logo_url: "",
+    estimate_prefix: "q-", estimate_expiry_days: "21",
   };
   expect(await saveInvoiceSettings(settings)).toEqual({ ok: true, data: { id: 7 } });
   expect(fake.one("payment_settings.update").payload).toEqual({
     invoice_prefix: "ACME-", invoice_due_days: 14, invoice_title: "Invoice", invoice_terms: null, business_name: "Acme Air", business_address: null, business_phone: null, logo_url: null,
+    estimate_prefix: "Q-", estimate_expiry_days: 21,
+  });
+  // Task 36 review I-2: the estimate prefix is its own, and an estimate is valid 1 to 365 days
+  expect(await saveInvoiceSettings({ ...settings, estimate_prefix: "Acme-" })).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { estimate_prefix: "Use a prefix different from the invoice prefix." } });
+  expect(await saveInvoiceSettings({ ...settings, estimate_prefix: "E S", estimate_expiry_days: "0" })).toMatchObject({
+    ok: false,
+    fieldErrors: { estimate_prefix: "Use 1 to 12 letters, digits or dashes, like EST-", estimate_expiry_days: "Enter 1 to 365 days" },
   });
   expect(await saveInvoiceSettings({ ...settings, invoice_prefix: "IN V", invoice_due_days: "1.5", logo_url: "http://x.test/logo.png" })).toMatchObject({
     ok: false,
