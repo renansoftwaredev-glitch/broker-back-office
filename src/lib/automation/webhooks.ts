@@ -80,6 +80,8 @@ export function readPath(body: unknown, path: string): unknown {
 // ---------------------------------------------------------------- mapping
 
 const path = z.string("Enter a path").min(1, "Enter a path").max(200, "Use 200 characters or fewer");
+// a person's value may be read from one of several paths, the first with a value winning (Google's EMAIL, else WORK_EMAIL; fix round 1, I2)
+const personPath = z.union([path, z.array(path).min(1, "Enter a path").max(5, "Use 5 paths or fewer")]);
 const purpose = z.enum(["marketing", "transactional"], "Choose marketing or transactional");
 
 // Every string in `fields` is a path into the payload; `source` may instead be a fixed text ({ const }). `tags` are paths too: each
@@ -88,12 +90,12 @@ export const mappingSchema = z.strictObject({
   // a lead is a person: at least a name, an email or a phone is mapped
   fields: z
     .strictObject({
-      first_name: path.optional(),
-      last_name: path.optional(),
+      first_name: personPath.optional(),
+      last_name: personPath.optional(),
       // one value with the whole name (Google Ads' FULL_NAME, a form's "name"): split at the first space when no first or last name came
-      full_name: path.optional(),
-      email: path.optional(),
-      phone: path.optional(),
+      full_name: personPath.optional(),
+      email: personPath.optional(),
+      phone: personPath.optional(),
       source: z.union([path, z.strictObject({ const: z.string().min(1).max(100) })]).optional(),
       tags: z.array(path).max(20).optional(),
       custom: z.record(z.string().min(1).max(60), path).optional(),
@@ -134,9 +136,16 @@ export function mapPayload(mapping: Mapping, body: unknown): { row: ImportRow; c
     if (stripped.removed > 0) warnings.add(SENSITIVE_REMOVED);
     return stripped.text;
   };
-  const text = (at: string | undefined) => {
-    const value = at === undefined ? undefined : scalar(readPath(body, at));
+  const one = (at: string) => {
+    const value = scalar(readPath(body, at));
     return value === undefined ? undefined : clean(value);
+  };
+  // one path, or the first of several whose value is not blank
+  const text = (at: string | readonly string[] | undefined) => {
+    if (at === undefined) return undefined;
+    if (typeof at === "string") return one(at);
+    const values = at.map(one);
+    return values.find((value) => !!value?.trim()) ?? values.find((value) => value !== undefined);
   };
   const { fields } = mapping;
   const row: ImportRow = {};
@@ -207,8 +216,8 @@ export function mapPayload(mapping: Mapping, body: unknown): { row: ImportRow; c
 
 // ---------------------------------------------------------------- presets
 
-// header_name / payload_key_path: where the key comes, set on the endpoint when it is made; test_path: a payload value that is true for a
-// tool's test lead (saved with the tag test_lead, starting nothing); sample: the lead the Connections page shows, the same as the one in
+// header_name / payload_key_path: where the key comes, set on the endpoint when it is made; test_path: a payload value that is true (or the
+// text "true", as Zapier's Data fields send it) for a tool's test lead (saved with the tag test_lead, starting nothing); sample: the lead the Connections page shows, the same as the one in
 // docs/connectors/recipes.md (tests/unit/connectors/recipes.test.ts).
 export type Preset = {
   label: string;
@@ -223,13 +232,14 @@ export type Preset = {
 
 // Zapier, Make and n8n (Task 45): their webhooks can set a header but not sign (Zapier) or not easily sign the Standard Webhooks way (Make,
 // n8n), so the key comes in x-trifecta-key, never in the address (spec §6). `message` is kept in a custom field with that key, if the client
-// has one.
+// has one. A tool's test step sends a real record; `test` set to true marks it as a test lead (M5).
 const HEADER_KEY = "x-trifecta-key";
 const toolPreset = (label: string, sample: Record<string, unknown>): Preset => ({
   label,
   auth_mode: "header_key",
   header_name: HEADER_KEY,
   id_path: "id",
+  test_path: "test",
   mapping: { fields: { first_name: "first_name", last_name: "last_name", email: "email", phone: "phone", source: "source", custom: { message: "message" } } },
   sample,
 });
@@ -276,8 +286,13 @@ export const PRESETS: Record<string, Preset> = {
         first_name: "user_column_data[column_id=FIRST_NAME].string_value",
         last_name: "user_column_data[column_id=LAST_NAME].string_value",
         full_name: "user_column_data[column_id=FULL_NAME].string_value",
-        email: "user_column_data[column_id=EMAIL].string_value",
-        phone: "user_column_data[column_id=PHONE_NUMBER].string_value",
+        // a business form asks for a work email and a work phone (fix round 1, I2)
+        email: ["user_column_data[column_id=EMAIL].string_value", "user_column_data[column_id=WORK_EMAIL].string_value"],
+        phone: [
+          "user_column_data[column_id=PHONE_NUMBER].string_value",
+          "user_column_data[column_id=PHONE_NUMBER_VERIFIED].string_value",
+          "user_column_data[column_id=WORK_PHONE].string_value",
+        ],
         source: { const: "Google Ads" },
       },
     },
@@ -300,21 +315,22 @@ export const PRESETS: Record<string, Preset> = {
 
 // ---------------------------------------------------------------- rate limit
 
-// Posts a minute one inbound address takes; past it the route answers 429 before any database work.
+// Refused posts (a wrong key, or not JSON) a minute one inbound address takes; past it the route answers 503 with Retry-After before the
+// body is read or the key is looked up (fix round 1, I1). Only refusals count, so a sender with the key is never throttled, and 503 is an
+// answer every sender retries (Google retries a 5xx, never a 4xx).
 export const HOOK_LIMIT = 120;
-const hits = new Map<string, { start: number; count: number }>();
-/**
- * Whether one more post to this address fits in its minute. ponytail: in memory, per server instance, so each instance counts on its own;
- * Vercel Firewall rate limits on /api/hooks/* at go-live (spec "Abuse") are the shared guard. The map is emptied past 10,000 addresses so
- * random ids cannot grow it without end.
- */
-export function hookAllowed(address: string, now = Date.now()): boolean {
-  const hit = hits.get(address);
-  if (!hit || now - hit.start >= 60_000) {
-    if (hits.size >= 10_000) hits.clear();
-    hits.set(address, { start: now, count: 1 });
-    return true;
-  }
-  hit.count += 1;
-  return hit.count <= HOOK_LIMIT;
+// Only an endpoint that exists is counted, so the map holds at most one entry per endpoint.
+const refusals = new Map<string, { start: number; count: number }>();
+const live = (address: string, now: number) => {
+  const hit = refusals.get(address);
+  return hit && now - hit.start < 60_000 ? hit : undefined;
+};
+/** Whether the address had HOOK_LIMIT refused posts this minute. ponytail: in memory, per server instance; Vercel Firewall rate limits on
+ *  /api/hooks/* at go-live (spec "Abuse") are the shared guard. */
+export const hookBlocked = (address: string, now = Date.now()): boolean => (live(address, now)?.count ?? 0) >= HOOK_LIMIT;
+/** Counts one refused post to an endpoint's address. */
+export function hookRefused(address: string, now = Date.now()): void {
+  const hit = live(address, now);
+  if (hit) hit.count += 1;
+  else refusals.set(address, { start: now, count: 1 });
 }

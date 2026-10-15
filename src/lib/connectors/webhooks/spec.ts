@@ -1,7 +1,7 @@
 // The webhook connector's triggers (Task 11) and its "Send a webhook" step (Task 12, below the triggers).
-// An endpoint that is a lead source emits lead.received with match { source: "webhook",
-// endpoint_id }; any other endpoint emits webhook.received. Every later lead connector (Google Ads, Meta, CallRail forms, Zapier) emits
-// lead.received with its own source, so one speed-to-lead workflow serves them all. Params are matched exactly in SQL (params <@ match).
+// An endpoint that is a lead source emits lead.received with match { source, endpoint_id }: source is the endpoint's preset (zapier,
+// make, n8n, google_ads; Tasks 45, 47), or "webhook" for any other; an endpoint that is not a lead source emits webhook.received. Every
+// later lead connector (Meta, CallRail forms) emits lead.received with its own source, so one speed-to-lead workflow serves them all. Params are matched exactly in SQL (params <@ match).
 import { z } from "zod";
 import { type ActionSpec, defineAction, defineTrigger, type TriggerSpec } from "@/lib/automation/registry";
 

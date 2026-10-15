@@ -111,16 +111,25 @@ test.describe.serial("connections", () => {
     await expect(page.getByRole("status").filter({ hasText: "Copied the key." })).toBeVisible();
     await expect(zapier).toContainText("Waiting for a test lead");
     await expect(zapier.getByLabel(/^Header name/)).toHaveValue("x-trifecta-key");
+    // fix round 1: the address shows once while the new key is shown (M2); the names to send are code, copied exactly (M4)
+    await expect(zapier.getByRole("textbox", { name: /^Address/ })).toHaveCount(1);
+    await expect(zapier.locator("ol code", { hasText: /^first_name$/ })).toBeVisible();
+    await expect(zapier).toContainText("It sends a real lead");
 
-    // what Zapier's POST sends: the sample, with the key in x-trifecta-key; a wrong key is refused and nothing is saved
+    // what Zapier's POST sends: the sample, with the key in x-trifecta-key; a wrong key is refused and nothing is saved. The open card
+    // follows each post on its own, with no reload, and the key stays on screen meanwhile (fix round 1, I4)
     const sample = JSON.parse(await zapier.locator("pre").textContent() ?? "{}") as Record<string, unknown>;
     expect((await request.post(address, { data: { ...sample, id: "wrong" }, headers: { "x-trifecta-key": "nope" } })).status()).toBe(401);
+    await expect(zapier).toContainText("Last post refused", { timeout: 15_000 });
+    await expect(zapier).toContainText("the key did not match");
     expect((await request.post(address, { data: { ...sample, email: `maria.${stamp}@example.com` }, headers: { "x-trifecta-key": key } })).status()).toBe(200);
+    await expect(zapier).toContainText(/Lead received \w{3} \d{1,2}, \d{1,2}:\d{2} [AP]M\. It was saved\./, { timeout: 15_000 });
+    await expect(zapier).toContainText("Receiving leads");
+    await expect(shown.getByLabel("Key", { exact: true })).toHaveValue(key);
     await page.reload();
     await hydrated(page);
     await expect(zapier).toContainText("Receiving leads");
     await zapier.getByRole("button", { name: "Show setup" }).click();
-    await expect(zapier).toContainText(/Lead received \w{3} \d{1,2}, \d{1,2}:\d{2} [AP]M\. It was saved\./);
     await expect(page.getByLabel("Key", { exact: true })).toHaveCount(0); // shown once only
     await axe(page);
     await open(page, `/clients/${clientId}/contacts`);
@@ -144,9 +153,8 @@ test.describe.serial("connections", () => {
     const test = { ...sample, lead_id: `TeSter-${stamp}`, is_test: true, google_key: key, user_column_data: [{ column_id: "FULL_NAME", string_value: "Test Lead" }, { column_id: "EMAIL", string_value: `test.${stamp}@example.com` }] };
     expect((await request.post(address, { data: { ...test, google_key: "wrong" } })).status()).toBe(401);
     expect((await request.post(address, { data: test })).status()).toBe(200);
-    await page.reload();
-    await hydrated(page);
-    await expect(google).toContainText("Receiving leads");
+    await expect(google).toContainText("Receiving leads", { timeout: 15_000 }); // no reload (fix round 1, I4)
+    await expect(google).toContainText("Lead received");
     await open(page, `/clients/${clientId}/contacts`);
     await expect(page.getByRole("link", { name: "Test Lead", exact: true })).toBeVisible(); // its test_lead tag: hooks-google-ads.test.ts
   });

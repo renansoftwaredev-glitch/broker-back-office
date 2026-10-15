@@ -16,13 +16,18 @@ presets in `src/lib/automation/webhooks.ts` cannot drift apart.
   way on every run, which is easy to get wrong. So all three use the header key. Any form or tool that can sign uses the generic preset.
 - **What a lead may carry.** `first_name`, `last_name`, `email`, `phone`, `source` and `message`, plus `id` (a lead sent twice with the
   same id is saved once). Send at least a name, an email or a phone. Phone numbers are read as US numbers unless they start with `+`.
+- **A tool's test sends a real lead.** Zapier's Test step, Make's Run once and n8n's Execute step send a real record: it becomes a contact
+  and starts your New lead workflows. To try the setup without that, add `test` with the value `true`: the lead is saved with the tag
+  `test_lead` and starts nothing.
 - **Where a lead came from.** `source` names it. When `source` is left out, `utm_source`, `utm_medium` and `utm_campaign` name it instead
   (like `facebook / paid_social / fall_tune_up`). A contact keeps the first source it was given: a later lead never changes it.
 - **`message`** is kept when the client has a custom contact field with the key `message`; otherwise it is left out.
 - **Consent.** A lead from these tools records no consent on its own, so no text goes to it until the person agrees (the same rule as every
   other inbound lead). Emails follow the client's sending rules.
 - **Answers.** `200` saved (or already saved), `400` not JSON, `401` wrong key, `404` no such address or switched off, `413` larger than
-  256 KB, `429` more than 120 posts a minute to one address, `500` a fault on our side (safe to send again).
+  256 KB, `422` no name, email or phone came through (check the names), `500` a fault on our side (safe to send again), `503` with
+  `Retry-After: 60` when an address had more than 120 refused posts (wrong key or not JSON) in one minute (send again after a minute; a
+  sender with the right key is never slowed down otherwise).
 
 ## Zapier
 
@@ -35,7 +40,7 @@ Webhooks by Zapier needs a paid Zapier plan (Professional or above).
 3. Paste the address into **URL**. Set **Payload Type** to **JSON**.
 4. Under **Data**, add the names below and map each to your trigger's answer.
 5. Under **Headers**, add `x-trifecta-key` with the key as its value.
-6. Press **Test step**. Trifecta's card then shows "Lead received" with the time.
+6. Press **Test step** (it sends a real lead; see above). Trifecta's card shows "Lead received" with the time within a few seconds.
 
 ```json lead
 {
@@ -79,7 +84,7 @@ Check Make's own plan page for what your plan includes; Make bills you for it, n
 3. **URL**: the address. **Method**: POST.
 4. **Headers**: add `x-trifecta-key` with the key as its value.
 5. **Body content type**: application/json. **Body input method**: JSON string, then the names below mapped to your earlier modules.
-6. Press **Run once**. Trifecta's card then shows "Lead received".
+6. Press **Run once** (it sends a real lead; see above). Trifecta's card shows "Lead received" within a few seconds.
 
 ```json lead
 {
@@ -119,7 +124,7 @@ The HTTP Request node is one of n8n's core nodes. Trifecta does not run n8n for 
 2. In your workflow, add an **HTTP Request** node. **Method**: POST. **URL**: the address.
 3. Turn on **Send Headers**: name `x-trifecta-key`, value the key (or save it as a **Header Auth** credential with that name).
 4. Turn on **Send Body**: **Body Content Type** JSON, then the names below.
-5. Press **Execute step**. Trifecta's card then shows "Lead received".
+5. Press **Execute step** (it sends a real lead; see above). Trifecta's card shows "Lead received" within a few seconds.
 
 ```json lead
 {
@@ -164,7 +169,9 @@ How Trifecta reads Google's post (Google's webhook guide, checked 2026-10-14):
 - The key comes in the body as `google_key`, so it never sits in the address. A wrong key is answered `401`, which Google does not retry.
 - `lead_id` is Google's id for the lead: a lead Google sends twice is saved once.
 - Names, email and phone come from `user_column_data`, by `column_id`: `FIRST_NAME`, `LAST_NAME`, `FULL_NAME` (split at the first space when
-  there is no first or last name), `EMAIL` and `PHONE_NUMBER`. Other questions and fields are left out.
+  there is no first or last name), `EMAIL` (else `WORK_EMAIL`) and `PHONE_NUMBER` (else `PHONE_NUMBER_VERIFIED`, else `WORK_PHONE`). Other
+  questions and fields are left out.
+- A lead with no name, email or phone is answered `422` (Google does not retry it) and the card says so, so it is never shown as saved.
 - `is_test` is true for "Send test data".
 - `200` means saved; a `5xx` is retried by Google.
 

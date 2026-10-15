@@ -377,7 +377,8 @@ test("a lead source's status names the last post's outcome and the fix, never a 
   expect(leadSourceStatus(null, null, zone)).toEqual({ tone: "wait", chip: "Waiting for a test lead", title: "Waiting for a test lead.", text: null });
   expect(leadSourceStatus(at, 200, zone)).toEqual({ tone: "ok", chip: "Receiving leads", title: "Lead received", text: "Oct 9, 9:02 AM. It was saved." });
   expect(leadSourceStatus(at, 401, zone)).toMatchObject({ tone: "bad", chip: "Last post refused", text: "Oct 9, 9:02 AM: the key did not match. Copy the key again, or make a new one." });
-  for (const status of [400, 413, 429, 500, 404, 0]) {
+  expect(leadSourceStatus(at, 422, zone).text).toBe("Oct 9, 9:02 AM: no name, email or phone came through. Check the names under Data: first_name, last_name, email, phone.");
+  for (const status of [400, 413, 422, 500, 404, 0]) {
     const words = leadSourceStatus(at, status, zone);
     expect(words.tone, String(status)).toBe("bad");
     if (status > 0) expect(words.text, String(status)).not.toContain(String(status));

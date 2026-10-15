@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { DbError } from "@/lib/automation/errors";
 import { kickEngine } from "@/lib/automation/kick";
-import { hookAllowed, keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, verifyStandardWebhook } from "@/lib/automation/webhooks";
+import { hookBlocked, hookRefused, keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, verifyStandardWebhook } from "@/lib/automation/webhooks";
 import { prepareImportRows } from "@/lib/contacts/prepare-import";
 import type { Database, Json } from "@/lib/database.types";
 import type { FieldDefinition } from "@/lib/fields/validate";
@@ -20,8 +20,9 @@ const MAX_BODY = 262_144; // spec §3
 const PUBLIC_ID = /^[A-Za-z0-9_-]{24}$/;
 
 type Endpoint = Database["public"]["Functions"]["webhook_endpoint_resolve"]["Returns"][number];
-// eventId: the event this delivery added, the only answer that kicks the engine (M6)
-type Answer = { status: number; body: Record<string, unknown>; eventId?: number };
+// eventId: the event this delivery added, the only answer that kicks the engine (M6); stored: the status the Connections card shows when it
+// is not the one answered (a signed sender's post with nothing to save: 200, stored as 422)
+type Answer = { status: number; body: Record<string, unknown>; eventId?: number; stored?: number };
 
 // Every answer, whatever it says, is never cached (spec §11).
 const reply = ({ status, body }: Answer) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -31,14 +32,16 @@ const NOT_FOUND: Answer = { status: 404, body: { error: "Not found" } };
 const UNAUTHORIZED: Answer = { status: 401, body: { error: "Unauthorized" } };
 const INVALID_JSON: Answer = { status: 400, body: { error: "Invalid JSON" } };
 const FAILED: Answer = { status: 500, body: { error: "Failed" } };
+const NOTHING: Answer = { status: 422, body: { error: "No name, email or phone" } };
 
 export async function POST(request: Request, context: RouteContext<"/api/hooks/in/[publicId]">) {
   try {
     if (Number(request.headers.get("content-length")) > MAX_BODY) return reply(TOO_LARGE);
     const { publicId } = await context.params;
     if (!PUBLIC_ID.test(publicId)) return reply(NOT_FOUND);
-    // a flood to one address is cut off before the body is read or the database is asked (HOOK_LIMIT a minute)
-    if (!hookAllowed(publicId)) return Response.json({ error: "Too many requests" }, { status: 429, headers: { "Cache-Control": "no-store", "Retry-After": "60" } });
+    // an address with HOOK_LIMIT refused posts this minute is closed until the minute ends, before the body is read or the key looked up;
+    // 503 so the sender tries again (fix round 1, I1)
+    if (hookBlocked(publicId)) return Response.json({ error: "Try again later" }, { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "60" } });
     const raw = await readCapped(request);
     if (raw === null) return reply(TOO_LARGE);
 
@@ -58,7 +61,8 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/i
       console.error("webhook failed", { code: failureCode(failure), endpointId: endpoint.id });
     }
     // the endpoint's last delivery and its answer, whatever it was (the Connections page shows it; GHL row Q2)
-    const saved = await db.update("webhook_endpoints", { last_delivery_at: new Date().toISOString(), last_status: answer.status }).eq("id", endpoint.id);
+    if (answer.status === 401 || answer.status === 400) hookRefused(publicId);
+    const saved = await db.update("webhook_endpoints", { last_delivery_at: new Date().toISOString(), last_status: answer.stored ?? answer.status }).eq("id", endpoint.id);
     if (saved.error) console.error("webhook status not saved", { code: `DB_${saved.error.code}`, endpointId: endpoint.id });
     if (answer.eventId !== undefined) kickEngine(); // a new event only; after the answer, so the lead's first steps run within the minute
     return reply(answer);
@@ -145,7 +149,8 @@ async function deliver(db: ScopedDb, endpoint: Endpoint, headers: Headers, raw: 
   }
   const mapped = mapPayload(mapping, body);
   // a tool's test lead (Google's "Send test data", Task 47) is saved with the tag test_lead and starts nothing
-  const test = preset.test_path !== undefined && readPath(body, preset.test_path) === true;
+  const flag = preset.test_path === undefined ? undefined : readPath(body, preset.test_path);
+  const test = flag === true || flag === "true";
   if (test) mapped.row.tags = [...(mapped.row.tags ?? []), "test_lead"];
   let defs: FieldDefinition[] = [];
   if (mapped.row.custom) {
@@ -156,7 +161,10 @@ async function deliver(db: ScopedDb, endpoint: Endpoint, headers: Headers, raw: 
   // A custom value its field refuses is left out on its own: prepareImportRows would skip the whole row, and a lead is never dropped.
   const custom = Object.fromEntries(Object.entries(mapped.row.custom ?? {}).filter(([key, value]) => prepareImportRows([{ custom: { [key]: value } }], defs).rows.length > 0));
   const row = prepareImportRows([{ ...mapped.row, custom }], defs).rows[0];
-  if (!row) return { status: 200, body: { ok: true } }; // nothing to save, so nothing a contact's workflow could start for
+  // Nothing to save, so nothing a contact's workflow could start for: said with 422 so a tool's test step shows it (fix round 1, I3). A
+  // signed sender retries anything but a 2xx, so it gets 200; the card still shows 422.
+  const person = row && [row.first_name, row.last_name, row.email, row.phone].some((value) => !!value); // a fixed source alone is not a lead
+  if (!row || !person) return endpoint.auth_mode === "standard" ? { status: 200, body: { ok: true }, stored: 422 } : NOTHING;
 
   // 4. the delivery, in one transaction (EN47): a redelivery is found first and writes nothing; otherwise the fill-only import, the lead
   // mark, the consents (only to the address the lead gave, EN48) and the one event. A lead is created even when a required custom field

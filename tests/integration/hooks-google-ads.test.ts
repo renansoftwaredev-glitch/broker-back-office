@@ -126,6 +126,27 @@ test("test data is accepted and tagged test_lead", async () => {
   expect(ok(await admin.from("webhook_endpoints").select("last_status").eq("id", h.id).single(), "read the endpoint").last_status).toBe(200);
 });
 
+// fix round 1, I2: a business lead form asks for a work email and a work phone
+test("a lead with only a work email and a work phone is saved with both", async () => {
+  const h = await googleHook();
+  const columns = [
+    { column_id: "FULL_NAME", string_value: "Ann Lee" },
+    { column_id: "WORK_EMAIL", string_value: "ann.lee@example.com" },
+    { column_id: "WORK_PHONE", string_value: "+13125550111" },
+    { column_id: "COMPANY_NAME", string_value: "Acme" },
+  ];
+  expect(await post(h.publicId, lead(h.secret, { lead_id: "LeAd-work", user_column_data: columns }))).toEqual({ status: 200, json: { ok: true } });
+  expect(await contactsOf(h.clientId)).toMatchObject([{ first_name: "Ann", last_name: "Lee", email: "ann.lee@example.com", phone: "+13125550111", source: "Google Ads" }]);
+  expect(eventsOf(h.clientId)).toBe(1);
+});
+
+test("a lead with no name, email or phone answers 422, so the card does not say it was saved", async () => {
+  const h = await googleHook();
+  const columns = [{ column_id: "COMPANY_NAME", string_value: "Acme" }];
+  expect(await post(h.publicId, lead(h.secret, { lead_id: "LeAd-empty", user_column_data: columns }))).toEqual({ status: 422, json: { error: "No name, email or phone" } });
+  expect(await contactsOf(h.clientId)).toEqual([]);
+});
+
 test("an unknown extra field is ignored", async () => {
   const h = await googleHook();
   const columns = [...(PRESETS.google_ads!.sample!.user_column_data as unknown[]), { column_id: "SOMETHING_NEW", string_value: "123-45-6789" }];

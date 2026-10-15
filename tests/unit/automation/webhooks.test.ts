@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, test } from "vitest";
-import { HOOK_LIMIT, hookAllowed, keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, signStandardWebhook, verifyStandardWebhook } from "@/lib/automation/webhooks";
+import { HOOK_LIMIT, hookBlocked, hookRefused, keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, signStandardWebhook, verifyStandardWebhook } from "@/lib/automation/webhooks";
 import { SENSITIVE_REMOVED } from "@/lib/funding/sensitive";
 
 // Webhooks in (Task 11): Standard Webhooks signatures, the key modes, paths into a payload, and the mapping to an import row.
@@ -243,14 +243,31 @@ describe("first-touch source and full names (Tasks 45, 47)", () => {
     expect(mapPayload(mapping, { name: "Ana Lima", first_name: "Ann" }).row).toEqual({ first_name: "Ann" });
     expect(mappingSchema.safeParse({ fields: { full_name: "name" } }).success).toBe(true); // a full name alone is a person
   });
+
+  test("a person's value may name several paths: the first one with a value wins (fix round 1, I2)", () => {
+    const listed: Mapping = { fields: { email: ["email", "work_email"], phone: ["phone", "verified", "work_phone"] } };
+    expect(mappingSchema.safeParse(listed).success).toBe(true);
+    expect(mapPayload(listed, { email: "", work_email: "ann@acme.co", verified: "2125550123", work_phone: "2125550999" }).row).toEqual({
+      email: "ann@acme.co",
+      phone: "+12125550123",
+    });
+    expect(mapPayload(listed, { email: "a@b.co", work_email: "w@b.co" }).row).toEqual({ email: "a@b.co" });
+    expect(mappingSchema.safeParse({ fields: { email: [] } }).success, "an empty list is no path").toBe(false);
+    expect(mappingSchema.safeParse({ fields: { email: ["a", "b", "c", "d", "e", "f"] } }).success, "at most 5").toBe(false);
+  });
 });
 
-describe("hookAllowed", () => {
-  test(`takes ${HOOK_LIMIT} posts a minute to one address, then refuses until the minute is over`, () => {
+describe("hookBlocked and hookRefused (fix round 1, I1)", () => {
+  test(`an address is blocked only after ${HOOK_LIMIT} refused posts in a minute, until the minute is over`, () => {
     const t = 1_000_000;
-    for (let i = 0; i < HOOK_LIMIT; i++) expect(hookAllowed("addr-a", t + i)).toBe(true);
-    expect(hookAllowed("addr-a", t + 59_999)).toBe(false);
-    expect(hookAllowed("addr-b", t + 59_999), "another address has its own count").toBe(true);
-    expect(hookAllowed("addr-a", t + 60_000)).toBe(true);
+    expect(hookBlocked("addr-a", t)).toBe(false);
+    for (let i = 0; i < HOOK_LIMIT - 1; i++) hookRefused("addr-a", t + i);
+    expect(hookBlocked("addr-a", t + 200), "one short of the limit").toBe(false);
+    hookRefused("addr-a", t + 300);
+    expect(hookBlocked("addr-a", t + 59_999)).toBe(true);
+    expect(hookBlocked("addr-b", t + 59_999), "another address has its own count").toBe(false);
+    expect(hookBlocked("addr-a", t + 60_000), "a new minute starts clean").toBe(false);
+    hookRefused("addr-a", t + 60_000);
+    expect(hookBlocked("addr-a", t + 60_001)).toBe(false);
   });
 });

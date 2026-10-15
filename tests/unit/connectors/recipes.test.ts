@@ -65,6 +65,18 @@ test("the Google Ads preset maps the sample lead in recipes.md, keyed in the pay
     { column_id: "POSTAL_CODE", string_value: "60601" },
   ];
   expect(mapPayload(preset.mapping, { ...sample, user_column_data: columns }).row).toEqual({ first_name: "Ana", last_name: "Lima", source: "Google Ads" });
+  // a business form (fix round 1, I2): the work email, then the verified phone or the work phone
+  const work = [
+    { column_id: "FULL_NAME", string_value: "Ann Lee" },
+    { column_id: "WORK_EMAIL", string_value: "ann@acme.example.com" },
+    { column_id: "WORK_PHONE", string_value: "+13125550111" },
+  ];
+  expect(mapPayload(preset.mapping, { ...sample, user_column_data: work }).row).toEqual({
+    first_name: "Ann", last_name: "Lee", email: "ann@acme.example.com", phone: "+13125550111", source: "Google Ads",
+  });
+  const verified = [...work, { column_id: "PHONE_NUMBER_VERIFIED", string_value: "+13125550122" }];
+  expect(mapPayload(preset.mapping, { ...sample, user_column_data: verified }).row.phone).toBe("+13125550122");
+  for (const id of ["WORK_EMAIL", "WORK_PHONE", "PHONE_NUMBER_VERIFIED"]) expect(sections.get("Google Ads lead forms"), id).toContain(id);
 });
 
 test("the doc never puts a key in an address", () => {

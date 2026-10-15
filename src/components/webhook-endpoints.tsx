@@ -351,7 +351,12 @@ function MappingForm({ endpoint: e, say }: { endpoint: EndpointRow; say: Say }) 
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const text = (name: string) => String(data.get(`${p}${name}`) ?? "").trim();
-    const paths = Object.fromEntries((["first_name", "last_name", "full_name", "email", "phone"] as const).flatMap((key) => (text(key) ? [[key, text(key)]] : [])));
+    // several paths, separated by commas, are tried in order (Google's EMAIL, then WORK_EMAIL)
+    const pathsOf = (key: string) => {
+      const list = text(key).split(",").map((part) => part.trim()).filter(Boolean);
+      return list.length > 1 ? list : list[0];
+    };
+    const paths = Object.fromEntries((["first_name", "last_name", "full_name", "email", "phone"] as const).flatMap((key) => (pathsOf(key) ? [[key, pathsOf(key)]] : [])));
     const source = text("source") ? text("source") : typeof fields.source === "object" ? fields.source : undefined;
     const sms = text("consent_sms");
     const email = text("consent_email");
@@ -383,7 +388,7 @@ function MappingForm({ endpoint: e, say }: { endpoint: EndpointRow; say: Say }) 
   const groupError = fieldErrors["mapping.fields"] ?? null;
   const pathField = (key: string) => ({ ...field(key, `mapping.fields.${key}`), errorId: groupError ? `${p}paths-error` : undefined });
   const path = (key: "first_name" | "last_name" | "full_name" | "email" | "phone", label: string) => (
-    <TextField label={label} autoComplete="off" {...pathField(key)} defaultValue={fields[key] ?? ""} />
+    <TextField label={label} autoComplete="off" {...pathField(key)} defaultValue={[fields[key] ?? []].flat().join(", ")} />
   );
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-4">
@@ -395,7 +400,7 @@ function MappingForm({ endpoint: e, say }: { endpoint: EndpointRow; say: Say }) 
       <fieldset aria-describedby={groupError ? `${p}paths-error` : undefined} className="flex min-w-0 flex-col gap-3">
         <legend className="text-sm font-medium">Where each value is</legend>
         <FormError id={`${p}paths-error`} message={groupError} />
-        <p className="text-sm text-muted-foreground">The name of the value in what the sender posts, like email or contact.email. Leave one empty to skip it.</p>
+        <p className="text-sm text-muted-foreground">The name of the value in what the sender posts, like email or contact.email. Several, separated by commas, are tried in order. Leave one empty to skip it.</p>
         <div className="grid gap-3 sm:grid-cols-2">
           {path("first_name", "First name")}
           {path("last_name", "Last name")}

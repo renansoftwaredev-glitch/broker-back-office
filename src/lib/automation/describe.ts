@@ -604,7 +604,7 @@ const REFUSED: Readonly<Record<number, string>> = {
   401: "the key did not match. Copy the key again, or make a new one.",
   404: "this address is switched off or gone.",
   413: "it was larger than 256 KB.",
-  429: "more than 120 posts came in one minute. Send fewer at a time.",
+  422: "no name, email or phone came through. Check the names under Data: first_name, last_name, email, phone.",
 };
 
 /** A lead source's last post for its Connections card: none yet, received, or refused with the fix. Words only, never a status code. */

@@ -100,11 +100,48 @@ test("a wrong or missing header key is refused", async () => {
   expect(kickEngine).not.toHaveBeenCalled();
 });
 
-test("more than the minute's limit to one address is answered 429 before anything is read", async () => {
-  const h = await toolHook("n8n");
+// fix round 1, I1: only refused posts count, so a sender with the key is never throttled, and the answer over the limit is one every sender
+// retries (Google retries a 5xx, never a 4xx)
+test("a sender with the right key is never throttled: 121 good posts in a minute are all saved", async () => {
+  const h = await toolHook("make");
   vi.spyOn(Date, "now").mockReturnValue(Date.parse("2030-01-01T00:00:00Z")); // a minute of its own
+  const statuses = new Set<number>();
+  for (let i = 0; i < 121; i++) statuses.add((await post(h.publicId, { id: `m-${i}`, email: `batch.${i}@example.com` }, { "x-trifecta-key": h.secret })).status);
+  expect([...statuses]).toEqual([200]);
+  expect(ok(await admin.from("contacts").select("id").eq("client_id", h.clientId), "read contacts")).toHaveLength(121);
+});
+
+test("past 120 refused posts in a minute an address answers 503 with Retry-After, even to the right key, before anything is read", async () => {
+  const h = await toolHook("n8n");
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2031-01-01T00:00:00Z"));
   const statuses: number[] = [];
   for (let i = 0; i < 121; i++) statuses.push((await post(h.publicId, { id: `n-${i}` }, { "x-trifecta-key": "wrong" })).status);
   expect(statuses.slice(0, 120).every((s) => s === 401)).toBe(true);
-  expect(statuses[120]).toBe(429);
+  expect(statuses[120]).toBe(503);
+  const request = new Request(`http://localhost/api/hooks/in/${h.publicId}`, { method: "POST", headers: { "content-type": "application/json", "x-trifecta-key": h.secret }, body: JSON.stringify(PRESETS.n8n!.sample) });
+  const blocked = await POST(request as never, { params: Promise.resolve({ publicId: h.publicId }) });
+  expect([blocked.status, blocked.headers.get("retry-after")]).toEqual([503, "60"]);
+  expect(ok(await admin.from("contacts").select("id").eq("client_id", h.clientId), "read contacts")).toEqual([]);
+});
+
+// fix round 1, I3: a post whose names match nothing is refused in words, so the tool's test step shows it and the card never says "saved"
+test("a post with no name, email or phone answers 422 and the card says what to check", async () => {
+  const h = await toolHook("zapier");
+  expect(await post(h.publicId, { id: "z-1", Name: "Maria", "Email Address": "maria@example.com" }, { "x-trifecta-key": h.secret })).toEqual({
+    status: 422,
+    json: { error: "No name, email or phone" },
+  });
+  expect(ok(await admin.from("contacts").select("id").eq("client_id", h.clientId), "read contacts")).toEqual([]);
+  expect(ok(await admin.from("webhook_endpoints").select("last_status").eq("id", h.id).single(), "read the endpoint").last_status).toBe(422);
+  expect(kickEngine).not.toHaveBeenCalled();
+});
+
+test("a tool's own test record with test true is saved, tagged test_lead and starts nothing (M5)", async () => {
+  const h = await toolHook("zapier");
+  const { workflowId } = await publishWorkflow(fx, { id: h.clientId }, speedToLead());
+  expect((await post(h.publicId, { ...PRESETS.zapier!.sample, test: "true" }, { "x-trifecta-key": h.secret })).status).toBe(200);
+  expect(ok(await admin.from("contacts").select("tags").eq("client_id", h.clientId), "read contacts")).toEqual([{ tags: ["test_lead"] }]);
+  expect(fx.automationEvents({ id: h.clientId } as TestClient)).toBe(0);
+  await tick();
+  expect(ok(await admin.from("enrollments").select("id").eq("workflow_id", workflowId), "read runs")).toEqual([]);
 });

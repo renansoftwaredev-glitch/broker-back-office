@@ -224,6 +224,8 @@ test("a delivery with nothing to save answers 200, adds no event and does not ki
   const body = JSON.stringify({ utm_campaign: "spring" });
   expect(await deliver(h.publicId, body, signed(h.secret, "msg_nothing", body))).toEqual({ status: 200, json: { ok: true } });
   expect(await contactsOf(h.clientId)).toEqual([]);
+  // a signed sender retries anything but a 2xx, so it gets 200; the card still shows that nothing came through (fix round 1, I3)
+  expect((await endpointRow(h.id)).last_status).toBe(422);
   expect(eventsOf(h.clientId)).toBe(0);
   expect(kickEngine).not.toHaveBeenCalled();
 });

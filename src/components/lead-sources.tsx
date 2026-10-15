@@ -2,7 +2,7 @@
 
 import { ChevronDown, CircleAlert, CircleCheck, Clock } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import { Collapsible, useCloseCollapsible } from "@/components/collapsible";
 import { FormError } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -24,9 +24,28 @@ export type LeadSourceRow = {
   sample: string; // the preset's sample lead, as JSON
 };
 
-type Tool = { title: string; into: string; does: string; note: string; where: string; steps: ReactNode[]; waiting: string; keyLabel: string; addressLabel: string };
+// between: what happens to leads sent between making a new key and pasting it in (M6)
+type Tool = { title: string; into: string; does: string; note: string; where: string; steps: ReactNode[]; waiting: string; keyLabel: string; addressLabel: string; between: string };
 const b = (text: string) => <strong className="font-semibold">{text}</strong>;
 const code = (text: string) => <code className="rounded bg-muted px-1 font-mono text-[0.8125rem]">{text}</code>;
+// the names a tool sends, as code so they are copied exactly (M4); message only lands in a custom field keyed message (deviation 5)
+const names = (
+  <>
+    {code("first_name")}, {code("last_name")}, {code("email")}, {code("phone")} and {code("source")} (add {code("message")} too if you have a contact
+    field named message)
+  </>
+);
+// a tool's own test sends a real record (M5)
+const realLead = (
+  <>
+    It sends a real lead: it becomes a contact and starts your New lead workflows. To try it without that, add {code("test")} with the value{" "}
+    {code("true")}.
+  </>
+);
+const TOOL_BETWEEN = "Leads sent with the old key in between are refused.";
+// how long an open card keeps checking for the test lead on its own (I4)
+const CHECK_EVERY_MS = 5_000;
+const CHECK_FOR_MS = 10 * 60_000;
 
 const TOOLS: Readonly<Record<string, Tool>> = {
   zapier: {
@@ -38,13 +57,14 @@ const TOOLS: Readonly<Record<string, Tool>> = {
     steps: [
       <>Add an action step: {b("Webhooks by Zapier")}, event {b("POST")}.</>,
       <>Paste the address into {b("URL")} and set {b("Payload Type")} to {b("JSON")}.</>,
-      <>Under {b("Data")}, add first_name, last_name, email, phone, source and message, and map each to your form&apos;s answer.</>,
+      <>Under {b("Data")}, add {names}, and map each to your form&apos;s answer.</>,
       <>Under {b("Headers")}, add {code("x-trifecta-key")} with your key as its value. Never put the key in the address.</>,
-      <>Press {b("Test step")}. The status below changes when the lead arrives.</>,
+      <>Press {b("Test step")}. {realLead} The status below changes within a few seconds.</>,
     ],
     waiting: "Press “Test step” in Zapier.",
     keyLabel: "Key",
     addressLabel: "Address",
+    between: TOOL_BETWEEN,
   },
   make: {
     title: "Make",
@@ -55,12 +75,13 @@ const TOOLS: Readonly<Record<string, Tool>> = {
     steps: [
       <>Add the module {b("HTTP")}, then {b("Make a request")}. Paste the address into {b("URL")} and choose {b("POST")}.</>,
       <>Under {b("Headers")}, add {code("x-trifecta-key")} with your key as its value.</>,
-      <>Set {b("Body content type")} to {b("application/json")} and send first_name, last_name, email, phone, source and message.</>,
-      <>Press {b("Run once")}. The status below changes when the lead arrives.</>,
+      <>Set {b("Body content type")} to {b("application/json")} and send {names}.</>,
+      <>Press {b("Run once")}. {realLead} The status below changes within a few seconds.</>,
     ],
     waiting: "Press “Run once” in Make.",
     keyLabel: "Key",
     addressLabel: "Address",
+    between: TOOL_BETWEEN,
   },
   n8n: {
     title: "n8n",
@@ -71,12 +92,13 @@ const TOOLS: Readonly<Record<string, Tool>> = {
     steps: [
       <>Add an {b("HTTP Request")} node. Choose {b("POST")} and paste the address into {b("URL")}.</>,
       <>Turn on {b("Send Headers")}: name {code("x-trifecta-key")}, value your key.</>,
-      <>Turn on {b("Send Body")} as {b("JSON")} with first_name, last_name, email, phone, source and message.</>,
-      <>Press {b("Execute step")}. The status below changes when the lead arrives.</>,
+      <>Turn on {b("Send Body")} as {b("JSON")} with {names}.</>,
+      <>Press {b("Execute step")}. {realLead} The status below changes within a few seconds.</>,
     ],
     waiting: "Press “Execute step” in n8n.",
     keyLabel: "Key",
     addressLabel: "Address",
+    between: TOOL_BETWEEN,
   },
   google_ads: {
     title: "Google Ads lead forms",
@@ -87,11 +109,12 @@ const TOOLS: Readonly<Record<string, Tool>> = {
     steps: [
       <>Open the campaign&apos;s {b("lead form")} and find its {b("webhook integration")}, under lead delivery.</>,
       <>Paste the {b("Webhook URL")} and the {b("Key")} from here. The key goes in the form&apos;s Key field, never in the address.</>,
-      <>Press {b("Send test data")}, then save the form. The status below changes when the test arrives.</>,
+      <>Press {b("Send test data")}, then save the form. The status below changes within a few seconds.</>,
     ],
     waiting: "Press “Send test data” in Google Ads.",
     keyLabel: "Key",
     addressLabel: "Webhook URL",
+    between: "Leads sent with the old key in between are refused, and Google does not send them again.",
   },
 };
 
@@ -164,7 +187,7 @@ function Source({ source: s, tool, admin, clientId, say }: { source: LeadSourceR
           <div className="flex min-w-0 flex-col gap-3.5 rounded-lg border bg-surface-2 p-4">
             {e ? (
               <>
-                {e.address ? (
+                {shown ? null : e.address ? (
                   <CopyField id={`${id}-address`} label={tool.addressLabel} labelSuffix={`for ${tool.title}`} value={e.address} say={say} />
                 ) : (
                   <p className="text-sm">The address is not available: this app&apos;s web address is not set up yet.</p>
@@ -188,21 +211,50 @@ function Source({ source: s, tool, admin, clientId, say }: { source: LeadSourceR
             <Sample json={s.sample} say={say} />
           </div>
         </div>
-        {e && s.status && <Status status={s.status} waiting={tool.waiting} />}
+        {e && s.status && <Status status={s.status} waiting={tool.waiting} watching={open && e.enabled} />}
       </div>
     </li>
   );
 }
 
-function Status({ status, waiting }: { status: NonNullable<LeadSourceRow["status"]>; waiting: string }) {
+// The last post, in words. While the card is open and no lead has come through, it checks again every 5 s for up to 10 minutes (the page's
+// data is fetched again; a key on screen stays), and "Check again" starts another 10 minutes (I4). A live region, so the change is heard.
+function Status({ status, waiting, watching }: { status: NonNullable<LeadSourceRow["status"]>; waiting: string; watching: boolean }) {
+  const router = useRouter();
+  const [round, setRound] = useState(0); // "Check again" starts a new round of checks
+  const checking = watching && status.tone !== "ok";
+  useEffect(() => {
+    if (!checking) return;
+    const start = Date.now();
+    const timer = setInterval(() => {
+      if (Date.now() - start > CHECK_FOR_MS) clearInterval(timer);
+      else router.refresh();
+    }, CHECK_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [checking, round, router]);
   const Icon = STATUS_ICON[status.tone];
   return (
-    <p className={`flex items-start gap-2 rounded-md px-3 py-2.5 text-sm ${STATUS_STYLE[status.tone]}`}>
-      <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-      <span className="text-foreground">
-        <strong className="font-semibold">{status.title}</strong> {status.text ?? waiting}
-      </span>
-    </p>
+    <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md px-3 py-2.5 text-sm ${STATUS_STYLE[status.tone]}`}>
+      <p role="status" className="flex min-w-0 flex-1 items-start gap-2">
+        <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+        <span className="text-foreground">
+          <strong className="font-semibold">{status.title}</strong> {status.text ?? waiting}
+        </span>
+      </p>
+      {status.tone !== "ok" && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setRound(round + 1);
+            router.refresh();
+          }}
+        >
+          Check again
+        </Button>
+      )}
+    </div>
   );
 }
 
@@ -266,7 +318,7 @@ function NewKey({ endpointId, tool, onMade }: { endpointId: number; tool: Tool; 
   }
   return (
     <form method="post" onSubmit={onSubmit} className="flex flex-col gap-2">
-      <p className="text-sm">The old {tool.keyLabel.toLowerCase()} stops working at once: paste the new one into {tool.title} straight after.</p>
+      <p className="text-sm">The old {tool.keyLabel.toLowerCase()} stops working at once: paste the new one into {tool.title} straight after. {tool.between}</p>
       <div>
         <Button type="submit" variant="outline" disabled={busy}>Make a new {tool.keyLabel.toLowerCase()}</Button>
       </div>
