@@ -705,6 +705,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"connect_invites": {
+                  Row: {
+                    "account_ref": string | null,"client_id": number,"created_at": string,"created_by": string | null,"expires_at": string,"id": number,"provider": string,"revoked_at": string | null,"scopes": (string)[],"token_sha256": string,"updated_at": string,"used_at": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "account_ref"?: string | null,"client_id": number,"created_at"?: string,"created_by"?: string | null,"expires_at": string,"id"?: never,"provider": string,"revoked_at"?: string | null,"scopes"?: (string)[],"token_sha256": string,"updated_at"?: string,"used_at"?: string | null
+                  }
+                  Update: {
+                    "account_ref"?: string | null,"client_id"?: number,"created_at"?: string,"created_by"?: string | null,"expires_at"?: string,"id"?: never,"provider"?: string,"revoked_at"?: string | null,"scopes"?: (string)[],"token_sha256"?: string,"updated_at"?: string,"used_at"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "connect_invites_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"connections": {
                   Row: {
                     "account_ref": string | null,"client_id": number,"connected_by": string | null,"created_at": string,"hook_key": string | null,"id": number,"last_error_code": string | null,"next_poll_at": string | null,"poll_cursor": string | null,"poll_locked_until": string | null,"provider": string,"scopes": (string)[],"status": string,"updated_at": string,"vault_secret_name": string | null
@@ -2974,6 +2994,31 @@ isOneToOne: false
                            },
 "commission_rule_save":
 { Args: { "p_client_id": number,"p_flat_cents": number,"p_kind": string,"p_partner_id": number,"p_rate_bp": number }; Returns: undefined
+                           },
+"connect_invite_connected":
+{ Args: { "p_account_ref": string,"p_client_id": number,"p_invite_id": number }; Returns: undefined
+                           },
+"connect_invite_create":
+{ Args: { "p_client_id": number,"p_provider": string,"p_scopes": (string)[] }; Returns: number
+                           },
+"connect_invite_finish":
+{ Args: { "p_state": string }; Returns: {
+              "client_id": number,"id": number,"provider": string,"scopes": (string)[]
+            }[]
+                           },
+"connect_invite_issue_token":
+{ Args: { "p_client_id": number,"p_invite_id": number,"p_token_sha256": string }; Returns: undefined
+                           },
+"connect_invite_resolve":
+{ Args: { "p_token_sha256": string }; Returns: {
+              "business": string,"client_id": number,"id": number,"provider": string,"scopes": (string)[]
+            }[]
+                           },
+"connect_invite_revoke":
+{ Args: { "p_id": number }; Returns: undefined
+                           },
+"connect_invite_state":
+{ Args: { "p_invite_id": number }; Returns: string
                            },
 "connection_disconnect":
 { Args: { "p_client_id": number,"p_provider": string }; Returns: boolean

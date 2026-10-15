@@ -140,6 +140,8 @@ insert into calls (client_id, phone_number_id, provider, provider_call_id, direc
 insert into review_locations (client_id, location_ref, title) select id, 'accounts/1/locations/' || id, 'Main St' from clients;
 insert into reviews (client_id, location_ref, review_ref) select client_id, location_ref, location_ref || '/reviews/r' || id from review_locations;
 insert into review_settings (client_id) select id from clients;
+-- connect invite links (Task 69; written by connect_invite_create and the service role): one per client
+insert into connect_invites (client_id, provider, scopes, token_sha256, expires_at) select id, 'google', '{gmail}', sha256(('inv' || id)::bytea), now() + interval '7 days' from clients;
 -- lead scoring (Task 71; owners and admins write the rules, the scoring trigger writes the scores): a rule per client, a score and its
 -- event per contact
 insert into scoring_rules (client_id, event_kind, points) select id, 'payment.received', 20 from clients;
@@ -506,7 +508,7 @@ select is(
                                  'signing_requests', 'signing_signers', 'signing_events', 'invoices', 'payments', 'review_locations', 'reviews',
                                  'review_settings', 'ai_usage', 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners',
                                  'partner_users', 'referrals', 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items',
-                                 'contact_scores', 'score_events') then 'SELECT'
+                                 'contact_scores', 'score_events', 'connect_invites') then 'SELECT'
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',

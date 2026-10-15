@@ -129,6 +129,8 @@ insert into calls (client_id, phone_number_id, provider, provider_call_id, direc
 insert into review_locations (client_id, location_ref, title) select id, 'accounts/1/locations/' || id, 'Main St' from clients;
 insert into reviews (client_id, location_ref, review_ref) select client_id, location_ref, location_ref || '/reviews/r' || id from review_locations;
 insert into review_settings (client_id) select id from clients;
+-- connect invite links (Task 69; written by connect_invite_create and the service role): one per client
+insert into connect_invites (client_id, provider, scopes, token_sha256, expires_at) select id, 'google', '{gmail}', sha256(('inv' || id)::bytea), now() + interval '7 days' from clients;
 -- lead scoring (Task 71; owners and admins write the rules, the scoring trigger writes the scores): a rule per client, a score and its
 -- event per contact
 insert into scoring_rules (client_id, event_kind, points) select id, 'payment.received', 20 from clients;
@@ -270,7 +272,7 @@ $$;
 -- the client tables only owners and admins read (assigned staff do not), as far as they exist yet
 create function pg_temp.admin_only() returns text[] language sql as $$
   select coalesce(array_agg(t order by t collate "C"), '{}')
-  from unnest(array['a2p_registrations', 'audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commission_lines', 'commission_rules', 'commissions', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'payouts', 'proposal_versions',
+  from unnest(array['a2p_registrations', 'audit_log', 'client_billing', 'client_fee_defaults', 'client_grants', 'client_plans', 'commission_events', 'commission_lines', 'commission_rules', 'commissions', 'connect_invites', 'contact_merges', 'deal_fees', 'lender_commission_rules', 'payouts', 'proposal_versions',
                     'proposals', 'signing_template_contents', 'usage_counters', 'vault_access_log']) t
   where to_regclass('public.' || t) is not null
 $$;
