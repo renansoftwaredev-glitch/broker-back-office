@@ -13,6 +13,34 @@ test("stripSensitive replaces every hit and counts them", () =>
   expect(stripSensitive("a 123-45-6789 b 4111 1111 1111 1111")).toEqual({ text: "a [removed] b [removed]", removed: 2 }));
 test("stripSensitive leaves a value without a hit as it is", () => expect(stripSensitive("call 312-555-1234")).toEqual({ text: "call 312-555-1234", removed: 0 }));
 
+// Task 92-3 (C119): other scripts' decimal digits are the same number to whoever reads it. A digit beyond U+FFFF (two UTF-16 units) is
+// read as one, and what is stripped is the original text's own span.
+const inScript = (digits: string, zero: number) => digits.replace(/[0-9]/g, (d) => String.fromCodePoint(zero + Number(d)));
+const ARABIC = inScript("0123456789", 0x0660);
+test.each([
+  ["Arabic-Indic", 0x0660],
+  ["Extended Arabic-Indic", 0x06f0],
+  ["Devanagari", 0x0966],
+  ["Bengali", 0x09e6],
+  ["Thai", 0x0e50],
+  ["Myanmar", 0x1040],
+  ["fullwidth", 0xff10],
+  ["Osmanya (beyond U+FFFF)", 0x104a0],
+  ["mathematical bold (beyond U+FFFF)", 0x1d7ce],
+  ["mathematical monospace, the last run of five", 0x1d7f6],
+])("finds and strips a card and an SSN in %s digits", (_, zero) => {
+  const card = inScript("4111 1111 1111 1111", zero);
+  const ssn = inScript("123-45-6789", zero);
+  expect(findSensitive(`card ${card} ok`)).toBe("card");
+  expect(findSensitive(`SSN ${ssn}`)).toBe("ssn");
+  expect(stripSensitive(`a ${ssn} b ${card} c ${inScript("42", zero)}`)).toEqual({ text: `a [removed] b [removed] c ${inScript("42", zero)}`, removed: 2 });
+  expect(findSensitive(`order ${inScript("1234-5678", zero)}`)).toBeNull();
+});
+test("digits of two scripts in one number still make the number; other digits around stay as they were", () => {
+  expect(findSensitive(`4111 ${ARABIC[1]!.repeat(4)} 1111 ${inScript("1111", 0x0966)}`)).toBe("card");
+  expect(stripSensitive(`ref ${ARABIC.slice(1, 4)} card ${inScript("4111111111111111", 0x0660)}`)).toEqual({ text: `ref ${ARABIC.slice(1, 4)} card [removed]`, removed: 1 });
+});
+
 test("luhn: digits only, the standard check", () => {
   expect([luhn("79927398713"), luhn("79927398710"), luhn(""), luhn("12a4")]).toEqual([true, false, false, false]);
 });

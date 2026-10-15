@@ -5,7 +5,7 @@ import { findSensitive, stripSensitive } from "@/lib/funding/sensitive";
 import { fold } from "@/lib/proposals/modules";
 
 // The same patterns in the same order: document, proposal, signing (Task 84a), invoice (Task 34a), estimate (Task 36), unsubscribe and review link tokens (with a scheme, without one, or with %2F for
-// a slash; an unsubscribe or review token is "<ids>.<tag>", links.ts, EN95), then SSNs and card numbers (F's stripSensitive, the
+// a slash, also encoded again as %252F and so on, Task 92-3, C120; an unsubscribe or review token is "<ids>.<tag>", links.ts, EN95), then SSNs and card numbers (F's stripSensitive, the
 // TypeScript twin of private.mask_sensitive). The numbers are looked for in the folded text (EN41,
 // as messages are checked): fullwidth digits, en-dashes or hidden zero-width characters are the same number to whoever reads it. A value
 // with no such number stays as it was.
@@ -15,15 +15,15 @@ const LINKS: [RegExp, string][] = [
   [/https?:\/\/\S*\/s\/[A-Za-z0-9_-]{43}/gi, "[signing link]"],
   [/https?:\/\/\S*\/i\/[A-Za-z0-9_-]{43}/gi, "[invoice link]"], // Task 34a
   [/https?:\/\/\S*\/e\/[A-Za-z0-9_-]{43}/gi, "[estimate link]"], // Task 36
-  [/[^\s/]*(?:\/|%2f)d(?:\/|%2f)[A-Za-z0-9_-]{43}/gi, "[document link]"],
-  [/[^\s/]*(?:\/|%2f)p(?:\/|%2f)[A-Za-z0-9_-]{43}/gi, "[proposal link]"],
-  [/[^\s/]*(?:\/|%2f)s(?:\/|%2f)[A-Za-z0-9_-]{43}/gi, "[signing link]"],
-  [/[^\s/]*(?:\/|%2f)i(?:\/|%2f)[A-Za-z0-9_-]{43}/gi, "[invoice link]"],
-  [/[^\s/]*(?:\/|%2f)e(?:\/|%2f)[A-Za-z0-9_-]{43}/gi, "[estimate link]"],
+  [/[^\s/]*(?:\/|%(?:25)*2f)d(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[document link]"],
+  [/[^\s/]*(?:\/|%(?:25)*2f)p(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[proposal link]"],
+  [/[^\s/]*(?:\/|%(?:25)*2f)s(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[signing link]"],
+  [/[^\s/]*(?:\/|%(?:25)*2f)i(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[invoice link]"],
+  [/[^\s/]*(?:\/|%(?:25)*2f)e(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[estimate link]"],
   [/https?:\/\/\S*\/u\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[unsubscribe link]"],
   [/https?:\/\/\S*\/r\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[review link]"],
-  [/[^\s/]*(?:\/|%2f)u(?:\/|%2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[unsubscribe link]"],
-  [/[^\s/]*(?:\/|%2f)r(?:\/|%2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[review link]"],
+  [/[^\s/]*(?:\/|%(?:25)*2f)u(?:\/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[unsubscribe link]"],
+  [/[^\s/]*(?:\/|%(?:25)*2f)r(?:\/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[review link]"],
 ];
 
 export function redact(value: Json): Json {

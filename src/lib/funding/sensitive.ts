@@ -41,6 +41,39 @@ export function luhn(digits: string): boolean {
   return sum % 10 === 0;
 }
 
+// Every script's decimal digits are read as 0-9 (Task 92-3, C119): Arabic-Indic, Devanagari, fullwidth and the rest are the same number to
+// whoever reads it. Unicode gives each script its digits as ten code points in a row, zero first (runs sit back to back only as whole
+// tens), so a digit's value is its distance from the start of its run, modulo 10. private.ascii_digits is the SQL twin.
+const DIGIT = /\p{Nd}/u;
+const OTHER_DIGIT = /(?![0-9])\p{Nd}/u;
+function digitValue(codePoint: number): string {
+  let zero = codePoint;
+  while (DIGIT.test(String.fromCodePoint(zero - 1))) zero -= 1;
+  return String((codePoint - zero) % 10);
+}
+
+// The text with every digit as 0-9, and where each of its positions (and its end) sits in `text`: a digit beyond U+FFFF is two UTF-16
+// units read as one, so positions can move. Null when nothing changes.
+function asciiDigits(text: string): { text: string; at: number[] } | null {
+  if (!OTHER_DIGIT.test(text)) return null;
+  let out = "";
+  const at: number[] = [];
+  for (let i = 0; i < text.length; ) {
+    const codePoint = text.codePointAt(i)!;
+    const units = codePoint > 0xffff ? 2 : 1;
+    if (codePoint > 0x7f && DIGIT.test(String.fromCodePoint(codePoint))) {
+      out += digitValue(codePoint);
+      at.push(i);
+    } else {
+      out += text.slice(i, i + units);
+      for (let u = 0; u < units; u += 1) at.push(i + u);
+    }
+    i += units;
+  }
+  at.push(text.length);
+  return { text: out, at };
+}
+
 type Hit = { kind: "ssn" | "card"; start: number; end: number };
 const digitsOf = (match: string) => match.replace(/[ -]/g, "");
 
@@ -55,9 +88,16 @@ function replaceHits(text: string, found: Hit[], filler: (hit: Hit) => string): 
   return result + text.slice(at);
 }
 
-// Every hit, with its place in the text. SSNs first; then SSNs and slashed dates are blanked (same length) and the cards are found in
-// what is left, so a card number that ran on into an SSN or an expiry date is a run of its own. Hits never overlap.
+// Every hit, with its place in the text. Digits of other scripts are read as 0-9. SSNs first; then SSNs and slashed dates are blanked
+// (same length) and the cards are found in what is left, so a card number that ran on into an SSN or an expiry date is a run of its own.
+// Hits never overlap.
 function hits(text: string): Hit[] {
+  const ascii = asciiDigits(text);
+  const found = asciiHits(ascii?.text ?? text);
+  return ascii ? found.map((hit) => ({ ...hit, start: ascii.at[hit.start]!, end: ascii.at[hit.end]! })) : found;
+}
+
+function asciiHits(text: string): Hit[] {
   const spaced = text.replace(OTHER_SPACES, " ");
   const found: Hit[] = [];
   const scan = (subject: string, kind: Hit["kind"], pattern: RegExp, counts: (digits: string) => boolean) => {

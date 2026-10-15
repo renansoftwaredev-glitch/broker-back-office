@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(39);
+select plan(44);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -66,6 +66,10 @@ select throws_ok($$insert into activities (client_id, contact_id, type, body) se
   'CR020', null, 'nine bare digits after an SSN label are refused (FR8)');
 select throws_ok($$insert into tasks (client_id, contact_id, title) select a, ca, 'ITIN 912-70-1234' from fx$$,
   'CR020', null, 'an ITIN is refused (FR9)');
+-- Task 92-3 (C119): another script's digits are the same number
+select throws_ok($$insert into activities (client_id, contact_id, type, body)
+    select a, ca, 'note', jsonb_build_object('text', U&'card \0664\0661\0661\0661 \0661\0661\0661\0661 \0661\0661\0661\0661 \0661\0661\0661\0661') from fx$$,
+  'CR020', null, 'a card number in Arabic-Indic digits is refused in a note (C119)');
 
 -- ... and on update
 select throws_ok($$update activities set body = '{"text": "ssn 123-45-6789"}' where id = (select nt from fx)$$, 'CR020', null, 'a note edited to hold an SSN is refused');
@@ -130,13 +134,22 @@ select is(array(select private.json_strings('{"a": "x", "b": [1, "y", {"c": "z"}
 select is(array(select private.json_strings('"top"')), '{top}', 'json_strings returns a top-level string');
 select is(array[private.luhn('79927398713'), private.luhn('79927398710'), private.luhn(''), private.luhn('12a4')], array[true, false, false, false],
   'luhn: digits only, the standard check');
+-- Task 92-3 (C119): private.ascii_digits reads every script's digits as 0-9, one character for one (Arabic-Indic, fullwidth, and Osmanya
+-- and mathematical monospace beyond U+FFFF), and returns a text with none of them as it is.
+select is(private.ascii_digits(U&'\0661\0662\0663 \FF14\FF12 \+0104A7 \+01D7FF x9'), '123 42 7 9 x9', 'every script''s digits read as 0-9');
+select is(private.ascii_digits(U&'plain text, caf\00E9 123 \00B2'), U&'plain text, caf\00E9 123 \00B2',
+  'a text with no other digits is returned as it is (a superscript two is not a decimal digit)');
+select cmp_ok(pg_temp.check_ms(repeat(U&'\0664\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0662 x ', 10000)), '<', 1000::numeric,
+  'a 190 KB text of Arabic-Indic digits is checked in under a second');
+select is(private.mask_sensitive(U&'ref \0661\0662\0663 card \0664\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661\0661'),
+  'ref 123 card [number removed]', 'a stored text that held a number comes back with its digits as 0-9 (redact''s twin returns the folded text)');
 select is(
   (select array_agg(tgrelid::regclass::text order by tgrelid::regclass::text) from pg_trigger where tgname = 'reject_sensitive' and not tgisinternal),
   '{activities,appointments,authorizations,client_messages,companies,contacts,document_requests,invoice_items,invoices,opportunities,payments,payouts,referrals,tasks}',
   'the guard runs on activities, appointments (titles, engine Task 22), authorizations (revocation notes, Funding Task 10), client_messages (values; the title has its own trigger, engine Task 72), companies, contacts, document_requests (titles; reasons have their own trigger, Funding Task 11), invoice_items (saved item names, engine Task 34b), invoices (descriptions) and payments (notes, engine Task 24), opportunities, payouts (references, Task 94d), referrals (partners'' notes, Task 94b) and tasks');
 select is(
   (select array_agg(p.proname::text order by p.proname) from pg_proc p
-   where p.pronamespace = 'private'::regnamespace and p.proname in ('luhn', 'sensitive_kind', 'json_strings', 'reject_sensitive')
+   where p.pronamespace = 'private'::regnamespace and p.proname in ('luhn', 'sensitive_kind', 'json_strings', 'reject_sensitive', 'ascii_digits')
      and (has_function_privilege('anon', p.oid, 'execute') or has_function_privilege('authenticated', p.oid, 'execute')
           or has_function_privilege('service_role', p.oid, 'execute'))),
   null, 'no API role can call the guard''s functions');
@@ -289,8 +302,8 @@ select * from jsonb_to_recordset($cases$
   {"text": "IP 192.168.1.1", "kind": null},
   {"text": "Lat 41.878113, Lng -87.629799", "kind": null},
   {"text": "", "kind": null},
-  {"text": "４１１１ １１１１ １１１１ １１１１", "kind": null, "why": "ASCII digits only, in both checks (Postgres \\d would also match these)"},
-  {"text": "١٢٣-٤٥-٦٧٨٩", "kind": null, "why": "ASCII digits only, in both checks"},
+  {"text": "４１１１ １１１１ １１１１ １１１１", "kind": "card", "stripped": "[removed]", "why": "every script's digits count, in both checks (Task 92-3, C119)"},
+  {"text": "١٢٣-٤٥-٦٧٨٩", "kind": "ssn", "stripped": "[removed]", "why": "every script's digits count, in both checks (Task 92-3, C119)"},
   {"text": "4111\u00a01111\u00a01111\u00a01111", "kind": "card", "stripped": "[removed]", "why": "a no-break space counts as a space"},
   {"text": "4111 1111 1111 1111 12/27", "kind": "card", "stripped": "[removed] 12/27", "why": "a slashed date is blanked before the card search"},
   {"text": "555-1234 555-9874", "kind": null, "why": "14 digits starting 55: no network issues that"},
@@ -346,7 +359,13 @@ select * from jsonb_to_recordset($cases$
   {"text": "2026-10-09 4111 1111 1111 1111", "kind": null, "why": "known gap: an ISO date joined to the card makes a 20-digit run"},
   {"text": "4111\u202f1111\u202f1111\u202f1111", "kind": "card", "stripped": "[removed]", "why": "a narrow no-break space counts as a space"},
   {"text": "4111\u20071111\u20071111\u20071111", "kind": "card", "stripped": "[removed]", "why": "a figure space counts as a space"},
-  {"text": "ssn\u00a0123-45-6789", "kind": "ssn", "stripped": "ssn\u00a0[removed]", "why": "the no-break space outside the number is kept"}
+  {"text": "ssn\u00a0123-45-6789", "kind": "ssn", "stripped": "ssn\u00a0[removed]", "why": "the no-break space outside the number is kept"},
+  {"text": "card \u0664\u0661\u0661\u0661 \u0661\u0661\u0661\u0661 \u0661\u0661\u0661\u0661 \u0661\u0661\u0661\u0661", "kind": "card", "stripped": "card [removed]", "why": "Arabic-Indic digits are the same number (C119)"},
+  {"text": "SSN \u0967\u0968\u0969-\u096a\u096b-\u096c\u096d\u096e\u096f", "kind": "ssn", "stripped": "SSN [removed]", "why": "Devanagari digits"},
+  {"text": "\uff14\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11\uff11 12/27", "kind": "card", "stripped": "[removed] 12/27", "why": "fullwidth digits"},
+  {"text": "ssn \ud835\udfcf\ud835\udfd0\ud835\udfd1\ud835\udfd2\ud835\udfd3\ud835\udfd4\ud835\udfd5\ud835\udfd6\ud835\udfd7", "kind": "ssn", "stripped": "ssn [removed]", "why": "mathematical bold digits, beyond U+FFFF"},
+  {"text": "4111 \u0661\u0661\u0661\u0661 1111 \u0967\u0967\u0967\u0967", "kind": "card", "stripped": "[removed]", "why": "digits of three scripts in one number"},
+  {"text": "order \u0661\u0662\u0663\u0664-\u0665\u0666\u0667\u0668", "kind": null}
 ]
 $cases$::jsonb) as c (text text, kind text, stripped text, why text);
 

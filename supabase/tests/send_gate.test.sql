@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(118);
+select plan(121);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -425,6 +425,14 @@ select cmp_ok(pg_temp.redact_ms(repeat('a', 50000) || repeat('x.test%2Fd%2F' || 
   '<', 1000::numeric, 'a long body full of near-miss links is read in under a second');
 select is(private.mask_sensitive('SSN 123-45-6789, call +4111 1111 1111 1111'), 'SSN [number removed], call +4111 1111 1111 1111',
   'digits after a "+" are a phone number, as in the import check');
+-- Task 92-3 (C120): a slash encoded twice (%252F) or more keeps no token either; redact_json's quick test also names /u/ and /r/ links.
+select is(private.redact_text('a x.test%252Fd%252F' || repeat('A', 43) || ' b login.test/?next=https%253A%252F%252Fx.test%25252Fp%25252F' || repeat('B', 43)
+                              || ' c x.test%252Fu%252FeyJjIjoxfQ.' || repeat('C', 43) || ' d %252Fd%252Fshort'),
+  'a [document link] b login.test/[proposal link] c [unsubscribe link] d %252Fd%252Fshort', 'a link encoded twice or more keeps no token (C120)');
+select is(private.redact_json(jsonb_build_object('s', 'x.test%252Fs%252F' || repeat('S', 43), 'n', 3)), '{"n": 3, "s": "[signing link]"}'::jsonb,
+  'a JSON value with a twice-encoded link keeps no token');
+select is(private.redact_json(jsonb_build_object('u', 'https://x.test/u/eyJjIjoxfQ.' || repeat('U', 43), 'r', 'x.test/r/eyJjIjoxfQ.' || repeat('R', 43))),
+  '{"r": "[review link]", "u": "[unsubscribe link]"}'::jsonb, 'a JSON value holding only an unsubscribe or a review link keeps no token');
 
 -- ---------------------------------------------------------------- connection secrets (service role only)
 select ok(not has_function_privilege('authenticated', 'public.connection_secret_read(bigint, text)', 'execute'), 'secrets are read by the service role only');
