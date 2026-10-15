@@ -84,7 +84,7 @@ select is(
         unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, true, false, true, false, false, true, false, false, true, false, false, false, true],
   'members preview, create and pause; only the service role claims and sends');
-select is((select count(*)::int from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'signing\_bulk\_%'), 5, 'one of each, no overloads');
+select is((select count(*)::int from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'signing\_bulk\_%'), 6, 'one of each, no overloads (fix round 1 adds signing_bulk_release)');
 
 -- ---------------------------------------------------------------- preview and create
 

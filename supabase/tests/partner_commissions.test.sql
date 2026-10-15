@@ -119,9 +119,9 @@ create function pg_temp.sign(p_request bigint) returns void language plpgsql as 
 declare v_signer bigint; v_doc bigint; v_client bigint;
 begin
   select x.id, x.client_id into v_signer, v_client from signing_signers x where x.request_id = p_request;
-  perform public.signing_consent(v_client, v_signer, 2, sha256('d'::bytea), '203.0.113.9', 'Browser');
-  select id into v_doc from public.signing_document_begin(v_client, v_signer, 1000, '\x01', 'v1', 'application/pdf');
-  perform public.signing_complete(v_client, v_signer, 'typed', 'Dana Whitfield', v_doc, sha256('signed'::bytea), '203.0.113.9', 'Browser',
+  perform public.signing_consent(v_client, v_signer, (select x.token_hash from public.signing_signers x where x.id = (v_signer)), 2, sha256('d'::bytea), '203.0.113.9', 'Browser');
+  select id into v_doc from public.signing_document_begin(v_client, v_signer, (select x.token_hash from public.signing_signers x where x.id = (v_signer)), 1000, '\x01', 'v1', 'application/pdf');
+  perform public.signing_complete(v_client, v_signer, (select x.token_hash from public.signing_signers x where x.id = (v_signer)), 'typed', 'Dana Whitfield', v_doc, sha256('signed'::bytea), '203.0.113.9', 'Browser',
                                   date_trunc('second', now()), null, null);
 end $$;
 grant execute on function pg_temp.sign(bigint) to service_role;

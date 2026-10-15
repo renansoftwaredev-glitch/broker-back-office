@@ -64,7 +64,7 @@ create function pg_temp.signer(p_request bigint, p_position int) returns bigint 
 $$;
 -- issue(request, n): the server's step after a send: the first signer's link becomes 'tok-<n>' (a definer, as in signing.test.sql)
 create function pg_temp.issue(p_request bigint, p_n int) returns bigint language sql security definer as $$
-  select public.signing_issue_token(s.client_id, s.id, sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days')
+  select public.signing_issue_token(s.client_id, s.id, (select x.email from public.signing_signers x where x.id = (s.id)), sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days')
   from public.signing_signers s where s.request_id = p_request and s.position = 1;
   select p_request;
 $$;
@@ -77,12 +77,12 @@ create function pg_temp.send(p_n int, p_signers jsonb, p_days int default 30, p_
 $$;
 -- a pending file begun for the signer (the sign route's step), PDF or PNG
 create function pg_temp.begin_doc(p_signer bigint, p_mime text) returns bigint language sql as $$
-  select id from public.signing_document_begin((select a from fx), p_signer, 1000, '\x01', 'v1', p_mime);
+  select id from public.signing_document_begin((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 1000, '\x01', 'v1', p_mime);
 $$;
 -- consent then sign as the signer link does (service role); p_next the next signer's token, p_png a drawn signature begun for it
 create function pg_temp.sign(p_signer bigint, p_name text, p_next text default null, p_copy bigint default null, p_png bigint default null) returns void language sql as $$
-  select public.signing_consent((select a from fx), p_signer, 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
-  select public.signing_complete((select a from fx), p_signer, case when p_png is null then 'typed' else 'drawn' end, p_name, p_copy,
+  select public.signing_consent((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
+  select public.signing_complete((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), case when p_png is null then 'typed' else 'drawn' end, p_name, p_copy,
                                  case when p_copy is null then null else sha256('signed'::bytea) end, '203.0.113.9', 'Browser', date_trunc('second', now()),
                                  p_png, case when p_next is null then null else pg_temp.tok(p_next) end);
 $$;
@@ -109,7 +109,7 @@ select is(
   array[false, true, false, true], 'members void and start in-person signing; anon does not');
 select is(
   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
-   from unnest(array['public.signing_decline(bigint, bigint, text, text, text)', 'public.signing_in_person_issue(bigint, bigint, bytea, uuid)',
+   from unnest(array['public.signing_decline(bigint, bigint, bytea, text, text, text)', 'public.signing_in_person_issue(bigint, bigint, bytea, uuid)',
                      'public.signing_issue_copy_token(bigint, bigint, bytea)']) f,
         unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, true, false, false, true, false, false, true], 'decline and the server''s token steps are the service role''s only');
@@ -221,10 +221,10 @@ create temp table r4 as select pg_temp.send(4, (select outside from two)) as id;
 grant select on r3, r4 to authenticated, service_role;
 reset role;
 set local role service_role;
-select throws_ok($$select public.signing_decline((select a from fx), pg_temp.signer((select id from r3), 2), null, null, null)$$, 'SG009', null,
+select throws_ok($$select public.signing_decline((select a from fx), pg_temp.signer((select id from r3), 2), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from r3), 2))), null, null, null)$$, 'SG009', null,
   'only the signer whose turn it is can decline');
-select public.signing_decline((select a from fx), pg_temp.signer((select id from r3), 1), 'Not my deal: ssn 123-45-6789', '203.0.113.9', 'Browser');
-select throws_ok($$select public.signing_decline((select a from fx), pg_temp.signer((select id from r3), 1), null, null, null)$$, 'SG005', null, '... once');
+select public.signing_decline((select a from fx), pg_temp.signer((select id from r3), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from r3), 1))), 'Not my deal: ssn 123-45-6789', '203.0.113.9', 'Browser');
+select throws_ok($$select public.signing_decline((select a from fx), pg_temp.signer((select id from r3), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from r3), 1))), null, null, null)$$, 'SG005', null, '... once');
 reset role;
 select is((select r.status || '|' || string_agg(s.status || ':' || (s.token_hash is null), ',' order by s.position) || '|'
                   || (select count(*) from private.automation_events e where e.kind = 'document.declined')
@@ -235,7 +235,7 @@ select is((select declined_reason from signing_signers where id = pg_temp.signer
 
 set local role service_role;
 select pg_temp.sign(pg_temp.signer((select id from r4), 1), 'Ann Lee', 'next-4');
-select public.signing_paper_requested((select a from fx), pg_temp.signer((select id from r4), 2), null, null);
+select public.signing_paper_requested((select a from fx), pg_temp.signer((select id from r4), 2), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from r4), 2))), null, null);
 reset role;
 select is((select r.status || '|' || string_agg(s.status || ':' || (s.token_hash is null), ',' order by s.position)
            from signing_requests r join signing_signers s on s.request_id = r.id where r.id = (select id from r4) group by r.status),

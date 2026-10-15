@@ -67,26 +67,26 @@ select pg_temp.as((select m from fx));
 select public.signing_create((select a from fx), (select ann from fx), (select da from fx), 'Service agreement', 'upload', (select olda from fx),
   sha256('orig'::bytea), 2, now() + interval '30 days', 3, true);
 reset role;
-select public.signing_issue_token((select a from fx), pg_temp.signer(), sha256('tok-1'::bytea), now() + interval '30 days');
+select public.signing_issue_token((select a from fx), pg_temp.signer(), (select x.email from public.signing_signers x where x.id = (pg_temp.signer())), sha256('tok-1'::bytea), now() + interval '30 days');
 
 -- ---------------------------------------------------------------- the document events, once per signer
 
-select public.signing_viewed((select a from fx), pg_temp.signer(), null, null);
+select public.signing_viewed((select a from fx), pg_temp.signer(), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer())), null, null);
 select pg_temp.as((select m from fx));
 select public.signing_renew((select a from fx), (select request_id from signing_signers where id = pg_temp.signer()), now() + interval '30 days');
 reset role;
-select public.signing_viewed((select a from fx), pg_temp.signer(), null, null);
+select public.signing_viewed((select a from fx), pg_temp.signer(), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer())), null, null);
 select is((select string_agg(external_id || '|' || subject_type, ',') from private.automation_events where kind = 'document.viewed'),
   'signing:' || pg_temp.signer() || ':viewed|opportunity', 'document.viewed starts workflows once per signer, on the deal, even when viewed again after Send again');
 
 -- ---------------------------------------------------------------- N5: consent after the latest link
 
-select public.signing_consent((select a from fx), pg_temp.signer(), 1, sha256('disclosure'::bytea), null, null);
+select public.signing_consent((select a from fx), pg_temp.signer(), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer())), 1, sha256('disclosure'::bytea), null, null);
 select pg_temp.as((select m from fx));
 select public.signing_renew((select a from fx), (select request_id from signing_signers where id = pg_temp.signer()), now() + interval '30 days');
 reset role;
-create temp table copy1 as select id from public.signing_document_begin((select a from fx), pg_temp.signer(), 1000, '\x01', 'v1');
-select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(), 'typed', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), null, null, now())$$,
+create temp table copy1 as select id from public.signing_document_begin((select a from fx), pg_temp.signer(), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer())), 1000, '\x01', 'v1');
+select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer(), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer())), 'typed', 'Ann Lee', (select id from copy1), sha256('signed'::bytea), null, null, now())$$,
   'SG003', null, 'a consent from before Send again does not sign (N5)');
 
 -- ---------------------------------------------------------------- N2: an email whose outcome is not known

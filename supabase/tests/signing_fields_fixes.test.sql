@@ -70,12 +70,12 @@ create function pg_temp.save(p_id bigint, p_roles jsonb, p_fields jsonb, p_doc b
 $$;
 -- consent then sign as the signer link does (service role)
 create function pg_temp.sign(p_signer bigint, p_name text, p_next text default null, p_copy bigint default null) returns void language sql as $$
-  select public.signing_consent((select a from fx), p_signer, 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
-  select public.signing_complete((select a from fx), p_signer, 'typed', p_name, p_copy, case when p_copy is null then null else sha256('signed'::bytea) end,
+  select public.signing_consent((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
+  select public.signing_complete((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 'typed', p_name, p_copy, case when p_copy is null then null else sha256('signed'::bytea) end,
                                  '203.0.113.9', 'Browser', date_trunc('second', now()), null, case when p_next is null then null else pg_temp.tok(p_next) end);
 $$;
 create function pg_temp.copy(p_signer bigint) returns bigint language sql as $$
-  select id from public.signing_document_begin((select a from fx), p_signer, 1000, '\x01', 'v1', 'application/pdf');
+  select id from public.signing_document_begin((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 1000, '\x01', 'v1', 'application/pdf');
 $$;
 grant execute on function pg_temp.tok(text), pg_temp.signer(bigint, int), pg_temp.f(int, text, int, numeric, jsonb),
   pg_temp.save(bigint, jsonb, jsonb, bigint), pg_temp.sign(bigint, text, text, bigint), pg_temp.copy(bigint) to authenticated, service_role;
@@ -149,12 +149,12 @@ create temp table q2 as select public.signing_create_from_template((select a fro
 grant select on q2 to authenticated, service_role;
 reset role;
 set local role service_role;
-select public.signing_issue_token((select a from fx), pg_temp.signer((select id from q2), 1), pg_temp.tok('q2'), now() + interval '30 days');
-select public.signing_consent((select a from fx), pg_temp.signer((select id from q2), 1), 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
-select throws_ok($q$select public.signing_complete((select a from fx), pg_temp.signer((select id from q2), 1), 'typed', 'Ann Lee', pg_temp.copy(pg_temp.signer((select id from q2), 1)),
+select public.signing_issue_token((select a from fx), pg_temp.signer((select id from q2), 1), (select x.email from public.signing_signers x where x.id = (pg_temp.signer((select id from q2), 1))), pg_temp.tok('q2'), now() + interval '30 days');
+select public.signing_consent((select a from fx), pg_temp.signer((select id from q2), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from q2), 1))), 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
+select throws_ok($q$select public.signing_complete((select a from fx), pg_temp.signer((select id from q2), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from q2), 1))), 'typed', 'Ann Lee', pg_temp.copy(pg_temp.signer((select id from q2), 1)),
                    sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()), null, null, E'A\nL', 'October 13, 2026')$q$,
   '22023', null, 'initials with a control character are refused');
-select public.signing_complete((select a from fx), pg_temp.signer((select id from q2), 1), 'typed', 'Ann Lee', pg_temp.copy(pg_temp.signer((select id from q2), 1)),
+select public.signing_complete((select a from fx), pg_temp.signer((select id from q2), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from q2), 1))), 'typed', 'Ann Lee', pg_temp.copy(pg_temp.signer((select id from q2), 1)),
                                sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()), null, null, 'ÅL', 'October 13, 2026');
 reset role;
 select is((select string_agg(kind || '=' || value, ',' order by kind) from signing_fields where request_id = (select id from q2) and kind in ('initials', 'date_signed')),

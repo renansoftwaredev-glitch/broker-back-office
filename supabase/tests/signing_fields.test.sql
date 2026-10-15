@@ -70,12 +70,12 @@ create function pg_temp.save(p_id bigint, p_roles jsonb, p_fields jsonb, p_doc b
 $$;
 -- consent then sign as the signer link does (service role)
 create function pg_temp.sign(p_signer bigint, p_name text, p_next text default null, p_copy bigint default null) returns void language sql as $$
-  select public.signing_consent((select a from fx), p_signer, 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
-  select public.signing_complete((select a from fx), p_signer, 'typed', p_name, p_copy, case when p_copy is null then null else sha256('signed'::bytea) end,
+  select public.signing_consent((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 2, sha256('disclosure'::bytea), '203.0.113.9', 'Browser');
+  select public.signing_complete((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 'typed', p_name, p_copy, case when p_copy is null then null else sha256('signed'::bytea) end,
                                  '203.0.113.9', 'Browser', date_trunc('second', now()), null, case when p_next is null then null else pg_temp.tok(p_next) end);
 $$;
 create function pg_temp.copy(p_signer bigint) returns bigint language sql as $$
-  select id from public.signing_document_begin((select a from fx), p_signer, 1000, '\x01', 'v1', 'application/pdf');
+  select id from public.signing_document_begin((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), 1000, '\x01', 'v1', 'application/pdf');
 $$;
 grant execute on function pg_temp.tok(text), pg_temp.signer(bigint, int), pg_temp.f(int, text, int, numeric, jsonb),
   pg_temp.save(bigint, jsonb, jsonb, bigint), pg_temp.sign(bigint, text, text, bigint), pg_temp.copy(bigint) to authenticated, service_role;
@@ -101,7 +101,7 @@ select is((select pg_get_function_identity_arguments('public.signing_create'::re
 select is(
   (select array_agg(has_function_privilege(rl, f, 'execute') order by f, rl)
    from unnest(array['public.signing_send_from_template(bigint, bigint, bigint, bigint, bytea, timestamp with time zone, bigint, text)',
-                     'public.signing_field_fill(bigint, bigint, jsonb)']) f,
+                     'public.signing_field_fill(bigint, bigint, bytea, jsonb)']) f,
         unnest(array['anon', 'authenticated', 'service_role']) rl),
   array[false, false, true, false, false, true], 'signing_send_from_template is refused to anon and authenticated (and so is signing_field_fill)');
 select is(
@@ -187,16 +187,16 @@ select is((select bool_and(required) from signing_fields where request_id = (sel
 -- the client fills their own fields only; required ones first (SG008); a card number is never kept
 reset role;
 set local role service_role;
-select public.signing_issue_token((select a from fx), pg_temp.signer((select id from q1), 1), pg_temp.tok('q1'), now() + interval '30 days');
-select throws_ok($$select public.signing_field_fill((select a from fx), pg_temp.signer((select id from q1), 1),
+select public.signing_issue_token((select a from fx), pg_temp.signer((select id from q1), 1), (select x.email from public.signing_signers x where x.id = (pg_temp.signer((select id from q1), 1))), pg_temp.tok('q1'), now() + interval '30 days');
+select throws_ok($$select public.signing_field_fill((select a from fx), pg_temp.signer((select id from q1), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from q1), 1))),
                    jsonb_build_object((select id from signing_fields where request_id = (select id from q1) and kind = 'date_signed')::text, 'today'))$$,
   '22023', null, 'a signer fills only their own fields');
-select throws_ok($$select public.signing_field_fill((select a from fx), pg_temp.signer((select id from q1), 1),
+select throws_ok($$select public.signing_field_fill((select a from fx), pg_temp.signer((select id from q1), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from q1), 1))),
                    jsonb_build_object((select id from signing_fields where request_id = (select id from q1) and kind = 'text' and prefill is null)::text, 'Acme'))$$,
   'SG008', null, 'a required empty field is refused (SG008)');
 select throws_ok($$select pg_temp.sign(pg_temp.signer((select id from q1), 1), 'Ann Lee', 'q1-next')$$, 'SG008', null,
   '... and signing refuses while one is empty');
-select lives_ok($$select public.signing_field_fill((select a from fx), pg_temp.signer((select id from q1), 1),
+select lives_ok($$select public.signing_field_fill((select a from fx), pg_temp.signer((select id from q1), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from q1), 1))),
                   jsonb_build_object((select id from signing_fields where request_id = (select id from q1) and kind = 'text' and prefill is null)::text, 'Acme 4111 1111 1111 1111',
                                      (select id from signing_fields where request_id = (select id from q1) and kind = 'checkbox')::text, 'yes'))$$,
   'the signer fills their text and checkbox fields');

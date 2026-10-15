@@ -283,9 +283,9 @@ select is((select string_agg(coalesce(l.refusal, l.action), ',' order by l.id) f
 -- ---------------------------------------------------------------- signed, closed, sent again
 
 set local role service_role;
-select public.signing_consent((select a from fx), (select id from signing_signers where request_id = (select id from r1)), 2, sha256('d'::bytea), '203.0.113.9', 'Browser');
-create temp table cp as select id from public.signing_document_begin((select a from fx), (select id from signing_signers where request_id = (select id from r1)), 1000, '\x01', 'v1', 'application/pdf');
-select public.signing_complete((select a from fx), (select id from signing_signers where request_id = (select id from r1)), 'typed', 'Dana Whitfield',
+select public.signing_consent((select a from fx), (select id from signing_signers where request_id = (select id from r1)), (select x.token_hash from public.signing_signers x where x.id = ((select id from signing_signers where request_id = (select id from r1)))), 2, sha256('d'::bytea), '203.0.113.9', 'Browser');
+create temp table cp as select id from public.signing_document_begin((select a from fx), (select id from signing_signers where request_id = (select id from r1)), (select x.token_hash from public.signing_signers x where x.id = ((select id from signing_signers where request_id = (select id from r1)))), 1000, '\x01', 'v1', 'application/pdf');
+select public.signing_complete((select a from fx), (select id from signing_signers where request_id = (select id from r1)), (select x.token_hash from public.signing_signers x where x.id = ((select id from signing_signers where request_id = (select id from r1)))), 'typed', 'Dana Whitfield',
   (select id from cp), sha256('signed'::bytea), '203.0.113.9', 'Browser', date_trunc('second', now()), null, null);
 create temp table d2 as select public.partner_documents_read((select code from fx), pg_temp.h('s1')) as d;
 reset role;

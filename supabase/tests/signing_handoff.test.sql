@@ -55,7 +55,7 @@ create function pg_temp.signer(p_request bigint, p_position int) returns bigint 
 $$;
 -- send(n, doc, signers): signing_create for Ann, then the first link issued as 'tok-<n>' (a definer, as the server's step)
 create function pg_temp.issue(p_request bigint, p_n int) returns bigint language sql security definer as $$
-  select public.signing_issue_token(s.client_id, s.id, sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days')
+  select public.signing_issue_token(s.client_id, s.id, (select x.email from public.signing_signers x where x.id = (s.id)), sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days')
   from public.signing_signers s where s.request_id = p_request and s.position = 1;
   select p_request;
 $$;
@@ -65,7 +65,7 @@ create function pg_temp.send(p_n int, p_doc bigint, p_signers jsonb default null
 $$;
 -- hand(signer, name, email, reason, token): the signer route's call (service role)
 create function pg_temp.hand(p_signer bigint, p_name text, p_email text, p_reason text, p_token text) returns timestamptz language sql as $$
-  select public.signing_hand_off((select a from fx), p_signer, p_name, p_email, p_reason, sha256(convert_to(p_token, 'UTF8')), '203.0.113.9', 'Browser');
+  select public.signing_hand_off((select a from fx), p_signer, (select x.token_hash from public.signing_signers x where x.id = (p_signer)), p_name, p_email, p_reason, sha256(convert_to(p_token, 'UTF8')), '203.0.113.9', 'Browser');
 $$;
 grant execute on function pg_temp.tok(text), pg_temp.signer(bigint, int), pg_temp.issue(bigint, int), pg_temp.send(int, bigint, jsonb),
   pg_temp.hand(bigint, text, text, text, text) to authenticated, service_role;
@@ -74,7 +74,7 @@ grant execute on function pg_temp.tok(text), pg_temp.signer(bigint, int), pg_tem
 
 select is(
   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
-   from unnest(array['public.signing_hand_off(bigint, bigint, text, text, text, bytea, text, text)',
+   from unnest(array['public.signing_hand_off(bigint, bigint, bytea, text, text, text, bytea, text, text)',
                      'public.signing_replace_signer(bigint, bigint, text, text, text)']) f,
         unnest(array['anon', 'authenticated', 'service_role']) r),
   array[false, false, true, false, true, false], 'the hand-off is the service role''s only; Replace signer is for members');
@@ -102,7 +102,7 @@ select throws_ok($$select pg_temp.hand(pg_temp.signer((select id from r1), 1), '
   'a reason is needed');
 select throws_ok($$select pg_temp.hand(pg_temp.signer((select id from r1), 1), E'Jo\u0007', 'jo@example.com', 'Jo signs', 'tok-h1')$$, '22023', null,
   'a name with a control character is refused');
-select throws_ok($$select public.signing_hand_off((select a from fx), pg_temp.signer((select id from r1), 1), 'Jo Lane', 'jo@example.com', 'Jo signs', '\x01', null, null)$$,
+select throws_ok($$select public.signing_hand_off((select a from fx), pg_temp.signer((select id from r1), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from r1), 1))), 'Jo Lane', 'jo@example.com', 'Jo signs', '\x01', null, null)$$,
   '22023', null, 'the new link is a 32-byte hash');
 select ok(pg_temp.hand(pg_temp.signer((select id from r1), 1), ' Jo Lane ', 'Jo@Example.com', 'Jo signs contracts 123-45-6789', 'tok-h1') >= now() + interval '29 days',
   'the hand-off keeps the link''s time (here 30 days)');
@@ -124,7 +124,7 @@ select is((select concat_ws('|', actor_user_id, after ->> 'signer_id' = pg_temp.
 select is((select count(*)::int from notifications n where n.user_id = (select m from fx) and n.text ~ 'handed' and n.text ~ 'Jo Lane'), 1,
   'the sender is told in the app');
 set local role service_role;
-select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer((select id from r1), 1), 'typed', 'Jo Lane', null, null, null, null,
+select throws_ok($$select public.signing_complete((select a from fx), pg_temp.signer((select id from r1), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from r1), 1))), 'typed', 'Jo Lane', null, null, null, null,
                                                   date_trunc('second', now()), null, null)$$,
   'SG003', null, 'the new person must agree to electronic records themselves');
 -- the 4th hand-off of one place is refused [A]
@@ -171,9 +171,9 @@ select is((select string_agg(kind, ',' order by id) from signing_events where si
   'sent,handed_off,sent', 'a handed_off event and the new link''s sent event');
 -- the server issues Di's link; Di signs; then a signed signer cannot be replaced
 set local role service_role;
-select public.signing_issue_token((select a from fx), pg_temp.signer((select id from r2), 1), pg_temp.tok('tok-di'), now() + interval '30 days');
-select public.signing_consent((select a from fx), pg_temp.signer((select id from r2), 1), 2, sha256('disclosure'::bytea), null, null);
-select public.signing_complete((select a from fx), pg_temp.signer((select id from r2), 1), 'typed', 'Di Fox', null, null, null, null, date_trunc('second', now()), null,
+select public.signing_issue_token((select a from fx), pg_temp.signer((select id from r2), 1), (select x.email from public.signing_signers x where x.id = (pg_temp.signer((select id from r2), 1))), pg_temp.tok('tok-di'), now() + interval '30 days');
+select public.signing_consent((select a from fx), pg_temp.signer((select id from r2), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from r2), 1))), 2, sha256('disclosure'::bytea), null, null);
+select public.signing_complete((select a from fx), pg_temp.signer((select id from r2), 1), (select x.token_hash from public.signing_signers x where x.id = (pg_temp.signer((select id from r2), 1))), 'typed', 'Di Fox', null, null, null, null, date_trunc('second', now()), null,
                                pg_temp.tok('tok-cy'));
 reset role;
 select pg_temp.as((select m from fx));

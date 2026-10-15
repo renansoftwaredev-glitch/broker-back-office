@@ -45,7 +45,7 @@ begin
   v_request := public.signing_create((select a from fx), (select ann from fx), null, 'Service agreement', 'upload', (select ca from fx), sha256('orig'::bytea), 1,
                                      now() + interval '30 days', 3, true);
   reset role;
-  perform public.signing_issue_token((select a from fx), s.id, sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days') from signing_signers s where s.request_id = v_request;
+  perform public.signing_issue_token((select a from fx), s.id, (select x.email from public.signing_signers x where x.id = (s.id)), sha256(convert_to('tok-' || p_n, 'UTF8')), now() + interval '30 days') from signing_signers s where s.request_id = v_request;
   update signing_requests set sent_at = now() - interval '4 days' where id = v_request;
   -- Task 85a: reminders count from the signer's latest link (its sent event), so that is 4 days old too
   update signing_events e set at = now() - interval '4 days' from signing_signers s where s.request_id = v_request and e.signer_id = s.id and e.kind = 'sent';
@@ -130,11 +130,11 @@ select ok(pg_temp.due(4), '... and one when it has longer');
 
 -- (Task 85a: a paper request kills the link, so signer 5 is kept by id first)
 create temp table s5 as select id, request_id from signing_signers where id = pg_temp.signer(5);
-select public.signing_paper_requested((select a from fx), (select id from s5), null, null);
+select public.signing_paper_requested((select a from fx), (select id from s5), (select x.token_hash from public.signing_signers x where x.id = ((select id from s5))), null, null);
 select is((select link from notifications where engine_key = 'signing:' || (select request_id from s5) || ':paper'),
   '/clients/' || (select a from fx) || '/documents/' || (select request_id from s5),
   'the alert opens the request page');
-select ok(public.signing_event_note((select a from fx), (select id from s5), 'tamper_detected', null, null, null, (select m from fx)), 'a tamper found by a member is noted');
+select ok(public.signing_event_note((select a from fx), (select id from s5), (select x.token_hash from public.signing_signers x where x.id = ((select id from s5))), 'tamper_detected', null, null, null, (select m from fx)), 'a tamper found by a member is noted');
 select is((select actor_user_id from audit_log where action = 'signing.tamper_detected' and object_id = (select request_id from s5)::text),
   (select m from fx), '... and audited with that member');
 
