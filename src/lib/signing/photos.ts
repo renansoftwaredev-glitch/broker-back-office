@@ -8,8 +8,14 @@ import { sniffType } from "@/lib/vault/files";
 
 export const MAX_PHOTOS = 20; // [A] pages
 export const MAX_PHOTO_BYTES = 25 * 1024 * 1024; // [A] each, as chosen
-const PHOTO_EDGE = 2000; // [A] pixels on the long side: about 180 dpi on a Letter page
-const QUALITY = 0.8; // [A] JPEG quality
+// each photo's long side in pixels and its JPEG quality [A]: the first, about 180 dpi on a Letter page; then smaller, until the PDF fits
+export const PHOTO_STEPS: [number, number][] = [
+  [2000, 0.8],
+  [1600, 0.7],
+  [1300, 0.6],
+];
+export const PDF_BUDGET = Math.floor(9.5 * 1024 * 1024); // [A] under the 10 MB contract limit, with room to spare
+export const TOO_BIG = "These photos make a file over 10 MB. Choose fewer pages, or photos taken closer to the page.";
 const PAGE_MARGIN = 18; // points
 const NOT_PHOTO = "Choose JPG or PNG photos. For a PDF, use Or upload a PDF.";
 export const HEIC_WORDS =
@@ -76,11 +82,20 @@ export async function imagesToPdf(images: { jpeg: Uint8Array; width: number; hei
   return doc.save();
 }
 
-// One photo, upright and at most PHOTO_EDGE pixels long, re-encoded as a JPEG by a canvas.
-async function redraw(file: Blob): Promise<{ jpeg: Uint8Array; width: number; height: number }> {
+/** The first PDF within the budget, built at each step's size and quality in turn (fix round 1, I4); null when none fits. */
+export async function withinBudget(build: (edge: number, quality: number) => Promise<Uint8Array>, budget = PDF_BUDGET): Promise<Uint8Array | null> {
+  for (const [edge, quality] of PHOTO_STEPS) {
+    const bytes = await build(edge, quality);
+    if (bytes.length <= budget) return bytes;
+  }
+  return null;
+}
+
+// One photo, upright and at most `edge` pixels long, re-encoded as a JPEG by a canvas.
+async function redraw(file: Blob, edge: number, quality: number): Promise<{ jpeg: Uint8Array; width: number; height: number }> {
   const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   try {
-    const scale = Math.min(1, PHOTO_EDGE / Math.max(bitmap.width, bitmap.height));
+    const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
     const width = Math.max(1, Math.round(bitmap.width * scale));
     const height = Math.max(1, Math.round(bitmap.height * scale));
     const canvas = document.createElement("canvas");
@@ -91,7 +106,7 @@ async function redraw(file: Blob): Promise<{ jpeg: Uint8Array; width: number; he
     context.fillStyle = "#fff"; // a PNG's transparent parts print white
     context.fillRect(0, 0, width, height);
     context.drawImage(bitmap, 0, 0, width, height);
-    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", QUALITY));
+    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", quality));
     if (!blob) throw new Error("not encoded");
     return { jpeg: new Uint8Array(await blob.arrayBuffer()), width, height };
   } finally {
@@ -103,15 +118,22 @@ async function redraw(file: Blob): Promise<{ jpeg: Uint8Array; width: number; he
 export async function photosToPdf(files: File[], say: (status: string) => void): Promise<{ pdf: File } | { error: string }> {
   const problem = photoProblem(await Promise.all(files.map(async (f) => ({ size: f.size, head: new Uint8Array(await f.slice(0, 16).arrayBuffer()) }))));
   if (problem) return { error: problem };
-  const images: { jpeg: Uint8Array; width: number; height: number }[] = [];
-  for (const [i, file] of files.entries()) {
-    say(`Preparing photo ${i + 1} of ${files.length}…`);
-    try {
-      images.push(await redraw(file));
-    } catch {
-      return { error: `Photo ${i + 1} could not be read. Choose another photo of that page.` };
+  let unreadable: number | null = null;
+  const bytes = await withinBudget(async (edge, quality) => {
+    if (edge !== PHOTO_STEPS[0]![0]) say("Making the file smaller to fit…");
+    const images: { jpeg: Uint8Array; width: number; height: number }[] = [];
+    for (const [i, file] of files.entries()) {
+      if (edge === PHOTO_STEPS[0]![0]) say(`Preparing photo ${i + 1} of ${files.length}…`);
+      try {
+        images.push(await redraw(file, edge, quality));
+      } catch {
+        unreadable = i + 1;
+        return new Uint8Array(0); // stops here: the error below names the photo
+      }
     }
-  }
-  const bytes = await imagesToPdf(images);
+    return imagesToPdf(images);
+  });
+  if (unreadable !== null) return { error: `Photo ${unreadable} could not be read. Choose another photo of that page.` };
+  if (!bytes) return { error: TOO_BIG };
   return { pdf: new File([bytes as BlobPart], "photos.pdf", { type: "application/pdf" }) };
 }

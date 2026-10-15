@@ -1,7 +1,7 @@
-import { decodePDFRawStream, PDFArray, PDFDocument, type PDFRawStream } from "@pdfme/pdf-lib";
+import { decodePDFRawStream, PDFArray, PDFDocument, type PDFRawStream, StandardFonts } from "@pdfme/pdf-lib";
 import { expect, test } from "vitest";
 import { fieldsSchema } from "@/lib/signing/fields";
-import { type Run, writtenSchema } from "@/lib/signing/document";
+import { type Run, unprintable, writtenSchema } from "@/lib/signing/document";
 import { checkPdf, composePdf } from "@/lib/signing/pdf";
 
 // Task 88: a document written in the app is structured blocks (never HTML), rendered to a Letter PDF on the server, with its signing
@@ -135,4 +135,32 @@ test("the logo is drawn at the top of page 1 and pushes the text down", async ()
   const logo = await composePdf(doc([sign(1)]), { ...opts, logo: PNG_1x1 });
   expect(logo.fields[0]!.y).toBeGreaterThan(plain.fields[0]!.y);
   expect((await PDFDocument.load(logo.bytes)).getPage(0).node.Resources()?.toString()).toContain("XObject");
+});
+
+// fix round 1
+test("Minor 1: the characters that would print as ? are named, each once; accented Latin letters and curly quotes print", () => {
+  expect(unprintable("Café “ñ” ü — €5 • ok? Łódź ő 東京 ✓ Łódź")).toEqual(["Ł", "ź", "ő", "東", "京", "✓"]);
+  expect(unprintable("Plain words, café.")).toEqual([]);
+});
+
+test("Minor 2: a long clause in one run is kept; the line and run limits say what to do in plain words", () => {
+  expect(writtenSchema.safeParse({ blocks: [p({ text: "a".repeat(20_000) })] }).success).toBe(true);
+  expect(writtenSchema.safeParse({ blocks: [{ type: "paragraph", lines: Array.from({ length: 1001 }, () => []) }] }).error?.issues[0]?.message).toBe(
+    "Use 1,000 lines or fewer in one paragraph or list",
+  );
+  expect(writtenSchema.safeParse({ blocks: [{ type: "paragraph", lines: [Array.from({ length: 501 }, () => ({ text: "a" }))] }] }).error?.issues[0]?.message).toBe(
+    "Use fewer changes of style and fewer values on one line (500 at most)",
+  );
+});
+
+test("Minor 8: only a logo that cannot be read is blamed on the logo", async () => {
+  const broken = Uint8Array.from([...PNG_1x1.subarray(0, 33), 0, 0, 0, 0]); // the PNG's header, then nothing readable
+  await expect(composePdf(doc([sign(1)]), { ...opts, logo: broken })).rejects.toThrow("LOGO");
+  await expect(composePdf(doc(Array.from({ length: 101 }, () => ({ type: "page_break" }))), { ...opts, logo: PNG_1x1 })).rejects.toThrow("SG007");
+});
+
+test("Minor 9: two spaces before a value take the width of two, so the value's box starts where the drawn text ends", async () => {
+  const font = await (await PDFDocument.create()).embedFont(StandardFonts.Helvetica);
+  const { fields } = await composePdf(doc([p({ text: "Name:  " }, { merge: "contact.first_name" })]), opts);
+  expect(fields[0]!.x * 612).toBeCloseTo(72 + font.widthOfTextAtSize("Name:", 11) + 2 * font.widthOfTextAtSize(" ", 11), 3);
 });

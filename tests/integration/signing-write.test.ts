@@ -25,6 +25,7 @@ vi.mock("@/lib/connectors/email", () => ({
 import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
 import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
 import { previewWrittenDocument, saveSigningTemplate, sendFromTemplate } from "@/lib/actions/signing";
+import { signingContracts } from "@/lib/data/load";
 import { readSealed } from "@/lib/signing/store";
 import { scopedDb } from "@/lib/sync/scoped-db";
 
@@ -183,4 +184,44 @@ test("a written template is refused in words: a box for a signer it does not hav
   expect(await saveSigningTemplate({ ...base, content: { blocks: [{ type: "paragraph", lines: [[{ text: "SSN 123-45-6789" }]] }, ...content().blocks] } })).toMatchObject({ ok: false });
   session.client = staff.client;
   expect(await saveSigningTemplate({ ...base, content: content() })).toMatchObject({ ok: false, error: "Only owners and admins can do this." });
+});
+
+// fix round 1 (I2): a value the record does not have refuses the send in words that work for a written template
+test("a written template with the deal's name, sent from a contact with no deal, says how to fix it", async () => {
+  session.client = owner.client;
+  const saved = await saveSigningTemplate({
+    ...base,
+    name: "Deal plan",
+    roles: [roles[0]!],
+    content: { blocks: [{ type: "paragraph", lines: [[{ text: "Plan: " }, { merge: "opportunity.name" }]] }, { type: "field", kind: "signature", signer: 1, label: null, required: true }] },
+  });
+  if (!saved.ok) throw new Error(saved.error);
+  expect(await sendFromTemplate({ client_id: clientId, template_id: saved.data.template_id, contact_id: contactId, opportunity_id: null })).toMatchObject({
+    ok: false,
+    error: "This document fills in the deal name from the record, and the record has none. Add it to the record first (a deal's values need a send from that deal), or take that value out of the template.",
+  });
+});
+
+// fix round 1 (I3): written files are not saved contracts, and a refused save leaves no file behind
+test("the saved contracts leave out every written version, and a refused save removes the file it stored", async () => {
+  session.client = owner.client;
+  const files = async () => ok(await admin.from("vault_documents").select("id").eq("client_id", clientId), "list the files").length;
+  const saved = await saveSigningTemplate({ ...base, name: "Listed", content: content("One.") });
+  if (!saved.ok) throw new Error(saved.error);
+  const id = saved.data.template_id;
+  const first = (await template(id)).document_id;
+  const again = await saveSigningTemplate({ ...base, name: "Listed", template_id: id, content: content("Two.") });
+  expect(again.ok).toBe(true);
+  const second = (await template(id)).document_id;
+  const before = await files();
+  const refused = await saveSigningTemplate({ ...base, name: "Listed", template_id: id, content: { blocks: [{ type: "paragraph", lines: [[{ text: "SSN 123-45-", bold: true }, { text: "6789" }]] }, ...content().blocks] } });
+  expect(refused).toMatchObject({ ok: false, error: "Sensitive number: store it in the vault" });
+  expect(await files()).toBe(before);
+  expect((await template(id)).document_id).toBe(second);
+  const offered = (await signingContracts(owner.client as never, clientId, true, owner.id)).map((c) => c.id);
+  expect(offered).not.toContain(first);
+  expect(offered).not.toContain(second);
+  // both versions are listed as written files (the list the saved contracts leave out)
+  const written = ok(await admin.from("signing_written_files").select("document_id").eq("client_id", clientId), "read the written files").map((w) => w.document_id);
+  expect(written).toEqual(expect.arrayContaining([first, second]));
 });

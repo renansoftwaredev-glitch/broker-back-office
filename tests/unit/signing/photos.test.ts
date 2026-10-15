@@ -1,7 +1,7 @@
 import { PDFDocument } from "@pdfme/pdf-lib";
 import { expect, test } from "vitest";
 import { checkPdf } from "@/lib/signing/pdf";
-import { imagesToPdf, letterFit, photoProblem, stripJpegMetadata } from "@/lib/signing/photos";
+import { imagesToPdf, letterFit, PDF_BUDGET, PHOTO_STEPS, photoProblem, stripJpegMetadata, TOO_BIG, withinBudget } from "@/lib/signing/photos";
 
 // Task 88: photos or scans of a document's pages, made into one PDF in the browser. A 16 x 8 JPEG (ffmpeg's, with its own COM segment
 // naming the encoder), and the same with an EXIF block holding a "GPS" marker in front of it.
@@ -70,4 +70,20 @@ test("the photos become one PDF, a page each, in order, with no metadata, passin
   expect(doc.getPages().map((page) => [page.getWidth(), page.getHeight()])).toEqual([[792, 612], [612, 792]]);
   expect(latin(bytes)).not.toMatch(/GPSLatitude|secret|Lavc|pdf-lib|pdfme/i);
   expect(doc.getProducer()).toBeUndefined();
+});
+
+// fix round 1 (I4): 20 phone photos can pass 10 MB at the first size; the PDF is made again smaller, step by step, within about 9.5 MB [A]
+test("the photos' PDF is made smaller until it fits the budget, and says so in words when it cannot", async () => {
+  expect(PDF_BUDGET).toBeLessThan(10 * 1024 * 1024);
+  expect(PHOTO_STEPS.map(([edge]) => edge)).toEqual([...PHOTO_STEPS.map(([edge]) => edge)].sort((a, b) => b - a));
+  const tried: [number, number][] = [];
+  const sizes = [PDF_BUDGET + 1, PDF_BUDGET, 10];
+  const fits = await withinBudget(async (edge, quality) => {
+    tried.push([edge, quality]);
+    return new Uint8Array(sizes[tried.length - 1]!);
+  });
+  expect(fits?.length).toBe(PDF_BUDGET);
+  expect(tried).toEqual(PHOTO_STEPS.slice(0, 2));
+  expect(await withinBudget(async () => new Uint8Array(PDF_BUDGET + 1))).toBeNull();
+  expect(TOO_BIG).toBe("These photos make a file over 10 MB. Choose fewer pages, or photos taken closer to the page.");
 });

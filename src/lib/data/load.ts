@@ -192,7 +192,11 @@ export async function signingContracts(
   // only PDFs (Task 84b re-review B2): a contract may also be a drawn signature (image/png, Task 85a) or another file
   let query = supabase.from("vault_documents").select("id, file_name").match({ client_id: clientId, class: "contract", status: "stored", source: "staff", mime: "application/pdf" });
   if (!vault) query = query.eq("uploaded_by", userId).gt("created_at", new Date(Date.now() - 86_400_000).toISOString());
-  const found = rows(await query.order("id", { ascending: false }).limit(50), "load the saved contracts");
+  const listed = rows(await query.order("id", { ascending: false }).limit(50), "load the saved contracts");
+  if (listed.length === 0) return listed;
+  // Task 88 fix round 1 (I3): a file rendered from a written template (any version) is that template's, never a saved contract
+  const written = rows(await supabase.from("signing_written_files").select("document_id").eq("client_id", clientId).in("document_id", listed.map((d) => d.id)), "load the written files");
+  const found = listed.filter((d) => !written.some((w) => w.document_id === d.id));
   if (vault || found.length === 0) return found;
   // fix round 1 (M7): without the vault power, only an upload no request uses yet can be sent
   const used = rows(await supabase.from("signing_requests").select("original_document_id").eq("client_id", clientId).in("original_document_id", found.map((d) => d.id)), "load the sent contracts");

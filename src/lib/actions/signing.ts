@@ -9,7 +9,7 @@ import { type Field, fieldsSchema, missingPrefill, prefillValues, signersWithout
 import { checkPdf, checkPng, composePdf, type StampField, stampSigned, textToPdf } from "@/lib/signing/pdf";
 import { MAX_LOGO_BYTES, type WrittenDocument, writtenSchema } from "@/lib/signing/document";
 import { MAX_SIGNERS, type Roles, rolesSchema } from "@/lib/signing/signers";
-import { bytea, putSealed, readSealed, sha256Hex } from "@/lib/signing/store";
+import { bytea, putSealed, readSealed, removeStored, sha256Hex } from "@/lib/signing/store";
 import { DOCUMENT_KINDS, type DocumentKind, neededTemplate, STARTER_KINDS, type StarterKind, starterDocument } from "@/lib/partners/documents";
 import type { Json } from "@/lib/database.types";
 import { TIME_OF_DAY } from "@/lib/automation/definition";
@@ -307,7 +307,8 @@ export async function startInPerson(input: { client_id: number; signer_id: numbe
 // ---------------------------------------------------------------- fields and templates (Task 85b)
 
 const TEMPLATE_GONE = "This template was archived or no longer exists. Choose another one.";
-const PREFILL_MISSING = "Add the values this document fills in from the record (the contact, the deal, the business) first, or make those fields optional.";
+const PREFILL_MISSING =
+  "This document fills in values from the record (the contact, the deal, the business) that the record does not have. Add them to the record first (a deal's values need a send from that deal), or take those values out of the template.";
 const TEMPLATE_CHANGED = "This template's document changed since it was saved. Ask an owner or admin to save the template again.";
 
 // The database's refusals of a send, in words (the codes CODE_MESSAGES has words for go through dbFailure).
@@ -382,7 +383,12 @@ async function checkPrefill(
   const values = prefillValues(fields, ctx);
   const missing = missingPrefill(fields, values);
   if (missing.length > 0) {
-    throw fail(`Add the ${missing.map((key) => PLACEHOLDERS[key]?.label.toLowerCase() ?? key).join(", ")} to the record first, or make that field optional.`);
+    // fix round 1 (I2): a written template's values cannot be made optional, so the words name the two fixes that always work
+    const one = missing.length === 1;
+    const names = missing.map((key) => PLACEHOLDERS[key]?.label.toLowerCase() ?? key).join(", ");
+    throw fail(
+      `This document fills in the ${names} from the record, and the record has none. Add ${one ? "it" : "them"} to the record first (a deal's values need a send from that deal), or take ${one ? "that value" : "those values"} out of the template.`,
+    );
   }
 }
 
@@ -429,7 +435,7 @@ async function compose(content: WrittenDocument, title: string, business: string
     composed = await composePdf(content, { title, business, roles, logo });
   } catch (caught) {
     if (caught instanceof RangeError) throw fail(message("SG007"));
-    if (logo) throw fail(UNREADABLE_LOGO);
+    if (caught instanceof Error && caught.message === "LOGO") throw fail(UNREADABLE_LOGO);
     throw caught;
   }
   const fields = fieldsSchema.safeParse(composed.fields);
@@ -475,10 +481,12 @@ export async function saveSigningTemplate(input: z.input<typeof templateSchema>)
     await dryRun(bytes, data.title, client, fields);
     // a written document is stored as the template's contract, unless it is the very file the template already has (same version)
     let documentId = data.document_id!;
+    let stored: number | null = null; // a file stored for this save only (fix round 1, I3: removed if the save is refused)
     if (data.content) {
       const same = data.template_id ? await currentFile(supabase, data.client_id, data.template_id, sha256Hex(bytes)) : null;
       // a template's file belongs to no contact or deal (the generated type cannot say a bigint argument may be null)
-      documentId = same ?? (await storeText(supabase, admin, { client_id: data.client_id, contact_id: null as unknown as number, opportunity_id: null }, bytes));
+      if (same === null) stored = await storeText(supabase, admin, { client_id: data.client_id, contact_id: null as unknown as number, opportunity_id: null }, bytes);
+      documentId = same ?? stored!;
     }
     const { data: id, error } = await supabase.rpc("signing_template_save", {
       p_client_id: data.client_id,
@@ -496,6 +504,7 @@ export async function saveSigningTemplate(input: z.input<typeof templateSchema>)
       // Task 88: the written content and its logo, or none (an uploaded PDF: any written content is removed)
       ...(data.content && { p_content: data.content as Json, ...(logo && { p_logo: bytea(logo) }) }),
     });
+    if ((error || id === null) && stored !== null) await removeStored(scopedDb(admin, data.client_id), admin, stored);
     if (error?.code === "42501") throw fail(data.template_id ? TEMPLATE_GONE : "Only owners and admins can save templates.");
     if (error || id === null) throw dbFailure(error ?? {}, "save the template");
     return { ok: true, data: { template_id: id } };

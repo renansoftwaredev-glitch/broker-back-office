@@ -70,6 +70,22 @@ export async function removeSigned(db: ScopedDb, admin: SupabaseClient<Database>
   if (paths.length > 0) await admin.storage.from("vault").remove(paths);
 }
 
+/**
+ * Removes a contract file the server stored for a template save that was then refused (Task 88 fix round 1, I3): its row (its key goes with
+ * it) and its object, so it is never offered as a saved contract. A failure here is logged by code and never hides the refusal itself.
+ */
+export async function removeStored(db: ScopedDb, admin: SupabaseClient<Database>, docId: number): Promise<void> {
+  try {
+    const { data, error } = await db.delete("vault_documents").eq("id", docId).eq("source", "staff").eq("class", "contract").select("storage_path");
+    if (error) throw failure("remove an unused contract", error.code);
+    const paths = ((data ?? []) as { storage_path: string }[]).map((d) => d.storage_path);
+    for (const path of paths) checkPath(Number(path.split("/")[0]), path);
+    if (paths.length > 0) await admin.storage.from("vault").remove(paths);
+  } catch (caught) {
+    console.error("unused contract not removed", { code: (caught as { code?: unknown }).code ?? "UNKNOWN", docId });
+  }
+}
+
 /** Puts a sealed file at its vault path (the path's client folder is checked first). */
 export async function putSealed(admin: SupabaseClient<Database>, path: string, sealed: Uint8Array) {
   checkPath(Number(path.split("/")[0]), path);

@@ -1,6 +1,8 @@
 import { degrees, PDFArray, PDFDict, PDFDocument, type PDFFont, type PDFImage, PDFName, type PDFPage, rgb, StandardFonts } from "@pdfme/pdf-lib";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
-import { type Run, type TextBlockType, type WRITE_FIELD_KINDS, type WrittenDocument } from "./document";
+import { type Run, type TextBlockType, type WRITE_FIELD_KINDS, type WrittenDocument, winAnsi } from "./document";
+
+export { winAnsi }; // in document.ts since Task 88 fix round 1 (the writer warns about characters the PDF cannot print)
 import { FIELD_WORDS, fieldName, type FieldKind, type PrefillKey } from "./fields";
 
 // The signing PDFs (Task 84a), pure so the routes, the send action and the tests share them: checking an uploaded PDF before it is sent,
@@ -15,19 +17,6 @@ export const CERTIFICATE_EVENTS = 50; // [A]
 const LOAD = { updateMetadata: false, throwOnInvalidObject: true } as const;
 
 // ---------------------------------------------------------------- text the standard fonts can print
-
-// Windows-1252's characters between 0x80 and 0x9F.
-const WIN_ANSI_EXTRA = new Set("€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ");
-// Spaces of other widths (Intl puts U+202F before "PM") print as a plain space.
-const SPACES = /[ -   　]/g;
-
-/** The text with every character the standard fonts cannot encode replaced by "?" (I7); line breaks and controls too. */
-export function winAnsi(text: string): string {
-  return Array.from(text.replace(SPACES, " "), (c) => {
-    const n = c.codePointAt(0)!;
-    return (n >= 0x20 && n <= 0x7e) || (n >= 0xa0 && n <= 0xff) || WIN_ANSI_EXTRA.has(c) ? c : "?";
-  }).join("");
-}
 
 // ---------------------------------------------------------------- checking an upload
 
@@ -166,16 +155,17 @@ const STYLE: Record<TextBlockType, { size: number; before: number; after: number
 const LOGO_MAX: [number, number] = [216, 54]; // [A] points
 
 type Fonts = { regular: PDFFont; bold: PDFFont; italic: PDFFont; boldItalic: PDFFont };
-type Piece = { word: string; font: PDFFont; width: number } | { merge: PrefillKey; width: number } | { gap: true; width: number };
+type Piece = { word: string; font: PDFFont; width: number } | { merge: PrefillKey; width: number } | { gap: string; width: number };
 
 // A line's runs as unbreakable units (the pieces between spaces, so "**bo**ld" or a value and its comma stay together), each with the
 // width of the space before it.
-function units(runs: Run[], fonts: Fonts, size: number): { space: number; pieces: Piece[] }[] {
-  const out: { space: number; pieces: Piece[] }[] = [];
+function units(runs: Run[], fonts: Fonts, size: number): { space: number; gap: string; pieces: Piece[] }[] {
+  const out: { space: number; gap: string; pieces: Piece[] }[] = [];
   let space = 0;
+  let gap = "";
   let current: Piece[] | null = null;
   const push = (piece: Piece) => {
-    if (!current) out.push({ space, pieces: (current = []) });
+    if (!current) out.push({ space, gap, pieces: (current = []) });
     current.push(piece);
   };
   for (const r of runs) {
@@ -189,6 +179,7 @@ function units(runs: Run[], fonts: Fonts, size: number): { space: number; pieces
       if (part.startsWith(" ")) {
         current = null;
         space = font.widthOfTextAtSize(part, size);
+        gap = part; // drawn as typed (fix round 1, Minor 9): two spaces take the width of two
       } else push({ word: part, font, width: font.widthOfTextAtSize(part, size) });
     }
   }
@@ -196,7 +187,7 @@ function units(runs: Run[], fonts: Fonts, size: number): { space: number; pieces
 }
 
 // The units laid out in lines no wider than `width`: greedy; a unit too wide for a line of its own is cut by character.
-function layout(list: { space: number; pieces: Piece[] }[], width: number, size: number): Piece[][] {
+function layout(list: { space: number; gap: string; pieces: Piece[] }[], width: number, size: number): Piece[][] {
   const lines: Piece[][] = [];
   let line: Piece[] = [];
   let used = 0;
@@ -210,7 +201,7 @@ function layout(list: { space: number; pieces: Piece[] }[], width: number, size:
     if (line.length > 0 && used + unit.space + total > width) flush();
     if (line.length > 0) {
       used += unit.space;
-      line.push({ gap: true, width: unit.space });
+      line.push({ gap: unit.gap, width: unit.space });
     }
     for (const piece of unit.pieces) {
       if (!("word" in piece) || used + piece.width <= width) {
@@ -287,7 +278,9 @@ export async function composePdf(
   const grey = rgb(0.45, 0.45, 0.45);
 
   if (logo) {
-    const image = await doc.embedPng(logo);
+    const image = await doc.embedPng(logo).catch(() => {
+      throw new Error("LOGO"); // only a logo that cannot be read is blamed on the logo (fix round 1, Minor 8)
+    });
     const scale = Math.min(LOGO_MAX[0] / image.width, LOGO_MAX[1] / image.height, 1);
     const height = image.height * scale;
     page.drawImage(image, { x: MARGIN, y: y - height, width: image.width * scale, height });
@@ -341,7 +334,7 @@ export async function composePdf(
             if (run && run.font !== piece.font) flush();
             run ??= { text: "", font: piece.font, x };
             run.text += piece.word;
-          } else if (run) run.text += " ";
+          } else if (run) run.text += piece.gap;
           x += piece.width;
         }
         flush();
