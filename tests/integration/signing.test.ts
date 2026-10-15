@@ -2,7 +2,7 @@
 // contract through the vault's own actions and sends it; the email goes to a fake sender (the client's email settings point at a connected
 // Gmail account that is never called); the signer link's routes are called as a browser calls them.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { PDFDocument, PDFName, PDFNumber } from "@pdfme/pdf-lib";
+import { PDFDocument, PDFName, PDFNumber, PDFString } from "@pdfme/pdf-lib";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { fromBase64, seal } from "@/lib/vault/crypto";
 import { documentContext } from "@/lib/vault/files";
@@ -318,6 +318,15 @@ test("a PDF that cannot be prepared for signing is refused when it is sent", asy
   const before = ok(await admin.from("signing_requests").select("id", { count: "exact", head: false }).eq("client_id", clientId), "count the requests").length;
   expect(await send(broken.id)).toEqual({ ok: false, error: "This PDF could not be prepared for signing. Print it to PDF first, then upload it again." });
   expect(ok(await admin.from("signing_requests").select("id").eq("client_id", clientId), "count the requests").length).toBe(before);
+});
+
+// Task 92-2 (C71): the signer's browser shows the original, so a PDF that runs a script when it opens is refused when it is sent, in words.
+test("a PDF with a script is refused when it is sent", async () => {
+  const doc = await PDFDocument.create();
+  doc.addPage();
+  doc.catalog.set(PDFName.of("OpenAction"), doc.context.obj({ S: "JavaScript", JS: PDFString.of("app.alert(1)") }));
+  const scripted = await upload(await doc.save());
+  expect(await send(scripted.id)).toEqual({ ok: false, error: "This PDF has scripts, actions or attached files. Print it to PDF first, then upload it again." });
 });
 
 // Review C1: only the server issues a link; a member's own session cannot set a token hash on a signer.

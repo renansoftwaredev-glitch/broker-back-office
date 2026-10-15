@@ -1,13 +1,37 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import nextConfig from "../../next.config";
+
+// Task 92-2 (C10): one Content-Security-Policy for every page. Scripts, styles, fonts, workers and frames come from the app itself (inline
+// is allowed: Next writes inline scripts and React inline styles, and no nonce is used, so pages stay static where they can); images may
+// be data:, blob: or https: (a business's logo); fetches go to the app and to Supabase (sign-in, signed file links); no plugins, no other
+// <base>; never framed by another site. `next dev` also needs 'unsafe-eval' (React's dev tools); a production build never sends it.
+const policy = (ancestors: string, dev = false, supabase = "") =>
+  [
+    "default-src 'self'",
+    `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data:",
+    `connect-src 'self'${supabase}`,
+    "frame-src 'self' blob:",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    `frame-ancestors ${ancestors}`,
+  ].join("; ");
 
 // F5: `next dev` overrides Cache-Control, so the e2e cannot see "private"; this checks the config, and docs/go-live.md checks production.
 const PRIVATE = [
   { key: "X-Robots-Tag", value: "noindex, nofollow" },
   { key: "Referrer-Policy", value: "no-referrer" },
   { key: "Cache-Control", value: "private, no-store" },
-  { key: "Content-Security-Policy", value: "frame-ancestors 'none'" }, // no framing: no clickjacked consent
+  { key: "Content-Security-Policy", value: policy("'none'") }, // no framing: no clickjacked consent
   { key: "X-Frame-Options", value: "DENY" }, // the same, for browsers that predate frame-ancestors
+];
+// Every other page and route (Task 92-2, C09 and C10): the policy, and never framed.
+const APP = [
+  { key: "Content-Security-Policy", value: policy("'none'") },
+  { key: "X-Frame-Options", value: "DENY" },
 ];
 
 // The signer's PDF: shown in the signer page's own frame, so frame-ancestors 'self'; never sniffed. Its Content-Type and Content-Disposition
@@ -23,6 +47,7 @@ const SIGNING_DOCUMENT = [
 
 test("the /p/, /d/, /s/, /i/, /e/, /partners/ and /c/ routes send the privacy and no-framing headers, no x-powered-by, and dev logs no server-function arguments", async () => {
   expect(await nextConfig.headers!()).toEqual([
+    { source: "/:path*", headers: APP }, // first: a later rule's header of the same name wins (the link rules below)
     { source: "/p/:token", headers: PRIVATE },
     { source: "/d/:path*", headers: PRIVATE }, // the document link page and its routes (Funding Task 12)
     { source: "/s/:token", headers: PRIVATE }, // the signer page (Task 84a, I1)
@@ -36,4 +61,17 @@ test("the /p/, /d/, /s/, /i/, /e/, /partners/ and /c/ routes send the privacy an
   ]);
   expect(nextConfig.poweredByHeader).toBe(false);
   expect(nextConfig.logging).toMatchObject({ serverFunctions: false }); // F25: recordProposalView(token) would print the token
+});
+
+test("next dev allows eval for React's dev tools, and fetches may go to Supabase's own address", async () => {
+  vi.resetModules();
+  vi.stubEnv("NODE_ENV", "development");
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:56321/");
+  try {
+    const { default: config } = await import("../../next.config"); // evaluated again after resetModules
+    const [app] = await config.headers!();
+    expect(app!.headers[0]).toEqual({ key: "Content-Security-Policy", value: policy("'none'", true, " http://127.0.0.1:56321") });
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

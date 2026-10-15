@@ -244,6 +244,30 @@ test("the pay page makes a fresh hosted token at click time and contains no card
   expect(anet.requests.length).toBe(calls);
 });
 
+// Task 92-2 (C04, T41 review C5): each click asks Authorize.net with the client's keys, so one link gets at most 5 clicks a minute; the 6th
+// is answered with words and a Retry-After, and Authorize.net is not asked. Another link is not slowed by it, and a minute later it works.
+test("a pay link takes at most 5 clicks a minute, and the 6th never reaches Authorize.net", async () => {
+  const s = await shop("Anet pay limit");
+  const link = await payable(s, 5_000);
+  const other = await payable(s, 6_000);
+  for (let i = 0; i < 5; i += 1) expect((await pageOf(link.token, "POST")).status, `click ${i + 1}`).toBe(200);
+  const sixth = await pageOf(link.token, "POST");
+  expect(sixth.status).toBe(429);
+  expect(sixth.headers.get("retry-after")).toBe("60");
+  expect(sixth.headers.get("cache-control")).toBe("no-store");
+  expect(sixth.html).toContain("<h1>Too many tries.</h1>");
+  expect(sixth.html).not.toContain("<form");
+  expect(apiCalls(s.account, "getHostedPaymentPageRequest")).toHaveLength(5);
+  expect((await pageOf(link.token)).status).toBe(200); // the page itself still shows (a GET asks Authorize.net nothing)
+  expect((await pageOf(other.token, "POST")).status).toBe(200);
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61_000 });
+  try {
+    expect((await pageOf(link.token, "POST")).status).toBe(200);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 test("a signed payment is re-fetched, recorded once on our own reference, and pays the invoice and wins the deal", async () => {
   const s = await shop("Anet paid");
   const ana = await contact(s.c);

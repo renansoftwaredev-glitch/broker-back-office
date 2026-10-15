@@ -108,7 +108,7 @@ test("the signer page and the document carry their header sets", async ({ reques
   expect(pageHeaders["x-robots-tag"]).toBe("noindex, nofollow");
   expect(pageHeaders["referrer-policy"]).toBe("no-referrer");
   expect(pageHeaders["cache-control"]).toMatch(/no-store/); // dev cannot send "private" (F5); the unit test covers it
-  expect(pageHeaders["content-security-policy"]).toBe("frame-ancestors 'none'");
+  expect(pageHeaders["content-security-policy"]).toMatch(/^default-src 'self'; .*; frame-ancestors 'none'$/); // the app's policy, never framed (Task 92-2)
   expect(pageHeaders["x-frame-options"]).toBe("DENY");
   const document = await request.get(`/s/${token}/document`);
   expect(document.status()).toBe(200);

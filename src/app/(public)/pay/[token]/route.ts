@@ -2,6 +2,8 @@ import { appUrl } from "@/lib/app-url";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { formatMoney } from "@/lib/money";
 import { anetCredentials, anetFormUrl, hostedPageToken, readPayToken } from "@/lib/payments/providers/authorizenet";
+import { tokenHash } from "@/lib/proposals/token";
+import { perMinute } from "@/lib/rate-limit";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 
@@ -13,7 +15,8 @@ import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 //   GET   the business, what it is for, the amount due and one "Pay" button. With ?done (Authorize.net's Continue button, row 5) it
 //         thanks the customer and says the payment is being confirmed: it never marks anything paid (the signed webhook does).
 //   POST  the button: a fresh hosted page token at click time for the amount still due, and a form that posts it to Authorize.net's
-//         page (sent at once by a one-line script; the button does it without JavaScript). Nothing is written.
+//         page (sent at once by a one-line script; the button does it without JavaScript). Nothing is written. Each click asks
+//         Authorize.net with the client's keys, so a link takes at most PAY_LIMIT clicks a minute (Task 92-2, C04); more get 429 words.
 // An invoice that is not open (a draft, void, a client in Deleted) or a token that does not read gets the same 404 words; a paid one says
 // so. Every answer is no-store, noindex, never framed and sends no referrer; logs carry a code and the client's id only, never the token.
 
@@ -50,6 +53,15 @@ const page = (status: number, title: string, main: string, script = "") =>
 `,
     { status, headers: { ...HEADERS, "Content-Type": "text/html; charset=utf-8" } },
   );
+
+// At most PAY_LIMIT clicks a minute per link, counted before anything is read (keyed by the token's hash, never the token).
+const PAY_LIMIT = 5;
+const clicks = perMinute(PAY_LIMIT);
+const tooMany = () => {
+  const answer = page(429, "Too many tries", "<h1>Too many tries.</h1><p>Wait a minute, then open the payment link again.</p>");
+  answer.headers.set("Retry-After", "60");
+  return answer;
+};
 
 const gone = () => page(404, "Link not active", "<h1>This payment link is no longer active.</h1>");
 const failed = (code: string, clientId?: number) => {
@@ -115,7 +127,9 @@ ${what ? `<p>${escape(what)}</p>` : ""}<p>Amount due: <strong>${amount}</strong>
 export async function POST(_request: Request, { params }: RouteContext<"/pay/[token]">) {
   let clientId: number | undefined;
   try {
-    const found = await lookup((await params).token);
+    const token = (await params).token;
+    if (clicks(tokenHash(token))) return tooMany();
+    const found = await lookup(token);
     if (!found) return gone();
     clientId = found.clientId;
     const { invoice, business, db } = found;

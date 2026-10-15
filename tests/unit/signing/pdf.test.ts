@@ -109,6 +109,49 @@ test("a PDF with notes, stamps, drawings or layers is refused (SG007): print it 
   expect(await checkPdf(layers)).toEqual({ error: "SG007", markup: true });
 });
 
+// Task 92-2 (C71, T88 review m6): the signer sees the original in the browser's own PDF viewer, so a PDF that runs a script or an action,
+// or carries an attached file, is refused, wherever it hides it (the catalog, a page, an annotation, a form field, the name tree). The way out
+// is the same as for markup: print it to PDF first. Opening at a page (a destination, or a GoTo action) and web links stay allowed.
+const script = (doc: PDFDocument) => doc.context.obj({ S: "JavaScript", JS: PDFString.of("app.alert(1)") });
+const ACTIVE: [string, (doc: PDFDocument) => void][] = [
+  ["a script when it opens", (doc) => doc.catalog.set(PDFName.of("OpenAction"), script(doc))],
+  ["a script when it opens, held by reference", (doc) => doc.catalog.set(PDFName.of("OpenAction"), doc.context.register(script(doc)))],
+  ["a program to launch when it opens", (doc) => doc.catalog.set(PDFName.of("OpenAction"), doc.context.obj({ S: "Launch", F: PDFString.of("calc.exe") }))],
+  ["document actions", (doc) => doc.catalog.set(PDFName.of("AA"), doc.context.obj({ WC: script(doc) }))],
+  ["page actions", (doc) => doc.getPage(0).node.set(PDFName.of("AA"), doc.context.obj({ O: script(doc) }))],
+  ["named scripts", (doc) => doc.catalog.set(PDFName.of("Names"), doc.context.obj({ JavaScript: { Names: [PDFString.of("x"), doc.context.register(script(doc))] } }))],
+  ["attached files", (doc) => void doc.attach(new TextEncoder().encode("secret"), "a.txt", { mimeType: "text/plain" })],
+  ["a link that runs a script", (doc) => link(doc, { A: script(doc) })],
+  ["a link that submits a form", (doc) => link(doc, { A: doc.context.obj({ S: "SubmitForm", F: PDFString.of("https://example.test") }) })],
+  ["a link that opens another file", (doc) => link(doc, { A: doc.context.obj({ S: "GoToR", F: PDFString.of("other.pdf"), D: [0, PDFName.of("Fit")] }) })],
+  ["a form field with a script", (doc) => {
+    const field = doc.getForm().createTextField("total");
+    field.addToPage(doc.getPage(0), { x: 72, y: 600 });
+    field.acroField.dict.set(PDFName.of("AA"), doc.context.obj({ K: script(doc) }));
+  }],
+];
+function link(doc: PDFDocument, extra: Record<string, unknown>) {
+  const annot = doc.context.register(doc.context.obj({ Type: "Annot", Subtype: "Link", Rect: [72, 500, 200, 520], ...extra } as never));
+  doc.getPage(0).node.set(PDFName.of("Annots"), doc.context.obj([annot]));
+}
+
+test.each(ACTIVE)("a PDF with %s is refused (SG007): print it to PDF first", async (_, build) => {
+  expect(await checkPdf(await pdf(1, build))).toEqual({ error: "SG007", active: true });
+});
+
+test("a PDF that opens at a page, links to a web page, a page or a destination, or has a plain fill-in field, is allowed", async () => {
+  const allowed: ((doc: PDFDocument) => void)[] = [
+    (doc) => doc.catalog.set(PDFName.of("OpenAction"), doc.context.obj([doc.getPage(0).ref, PDFName.of("Fit")])),
+    (doc) => doc.catalog.set(PDFName.of("OpenAction"), doc.context.obj({ S: "GoTo", D: [doc.getPage(0).ref, PDFName.of("Fit")] })),
+    (doc) => link(doc, { A: doc.context.obj({ S: "URI", URI: PDFString.of("https://example.test") }) }),
+    (doc) => link(doc, { A: doc.context.obj({ S: "GoTo", D: [doc.getPage(0).ref, PDFName.of("Fit")] }) }),
+    (doc) => link(doc, { Dest: [doc.getPage(0).ref, PDFName.of("Fit")] }),
+    (doc) => doc.catalog.set(PDFName.of("Names"), doc.context.obj({ Dests: { Names: [] } })),
+    (doc) => doc.getForm().createTextField("name").addToPage(doc.getPage(0), { x: 72, y: 600 }), // a plain fill-in field
+  ];
+  for (const [i, build] of allowed.entries()) expect(await checkPdf(await pdf(1, build)), String(i)).toEqual({ pages: 1 });
+});
+
 test("text becomes a wrapped, paged PDF", async () => {
   const short = await PDFDocument.load(await textToPdf("Terms", "One short line.", "Bright Plumbing"));
   expect(short.getPageCount()).toBe(1);

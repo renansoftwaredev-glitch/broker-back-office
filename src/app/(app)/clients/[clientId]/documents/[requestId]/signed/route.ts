@@ -1,4 +1,5 @@
 import { DbError } from "@/lib/automation/errors";
+import { fromAnotherSite } from "@/lib/fetch-site";
 import { openSealed, sha256Hex } from "@/lib/signing/store";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -25,7 +26,9 @@ const REFUSED: Record<string, [number, string]> = {
 };
 type Opened = { ok: false; code: string } | { ok: true; storage_path: string; wrapped_key: string; kek_version: string };
 
-export async function GET(_request: Request, { params }: RouteContext<"/clients/[clientId]/documents/[requestId]/signed">) {
+export async function GET(fetched: Request, { params }: RouteContext<"/clients/[clientId]/documents/[requestId]/signed">) {
+  const refused = fromAnotherSite(fetched);
+  if (refused) return refused;
   const { clientId: client, requestId: request } = await params;
   if (!ID.test(client) || !ID.test(request)) return notFound();
   const clientId = Number(client);

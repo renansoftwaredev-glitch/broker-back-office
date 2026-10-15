@@ -1,4 +1,4 @@
-import { degrees, PDFArray, PDFDict, PDFDocument, type PDFFont, type PDFImage, PDFName, type PDFPage, rgb, StandardFonts } from "@pdfme/pdf-lib";
+import { degrees, PDFArray, PDFDict, PDFDocument, type PDFFont, type PDFImage, PDFName, type PDFObject, type PDFPage, PDFStream, rgb, StandardFonts } from "@pdfme/pdf-lib";
 import { PLACEHOLDERS } from "@/lib/automation/placeholders";
 import { type Run, type TextBlockType, type WRITE_FIELD_KINDS, type WrittenDocument, winAnsi } from "./document";
 
@@ -38,11 +38,34 @@ function hasMarkup(doc: PDFDocument): boolean {
   });
 }
 
+// Script, actions and attached files (Task 92-2, C71; T88 review m6): the signer sees the original in the browser's own PDF viewer, so a PDF
+// that would run something there is refused, wherever it keeps it. Every object is read, and each one's direct values (a reference is read
+// as its own object): additional actions (AA), a script (JS, the JavaScript name tree), an attached file (the EmbeddedFiles name tree, a
+// file spec's EF, an EmbeddedFile stream), or an action that runs, launches, submits, imports or opens another file. Opening at a page (a
+// destination or a GoTo action), web links (URI) and links to a page stay.
+const ACTIVE_KEYS = ["AA", "JS", "JavaScript", "EmbeddedFiles", "EF"].map((key) => PDFName.of(key));
+const ACTIVE_ACTIONS = new Set(["/JavaScript", "/Launch", "/SubmitForm", "/ImportData", "/GoToR", "/GoToE", "/RichMediaExecute"]);
+
+function hasActiveContent(doc: PDFDocument): boolean {
+  const open = doc.catalog.lookup(PDFName.of("OpenAction"));
+  if (open instanceof PDFDict && String(open.get(PDFName.of("S"))) !== "/GoTo") return true; // only "open at a page" when it opens
+  const active = (value: PDFObject | undefined): boolean => {
+    if (value instanceof PDFArray) return value.asArray().some(active);
+    const dict = value instanceof PDFStream ? value.dict : value instanceof PDFDict ? value : null;
+    if (!dict) return false;
+    if (ACTIVE_KEYS.some((key) => dict.has(key)) || ACTIVE_ACTIONS.has(String(dict.get(PDFName.of("S"))))) return true;
+    if (String(dict.get(PDFName.of("Type"))) === "/EmbeddedFile") return true;
+    return dict.values().some(active);
+  };
+  return doc.context.enumerateIndirectObjects().some(([, object]) => active(object));
+}
+
 /**
- * A PDF that can be sent for signing: under 10 MB, 1 to 100 pages, readable, not encrypted, not an XFA form (I8). `markup`: it carries notes,
- * stamps, drawings or layers the signed copy would not keep (the sender prints it to PDF first).
+ * A PDF that can be sent for signing: under 10 MB, 1 to 100 pages, readable, not encrypted, not an XFA form (I8). `active`: it holds a
+ * script, an action or an attached file (C71); `markup`: notes, stamps, drawings or layers the signed copy would not keep. For both, the
+ * sender prints it to PDF first.
  */
-export async function checkPdf(bytes: Uint8Array): Promise<{ pages: number } | { error: "SG007"; markup?: true }> {
+export async function checkPdf(bytes: Uint8Array): Promise<{ pages: number } | { error: "SG007"; markup?: true; active?: true }> {
   const refused = { error: "SG007" } as const;
   if (bytes.length > MAX_PDF_BYTES || new TextDecoder().decode(bytes.subarray(0, 5)) !== "%PDF-") return refused;
   try {
@@ -51,6 +74,7 @@ export async function checkPdf(bytes: Uint8Array): Promise<{ pages: number } | {
     // read from the catalog: getForm() would quietly drop an XFA form instead of saying it is there
     const xfa = doc.catalog.lookupMaybe(PDFName.of("AcroForm"), PDFDict)?.has(PDFName.of("XFA")) ?? false;
     if (doc.isEncrypted || pages < 1 || pages > MAX_PDF_PAGES || xfa) return refused;
+    if (hasActiveContent(doc)) return { error: "SG007", active: true };
     if (hasMarkup(doc)) return { error: "SG007", markup: true };
     return { pages };
   } catch {

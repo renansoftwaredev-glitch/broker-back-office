@@ -1,6 +1,7 @@
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { twilioCredentials } from "@/lib/connectors/twilio/client";
 import { voicemailAudio } from "@/lib/connectors/twilio/voice";
+import { fromAnotherSite } from "@/lib/fetch-site";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -18,6 +19,8 @@ const words = (status: number, text: string) => new Response(text, { status, hea
 const notFound = () => new Response(null, { status: 404, headers: { "Cache-Control": "no-store" } });
 
 export async function GET(request: Request, { params }: RouteContext<"/clients/[clientId]/calls/[callId]/voicemail">) {
+  const refused = fromAnotherSite(request);
+  if (refused) return refused;
   const { clientId: client, callId: call } = await params;
   if (!ID.test(client) || !ID.test(call)) return notFound();
   const clientId = Number(client);

@@ -38,6 +38,7 @@ const COPY_RULES = "Leave claims, AI and tool names out of the title and the tex
 const CONTROL = /\p{Cc}/u;
 const CONTROL_BUT_LINES = /(?![\t\n\r])\p{Cc}/u;
 const MARKUP = "This PDF has notes, stamps, drawings or layers that the signed copy would leave out. Print it to PDF first, then upload it again.";
+const ACTIVE = "This PDF has scripts, actions or attached files. Print it to PDF first, then upload it again."; // Task 92-2, C71
 const UNPREPARED = "This PDF could not be prepared for signing. Print it to PDF first, then upload it again.";
 const message = (code: keyof typeof CODE_MESSAGES) => CODE_MESSAGES[code]!;
 
@@ -145,7 +146,7 @@ export async function sendForSignature(input: {
       }
     }
     const checked = await checkPdf(bytes);
-    if ("error" in checked) throw fail(checked.markup ? MARKUP : message("SG007"));
+    if ("error" in checked) throw fail(checked.active ? ACTIVE : checked.markup ? MARKUP : message("SG007"));
     const fields = data.fields ?? [];
     checkFields(fields, checked.pages, data.signers?.length ?? 1);
     await dryRun(bytes, data.title, client, fields);
@@ -476,7 +477,7 @@ export async function saveSigningTemplate(input: z.input<typeof templateSchema>)
       }
     }
     const checked = await checkPdf(bytes);
-    if ("error" in checked) throw fail(checked.markup ? MARKUP : message("SG007"));
+    if ("error" in checked) throw fail(checked.active ? ACTIVE : checked.markup ? MARKUP : message("SG007"));
     checkFields(fields, checked.pages, data.roles.length);
     await dryRun(bytes, data.title, client, fields);
     // a written document is stored as the template's contract, unless it is the very file the template already has (same version)

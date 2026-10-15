@@ -14,6 +14,7 @@ import { issueInvoiceLink } from "@/lib/payments/invoice-link";
 import { type PaymentRegistry, paymentRegistry } from "@/lib/payments/provider";
 import { hostInvoice, SEND_COLUMNS, type SendableInvoice } from "@/lib/payments/send";
 import { tokenHash } from "@/lib/proposals/token";
+import { perMinute } from "@/lib/rate-limit";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 
 const SECRET_MIN_BYTES = 32;
@@ -97,18 +98,7 @@ export async function openAcceptedInvoice(db: ScopedDb, invoiceId: number, packK
 }
 
 // The answer route's limit: at most ANSWER_LIMIT posts a minute per link (a token is unguessable, so only a holder of the link is slowed).
-// ponytail: in memory, per server instance; Vercel Firewall rate limits on /e/* at go-live (spec "Abuse") are the shared guard.
 export const ANSWER_LIMIT = 10;
-const answers = new Map<string, { start: number; count: number }>();
+const answers = perMinute(ANSWER_LIMIT);
 /** Counts one post to this link; true when it is over the limit this minute. Keyed by the token's hash, never the token. */
-export function answerLimited(token: string, now = Date.now()): boolean {
-  const key = tokenHash(token);
-  const hit = answers.get(key);
-  if (!hit || now - hit.start >= 60_000) {
-    if (answers.size > 10_000) answers.clear(); // bounded: a flood of tokens cannot grow it without end
-    answers.set(key, { start: now, count: 1 });
-    return false;
-  }
-  hit.count += 1;
-  return hit.count > ANSWER_LIMIT;
-}
+export const answerLimited = (token: string, now = Date.now()): boolean => answers(tokenHash(token), now);

@@ -77,7 +77,7 @@ function privateHeaders(headers: Record<string, string>) {
   expect(headers["x-robots-tag"]).toBe("noindex, nofollow");
   expect(headers["referrer-policy"]).toBe("no-referrer");
   expect(headers["cache-control"]).toMatch(/no-store/); // dev cannot send "private" (F5); the unit test and go-live cover it
-  expect(headers["content-security-policy"]).toBe("frame-ancestors 'none'");
+  expect(headers["content-security-policy"]).toMatch(/^default-src 'self'; .*; frame-ancestors 'none'$/); // the app's policy, never framed (Task 92-2)
   expect(headers["x-frame-options"]).toBe("DENY");
   expect(headers["x-powered-by"]).toBeUndefined();
 }

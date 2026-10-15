@@ -1,5 +1,32 @@
 import type { NextConfig } from "next";
 
+// The Content-Security-Policy of every page (Task 92-2, C10): scripts, styles, fonts, workers (pdf.js) and frames from the app itself;
+// images also data:, blob: (photos, the QR code) and https: (a business's logo); fetches to the app and to Supabase (sign-in, the signed
+// links of vault files); no plugins; no other <base>. `next dev` also needs 'unsafe-eval' (React's dev tools); a production build never.
+// ponytail: 'unsafe-inline' scripts, because Next writes inline scripts and a nonce would make every page dynamic (and the proxy skips the
+// link pages); it still refuses scripts from any other site and eval. Move to a nonce from the proxy when every page renders per request.
+const supabase = URL.canParse(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "") ? ` ${new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).origin}` : "";
+const policy = (ancestors: "'none'" | "'self'") =>
+  [
+    "default-src 'self'",
+    `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https:",
+    "font-src 'self' data:",
+    `connect-src 'self'${supabase}`,
+    "frame-src 'self' blob:",
+    "worker-src 'self' blob:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    `frame-ancestors ${ancestors}`,
+  ].join("; ");
+
+// Every page and route (Task 92-2, C09 and C10; T89 security M1 and M2): the policy, and never shown inside another site's frame.
+const APP = [
+  { key: "Content-Security-Policy", value: policy("'none'") },
+  { key: "X-Frame-Options", value: "DENY" },
+];
+
 // A private link is never indexed, never passed on as a referrer, never kept by a shared cache, and never shown inside another site's
 // frame (a framed consent box could be ticked by a click meant for something else). `next dev` sets its own `Cache-Control: no-store` on
 // every page, so only a production build sends this one (F5; docs/go-live.md §6 checks it).
@@ -7,7 +34,7 @@ const PRIVATE_LINK = [
   { key: "X-Robots-Tag", value: "noindex, nofollow" },
   { key: "Referrer-Policy", value: "no-referrer" },
   { key: "Cache-Control", value: "private, no-store" },
-  { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+  { key: "Content-Security-Policy", value: policy("'none'") },
   { key: "X-Frame-Options", value: "DENY" },
 ];
 
@@ -28,9 +55,11 @@ const PARTNER_PAGES = [...PRIVATE_LINK.filter((h) => h.key !== "Referrer-Policy"
 
 const nextConfig: NextConfig = {
   // The proposal link (/p/<token>), the document link (/d/<token>) with its upload and authorization routes, the signer link
-  // (/s/<token>) with its routes, the invoice link (/i/<token>, Task 34a) and the estimate link (/e/<token>, Task 36).
+  // (/s/<token>) with its routes, the invoice link (/i/<token>, Task 34a) and the estimate link (/e/<token>, Task 36). APP comes first: a later
+  // rule's header of the same name wins, so each link rule keeps its own (the signer's PDF may be framed by the signer page).
   async headers() {
     return [
+      { source: "/:path*", headers: APP },
       { source: "/p/:token", headers: PRIVATE_LINK },
       { source: "/d/:path*", headers: PRIVATE_LINK },
       { source: "/s/:token", headers: PRIVATE_LINK },
