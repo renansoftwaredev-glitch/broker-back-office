@@ -283,7 +283,7 @@ const draftSchema = z
     terms: optionalText(2000),
     plan: planSchema.optional(),
     kind: z.enum(["invoice", "estimate"], "Choose an invoice or an estimate").default("invoice"), // Task 36
-    expires_on: optionalDay, // Task 36: an estimate's last valid day
+    expires_on: optionalDay.optional(), // Task 36: an estimate's last valid day (left out: blank)
   })
   .transform((data, ctx) => {
     // "10" or "12.5" percent is 1000 or 1250 basis points (two decimals at most, read as cents are); an amount is dollars
