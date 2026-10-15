@@ -4,7 +4,8 @@
 // a step, and no step function stays open across a provider call. A round that claims, starts and polls nothing ends the tick.
 // Not "server-only": the route and the integration tests import it. Service-role access is through scopedDb, one per run's or polled
 // connection's client, except the cross-client claim functions (ruling 53: engine_match_round, engine_fire_schedules, engine_claim_polls,
-// engine_claim, engine_due_alerts, signing_due_reminders, engine_claim_client_messages) and the read of the run's client's own row by its id
+// engine_claim, engine_due_alerts, signing_due_reminders, engine_claim_client_messages, signing_bulk_claim) and the read of the run's
+// client's own row by its id
 // (tests/unit/admin-client-guard.test.ts pins this list).
 import type Anthropic from "@anthropic-ai/sdk";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -19,7 +20,7 @@ import { parseDefinition, type WorkflowDefinition } from "./definition";
 import { classify, DbError } from "./errors";
 import { appUrl } from "@/lib/app-url";
 import { emailSenderFor } from "@/lib/connectors/email";
-import { remindSigner } from "@/lib/signing/mail";
+import { remindSigner, sendBulkItem } from "@/lib/signing/mail";
 import { sendClientMessage } from "@/lib/connectors/client-messages";
 import { type SafePost, safePost } from "./net";
 import { POLL_BATCH, POLL_MIN_BUDGET_MS, pollSpec } from "./polls";
@@ -36,6 +37,8 @@ export const REMINDER_BATCH = 20; // signing reminders claimed per tick [A]
 export const CLIENT_MESSAGE_BATCH = 10; // funding and credit-repair client messages claimed per tick (Task 72)
 const CLIENT_MESSAGE_TRIES = 5; // [A] claims of one message that end with no outcome before it becomes the staff task
 const REMINDER_MS = 1_000; // the budget one reminder is given [A]: a tick claims no more than its time left allows
+export const BULK_BATCH = 20; // bulk-send items claimed per tick [A] (Task 87)
+const BULK_MS = 1_000; // the budget one bulk-send item is given [A]
 
 // The senders. Each connector task defines the interface it first needs: EmailSender lives in src/lib/connectors/email.ts (Task 21),
 // SmsSender in src/lib/connectors/sms.ts (Task 27). A sender given here (tests) replaces the client's own.
@@ -189,6 +192,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
   }
   if (Date.now() < deadline) await clientMessages();
   if (Date.now() < deadline) await reminders();
+  if (Date.now() < deadline) await bulkSends();
   if (alertEmails) await alerts(alertEmails);
   return totals;
 
@@ -244,6 +248,33 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
         if (!mail.sent) log.error("engine: a signing reminder did not go", { code: mail.code, clientId: row.client_id, signerId: row.signer_id });
       } catch (error) {
         log.error("engine: a signing reminder failed", { code: failureCode(error), clientId: row.client_id, signerId: row.signer_id });
+      }
+    }
+  }
+
+  // Bulk send (Task 87): the due items of every send not paused, claimed across clients with a 2-minute lease each (signing_bulk_claim),
+  // then each through its client's own scoped client: signing_bulk_send makes its request (or holds it for the send's hours or the gate,
+  // or skips or fails it with a reason) and the first signer gets the request email through the gate. An item past the deadline is left
+  // to its lease (claimed again by a later tick). One item never fails the tick; logs are codes and ids.
+  async function bulkSends() {
+    const limit = Math.min(BULK_BATCH, Math.floor((deadline - Date.now()) / BULK_MS));
+    if (limit < 1) return;
+    let due: { client_id: number; item_id: number; locked_until: string }[];
+    try {
+      due = await rows(admin.rpc("signing_bulk_claim", { p_limit: limit }), "claim the bulk sends");
+    } catch (error) {
+      return log.error("engine: bulk sends could not be claimed", { code: failureCode(error) });
+    }
+    for (const row of due) {
+      if (Date.now() >= deadline) break;
+      const db = scopedDb(admin, row.client_id);
+      const ids = { clientId: row.client_id, itemId: row.item_id };
+      try {
+        const client = await once(clients, row.client_id, () => readClient(admin, db, row.client_id));
+        const mail = await sendBulkItem(db, row.item_id, row.locked_until, { id: row.client_id, name: client.name, timezone: client.timezone }, providers.email);
+        if (mail && !mail.sent) log.error("engine: a bulk-send email did not go", { code: mail.code, ...ids });
+      } catch (error) {
+        log.error("engine: a bulk-send item failed", { code: failureCode(error), ...ids });
       }
     }
   }

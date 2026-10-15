@@ -225,3 +225,24 @@ export async function remindSigner(db: ScopedDb, signerId: number, client: { id:
   const again = { ...common, expiresAt, timeZone: client.timezone };
   return row.position > 1 ? sendSigningTurn(db, again, sender) : sendSigningRequest(db, again, sender);
 }
+
+/**
+ * One bulk-send item the tick holds the lease of (Task 87): signing_bulk_send makes its request with the server's first link, or holds,
+ * skips or fails it with a reason (null then: nothing to email). A made request's first signer gets the request email, through the send
+ * gate as every signing email; a held one is tried again by the reminders sweep.
+ */
+export async function sendBulkItem(db: ScopedDb, itemId: number, lock: string, client: { id: number; name: string; timezone: string }, sender?: EmailSender): Promise<SigningMail | null> {
+  const { token, hash } = newLinkToken();
+  const { data, error } = await db.rpc("signing_bulk_send", { p_item_id: itemId, p_lock: lock, p_token_hash: hash });
+  if (error) throw failure("send a bulk item", error.code);
+  const out = data as { outcome: string; signer_id?: number; expires_at?: string };
+  if (out.outcome !== "made" || !out.signer_id || !out.expires_at) return null;
+  const { data: signer, error: signerError } = await db.select("signing_signers", "name, signing_requests!inner(title)").eq("id", out.signer_id).maybeSingle();
+  if (signerError || !signer) throw failure("read the signer", signerError?.code ?? "NOT_FOUND");
+  const row = signer as unknown as { name: string | null; signing_requests: { title: string } };
+  return sendSigningRequest(
+    db,
+    { clientId: client.id, signerId: out.signer_id, token, title: row.signing_requests.title, business: client.name, name: row.name, expiresAt: out.expires_at, timeZone: client.timezone },
+    sender,
+  );
+}

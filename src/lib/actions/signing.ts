@@ -10,6 +10,12 @@ import { checkPdf, type StampField, stampSigned, textToPdf } from "@/lib/signing
 import { type Roles, rolesSchema } from "@/lib/signing/signers";
 import { bytea, putSealed, readSealed, sha256Hex } from "@/lib/signing/store";
 import { DOCUMENT_KINDS, type DocumentKind, neededTemplate, STARTER_KINDS, type StarterKind, starterDocument } from "@/lib/partners/documents";
+import type { Json } from "@/lib/database.types";
+import { TIME_OF_DAY } from "@/lib/automation/definition";
+import { kickEngine } from "@/lib/automation/kick";
+import { stripSensitive } from "@/lib/funding/sensitive";
+import { describeFilter } from "@/lib/packs/describe";
+import { segmentFilterSchema } from "@/lib/segments/schema";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { seal } from "@/lib/vault/crypto";
@@ -607,5 +613,119 @@ export async function addPartnerStarterDocuments(input: { client_id: number }): 
     });
     if (error) throw dbFailure(error, "choose the partner documents");
     return { ok: true, data: { agreement: ids.agreement!, unpaid_agreement: ids.unpaid_agreement!, w9: ids.w9! } };
+  });
+}
+
+// ---------------------------------------------------------------- bulk send (Task 87, EN175)
+
+const BULK_MAX = 500; // [A] signing_bulk_sends.total
+const LABEL_MAX = 100; // signing_bulk_sends.selection_label
+
+// Picked contacts, a saved list, or everyone who matches contact conditions (the contact list's own rules). It travels in the request
+// body only, never in an address.
+const bulkSelection = z.union([
+  z.strictObject({ segment_id: recordId("Choose a saved list") }),
+  z.strictObject({ filter: segmentFilterSchema }),
+  z.strictObject({ ids: z.array(recordId("Choose a contact")).min(1, "Pick at least one contact").max(BULK_MAX, message("SG017")) }),
+]);
+export type BulkSendSelection = z.input<typeof bulkSelection>;
+// a workflow's sending hours (Task 81): weekdays 0 (Sunday) to 6, from start up to end, in each contact's zone
+const sendWindow = z
+  .strictObject({
+    weekdays: z.array(z.int().min(0).max(6)).min(1, "Choose at least one day to send on").max(7),
+    start: z.string().regex(TIME_OF_DAY, "Choose a start time"),
+    end: z.string().regex(TIME_OF_DAY, "Choose an end time"),
+  })
+  .refine((w) => w.end > w.start, { error: "Choose an end time after the start time", path: ["end"] });
+export type BulkSendWindow = z.input<typeof sendWindow>;
+export type BulkSendPreview = { total: number; no_email: number; duplicates: number; skipped: { id: number; name: string; reason: "NO_EMAIL" | "DUPLICATE" }[] };
+
+// The words the progress page shows for a selection: the saved list's name, the conditions in words, or how many were picked. An SSN or a
+// card number in a condition is removed; at most 100 characters.
+async function bulkLabel(supabase: Supabase, clientId: number, selection: z.output<typeof bulkSelection>): Promise<string> {
+  const clip = (text: string) => {
+    const chars = Array.from(stripSensitive(text.trim()).text);
+    return chars.length > LABEL_MAX ? `${chars.slice(0, LABEL_MAX - 1).join("")}…` : chars.join("");
+  };
+  if ("segment_id" in selection) {
+    const { data, error } = await supabase.from("segments").select("name").eq("client_id", clientId).eq("id", selection.segment_id).maybeSingle();
+    if (error) throw dbFailure(error, "load the saved list");
+    if (!data) throw fail("That saved list no longer exists.");
+    return clip(`Saved list: ${data.name}`) || "A saved list";
+  }
+  if ("filter" in selection) {
+    const { data, error } = await supabase.from("field_definitions").select("key, label").eq("client_id", clientId).eq("object", "contact");
+    if (error) throw dbFailure(error, "load the custom fields");
+    return clip(`Everyone who matches: ${describeFilter(selection.filter, new Map((data ?? []).map((f) => [f.key, f.label])))}`);
+  }
+  return `${selection.ids.length} picked ${selection.ids.length === 1 ? "contact" : "contacts"}`;
+}
+
+const bulkPreviewSchema = z.object({ client_id: recordId(), template_id: recordId("Choose a template"), selection: bulkSelection });
+
+/** Who a bulk send would reach (any member who reaches the client): how many, who has no email and who already has this template open. */
+export async function previewBulkSend(input: { client_id: number; template_id: number; selection: BulkSendSelection }): Promise<ActionResult<BulkSendPreview>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(bulkPreviewSchema, input);
+    const { data: rows, error } = await supabase.rpc("signing_bulk_preview", { p_client_id: data.client_id, p_template_id: data.template_id, p_selection: data.selection as Json });
+    if (error?.code === "22023" && /template/.test(error.message)) throw fail(TEMPLATE_GONE);
+    if (error) throw dbFailure(error, "count the contacts");
+    const row = rows?.[0];
+    if (!row) throw fail("Could not count the contacts. Please try again.");
+    return { ok: true, data: { total: row.total, no_email: row.no_email, duplicates: row.duplicates, skipped: row.skipped as BulkSendPreview["skipped"] } };
+  });
+}
+
+const bulkStartSchema = bulkPreviewSchema.extend({ send_window: sendWindow.nullable() });
+
+/**
+ * Starts a bulk send (owners and admins): the template's file is checked against its hash once, then signing_bulk_create takes a snapshot
+ * of the selection (at most 500 [A]: SG017; none: SG018; a template without the contact as a signer: SG019), and the engine sends the
+ * items from the next tick (a short one now). Each request goes through the send's hours and the send gate.
+ */
+export async function startBulkSend(input: { client_id: number; template_id: number; selection: BulkSendSelection; send_window: BulkSendWindow | null }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(bulkStartSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    await memberClient(supabase, data.client_id);
+    const admin = createAdminSupabase();
+    const db = scopedDb(admin, data.client_id);
+    if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
+    const { data: template, error: templateError } = await supabase
+      .from("signing_templates")
+      .select("document_id, original_sha256")
+      .eq("id", data.template_id)
+      .eq("client_id", data.client_id)
+      .is("archived_at", null)
+      .maybeSingle();
+    if (templateError) throw dbFailure(templateError, "read the template");
+    if (!template) throw fail(TEMPLATE_GONE);
+    await checkTemplateFile(db, admin, template, userId);
+    const selection = "ids" in data.selection ? { ids: [...new Set(data.selection.ids)] } : data.selection;
+    const { data: id, error } = await supabase.rpc("signing_bulk_create", {
+      p_client_id: data.client_id,
+      p_template_id: data.template_id,
+      p_selection: selection as Json,
+      p_selection_label: await bulkLabel(supabase, data.client_id, selection),
+      p_send_window: data.send_window as unknown as Json, // null: any time (the generated type cannot say a jsonb argument may be null)
+    });
+    if (error?.code === "22023" && /template/.test(error.message)) throw fail(TEMPLATE_GONE);
+    if (error) throw dbFailure(error, "start the bulk send");
+    kickEngine();
+    return { ok: true, data: { id } };
+  });
+}
+
+const bulkPauseSchema = z.object({ client_id: recordId(), bulk_id: recordId(), paused: z.boolean() });
+
+/** Pause or resume a bulk send (owners and admins): requests already made are not touched; Resume carries on where it stopped. */
+export async function pauseBulkSend(input: { client_id: number; bulk_id: number; paused: boolean }): Promise<ActionResult<{ paused: boolean }>> {
+  return attempt(async () => {
+    const { data, supabase, userId } = await begin(bulkPauseSchema, input);
+    await requireClientAdmin(supabase, userId, data.client_id);
+    const { error } = await supabase.rpc("signing_bulk_pause", { p_client_id: data.client_id, p_bulk_id: data.bulk_id, p_paused: data.paused });
+    if (error) throw dbFailure(error, data.paused ? "pause the bulk send" : "resume the bulk send");
+    if (!data.paused) kickEngine();
+    return { ok: true, data: { paused: data.paused } };
   });
 }

@@ -17,6 +17,8 @@ const FILES = [
   "src/components/signing-field-editor.tsx",
   "src/components/pdf-pages.tsx",
   "src/components/signing-fields-form.tsx",
+  // Task 87: Send to many
+  "src/components/bulk-send-form.tsx",
 ];
 const PROMISES = /legally binding|valid in court|compliant|\bESIGN\b|\bUETA\b/i;
 

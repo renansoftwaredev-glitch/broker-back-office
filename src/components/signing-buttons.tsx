@@ -1,11 +1,11 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { StepUp } from "@/components/funding/step-up";
 import { FormError, TextAreaField, TextField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { archiveSigningTemplate, replaceSigner, sendSigningAgain, startInPerson, voidSigning } from "@/lib/actions/signing";
+import { archiveSigningTemplate, pauseBulkSend, replaceSigner, sendSigningAgain, startInPerson, voidSigning } from "@/lib/actions/signing";
 
 // Documents & Contracts for staff (engine Task 84b): Send again, and the signed copy's download; Task 85a: Void and Sign in person; Task
 // 85b: Archive a template; Task 87: Replace signer. Each says what happened in a live region.
@@ -343,6 +343,48 @@ export function ReplaceSignerButton({
           </div>
         </form>
       </dialog>
+    </span>
+  );
+}
+
+const REFRESH_MS = 5_000; // [A] how often a bulk send's progress page reads again while anything waits to go
+
+/**
+ * A bulk send's controls (Task 87): Pause sending / Resume sending for owners and admins, and, while anything waits to go, the page reads
+ * its progress again every 5 seconds [A] (the engine sends whether the page is open or not).
+ */
+export function BulkSendControls({ clientId, bulkId, paused, canManage, active }: { clientId: number; bulkId: number; paused: boolean; canManage: boolean; active: boolean }) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => router.refresh(), REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [active, router]);
+
+  async function toggle() {
+    setBusy(true);
+    setError(null);
+    const result = await pauseBulkSend({ client_id: clientId, bulk_id: bulkId, paused: !paused }).catch(() => ({ ok: false as const, error: UNREACHABLE }));
+    setBusy(false);
+    if (!result.ok) return setError(result.error);
+    setStatus(result.data.paused ? "Paused. Nothing more goes out until you resume it." : "Resumed. Sending carries on where it stopped.");
+    router.refresh();
+  }
+
+  if (!canManage) return null;
+  return (
+    <span className="flex flex-col items-start gap-1">
+      <Button type="button" variant="outline" disabled={busy} onClick={() => void toggle()}>
+        {paused ? "Resume sending" : "Pause sending"}
+      </Button>
+      <span role="status" className="meta min-h-5">
+        {status}
+      </span>
+      <FormError id={`bulk-${bulkId}-error`} message={error} />
     </span>
   );
 }

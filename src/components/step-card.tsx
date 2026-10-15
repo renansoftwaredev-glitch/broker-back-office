@@ -638,8 +638,12 @@ function withOp(condition: FilterCondition, op: FilterCondition["op"]): FilterCo
   return { field: condition.field, op, value: typeof condition.value === "string" ? condition.value : "" };
 }
 
-export function FilterRows({ id, legend, filter, onChange }: { id: string; legend: string; filter: SegmentFilter | undefined; onChange: (filter: SegmentFilter | undefined) => void }) {
-  const { options } = useBuilder();
+// `fields`: the client's custom fields when used outside the builder (Task 87's bulk send), else the builder's own
+export function FilterRows({
+  id, legend, filter, onChange, fields: own,
+}: { id: string; legend: string; filter: SegmentFilter | undefined; onChange: (filter: SegmentFilter | undefined) => void; fields?: BuilderOptions["fields"] }) {
+  const builder = useContext(BuilderContext);
+  const options = { fields: own ?? builder?.options.fields ?? [] };
   const conditions = filter?.all ?? [];
   const fields: [string, string][] = [
     ["email", "Email"],
