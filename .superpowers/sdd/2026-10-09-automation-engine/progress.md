@@ -1165,3 +1165,4 @@ Ruling EN219: bring Task 94d onto feat now ("Merge 94d", 3 migrations re-stamped
 Merge 94d: DONE (fac552a0…1f4f1714 + 2002224a re-stamp; merge-94d-report.md; test:db 5420, unit 5075, int 541, e2e 125/125). Controller check: the 3 migrations byte-identical under their new stamps. Merge 94d: complete. Lane 2: Task 87 rebuilds on 2002224a after its review (EN201), migrations after 20261015010912.
 Ruling EN220: Release 2 prep now (Tasks 93, 90, 32, 95, 96, 97, 94a–d, 33 + fixes), in the release-1 worktree as release/r2, merged with origin/main so main fast-forwards; Renan approves before any push — why: R2 is complete and reviewed; staging should carry it — cost: one prep task and Renan's steps.
 Task 45+47: brief written (one dispatch, lane 1); waits for the Release 2 gate to finish.
+Task 87: implementer DONE_WITH_CONCERNS (0c8412da…f2875773 on feat/lane2d; task-87-report.md; test:db 5478, unit 5058, int 541, e2e 65/65 + workflows 49/49). Review dispatched.
