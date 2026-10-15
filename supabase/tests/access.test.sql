@@ -180,6 +180,7 @@ insert into signing_templates (client_id, name, title, document_id, original_sha
 insert into signing_fields (client_id, template_id, signer_position, kind, page, x, y, w, h)
   select client_id, id, 1, 'signature', 1, 0.1, 0.1, 0.3, 0.05 from signing_templates;
 insert into signing_template_contents (client_id, template_id, content) select client_id, id, '{"blocks": []}' from signing_templates; -- Task 88
+insert into signing_written_files (client_id, document_id) select client_id, document_id from signing_templates; -- Task 88 fix round 1
 insert into signing_fields (client_id, request_id, signer_position, kind, page, x, y, w, h)
   select client_id, id, 1, 'signature', 1, 0.1, 0.1, 0.3, 0.05 from signing_requests;
 -- Task 87: a bulk send per client from its template, with an item per contact (written by the bulk functions only)

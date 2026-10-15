@@ -181,6 +181,7 @@ insert into signing_templates (client_id, name, title, document_id, original_sha
 insert into signing_fields (client_id, template_id, signer_position, kind, page, x, y, w, h)
   select client_id, id, 1, 'signature', 1, 0.1, 0.1, 0.3, 0.05 from signing_templates;
 insert into signing_template_contents (client_id, template_id, content) select client_id, id, '{"blocks": []}' from signing_templates; -- Task 88
+insert into signing_written_files (client_id, document_id) select client_id, document_id from signing_templates; -- Task 88 fix round 1
 insert into signing_fields (client_id, request_id, signer_position, kind, page, x, y, w, h)
   select client_id, id, 1, 'signature', 1, 0.1, 0.1, 0.3, 0.05 from signing_requests;
 -- Task 87: a bulk send per client from its template, with an item per contact (written by the bulk functions only)
@@ -500,7 +501,7 @@ select is(
                                  'review_settings', 'ai_usage', 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners',
                                  'partner_users', 'referrals', 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items') then 'SELECT'
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
-              when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents') then 'INSERT,SELECT'
+              when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',
                                  'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings')
                 then 'INSERT,SELECT,UPDATE'

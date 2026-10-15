@@ -2263,6 +2263,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"signing_written_files": {
+                  Row: {
+                    "client_id": number,"created_at": string,"document_id": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"document_id": number
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"document_id"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "signing_written_files_client_id_document_id_fkey"
+      columns: ["client_id","document_id"]
+isOneToOne: false
+      referencedRelation: "vault_documents"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
                 },"state_rules": {
                   Row: {
                     "agency_id": number,"broker_registration": boolean,"created_at": string,"disclosure_by": string | null,"id": number,"last_verified_on": string,"law": string,"max_amount_cents": number | null,"max_inclusive": boolean | null,"notes": string | null,"products": (string)[],"retention_years": number | null,"source_url": string,"state": string,"updated_at": string
