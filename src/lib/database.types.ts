@@ -1199,14 +1199,14 @@ isOneToOne: false
                   ]
                 },"invoices": {
                   Row: {
-                    "amount_paid_cents": number,"client_id": number,"contact_id": number | null,"coupon_cents": number,"coupon_code": string | null,"coupon_id": number | null,"created_at": string,"created_by": string | null,"currency": string,"deal_fee_id": number | null,"description": string | null,"discount": Json | null,"discount_cents": number,"due_on": string | null,"hosted_url": string | null,"id": number,"installment_of": number | null,"installment_seq": number | null,"kind": string,"last_viewed_at": string | null,"late_fee_seq": number | null,"lines": NonNullable<Json>,"link_issued_at": string | null,"link_token_hash": string | null,"number": string | null,"opportunity_id": number | null,"paid_at": string | null,"parent_invoice_id": number | null,"processing_fee_cents": number,"provider": string,"provider_invoice_id": string | null,"provider_number": string | null,"provider_tried_at": string | null,"recurring_invoice_id": number | null,"recurring_seq": number | null,"repeat_plan": Json | null,"sent_at": string | null,"split_plan": Json | null,"status": string,"subtotal_cents": number,"tax_cents": number,"tax_inclusive": boolean,"taxes": NonNullable<Json>,"terms": string | null,"tip_cents": number,"title": string | null,"total_cents": number,"updated_at": string,"viewed_at": string | null
+                    "amount_paid_cents": number,"client_id": number,"contact_id": number | null,"coupon_cents": number,"coupon_code": string | null,"coupon_id": number | null,"created_at": string,"created_by": string | null,"currency": string,"deal_fee_id": number | null,"decided_at": string | null,"decline_reason": string | null,"description": string | null,"discount": Json | null,"discount_cents": number,"due_on": string | null,"estimate_id": number | null,"expires_on": string | null,"hosted_url": string | null,"id": number,"installment_of": number | null,"installment_seq": number | null,"kind": string,"last_viewed_at": string | null,"late_fee_seq": number | null,"lines": NonNullable<Json>,"link_issued_at": string | null,"link_token_hash": string | null,"number": string | null,"opportunity_id": number | null,"paid_at": string | null,"parent_invoice_id": number | null,"processing_fee_cents": number,"provider": string,"provider_invoice_id": string | null,"provider_number": string | null,"provider_tried_at": string | null,"recurring_invoice_id": number | null,"recurring_seq": number | null,"repeat_plan": Json | null,"sent_at": string | null,"split_plan": Json | null,"status": string,"subtotal_cents": number,"tax_cents": number,"tax_inclusive": boolean,"taxes": NonNullable<Json>,"terms": string | null,"tip_cents": number,"title": string | null,"total_cents": number,"updated_at": string,"viewed_at": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "amount_paid_cents"?: number,"client_id": number,"contact_id"?: number | null,"coupon_cents"?: number,"coupon_code"?: string | null,"coupon_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"deal_fee_id"?: number | null,"description"?: string | null,"discount"?: Json | null,"discount_cents"?: number,"due_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"installment_of"?: number | null,"installment_seq"?: number | null,"kind"?: string,"last_viewed_at"?: string | null,"late_fee_seq"?: number | null,"lines"?: NonNullable<Json>,"link_issued_at"?: string | null,"link_token_hash"?: string | null,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"parent_invoice_id"?: number | null,"processing_fee_cents"?: number,"provider": string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"provider_tried_at"?: string | null,"recurring_invoice_id"?: number | null,"recurring_seq"?: number | null,"repeat_plan"?: Json | null,"sent_at"?: string | null,"split_plan"?: Json | null,"status": string,"subtotal_cents"?: number,"tax_cents"?: number,"tax_inclusive"?: boolean,"taxes"?: NonNullable<Json>,"terms"?: string | null,"tip_cents"?: number,"title"?: string | null,"total_cents": number,"updated_at"?: string,"viewed_at"?: string | null
+                    "amount_paid_cents"?: number,"client_id": number,"contact_id"?: number | null,"coupon_cents"?: number,"coupon_code"?: string | null,"coupon_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"deal_fee_id"?: number | null,"decided_at"?: string | null,"decline_reason"?: string | null,"description"?: string | null,"discount"?: Json | null,"discount_cents"?: number,"due_on"?: string | null,"estimate_id"?: number | null,"expires_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"installment_of"?: number | null,"installment_seq"?: number | null,"kind"?: string,"last_viewed_at"?: string | null,"late_fee_seq"?: number | null,"lines"?: NonNullable<Json>,"link_issued_at"?: string | null,"link_token_hash"?: string | null,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"parent_invoice_id"?: number | null,"processing_fee_cents"?: number,"provider": string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"provider_tried_at"?: string | null,"recurring_invoice_id"?: number | null,"recurring_seq"?: number | null,"repeat_plan"?: Json | null,"sent_at"?: string | null,"split_plan"?: Json | null,"status": string,"subtotal_cents"?: number,"tax_cents"?: number,"tax_inclusive"?: boolean,"taxes"?: NonNullable<Json>,"terms"?: string | null,"tip_cents"?: number,"title"?: string | null,"total_cents": number,"updated_at"?: string,"viewed_at"?: string | null
                   }
                   Update: {
-                    "amount_paid_cents"?: number,"client_id"?: number,"contact_id"?: number | null,"coupon_cents"?: number,"coupon_code"?: string | null,"coupon_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"deal_fee_id"?: number | null,"description"?: string | null,"discount"?: Json | null,"discount_cents"?: number,"due_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"installment_of"?: number | null,"installment_seq"?: number | null,"kind"?: string,"last_viewed_at"?: string | null,"late_fee_seq"?: number | null,"lines"?: NonNullable<Json>,"link_issued_at"?: string | null,"link_token_hash"?: string | null,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"parent_invoice_id"?: number | null,"processing_fee_cents"?: number,"provider"?: string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"provider_tried_at"?: string | null,"recurring_invoice_id"?: number | null,"recurring_seq"?: number | null,"repeat_plan"?: Json | null,"sent_at"?: string | null,"split_plan"?: Json | null,"status"?: string,"subtotal_cents"?: number,"tax_cents"?: number,"tax_inclusive"?: boolean,"taxes"?: NonNullable<Json>,"terms"?: string | null,"tip_cents"?: number,"title"?: string | null,"total_cents"?: number,"updated_at"?: string,"viewed_at"?: string | null
+                    "amount_paid_cents"?: number,"client_id"?: number,"contact_id"?: number | null,"coupon_cents"?: number,"coupon_code"?: string | null,"coupon_id"?: number | null,"created_at"?: string,"created_by"?: string | null,"currency"?: string,"deal_fee_id"?: number | null,"decided_at"?: string | null,"decline_reason"?: string | null,"description"?: string | null,"discount"?: Json | null,"discount_cents"?: number,"due_on"?: string | null,"estimate_id"?: number | null,"expires_on"?: string | null,"hosted_url"?: string | null,"id"?: never,"installment_of"?: number | null,"installment_seq"?: number | null,"kind"?: string,"last_viewed_at"?: string | null,"late_fee_seq"?: number | null,"lines"?: NonNullable<Json>,"link_issued_at"?: string | null,"link_token_hash"?: string | null,"number"?: string | null,"opportunity_id"?: number | null,"paid_at"?: string | null,"parent_invoice_id"?: number | null,"processing_fee_cents"?: number,"provider"?: string,"provider_invoice_id"?: string | null,"provider_number"?: string | null,"provider_tried_at"?: string | null,"recurring_invoice_id"?: number | null,"recurring_seq"?: number | null,"repeat_plan"?: Json | null,"sent_at"?: string | null,"split_plan"?: Json | null,"status"?: string,"subtotal_cents"?: number,"tax_cents"?: number,"tax_inclusive"?: boolean,"taxes"?: NonNullable<Json>,"terms"?: string | null,"tip_cents"?: number,"title"?: string | null,"total_cents"?: number,"updated_at"?: string,"viewed_at"?: string | null
                   }
                   Relationships: [
                     {
@@ -1238,6 +1238,12 @@ isOneToOne: false
       columns: ["client_id","deal_fee_id"]
 isOneToOne: false
       referencedRelation: "deal_fees"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "invoices_estimate_fkey"
+      columns: ["client_id","estimate_id"]
+isOneToOne: false
+      referencedRelation: "invoices"
       referencedColumns: ["client_id","id"]
     },{
       foreignKeyName: "invoices_installment_fkey"
@@ -1753,14 +1759,14 @@ isOneToOne: false
                   ]
                 },"payment_settings": {
                   Row: {
-                    "business_address": string | null,"business_name": string | null,"business_phone": string | null,"client_id": number,"created_at": string,"default_provider": string,"invoice_due_days": number,"invoice_prefix": string,"invoice_terms": string | null,"invoice_title": string,"late_fee": Json | null,"logo_url": string | null,"tax_rates": NonNullable<Json>,"updated_at": string
+                    "business_address": string | null,"business_name": string | null,"business_phone": string | null,"client_id": number,"created_at": string,"default_provider": string,"estimate_expiry_days": number,"estimate_prefix": string,"invoice_due_days": number,"invoice_prefix": string,"invoice_terms": string | null,"invoice_title": string,"late_fee": Json | null,"logo_url": string | null,"tax_rates": NonNullable<Json>,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "business_address"?: string | null,"business_name"?: string | null,"business_phone"?: string | null,"client_id": number,"created_at"?: string,"default_provider"?: string,"invoice_due_days"?: number,"invoice_prefix"?: string,"invoice_terms"?: string | null,"invoice_title"?: string,"late_fee"?: Json | null,"logo_url"?: string | null,"tax_rates"?: NonNullable<Json>,"updated_at"?: string
+                    "business_address"?: string | null,"business_name"?: string | null,"business_phone"?: string | null,"client_id": number,"created_at"?: string,"default_provider"?: string,"estimate_expiry_days"?: number,"estimate_prefix"?: string,"invoice_due_days"?: number,"invoice_prefix"?: string,"invoice_terms"?: string | null,"invoice_title"?: string,"late_fee"?: Json | null,"logo_url"?: string | null,"tax_rates"?: NonNullable<Json>,"updated_at"?: string
                   }
                   Update: {
-                    "business_address"?: string | null,"business_name"?: string | null,"business_phone"?: string | null,"client_id"?: number,"created_at"?: string,"default_provider"?: string,"invoice_due_days"?: number,"invoice_prefix"?: string,"invoice_terms"?: string | null,"invoice_title"?: string,"late_fee"?: Json | null,"logo_url"?: string | null,"tax_rates"?: NonNullable<Json>,"updated_at"?: string
+                    "business_address"?: string | null,"business_name"?: string | null,"business_phone"?: string | null,"client_id"?: number,"created_at"?: string,"default_provider"?: string,"estimate_expiry_days"?: number,"estimate_prefix"?: string,"invoice_due_days"?: number,"invoice_prefix"?: string,"invoice_terms"?: string | null,"invoice_title"?: string,"late_fee"?: Json | null,"logo_url"?: string | null,"tax_rates"?: NonNullable<Json>,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -3437,6 +3443,15 @@ isOneToOne: false
                            },
 "enrollment_start_manual":
 { Args: { "p_contact_id": number,"p_workflow_id": number }; Returns: number
+                           },
+"estimate_decide":
+{ Args: { "p_choice": string,"p_reason": string,"p_token": string }; Returns: Json
+                           },
+"estimate_issue_token":
+{ Args: { "p_client_id": number,"p_invoice_id": number,"p_token_hash": string }; Returns: undefined
+                           },
+"estimate_view":
+{ Args: { "p_token": string }; Returns: Json
                            },
 "fee_invoice":
 { Args: { "p_due_on": string,"p_fee_id": number }; Returns: number
