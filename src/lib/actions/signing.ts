@@ -223,6 +223,56 @@ export async function voidSigning(input: { client_id: number; request_id: number
   });
 }
 
+// ---------------------------------------------------------------- Replace signer (Task 87)
+
+const replaceSchema = z.object({
+  client_id: recordId(),
+  signer_id: recordId(),
+  name: z.string().trim().min(1, "Type the new signer's full name").max(200, "Use 200 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL),
+  // as the database checks it: ASCII-printable only, so no address only looks like another one
+  email: z
+    .string()
+    .trim()
+    .max(320, "Use 320 characters or fewer")
+    .regex(/^[!-~]*$/, "Type the email address with plain letters, numbers and symbols only")
+    .regex(/^[^@\s]+@[^@\s]+\.[^@\s]+$/, "Type a whole email address, like name@example.com"),
+  reason: z.string().trim().min(1, "Say why, in a few words").max(500, "Use 500 characters or fewer").refine((t) => !CONTROL_BUT_LINES.test(t), NO_CONTROL),
+});
+
+/**
+ * Replace signer (Task 87, EN175): the sender, an owner or an admin gives a place that has not signed to another person (signing_replace_signer
+ * with the member's session: CR007 for other staff, SG005 once signed or stopped, SG014 a partner's own document, SG015 someone already on
+ * it, SG011 a team member's address). The place in the order is kept. When it was the signer whose turn it is, their link died at once and
+ * the server issues the new person's link and emails it, as Send again does; a signer still waiting gets theirs when their turn comes.
+ * `emailed` is null for a waiting signer.
+ */
+export async function replaceSigner(input: { client_id: number; signer_id: number; name: string; email: string; reason: string }): Promise<ActionResult<{ emailed: boolean | null }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(replaceSchema, input);
+    const client = await memberClient(supabase, data.client_id);
+    const db = scopedDb(createAdminSupabase(), data.client_id);
+    const { data: signer, error: signerError } = await supabase.from("signing_signers").select("request_id").eq("id", data.signer_id).eq("client_id", data.client_id).maybeSingle();
+    if (signerError) throw dbFailure(signerError, "read the signer");
+    if (!signer) throw fail("This signer was not found.");
+    if (!(await businessEmail(db)).sender) throw fail(NO_SENDER);
+    const { data: done, error } = await supabase.rpc("signing_replace_signer", {
+      p_client_id: data.client_id,
+      p_signer_id: data.signer_id,
+      p_name: data.name,
+      p_email: data.email,
+      p_reason: data.reason,
+    });
+    if (error?.code === "CR007") throw fail("Only the sender, an owner or an admin can replace a signer.");
+    if (error?.code === "SG011") throw fail("That address belongs to a team member, who signs from their own link. Void this one and send it again with them as a signer.");
+    if (error) throw dbFailure(error, "replace the signer");
+    const replaced = done as { current: boolean; expires_at?: string };
+    if (!replaced.current) return { ok: true, data: { emailed: null as boolean | null } };
+    // at least a day (signing_issue_token's floor), as a reminder near the end of a link
+    const expiresAt = new Date(Math.max(Date.parse(replaced.expires_at ?? ""), Date.now() + DAY + 60_000) || Date.now() + DAY + 60_000).toISOString();
+    return { ok: true, data: { emailed: await emailLink(db, signer.request_id, expiresAt, client, false) } };
+  });
+}
+
 const inPersonSchema = z.object({ client_id: recordId(), signer_id: recordId() });
 
 /**

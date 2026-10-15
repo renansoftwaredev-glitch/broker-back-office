@@ -7,7 +7,7 @@ import { fieldName, fieldsForSigner, valueWords } from "@/lib/signing/fields";
 import { buttonVariants } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
 import { CONSENT_LINE, disclosureText } from "@/lib/signing/disclosure";
-import { resolveSigningLink, SIGNER_ERRORS, signingLinkPath } from "@/lib/signing/link";
+import { handOffAllowed, resolveSigningLink, SIGNER_ERRORS, signingLinkPath } from "@/lib/signing/link";
 import { businessEmail } from "@/lib/signing/mail";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -15,7 +15,8 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 // The signer link (Task 84a): no account, no login. The token is checked first; a dead or malformed one is the same 404. Reading the page
 // records nothing (a link scanner GETs it): the page's script posts the view, and the one sign post records it when there is no script
 // (I2). Typed signing works without JavaScript: tick, type, "Sign and agree". Below 768 px the page leads with "Open the document" (I14).
-// Task 85a: "Decline to sign" beside "Ask for paper instead"; a signer who signed while others still have to sees how far it got.
+// Task 85a: "Decline to sign" beside "Ask for paper instead"; a signer who signed while others still have to sees how far it got. Task 87:
+// "Someone else should sign this" hands the place to another person (a form that works without JavaScript).
 const resolve = cache((token: string) => resolveSigningLink(createAdminSupabase(), token));
 
 export async function generateMetadata({ params }: PageProps<"/s/[token]">): Promise<Metadata> {
@@ -78,9 +79,10 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
   const { replyTo } = await businessEmail(db);
   const lines = disclosureText({ name: link.business, replyTo });
   // Task 85b: this signer's own fields, in reading order; fix round 1 (I1): every field already filled, by whom, with its value
-  const [{ data: fieldRows, error: fieldsError }, { data: signerRows, error: signersError }] = await Promise.all([
+  const [{ data: fieldRows, error: fieldsError }, { data: signerRows, error: signersError }, handOff] = await Promise.all([
     db.select("signing_fields", "id, kind, page, x, y, w, h, required, label, prefill, value, signer_position").eq("request_id", link.requestId),
     db.select("signing_signers", "position, role").eq("request_id", link.requestId),
+    handOffAllowed(db, link), // Task 87
   ]);
   if (fieldsError || signersError) throw new Error("Could not read the fields");
   const all = ((fieldRows ?? []) as (Omit<SignerField, "x" | "y" | "w" | "h"> & { x: number | string; y: number | string; w: number | string; h: number | string; signer_position: number })[]).map(
@@ -99,6 +101,8 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
       return { id: f.id, page: f.page, x: f.x, y: f.y, w: f.w, h: f.h, value, words: `${by}: ${fieldName(f)}: ${value}` };
     });
   const hasInitials = fields.some((f) => f.kind === "initials");
+  // Task 87: a refused hand-off reopens its form, with the reason at the top of the page
+  const handError = typeof query.error === "string" && ["HAND", "SG011", "SG014", "SG015", "SG016"].includes(query.error);
   const frameTitle = `${link.title} (PDF, ${link.pageCount} ${link.pageCount === 1 ? "page" : "pages"})`;
   return (
     <main className="mx-auto flex w-full max-w-[90ch] flex-col gap-6 px-4 py-10 [overflow-wrap:anywhere] sm:px-6">
@@ -182,13 +186,45 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
         </button>
       </form>
 
-      <div className="flex flex-col gap-6 sm:flex-row sm:items-start">
+      <div className="flex flex-col gap-6 border-t pt-6 md:flex-row md:items-start">
         <form method="post" action={`${base}/paper`} className="flex flex-1 flex-col gap-2">
           <p className="text-sm">{`Rather have it on paper? ${link.business} will send it to you. This link then stops working.`}</p>
           <button type="submit" className={OUTLINE + " self-start"}>
             Ask for paper instead
           </button>
         </form>
+        {handOff === "ok" ? (
+          <details className="flex flex-1 flex-col gap-2" open={handError}>
+            <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium underline underline-offset-4">Someone else should sign this</summary>
+            <form method="post" action={`${base}/hand-off`} className="mt-2 flex flex-col gap-3 rounded-md border bg-surface-2 p-4">
+              <p className="text-sm">{`Hand it to the right person, for example the owner or a manager. We email them their own link, and your link stops working.`}</p>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="hand-name" className="text-sm font-medium">
+                  Their full name
+                </label>
+                <input id="hand-name" name="name" required maxLength={200} autoComplete="off" className="min-h-11 rounded-md border border-border bg-card px-3 text-base" />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="hand-email" className="text-sm font-medium">
+                  Their email
+                </label>
+                <input id="hand-email" name="email" type="email" required maxLength={320} autoComplete="off" className="min-h-11 rounded-md border border-border bg-card px-3 text-base" />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label htmlFor="hand-reason" className="text-sm font-medium">
+                  Why you are handing it on
+                </label>
+                <textarea id="hand-reason" name="reason" required maxLength={500} rows={3} aria-describedby="hand-reason-hint" className="rounded-md border border-border bg-card px-3 py-2 text-base" />
+                <p id="hand-reason-hint" className="meta">{`${link.business} sees this, and it is printed on the signing record.`}</p>
+              </div>
+              <button type="submit" className={BUTTON + " self-start"}>
+                Hand it to them
+              </button>
+            </form>
+          </details>
+        ) : handOff === "partner" ? (
+          <p className="flex-1 text-sm">This is your own partner document, so it cannot be handed to someone else.</p>
+        ) : null}
         <details className="flex flex-1 flex-col gap-2">
           <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium underline underline-offset-4">I do not want to sign</summary>
           <form method="post" action={`${base}/decline`} className="mt-2 flex flex-col gap-2">

@@ -34,7 +34,7 @@ const nextConfig: NextConfig = {
       { source: "/p/:token", headers: PRIVATE_LINK },
       { source: "/d/:path*", headers: PRIVATE_LINK },
       { source: "/s/:token", headers: PRIVATE_LINK },
-      { source: "/s/:token/:action(view|consent|sign|paper|decline)", headers: PRIVATE_LINK },
+      { source: "/s/:token/:action(view|consent|sign|paper|decline|hand-off)", headers: PRIVATE_LINK },
       { source: "/s/:token/document", headers: SIGNING_DOCUMENT },
       { source: "/i/:token", headers: PRIVATE_LINK }, // the customer's invoice (Task 34a)
       { source: "/partners/:path*", headers: PARTNER_PAGES }, // the partner portal (Task 94a)

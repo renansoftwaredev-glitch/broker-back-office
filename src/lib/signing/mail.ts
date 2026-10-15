@@ -74,13 +74,18 @@ const DECLINE = 'Do not want to sign? Open the link and choose "Decline to sign"
 const REPLACES = "This link replaces the one we sent before.";
 const until = (iso: string, timeZone: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone }).format(new Date(iso));
 
+// Task 87: a hand-off says who passed it on (never their reason: free text from outside the business)
+const handed = (by?: string) => (by ? [`${by} passed it on to you to sign.`, ""] : []);
+type Handed = { handedBy?: string };
+
 /** The request email: the link, how long it works, and the paper option; `replaces` for Send again (its link replaces the earlier one). */
-export function sendSigningRequest(db: ScopedDb, m: Common & { expiresAt: string; timeZone: string; replaces?: boolean }, sender?: EmailSender) {
+export function sendSigningRequest(db: ScopedDb, m: Common & Handed & { expiresAt: string; timeZone: string; replaces?: boolean }, sender?: EmailSender) {
   const body = [
     hello(m.name),
     "",
     `${m.business} sent you "${m.title}" to sign.`,
     "",
+    ...handed(m.handedBy),
     `Read and sign it here: ${appUrl(signingLinkPath(m.token))}`,
     ...(m.replaces ? [REPLACES] : []),
     "",
@@ -95,12 +100,13 @@ export function sendSigningRequest(db: ScopedDb, m: Common & { expiresAt: string
 }
 
 /** The next signer's email once the one before has signed (Task 85a): their own link, for the request's link length. */
-export function sendSigningTurn(db: ScopedDb, m: Common & { expiresAt: string; timeZone: string; replaces?: boolean }, sender?: EmailSender) {
+export function sendSigningTurn(db: ScopedDb, m: Common & Handed & { expiresAt: string; timeZone: string; replaces?: boolean }, sender?: EmailSender) {
   const body = [
     hello(m.name),
     "",
     `${m.business} sent you "${m.title}" to sign. The people before you have signed it, so it is your turn now.`,
     "",
+    ...handed(m.handedBy),
     `Read and sign it here: ${appUrl(signingLinkPath(m.token))}`,
     ...(m.replaces ? [REPLACES] : []),
     "",

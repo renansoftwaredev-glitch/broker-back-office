@@ -4,7 +4,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { reasonText } from "@/lib/automation/describe";
 import { formatDateTime } from "@/lib/format";
 import { isRecord } from "@/lib/record";
-import { type SigningRow, signingState } from "@/lib/signing/state";
+import { handoffWords, type SigningRow, signingState } from "@/lib/signing/state";
 
 // Documents & Contracts for staff (engine Task 84b), the read-only parts: the requests' list and a request's events (server components;
 // row-level security decides what the member reads). The status words are src/lib/signing/state.ts.
@@ -73,6 +73,7 @@ const EVENT_WORDS: Record<string, string> = {
   expired: "Link expired",
   downloaded: "Signed copy downloaded",
   tamper_detected: "File check failed",
+  handed_off: "Handed to someone else", // Task 87
 };
 
 /** The device in a few words: the browser's own text, cut to 80 characters (it is what the signer's browser sent). */
@@ -92,6 +93,7 @@ export function SigningEvents({ events, timeZone, hosts = new Map() }: { events:
               {EVENT_WORDS[e.kind] ?? e.kind}
               {code && <span className="font-normal">: {reasonText(code)}</span>}
             </p>
+            {e.kind === "handed_off" && <p className="text-sm [overflow-wrap:anywhere]">{handoffWords(e.detail)}</p>}
             {e.who && <p className="text-sm">{e.who}</p>}
             {host && e.kind === "signed" && <p className="text-sm">{`Signed in person, hosted by ${host}`}</p>}
             <p className="meta">

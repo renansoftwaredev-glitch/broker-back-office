@@ -3,12 +3,12 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { StepUp } from "@/components/funding/step-up";
-import { FormError } from "@/components/text-field";
+import { FormError, TextAreaField, TextField } from "@/components/text-field";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { archiveSigningTemplate, sendSigningAgain, startInPerson, voidSigning } from "@/lib/actions/signing";
+import { archiveSigningTemplate, replaceSigner, sendSigningAgain, startInPerson, voidSigning } from "@/lib/actions/signing";
 
 // Documents & Contracts for staff (engine Task 84b): Send again, and the signed copy's download; Task 85a: Void and Sign in person; Task
-// 85b: Archive a template. Each says what happened in a live region.
+// 85b: Archive a template; Task 87: Replace signer. Each says what happened in a live region.
 
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
 
@@ -200,7 +200,7 @@ export function InPersonButton({ clientId, signerId, name }: { clientId: number;
   }
 
   return (
-    <div className="mt-2 flex flex-col items-start gap-1">
+    <div className="flex flex-col items-start gap-1">
       {path ? (
         <a href={path} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: "outline", size: "sm" })}>
           Open the signing page<span className="sr-only"> for {name}</span>
@@ -248,6 +248,101 @@ export function ArchiveTemplateButton({ clientId, templateId, name }: { clientId
         {status}
       </span>
       <FormError id={`archive-template-${templateId}-error`} message={error} />
+    </span>
+  );
+}
+
+/**
+ * Replace signer (Task 87): the sender, an owner or an admin gives a place that has not signed to another person, with why. A modal dialog
+ * (the action kills a link and emails someone new): it traps focus, closes on Escape and hands focus back to the button. `current`: the
+ * signer whose turn it is (their link dies now and the new person is emailed); otherwise the new person gets a link when their turn comes.
+ */
+export function ReplaceSignerButton({
+  clientId, signerId, position, role, name, email, current,
+}: { clientId: number; signerId: number; position: number; role: string; name: string; email: string; current: boolean }) {
+  const router = useRouter();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [newName, setNewName] = useState("");
+  const id = `replace-${signerId}`;
+  const first = newName.trim().split(/\s+/)[0] || "them";
+
+  async function submit(form: HTMLFormElement) {
+    const data = new FormData(form);
+    setBusy(true);
+    setError(null);
+    setFieldErrors({});
+    const result = await replaceSigner({
+      client_id: clientId,
+      signer_id: signerId,
+      name: String(data.get("name") ?? ""),
+      email: String(data.get("email") ?? ""),
+      reason: String(data.get("reason") ?? ""),
+    }).catch(() => ({ ok: false as const, error: UNREACHABLE }));
+    setBusy(false);
+    if (!result.ok) {
+      setFieldErrors(("fieldErrors" in result && result.fieldErrors) || {});
+      return setError(result.error);
+    }
+    const who = String(data.get("name") ?? "").trim();
+    dialog.current?.close();
+    form.reset();
+    setNewName("");
+    setStatus(
+      result.data.emailed === null
+        ? `Replaced. ${who} gets a link when their turn comes.`
+        : result.data.emailed
+          ? `Replaced. ${who} was emailed a link, and the earlier link stopped working.`
+          : "Replaced, but the email has not gone yet. It is tried again within the hour.",
+    );
+    router.refresh();
+  }
+
+  return (
+    <span className="flex flex-col items-start gap-1">
+      <Button type="button" variant="outline" size="sm" onClick={() => dialog.current?.showModal()}>
+        Replace signer<span className="sr-only"> {position}, {name}</span>
+      </Button>
+      <span role="status" className="meta min-h-5">
+        {status}
+      </span>
+      <dialog
+        ref={dialog}
+        aria-labelledby={`${id}-title`}
+        className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-lg border bg-popover p-6 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
+      >
+        <form
+          method="post"
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submit(event.currentTarget);
+          }}
+        >
+          <h2 id={`${id}-title`} className="section-title">{`Replace signer ${position} (${role})`}</h2>
+          <p className="rounded-md bg-surface-2 px-3 py-2 text-sm [overflow-wrap:anywhere]">{`Now: ${name}, ${email}`}</p>
+          <TextField id={`${id}-name`} name="name" label="New signer's full name" required maxLength={200} autoComplete="off" error={fieldErrors.name} value={newName} onChange={(event) => setNewName(event.target.value)} />
+          <TextField id={`${id}-email`} name="email" label="New signer's email" type="email" required maxLength={320} autoComplete="off" error={fieldErrors.email} />
+          <TextAreaField id={`${id}-reason`} name="reason" label="Why" required maxLength={500} rows={2} hint="Printed on the signing record." error={fieldErrors.reason} />
+          <p className="text-sm">
+            {current
+              ? `${name}'s link stops working now. The new signer gets an email with their own link, in the same place in the order.`
+              : "The new signer gets their own link when their turn comes, in the same place in the order."}
+          </p>
+          <FormError id={`${id}-error`} message={error} />
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="outline" disabled={busy} onClick={() => dialog.current?.close()}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={busy}>
+              {current ? `Replace and email ${first}` : "Replace"}
+            </Button>
+          </div>
+        </form>
+      </dialog>
     </span>
   );
 }

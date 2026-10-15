@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { PageHeader } from "@/components/page-header";
 import { Details, Section } from "@/components/contact-sections";
-import { InPersonButton, SendAgainButton, SignedCopyButton, VoidButton } from "@/components/signing-buttons";
+import { InPersonButton, ReplaceSignerButton, SendAgainButton, SignedCopyButton, VoidButton } from "@/components/signing-buttons";
 import { SigningEvents } from "@/components/signing-events";
 import { StatusBadge } from "@/components/status-badge";
 import { contactName } from "@/lib/contacts/phone";
@@ -24,8 +24,8 @@ const OPEN = ["sent", "viewed", "consented"];
 // history with time, IP and device, and the SHA-256 of the file sent and of the signed copy (M11). Send again while it can still be signed;
 // Void for the sender, owners and admins; Sign in person on the signer whose turn it is (never a team member signer, who signs from their
 // own link). The signed copy opens for owners, admins and staff with the vault grant (Ruling EN149), with a fresh code; other staff are
-// told to ask an owner. Task 85b: the template it came from, and each signer's fields, filled or not. Row-level security decides what the
-// member reads.
+// told to ask an owner. Task 85b: the template it came from, and each signer's fields, filled or not. Task 87: Replace signer on each signer
+// who has not signed (the sender, owners and admins), and hand-offs in the history. Row-level security decides what the member reads.
 export default async function SigningRequestPage({ params }: PageProps<"/clients/[clientId]/documents/[requestId]">) {
   const route = await params;
   const clientId = parseId(route.clientId);
@@ -52,7 +52,7 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
     signers.length > 0
       ? supabase
           .from("signing_events")
-          .select("signer_id, kind, at, ip, user_agent, detail")
+          .select("signer_id, kind, at, ip, user_agent, email, detail")
           .eq("client_id", clientId)
           .in("signer_id", signers.map((s) => s.id))
           .order("at", { ascending: false })
@@ -74,6 +74,16 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
   const signedSha = hex(request.signed_sha256);
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const who = new Map(signers.map((s) => [s.id, `${s.signed_name ?? s.name ?? s.email ?? "Signer"} (signer ${s.position})`]));
+  // Task 87: after a hand-off, a place's earlier events are the earlier person's (each event keeps the address it was for)
+  const handed = events.some((e) => e.kind === "handed_off");
+  const signerOf = new Map(signers.map((s) => [s.id, s]));
+  const whoDid = (e: { signer_id: number; email: string | null }) => {
+    const s = signerOf.get(e.signer_id);
+    if (!s || !e.email || e.email.toLowerCase() === (s.email ?? "").toLowerCase()) return who.get(e.signer_id);
+    return `${e.email} (signer ${s.position}, before it was handed on)`;
+  };
+  // Task 87: the sender, owners and admins replace a signer who has not signed while the request is open
+  const canReplace = ["sent", "viewed", "partly_signed"].includes(request.status) && (powers.admin || request.sent_by === userId);
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
@@ -129,9 +139,24 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
                       ))}
                     </ul>
                   )}
-                  {s.id === current?.id && OPEN.includes(s.status) && !s.user_id && (
-                    <InPersonButton clientId={clientId} signerId={s.id} name={s.name ?? s.email ?? `signer ${s.position}`} />
-                  )}
+                  {(s.id === current?.id && OPEN.includes(s.status) && !s.user_id) || (canReplace && [...OPEN, "waiting"].includes(s.status)) ? (
+                    <div className="mt-2 flex flex-wrap items-start gap-2">
+                      {canReplace && [...OPEN, "waiting"].includes(s.status) && (
+                        <ReplaceSignerButton
+                          clientId={clientId}
+                          signerId={s.id}
+                          position={s.position}
+                          role={s.role ?? "Signer"}
+                          name={s.name ?? s.email ?? `signer ${s.position}`}
+                          email={s.email ?? ""}
+                          current={s.id === current?.id && OPEN.includes(s.status)}
+                        />
+                      )}
+                      {s.id === current?.id && OPEN.includes(s.status) && !s.user_id && (
+                        <InPersonButton clientId={clientId} signerId={s.id} name={s.name ?? s.email ?? `signer ${s.position}`} />
+                      )}
+                    </div>
+                  ) : null}
                 </li>
               ))}
             </ol>
@@ -156,7 +181,7 @@ export default async function SigningRequestPage({ params }: PageProps<"/clients
           <Section id="history" title="History">
             {events.length === HISTORY_LIMIT && <p className="meta">Showing the latest {HISTORY_LIMIT} events.</p>}
             <SigningEvents
-              events={events.map((e) => ({ ...e, who: signers.length > 1 ? who.get(e.signer_id) : undefined }))}
+              events={events.map((e) => ({ ...e, who: signers.length > 1 || handed ? whoDid(e) : undefined }))}
               timeZone={client.timezone}
               hosts={emails}
             />

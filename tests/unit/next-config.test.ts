@@ -26,7 +26,7 @@ test("the /p/, /d/, /s/, /i/ and /partners/ routes send the privacy and no-frami
     { source: "/p/:token", headers: PRIVATE },
     { source: "/d/:path*", headers: PRIVATE }, // the document link page and its routes (Funding Task 12)
     { source: "/s/:token", headers: PRIVATE }, // the signer page (Task 84a, I1)
-    { source: "/s/:token/:action(view|consent|sign|paper|decline)", headers: PRIVATE },
+    { source: "/s/:token/:action(view|consent|sign|paper|decline|hand-off)", headers: PRIVATE }, // Task 87: hand-off
     { source: "/s/:token/document", headers: SIGNING_DOCUMENT }, // the PDF, framed by the signer page only
     { source: "/i/:token", headers: PRIVATE }, // the customer's invoice (Task 34a)
     // the partner portal (Task 94a): same-origin, so its form posts keep their Origin header (no-referrer sends "Origin: null")

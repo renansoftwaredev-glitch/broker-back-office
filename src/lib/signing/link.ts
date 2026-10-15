@@ -191,6 +191,12 @@ export const SIGNER_ERRORS: Record<string, string> = {
   SG008: "Fill every required field first.", // Task 85b
   FIELDS: "This document's fields do not fit its pages. Ask the sender for a new link.", // Task 85b fix round 1 (M8)
   SG009: "It is not your turn to sign yet. You will get an email when it is.",
+  // Task 87: handing it to someone else
+  SG011: "That address belongs to someone on the business's team. Ask the sender to add them instead.",
+  SG014: "This is your own partner document, so it cannot be handed to someone else.",
+  SG015: "That person is already on this document. Choose someone else.",
+  SG016: "This document was handed on too many times. Ask the sender for help.",
+  HAND: "Type their full name, their email address and why you are handing it on (500 characters or fewer).",
   NAME: "Type your full name, 200 characters or fewer.",
   REASON: "Use 500 characters or fewer for the reason, with no special characters.",
   DRAWING: "Draw your signature again, or type your name instead.",
@@ -220,4 +226,28 @@ const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCode
 export function endPage(heading: string, status: string): Response {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><title>${escape(heading)}</title><style>body{font:16px/1.5 system-ui,sans-serif;color:#111;background:#fff;margin:0}main{max-width:72ch;margin:0 auto;padding:64px 16px}h1{font-size:1.5rem}</style></head><body><main><h1>${escape(heading)}</h1><p role="status">${escape(status)}</p></main></body></html>`;
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+}
+
+/** How many times a place may be handed on (Task 87; the database refuses the 4th, SG016). */
+export const MAX_HANDOFFS = 3; // [A]
+
+/**
+ * Whether the signer may hand their place to someone else (Task 87): never in person (the business's device), never on a partner's own
+ * document (Task 94c: the newest agreement or W-9 a partner points at, or one made from the program's partner templates), and at most
+ * MAX_HANDOFFS times per place. The database checks each again (signing_hand_off).
+ */
+export async function handOffAllowed(db: ScopedDb, link: SigningLink): Promise<"ok" | "partner" | "used" | "in_person"> {
+  if (link.inPerson) return "in_person";
+  const [partners, request, program, handed] = await Promise.all([
+    db.select("partners", "id").or(`agreement_request_id.eq.${link.requestId},w9_request_id.eq.${link.requestId}`).limit(1),
+    db.select("signing_requests", "template_id").eq("id", link.requestId).maybeSingle(),
+    db.select("partner_programs", "agreement_template_id, w9_template_id, unpaid_agreement_template_id").maybeSingle(),
+    db.select("signing_events", "id").eq("signer_id", link.signerId).eq("kind", "handed_off"),
+  ]);
+  const failed = [partners, request, program, handed].find((r) => r.error)?.error;
+  if (failed) throw failure("read whether the document can be handed on", failed.code);
+  const template = (request.data as { template_id: number | null } | null)?.template_id ?? null;
+  const ids = program.data as { agreement_template_id: number | null; w9_template_id: number | null; unpaid_agreement_template_id: number | null } | null;
+  if ((partners.data ?? []).length > 0 || (template !== null && ids && [ids.agreement_template_id, ids.w9_template_id, ids.unpaid_agreement_template_id].includes(template))) return "partner";
+  return (handed.data ?? []).length >= MAX_HANDOFFS ? "used" : "ok";
 }

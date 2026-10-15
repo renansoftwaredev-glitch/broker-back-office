@@ -24,7 +24,7 @@ type EventRow = {
   ip: string | null;
   user_agent: string | null;
   email: string | null;
-  detail: { disclosure_version?: number; disclosure_sha256?: string; dest?: string; host?: string };
+  detail: { disclosure_version?: number; disclosure_sha256?: string; dest?: string; host?: string; to_name?: string; to_email?: string; by_name?: string; reason?: string };
 };
 type SignerRow = {
   id: number;
@@ -246,11 +246,13 @@ async function stampLast(db: ScopedDb, admin: ReturnType<typeof createAdminSupab
   const stampSigners: StampSigner[] = [];
   for (const s of signers) {
     const own = rows.filter((e) => e.signer_id === s.id);
+    // Task 87: after a hand-off the place is another person's: only what they did counts for their consent and for having seen the document
+    const current = own.slice(own.findLastIndex((e) => e.kind === "handed_off") + 1);
     const mine = s.id === link.signerId;
     const events: CertificateEvent[] = own.map((e) => ({ kind: e.kind, at: e.at, ip: e.ip, userAgent: e.user_agent, email: e.email }));
     // the signing act itself is the last event the certificate lists
     if (mine) events.push({ kind: "signed", at: signedAt.toISOString(), ip, userAgent, email: link.email });
-    const consented = own.findLast((e) => e.kind === "consented")?.detail ?? {};
+    const consented = current.findLast((e) => e.kind === "consented")?.detail ?? {};
     stampSigners.push({
       position: s.position,
       role: s.role ?? "Signer",
@@ -259,10 +261,13 @@ async function stampLast(db: ScopedDb, admin: ReturnType<typeof createAdminSupab
       method: mine ? method : s.method === "drawn" ? "drawn" : "typed",
       png: mine ? png : s.method === "drawn" && s.signature_document_id ? await readSealed(db, admin, s.signature_document_id, null) : undefined,
       signedAt: mine ? signedAt : new Date(s.signed_at!),
-      opened: seen(own),
+      opened: seen(current),
       consent: { version: consented.disclosure_version ?? DISCLOSURE_VERSION, sha256: consented.disclosure_sha256 ?? "" },
       events,
       inPersonHost: mine ? host(link.inPerson?.host) : host(own.findLast((e) => e.kind === "signed")?.detail?.host),
+      handoffs: own
+        .filter((e) => e.kind === "handed_off")
+        .map((e) => ({ at: new Date(e.at), toName: e.detail.to_name ?? "", toEmail: e.detail.to_email ?? "", byName: e.detail.by_name ?? "", reason: e.detail.reason ?? "" })),
     });
   }
   return stampSigned({

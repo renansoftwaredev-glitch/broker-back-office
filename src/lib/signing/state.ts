@@ -74,3 +74,17 @@ export const SIGNING_FILTERS = [
 /** The request statuses a filter value reads (an unknown value reads all). */
 export const filterStatuses = (filter: string): string[] | null =>
   filter === "waiting" ? ["sent", "viewed", "partly_signed"] : ["signed", "paper_requested", "declined", "voided", "expired"].includes(filter) ? [filter] : null;
+
+/**
+ * A hand-off in the history (Task 87): the signer handed their place on, or the sender replaced them, with why (the handed_off event's
+ * detail, written by the database).
+ */
+export function handoffWords(detail: unknown): string {
+  const d = (typeof detail === "object" && detail !== null ? detail : {}) as Record<string, unknown>;
+  const text = (key: string) => (typeof d[key] === "string" ? (d[key] as string) : "");
+  if (!text("to_name")) return "Handed to someone else";
+  const to = `${text("to_name")} (${text("to_email")})`;
+  return d.by === "sender"
+    ? `${text("by_name")} replaced ${text("from_name") || text("from_email")} with ${to}: ${text("reason")}`
+    : `${text("by_name")} handed it to ${to}: ${text("reason")}`;
+}

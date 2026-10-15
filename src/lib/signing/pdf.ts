@@ -157,7 +157,12 @@ export type StampSigner = {
   events: CertificateEvent[];
   // signed in person on the business's device: the member who hosted it, in words (name or email)
   inPersonHost?: string;
+  // Task 87: each hand-off of this place, oldest first (the signer handed it on, or the sender replaced them)
+  handoffs?: Handoff[];
 };
+
+/** One hand-off of a signer's place (Task 87): when, to whom, by whom and why. */
+export type Handoff = { at: Date; toName: string; toEmail: string; byName: string; reason: string };
 
 /**
  * A field drawn into the pages (Task 85b): its box as a fraction of the page as displayed (after /Rotate, inside the CropBox), top-left
@@ -209,6 +214,7 @@ const EVENT_WORDS: Record<string, string> = {
   expired: "Link expired",
   downloaded: "Signed copy downloaded",
   tamper_detected: "File check failed",
+  handed_off: "Handed to someone else", // Task 87
 };
 
 const utc = (at: Date) => `${at.toISOString().slice(0, 19).replace("T", " ")} UTC`;
@@ -240,6 +246,7 @@ export function certificateLines(input: StampInput & { pages: number }): string[
       return [
         "",
         `Signer ${signer.position} (${signer.role}): ${signer.name} <${signer.email}>`,
+        ...(signer.handoffs ?? []).map((h) => `Handed to ${h.toName} <${h.toEmail}> by ${h.byName}: ${h.reason} (${utc(h.at)})`),
         `Agreement to electronic records: version ${signer.consent.version}, text SHA-256 ${signer.consent.sha256}`,
         `Opened the document before signing: ${signer.opened === "opened" ? "Yes, opened it" : signer.opened === "shown" ? "Yes, shown on the signing page" : "No"}`,
         `Signature: ${signer.method === "typed" ? "typed name" : "drawn by hand"}, adopted by pressing "Sign and agree"`,
