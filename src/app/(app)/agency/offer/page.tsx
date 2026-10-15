@@ -1,4 +1,6 @@
+import { ChevronRight } from "lucide-react";
 import { OfferForm } from "@/components/offer-form";
+import { PageHeader } from "@/components/page-header";
 import { administeredAgencies } from "@/lib/data/administered";
 import { loadOfferState, UNREADABLE_OFFER } from "@/lib/proposals/load";
 import { DEFAULT_OFFER, OFFER_HELP, toOfferForm } from "@/lib/proposals/offer";
@@ -18,12 +20,22 @@ export default async function OfferPage() {
   const readOnly = role.role !== "owner";
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="page-title">Plans and prices</h1>
-      <section aria-labelledby="how-heading" className="card flex max-w-3xl flex-col gap-2 p-5">
-        <h2 id="how-heading" className="section-title">How this page works</h2>
-        {OFFER_HELP.intro.map((text) => (
-          <p key={text} className="text-sm">{text}</p>
-        ))}
+      <PageHeader
+        title="Plans and prices"
+        intro="The plans, prices and setup fees your proposals offer. Each client's plan starts from these."
+      />
+      <section aria-label="How this page works" className="max-w-3xl">
+        <details className="group">
+          <summary className="flex min-h-8 w-fit cursor-pointer list-none items-center gap-1.5 rounded-sm text-sm font-medium [&::-webkit-details-marker]:hidden">
+            <ChevronRight aria-hidden="true" className="size-4 shrink-0 transition-transform group-open:rotate-90 motion-reduce:transition-none" />
+            How this page works
+          </summary>
+          <div className="mt-2 flex flex-col gap-2">
+            {OFFER_HELP.intro.map((text) => (
+              <p key={text} className="text-sm">{text}</p>
+            ))}
+          </div>
+        </details>
       </section>
       {offer === null && !unreadable && <p className="card max-w-3xl p-4 text-sm font-medium">{SAVE_FIRST}</p>}
       {unreadable && (

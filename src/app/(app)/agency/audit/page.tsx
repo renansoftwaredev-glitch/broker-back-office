@@ -2,6 +2,7 @@ import { Building2, ScrollText } from "lucide-react";
 import { z } from "zod";
 import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
+import { PageHeader } from "@/components/page-header";
 import { SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { auditDiff } from "@/lib/audit/diff";
@@ -15,6 +16,8 @@ import { createServerSupabase } from "@/lib/supabase/server";
 import { addDays } from "@/lib/time";
 
 export const metadata = { title: "Audit log" };
+
+const INTRO = "Who changed the team and client settings, and when.";
 
 const PER_PAGE = 50;
 // A27: All (every action, so rows of later features show too), Team and Settings. Tasks 21, 35 and 32 add Contacts, Exports and Bulk.
@@ -36,7 +39,7 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
   if (administered.length > 1)
     return (
       <div className="flex flex-col gap-6">
-        <h1 className="page-title">Audit log</h1>
+        <PageHeader title="Audit log" intro={INTRO} />
         <EmptyState icon={Building2} title="Your account manages more than one agency">
           This page works for one agency at a time, which is not available yet for your account.
         </EmptyState>
@@ -93,10 +96,7 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
 
   return (
     <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="page-title">Audit log</h1>
-        <p className="meta">Who changed the team and client settings, and when. Times are in UTC.</p>
-      </div>
+      <PageHeader title="Audit log" intro={INTRO} meta="Times are in UTC." />
       <form aria-label="Filter the audit log" action="/agency/audit" method="get" className="flex flex-wrap items-end gap-3">
         <SelectField label="Who" id="member" defaultValue={member ?? ""}>
           <option value="">Anyone</option>

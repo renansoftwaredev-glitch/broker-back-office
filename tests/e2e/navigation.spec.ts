@@ -270,6 +270,39 @@ test.describe.serial("find your way", () => {
     await axe(page);
   });
 
+  // Task 98-1d (audit S2): every agency page opens with the shared page header (title, one sentence, the primary action on the right);
+  // with Industry packs, a pack's page and HQ, none scrolls sideways at 390 px, and axe passes at both widths.
+  test("agency pages: a page header each, no sideways scroll at 390 px, axe at 1440 and 390", async ({ page }) => {
+    test.setTimeout(240_000);
+    await loginWithMfa(page);
+    const hvac = localQuery<{ version: number }>("select max(version) as version from public.packs where key = 'hvac'")[0]!.version;
+    const pages: [string, string, string | null][] = [
+      ["/agency/team", "Team", "Invite member"],
+      ["/agency/audit", "Audit log", null],
+      ["/agency/state-rules", "State rules", "Load the rules from the research"],
+      ["/agency/incidents", "Incidents", "Record an incident"],
+      ["/agency/offer", "Plans and prices", null],
+      ["/alerts", "Alerts", "Mark all read"],
+      ["/clients/new", "New client", null],
+      ["/packs", "Industry packs", "New client"],
+      [`/packs/hvac/${hvac}`, "HVAC", "Use for a new client"],
+      ["/hq", "Agency HQ", "New client"],
+    ];
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      for (const [path, title, action] of pages) {
+        await page.goto(path);
+        await hydrated(page);
+        const header = page.locator('[data-slot="page-header"]');
+        await expect(header.getByRole("heading", { level: 1 }), path).toHaveText(title);
+        await expect(header.locator("h1 + p"), path).not.toBeEmpty(); // one sentence on what the page is for
+        if (action) await expect(header.getByRole(action === "Invite member" || action.startsWith("Load") || action === "Mark all read" ? "button" : "link", { name: action }), path).toBeVisible();
+        if (width === 390) expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(390);
+        await axe(page);
+      }
+    }
+  });
+
   test("axe: Home and the workflows list", async ({ page }) => {
     await loginWithMfa(page);
     for (const path of [`/clients/${clientId}`, `/clients/${clientId}/workflows`]) {

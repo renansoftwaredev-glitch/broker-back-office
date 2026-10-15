@@ -1,5 +1,9 @@
+import { Plus, ShieldCheck } from "lucide-react";
 import { notFound } from "next/navigation";
 import { Collapsible } from "@/components/collapsible";
+import { PageHeader } from "@/components/page-header";
+import { EmptyState } from "@/components/empty-state";
+import { buttonVariants } from "@/components/ui/button";
 import { IncidentForm, type IncidentRow, NoticesForm } from "@/components/funding/rules-forms";
 import { getMemberRoles, rows } from "@/lib/data/load";
 import { dayWords, formatCount } from "@/lib/format";
@@ -37,17 +41,27 @@ export default async function IncidentsPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="page-title">Incidents</h1>
-      <p className="max-w-3xl text-sm">
-        Security incidents and the notices each one calls for, counted from the consumers affected in each state. Only owners see this page.
-      </p>
+      <PageHeader
+        title="Incidents"
+        intro="Security incidents and the notices each one calls for, counted from the consumers affected in each state."
+        meta="Only owners see this page."
+        actions={
+          <a href="#record-incident" className={buttonVariants()}>
+            <Plus aria-hidden="true" />
+            Record an incident
+          </a>
+        }
+      />
+      {/* the header's button goes to the form: the browser opens the closed disclosure around its target */}
       <div className="max-w-3xl">
         <Collapsible title="Record an incident">
-          <IncidentForm incident={null} />
+          <div id="record-incident" className="scroll-mt-24">
+            <IncidentForm incident={null} />
+          </div>
         </Collapsible>
       </div>
       {incidents.length === 0 ? (
-        <p className="meta">No incidents recorded.</p>
+        <EmptyState icon={ShieldCheck} title="No incidents recorded">When one happens, record it here and the notices it calls for are listed with their due dates.</EmptyState>
       ) : (
         incidents.map((row) => {
           const incident: IncidentRow = { ...row, consumers_by_state: counts(row.consumers_by_state) };

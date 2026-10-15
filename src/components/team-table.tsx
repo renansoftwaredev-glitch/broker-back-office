@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import { type ComponentProps, type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { ClientChecklist, type ClientOption } from "@/components/client-checklist";
 import { InviteMemberForm, inviteMessage, ROLE_LABELS } from "@/components/invite-member-form";
+import { PageHeader } from "@/components/page-header";
 import { FormError, SelectField } from "@/components/text-field";
+import { type DataColumn, DataList } from "@/components/ui/data-list";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { changeMemberRole, inviteMember, removeMember, setAssignments } from "@/lib/actions/team";
@@ -157,8 +159,8 @@ function InviteAgain({ member, onDone }: { member: MemberRow; onDone: Done }) {
 // change. The caller's own row (`selfMemberId`, ruling TR8), owner rows an admin cannot touch (CR012) and the last owner (CR011) say why
 // instead of offering a control. Every change is announced in the status line above the table.
 export function TeamTable({
-  members, clients, canGiveOwner, selfMemberId,
-}: { members: MemberRow[]; clients: ClientOption[]; canGiveOwner: boolean; selfMemberId: number | null }) {
+  members, clients, canGiveOwner, selfMemberId, head,
+}: { members: MemberRow[]; clients: ClientOption[]; canGiveOwner: boolean; selfMemberId: number | null; head: { title: string; intro: string; meta: string } }) {
   const router = useRouter();
   const statusRef = useRef<HTMLParagraphElement>(null);
   const [status, setStatus] = useState("");
@@ -178,75 +180,80 @@ export function TeamTable({
     router.refresh();
   };
 
+  const columns: DataColumn<MemberRow>[] = [
+    { header: "Email", phone: "title", cell: (member) => <span className="font-medium [overflow-wrap:anywhere]">{member.email}</span> },
+    { header: "Role", phone: "aside", cell: (member) => ROLE_LABELS[member.role] },
+    {
+      header: "Clients they can see",
+      phone: "below",
+      cell: (member) => {
+        const assigned = member.clientIds.map((id) => clientName.get(id)).filter(Boolean).join(", ");
+        return <span className="[overflow-wrap:anywhere]">{member.role === "staff" ? assigned || "None yet" : "All clients"}</span>;
+      },
+    },
+    {
+      header: "Status",
+      phone: "meta",
+      cell: (member) => {
+        const { Icon, text } = member.confirmed ? { Icon: CircleCheck, text: "Active" } : { Icon: Mail, text: "Invite sent" };
+        return (
+          <span className="inline-flex h-6 items-center gap-1 rounded-full bg-secondary px-2 text-xs font-medium whitespace-nowrap text-secondary-foreground">
+            <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+            {text}
+          </span>
+        );
+      },
+    },
+    {
+      header: "Manage",
+      phone: "below",
+      cell: (member) => {
+        const isOwner = member.role === "owner";
+        const locked =
+          member.memberId === selfMemberId
+            ? "This is you. Another owner or admin can change your role."
+            : isOwner && !canGiveOwner
+              ? "Only an owner can change or remove an owner."
+              : isOwner && owners === 1
+                ? "The agency needs at least one owner."
+                : null;
+        return locked ? (
+          <span className="text-sm font-normal text-muted-foreground">{locked}</span>
+        ) : (
+          <div className="flex flex-wrap gap-2 font-normal">
+            <DialogButton title={`Change the role of ${member.email}`} aria-label={`Change role of ${member.email}`} label="Change role">
+              {(close) => <RoleForm member={member} clients={clients} canGiveOwner={canGiveOwner} onDone={done(close)} onCancel={close} />}
+            </DialogButton>
+            {member.role === "staff" && (
+              <DialogButton title={`Clients ${member.email} can see`} aria-label={`Assign clients to ${member.email}`} label="Assign clients">
+                {(close) => <AssignForm member={member} clients={clients} onDone={done(close)} onCancel={close} />}
+              </DialogButton>
+            )}
+            <DialogButton title={`Remove ${member.email} from the team?`} aria-label={`Remove ${member.email}`} label="Remove" variant="destructive">
+              {(close) => <RemoveForm member={member} onDone={done(close, true)} onCancel={close} />}
+            </DialogButton>
+            {!member.confirmed && <InviteAgain member={member} onDone={done(() => {})} />}
+          </div>
+        );
+      },
+    },
+  ];
+
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        {...head}
+        actions={
+          <DialogButton title="Invite member" label="Invite member" variant="default" size="default">
+            {(close) => <InviteMemberForm clients={clients} canGiveOwner={canGiveOwner} onInvited={done(close)} onCancel={close} />}
+          </DialogButton>
+        }
+      />
+      <div className="flex flex-col gap-3">
         <p ref={statusRef} role="status" tabIndex={-1} className="min-w-0 rounded-sm text-sm font-medium [overflow-wrap:anywhere]">
           {status}
         </p>
-        <DialogButton title="Invite member" label="Invite member" variant="default" size="default">
-          {(close) => <InviteMemberForm clients={clients} canGiveOwner={canGiveOwner} onInvited={done(close)} onCancel={close} />}
-        </DialogButton>
-      </div>
-      <div className="card overflow-x-auto">
-        <table className="data-table">
-          <caption className="sr-only">Team members</caption>
-          <thead>
-            <tr>
-              {["Email", "Role", "Clients they can see", "Status", "Manage"].map((heading) => (
-                <th key={heading} scope="col">{heading}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {members.map((member) => {
-              const isOwner = member.role === "owner";
-              const locked =
-                member.memberId === selfMemberId
-                  ? "This is you. Another owner or admin can change your role."
-                  : isOwner && !canGiveOwner
-                    ? "Only an owner can change or remove an owner."
-                    : isOwner && owners === 1
-                      ? "The agency needs at least one owner."
-                      : null;
-              const assigned = member.clientIds.map((id) => clientName.get(id)).filter(Boolean).join(", ");
-              const { Icon, text } = member.confirmed ? { Icon: CircleCheck, text: "Active" } : { Icon: Mail, text: "Invite sent" };
-              return (
-                <tr key={member.memberId}>
-                  <th scope="row" className="font-medium [overflow-wrap:anywhere]">{member.email}</th>
-                  <td>{ROLE_LABELS[member.role]}</td>
-                  <td className="[overflow-wrap:anywhere]">{member.role === "staff" ? assigned || "None yet" : "All clients"}</td>
-                  <td>
-                    <span className="inline-flex h-6 items-center gap-1 rounded-full bg-secondary px-2 text-xs font-medium whitespace-nowrap text-secondary-foreground">
-                      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-                      {text}
-                    </span>
-                  </td>
-                  <td>
-                    {locked ? (
-                      <span className="text-sm text-muted-foreground">{locked}</span>
-                    ) : (
-                      <div className="flex flex-wrap gap-2">
-                        <DialogButton title={`Change the role of ${member.email}`} aria-label={`Change role of ${member.email}`} label="Change role">
-                          {(close) => <RoleForm member={member} clients={clients} canGiveOwner={canGiveOwner} onDone={done(close)} onCancel={close} />}
-                        </DialogButton>
-                        {member.role === "staff" && (
-                          <DialogButton title={`Clients ${member.email} can see`} aria-label={`Assign clients to ${member.email}`} label="Assign clients">
-                            {(close) => <AssignForm member={member} clients={clients} onDone={done(close)} onCancel={close} />}
-                          </DialogButton>
-                        )}
-                        <DialogButton title={`Remove ${member.email} from the team?`} aria-label={`Remove ${member.email}`} label="Remove" variant="destructive">
-                          {(close) => <RemoveForm member={member} onDone={done(close, true)} onCancel={close} />}
-                        </DialogButton>
-                        {!member.confirmed && <InviteAgain member={member} onDone={done(() => {})} />}
-                      </div>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <DataList caption="Team members" rows={members} rowKey={(member) => member.memberId} columns={columns} />
       </div>
     </div>
   );

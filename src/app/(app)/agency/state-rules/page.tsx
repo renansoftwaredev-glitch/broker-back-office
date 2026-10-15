@@ -1,4 +1,5 @@
 import { LoadStateRules } from "@/components/funding/rules-forms";
+import { PageHeader } from "@/components/page-header";
 import { administeredAgencies } from "@/lib/data/administered";
 import { rows } from "@/lib/data/load";
 import { dayWords } from "@/lib/format";
@@ -28,14 +29,11 @@ export default async function StateRulesPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 className="page-title">State rules</h1>
-      <div className="flex max-w-3xl flex-col gap-3">
-        <p className="text-sm">
-          The state commercial financing disclosure laws from the compliance research, each with its source and the day it was last verified.
-          Loading adds the states not loaded yet; a rule already here is left as it is.
-        </p>
-        <LoadStateRules />
-      </div>
+      <PageHeader
+        title="State rules"
+        intro="The state commercial financing disclosure laws from the compliance research, each with its source and the day it was last verified."
+        actions={<LoadStateRules />}
+      />
       {rules.length === 0 ? (
         <p className="meta">No state rules loaded yet.</p>
       ) : (

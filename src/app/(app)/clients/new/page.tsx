@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { NewClientForm } from "@/components/new-client-form";
+import { PageHeader } from "@/components/page-header";
 import { canManageBilling, getMemberRoles, rows } from "@/lib/data/load";
 import { HELD_PACKS } from "@/lib/packs/schema";
 import { loadOffer } from "@/lib/proposals/load";
@@ -41,7 +42,11 @@ export default async function NewClientPage({ searchParams }: PageProps<"/client
   const timeZones = [...Intl.supportedValuesOf("timeZone"), "UTC"];
   return (
     <div className="flex max-w-xl flex-col gap-6">
-      <h1 className="page-title">New client</h1>
+      <PageHeader
+        back={{ href: "/clients", label: "Clients" }}
+        title="New client"
+        intro="A new business to run. It starts with its industry pack's pipelines, fields and ready-made workflows."
+      />
       <div className="card p-6">
         <NewClientForm packs={packs} plans={plans} timeZones={timeZones} pack={preset ? `${preset.key}@${preset.version}` : ""} plan={plan} />
       </div>

@@ -16,9 +16,12 @@ const STAFF = member(3, "staff@example.com", "staff", false);
 const clients = [{ id: 7, name: "Acme" }];
 
 // The cells of the row whose header is `email`.
-const row = (html: string, email: string) => new RegExp(`<tr><th scope="row"[^>]*>${email.replaceAll(".", "\\.")}</th>.*?</tr>`).exec(html)?.[0] ?? "";
+// Task 98-1d: the table is a DataList (its roles in the markup, the email in a span).
+const row = (html: string, email: string) =>
+  new RegExp(`<tr[^>]*><th scope="row"[^>]*><span[^>]*>${email.replaceAll(".", "\\.")}</span></th>.*?</tr>`).exec(html)?.[0] ?? "";
+const head = { title: "Team", intro: "Who works on your clients.", meta: "3 members" };
 const table = (props: Partial<Parameters<typeof TeamTable>[0]> = {}) =>
-  renderToStaticMarkup(createElement(TeamTable, { members: [OWNER, ME, STAFF], clients, canGiveOwner: false, selfMemberId: ME.memberId, ...props }));
+  renderToStaticMarkup(createElement(TeamTable, { members: [OWNER, ME, STAFF], clients, canGiveOwner: false, selfMemberId: ME.memberId, head, ...props }));
 
 test("the change-role select starts on Choose a role, never on Owner, even for an owner changing staff", () => {
   for (const canGiveOwner of [true, false]) {
