@@ -1,0 +1,7 @@
+### Task 98 batch 2: Polish the rest — Contacts, contact page, deal page, deals board, Payments, phone title (Rulings EN225, EN226; LANE 1)
+
+**Source of truth:** LEDGER\design\audit-2026-10-15\audit.md — section 1 (client-side screens), section 2 (S1, S3, S4, S5, S6, S7, S10, S11) and section 3 "Batch 2" (parts 98-2a … 98-2f and its "Done when"). Reuse batch 1's components (DataList, AttentionList, PageHeader) — LEDGER\task-98-1-report.md and its reviews. Direction: LEDGER\design\direction.md.
+**First commit also carries batch 1's re-review items:** N-1 (pack "Helps with" tiles 4-up only at 2xl, 2-up below), N-2 (HQ "x of y set up" as plain text or a link to the first unfinished client's Home), N-3 (Incidents empty-state copy).
+**Mocks first:** HTML mockups at 1440 and 390 for the contact page, deal page, deals board and Payments into LEDGER\design\mocks\98-2\ (impeccable, Operate mode), built from the real demo data; then build to them.
+**Rules:** design only — no change to money, engine, RLS or SQL behaviour (no migration expected; "New deal" and "New invoice" use the existing actions); reuse existing components first; no new dependency; no screen uses the word "Opportunity"; plain words; WCAG (axe in specs; contrast.test.ts for new colour pairs); 390 px no sideways scroll. Payments and deal pages: money stays behind the money grant (EN10) exactly as today.
+**Screenshots:** before (audit) and after at 1440 and 390 for every changed page into LEDGER\design\built\98-2\, same names as the audit shots.
