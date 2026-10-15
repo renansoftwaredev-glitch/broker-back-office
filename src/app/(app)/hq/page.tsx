@@ -1,14 +1,17 @@
-import { Building2 } from "lucide-react";
+import { Building2, Plus } from "lucide-react";
+import Link from "next/link";
 import { AppLink } from "@/components/app-link";
+import { AttentionList } from "@/components/attention-list";
 import { EmptyState } from "@/components/empty-state";
-import { StateDeadlines } from "@/components/funding/deadlines";
-import { HqErrors, HqHealth } from "@/components/hq-health";
 import { GettingStarted } from "@/components/getting-started";
+import { HqSystemHealth } from "@/components/hq-health";
 import { HqNumbers, HqTable } from "@/components/hq-panels";
 import { PageHeader } from "@/components/page-header";
+import { buttonVariants } from "@/components/ui/button";
 import { canManageBilling, getMemberRoles, rows } from "@/lib/data/load";
-import { deadlineLine, skippedLine } from "@/lib/funding/deadlines";
+import { deadlineLine } from "@/lib/funding/deadlines";
 import { loadAgencyChecklist } from "@/lib/home/load";
+import { needsYou } from "@/lib/hq/attention";
 import { loadHealth } from "@/lib/hq/health";
 import { loadHq } from "@/lib/hq/load";
 import { filterHq, parseShow } from "@/lib/hq/summary";
@@ -19,24 +22,18 @@ export const metadata = { title: "HQ" };
 
 const SHOWING = { attention: "clients that need attention", renewals: "renewals due", billed: "billed clients" } as const;
 
-// The whole agency at a glance: the numbers, the state deadlines of its funding clients (engine Task 90; shown while it has a funding client),
-// then one row per client with its flags. The tiles link here with ?show= (words only, no ids).
+// The agency's front door (Task 98-1c, mock-98-hq): what needs a person first (every client's flags, the state deadlines of its funding
+// clients and its stuck funding files, each with one button to where it is fixed), then four numbers, then one row per client, then one
+// line of system health for owners. The tiles link here with ?show= (words only, no ids). Marking a deadline done or not applying happens on
+// the client's Funding HQ, where its official source is.
 export default async function HqPage({ searchParams }: PageProps<"/hq">) {
   const supabase = await createServerSupabase();
-  const [{ clients, tiles, money }, roles, deadlineRows, skippedRows] = await Promise.all([
-    loadHq(),
-    getMemberRoles(),
-    supabase.rpc("state_deadlines_due"),
-    supabase.rpc("state_deadlines_skipped"),
-  ]);
+  const [{ clients, tiles, money, stuck }, roles, deadlineRows] = await Promise.all([loadHq(), getMemberRoles(), supabase.rpc("state_deadlines_due")]);
   const now = new Date();
   const zones = new Map(clients.map((c) => [c.client_id, c.timezone]));
   const deadlines = rows(deadlineRows, "load the state deadlines").map((r) =>
     deadlineLine(r, { today: localDate(now, zones.get(r.client_id) ?? "UTC"), canMark: canManageBilling(roles, r.agency_id), named: true }),
   );
-  const skipped = rows(skippedRows, "load the deadlines that do not apply").map((r) => skippedLine(r, { canMark: canManageBilling(roles, r.agency_id), named: true }));
-  // review M2: mounted while a funding client is in view, so the last line marked done keeps its status line and focus
-  const funding = clients.some((c) => c.pack_key === "funding");
   // Health and Errors (Task 89) are for agency owners; the database shows them to nobody else
   const health = roles.some((member) => member.role === "owner") ? await loadHealth() : null;
   const requested = parseShow((await searchParams).show);
@@ -44,32 +41,53 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
   const show = !money && (requested === "renewals" || requested === "billed") ? null : requested;
   const shown = filterHq(clients, show, money);
   const count = clients.length;
-  // owners and admins: the agency's own Getting started, until its four steps are done (Task 96d)
+  // owners and admins: the agency's own Getting started, until its four steps are done (Task 96d); one line once a step is done
   const ready = await loadAgencyChecklist(roles, clients);
+  const items = needsYou(clients, deadlines, stuck);
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-7">
       <PageHeader
         title="Agency HQ"
-        intro="Every client at a glance: what needs you, and how each business is doing."
+        intro="What needs you today, then how every client is doing."
         meta={`${count.toLocaleString("en-US")} active client${count === 1 ? "" : "s"}`}
+        actions={
+          money && (
+            <Link
+              href="/clients/new"
+              data-pinned-bar
+              className={`${buttonVariants()} max-md:fixed max-md:inset-x-4 max-md:bottom-4 max-md:z-20 max-md:h-12 max-md:shadow-md`}
+            >
+              <Plus aria-hidden="true" />
+              New client
+            </Link>
+          )
+        }
       />
-      {ready && !ready.complete && <GettingStarted title="Get the agency ready" checklist={ready} />}
-      <HqNumbers tiles={tiles} money={money} />
-      {health && <HqHealth problems={health.problems} />}
-      {funding && <StateDeadlines lines={deadlines} skipped={skipped} />}
-      <section aria-labelledby="clients-heading" id="clients" className="flex flex-col gap-3">
-        <div>
+      {ready && !ready.complete && <GettingStarted title="Get the agency ready" checklist={ready} compact />}
+      {count > 0 && (
+        <AttentionList
+          id="needs"
+          title="Needs you"
+          items={items}
+          empty="Nothing needs you today. Every client is running without a flag."
+          aside={items.length > 0 && <AppLink href="/hq?show=attention#clients" className="inline-flex min-h-6 items-center text-sm">See every client&apos;s flags</AppLink>}
+        />
+      )}
+      <HqNumbers tiles={tiles} money={money} clients={clients} />
+      <section aria-labelledby="clients-heading" id="clients" className="flex scroll-mt-6 flex-col gap-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4">
           <h2 id="clients-heading" className="section-title">Clients</h2>
-          {/* Always on the page and empty when unfiltered, so a screen reader announces it when a tile filters the list (a region added
-              together with its text is often not announced). */}
-          <p role="status" className="meta">
-            {show && (
-              <>
-                Showing {SHOWING[show]}. <AppLink href="/hq#clients">Show all clients</AppLink>
-              </>
-            )}
-          </p>
+          <AppLink href="/clients" className="inline-flex min-h-6 items-center text-sm">All clients</AppLink>
         </div>
+        {/* Always on the page and empty when unfiltered, so a screen reader announces it when a tile filters the list (a region added
+            together with its text is often not announced). */}
+        <p role="status" className="meta">
+          {show && (
+            <>
+              Showing {SHOWING[show]}. <AppLink href="/hq#clients">Show all clients</AppLink>
+            </>
+          )}
+        </p>
         {count === 0 ? (
           money ? (
             <EmptyState icon={Building2} title="No clients yet">Clients you can reach show here with their numbers and flags.</EmptyState>
@@ -83,11 +101,7 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
           <HqTable clients={shown} money={money} />
         )}
       </section>
-      {health && <HqErrors errors={health.errors} />}
-      <p className="meta max-w-prose">
-        Install the app on your phone: on iPhone, open this page in Safari, tap Share, then Add to Home Screen. On Android, open the Chrome
-        menu and tap Install app.
-      </p>
+      {health && <HqSystemHealth problems={health.problems} errors={health.errors} />}
     </div>
   );
 }

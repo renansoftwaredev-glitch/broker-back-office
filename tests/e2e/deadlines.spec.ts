@@ -3,7 +3,7 @@ import { axe, type Credentials, hydrated, localQuery, loginWithMfa } from "./hel
 import { createMemberInEmptyAgency, createPackClient, deleteAgency, deleteUserByEmail, enrollTotp } from "./users";
 
 // State deadlines and the installable app (engine Task 90). This spec's own owner, in an agency of their own with one funding client:
-// Agency HQ and Funding HQ show Texas's registration date with its official source; "Mark as done" records the registration and the line
+// Agency HQ names Texas's registration date in Needs you (Task 98-1c); Funding HQ shows it with its official source; "Mark as done" records the registration and the line
 // goes. The manifest is served to a browser with no session, its icons resolve, and Chromium finds the app installable.
 const ownerEmail = "e2e-deadlines-owner@example.com";
 const CLIENT = "E2E Deadlines Funding";
@@ -26,51 +26,62 @@ test.describe.serial("state deadlines", () => {
     await deleteUserByEmail(ownerEmail);
   });
 
-  test("Funding HQ and Agency HQ show Texas's date with its source; Mark as done clears it", async ({ page }) => {
+  test("Agency HQ names Texas's date in Needs you; Funding HQ shows its source, and Mark as done clears it on both", async ({ page }) => {
     await loginWithMfa(page, owner);
-    await page.goto(`/clients/${clientId}/funding`);
+    // Task 98-1c: Agency HQ lists the client's deadlines as one Needs you line, with one button to Funding HQ, where they are marked
+    await page.goto("/hq");
     await hydrated(page);
-    await expect(deadlines(page).getByText(TEXAS)).toBeVisible();
+    const needs = page.getByRole("region", { name: /^Needs you/ });
+    const line = needs.getByRole("listitem").filter({ hasText: TEXAS });
+    await expect(line).toContainText(CLIENT);
+    await expect(line).toContainText(/Also due: California: file the commercial financing annual report by Mar 15, 20\d\d\./);
+    await expect(line.getByRole("link", { name: `Open deadlines: ${CLIENT}, ${TEXAS}` })).toHaveAttribute("href", `/clients/${clientId}/funding#deadlines`);
+    // the install words moved from the foot of HQ to the account menu
+    await expect(page.locator("main")).not.toContainText("Install the app");
+    await page.getByRole("button", { name: ownerEmail }).click();
+    await page.getByText("Install the app on your phone").click();
+    await expect(page.getByText("On iPhone, open this page in Safari, tap Share, then Add to Home Screen.", { exact: false })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByText("Install the app on your phone")).toBeHidden(); // the menu has closed before the check
     await axe(page);
 
-    await page.goto("/hq");
+    await line.getByRole("link", { name: /^Open deadlines/ }).click();
+    await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/funding#deadlines$`));
     await hydrated(page);
     const region = deadlines(page);
     await expect(region.getByText(TEXAS)).toBeVisible();
-    await expect(region.getByRole("listitem").filter({ hasText: TEXAS })).toContainText(`For ${CLIENT}`);
     const source = region.getByRole("link", { name: "Official source for Texas (opens in a new tab)" });
     await expect(source).toHaveAttribute("href", "https://occc.texas.gov/industry/regulated-lenders/commercial-sales-based-finance/");
     await expect(source).toHaveAttribute("target", "_blank");
-    await expect(page.getByText("Install the app on your phone: on iPhone, open this page in Safari, tap Share, then Add to Home Screen.", { exact: false })).toBeVisible();
     await axe(page);
 
-    await region.getByRole("button", { name: `Mark as done: ${TEXAS}, ${CLIENT}` }).click();
+    await region.getByRole("button", { name: `Mark as done: ${TEXAS}` }).click();
     await expect(region.getByRole("status")).toHaveText(`Marked done: ${TEXAS}.`);
     await expect(region.getByText(TEXAS, { exact: true })).toHaveCount(0);
     await expect(region.getByRole("heading", { name: "State deadlines" })).toBeFocused(); // review M2: the line went, focus did not
 
     // "Does not apply" (ruling EN196) hides California's line without a registration; Undo brings it back
     const california = /^California: file the commercial financing annual report by Mar 15, 20\d\d$/;
-    const line = region.getByRole("listitem").filter({ has: page.getByText(california) });
-    const caText = (await line.locator("p.font-medium").innerText()).trim();
-    await line.getByRole("button", { name: `Does not apply: ${caText}, ${CLIENT}` }).click();
-    await expect(region.getByRole("status")).toHaveText(`Marked as not applying, ${CLIENT}: ${caText}. Undo is under Not applying.`);
+    const caLine = region.getByRole("listitem").filter({ has: page.getByText(california) });
+    const caText = (await caLine.locator("p.font-medium").innerText()).trim();
+    await caLine.getByRole("button", { name: `Does not apply: ${caText}` }).click();
+    await expect(region.getByRole("status")).toHaveText(`Marked as not applying: ${caText}. Undo is under Not applying.`);
     await expect(region.getByText(california)).toHaveCount(0);
     await expect(region.getByText("Nothing due.")).toBeVisible(); // the region stays with its status (review M2)
     await expect(region.getByRole("heading", { name: "State deadlines" })).toBeFocused();
     expect(localQuery<{ n: number }>(`select count(*)::int as n from public.registrations where client_id = ${Number(clientId)} and state = 'CA'`)).toEqual([{ n: 0 }]);
     await axe(page);
-    await region.getByRole("button", { name: `Undo: California: file the commercial financing annual report, ${CLIENT}` }).click();
-    await expect(region.getByRole("status")).toHaveText(`Applies again, ${CLIENT}: California: file the commercial financing annual report.`);
+    await region.getByRole("button", { name: "Undo: California: file the commercial financing annual report" }).click();
+    await expect(region.getByRole("status")).toHaveText("Applies again: California: file the commercial financing annual report.");
     await expect(region.getByText(california)).toBeVisible();
     expect(localQuery<{ status: string; by: boolean }>(
       `select r.status, r.updated_by = (select id from auth.users where email = '${ownerEmail}') as by from public.registrations r where r.client_id = ${Number(clientId)} and r.state = 'TX'`,
     )).toEqual([{ status: "active", by: true }]);
 
-    await page.goto(`/clients/${clientId}/funding`);
-    await hydrated(page);
-    await expect(deadlines(page).getByText(TEXAS)).toHaveCount(0);
-    await expect(deadlines(page).getByText(/^California: file the commercial financing annual report by Mar 15, 20\d\d$/)).toBeVisible();
+    // Agency HQ follows: Texas is gone from Needs you, California is back as the client's line
+    await page.goto("/hq");
+    await expect(page.getByRole("region", { name: /^Needs you/ }).getByText(TEXAS)).toHaveCount(0);
+    await expect(page.getByRole("region", { name: /^Needs you/ }).getByText(california)).toBeVisible();
   });
 });
 

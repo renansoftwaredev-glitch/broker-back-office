@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, CircleDot, Clock } from "lucide-react";
+import { Check, CircleDot, Clock, ListChecks } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -14,11 +14,67 @@ import type { Checklist } from "@/lib/home/checklist";
 // one button. The current step (the first not done) is drawn in brass. Done steps keep their place, struck through, so the order still
 // reads. `hideFor`: the client whose card "Hide for now" hides, for this user only (the agency's card has no hide: it is short and goes
 // away by itself).
-export function GettingStarted({ title, checklist, hideFor }: { title: string; checklist: Checklist; hideFor?: number }) {
+// `compact` (Agency HQ, Task 98-1c): once a step is done the card is one line ("3 of 4 done. Next: …", the next step's button, "Show all
+// steps"); the steps open under it.
+export function GettingStarted({ title, checklist, hideFor, compact = false }: { title: string; checklist: Checklist; hideFor?: number; compact?: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   const { steps, done } = checklist;
+  const next = steps.find((step) => step.key === checklist.current);
+
+  if (compact && done > 0 && next) {
+    const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+    return (
+      <section aria-label={title} className="card flex flex-col">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3 md:px-5">
+          <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-md bg-brand-soft text-brand-strong">
+            <ListChecks className="size-4" />
+          </span>
+          <p className="min-w-56 flex-1 text-sm">
+            <span className="font-semibold">{`${title}: ${done} of ${steps.length} done.`}</span>{" "}
+            <span className="text-muted-foreground">{`Next: ${lower(next.title)} (${lower(next.time)}).`}</span>
+          </p>
+          <div
+            role="progressbar"
+            aria-label="Setup progress"
+            aria-valuemin={0}
+            aria-valuemax={steps.length}
+            aria-valuenow={done}
+            aria-valuetext={`${done} of ${steps.length} done`}
+            className="h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-secondary max-lg:hidden"
+          >
+            <div className="h-full rounded-full bg-brand" style={{ width: `${(done / steps.length) * 100}%` }} />
+          </div>
+          <div className="flex flex-wrap items-center gap-2 max-sm:basis-full max-sm:pl-[3.125rem]">
+            <Link href={next.action.href} className={buttonVariants({ variant: "outline", size: "sm" })}>{next.action.label}</Link>
+            <Button type="button" variant="ghost" size="sm" aria-expanded={open} aria-controls="getting-started-steps" onClick={() => setOpen(!open)}>
+              {open ? "Hide the steps" : "Show all steps"}
+            </Button>
+          </div>
+        </div>
+        {open && (
+          <ol id="getting-started-steps" className="flex flex-col border-t px-4 md:px-5">
+            {steps.map((step) => (
+              <li key={step.key} className="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-3 border-t py-3 first:border-t-0">
+                <span aria-hidden="true" className={cn("mt-px flex size-6 items-center justify-center rounded-full border-[1.5px] border-input", step.done && "border-success bg-success text-primary-foreground")}>
+                  {step.done && <Check className="size-3.5" strokeWidth={3} />}
+                </span>
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span className={cn("font-semibold", step.done && "font-medium text-muted-foreground")}>
+                    <span className="sr-only">{step.done ? "Done: " : "To do: "}</span>
+                    {step.title}
+                  </span>
+                  <span className="max-w-[56ch] text-sm text-muted-foreground">{step.sentence}</span>
+                </span>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+    );
+  }
 
   async function hide() {
     if (hideFor === undefined) return;

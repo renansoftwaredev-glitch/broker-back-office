@@ -236,6 +236,16 @@ function UserMenu({ email, container }: { email: string; container?: React.RefOb
           </div>
         </div>
         <FormError key={problem} id="theme-error" message={problem === null ? null : "Could not change the theme. Try again."} />
+        {/* Task 98-1c: moved here from the foot of Agency HQ (setup words, not the owner's daily page) */}
+        <details className="group text-sm">
+          <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-2 rounded-sm text-muted-foreground [&::-webkit-details-marker]:hidden">
+            Install the app on your phone
+            <ChevronDown aria-hidden="true" className="size-4 shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none" />
+          </summary>
+          <p className="mt-1 text-sm">
+            On iPhone, open this page in Safari, tap Share, then Add to Home Screen. On Android, open the Chrome menu and tap Install app.
+          </p>
+        </details>
         <SignOutButton />
       </PopoverContent>
     </Popover>

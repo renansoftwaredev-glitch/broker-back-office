@@ -74,6 +74,8 @@ const PAIRS: [string, string, number][] = [
   ["info", "info-soft", TEXT], ["info", "card", TEXT], ["muted-foreground", "secondary", TEXT], ["success", "card", TEXT],
   ["foreground", "surface-2", TEXT], ["muted-foreground", "surface-2", TEXT], ["brand-strong", "brand-soft", TEXT], ["brand-strong", "card", TEXT],
   ["primary", "secondary", UI], ["muted-foreground", "card", UI],
+  // Task 98-1: a pack's tags in words, as chips (foreground on the quiet chip fill)
+  ["foreground", "secondary", TEXT],
 ];
 
 // PG18 names the two brass values; the tokens are those colours exactly.

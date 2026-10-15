@@ -44,28 +44,33 @@ test.describe.serial("agency hq", () => {
     await page.goto("/hq");
     await expect(page.getByRole("heading", { level: 1, name: "Agency HQ" })).toBeVisible();
     await expect(page.getByText("3 active clients", { exact: true })).toBeVisible();
+    // Task 98-1c: four tiles (no "Clients needing attention" for owners: Needs you lists them); collected is the Won tile's line
     const tiles = page.getByRole("region", { name: "Agency numbers" });
+    await expect(tiles.getByRole("link")).toHaveCount(4);
     for (const [name, value] of [
       ["Monthly recurring revenue", "$797.00"],
-      ["Renewals in the next 30 days", "1"],
-      ["Clients needing attention", "2"],
       ["Won for clients this month", "$2,000.00"],
-      ["Collected for clients this month", "$150.00"],
       ["New leads this week", "3"],
+      ["Renewals in the next 30 days", "1"],
     ] as const)
       await expect(tiles.getByRole("link", { name: new RegExp(`^${name} ${value.replace(/[$.]/g, "\\$&")}\\.`) })).toBeVisible();
-    const names = await clientsTable(page).getByRole("rowheader").allInnerTexts();
+    await expect(tiles.getByRole("link", { name: /^Won for clients/ })).toContainText("$150.00 collected so far");
+    // Needs you: one line per flag, each with one button to where it is fixed
+    const needs = page.getByRole("region", { name: /^Needs you/ });
+    await expect(needs.getByRole("link", { name: "Open billing: HQ Beta, Payment past due" })).toHaveAttribute("href", `/clients/${seeded.beta}/settings/billing`);
+    await expect(needs.getByRole("link", { name: "Open sync: HQ Alpha, The last sync failed" })).toHaveAttribute("href", `/clients/${seeded.alpha}/settings/sync`);
+    await expect(needs.getByRole("listitem")).toHaveCount(5); // Alpha's 3 flags, Beta's 2
+    const names = await clientsTable(page).getByRole("rowheader").getByRole("link").allInnerTexts();
     expect(names).toEqual(["HQ Alpha", "HQ Beta", "HQ Gamma"]); // 3 flags, 2 flags, none
     for (const flag of ["Renewal due", "Overdue work", "Sync failed"]) await expect(row(page, "HQ Alpha")).toContainText(flag);
     await expect(row(page, "HQ Alpha").locator("ul svg")).toHaveCount(3); // words plus an icon
     for (const text of ["No new leads", "Payment problem", "Past due"]) await expect(row(page, "HQ Beta")).toContainText(text);
     await expect(row(page, "HQ Gamma").getByRole("link", { name: "No billing record" })).toHaveAttribute("href", `/clients/${seeded.gamma}/settings/billing`);
-    await expect(await cell(page, "HQ Gamma", "Flags")).toHaveText("None"); // not the Pack cell, which says None too
+    await expect(await cell(page, "HQ Gamma", "Needs")).toHaveText("All good");
     await expect(row(page, "HQ Alpha").getByRole("link", { name: "HQ Alpha" })).toHaveAttribute("href", `/clients/${seeded.alpha}`);
     await expect(row(page, "HQ Alpha")).toContainText("$497.00");
-    await expect(row(page, "HQ Alpha")).toContainText("$1,000.00"); // open pipeline
-    await expect(await cell(page, "HQ Alpha", "Last sync")).toHaveText("Failed");
-    await expect(await cell(page, "HQ Beta", "Last sync")).toHaveText("Never");
+    await expect(row(page, "HQ Alpha")).toContainText("$1,000.00"); // open deals
+    await expect(page.locator("main")).not.toContainText("Install the app"); // in the account menu since Task 98-1c
     await expect(page.locator("body")).not.toContainText("NaN");
   });
 
@@ -84,7 +89,9 @@ test.describe.serial("agency hq", () => {
       }, route);
       expect(status).toBe(204);
       await page.reload();
-      const health = page.getByRole("region", { name: "Health" });
+      // one System health line (Task 98-1c), open while a check found a problem; the errors behind its Details
+      const health = page.getByRole("region", { name: "System health" });
+      await expect(health).toContainText("System health: 1 problem found.");
       await expect(health.getByText("E2E webhooks failed 5 times in a row (last answer 403).")).toBeVisible();
       await expect(health.getByText("What to do: Copy the signing secret again and redeploy.")).toBeVisible();
       const errors = page.getByRole("table", { name: "Errors, newest first" });
@@ -107,7 +114,7 @@ test.describe.serial("agency hq", () => {
     const status = page.locator('#clients [role="status"]');
     await expect(status).toHaveText("");
     await status.evaluate((element) => element.setAttribute("data-probe", "same"));
-    await page.getByRole("link", { name: /^Clients needing attention 2\./ }).click();
+    await page.getByRole("link", { name: "See every client's flags" }).click(); // Task 98-1c: from Needs you
     await expect(page).toHaveURL(/\/hq\?show=attention#clients$/);
     await expect(status).toHaveText("Showing clients that need attention. Show all clients");
     await expect(status).toHaveAttribute("data-probe", "same");
@@ -116,19 +123,19 @@ test.describe.serial("agency hq", () => {
     await expect(clientsTable(page).locator("tbody tr")).toHaveCount(3);
     await page.getByRole("link", { name: /^Renewals in the next 30 days 1\./ }).click();
     await expect(page).toHaveURL(/\/hq\?show=renewals#clients$/);
-    await expect(clientsTable(page).getByRole("rowheader")).toHaveText(["HQ Alpha"]);
+    await expect(clientsTable(page).getByRole("rowheader").getByRole("link")).toHaveText(["HQ Alpha"]);
     await page.goto("/hq?show=billed");
-    await expect(clientsTable(page).getByRole("rowheader")).toHaveText(["HQ Alpha", "HQ Beta"]); // Gamma has no billing record
+    await expect(clientsTable(page).getByRole("rowheader").getByRole("link")).toHaveText(["HQ Alpha", "HQ Beta"]); // Gamma has no billing record
   });
 
   test("staff: no money tiles, no billing columns, no billing flags", async ({ page }) => {
     await loginWithMfa(page, staff);
     await page.goto("/hq");
     const tiles = page.getByRole("region", { name: "Agency numbers" });
-    await expect(tiles.getByRole("link")).toHaveCount(4);
+    await expect(tiles.getByRole("link")).toHaveCount(3); // won, new leads, clients needing attention (Task 98-1c)
     await expect(tiles.getByRole("link", { name: /^Clients needing attention 2\./ })).toBeVisible();
     // the clients' collections are their revenue, like Won for clients (Task 24): staff see them for the clients assigned to them
-    await expect(tiles.getByRole("link", { name: /^Collected for clients this month \$150\.00\./ })).toBeVisible();
+    await expect(tiles.getByRole("link", { name: /^Won for clients/ })).toContainText("$150.00 collected so far");
     for (const header of ["Billing", "Monthly fee"]) await expect(page.getByRole("columnheader", { name: header })).toHaveCount(0);
     for (const text of ["$797.00", "$497.00", "Past due", "Payment problem", "Renewal due", "No billing record", "Monthly recurring revenue"])
       await expect(page.locator("main")).not.toContainText(text);
@@ -136,14 +143,14 @@ test.describe.serial("agency hq", () => {
     await expect(row(page, "HQ Beta")).toContainText("No new leads");
     // A money filter in the address changes nothing for staff, and the page does not claim to be filtered.
     await page.goto("/hq?show=billed");
-    await expect(clientsTable(page).getByRole("rowheader")).toHaveCount(3);
+    await expect(clientsTable(page).getByRole("rowheader").getByRole("link")).toHaveCount(3);
     await expect(page.locator('#clients [role="status"]')).toHaveText("");
     // Health and Errors are for agency owners (Task 89)
-    await expect(page.getByRole("heading", { name: "Health" })).toHaveCount(0);
-    await expect(page.getByRole("heading", { name: "Errors" })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "System health" })).toHaveCount(0);
+    await expect(page.getByRole("table", { name: "Errors, newest first" })).toHaveCount(0);
   });
 
-  test("the sidebar's Agency section starts with HQ, and the table scrolls inside its card at 375 px", async ({ page }) => {
+  test("the sidebar's Agency section starts with HQ, and the clients are stacked rows at 375 px", async ({ page }) => {
     await loginWithMfa(page, owner);
     await page.goto("/hq");
     const agency = page.getByRole("navigation", { name: "Main" }).getByRole("list", { name: "Agency" });
@@ -153,8 +160,14 @@ test.describe.serial("agency hq", () => {
     await page.reload();
     await expect(clientsTable(page)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    // Task 98-1c (DataList): each client is a stacked row, nothing scrolls sideways, not even inside the card, and New client is pinned below
     const card = page.locator(".overflow-x-auto").filter({ has: clientsTable(page) });
-    expect(await card.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true); // the table is wider than the card, so the card scrolls
+    expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await expect(row(page, "HQ Alpha")).toHaveCSS("display", "flex");
+    await expect(row(page, "HQ Alpha")).toContainText("leads");
+    const pinned = page.getByRole("link", { name: "New client" });
+    await expect(pinned).toHaveCSS("position", "fixed");
+    expect((await pinned.boundingBox())!.y).toBeGreaterThan(812 - 80);
   });
 
   // Near the end of the block: it changes Alpha's fee, which the tests above count.
@@ -164,8 +177,8 @@ test.describe.serial("agency hq", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/hq");
     const tiles = page.getByRole("region", { name: "Agency numbers" });
-    await expect(tiles.getByRole("link", { name: /^Monthly recurring revenue \$1,000,300\.00\./ })).toBeVisible();
-    await expect(tiles.getByRole("link")).toHaveCount(6);
+    await expect(tiles.getByRole("link", { name: /^Monthly recurring revenue \$1,000,300\./ })).toBeVisible(); // whole dollars from $10,000 (Task 98-1c)
+    await expect(tiles.getByRole("link")).toHaveCount(4);
     // Each value, and each tile around it, is no wider inside than it is on screen: nothing is cut off or spills out.
     const overflowing = await tiles.locator("a, a > span:last-child").evaluateAll((elements) => elements.filter((element) => element.scrollWidth > element.clientWidth).map((element) => element.textContent));
     expect(overflowing).toEqual([]);
@@ -178,8 +191,11 @@ test.describe.serial("agency hq", () => {
     await seedFailedRuns(seeded.gamma, workflowId, 1);
     await loginWithMfa(page, owner);
     await page.goto("/hq");
-    await expect(page.getByRole("region", { name: "Agency numbers" }).getByRole("link", { name: /^Clients needing attention 3\./ })).toBeVisible();
-    const flags = await cell(page, "HQ Gamma", "Flags");
+    await expect(page.getByRole("region", { name: /^Needs you/ }).getByRole("link", { name: "Open workflows: HQ Gamma, A workflow is failing" })).toHaveAttribute(
+      "href",
+      `/clients/${seeded.gamma}/workflows`,
+    );
+    const flags = await cell(page, "HQ Gamma", "Needs");
     await expect(flags).toHaveText("Workflow failing");
     await expect(flags.locator("svg")).toHaveCount(1); // the words plus an icon
     const link = flags.getByRole("link", { name: "Workflow failing" });
@@ -199,7 +215,7 @@ test.describe.serial("agency hq", () => {
     await seedConnection(seeded.gamma, "twilio", "invalid");
     await loginWithMfa(page, owner);
     await page.goto("/hq");
-    await expect((await cell(page, "HQ Gamma", "Flags")).getByRole("link", { name: "Workflow failing" })).toBeVisible();
+    await expect((await cell(page, "HQ Gamma", "Needs")).getByRole("link", { name: "Workflow failing" })).toBeVisible();
     await page.goto(`/clients/${seeded.gamma}/workflows`);
     const lines = page.getByRole("region", { name: "Workflow problems" }).getByRole("listitem");
     await expect(lines).toHaveText([
@@ -240,7 +256,6 @@ test.describe.serial("agency hq, owner of one agency and staff of another", () =
     // Delta's active $123.00 and its renewal in 10 days are not in the owned agency's $797.00 and 1 renewal.
     await expect(tiles.getByRole("link", { name: /^Monthly recurring revenue \$797\.00\./ })).toBeVisible();
     await expect(tiles.getByRole("link", { name: /^Renewals in the next 30 days 1\./ })).toBeVisible();
-    await expect(tiles.getByRole("link", { name: /^Clients needing attention 2\./ })).toBeVisible();
     const delta = row(page, "HQ Delta");
     await expect(delta).toBeVisible();
     await expect(delta.getByText("Not shown")).toHaveCount(2); // the Billing and Monthly fee cells, read aloud

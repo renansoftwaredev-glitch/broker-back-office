@@ -1,0 +1,61 @@
+import type { ReactNode } from "react";
+import { cn } from "cn";
+
+/** Where a column's cell goes under 768 px: the title line, beside it on the right, on the meta line, on its own line below, or nowhere. */
+export type PhonePlace = "title" | "aside" | "meta" | "below" | "hide";
+
+export type DataColumn<T> = {
+  header: ReactNode;
+  cell: (row: T) => ReactNode;
+  phone: PhonePlace;
+  num?: boolean; // right-aligned figures
+  unit?: string; // said after the value on the meta line only ("6 leads"); the column heading says it on a wide screen
+  className?: string;
+};
+
+// A table on a wide screen and stacked rows under 768 px (Task 98-1d, audit S1; the pattern the workflows list uses): the title cell
+// first, an aside on its right, the meta cells on one line, the "below" cells under them, and the rest hidden. The table keeps its roles
+// (given in the markup, as display changes drop them in some browsers), so a screen reader still reads it as a table. The first column is
+// the row header. `caption` names the table.
+export function DataList<T>({ caption, rows, rowKey, columns, className }: {
+  caption: string;
+  rows: T[];
+  rowKey: (row: T) => string | number;
+  columns: DataColumn<T>[];
+  className?: string;
+}) {
+  return (
+    <div className={cn("card relative overflow-x-auto max-md:overflow-x-visible", className)}>
+      <table role="table" className="data-table data-list">
+        <caption className="sr-only">{caption}</caption>
+        <thead role="rowgroup">
+          <tr role="row">
+            {columns.map((column, i) => (
+              <th key={i} scope="col" role="columnheader" className={cn(column.num && "num")}>{column.header}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody role="rowgroup">
+          {rows.map((row) => (
+            <tr key={rowKey(row)} role="row">
+              {columns.map((column, i) => {
+                const content = (
+                  <>
+                    {column.cell(row)}
+                    {column.unit && <span className="font-normal text-muted-foreground md:hidden">{` ${column.unit}`}</span>}
+                  </>
+                );
+                const props = { "data-phone": column.phone, className: cn(column.num && "num", column.className) };
+                return i === 0 ? (
+                  <th key={i} scope="row" role="rowheader" {...props}>{content}</th>
+                ) : (
+                  <td key={i} role="cell" {...props}>{content}</td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
