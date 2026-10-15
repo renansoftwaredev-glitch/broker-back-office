@@ -1167,3 +1167,4 @@ Ruling EN220: Release 2 prep now (Tasks 93, 90, 32, 95, 96, 97, 94a–d, 33 + fi
 Task 45+47: brief written (one dispatch, lane 1); waits for the Release 2 gate to finish.
 Task 87: implementer DONE_WITH_CONCERNS (0c8412da…f2875773 on feat/lane2d; task-87-report.md; test:db 5478, unit 5058, int 541, e2e 65/65 + workflows 49/49). Review dispatched.
 Task 87: review Changes needed (task-87-review.md): C1 signer-side steps trust the signer id after a hand-off (forged signature race, reminder to the wrong person); I1 bulk send duplicate open requests under overlap; I2 certificate does not name the earlier person. Fix round 1 = C1, I1, I2, minors 1–6; minors 7–8 accept with comments. Concerns 1–6 and changes 1–10 accepted (concern 2 and change 1 depend on C1/I2).
+Task 87: fix round 1 DONE (1a20101c, 71b77912; task-87-fix-1-report.md; test:db 5506, unit 5059, int 541, e2e 65/65). Scoped re-review dispatched.
