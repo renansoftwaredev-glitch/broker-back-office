@@ -24,15 +24,16 @@ export type SendingRules = {
   email_provider: string | null; // "Send email through" (Task 58): gmail or resend, or none chosen yet
   ai_cap_cents: number; // "AI spending cap" (Task 33): the most AI steps may cost a month on Trifecta's key
 };
-// This month's AI use (ai_status): whether the client has the AI add-on (or is the agency's own), its tier (owners and admins only).
+// This month's AI use (ai_status): whether the client has AI (its plan's tier, the AI add-on, or the agency's own client), and the tier's
+// name as the agency sells it, "AI Plus" or "AI Pro" (owners and admins only).
 export type AiUse = { addon: boolean; tier: string | null; usedCents: number };
 
-// "$3.40 of $20.00 used this month. AI add-on: Growth." (GHL row G12), or why AI steps do not run for this client.
+// "$3.40 of $20.00 used this month. AI tier: AI Plus." (GHL row G12), or why AI steps do not run for this client.
 export function aiCapLine(capCents: number, use: AiUse | null): string {
   if (!use) return "";
   const used = `${formatMoney(use.usedCents)} of ${formatMoney(capCents)} used this month.`;
-  if (!use.addon) return `${used} This client does not have the AI add-on, so AI steps do not run.`;
-  return use.tier ? `${used} AI add-on: ${use.tier.charAt(0).toUpperCase()}${use.tier.slice(1)}.` : used;
+  if (!use.addon) return `${used} This client has no AI on its plan and no AI add-on, so AI steps do not run.`;
+  return use.tier ? `${used} AI tier: ${use.tier}.` : used;
 }
 // An email sender the client can choose, with its line ("Resend: from mail.example.com, for workflows and bulk mail").
 export type EmailChoice = { provider: string; line: string };

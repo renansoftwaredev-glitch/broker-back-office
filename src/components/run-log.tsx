@@ -53,7 +53,10 @@ const ACTS: Record<Act, { label: string; call: typeof retryRuns; title: (n: numb
 const withRun = (link: string, id: number) => `${link}${link.includes("?") ? "&" : "?"}run=${id}#timeline`;
 
 // `empty`: what shows when there is no run at all (the page says what to do first); "No runs match." otherwise.
-export function RunTable({ rows, canManage, enabled, link, empty }: { rows: RunRow[]; canManage: boolean; enabled: boolean; link: string; empty?: ReactNode }) {
+// `subject`: what names a run, "Contact", or "Review" for a workflow for reviews (Task 31b carry, Task 33 review I3).
+export function RunTable({
+  rows, canManage, enabled, link, empty, subject = "Contact",
+}: { rows: RunRow[]; canManage: boolean; enabled: boolean; link: string; empty?: ReactNode; subject?: "Contact" | "Review" }) {
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
   const noticeRef = useRef<HTMLParagraphElement>(null);
@@ -172,7 +175,7 @@ export function RunTable({ rows, canManage, enabled, link, empty }: { rows: RunR
                     </label>
                   </th>
                 )}
-                <th role="columnheader" scope="col">Contact</th>
+                <th role="columnheader" scope="col">{subject}</th>
                 <th role="columnheader" scope="col">Status</th>
                 <th role="columnheader" scope="col">Why it started</th>
                 <th role="columnheader" scope="col">Step now</th>

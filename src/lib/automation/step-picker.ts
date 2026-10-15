@@ -24,6 +24,8 @@ const PICKS: Record<string, Words> = {
   "action:internal_notice": { group: "Send a message", title: "Notify the team", does: "A task, an email or an alert in the app for the owner or someone you pick.", also: "alert staff internal notification" },
   "action:digest.send": { group: "Send a message", title: "Send the daily summary", does: "One email a day to owners and admins with what happened.", also: "digest report" },
   wait: { group: "Wait or decide", title: "Wait", does: "For a set time, until a day and hour, or until they reply.", also: "delay pause timer" },
+  // EN216: Task 32's approval step, so a draft written by AI can be sent from any workflow
+  approval: { group: "Wait or decide", title: "Wait for approval", does: "A person approves or edits a draft before a later step sends it.", also: "approve review sign off check human" },
   if_else: { group: "Wait or decide", title: "If / else", does: "Go one way or another based on their details.", also: "branch condition if else" },
   split: { group: "Wait or decide", title: "Split the traffic", does: "Send a share down each path to compare two versions.", also: "ab a/b test random percent" },
   go_to: { group: "Wait or decide", title: "Go back to an earlier step", does: "Repeat steps, up to a number of times you choose.", also: "loop repeat jump goto" },
@@ -71,7 +73,7 @@ export function missingWords(spec: ActionSpec & { connected: boolean }, facts: P
   if (spec.needs === "sms_provider" && !facts.sms) return `Set up texting first.${AFTER}`;
   if (!spec.connected && spec.connector === "webhooks") return `Add a webhook first.${AFTER}`;
   if (!spec.connected && spec.connector === "google") return `Connect Google first.${AFTER}`;
-  if (spec.group === "AI" && facts.ai !== "ready") return `Needs the AI add-on.${AFTER}`;
+  if (spec.group === "AI" && facts.ai !== "ready") return `Needs AI Plus or AI Pro on the plan, or the AI add-on.${AFTER}`;
   return null;
 }
 
@@ -124,6 +126,8 @@ const OFTEN: Record<string, string[]> = {
   "action:remove_tag": ["action:send_sms", "wait", "action:workflow.start"],
   "action:move_stage": ["action:internal_notice", "action:send_email", "action:create_task"],
   "action:create_deal": ["action:assign_owner", "action:internal_notice", "action:create_task"],
+  "action:ai_draft": ["approval", "action:send_sms", "action:send_email"],
+  approval: ["action:send_sms", "action:send_email", "action:gbp.reply"],
 };
 const OFTEN_ELSE = ["wait", "action:send_sms", "action:internal_notice"];
 

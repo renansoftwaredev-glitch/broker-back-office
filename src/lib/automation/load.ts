@@ -702,7 +702,8 @@ export async function loadRunLog(clientId: number, workflowId: number, filters: 
   const currentNames = stepNames(current);
   const draftNames = stepNames(draft);
   return {
-    workflow: { id: workflow.id, name: workflow.name, enabled: workflow.enabled },
+    // Task 31b carry (review I3): a workflow for reviews names its runs by review, and has no contact to search for
+    workflow: { id: workflow.id, name: workflow.name, enabled: workflow.enabled, reviews: (current ?? draft)?.settings.subject === "review" },
     canManage: powers.admin,
     // EN75: a workflow turned off, or off and on, since a bulk add was made, or no longer started by hand, starts none of its remaining
     // batches; the list says so

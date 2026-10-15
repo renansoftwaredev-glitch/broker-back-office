@@ -167,6 +167,7 @@ export default async function RunLogPage({ params, searchParams }: PageProps<"/c
           )}
           <RunTable
             rows={data.runs}
+            subject={data.workflow.reviews ? "Review" : "Contact"}
             canManage={data.canManage}
             enabled={data.workflow.enabled}
             link={href({ run: null })}
@@ -183,7 +184,8 @@ export default async function RunLogPage({ params, searchParams }: PageProps<"/c
               )
             }
           />
-          <FindRuns workflowId={workflowId} labels={data.labels} zone={client.timezone} link={href({ run: null })} />
+          {/* review runs have no contact to find (Task 33 review I3) */}
+          {!data.workflow.reviews && <FindRuns workflowId={workflowId} labels={data.labels} zone={client.timezone} link={href({ run: null })} />}
         </section>
       ) : (
         <section aria-labelledby="steps-title" className="flex min-w-0 flex-col gap-4">
@@ -223,7 +225,7 @@ export default async function RunLogPage({ params, searchParams }: PageProps<"/c
                     <th scope="col">Step</th>
                     <th scope="col">Result</th>
                     <th scope="col">When</th>
-                    <th scope="col">Contact</th>
+                    <th scope="col">{data.workflow.reviews ? "Review" : "Contact"}</th>
                   </tr>
                 </thead>
                 <tbody>

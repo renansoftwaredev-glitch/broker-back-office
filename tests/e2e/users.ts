@@ -1584,11 +1584,31 @@ export async function setDealValues(clientId: number, cents: number): Promise<vo
 export async function setAiAddon(clientId: number, tier: "growth" | "unlimited" | null, usedCents = 0): Promise<void> {
   const admin = adminClient();
   must(await admin.from("client_billing").upsert({ client_id: clientId, ai_addon: tier }, { onConflict: "client_id" }).select("client_id"), "set the AI add-on");
-  const month = new Date().toISOString().slice(0, 7) + "-01"; // the UTC month, as ai_usage_add keys it
+  // the month in the client's zone (createPackClient makes clients in America/Chicago), as ai_usage_add keys it
+  const month = `${new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit" }).format(new Date())}-01`;
   must(await admin.from("ai_usage").upsert({ client_id: clientId, month, cost_microcents: usedCents * 1_000_000, calls: 1 }, { onConflict: "client_id,month" }).select("client_id"), "set this month's AI use");
 }
 
 /** The id of the client's workflow made from a pack template, by its key. */
 export async function workflowIdByKey(clientId: number, key: string): Promise<number> {
   return must(await adminClient().from("workflows").select("id").eq("client_id", clientId).eq("key", key).single(), `find the ${key} workflow`).id;
+}
+
+/** A finished run of a review workflow (Task 31b: the review is the run's subject, no contact), with its review: 5 of 5, today. */
+export async function seedReviewRun(clientId: number, workflowId: number): Promise<void> {
+  const admin = adminClient();
+  const { version } = await liveVersion(admin, workflowId);
+  const ref = `accounts/1/locations/${clientId}`;
+  must(await admin.from("review_locations").upsert({ client_id: clientId, location_ref: ref, title: "Main St" }, { onConflict: "client_id,location_ref" }).select("client_id"), "add the location");
+  const review = must(
+    await admin.from("reviews").insert({ client_id: clientId, location_ref: ref, review_ref: `${ref}/reviews/e2e-${Date.now()}`, rating: 5, reviewed_at: new Date().toISOString() }).select("id").single(),
+    "add the review",
+  );
+  must(
+    await admin
+      .from("enrollments")
+      .insert({ client_id: clientId, workflow_id: workflowId, version_id: version.id, subject_type: "review", subject_id: review.id, node_id: null, status: "completed" })
+      .select("id"),
+    "add the run",
+  );
 }

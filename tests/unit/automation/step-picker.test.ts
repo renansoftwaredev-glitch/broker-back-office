@@ -53,7 +53,7 @@ test("the agency's billing step is only for the agency's own client, and a split
   expect(stepPicks({ ...ready, subject: "client" }).map((p) => p.choice)).not.toContain("split");
   // Task 33: the AI steps are never offered to a funding or credit client, and say what they need without the add-on
   expect(stepPicks({ ...ready, ai: "off" }).map((p) => p.choice).filter((c) => c.startsWith("action:ai_"))).toEqual([]);
-  expect(stepPicks(fresh).find((p) => p.choice === "action:ai_draft")?.need).toBe("Needs the AI add-on. You can still add it to the draft.");
+  expect(stepPicks(fresh).find((p) => p.choice === "action:ai_draft")?.need).toBe("Needs AI Plus or AI Pro on the plan, or the AI add-on. You can still add it to the draft.");
   expect(stepPicks(ready).find((p) => p.choice === "action:ai_draft")?.need).toBeNull();
 });
 
@@ -61,6 +61,9 @@ test("often next: three steps by the one before, only among the steps offered", 
   const picks = stepPicks(ready);
   expect(oftenNext("start", picks).map((p) => p.title)).toEqual(["Send a text", "Send an email", "Wait"]);
   expect(oftenNext("action:create_task", picks).map((p) => p.title)).toEqual(["Notify the team", "Add a tag", "Wait"]);
+  // EN216: "Wait for approval" (Task 32's step) is offered, and comes first after a draft written by AI
+  expect(picks.find((p) => p.choice === "approval")).toMatchObject({ group: "Wait or decide", title: "Wait for approval", need: null });
+  expect(oftenNext("action:ai_draft", picks).map((p) => p.title)).toEqual(["Wait for approval", "Send a text", "Send an email"]);
   expect(oftenNext("something.new", picks)).toHaveLength(3);
   expect(oftenNext("start", picks.filter((p) => p.choice !== "action:send_email")).map((p) => p.title)).toEqual(["Send a text", "Wait"]);
 });

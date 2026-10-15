@@ -478,7 +478,7 @@ const coreActions: ActionSpec[] = [
     fields: [
       { key: "labels", label: "Labels", input: "text", help: 'For example "praise, complaint, question". The AI picks one, or none when no label fits.' },
       { key: "source", label: "What to sort", input: "select", options: [...AI_SOURCES] },
-      { key: "tag", label: "Tag the contact with the label (ai_ and the label), so an If / else can check it", input: "checkbox", checked: true },
+      { key: "tag", label: "Tag the contact with the label (ai_ and the label), so an If / else can check it", input: "checkbox", checked: true, help: "Only a run with a contact gets the tag; a review's run has none." },
     ],
     describe: ({ labels, source }) => `Sort ${AI_SOURCE_WORDS[source]} into ${listed(aiLabels(labels) ?? [])}`,
   }),
@@ -496,7 +496,7 @@ const coreActions: ActionSpec[] = [
     delivery: "internal",
     defaultOnFail: "task",
     fields: [
-      { key: "name", label: "Draft name", input: "text", help: "A later step uses it as {{draft.<name>}}, for example {{draft.reply}}. It is sent only after an approval step that reviews it." },
+      { key: "name", label: "Draft name", input: "text", help: "Later steps can use this draft, for example in the reply to a review, as {{draft.reply}} for a draft named reply. It is sent only after a \"Wait for approval\" step that reviews it." },
       { key: "instructions", label: "What to write", input: "textarea", help: "For example: Thank them for the review in two sentences, in a warm tone." },
       { key: "inputs", label: "What the AI may read", input: "checkbox", options: [...AI_INPUT_KEYS], ticked: [] },
       { key: "model", label: "Model", input: "select", options: ["default", "opus"], help: "The careful model costs about twice as much a draft." },

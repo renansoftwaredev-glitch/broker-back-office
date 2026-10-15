@@ -198,6 +198,7 @@ function Editor({
     options,
     statusOnly: client.statusOnly,
     ai: client.ai,
+    clientId,
     timezone: client.timezone,
     counts,
     splits,

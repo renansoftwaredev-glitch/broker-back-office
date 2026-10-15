@@ -127,7 +127,12 @@ export function newStep(choice: string, first: string | null): Node {
   if (choice === "split") return { id, type: "split", paths: equalShares(2).map((percent, i) => ({ id: newPathId(), label: `Path ${PATH_LETTERS[i]}`, percent, nodes: [] })) }; // two paths, 50 and 50
   if (choice === "go_to") return { id, type: "go_to", target: first ?? "", max: 3 };
   if (choice === "exit") return { id, type: "exit" };
-  return { id, type: "action", kind: choice.slice("action:".length), params: {} }; // params present: a step without the key is not a draft
+  // EN216: Task 32's approval, waiting up to 3 days for an owner or admin; the drafts it reviews are ticked in its panel
+  if (choice === "approval") return { id, type: "approval", approver: { role: "owner_or_admin" }, reviews: [], timeout_hours: 72, on_timeout: [] };
+  const kind = choice.slice("action:".length);
+  // review M5: the AI steps start on their defaults, so the model select shows Standard and the tag box is ticked
+  const seeded: Params = kind === "ai_draft" ? { model: "default", inputs: [] } : kind === "ai_classify" ? { tag: true } : {};
+  return { id, type: "action", kind, params: seeded }; // params present: a step without the key is not a draft
 }
 
 type Branches = Extract<Node, { type: "if_else" }>["branches"];
@@ -167,6 +172,7 @@ export type Builder = {
   test: { said: Record<string, string>; lane: Record<string, string | null>; warn: Record<string, true> } | null; // the last test run, drawn on the flow (Task 95j)
   choose(id: string): void; // opens "What starts this workflow?" for a trigger
   ai: BuilderAi; // the AI steps: the add-on and this month's use against the cap (Task 33)
+  clientId: number; // for the links an AI step's panel gives (the Plan tab, the sending rules)
 };
 export const BuilderContext = createContext<Builder | null>(null);
 export const useBuilder = () => useContext(BuilderContext)!;
@@ -1056,11 +1062,11 @@ function PurposeField({ node, sends, set }: { node: Extract<Node, { type: "actio
 
 /** Why an AI step will not run for this client, in the words its card and panel show, or null when it can. */
 export const aiNeedWords = (ai: BuilderAi): string | null =>
-  ai?.access === "off" ? "AI steps are off for funding and credit clients" : ai?.access === "addon" ? "Needs the AI add-on" : null;
+  ai?.access === "off" ? "AI steps are off for funding and credit clients" : ai?.access === "addon" ? "Needs AI Plus or AI Pro" : null;
 
 // The top of an AI step's panel: what keeps it from running, or this month's AI spending against the cap (a native meter).
 function AiStatus({ id }: { id: string }) {
-  const { ai } = useBuilder();
+  const { ai, clientId } = useBuilder();
   const need = aiNeedWords(ai);
   if (need)
     return (
@@ -1068,7 +1074,17 @@ function AiStatus({ id }: { id: string }) {
         <Lock aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
         <span>
           <b className="font-semibold">{need}.</b>{" "}
-          {ai?.access === "addon" ? "This step will not run until the client has the AI add-on (Settings, Plan). You can still build it." : "This step will not run for this client."}
+          {ai?.access === "addon" ? (
+            <>
+              This step will not run until the client has AI Plus or AI Pro on its{" "}
+              <a href={`/clients/${clientId}/settings/plan`} className="underline underline-offset-4 hover:no-underline">
+                plan
+              </a>
+              , or the AI add-on. You can still build it.
+            </>
+          ) : (
+            "This step will not run for this client."
+          )}
         </span>
       </p>
     );
@@ -1081,7 +1097,13 @@ function AiStatus({ id }: { id: string }) {
         <span>{words}</span>
       </p>
       <meter className="ai-meter" min={0} max={Math.max(ai.capCents, 1)} high={Math.max(ai.capCents, 1) * 0.9} value={Math.min(ai.usedCents, ai.capCents)} aria-labelledby={`${id}-ai-use`} aria-valuetext={`${words} used`} />
-      <p className="text-xs leading-5 text-muted-foreground">At the cap, AI steps stop until the 1st of next month. The cap is in Sending rules.</p>
+      <p className="text-xs leading-5 text-muted-foreground">
+        At the cap, AI steps stop until the 1st of next month. The cap is in{" "}
+        <a href={`/clients/${clientId}/settings/connections#rules-title`} className="underline underline-offset-4 hover:no-underline">
+          Sending rules
+        </a>
+        .
+      </p>
     </div>
   );
 }
@@ -1237,13 +1259,60 @@ export function StepFields({ node }: { node: Node }) {
     case "exit":
       return <p className="text-sm">The run ends here.</p>;
     case "approval":
-      return (
-        <p className="text-sm">
-          Waits up to {node.timeout_hours} hours for {"role" in node.approver ? "an owner or admin" : "one team member"} to approve. The steps for when no one does are on
-          the flow.
-        </p>
-      );
+      return <ApprovalFields node={node} update={update} />;
   }
+}
+
+// ---------------------------------------------------------------- "Wait for approval" (EN216, Task 32's node as is)
+
+// The drafts it reviews (each "Write a reply with AI" step's name in this workflow, ticked), who decides (owners and admins, or one person),
+// and how long it waits. A timed-out approval sends nothing: its own steps run, then the run ends (Task 32 carry 1).
+function ApprovalFields({ node, update }: { node: Extract<Node, { type: "approval" }>; update: (change: (node: Node) => Node) => void }) {
+  const { def, options } = useBuilder();
+  const set = (patch: Partial<typeof node>) => update((n) => (n.type === "approval" ? { ...n, ...patch } : n));
+  const written = walkNodes(def).flatMap(({ node: step }) => (step.type === "action" && step.kind === "ai_draft" && typeof paramsOf(step.params).name === "string" ? [paramsOf(step.params).name as string] : []));
+  const names = [...new Set([...written, ...node.reviews])];
+  const who = "user_id" in node.approver ? node.approver.user_id : "";
+  return (
+    <>
+      <fieldset className="flex min-w-0 flex-col gap-1.5">
+        <legend className="text-sm font-medium">Drafts to review</legend>
+        {names.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No draft yet. Add a &quot;Write a reply with AI&quot; step before this one; its draft is reviewed here.</p>
+        ) : (
+          names.map((name) => (
+            <Check
+              key={name}
+              id={`${node.id}-review-${name}`}
+              label={`The draft "${name}"`}
+              checked={node.reviews.includes(name)}
+              onChange={(on) => set({ reviews: on ? [...node.reviews, name] : node.reviews.filter((r) => r !== name) })}
+            />
+          ))
+        )}
+        <p className="text-sm text-muted-foreground">The person can edit a draft before approving it. A later step sends only the approved text.</p>
+      </fieldset>
+      <SelectField
+        id={`${node.id}-approver`}
+        label="Who approves"
+        value={who}
+        onChange={(event) => set({ approver: event.target.value ? { user_id: event.target.value } : { role: "owner_or_admin" } })}
+      >
+        <option value="">Any owner or admin</option>
+        {options.team.map((member) => <option key={member.id} value={member.id}>{member.email}</option>)}
+      </SelectField>
+      <NumberField
+        id={`${node.id}-hours`}
+        label="Wait at most (hours)"
+        hint="From 1 to 168 hours (7 days). If no one approves in time, nothing is sent: the steps under “If no one approves” run, then the workflow ends."
+        value={node.timeout_hours}
+        min={1}
+        max={168}
+        unit="hours"
+        onChange={(hours) => hours !== undefined && set({ timeout_hours: hours })}
+      />
+    </>
+  );
 }
 
 // ---------------------------------------------------------------- the A/B split (Task 75)
