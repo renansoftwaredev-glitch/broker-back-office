@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(24);
+select plan(27);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -84,6 +84,25 @@ select is((select array_agg(id) from search_contacts((select a from fx), '', '',
 select is((select count(*) from search_contacts((select c from fx), '', '', 0)), 0::bigint, 'another agency''s client finds nothing');
 select is((select count(*) from search_contacts((select a from fx), 'pat@other', '', 0)), 0::bigint, 'nor its contacts through client A');
 
+-- Task 91: the Results page's leads filter. Leads made in June 2025 (Chicago: 05:00Z to 05:00Z), by source key (the first 16 hex of the
+-- SHA-256 of the trimmed source, the link's only trace of it) or with no source; never an import, a test lead or one from May.
+reset role;
+insert into contacts (client_id, first_name, source, tags, imported_at, created_at)
+  select c.id, v.f, v.s, v.t, v.imp, v.at from clients c,
+  (values ('Lead1', 'Google Ads', array[]::text[], null::timestamptz, timestamptz '2025-06-03 15:00Z'),
+          ('Lead2', ' Google Ads ', array[]::text[], null, '2025-06-04 15:00Z'), ('Lead3', ' ', array[]::text[], null, '2025-06-05 15:00Z'),
+          ('Lead4', 'Google Ads', array[]::text[], '2025-06-05 15:00Z', '2025-06-05 15:00Z'), ('Lead5', 'Google Ads', array['test_lead'], null, '2025-06-06 15:00Z'),
+          ('Lead6', 'Google Ads', array[]::text[], null, '2025-06-01 04:00Z')) v (f, s, t, imp, at)
+  where c.name = 'A';
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local role authenticated;
+select is((select string_agg(first_name, ',' order by id) from search_contacts((select a from fx), '', '', 0, null, false, '2025-06-01 05:00Z', '2025-07-01 05:00Z')),
+  'Lead1,Lead2,Lead3', 'the leads of the month: not an import, a test lead or one from May 31 in Chicago');
+select is((select string_agg(first_name, ',' order by id) from search_contacts((select a from fx), '', '', 0, null, false, '2025-06-01 05:00Z', '2025-07-01 05:00Z', '746b549f50629a50')),
+  'Lead1,Lead2', 'one source by its key, matched on the trimmed source');
+select is((select string_agg(first_name, ',' order by id) from search_contacts((select a from fx), '', '', 0, null, false, '2025-06-01 05:00Z', '2025-07-01 05:00Z', null, true)),
+  'Lead3', 'or the leads with no source');
+
 -- no MFA
 reset role;
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
@@ -93,12 +112,12 @@ select is((select count(*) from search_contacts((select a from fx), '', '', 0)),
 -- ---------------------------------------------------------------- catalog
 reset role;
 select is(
-  (select array_agg(has_function_privilege(r.role, 'public.search_contacts(bigint, text, text, int, uuid, boolean)', 'execute') order by r.role)
+  (select array_agg(has_function_privilege(r.role, 'public.search_contacts(bigint, text, text, int, uuid, boolean, timestamptz, timestamptz, text, boolean)', 'execute') order by r.role)
    from (values ('anon'), ('authenticated')) r (role)),
   array[false, true], 'search_contacts is executable by authenticated, not anon');
 select is(
   (select count(*) from pg_proc
-   where oid = 'public.search_contacts(bigint, text, text, int, uuid, boolean)'::regprocedure
+   where oid = 'public.search_contacts(bigint, text, text, int, uuid, boolean, timestamptz, timestamptz, text, boolean)'::regprocedure
      and not prosecdef and proconfig @> array['search_path=""']),
   1::bigint, 'search_contacts is security invoker with an empty search_path');
 
