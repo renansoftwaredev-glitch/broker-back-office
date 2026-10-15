@@ -107,7 +107,7 @@ select is(
 select is(
   (select array_agg(has_function_privilege(rl, f, 'execute') order by f, rl)
    from unnest(array['public.signing_create_from_template(bigint, bigint, bigint, bigint, timestamp with time zone, integer, boolean)',
-                     'public.signing_template_save(bigint, bigint, text, text, bigint, bytea, integer, jsonb, integer, integer, jsonb, boolean)']) f,
+                     'public.signing_template_save(bigint, bigint, text, text, bigint, bytea, integer, jsonb, integer, integer, jsonb, boolean, jsonb, bytea)']) f,
         unnest(array['anon', 'authenticated']) rl),
   array[false, true, false, true], 'members send from a template and save one through their own functions');
 

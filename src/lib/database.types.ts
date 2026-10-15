@@ -2217,16 +2217,36 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
-                },"signing_templates": {
+                },"signing_template_contents": {
                   Row: {
-                    "archived_at": string | null,"client_id": number,"created_at": string,"document_id": number,"expires_in_days": number,"id": number,"name": string,"original_sha256": string,"page_count": number,"remind_every_days": number,"roles": NonNullable<Json>,"title": string,"updated_at": string
+                    "client_id": number,"content": NonNullable<Json>,"created_at": string,"logo": string | null,"template_id": number,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "archived_at"?: string | null,"client_id": number,"created_at"?: string,"document_id": number,"expires_in_days"?: number,"id"?: never,"name": string,"original_sha256": string,"page_count": number,"remind_every_days"?: number,"roles": NonNullable<Json>,"title": string,"updated_at"?: string
+                    "client_id": number,"content": NonNullable<Json>,"created_at"?: string,"logo"?: string | null,"template_id": number,"updated_at"?: string
                   }
                   Update: {
-                    "archived_at"?: string | null,"client_id"?: number,"created_at"?: string,"document_id"?: number,"expires_in_days"?: number,"id"?: never,"name"?: string,"original_sha256"?: string,"page_count"?: number,"remind_every_days"?: number,"roles"?: NonNullable<Json>,"title"?: string,"updated_at"?: string
+                    "client_id"?: number,"content"?: NonNullable<Json>,"created_at"?: string,"logo"?: string | null,"template_id"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "signing_template_contents_client_id_template_id_fkey"
+      columns: ["client_id","template_id"]
+isOneToOne: false
+      referencedRelation: "signing_templates"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"signing_templates": {
+                  Row: {
+                    "archived_at": string | null,"client_id": number,"created_at": string,"document_id": number,"expires_in_days": number,"id": number,"name": string,"original_sha256": string,"page_count": number,"remind_every_days": number,"roles": NonNullable<Json>,"title": string,"updated_at": string,"version": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "archived_at"?: string | null,"client_id": number,"created_at"?: string,"document_id": number,"expires_in_days"?: number,"id"?: never,"name": string,"original_sha256": string,"page_count": number,"remind_every_days"?: number,"roles": NonNullable<Json>,"title": string,"updated_at"?: string,"version"?: number
+                  }
+                  Update: {
+                    "archived_at"?: string | null,"client_id"?: number,"created_at"?: string,"document_id"?: number,"expires_in_days"?: number,"id"?: never,"name"?: string,"original_sha256"?: string,"page_count"?: number,"remind_every_days"?: number,"roles"?: NonNullable<Json>,"title"?: string,"updated_at"?: string,"version"?: number
                   }
                   Relationships: [
                     {
@@ -3530,7 +3550,7 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_contact_id": number,"p_engine_key": string,"p_expires_at": string,"p_opportunity_id": number,"p_template_id": number,"p_token_hash": string,"p_workflow_id": number }; Returns: number
                            },
 "signing_template_save":
-{ Args: { "p_client_id": number,"p_document_id": number,"p_expires_in_days": number,"p_fields": Json,"p_name": string,"p_not_excluded": boolean,"p_original_sha256": string,"p_page_count": number,"p_remind_every_days": number,"p_roles": Json,"p_template_id": number,"p_title": string }; Returns: number
+{ Args: { "p_client_id": number,"p_content"?: Json,"p_document_id": number,"p_expires_in_days": number,"p_fields": Json,"p_logo"?: string,"p_name": string,"p_not_excluded": boolean,"p_original_sha256": string,"p_page_count": number,"p_remind_every_days": number,"p_roles": Json,"p_template_id": number,"p_title": string }; Returns: number
                            },
 "signing_viewed":
 { Args: { "p_client_id": number,"p_ip": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: undefined
