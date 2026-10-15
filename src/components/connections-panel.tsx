@@ -130,6 +130,10 @@ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: n
             <p className="max-w-prose text-sm">{card.does}</p>
             {allowed && <p className="text-sm">{allowed}</p>}
             {notAllowed && <p className="text-sm">{notAllowed}</p>}
+            {card.key === "calendly" && connection?.status === "connected" && (
+              <p className="text-sm">{facts.lastBooking ? <><span className="font-medium">Last booking received</span> {facts.lastBooking}</> : "Waiting for the first booking."}</p>
+            )}
+            {card.key === "calendly" && <p className="meta">{CALENDLY_TEXTS}</p>}
             {card.billedBy && <p className="meta">{card.billedBy}</p>}
             {first && <p className="meta">{first}</p>}
             {card.key === "twilio" && facts.numbers && facts.numbers.length > 0 && <p className="text-sm">Numbers texting through Trifecta: {facts.numbers.join(", ")}</p>}
@@ -142,10 +146,6 @@ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: n
                 <NumberCallSettings key={n.id} clientId={clientId} number={n} business={facts.business ?? ""} admin={admin && connection.status === "connected"} />
               ))}
             {missing && <p className="text-sm">Still needed: {missing}</p>}
-            {card.key === "calendly" && connection?.status === "connected" && (
-              <p className="text-sm">{facts.lastBooking ? <><span className="font-medium">Last booking received</span> {facts.lastBooking}</> : "Waiting for the first booking."}</p>
-            )}
-            {card.key === "calendly" && <p className="meta">{CALENDLY_TEXTS}</p>}
             {card.key === "resend" && connection?.account_ref && <p className="text-sm [overflow-wrap:anywhere]">Sends from {connection.account_ref}</p>}
             {card.key === "google" && admin && <GoogleConnect clientId={clientId} again={!!connection} />}
             {card.key === "stripe" && admin && <StripeConnect clientId={clientId} again={!!connection} />}
