@@ -61,7 +61,7 @@ export function AlertClientForm({ clientId }: { clientId: number }) {
   return (
     <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-2">
       <div>
-        <Button type="submit" variant="outline" disabled={busy}>Use this client&apos;s email for agency alerts and the monthly results</Button>
+        <Button type="submit" variant="outline" disabled={busy} className="h-auto max-w-full py-2 text-left whitespace-normal">Use this client&apos;s email for agency alerts and the monthly results</Button>
       </div>
       <FormError id="alert-client-error" message={error} />
       <p role="status" className="min-h-5 text-sm">{status}</p>
