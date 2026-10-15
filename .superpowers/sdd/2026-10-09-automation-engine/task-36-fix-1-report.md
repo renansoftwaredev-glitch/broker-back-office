@@ -144,3 +144,40 @@ Seen failing first:
 Concerns:
 - Re-stamp 131633 after 113101 at the cherry-pick.
 - The review's carries stay open (copy or extend an estimate, the firewall rule, the staging prefix check, the sweep index, scoring).
+
+## Fix round 2 (task-36-re-review-1.md N-1)
+
+**Status: DONE.** Commit 5412db0d on feat/lane2e (after 372d43f9). Not pushed. No migration.
+
+**What changed:** a new guard in `createLink` (`src/lib/automation/executors.ts`). It runs after the estimate is resolved to its invoice, for any `invoice_total` invoice, and before any provider call.
+- **An invoice paid in parts** (it has a `split_plan` or installments) is refused with `INVOICE_IN_PARTS`, a permanent failure.
+  - Its words in `REASON_TEXT` (`describe.ts`): "this invoice is paid in parts; each part has its own Pay button".
+  - This also closes the same gap Task 35 left on an "Invoice sent" workflow for a split invoice.
+- **A draft made from an estimate** (an invoice with `estimate_id` that is still a draft) gives `INVOICE_NOT_SENT`, which is retryable.
+  - It is raised as `ProviderError("INVOICE_NOT_SENT", null, false, null)`. I passed `reached = false` because nothing was sent; the review's sketch put `true` there. With `false`, the engine treats it as transient and retries on its ladder, never as an unknown outcome.
+  - Words: "the invoice made from the estimate is not sent yet".
+  - A draft held for review never opens by itself, so once the ladder runs out the step's on_fail gives the owner a task.
+
+**Tests, both seen failing first** (`tests/integration/payments-estimates.test.ts`). Before the guard, both made a $3,000.00 link.
+- "a payment link for an invoice paid in parts is refused before the provider is asked":
+  - the estimate names a 30% deposit and 2 payments, and is accepted;
+  - no link is made, the step fails `INVOICE_IN_PARTS`;
+  - the made invoice holds no provider id and no pay link.
+- "a payment link for an accepted estimate's invoice held as a draft waits and asks the provider for nothing":
+  - the deal already has an invoice, so I-1 holds the made invoice as a draft;
+  - no link is made, the run waits with `TRANSIENT`;
+  - the draft holds no provider id and no pay link.
+
+**Gate (lane-2 stack; unit and e2e never together):**
+- Unit: **219 files, 5169 tests, PASS.**
+- Integration: **66 files, 605 tests, PASS.**
+- `npm run typecheck`: clean. `npm run lint`: 0 errors (the 1 warning is in the untracked `.superpowers` mock, not this task's).
+- `npm run build`: compiled, 33/33 pages.
+- e2e estimates + invoices: **10/10 passed.**
+- `npm run demo:reset`: done.
+- No migration, so no db reset was needed, and gen:types was not run (nothing in the schema changed).
+
+**Final message:** DONE. Commit 5412db0d.
+- Unit 5169/219, integration 605/66, e2e estimates + invoices 10/10: all pass.
+- Typecheck and lint clean, build OK, demo:reset done.
+- Both new N-1 tests were seen failing first.
