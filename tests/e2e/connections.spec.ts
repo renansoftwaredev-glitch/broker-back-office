@@ -56,7 +56,7 @@ test.describe.serial("connections", () => {
     await hydrated(page);
     const cards = page.getByRole("list", { name: "Connections" });
     await expect(cards.getByRole("listitem").filter({ hasText: "Webhooks in" })).toContainText("Not connected");
-    await expect(cards.getByRole("listitem").filter({ hasText: "Webhooks in" })).toContainText("Receive leads from forms and other tools, such as Zapier, Make and n8n.");
+    await expect(cards.getByRole("listitem").filter({ hasText: "Webhooks in" })).toContainText("Receive leads from forms and other tools, such as Zapier, Make, n8n and Google Ads lead forms.");
     await expect(cards.getByRole("listitem").filter({ hasText: "Webhooks out" })).toContainText("Send records to Zapier, Make, n8n or any tool.");
 
     // 2 clicks after typing a name: Add inbound webhook, Create
@@ -125,6 +125,30 @@ test.describe.serial("connections", () => {
     await axe(page);
     await open(page, `/clients/${clientId}/contacts`);
     await expect(page.getByRole("link", { name: "Maria Lopez", exact: true })).toBeVisible();
+  });
+
+  // Task 47: Google Ads takes a webhook URL and a key; its "Send test data" lead is saved, tagged and starts nothing
+  test("an owner sets up Google Ads lead forms and Google's test data shows as received", async ({ page, request }) => {
+    await loginWithMfa(page, owner);
+    await open(page, connections());
+    const google = page.getByRole("region", { name: "Bring in leads from other tools" }).getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Google Ads lead forms" }) });
+    await google.getByRole("button", { name: "Set up" }).click();
+    await google.getByRole("button", { name: "Make the address and key" }).click();
+    const shown = google.getByRole("region", { name: /^Google Ads lead forms is set up\./ });
+    const address = await shown.getByLabel("Webhook URL", { exact: true }).inputValue();
+    const key = await shown.getByLabel("Key", { exact: true }).inputValue();
+    await expect(google).toContainText("Waiting for a test lead.");
+    await expect(google.getByLabel(/^Header name/)).toHaveCount(0); // Google sends the key in its body
+
+    const sample = JSON.parse(await google.locator("pre").textContent() ?? "{}") as Record<string, unknown>;
+    const test = { ...sample, lead_id: `TeSter-${stamp}`, is_test: true, google_key: key, user_column_data: [{ column_id: "FULL_NAME", string_value: "Test Lead" }, { column_id: "EMAIL", string_value: `test.${stamp}@example.com` }] };
+    expect((await request.post(address, { data: { ...test, google_key: "wrong" } })).status()).toBe(401);
+    expect((await request.post(address, { data: test })).status()).toBe(200);
+    await page.reload();
+    await hydrated(page);
+    await expect(google).toContainText("Receiving leads");
+    await open(page, `/clients/${clientId}/contacts`);
+    await expect(page.getByRole("link", { name: "Test Lead", exact: true })).toBeVisible(); // its test_lead tag: hooks-google-ads.test.ts
   });
 
   test("the secret is not shown again after a reload", async ({ page }) => {

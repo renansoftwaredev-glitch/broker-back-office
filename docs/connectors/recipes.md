@@ -146,3 +146,41 @@ The HTTP Request node is one of n8n's core nodes. Trifecta does not run n8n for 
   "data": { "contact": { "first_name": "Priya", "source": "google / cpc" } }
 }
 ```
+
+## Google Ads lead forms
+
+Google Ads posts each lead from a lead form straight to Trifecta. Nothing to pay Trifecta or Google for this; a lead form needs a Google
+Ads campaign that can show one.
+
+### Leads into Trifecta
+
+1. In Trifecta, press **Set up** on Google Ads lead forms and copy the webhook URL and the key.
+2. In Google Ads, open the lead form, find its webhook integration (under lead delivery) and paste the **Webhook URL** and the **Key**.
+3. Press **Send test data**. Trifecta saves the test lead with the tag `test_lead` and starts no workflow, so nothing is sent to it.
+4. Save the form. Real leads get the source "Google Ads" and start your New lead workflows within a minute.
+
+How Trifecta reads Google's post (Google's webhook guide, checked 2026-10-14):
+
+- The key comes in the body as `google_key`, so it never sits in the address. A wrong key is answered `401`, which Google does not retry.
+- `lead_id` is Google's id for the lead: a lead Google sends twice is saved once.
+- Names, email and phone come from `user_column_data`, by `column_id`: `FIRST_NAME`, `LAST_NAME`, `FULL_NAME` (split at the first space when
+  there is no first or last name), `EMAIL` and `PHONE_NUMBER`. Other questions and fields are left out.
+- `is_test` is true for "Send test data".
+- `200` means saved; a `5xx` is retried by Google.
+
+```json lead
+{
+  "lead_id": "LeAd-7f3a9c21-sample",
+  "api_version": "1.0",
+  "form_id": 40000000001,
+  "campaign_id": 12345678901,
+  "google_key": "the key from Trifecta",
+  "is_test": false,
+  "gcl_id": "EAIaIQobChMI-sample",
+  "user_column_data": [
+    { "column_name": "Full Name", "string_value": "Daniel Reyes", "column_id": "FULL_NAME" },
+    { "column_name": "User Email", "string_value": "daniel.reyes@example.com", "column_id": "EMAIL" },
+    { "column_name": "User Phone", "string_value": "+13125550178", "column_id": "PHONE_NUMBER" }
+  ]
+}
+```

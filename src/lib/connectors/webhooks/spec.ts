@@ -7,7 +7,13 @@ import { type ActionSpec, defineAction, defineTrigger, type TriggerSpec } from "
 
 // Lead sources in words; each lead connector adds its own. Zapier, Make and n8n (Task 45) are inbound endpoints made with their preset:
 // webhook_delivery names the preset as the source.
-const SOURCE_WORDS: Record<string, string> = { webhook: "by webhook", zapier: "from Zapier", make: "from Make", n8n: "from n8n" };
+const SOURCE_WORDS: Record<string, string> = {
+  webhook: "by webhook",
+  zapier: "from Zapier",
+  make: "from Make",
+  n8n: "from n8n",
+  google_ads: "from a Google Ads lead form", // Task 47
+};
 
 const endpointId = z.number("Choose a webhook").int("Choose a webhook").positive("Choose a webhook");
 const endpointField = { key: "endpoint_id", label: "Only this webhook (optional)", input: "endpoint", help: "Empty starts it for every webhook." } as const;

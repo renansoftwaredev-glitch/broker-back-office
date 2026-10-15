@@ -58,6 +58,7 @@ test("an endpoint is created through the RPC and the secret is returned once", a
   // a tool's preset (Tasks 45, 47) is made with its own sender check: the key in a header, or in Google's payload
   for (const [preset, check] of [
     ["zapier", { p_auth_mode: "header_key", p_header_name: "x-trifecta-key" }],
+    ["google_ads", { p_auth_mode: "payload_key", p_payload_key_path: "google_key" }],
   ] as const) {
     fake.reset();
     fake.ok("clients.select", { agency_id: 1 });

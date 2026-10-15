@@ -93,6 +93,10 @@ const NOT_REASONS: Record<string, string> = {
   TWILIO_BASE_URL: "as above",
   A2P_SITE_BASE_URL: "as above",
   AUTHORIZENET_BASE_URL: "as above",
+  // Task 47: Google Ads' column ids in the preset's sample lead (user_column_data); never a run's reason
+  FULL_NAME: "a Google Ads column id",
+  EMAIL: "as above",
+  PHONE_NUMBER: "as above",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 

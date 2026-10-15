@@ -262,6 +262,40 @@ export const PRESETS: Record<string, Preset> = {
     message: "Quote for a new AC unit, please.",
   }),
   n8n: toolPreset("n8n", { id: "n8n-3001", first_name: "Priya", email: "priya.shah@example.com", phone: "+1 312 555 0163", utm_source: "google", utm_medium: "cpc" }),
+  // Google Ads lead forms (Task 47; developers.google.com/google-ads/webhook/docs/implementation, checked 2026-10-14): the key comes in the
+  // body as google_key, lead_id is Google's own id (a lead can be delivered more than once), answers come in user_column_data by column_id,
+  // and is_test marks "Send test data". Other fields are left out. The source is fixed: Task 60's cost per Google Ads lead counts it.
+  google_ads: {
+    label: "Google Ads lead forms",
+    auth_mode: "payload_key",
+    payload_key_path: "google_key",
+    id_path: "lead_id",
+    test_path: "is_test",
+    mapping: {
+      fields: {
+        first_name: "user_column_data[column_id=FIRST_NAME].string_value",
+        last_name: "user_column_data[column_id=LAST_NAME].string_value",
+        full_name: "user_column_data[column_id=FULL_NAME].string_value",
+        email: "user_column_data[column_id=EMAIL].string_value",
+        phone: "user_column_data[column_id=PHONE_NUMBER].string_value",
+        source: { const: "Google Ads" },
+      },
+    },
+    sample: {
+      lead_id: "LeAd-7f3a9c21-sample",
+      api_version: "1.0",
+      form_id: 40000000001,
+      campaign_id: 12345678901,
+      google_key: "the key from Trifecta",
+      is_test: false,
+      gcl_id: "EAIaIQobChMI-sample",
+      user_column_data: [
+        { column_name: "Full Name", string_value: "Daniel Reyes", column_id: "FULL_NAME" },
+        { column_name: "User Email", string_value: "daniel.reyes@example.com", column_id: "EMAIL" },
+        { column_name: "User Phone", string_value: "+13125550178", column_id: "PHONE_NUMBER" },
+      ],
+    },
+  },
 };
 
 // ---------------------------------------------------------------- rate limit

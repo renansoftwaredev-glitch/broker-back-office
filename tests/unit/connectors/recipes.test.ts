@@ -43,6 +43,30 @@ test("the samples map to the contacts they describe, the source from source or e
   expect(row("n8n")).toEqual({ first_name: "Priya", email: "priya.shah@example.com", phone: "+13125550163", source: "google / cpc" });
 });
 
+// Task 47: Google Ads lead forms (developers.google.com/google-ads/webhook/docs/implementation, checked 2026-10-14)
+test("the Google Ads preset maps the sample lead in recipes.md, keyed in the payload, deduplicated by lead_id", () => {
+  const preset = PRESETS.google_ads!;
+  const [sample, ...more] = leadBlocks("Google Ads lead forms");
+  expect(more).toEqual([]);
+  expect(sample).toEqual(preset.sample);
+  expect(preset).toMatchObject({ auth_mode: "payload_key", payload_key_path: "google_key", id_path: "lead_id", test_path: "is_test" });
+  expect(preset.header_name).toBeUndefined();
+  expect(mappingSchema.safeParse(preset.mapping).success).toBe(true);
+  expect(mapPayload(preset.mapping, sample)).toEqual({
+    row: { first_name: "Daniel", last_name: "Reyes", email: "daniel.reyes@example.com", phone: "+13125550178", source: "Google Ads" },
+    consent: [],
+    warnings: [],
+  });
+  // first and last name columns win over the full name; an extra column is left out
+  const columns = [
+    { column_id: "FIRST_NAME", string_value: "Ana" },
+    { column_id: "LAST_NAME", string_value: "Lima" },
+    { column_id: "FULL_NAME", string_value: "Someone Else" },
+    { column_id: "POSTAL_CODE", string_value: "60601" },
+  ];
+  expect(mapPayload(preset.mapping, { ...sample, user_column_data: columns }).row).toEqual({ first_name: "Ana", last_name: "Lima", source: "Google Ads" });
+});
+
 test("the doc never puts a key in an address", () => {
   expect(doc).not.toMatch(/[?&](key|token|secret)=/i);
   expect(doc).toContain("x-trifecta-key");

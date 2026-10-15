@@ -335,9 +335,10 @@ describe("webhook triggers (Task 11)", () => {
     expect(lead?.describe({})).toBe("A new lead arrives");
     expect(lead?.describe({ source: "webhook" })).toBe("A new lead arrives by webhook");
     // Tasks 45, 47: each lead source tool is one of the "Only leads from" choices, in words
-    expect(lead?.fields.find((f) => f.key === "source")?.options).toEqual(["webhook", "zapier", "make", "n8n"]);
+    expect(lead?.fields.find((f) => f.key === "source")?.options).toEqual(["webhook", "zapier", "make", "n8n", "google_ads"]);
     expect(lead?.describe({ source: "zapier" })).toBe("A new lead arrives from Zapier");
-    expect(["webhook", "zapier", "make", "n8n"].map((o) => OPTION_WORDS[o])).toEqual(["Webhook", "Zapier", "Make", "n8n"]);
+    expect(lead?.describe({ source: "google_ads" })).toBe("A new lead arrives from a Google Ads lead form");
+    expect(["webhook", "zapier", "make", "n8n", "google_ads"].map((o) => OPTION_WORDS[o])).toEqual(["Webhook", "Zapier", "Make", "n8n", "Google Ads"]);
     expect(lead?.describe({ source: "webhook", endpoint_id: 12 })).toBe("A new lead arrives through one chosen webhook");
     expect(hook?.describe({})).toBe("Any webhook receives a delivery");
     expect(hook?.describe({ endpoint_id: 12 })).toBe("One chosen webhook receives a delivery");
@@ -630,8 +631,8 @@ describe("describe", () => {
 test("every option a step or a trigger offers has the words the builder shows, never the stored code", () => {
   const options = [...ACTIONS, ...TRIGGERS].flatMap((spec) => spec.fields.flatMap((field) => field.options ?? []));
   expect(options.length).toBeGreaterThan(0);
-  // a product's own name keeps its own spelling (n8n is written in lower case by its makers)
-  for (const option of options) if (option !== "n8n") expect(OPTION_WORDS[option], option).toMatch(/^[A-Z][a-z]+( [a-z]+)*$/);
+  // a product's own name keeps its own spelling (n8n in lower case, Google Ads with two capitals)
+  for (const option of options) if (option !== "n8n" && option !== "google_ads") expect(OPTION_WORDS[option], option).toMatch(/^[A-Z][a-z]+( [a-z]+)*$/);
   expect(OPTION_WORDS.opportunity).toBe("Deal");
 });
 

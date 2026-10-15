@@ -24,7 +24,7 @@ export type LeadSourceRow = {
   sample: string; // the preset's sample lead, as JSON
 };
 
-type Tool = { title: string; does: string; billed: string; where: string; steps: ReactNode[]; waiting: string; keyLabel: string; addressLabel: string };
+type Tool = { title: string; does: string; note: string; where: string; steps: ReactNode[]; waiting: string; keyLabel: string; addressLabel: string };
 const b = (text: string) => <strong className="font-semibold">{text}</strong>;
 const code = (text: string) => <code className="rounded bg-muted px-1 font-mono text-[0.8125rem]">{text}</code>;
 
@@ -32,7 +32,7 @@ const TOOLS: Readonly<Record<string, Tool>> = {
   zapier: {
     title: "Zapier",
     does: "Send leads from any of Zapier's apps: forms, ads, spreadsheets.",
-    billed: "Webhooks by Zapier needs a paid Zapier plan. Zapier bills you for it, not Trifecta.",
+    note: "Webhooks by Zapier needs a paid Zapier plan. Zapier bills you for it, not Trifecta.",
     where: "In Zapier",
     steps: [
       <>Add an action step: {b("Webhooks by Zapier")}, event {b("POST")}.</>,
@@ -48,7 +48,7 @@ const TOOLS: Readonly<Record<string, Tool>> = {
   make: {
     title: "Make",
     does: "Send leads from a Make scenario with its HTTP module.",
-    billed: "Make bills you for the scenario's operations, not Trifecta.",
+    note: "Make bills you for its own plan, not Trifecta.",
     where: "In Make",
     steps: [
       <>Add the module {b("HTTP")}, then {b("Make a request")}. Paste the address into {b("URL")} and choose {b("POST")}.</>,
@@ -63,7 +63,7 @@ const TOOLS: Readonly<Record<string, Tool>> = {
   n8n: {
     title: "n8n",
     does: "Send leads from an n8n workflow with its HTTP Request node.",
-    billed: "Trifecta does not run n8n for you; your n8n plan or server does.",
+    note: "Trifecta does not run n8n for you; your n8n plan or server does.",
     where: "In n8n",
     steps: [
       <>Add an {b("HTTP Request")} node. Choose {b("POST")} and paste the address into {b("URL")}.</>,
@@ -74,6 +74,20 @@ const TOOLS: Readonly<Record<string, Tool>> = {
     waiting: "Press “Execute step” in n8n.",
     keyLabel: "Key",
     addressLabel: "Address",
+  },
+  google_ads: {
+    title: "Google Ads lead forms",
+    does: "Leads from your Google Ads lead forms arrive within a minute.",
+    note: "A test lead is saved with the tag test_lead and starts no workflow. Real leads get the source “Google Ads” and start your New lead workflows. Google sends the name, email and phone the form asked for; a lead sent twice is saved once.",
+    where: "In Google Ads",
+    steps: [
+      <>Open the campaign&apos;s {b("lead form")} and find its {b("webhook integration")}, under lead delivery.</>,
+      <>Paste the {b("Webhook URL")} and the {b("Key")} from here. The key goes in the form&apos;s Key field, never in the address.</>,
+      <>Press {b("Send test data")}, then save the form. The status below changes when the test arrives.</>,
+    ],
+    waiting: "Press “Send test data” in Google Ads.",
+    keyLabel: "Key",
+    addressLabel: "Webhook URL",
   },
 };
 
@@ -141,7 +155,7 @@ function Source({ source: s, tool, admin, clientId, say }: { source: LeadSourceR
             <ol className="mb-3 flex max-w-prose list-decimal flex-col gap-2 pl-5 text-sm marker:text-muted-foreground">
               {tool.steps.map((step, i) => <li key={i} className="pl-1">{step}</li>)}
             </ol>
-            <p className="meta">{tool.billed}</p>
+            <p className="meta">{tool.note}</p>
           </div>
           <div className="flex min-w-0 flex-col gap-3.5 rounded-lg border bg-surface-2 p-4">
             {e ? (

@@ -18,7 +18,7 @@ import { createServerSupabase } from "@/lib/supabase/server";
 export const metadata = { title: "Connection settings" };
 
 // The tools on "Bring in leads from other tools" (Tasks 45, 47), in this order; each is a preset in PRESETS.
-const LEAD_SOURCE_PRESETS = ["zapier", "make", "n8n"] as const;
+const LEAD_SOURCE_PRESETS = ["zapier", "make", "n8n", "google_ads"] as const;
 
 const isA2pStatus = (value: string): value is A2pStatus => (A2P_STATUSES as readonly string[]).includes(value);
 
