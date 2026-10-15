@@ -146,6 +146,8 @@ function pastDate(raw: string) {
 
 // Nine digits SSA could have issued: never area 000, 666 or 900-999, group 00 or serial 0000 (Task 92 C44; as sensitive_kind in SQL).
 const SSN = /^(?!000|666|9)[0-9]{3}(?!00)[0-9]{2}(?!0000)[0-9]{4}$/;
+/** Nine digits (spaces and dashes aside): an SSN refused with nine digits has the wrong shape, not the wrong length (Task 92-6 m2). */
+export const nineDigits = (raw: string) => /^[0-9]{9}$/.test(raw.replace(/[\s-]/g, ""));
 
 // The value to seal and what shows masked: the last four digits ("•••• 6789"), "" for a number under 8 digits, the year for
 // a date of birth. null = not valid.

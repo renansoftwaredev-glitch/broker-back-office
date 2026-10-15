@@ -48,6 +48,7 @@ const ACTIONS: Record<string, string> = {
   replace: "Replaced",
   dispose: "Disposed of",
   legal_hold: "Legal hold changed",
+  confirm: "Confirmed as the partner's", // a partner typed the number already on file (Task 92-6 fix round 1, I1)
 };
 const REFUSALS: Record<string, string> = {
   NO_ACCESS: "no vault access",

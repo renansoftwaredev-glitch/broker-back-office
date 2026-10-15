@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(34);
+select plan(43);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -104,6 +104,11 @@ select is((select count(*) from private.automation_events where contact_id = (se
 insert into contacts (client_id, first_name, email, source) select a, 'Lead', 'lead@example.com', 'Website' from fx;
 select is((select count(*) from private.automation_events e join contacts k on k.id = e.contact_id where k.email = 'lead@example.com' and e.kind = 'contact.created'),
   1::bigint, 'a contact from any other source still does');
+-- fix round 1 (I2): only partner_document_send's own insert is skipped, never a lead staff label "Partner"
+insert into contacts (client_id, first_name, email, source) select a, 'Referred', 'referred@example.com', 'Partner' from fx;
+select is((select count(*) from private.automation_events e join contacts k on k.id = e.contact_id where k.email = 'referred@example.com' and e.kind = 'contact.created'),
+  1::bigint, 'a lead staff add with source "Partner" still starts "New contact" workflows (I2)');
+select is(coalesce(current_setting('trifecta.partner_contact', true), ''), '', 'the send clears its marker after its insert');
 
 -- ---------------------------------------------------------------- C49: the former person's open request is voided
 
@@ -167,6 +172,37 @@ select is((select public.partner_documents_read((select code from fx), pg_temp.h
 select is(public.partner_tin_save((select code from fx), pg_temp.h('s4'), (select id from k4), 'ein', '4321', '\xd1', '\x03', 'v1'), 'on_file',
   'once given, it is on file');
 reset role;
+
+-- fix round 1 (I1): the same number as the one in the file (its last 4) is linked as the partner's own, never replaced. Meridian now earns
+-- commission; Priya is a contact whose funding file holds her SSN (last 4 5555).
+update partners set earns_commission = true where id = (select p2 from fx);
+insert into contacts (client_id, first_name, email, source) select a, 'Priya', 'priya@example.com', 'Website' from fx;
+insert into vault_values (client_id, contact_id, kind, last4, received_on)
+  select a, (select id from contacts where email = 'priya@example.com'), 'ssn', '5555', current_date from fx;
+insert into private.vault_secrets (client_id, value_id, wrapped_key, ciphertext, kek_version)
+  select client_id, id, '\x09', '\xcccc', 'v1' from vault_values where last4 = '5555';
+select pg_temp.as((select m from fx));
+select public.partner_document_send((select a from fx), (select p2 from fx), 'w9', pg_temp.exp());
+reset role;
+create temp table k2 as select id from contacts where email = 'priya@example.com';
+grant select on k2 to authenticated, service_role;
+set local role service_role;
+select is(public.partner_tin_save((select code from fx), pg_temp.h('s2'), (select id from k2), 'ssn', '4444', '\xdddd', '\x03', 'v1'), 'on_file',
+  'another SSN than the one in her file is not saved (I1)');
+select is(public.partner_tin_save((select code from fx), pg_temp.h('s2'), (select id from k2), 'ssn', '5555', '\xdddd', '\x03', 'v1'), 'saved',
+  'the same SSN is linked as hers');
+select is((select public.partner_documents_read((select code from fx), pg_temp.h('s2')) ->> 'tin'), 'ssn', 'so the portal reads it and the W-9 can be signed');
+reset role;
+select is((select array[v.last4, encode(s.ciphertext, 'hex'), (select count(*) from vault_values where contact_id = (select id from k2))::text]
+           from vault_values v join private.vault_secrets s on s.value_id = v.id where v.contact_id = (select id from k2)),
+  array['5555', 'cccc', '1'], 'the stored number is unchanged and nothing else is stored');
+select is((select tin_value_id from partners where id = (select p2 from fx)), (select id from vault_values where contact_id = (select id from k2)),
+  'Meridian records that value as the one it gave');
+select is((select after from audit_log where action = 'partner.tin_saved' and object_id = (select p2 from fx)::text), '{"kind": "ssn", "matched": true}'::jsonb,
+  'the audit says it was matched, never a digit');
+select is((select array_agg(l.action || ' ' || coalesce(l.source, 'none')) from vault_access_log l
+           join vault_values v on v.id = l.item_id and l.item_kind = 'value' where v.contact_id = (select id from k2)),
+  array['confirm partner_portal'], 'and the vault log says the partner portal confirmed it');
 
 -- ---------------------------------------------------------------- C48: the vault log names the partner portal
 

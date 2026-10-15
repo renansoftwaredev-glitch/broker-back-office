@@ -45,6 +45,8 @@ test("who: a member's email, the client link, a former team member, never blank"
 test("who: a partner's taxpayer ID from the partner portal says so, not the client link (Task 92 C48)", () => {
   expect(words({ user_id: null, action: "upload", item_kind: "value", item_class: "ein", source: "partner_portal" }).who).toBe("Partner portal");
   expect(words({ user_id: null, action: "replace", item_kind: "value", item_class: "ssn", source: "partner_portal" }).who).toBe("Partner portal");
+  // fix round 1 (I1): the partner typed the number already on file
+  expect(words({ user_id: null, action: "confirm", item_kind: "value", item_class: "ssn", source: "partner_portal" }).action).toBe("Confirmed as the partner's");
 });
 
 test("what: the class or kind in plain words and its number; an item no longer on file says so", () => {

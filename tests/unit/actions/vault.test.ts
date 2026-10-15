@@ -142,6 +142,12 @@ test("saveVaultValue sends ciphertext and the last four only", async () => {
   expect(log).not.toHaveBeenCalled();
 });
 
+test("nine digits SSA never issues as an SSN say so, and point an ITIN to its own kind (Task 92-6 m2)", async () => {
+  const result = await saveVaultValue({ client_id: 7, contact_id: 3, kind: "ssn", value: "912-34-5678" });
+  expect(result).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { value: "That is not a valid SSN. An ITIN starts with 9: choose ITIN." } });
+  expect(fake.calls).toEqual([]);
+});
+
 test("an invalid value is a field error that does not repeat it", async () => {
   const result = await saveVaultValue({ client_id: 7, contact_id: 3, kind: "ssn", value: "12-345" });
   expect(result).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { value: "Enter the 9 digits of the SSN" } });

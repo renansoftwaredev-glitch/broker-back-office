@@ -6,7 +6,7 @@ import { tokenHash } from "@/lib/proposals/token";
 import { bytea } from "@/lib/signing/store";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { seal } from "@/lib/vault/crypto";
-import { normalizeVaultValue, valueContext } from "@/lib/vault/files";
+import { nineDigits, normalizeVaultValue, valueContext } from "@/lib/vault/files";
 import { newWrappedKey } from "@/lib/vault/server";
 import { csrfMatches, partnerPath, SESSION_COOKIE } from "./auth";
 import { partnerDocuments, portalTry } from "./documents-portal";
@@ -33,7 +33,10 @@ export async function saveTaxpayerId(code: string, _previous: TinState, form: Fo
   const kind = form.get("tin_kind");
   if (kind !== "ssn" && kind !== "ein") return { error: "Choose whether it is an SSN or an EIN.", field: "tin_kind" };
   const normal = normalizeVaultValue(kind, String(form.get("tin") ?? "").slice(0, 40));
-  if (!normal) return { error: "Enter the 9 digits of the number.", field: "tin", kind };
+  if (!normal) {
+    const shape = kind === "ssn" && nineDigits(String(form.get("tin") ?? "").slice(0, 40));
+    return { error: shape ? "That is not a valid SSN. Check the number." : "Enter the 9 digits of the number.", field: "tin", kind };
+  }
   const docs = await partnerDocuments(code, sessionToken);
   if (!docs || docs.contact_id === null) return REFUSED;
 
@@ -53,7 +56,12 @@ export async function saveTaxpayerId(code: string, _previous: TinState, form: Fo
     console.error("partner portal: a taxpayer ID was not saved", { code: error.code });
     return { error: "Your taxpayer ID could not be saved. Please try again.", kind };
   }
-  if (data === "on_file") return { error: `A taxpayer ID is already on file. To change it, contact ${program.name}.` };
+  // fix round 1 (I1): with none given yet, on_file means the file holds another number of this kind (the same one is linked as theirs)
+  if (data === "on_file") {
+    return docs.tin === null
+      ? { error: `A different ${kind === "ssn" ? "SSN" : "EIN"} is on file for you. To change it, contact ${program.name}.` }
+      : { error: `A taxpayer ID is already on file. To change it, contact ${program.name}.` };
+  }
   if (data !== "saved") return REFUSED;
   redirect(partnerPath(code, "/documents?saved=1"));
 }

@@ -42,7 +42,7 @@ import { csrfFor } from "@/lib/partners/auth";
 import { saveTaxpayerId } from "@/lib/partners/document-actions";
 import { partnerDocuments } from "@/lib/partners/documents-portal";
 import { newLinkToken } from "@/lib/proposals/token";
-import { openVaultItem } from "@/lib/actions/vault";
+import { openVaultItem, saveVaultValue } from "@/lib/actions/vault";
 
 const admin = localAdmin();
 const stamp = randomUUID().slice(0, 8);
@@ -296,4 +296,31 @@ test("a session gets 10 Sign or taxpayer ID posts in 15 minutes, then is asked t
   expect((await portalSign("agreement", { csrf: csrfFor(sam.token) }, headers)).headers.get("location")).toBe(`/partners/${code}/documents?error=busy`);
   as(sam.token);
   expect(await run(() => saveTaxpayerId(code, {}, form({ csrf: csrfFor(sam.token), tin_kind: "ein", tin: TIN })))).toEqual({ error: "Too many tries. Wait 15 minutes and try again." });
+});
+
+// Task 92-6 fix round 1 (review I1, m2)
+test("a partner whose file already holds their SSN links it by typing it, then signs the W-9 (I1); an ITIN typed as an SSN is refused in words (m2)", async () => {
+  const email = `rosa-${stamp}@example.test`;
+  const made = ok(await owner.client.rpc("partner_add", { p_client_id: clientId, p_name: "Northgate", p_kind: "past_client", p_person_name: "Rosa Diaz", p_email: email }), "add") as {
+    partner_id: number;
+    user_id: number;
+  };
+  expect(await setPartnerCommission({ client_id: clientId, id: made.partner_id, earns_commission: true })).toEqual({ ok: true, data: { id: made.partner_id } });
+  // a past funding client: her contact and the SSN from her application are already in the file
+  const contactId = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Rosa", email, source: "Website" }).select("id").single(), "make her contact").id;
+  expect(await saveVaultValue({ client_id: clientId, contact_id: contactId, kind: "ssn", value: "234-56-7890" })).toEqual({ ok: true, data: { last4: "7890" } });
+  const sent = await sendPartnerDocument({ client_id: clientId, partner_id: made.partner_id, kind: "w9" });
+  if (!sent.ok) throw new Error(sent.error);
+  const rosa = newLinkToken();
+  ok(await admin.from("partner_sessions").insert({ id_hash: rosa.hash, client_id: clientId, partner_user_id: made.user_id, expires_at: new Date(Date.now() + 86_400_000).toISOString() }).select("client_id"), "sign Rosa in");
+  expect((await partnerDocuments(code, rosa.token))?.tin).toBeNull();
+
+  as(rosa.token);
+  const save = (tin: string) => run(() => saveTaxpayerId(code, {}, form({ csrf: csrfFor(rosa.token), tin_kind: "ssn", tin })));
+  expect(await save("912-34-5678")).toEqual({ error: "That is not a valid SSN. Check the number.", field: "tin", kind: "ssn" });
+  expect(await save("234-56-1111")).toEqual({ error: "A different SSN is on file for you. To change it, contact Trifecta Funding." });
+  expect(await save("234-56-7890")).toEqual({ to: `/partners/${code}/documents?saved=1` });
+  expect((await partnerDocuments(code, rosa.token))?.tin).toBe("ssn");
+  const opened = await portalSign("w9", { csrf: csrfFor(rosa.token) }, { origin: ORIGIN, cookie: `partner_session=${rosa.token}` });
+  expect(opened.headers.get("location")).toMatch(/^\/s\/[A-Za-z0-9_-]{43}$/);
 });

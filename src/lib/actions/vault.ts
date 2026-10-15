@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { LINK_MAX_FILE_BYTES } from "@/lib/funding/thresholds";
 import { fromBase64, seal, toBase64, unseal, VaultCryptoError } from "@/lib/vault/crypto";
-import { normalizeVaultValue, UPLOAD_TYPES, VALUE_KINDS, valueContext, VAULT_CLASSES, type ValueKind, type VaultClass } from "@/lib/vault/files";
+import { nineDigits, normalizeVaultValue, UPLOAD_TYPES, VALUE_KINDS, valueContext, VAULT_CLASSES, type ValueKind, type VaultClass } from "@/lib/vault/files";
 import { newWrappedKey, objectExists, openDataKey, signedDownload, signedUpload } from "@/lib/vault/server";
 import { attempt, begin, dbFailure, fail, idOnly, invalid, recordId } from "./common";
 import type { ActionResult } from "./result";
@@ -112,7 +112,9 @@ export async function saveVaultValue(input: { client_id: number; contact_id: num
   return attempt(async () => {
     const { data, supabase } = await begin(valueSchema, input);
     const normal = normalizeVaultValue(data.kind, data.value);
-    if (!normal) throw invalid({ value: VALUE_HINTS[data.kind] });
+    if (!normal) {
+      throw invalid({ value: data.kind === "ssn" && nineDigits(data.value) ? "That is not a valid SSN. An ITIN starts with 9: choose ITIN." : VALUE_HINTS[data.kind] });
+    }
     const { dataKey, wrapped, version } = await newWrappedKey();
     const ciphertext = await seal(dataKey, new TextEncoder().encode(normal.value), valueContext(data.client_id, data.contact_id, data.kind));
     const { error } = await supabase.rpc("vault_value_set", {
