@@ -24,13 +24,14 @@ export type LeadSourceRow = {
   sample: string; // the preset's sample lead, as JSON
 };
 
-type Tool = { title: string; does: string; note: string; where: string; steps: ReactNode[]; waiting: string; keyLabel: string; addressLabel: string };
+type Tool = { title: string; into: string; does: string; note: string; where: string; steps: ReactNode[]; waiting: string; keyLabel: string; addressLabel: string };
 const b = (text: string) => <strong className="font-semibold">{text}</strong>;
 const code = (text: string) => <code className="rounded bg-muted px-1 font-mono text-[0.8125rem]">{text}</code>;
 
 const TOOLS: Readonly<Record<string, Tool>> = {
   zapier: {
     title: "Zapier",
+    into: "your Zap",
     does: "Send leads from any of Zapier's apps: forms, ads, spreadsheets.",
     note: "Webhooks by Zapier needs a paid Zapier plan. Zapier bills you for it, not Trifecta.",
     where: "In Zapier",
@@ -47,6 +48,7 @@ const TOOLS: Readonly<Record<string, Tool>> = {
   },
   make: {
     title: "Make",
+    into: "your scenario",
     does: "Send leads from a Make scenario with its HTTP module.",
     note: "Make bills you for its own plan, not Trifecta.",
     where: "In Make",
@@ -62,6 +64,7 @@ const TOOLS: Readonly<Record<string, Tool>> = {
   },
   n8n: {
     title: "n8n",
+    into: "your n8n workflow",
     does: "Send leads from an n8n workflow with its HTTP Request node.",
     note: "Trifecta does not run n8n for you; your n8n plan or server does.",
     where: "In n8n",
@@ -77,6 +80,7 @@ const TOOLS: Readonly<Record<string, Tool>> = {
   },
   google_ads: {
     title: "Google Ads lead forms",
+    into: "your lead form",
     does: "Leads from your Google Ads lead forms arrive within a minute.",
     note: "A test lead is saved with the tag test_lead and starts no workflow. Real leads get the source “Google Ads” and start your New lead workflows. Google sends the name, email and phone the form asked for; a lead sent twice is saved once.",
     where: "In Google Ads",
@@ -177,7 +181,7 @@ function Source({ source: s, tool, admin, clientId, say }: { source: LeadSourceR
                 </div>
               </>
             ) : admin ? (
-              <MakeEndpoint clientId={clientId} preset={s.key} tool={tool} onMade={(made) => setShown({ title: `${tool.title} is set up. Paste these into ${tool.title} now.`, address: made.address, secret: made.secret, addressLabel: tool.addressLabel, secretLabel: tool.keyLabel })} />
+              <MakeEndpoint clientId={clientId} preset={s.key} tool={tool} onMade={(made) => setShown({ title: `${tool.title} is set up. Copy these into ${tool.into} now.`, address: made.address, secret: made.secret, addressLabel: tool.addressLabel, secretLabel: tool.keyLabel })} />
             ) : (
               <p className="text-sm">Not set up yet. An owner or admin makes the address and key here.</p>
             )}
