@@ -289,9 +289,10 @@ test.describe.serial("Funding HQ", () => {
       `select (o.custom ->> 'funded_amount')::bigint as cents, f.amount_cents as fee, s.status from public.opportunities o join public.deal_fees f on f.opportunity_id = o.id join public.submissions s on s.opportunity_id = o.id where o.id = ${dealId}`,
     )).toEqual([{ cents: 5_000_000, fee: 500_000, status: "funded" }]);
 
-    // Funding HQ, first in the funding client's sidebar after Home (Task 96: the funding group comes before Customers)
+    // Funding HQ, first in the funding client's sidebar after Home and its Results (Task 96: the funding group comes before Customers;
+    // Task 91: Results sits with Home)
     const nav = page.getByRole("navigation", { name: "Main" });
-    await expect(nav.getByRole("link").nth(1)).toHaveText("Funding HQ");
+    await expect(nav.getByRole("link").nth(2)).toHaveText("Funding HQ");
     await nav.getByRole("link", { name: "Funding HQ", exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${hqPath()}$`));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Funding HQ");
