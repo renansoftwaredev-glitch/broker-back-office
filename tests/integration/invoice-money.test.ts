@@ -12,7 +12,7 @@ const fakes = vi.hoisted(() => ({ email: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
 
-import { checkCoupon, saveCoupon, saveInvoiceDraft, saveInvoiceItem, saveLateFeePolicy, saveTaxRates, sendInvoice, setCouponActive } from "@/lib/actions/payments";
+import { checkCoupon, editInvoice, removeDraftInvoice, saveCoupon, saveInvoiceDraft, saveInvoiceItem, saveLateFeePolicy, saveTaxRates, sendInvoice, setCouponActive } from "@/lib/actions/payments";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { ProviderError } from "@/lib/automation/errors";
 import { stripeProvider } from "@/lib/payments/providers/stripe";
@@ -116,6 +116,41 @@ test("an owner sends a two-line invoice with a coupon and two taxes: the totals 
   });
 });
 
+// Review I-3: the coupon's use is recorded before the coupon goes on the invoice. A failed call leaves the draft without the coupon (and
+// says so); saving again uses it once and puts it on.
+test("a coupon call that fails leaves the draft without the coupon, and saving again uses it once", async () => {
+  const c = await client("Coupon retry");
+  const ana = await contact(c);
+  as(owner);
+  const made = await saveCoupon({ client_id: c, code: "TRY5", kind: "fixed", value: "5", max_redemptions: "1", limit_per_contact: "", starts_on: "", ends_on: "" });
+  if (!made.ok) throw new Error(made.error);
+  const real = owner.client as unknown as { rpc: (name: string, args: object) => PromiseLike<unknown> };
+  let failures = 1;
+  session.client = new Proxy(real, {
+    get(target, key, receiver) {
+      if (key !== "rpc") return Reflect.get(target, key, receiver);
+      return (name: string, args: object) => (name === "coupon_redeem" && failures-- > 0 ? Promise.resolve({ data: null, error: { code: "08006", message: "lost" } }) : real.rpc(name, args));
+    },
+  });
+  const base = { client_id: c, contact_id: ana, lines: twoLines.slice(0, 1), discount_kind: "none" as const, discount_value: "", coupon_code: "TRY5", tax_labels: [], tax_inclusive: false, due_on: "", title: "Invoice" };
+  const first = await saveInvoiceDraft(base);
+  expect(first).toMatchObject({ ok: true, data: { total_cents: 30_000, couponDropped: true } });
+  if (!first.ok) return;
+  const read = async () => ok(await admin.from("invoices").select("coupon_id, coupon_cents, total_cents").eq("id", first.data.id).single(), "read the invoice");
+  expect(await read()).toEqual({ coupon_id: null, coupon_cents: 0, total_cents: 30_000 }); // no discount without a recorded use
+  expect(ok(await admin.from("coupon_redemptions").select("id").eq("coupon_id", made.data.id), "read the uses")).toHaveLength(0);
+
+  const again = await saveInvoiceDraft({ ...base, invoice_id: first.data.id });
+  expect(again).toMatchObject({ ok: true, data: { id: first.data.id, total_cents: 29_500, couponDropped: false } });
+  expect(await read()).toEqual({ coupon_id: made.data.id, coupon_cents: 500, total_cents: 29_500 });
+  expect(ok(await admin.from("coupon_redemptions").select("invoice_id").eq("coupon_id", made.data.id), "read the uses")).toEqual([{ invoice_id: first.data.id }]);
+  // and once more: still one use (the coupon is held)
+  expect(await saveInvoiceDraft({ ...base, invoice_id: first.data.id })).toMatchObject({ ok: true, data: { total_cents: 29_500 } });
+  expect(ok(await admin.from("coupon_redemptions").select("id").eq("coupon_id", made.data.id), "read the uses")).toHaveLength(1);
+  // review M-7: the single-amount change refuses an invoice made of lines
+  expect(await editInvoice({ invoice_id: first.data.id, description: "x", amount: "1", due_on: "", title: "Invoice", terms: "" })).toEqual({ ok: false, error: "Change it in the invoice editor." });
+});
+
 test("a coupon taken off a draft frees its use; off, a coupon is refused; staff cannot make one; an unknown tax rate is refused", async () => {
   const c = await client("Coupon off");
   const ana = await contact(c);
@@ -147,10 +182,18 @@ test("a late fee becomes a draft invoice on its invoice's contact, once; owners 
     await admin.from("invoices").insert({ client_id: c, contact_id: ana, provider: "manual", status: "open", total_cents: 50_000, description: "Old job", due_on: addDays(today(), -10) }).select("id, number").single(),
     "an overdue invoice",
   );
+  // review I-1: only an invoice sent after the policy took effect is charged; sent_at by the database's clock, as since is
+  superuserQuery(`update public.invoices set sent_at = now() where id = ${parent.id} returning id`);
+  const before = ok(
+    await admin.from("invoices").insert({ client_id: c, contact_id: ana, provider: "manual", status: "open", total_cents: 50_000, description: "Older job", due_on: addDays(today(), -10), sent_at: addDays(today(), -40) + "T12:00:00Z" }).select("id").single(),
+    "an invoice sent before the policy",
+  );
   superuserQuery("select private.invoice_late_fees() as n");
   superuserQuery("select private.invoice_late_fees() as n");
   const fees = ok(await admin.from("invoices").select("id, number, status, total_cents, title, contact_id").eq("parent_invoice_id", parent.id), "read the late fees");
   expect(fees).toEqual([{ id: expect.any(Number), number: expect.any(String), status: "draft", total_cents: 750, title: "Late fee", contact_id: ana }]);
+  // review I-2: a late fee's draft is voided, never removed (removed, the next run would make it again)
+  expect(await removeDraftInvoice({ invoice_id: fees[0]!.id })).toEqual({ ok: false, error: "This draft is a late fee. Void it instead; it is not charged again." });
   const alerts = ok(await admin.from("notifications").select("text, link").eq("client_id", c).eq("user_id", owner.id), "read the alerts");
   expect(alerts).toEqual([{ text: `Late fee ${fees[0]!.number} on ${parent.number} is ready to send`, link: `/clients/${c}/contacts/${ana}` }]);
 
@@ -158,6 +201,8 @@ test("a late fee becomes a draft invoice on its invoice's contact, once; owners 
   fakes.email = email.sender;
   expect(await sendInvoice({ invoice_id: fees[0]!.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
   expect(email.sent[0]!.body).toContain(`Late fee on ${parent.number}: $7.50`);
+  expect(ok(await admin.from("invoices").select("id").eq("parent_invoice_id", before.id), "read its late fees")).toEqual([]);
+
 });
 
 test("{{invoice.link}} gives a Manual invoice's reminder the invoice's own page, and the stored copy masks it", async () => {

@@ -4,7 +4,7 @@ import { mappingSchema, mapPayload, PRESETS } from "@/lib/automation/webhooks";
 
 // docs/connectors/recipes.md (Task 45): each tool's section holds one ```json lead block. Each is mapped with its preset here, and it is the
 // sample the Connections page shows, so the page, the doc and the preset cannot drift apart.
-const doc = readFileSync("docs/connectors/recipes.md", "utf8");
+const doc = readFileSync("docs/connectors/recipes.md", "utf8").replace(/\r\n/g, "\n"); // a Windows checkout may hold CRLF (core.autocrlf)
 const sections = new Map(
   doc
     .split(/^## /m)

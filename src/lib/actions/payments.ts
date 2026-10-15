@@ -70,7 +70,7 @@ async function defaultProvider(db: Db, pack: string | null): Promise<Provider | 
 // The invoice as the member's own session reads it: row-level security applies the money rule (EN10), so one the member may not see is
 // "not found".
 const INVOICE_COLUMNS =
-  "id, client_id, contact_id, opportunity_id, number, kind, status, provider, provider_invoice_id, provider_tried_at, total_cents, amount_paid_cents, description, due_on, title, terms, hosted_url, sent_at, deal_fee_id, lines, discount, taxes, tax_inclusive";
+  "id, client_id, contact_id, opportunity_id, number, kind, status, provider, provider_invoice_id, provider_tried_at, total_cents, amount_paid_cents, description, due_on, title, terms, hosted_url, sent_at, deal_fee_id, lines, discount, taxes, tax_inclusive, parent_invoice_id";
 type InvoiceRow = {
   deal_fee_id: number | null; // the funding fee line it bills (EN191)
   id: number;
@@ -95,6 +95,7 @@ type InvoiceRow = {
   discount: Discount | null;
   taxes: (TaxRate & { cents: number })[];
   tax_inclusive: boolean;
+  parent_invoice_id: number | null; // a late fee's own invoice (Task 34b)
 };
 async function readInvoice(supabase: Supabase, id: number): Promise<InvoiceRow> {
   const { data, error } = await supabase.from("invoices").select(INVOICE_COLUMNS).eq("id", id).maybeSingle();
@@ -179,6 +180,7 @@ export async function editInvoice(input: { invoice_id: number; description: stri
     if (invoice.status !== "draft") throw fail("Only a draft can be changed. Copy this invoice to make a new draft.");
     if (invoice.provider_invoice_id || invoice.provider_tried_at)
       throw fail(`${PROVIDER_NAMES[invoice.provider as keyof typeof PROVIDER_NAMES] ?? "The provider"} may already have this invoice, so it cannot be changed. Remove it and make a new one.`);
+    if (invoice.lines.length > 0) throw fail("Change it in the invoice editor."); // Task 34b review M-7: its lines are kept there
     const { data: rows, error } = await scopedDb(createAdminSupabase(), invoice.client_id)
       .update("invoices", { description: data.description, total_cents: data.amount, due_on: data.due_on, title: data.title, terms: data.terms ?? null })
       .eq("id", invoice.id)
@@ -392,21 +394,24 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
     const { data: settings, error: settingsError } = await supabase.from("payment_settings").select("tax_rates, invoice_due_days").eq("client_id", data.client_id).maybeSingle();
     if (settingsError) throw dbFailure(settingsError, "read the payment settings");
     const rates = ((settings?.tax_rates ?? []) as TaxRate[]).filter((rate) => data.tax_labels.includes(rate.label));
+    if (before?.deal_fee_id && data.tax_labels.length > 0) throw invalid({ tax_labels: "A fee invoice is not taxed." }); // review I-4
     if (rates.length !== new Set(data.tax_labels).size) throw invalid({ tax_labels: "Choose from this client's tax rates. Reload the page to see them." });
 
-    const held = await currentCoupon(supabase, before);
+    const held = await heldCoupons(supabase, before);
     let coupon: CouponRow | null = null;
     if (data.coupon_code) {
       coupon = await findCoupon(supabase, data.client_id, data.coupon_code);
-      if (coupon.id !== held?.id) {
+      if (!held.includes(coupon.id)) {
         const uses = await couponUses(supabase, coupon.id, data.contact_id, before?.id ?? null);
         if (!couponApplies(coupon, { today: localDate(new Date(), client.timezone), ...uses })) throw invalid({ coupon_code: COUPON_CANNOT });
       }
     }
 
     const lines = data.lines.map(keptLine);
-    let money = moneyColumns(lines, data.discount, coupon, rates, data.tax_inclusive);
-    if (money.totals.total > MAX_VALUE_CENTS) throw invalid({ lines: "The total is more than $1,000,000,000.00. Split it into two invoices." });
+    if (money0(lines, data.discount, coupon, rates, data.tax_inclusive) > MAX_VALUE_CENTS) throw invalid({ lines: "The total is more than $1,000,000,000.00. Split it into two invoices." });
+    // review I-3: a coupon new to this invoice is written only once its use is recorded (coupon_redeem, below); one it already holds stays
+    const kept = coupon && held.includes(coupon.id) ? coupon : null;
+    let money = moneyColumns(lines, data.discount, kept, rates, data.tax_inclusive);
     const db = scopedDb(createAdminSupabase(), data.client_id);
     const due = data.due_on ?? addDays(localDate(new Date(), client.timezone), settings?.invoice_due_days ?? 30);
     let id: number;
@@ -422,8 +427,9 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
       if (!rows?.length) throw fail("This invoice changed meanwhile. Reload the page and try again.");
       ({ id, number } = rows[0] as { id: number; number: string });
       // a coupon taken off or changed frees its use on this invoice
-      if (held && held.id !== coupon?.id) {
-        const { error: freeError } = await db.delete("coupon_redemptions").eq("invoice_id", id).eq("coupon_id", held.id);
+      const freed = held.filter((couponId) => couponId !== kept?.id);
+      if (freed.length) {
+        const { error: freeError } = await db.delete("coupon_redemptions").eq("invoice_id", id).in("coupon_id", freed);
         if (freeError) throw dbFailure(freeError, "take off the coupon");
       }
     } else {
@@ -448,28 +454,37 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
       ({ id, number } = row as { id: number; number: string });
     }
 
+    // the draft is saved; now the coupon's use, and only once it is recorded, the coupon on the invoice. Used up meanwhile, or the call
+    // failed: the draft stays without it (couponDropped), and saving it again tries again (the use is then found and kept)
     let couponDropped = false;
-    if (coupon && coupon.id !== held?.id) {
-      const { data: used, error } = await supabase.rpc("coupon_redeem", { p_coupon_id: coupon.id, p_contact_id: data.contact_id, p_invoice_id: id });
-      if (error) throw dbFailure(error, "use the coupon");
-      if (!used) {
-        // used up between the check and now: the draft stays, without it
-        couponDropped = true;
-        money = moneyColumns(lines, data.discount, null, rates, data.tax_inclusive);
-        const { error: againError } = await db.update("invoices", money.columns).eq("id", id).eq("status", "draft");
-        if (againError) throw dbFailure(againError, "save the invoice");
+    if (coupon && !kept) {
+      let used = false;
+      try {
+        const { data: answer, error } = await supabase.rpc("coupon_redeem", { p_coupon_id: coupon.id, p_contact_id: data.contact_id, p_invoice_id: id });
+        if (error) console.error("invoice: coupon not used", { code: error.code, clientId: data.client_id });
+        used = !error && answer === true;
+      } catch {
+        console.error("invoice: coupon not used", { code: "UNREACHABLE", clientId: data.client_id });
       }
+      if (used) {
+        money = moneyColumns(lines, data.discount, coupon, rates, data.tax_inclusive);
+        const { error } = await db.update("invoices", money.columns).eq("id", id).eq("status", "draft");
+        if (error) throw dbFailure(error, "put the coupon on the invoice");
+      } else couponDropped = true;
     }
     return { ok: true, data: { id, number, total_cents: money.totals.total, couponDropped } };
   });
 }
 
-// The coupon a draft holds now (its use is already counted), or null.
-async function currentCoupon(supabase: Supabase, invoice: InvoiceRow | null): Promise<{ id: number } | null> {
-  if (!invoice) return null;
-  const { data, error } = await supabase.from("invoices").select("coupon_id").eq("id", invoice.id).maybeSingle();
-  if (error) throw dbFailure(error, "read the invoice");
-  return data?.coupon_id ? { id: data.coupon_id } : null;
+const money0 = (lines: Line[], discount: Discount | null, coupon: CouponRow | null, rates: TaxRate[], inclusive: boolean) =>
+  invoiceTotals({ lines, discount, coupon: coupon ? couponDiscount(coupon) : null, taxes: rates, taxInclusive: inclusive }).total;
+
+// The coupons whose use is recorded for this draft (coupon_redemptions, review I-3): a coupon is held only once its use counts.
+async function heldCoupons(supabase: Supabase, invoice: InvoiceRow | null): Promise<number[]> {
+  if (!invoice) return [];
+  const { data, error } = await supabase.from("coupon_redemptions").select("coupon_id").eq("invoice_id", invoice.id);
+  if (error) throw dbFailure(error, "read the invoice's coupon");
+  return (data ?? []).map((row) => row.coupon_id);
 }
 
 /** A new draft with the same contact, deal, line, title and terms (#5); its due date is today plus the default due-after days. */
@@ -529,12 +544,13 @@ export async function removeDraftInvoice(input: { invoice_id: number }): Promise
     await requireClientAdmin(supabase, userId, invoice.client_id);
     if (invoice.status !== "draft") throw fail("Only a draft can be removed. Void an invoice that was sent.");
     if (invoice.deal_fee_id) throw fail(FEE_DRAFT); // EN191 (review I1): the fee keeps a true record; invoice_remove_draft refuses it too
+    if (invoice.parent_invoice_id) throw fail(LATE_FEE_DRAFT); // Task 34b review I-2: removed, the next run would make it again
     const db = scopedDb(createAdminSupabase(), invoice.client_id);
     if (invoice.provider_invoice_id) await voidAtProvider(db, invoice);
     // ponytail: a draft whose provider call was cut off before Stripe answered (provider_tried_at, no id) may have an unsent invoice at
     // Stripe that nobody holds the page of; it is left there (Stripe never emails it: auto_advance is off)
     const { error } = await db.rpc("invoice_remove_draft", { p_invoice_id: invoice.id, p_actor: userId });
-    if (error?.code === "22023" && error.message === FEE_DRAFT) throw fail(FEE_DRAFT);
+    if (error?.code === "22023" && (error.message === FEE_DRAFT || error.message === LATE_FEE_DRAFT)) throw fail(error.message);
     if (error) throw dbFailure(error, "remove the draft");
     return { ok: true, data: { id: invoice.id } };
   });
@@ -800,6 +816,7 @@ const FEE_REFUSALS = [
   "This fee was invoiced in another tool.", // Task 34a re-review
 ];
 const FEE_DRAFT = "This draft bills a fee. Void it instead; the fee can then be invoiced again.";
+const LATE_FEE_DRAFT = "This draft is a late fee. Void it instead; it is not charged again.";
 const feeWords = (message: string | undefined) => FEE_REFUSALS.find((words) => words === message) ?? "Could not invoice the fee. Please try again.";
 
 // ---------------------------------------------------------------- text-to-pay (Task 38)

@@ -172,6 +172,11 @@ export function LateFeeCard({ clientId, policy }: { clientId: number; policy: La
           </div>
         )}
         {kind !== "off" && preview && <p className="rounded-md bg-brand-soft px-3 py-2 text-sm">{lateFeeWords(preview)}.</p>}
+        {/* review I-1: a policy is charged only on invoices sent after it took effect (the server sets since) */}
+        <p className="meta">
+          {policy?.since ? `It applies to invoices sent on or after ${dayWords(policy.since.slice(0, 10))}. ` : ""}
+          A new or changed late fee applies only to invoices sent after you save it.
+        </p>
         <FormError id="late-fees-error" message={error && Object.keys(fieldErrors).length === 0 ? error : null} />
         <div className="flex items-center gap-3">
           <Button type="submit" disabled={busy}>

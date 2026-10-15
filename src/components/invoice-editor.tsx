@@ -29,6 +29,7 @@ export type EditorInvoice = {
   due_on: string | null;
   title: string | null;
   terms: string | null;
+  fee: boolean; // it bills a funding fee: no tax (review I-4)
 };
 
 type Row = { key: number; description: string; quantity: string; price: string; taxable: boolean };
@@ -157,7 +158,7 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
         discount_kind: discountKind,
         discount_value: discountValue,
         coupon_code: coupon?.code ?? "",
-        tax_labels: labels.filter((label) => options?.taxRates.some((rate) => rate.label === label) ?? true),
+        tax_labels: invoice?.fee ? [] : labels.filter((label) => options?.taxRates.some((rate) => rate.label === label) ?? true),
         tax_inclusive: inclusive,
         due_on: String(data.get("invoice-due") ?? ""),
         title: String(data.get("invoice-title") ?? ""),
@@ -167,7 +168,7 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
     if (!saved) return;
     setSavedId(saved.id); // a second try changes this draft, never makes another
     setSavedNumber(saved.number);
-    const dropped = saved.couponDropped ? ` The coupon ${coupon?.code} was used up meanwhile, so it was left off.` : "";
+    const dropped = saved.couponDropped ? ` The coupon ${coupon?.code} could not be used just now, so it was left off. Add it and save again to try once more.` : "";
     if (saved.couponDropped) setCoupon(null);
     if (!andSend) return close(`${saved.number} saved as a draft (${formatMoney(saved.total_cents)}).${dropped}`);
     const sent = await send((request_id) => sendInvoice({ invoice_id: saved.id, channel, request_id }));
@@ -387,6 +388,10 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
               </div>
             </div>
 
+            {/* review I-4: a fee invoice is not taxed (its payment is the fee, and the partner's commission is worked out from it) */}
+            {invoice?.fee ? (
+              <p className="meta">A fee invoice is not taxed.</p>
+            ) : (
             <fieldset className="flex min-w-0 flex-col gap-1.5">
               <legend className="mb-1.5 text-sm font-medium">Tax</legend>
               {options && options.taxRates.length === 0 && <p className="meta">No tax rates yet. Owners and admins add them in Settings → Payments.</p>}
@@ -411,6 +416,7 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
               </div>
               <FormError id="tax-error" message={fieldErrors.tax_labels ?? null} />
             </fieldset>
+            )}
 
             <div className="grid gap-4 sm:grid-cols-2">
               <TextField

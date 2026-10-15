@@ -29,7 +29,7 @@ export default async function PaymentSettingsPage({ params }: PageProps<"/client
     supabase.from("locations").select("address, phone").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
     supabase
       .from("coupons")
-      .select("id, code, kind, value, active, max_redemptions, limit_per_contact, starts_on, ends_on, coupon_redemptions(count)")
+      .select("id, code, kind, value, active, max_redemptions, limit_per_contact, starts_on, ends_on, coupon_redemptions(invoices(status))")
       .eq("client_id", clientId)
       .order("active", { ascending: false })
       .order("code"),
@@ -66,7 +66,11 @@ export default async function PaymentSettingsPage({ params }: PageProps<"/client
         <LateFeeCard clientId={clientId} policy={(stored?.late_fee ?? null) as LateFeePolicy | null} />
         <CouponsCard
           clientId={clientId}
-          coupons={rows(coupons, "load the coupons").map(({ coupon_redemptions, kind, ...c }) => ({ ...c, kind: kind as "percent" | "fixed", used: coupon_redemptions[0]?.count ?? 0 }))}
+          coupons={rows(coupons, "load the coupons").map(({ coupon_redemptions, kind, ...c }) => ({
+            ...c,
+            kind: kind as "percent" | "fixed",
+            used: coupon_redemptions.filter((use) => use.invoices?.status !== "void").length, // as the limit counts (review M-2)
+          }))}
         />
         <SavedItemsCard clientId={clientId} items={rows(items, "load the saved items")} />
       </div>

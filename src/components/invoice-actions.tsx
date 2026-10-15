@@ -28,6 +28,7 @@ export type ActionInvoice = {
   sent_at: string | null;
   provider_tried_at: string | null;
   provider_invoice_id: string | null;
+  parent_invoice_id?: number | null; // a late fee: voided, never removed (Task 34b review I-2)
 };
 
 type Props = {
@@ -136,7 +137,7 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
             Void
           </Button>
         )}
-        {admin && draft && (
+        {admin && draft && !invoice.parent_invoice_id && (
           <Button type="button" variant="outline" size="sm" disabled={disabled} aria-label={`Remove the draft ${name}`}
             onClick={() => act(() => removeDraftInvoice({ invoice_id: invoice.id }), () => `The draft ${name} was removed.`, `Remove the draft ${name}? Its number is not used again.`)}
           >

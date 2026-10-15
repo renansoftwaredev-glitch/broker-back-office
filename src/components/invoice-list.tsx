@@ -46,6 +46,8 @@ export type InvoiceRecord = {
   coupon?: EditorInvoice["coupon"];
   taxes?: EditorInvoice["taxes"];
   tax_inclusive?: boolean;
+  deal_fee_id?: number | null; // a funding fee's invoice: not taxed (review I-4)
+  parent_invoice_id?: number | null; // a late fee's invoice: voided, never removed (review I-2)
 };
 
 const forEditor = (i: InvoiceRecord): EditorInvoice => ({
@@ -61,6 +63,7 @@ const forEditor = (i: InvoiceRecord): EditorInvoice => ({
   due_on: i.due_on,
   title: i.title,
   terms: i.terms,
+  fee: !!i.deal_fee_id,
 });
 
 const METHOD_WORDS: Record<string, string> = { cash: "cash", check: "check", other: "another way", card: "card", ach: "bank transfer", wallet: "wallet", financing: "financing" };

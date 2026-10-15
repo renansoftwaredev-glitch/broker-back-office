@@ -12,6 +12,7 @@ export type LateFeePolicy = ({ kind: "flat"; cents: number } | { kind: "percent"
   every_days?: number | null; // null: charged once
   max_count?: number | null; // with every_days
   cap_cents?: number | null; // all late fees on one invoice together
+  since?: string; // set by the server: the policy applies to invoices sent at or after it (Task 34b review I-1)
 };
 export type Coupon = {
   kind: "percent" | "fixed";
