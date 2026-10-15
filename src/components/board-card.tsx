@@ -19,7 +19,8 @@ type Props = {
   onDragEnd: () => void;
 };
 
-const daysWords = (days: number) => (days === 0 ? "New here today" : `${days} ${days === 1 ? "day" : "days"} here`);
+// how long the deal has been in this column, short enough to share the value's line with the owner and the menu
+const daysWords = (days: number) => (days === 0 ? "here today" : `here ${days} ${days === 1 ? "day" : "days"}`);
 
 // One deal (Task 98-2d): its name (the whole card opens it), the contact, the value with how long it has been in this stage, the owner's
 // initials, and ⋮ "Move to…" with every other stage. It can be dragged to another column too; the menu needs no dragging (WCAG 2.5.7) and

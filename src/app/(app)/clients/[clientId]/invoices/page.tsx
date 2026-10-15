@@ -256,38 +256,26 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
             Card payments, pay links paid and payments you record show here, with any refunds.
           </EmptyState>
         ) : (
-          <div className="card relative overflow-x-auto">
-            <table className="data-table">
-              <caption className="sr-only">Payments, newest first, with refunds</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Date</th>
-                  <th scope="col">Customer</th>
-                  <th scope="col">Invoice</th>
-                  <th scope="col">Paid with</th>
-                  <th scope="col" className="num">Amount</th>
-                  <th scope="col" className="num">Refunded</th>
-                  <th scope="col">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {payments.map((p) => (
-                  <tr key={p.id}>
-                    <td className="whitespace-nowrap">{formatDateTime(p.paid_at ?? p.created_at, client.timezone)}</td>
-                    <td>{who(p.contacts, p.contact_id)}</td>
-                    <td className="whitespace-nowrap">{p.invoices?.number ?? "None"}</td>
-                    <td>
-                      {p.provider === "manual" ? "Manual" : isPaymentProvider(p.provider) ? PROVIDER_NAMES[p.provider] : p.provider}
-                      {p.method ? `, ${METHOD_WORDS[p.method] ?? p.method}` : ""}
-                    </td>
-                    <td className="num">{formatMoney(p.amount_cents)}</td>
-                    <td className="num">{formatMoney(p.refunded_cents)}</td>
-                    <td>{paymentStateWords(p)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          // a table on a wide screen, one stacked row per payment on a phone (date and state; customer, amount and how it was paid)
+          <DataList
+            caption="Payments, newest first, with refunds"
+            rows={payments}
+            rowKey={(p) => p.id}
+            columns={[
+              { header: "Date", phone: "title", className: "whitespace-nowrap max-md:font-semibold", cell: (p) => formatDateTime(p.paid_at ?? p.created_at, client.timezone) },
+              { header: "Customer", phone: "meta", className: "max-md:!font-normal", cell: (p) => who(p.contacts, p.contact_id) },
+              { header: "Invoice", phone: "hide", className: "whitespace-nowrap", cell: (p) => p.invoices?.number ?? "None" },
+              {
+                header: "Paid with",
+                phone: "meta",
+                className: "max-md:!font-normal",
+                cell: (p) => `${p.provider === "manual" ? "Manual" : isPaymentProvider(p.provider) ? PROVIDER_NAMES[p.provider] : p.provider}${p.method ? `, ${METHOD_WORDS[p.method] ?? p.method}` : ""}`,
+              },
+              { header: "Amount", phone: "meta", num: true, cell: (p) => formatMoney(p.amount_cents) },
+              { header: "Refunded", phone: "hide", num: true, cell: (p) => formatMoney(p.refunded_cents) },
+              { header: "Status", phone: "aside", cell: (p) => paymentStateWords(p) },
+            ]}
+          />
         )}
         {payments.length === 50 && <p className="meta">Showing the newest 50. Choose dates to see others.</p>}
       </section>

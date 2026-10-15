@@ -12,7 +12,7 @@ import { ownerInitials } from "@/lib/pipelines/board";
 const WRAP = "[overflow-wrap:anywhere]";
 export function ContactTable({ base, contacts, owners }: { base: string; contacts: ContactListRow[]; owners: Record<string, string> }) {
   const owner = (c: ContactListRow) => {
-    if (!c.ownerId) return <span className="meta">No owner</span>;
+    if (!c.ownerId) return <span className="meta max-md:sr-only">No owner</span>; // on a phone only an owner shows (the row stays short)
     const email = owners[c.ownerId];
     // the initials, with the owner's email as their words for a screen reader and on hover
     return (
