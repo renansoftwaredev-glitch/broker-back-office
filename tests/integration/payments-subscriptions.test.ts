@@ -313,6 +313,41 @@ test("EN230: a renewal Stripe says is paid already is done with no charge and no
   expect(step).toMatchObject({ status: "done", error_code: "ALREADY_PAID" });
 });
 
+// Task 37 re-review N-3: a step keeps the way it began on (the step row's provider), whatever Stripe says when it is resumed. A crash after
+// the step's call: the step run still 'started' (its message 'sending'), the run back at the step with its lease gone.
+function crashAfterRetry(runId: number) {
+  const step = superuserQuery(`select id, visit_no, message_id from public.step_runs where enrollment_id = ${runId} and node_id = 'n_fpretry1'`)[0] as { id: number; visit_no: number; message_id: number | null };
+  superuserQuery(`update public.step_runs set status = 'started', provider_ref = null, error_code = null where id = ${step.id} returning 1 as n`);
+  if (step.message_id) superuserQuery(`update public.messages set status = 'sending', provider_id = null, sent_at = null where id = ${step.message_id} returning 1 as n`);
+  superuserQuery(`update public.enrollments set node_id = 'n_fpretry1', visit_no = ${step.visit_no}, wait = '{}', next_run_at = now() - interval '1 second', locked_until = now() - interval '1 second' where id = ${runId} returning 1 as n`);
+}
+const retryStep = async (runId: number) =>
+  ok(await admin.from("step_runs").select("status, error_code, message_id").eq("enrollment_id", runId).eq("node_id", "n_fpretry1").single(), "read the step");
+
+test("N-3: a charge step cut off and resumed after Stripe turned to retrying stays the charge, and ends with no second charge", async () => {
+  const { inv, email, runId } = await failedRenewal("Resumed charge gym", { next_payment_attempt: null });
+  const paid = () => stripe.requests.filter((r) => r.method === "POST" && r.path === `/v1/invoices/${inv}/pay`);
+  expect(paid()).toHaveLength(1);
+  crashAfterRetry(runId);
+  // the charge did not go through after all, and Stripe has set its own next attempt: a fresh step would send the hosted page now
+  Object.assign(stripe.invoices.get(inv)!, { status: "open", amount_paid: 0, next_payment_attempt: Math.floor((Date.now() + 2 * DAY) / 1000) });
+  await ticks(email, 1);
+  expect(paid()).toHaveLength(1);
+  expect(email.sent.filter((m) => m.to === "ana@example.test")).toEqual([]);
+  expect(await retryStep(runId)).toMatchObject({ status: "done", error_code: "PROVIDER_RETRYING", message_id: null });
+});
+
+test("N-3: a message step cut off and resumed after Stripe stopped retrying stays a message, and is not sent twice", async () => {
+  const { inv, email, runId } = await failedRenewal("Resumed message gym", { next_payment_attempt: Math.floor((Date.now() + 2 * DAY) / 1000) });
+  expect(email.sent.filter((m) => m.to === "ana@example.test")).toHaveLength(1);
+  crashAfterRetry(runId);
+  stripe.invoices.get(inv)!.next_payment_attempt = null; // a fresh step would charge the card now
+  await ticks(email, 1);
+  expect(stripe.requests.filter((r) => r.method === "POST" && r.path === `/v1/invoices/${inv}/pay`)).toEqual([]);
+  expect(email.sent.filter((m) => m.to === "ana@example.test")).toHaveLength(1); // a message is sent at most once
+  expect(await retryStep(runId)).toMatchObject({ status: "unknown", error_code: "INTERRUPTED" });
+});
+
 // M-2: Stripe sends events in any order; a failed renewal of a subscription not mirrored yet mirrors it first, so the failure is kept
 test("a failed renewal that arrives before its subscription is mirrored is kept all the same", async () => {
   const { c, account } = await stripeShop("Out of order gym");
@@ -475,6 +510,27 @@ test("a cancel now whose answer is lost ends done, not \"did not cancel\"", asyn
   const calls = stripe.requests.filter((r) => r.path.startsWith(`/v1/subscriptions/${s.id}`)).map((r) => r.method);
   expect(calls.at(-1)).toBe("GET");
   expect(calls.filter((m) => m === "DELETE").length).toBeGreaterThanOrEqual(1);
+});
+
+// Task 37 re-review N-1: a cancel already answered on this copy, while Stripe shows the plan kept and its webhook never came (the
+// customer.subscription.* events missing from the Connect endpoint): the member is asked to refresh, and the refresh is enough, because
+// Stripe's copy was written into the mirror first, so the next click has a new key and is sent
+test("a cancel answered on an out-of-date copy writes Stripe's copy first, so the next click is sent", async () => {
+  const { c, account } = await stripeShop("Stale copy gym");
+  await contact(c);
+  const s = subscription(account, "ana@example.test", 20);
+  await deliver(event("customer.subscription.created", { id: s.id, object: "subscription" }, account));
+  const row = (await mirror(s.id))!;
+  superuserQuery(`insert into private.provider_requests (client_id, provider, request_key, status) values (${c}, 'stripe', '${cancelRequestKey(row, true)}', 'done') returning 1 as n`);
+  session.client = owner.client;
+  expect(await cancelSubscription({ subscription_id: row.id, when: "period_end" })).toEqual({
+    ok: false, error: "Stripe has changed this subscription since this page was loaded. Refresh the page, then try again.",
+  });
+  expect(cancels(s.id)).toHaveLength(0);
+  expect(Date.parse((await mirror(s.id))!.synced_at!)).toBeGreaterThan(Date.parse(row.synced_at!));
+  expect(await cancelSubscription({ subscription_id: row.id, when: "period_end" })).toEqual({ ok: true, data: { id: row.id } });
+  expect(cancels(s.id)).toHaveLength(1);
+  expect(await mirror(s.id)).toMatchObject({ cancel_at_period_end: true });
 });
 
 test("an owner cancels a subscription from its contact page, in words; staff cannot", async () => {

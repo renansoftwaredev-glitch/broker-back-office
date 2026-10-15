@@ -95,6 +95,9 @@ export async function cancelAtProvider(ctx: PayContext, sub: SubscriptionRow, at
       await record(now);
       return true;
     }
+    // re-review N-1: the provider's copy written into the mirror first, so the refresh this asks for gives the next try a new key even
+    // when the subscription webhook never brings the change
+    if (now) await keepSubscription(ctx.db, sub.provider, now);
     throw new ProviderError("CANCEL_OUT_OF_DATE", 409, false, null);
   }
   if (begun !== "go") {

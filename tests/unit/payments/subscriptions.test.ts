@@ -59,6 +59,14 @@ test("the mirror keeps Stripe's start and when it was read, and marks a metered 
   const m = mirrorOf(sub({ start_date: 1_700_000_000, items: { data: [item(4_900, 1, 1_800_000_000), metered] } }), null, at);
   expect(m).toMatchObject({ startedAt: new Date(1_700_000_000_000).toISOString(), syncedAt: at.toISOString(), amountVaries: true });
   expect(mirrorOf(sub({ items: { data: [item(4_900, 1, 1_800_000_000)] } }), null).amountVaries).toBe(false);
-  expect(priceWords({ amount_cents: 0, amount_varies: true, interval: "month", interval_count: 1 })).toBe("Varies a month");
   expect(priceWords({ amount_cents: 4_900, amount_varies: false, interval: "month", interval_count: 3 })).toBe("$49.00 every 3 months");
+});
+
+// Task 37 re-review N-4: "a month" never splits over two lines (a non-breaking space), and a varying price reads "Varies, monthly"
+test("a price's words keep \"a month\" together, and a varying price says how often", () => {
+  expect(priceWords({ amount_cents: 4_900, amount_varies: false, interval: "month", interval_count: 1 })).toBe("$49.00 a month");
+  expect(priceWords({ amount_cents: 0, amount_varies: true, interval: "month", interval_count: 1 })).toBe("Varies, monthly");
+  expect(priceWords({ amount_cents: 0, amount_varies: true, interval: "year", interval_count: 1 })).toBe("Varies, yearly");
+  expect(priceWords({ amount_cents: 0, amount_varies: true, interval: "day", interval_count: 1 })).toBe("Varies, daily");
+  expect(priceWords({ amount_cents: 0, amount_varies: true, interval: "week", interval_count: 2 })).toBe("Varies, every 2 weeks");
 });

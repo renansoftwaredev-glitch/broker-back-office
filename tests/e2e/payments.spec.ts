@@ -326,7 +326,7 @@ test.describe.serial("payments", () => {
     const region = page.getByRole("region", { name: "Subscriptions" });
     await expect(region).toContainText("Gold membership");
     await expect(region).toContainText("Active");
-    await expect(region).toContainText(/\$49\.00 a month · Stripe · renews /);
+    await expect(region).toContainText(/\$49\.00 a\smonth · Stripe · renews /); // "a month" joined by a non-breaking space (re-review N-4)
     await expect(region).toContainText("Repeating invoices are different");
     await axe(page);
     await region.getByRole("button", { name: "Cancel subscription: Gold membership" }).click(); // 1

@@ -92,7 +92,7 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Get paid",
     title: "Remind before each renewal",
     when: "When a subscription renews in 3 days",
-    rest: ", text the customer the day of their next payment, or email it when a text cannot go.",
+    rest: ", tell the customer by text the day of their next payment, or by email when a text cannot go.",
   },
   plan_change: {
     goal: "Get paid",

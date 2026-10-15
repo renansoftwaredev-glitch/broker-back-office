@@ -27,10 +27,15 @@ export const planName = (s: Pick<SubscriptionView, "description">) => s.descript
 export const providerName = (key: string) => (isPaymentProvider(key) ? PROVIDER_NAMES[key] : key);
 
 const UNITS: Record<string, string> = { day: "day", week: "week", month: "month", year: "year" };
-/** "$49.00 a month", "$120.00 every 3 months"; "Varies a month" for a metered or tiered price (never $0.00). */
+const EVERY_ONE: Record<string, string> = { day: "daily", week: "weekly", month: "monthly", year: "yearly" };
+/**
+ * "$49.00 a month" ("a month" joined by a non-breaking space, so a narrow cell never splits it; re-review N-4), "$120.00 every 3 months";
+ * for a metered or tiered price (never $0.00) "Varies, monthly", "Varies, every 2 weeks".
+ */
 export function priceWords(s: Pick<SubscriptionView, "amount_cents" | "amount_varies" | "interval" | "interval_count">): string {
   const unit = UNITS[s.interval] ?? s.interval;
-  return `${s.amount_varies ? "Varies" : formatMoney(s.amount_cents)} ${s.interval_count > 1 ? `every ${s.interval_count} ${unit}s` : `a ${unit}`}`;
+  if (s.interval_count > 1) return `${s.amount_varies ? "Varies," : formatMoney(s.amount_cents)} every ${s.interval_count} ${unit}s`;
+  return s.amount_varies ? `Varies, ${EVERY_ONE[s.interval] ?? `each ${unit}`}` : `${formatMoney(s.amount_cents)} a ${unit}`;
 }
 
 /** A running subscription can be cancelled here (owners and admins, at a provider that cancels). */
