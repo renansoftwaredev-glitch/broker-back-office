@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(55);
+select plan(68);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -189,6 +189,71 @@ select pg_temp.issue((select id from e7), 'f');
 select is(estimate_decide(pg_temp.tok('f'), 'accept', null) ->> 'outcome', 'accepted', 'a funding client''s estimate is accepted');
 select is((select format('%s %s', o.status, o.value_cents) from opportunities o where o.id = (select fdeal from fx)), 'open 100',
   'a funding deal is never moved by an estimate, and its value stays (EN159)');
+
+
+-- ---------------------------------------------------------------- fix round 1 (task-36-review.md)
+
+-- C-1: no path can put a pay link on an estimate
+select throws_ok($$update invoices set provider_invoice_id = 'in_x' where id = (select id from e2)$$, '23514', null, 'an estimate never holds a provider invoice');
+select throws_ok($$update invoices set hosted_url = 'https://pay.example.test/x' where id = (select id from e2)$$, '23514', null, 'an estimate never holds a pay link');
+
+-- M-4: an answer after Withdraw changes nothing
+create temp table e8 as select pg_temp.est(a, ana, null, 'open', null) as id from fx;
+select pg_temp.issue((select id from e8), 'g');
+update invoices set status = 'void' where id = (select id from e8);
+select is(estimate_decide(pg_temp.tok('g'), 'accept', null) ->> 'outcome', 'void', 'a withdrawn estimate is not accepted');
+select is((select count(*) from invoices where estimate_id = (select id from e8)), 0::bigint, 'it makes no invoice');
+
+-- I-1: a deal that already has another payment request is held for review; one with none is not
+select is((select r ->> 'review' from acc), 'false', 'a deal with no other payment request is not held');
+create temp table e12 as select pg_temp.est(a, ana, deal, 'open', null) as id from fx;
+select pg_temp.issue((select id from e12), 'h');
+select is(estimate_decide(pg_temp.tok('h'), 'accept', null) ->> 'review', 'true', 'a deal that already has an invoice is held for review');
+
+-- I-3 and M-4: the coupon's use follows the money; the made invoice carries every money part exactly; declined uses stop counting
+insert into coupons (client_id, code, kind, value, max_redemptions) select a, 'SAVE5', 'fixed', 500, 1 from fx;
+create function pg_temp.money_est(p_n text) returns bigint language sql as $$
+  with e as (
+    insert into invoices (client_id, contact_id, provider, status, kind, total_cents, subtotal_cents, lines, description, title, discount,
+                          discount_cents, coupon_id, coupon_code, coupon_cents, taxes, tax_cents, tax_inclusive, sent_at)
+    select a, ana, 'manual', 'open', 'estimate', 97443, 100000, '[{"description": "Furnace", "quantity": 1, "unit_cents": 100000, "taxable": true}]',
+           'Furnace', 'Estimate', '{"kind": "percent", "bp": 1000}', 10000, (select id from coupons), 'SAVE5', 500,
+           '[{"label": "State", "rate_ppm": 88750, "cents": 7943}]', 7943, false, now()
+    from fx returning id)
+  select id from e;
+$$;
+create temp table e9 as select pg_temp.money_est('i') as id;
+create temp table e10 as select pg_temp.money_est('j') as id;
+insert into coupon_redemptions (client_id, coupon_id, contact_id, invoice_id)
+  select a, (select id from coupons), ana, x.id from fx cross join (select id from e9 union all select id from e10) x;
+select pg_temp.issue((select id from e9), 'i');
+select pg_temp.issue((select id from e10), 'j');
+select is(estimate_decide(pg_temp.tok('i'), 'accept', null) ->> 'outcome', 'accepted', 'an estimate with a discount, coupon and tax is accepted');
+select is((select format('%s %s %s %s %s %s %s %s %s', v.discount, v.discount_cents, v.coupon_id = (select id from coupons), v.coupon_code, v.coupon_cents,
+                         v.taxes, v.tax_cents, v.tax_inclusive, v.total_cents)
+           from invoices v where v.estimate_id = (select id from e9)),
+  format('%s 10000 t SAVE5 500 %s 7943 f 97443', '{"bp": 1000, "kind": "percent"}', '[{"cents": 7943, "label": "State", "rate_ppm": 88750}]'),
+  'its invoice carries the discount, the coupon, each tax and the total exactly');
+select is((select array_agg(r.invoice_id) from coupon_redemptions r where r.coupon_id = (select id from coupons) and r.invoice_id in
+            (select id from e9 union all select v.id from invoices v where v.estimate_id = (select id from e9))),
+  array[(select v.id from invoices v where v.estimate_id = (select id from e9))], 'the coupon''s use moves to the invoice the estimate made');
+select is(estimate_decide(pg_temp.tok('j'), 'decline', null) ->> 'outcome', 'declined', 'the other estimate is declined');
+update coupons set max_redemptions = 2;
+insert into invoices (client_id, contact_id, provider, status, total_cents, description) select a, ana, 'manual', 'draft', 1000, 'Draft' from fx;
+create temp table d1 as select max(id) as id from invoices where description = 'Draft';
+grant select on d1, e9, e10 to authenticated;
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local role authenticated;
+select is(coupon_redeem((select id from coupons), (select ana from fx), (select id from d1)), true,
+  'a declined estimate''s use no longer counts toward the coupon''s limit');
+reset role;
+
+-- M-2: a status-only client's decline note keeps the reason on the estimate (EN10)
+create temp table e11 as select pg_temp.est(fd, fana, fdeal, 'open', null) as id from fx;
+select pg_temp.issue((select id from e11), 'k');
+select is(estimate_decide(pg_temp.tok('k'), 'decline', '$4,800 is too much') ->> 'outcome', 'declined', 'a funding client''s estimate is declined');
+select ok(exists (select 1 from activities where opportunity_id = (select fdeal from fx) and type = 'note'
+                  and body ->> 'text' = 'Estimate EST-0002 declined. Their reason is on the estimate.'), 'its note leaves the reason on the estimate');
 
 select * from finish();
 rollback;
