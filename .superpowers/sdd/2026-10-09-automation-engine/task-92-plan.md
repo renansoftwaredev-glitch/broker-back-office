@@ -287,3 +287,6 @@ If only one lane is free, follow the "Order" table top to bottom.
   - Task 98: 1 (C125).
 - **Parts in order:** 92-1 webhooks, 92-2 app and link hardening, 92-3 sensitive-text guards, 92-6 partner data, 92-4 money matching, 92-5 invoices and estimates, 92-8 engine, 92-9 funding deadlines, 92-12 flaky tests, 92-7 partner screens, 92-10a folders, 92-10b builder words, 92-11 documents and storage, 92-13 docs.
 - **Hand-offs to Task 98:** C01, C124 (98-4e); C33 (98-1c).
+
+## Added after the plan
+| C126 | T98-1 re-review 1 (C33 ruling) | Agency HQ "x of y set up" does one "has a contact" query per client and reads switched-on workflows under the 1,000-row limit; add a per-client "has a contact" and workflow fact to `agency_hq_summary` at its next SQL change and drop the per-client reads (required before an agency nears ~50 clients) | open | Agency HQ | performance | `src/lib/hq/setup.ts`, `agency_hq_summary` | 92-8 or the next HQ SQL change |
