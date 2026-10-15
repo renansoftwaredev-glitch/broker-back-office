@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(49);
+select plan(54);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -225,6 +225,42 @@ select is(private.recurring_invoice_sweep(2), 2, 'a run issues at most its batch
 set local role service_role;
 select is((select count(*) from invoice_send_claim(2)), 2::bigint, 'the engine claims at most its batch');
 select is((select count(*) from invoice_send_claim(10)), 2::bigint, 'a second claim takes only the ones not leased');
+reset role;
+
+-- ---------------------------------------------------------------- Task 35 fix round 1
+
+-- M-2: a repeat is sent less than a whole period before it is due (else several periods would be made at once)
+select throws_ok($$update invoices set split_plan = null, repeat_plan = '{"frequency": "weekly", "interval": 1, "send_days_before": 7}' where description = 'Kitchen remodel'$$,
+  '22023', 'Send each one less than a whole period before it is due.', 'a weekly repeat is not sent 7 days ahead');
+select throws_ok($$update invoices set split_plan = null, repeat_plan = '{"frequency": "every_n_days", "interval": 10, "send_days_before": 10}' where description = 'Kitchen remodel'$$,
+  '22023', 'Send each one less than a whole period before it is due.', 'nor a 10-day repeat 10 days ahead');
+
+-- M-1: every payment voided (at the provider, say) voids the invoice; a paid invoice with a voided payment shows nothing due, and the
+-- part waived
+insert into invoices (client_id, contact_id, provider, status, total_cents, subtotal_cents, lines, description, split_plan)
+  select a, ana, 'manual', 'draft', 30000, 30000, '[{"description": "Waived", "quantity": 1, "unit_cents": 30000, "taxable": false}]', v.d,
+         jsonb_build_object('count', 3, 'every_days', 7, 'first_due', (now() at time zone 'America/Chicago')::date)
+  from fx cross join (values ('All void'), ('One waived')) v (d);
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+set local role authenticated;
+select invoice_installments_make(x.id) from invoices x where x.description in ('All void', 'One waived');
+reset role;
+update invoices set status = 'open', sent_at = now() where description in ('All void', 'One waived');
+update invoices x set status = 'open', sent_at = now() from invoices p where x.installment_of = p.id and p.description in ('All void', 'One waived');
+set local role service_role;
+select invoice_void((select a from fx), x.id, null) from invoices x join invoices p on p.id = x.installment_of where p.description = 'All void';
+select invoice_void((select a from fx), x.id, null) from invoices x join invoices p on p.id = x.installment_of where p.description = 'One waived' and x.installment_seq = 3;
+reset role;
+select is((select status from invoices where description = 'All void'), 'void', 'every payment void: the invoice is void');
+select is((select count(*) from private.automation_events where kind = 'invoice.voided' and subject_id = (select id from invoices where description = 'All void')), 1::bigint,
+  'and invoice.voided once for it');
+set local role authenticated;
+select payment_record_manual(x.id, x.total_cents, 'other', null) from invoices x join invoices p on p.id = x.installment_of where p.description = 'One waived' and x.status = 'open';
+reset role;
+set local role service_role;
+select invoice_issue_token((select a from fx), (select id from invoices where description = 'One waived'), sha256(convert_to(repeat('w', 43), 'UTF8')));
+select is((select array[v ->> 'status', v ->> 'due_cents', v ->> 'waived_cents'] from (select invoice_view(repeat('w', 43), false) as v) x), array['paid', '0', '10000'],
+  'a paid invoice with a voided payment shows nothing due and the part waived');
 reset role;
 
 select * from finish();
