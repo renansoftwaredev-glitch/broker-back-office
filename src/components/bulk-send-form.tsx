@@ -50,8 +50,8 @@ export function BulkSendForm({
   const [days, setDays] = useState([1, 2, 3, 4, 5]);
   const [start, setStart] = useState("09:00");
   const [end, setEnd] = useState("17:00");
-  const [preview, setPreview] = useState<BulkSendPreview | null>(null);
-  const [checkNote, setCheckNote] = useState("");
+  // the check is kept with the template and selection it was made for, so a stale one is never shown while a new one runs (fix round 1, Minor 3)
+  const [checked, setChecked] = useState<{ key: string; data: BulkSendPreview | null; note: string }>({ key: "", data: null, note: "" });
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -72,8 +72,7 @@ export function BulkSendForm({
       const [id, chosen] = JSON.parse(key) as [number, BulkSendSelection];
       const result = await previewBulkSend({ client_id: clientId, template_id: id, selection: chosen }).catch(() => ({ ok: false as const, error: OFFLINE }));
       if (!current) return;
-      setPreview(result.ok ? result.data : null);
-      setCheckNote(result.ok ? "" : "fieldErrors" in result && result.fieldErrors ? "Finish the conditions to see who they hold." : result.error);
+      setChecked({ key, data: result.ok ? result.data : null, note: result.ok ? "" : "fieldErrors" in result && result.fieldErrors ? "Finish the conditions to see who they hold." : result.error });
     }, HOLD_MS);
     return () => {
       current = false;
@@ -105,6 +104,8 @@ export function BulkSendForm({
     });
   }
 
+  const preview = checked.key === key ? checked.data : null;
+  const checkNote = checked.key === key ? checked.note : "";
   const ready = preview ? preview.total - preview.no_email - preview.duplicates : 0;
   const tooMany = (preview?.total ?? 0) > MAX || (mode === "pick" && picked.size > MAX);
 

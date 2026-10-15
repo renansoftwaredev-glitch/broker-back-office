@@ -18,6 +18,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     const { replyTo } = await businessEmail(db);
     const { error } = await db.rpc("signing_consent", {
       p_signer_id: link.signerId,
+      p_token_hash: link.hash,
       p_disclosure_version: DISCLOSURE_VERSION,
       p_disclosure_sha256: bytea(disclosureSha256(disclosureText({ name: link.business, replyTo }))),
       p_ip: ip as string,

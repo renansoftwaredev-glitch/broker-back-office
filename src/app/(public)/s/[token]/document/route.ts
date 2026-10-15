@@ -25,6 +25,7 @@ export async function GET(request: Request, { params }: RouteContext<"/s/[token]
     const note = async (kind: "opened" | "downloaded" | "tamper_detected") => {
       const { error } = await db.rpc("signing_event_note", {
         p_signer_id: link.signerId,
+        p_token_hash: link.hash,
         p_kind: kind,
         p_ip: ip as string,
         p_user_agent: userAgent as string,

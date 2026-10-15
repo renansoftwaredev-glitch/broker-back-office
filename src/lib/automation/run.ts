@@ -265,10 +265,17 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     } catch (error) {
       return log.error("engine: bulk sends could not be claimed", { code: failureCode(error) });
     }
-    for (const row of due) {
-      if (Date.now() >= deadline) break;
+    for (const [n, row] of due.entries()) {
       const db = scopedDb(admin, row.client_id);
       const ids = { clientId: row.client_id, itemId: row.item_id };
+      if (Date.now() >= deadline) {
+        // fix round 1 (Minor 4): the items not reached get their leases back, and the claim is not counted as a try
+        for (const rest of due.slice(n)) {
+          const released = await scopedDb(admin, rest.client_id).rpc("signing_bulk_release", { p_item_id: rest.item_id, p_lock: rest.locked_until });
+          if (released.error) log.error("engine: a bulk-send lease was not given back", { code: `DB_${released.error.code}`, clientId: rest.client_id, itemId: rest.item_id });
+        }
+        break;
+      }
       try {
         const client = await once(clients, row.client_id, () => readClient(admin, db, row.client_id));
         const mail = await sendBulkItem(db, row.item_id, row.locked_until, { id: row.client_id, name: client.name, timezone: client.timezone }, providers.email);

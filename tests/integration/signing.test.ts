@@ -326,7 +326,7 @@ test("a link made by a member's own hash does not resolve", async () => {
   if (!sent.ok) throw new Error(sent.error);
   const signer = ok(await admin.from("signing_signers").select("id").eq("request_id", sent.data.request_id).single(), "read the signer");
   const { token, hash } = newLinkToken();
-  const issued = await owner.client.rpc("signing_issue_token" as never, { p_client_id: clientId, p_signer_id: signer.id, p_token_hash: hash, p_expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString() } as never);
+  const issued = await owner.client.rpc("signing_issue_token" as never, { p_client_id: clientId, p_signer_id: signer.id, p_email: "x@example.com", p_token_hash: hash, p_expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString() } as never);
   expect(issued.error?.code).toBe("42501");
   const written = await owner.client.from("signing_signers").update({ token_hash: hash } as never).eq("id", signer.id).select("id");
   expect(written.data ?? []).toEqual([]);

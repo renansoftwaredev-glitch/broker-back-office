@@ -18,7 +18,8 @@ const TONE: Record<BulkGroup, { bar: string; chip: string }> = {
   window: { bar: "bg-brand", chip: "bg-brand-soft text-brand-strong" },
   queued: { bar: "bg-muted-foreground/40", chip: "bg-secondary text-secondary-foreground" },
   failed: { bar: "bg-destructive", chip: "bg-destructive-soft text-destructive" },
-  skipped: { bar: "bg-border", chip: "bg-secondary text-secondary-foreground" },
+  // fix round 1 (Minor 5): an outlined fill, so skipped never reads as empty track
+  skipped: { bar: "bg-muted-foreground/20 outline outline-1 -outline-offset-1 outline-muted-foreground/60", chip: "bg-secondary text-secondary-foreground" },
 };
 const renderedAt = () => Date.now(); // read when the page is rendered, which is on every request (it refreshes itself while sending)
 const SHOW = [

@@ -38,18 +38,21 @@ export async function openSealed(admin: SupabaseClient<Database>, key: SealedKey
 }
 
 /** Stores the signed copy for the signer: a pending contract (signing_document_begin), sealed under its own row, put in Storage. */
-export async function storeSigned(db: ScopedDb, admin: SupabaseClient<Database>, signerId: number, bytes: Uint8Array): Promise<{ id: number; sha256: string }> {
-  return { id: await storeFile(db, admin, signerId, bytes, "application/pdf"), sha256: sha256Hex(bytes) };
+export async function storeSigned(db: ScopedDb, admin: SupabaseClient<Database>, signer: Holder, bytes: Uint8Array): Promise<{ id: number; sha256: string }> {
+  return { id: await storeFile(db, admin, signer, bytes, "application/pdf"), sha256: sha256Hex(bytes) };
 }
+
+// The signer and the link they act through (Task 87 fix round 1, C1: signing_document_begin checks it under the row lock).
+type Holder = { signerId: number; hash: string };
 
 /** Keeps a signer's drawn signature (Task 85a, C3): the PNG as a pending contract image, sealed and stored the same way. Its id. */
-export function storeSignature(db: ScopedDb, admin: SupabaseClient<Database>, signerId: number, png: Uint8Array): Promise<number> {
-  return storeFile(db, admin, signerId, png, "image/png");
+export function storeSignature(db: ScopedDb, admin: SupabaseClient<Database>, signer: Holder, png: Uint8Array): Promise<number> {
+  return storeFile(db, admin, signer, png, "image/png");
 }
 
-async function storeFile(db: ScopedDb, admin: SupabaseClient<Database>, signerId: number, bytes: Uint8Array, mime: "application/pdf" | "image/png"): Promise<number> {
+async function storeFile(db: ScopedDb, admin: SupabaseClient<Database>, signer: Holder, bytes: Uint8Array, mime: "application/pdf" | "image/png"): Promise<number> {
   const { dataKey, wrapped, version } = await newWrappedKey();
-  const { data, error } = await db.rpc("signing_document_begin", { p_signer_id: signerId, p_size: bytes.length, p_wrapped_key: bytea(wrapped), p_kek_version: version, p_mime: mime });
+  const { data, error } = await db.rpc("signing_document_begin", { p_signer_id: signer.signerId, p_token_hash: signer.hash, p_size: bytes.length, p_wrapped_key: bytea(wrapped), p_kek_version: version, p_mime: mime });
   const row = data?.[0];
   if (error || !row) throw failure("start a signed file", error?.code);
   await putSealed(admin, row.storage_path, await seal(dataKey, bytes, documentContext(row.id, "contract")));

@@ -178,15 +178,15 @@ export async function sendForSignature(input: {
 // and the tick tries again, Task 84b).
 async function emailLink(db: ReturnType<typeof scopedDb>, requestId: number, expiresAt: string, client: { id: number; name: string; timezone: string }, replaces: boolean) {
   const { data, error } = await db
-    .select("signing_signers", "id, name, position, signing_requests!inner(title)")
+    .select("signing_signers", "id, name, email, position, signing_requests!inner(title)")
     .eq("request_id", requestId)
     .in("status", ["sent", "viewed", "consented"])
     .order("position")
     .limit(1)
     .maybeSingle();
   if (error || !data) throw dbFailure(error ?? {}, "read the signer");
-  const signer = data as unknown as { id: number; name: string | null; position: number; signing_requests: { title: string } };
-  const token = await issueSigningLink(db, signer.id, expiresAt);
+  const signer = data as unknown as { id: number; name: string | null; email: string; position: number; signing_requests: { title: string } };
+  const token = await issueSigningLink(db, signer.id, expiresAt, signer.email);
   const mail = { clientId: client.id, signerId: signer.id, token, title: signer.signing_requests.title, business: client.name, name: signer.name, expiresAt, timeZone: client.timezone, replaces };
   return (signer.position > 1 ? await sendSigningTurn(db, mail) : await sendSigningRequest(db, mail)).sent;
 }
@@ -234,7 +234,8 @@ export async function voidSigning(input: { client_id: number; request_id: number
 const replaceSchema = z.object({
   client_id: recordId(),
   signer_id: recordId(),
-  name: z.string().trim().min(1, "Type the new signer's full name").max(200, "Use 200 characters or fewer").refine((t) => !CONTROL.test(t), NO_CONTROL),
+  // no control or invisible format characters (bidi overrides, zero-width): the name opens their email and is on the certificate
+  name: z.string().trim().min(1, "Type the new signer's full name").max(200, "Use 200 characters or fewer").refine((t) => !/[\p{Cc}\p{Cf}]/u.test(t), NO_CONTROL),
   // as the database checks it: ASCII-printable only, so no address only looks like another one
   email: z
     .string()

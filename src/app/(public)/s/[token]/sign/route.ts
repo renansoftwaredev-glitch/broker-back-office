@@ -24,7 +24,19 @@ type EventRow = {
   ip: string | null;
   user_agent: string | null;
   email: string | null;
-  detail: { disclosure_version?: number; disclosure_sha256?: string; dest?: string; host?: string; to_name?: string; to_email?: string; by_name?: string; reason?: string };
+  detail: {
+    disclosure_version?: number;
+    disclosure_sha256?: string;
+    dest?: string;
+    host?: string;
+    // a hand-off (Task 87)
+    from_name?: string | null;
+    from_email?: string | null;
+    to_name?: string;
+    to_email?: string;
+    by_name?: string;
+    reason?: string;
+  };
 };
 type SignerRow = {
   id: number;
@@ -99,6 +111,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
       const { replyTo } = await businessEmail(db);
       const { error } = await db.rpc("signing_consent", {
         p_signer_id: link.signerId,
+        p_token_hash: link.hash,
         p_disclosure_version: DISCLOSURE_VERSION,
         p_disclosure_sha256: bytea(disclosureSha256(disclosureText({ name: link.business, replyTo }))),
         ...who,
@@ -114,7 +127,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     const typed = fields.filter((f) => f.signer_position === link.position && (f.kind === "text" || f.kind === "checkbox") && !f.prefill);
     if (typed.length > 0) {
       const values = Object.fromEntries(typed.map((f) => [String(f.id), f.kind === "checkbox" ? form.get(`field-${f.id}`) !== null : String(form.get(`field-${f.id}`) ?? "").slice(0, 500)]));
-      const { error } = await db.rpc("signing_field_fill", { p_signer_id: link.signerId, p_values: values });
+      const { error } = await db.rpc("signing_field_fill", { p_signer_id: link.signerId, p_token_hash: link.hash, p_values: values });
       if (error) return signerAnswer(request, token, { error: signerCode(error) ?? "RETRY" }, error.code === "SG008" ? 400 : 409);
     }
 
@@ -133,10 +146,11 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     // fix round 1 (M1): the initials and the date the signed copy shows, made once here and stored as they are
     const initials = initialsOf(name) || Array.from(name).slice(0, 1).join(""); // by code points (EN155 N2)
     const dateSigned = dateSignedText(signedAt, link.timeZone);
-    const drawing = png ? await storeSignature(db, admin, link.signerId, png) : undefined;
+    const drawing = png ? await storeSignature(db, admin, link, png) : undefined;
     const complete = (extra: { p_signed_document_id?: number; p_signed_sha256?: string; p_next_token_hash?: string }) =>
       db.rpc("signing_complete", {
         p_signer_id: link.signerId,
+        p_token_hash: link.hash,
         p_method: method,
         p_signed_name: name,
         p_signed_document_id: (extra.p_signed_document_id ?? null) as number,
@@ -179,7 +193,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     // cannot be made, this signer's drawing goes again (fix round 1, M6)
     let stored: { id: number; sha256: string };
     try {
-      stored = await storeSigned(db, admin, link.signerId, await stampLast(db, admin, link, signers, original, { name, method, png, signedAt, ip, userAgent, initials, dateSigned }));
+      stored = await storeSigned(db, admin, link, await stampLast(db, admin, link, signers, original, { name, method, png, signedAt, ip, userAgent, initials, dateSigned }));
     } catch (caught) {
       await removeSigned(db, admin, drawing);
       // fix round 1 (M8): a field on a page the document does not have is never left out of the copy; the signing waits for a new link
@@ -267,7 +281,15 @@ async function stampLast(db: ScopedDb, admin: ReturnType<typeof createAdminSupab
       inPersonHost: mine ? host(link.inPerson?.host) : host(own.findLast((e) => e.kind === "signed")?.detail?.host),
       handoffs: own
         .filter((e) => e.kind === "handed_off")
-        .map((e) => ({ at: new Date(e.at), toName: e.detail.to_name ?? "", toEmail: e.detail.to_email ?? "", byName: e.detail.by_name ?? "", reason: e.detail.reason ?? "" })),
+        .map((e) => ({
+          at: new Date(e.at),
+          fromName: e.detail.from_name ?? e.detail.from_email ?? "",
+          fromEmail: e.detail.from_email ?? e.email ?? "",
+          toName: e.detail.to_name ?? "",
+          toEmail: e.detail.to_email ?? "",
+          byName: e.detail.by_name ?? "",
+          reason: e.detail.reason ?? "",
+        })),
     });
   }
   return stampSigned({

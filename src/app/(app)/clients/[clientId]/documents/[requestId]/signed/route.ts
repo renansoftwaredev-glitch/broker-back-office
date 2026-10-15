@@ -63,6 +63,7 @@ export async function GET(_request: Request, { params }: RouteContext<"/clients/
         const actor = (await supabase.auth.getClaims()).data?.claims.sub ?? null; // who found it, for the audit row (fix round 1, M5)
         const { error: noteError } = await scopedDb(admin, clientId).rpc("signing_event_note", {
           p_signer_id: signerId,
+          p_token_hash: null as unknown as string, // a member's note: no signer link (Task 87 fix round 1)
           p_kind: "tamper_detected",
           p_ip: null as unknown as string,
           p_user_agent: null as unknown as string,

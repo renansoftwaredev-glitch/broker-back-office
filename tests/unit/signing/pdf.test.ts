@@ -332,21 +332,36 @@ test("a field on a page the document does not have is refused, never left out", 
   await expect(stampSigned(await input({ fields: [fieldOf({ page: 4 })] }))).rejects.toThrow("FIELD_PAGE");
 });
 
-// Task 87 (EN175): every hand-off of a signer's place is printed under that signer, oldest first, with who, to whom and why; the event
-// list says it in words
-test("the certificate shows each hand-off: Handed to <name> by <name>: <reason>", async () => {
+// Task 87 (EN175), fix round 1 (I2): every hand-off of a signer's place is printed under that signer, oldest first, naming who it went from
+// and to, who did it and why; each event of an earlier person carries the address it was for, so their consent and device are never read
+// as the current signer's
+test("the certificate names each hand-off from and to, and marks the earlier person's events", async () => {
   const handoffs = [
-    { at: new Date("2026-10-14T15:00:00Z"), toName: "Jo Lane", toEmail: "jo@example.com", byName: "Ann Lee", reason: "Jo signs contracts for us" },
-    { at: new Date("2026-10-14T16:00:00Z"), toName: "Kim Park", toEmail: "kim@example.com", byName: "Mia Owner", reason: "Jo is away" },
+    { at: new Date("2026-10-14T15:00:00Z"), fromName: "Ann Lee", fromEmail: "ann@example.com", toName: "Jo Lane", toEmail: "jo@example.com", byName: "Ann Lee", reason: "Jo signs contracts for us" },
+    { at: new Date("2026-10-14T16:00:00Z"), fromName: "Jo Lane", fromEmail: "jo@example.com", toName: "Kim Park", toEmail: "kim@example.com", byName: "Mia Owner", reason: "Jo is away" },
   ];
-  const handedEvent: CertificateEvent = { kind: "handed_off", at: "2026-10-14T15:00:00.000Z", ip: "203.0.113.9", userAgent: "Browser", email: "ann@example.com" };
-  const lines = certificateLines({ ...(await input({}, { name: "Kim Park", email: "kim@example.com", handoffs, events: [event(0), handedEvent] })), pages: 3 });
+  const at = (minute: number) => new Date(Date.UTC(2026, 9, 14, 14, minute)).toISOString();
+  const events: CertificateEvent[] = [
+    { kind: "consented", at: at(1), ip: "203.0.113.9", userAgent: "Ann Browser", email: "ann@example.com" },
+    { kind: "handed_off", at: at(2), ip: "203.0.113.9", userAgent: "Ann Browser", email: "ann@example.com" },
+    { kind: "sent", at: at(3), ip: null, userAgent: null, email: "Kim@Example.com" },
+    { kind: "consented", at: at(4), ip: "198.51.100.4", userAgent: "Kim Browser", email: "kim@example.com" },
+  ];
+  const lines = certificateLines({ ...(await input({}, { name: "Kim Park", email: "kim@example.com", handoffs, events })), pages: 3 });
   const text = lines.join("\n");
-  expect(text).toContain("Handed to Jo Lane <jo@example.com> by Ann Lee: Jo signs contracts for us (2026-10-14 15:00:00 UTC)");
-  expect(text).toContain("Handed to Kim Park <kim@example.com> by Mia Owner: Jo is away (2026-10-14 16:00:00 UTC)");
-  expect(lines.findIndex((l) => l.startsWith("Handed to Jo"))).toBeLessThan(lines.findIndex((l) => l.startsWith("Handed to Kim")));
-  expect(lines.findIndex((l) => l.startsWith("Signer 1 (Client): Kim Park"))).toBeLessThan(lines.findIndex((l) => l.startsWith("Handed to Jo")));
+  expect(text).toContain("Handed from Ann Lee <ann@example.com> to Jo Lane <jo@example.com> by Ann Lee: Jo signs contracts for us (2026-10-14 15:00:00 UTC)");
+  expect(text).toContain("Handed from Jo Lane <jo@example.com> to Kim Park <kim@example.com> by Mia Owner: Jo is away (2026-10-14 16:00:00 UTC)");
+  expect(lines.findIndex((l) => l.startsWith("Handed from Ann"))).toBeLessThan(lines.findIndex((l) => l.startsWith("Handed from Jo")));
+  expect(lines.findIndex((l) => l.startsWith("Signer 1 (Client): Kim Park"))).toBeLessThan(lines.findIndex((l) => l.startsWith("Handed from Ann")));
+  // the earlier person's events say whose they are; the current person's do not
+  const ann = lines.filter((l) => l.includes("Ann Browser"));
+  expect(ann).toHaveLength(2);
+  for (const line of ann) expect(line).toMatch(/\| for ann@example\.com$/);
+  expect(lines.find((l) => l.includes("Kim Browser"))).not.toContain("| for ");
+  expect(lines.find((l) => l.includes("| Link sent |"))).not.toContain("| for "); // the same address, written differently
   expect(text).toContain("| Handed to someone else |");
-  // a signer never handed on has no such line
-  expect(certificateLines({ ...(await input()), pages: 3 }).join("\n")).not.toContain("Handed to");
+  // a signer never handed on has no such line and no marks
+  const plain = certificateLines({ ...(await input()), pages: 3 }).join("\n");
+  expect(plain).not.toContain("Handed ");
+  expect(plain).not.toContain("| for ");
 });

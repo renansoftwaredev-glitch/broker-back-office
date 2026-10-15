@@ -28,7 +28,11 @@ export async function POST(request: Request, { params }: RouteContext<"/partners
   // the link keeps its end date; one with less than a day left gets a day (signing_issue_token's shortest)
   const expiresAt = new Date(Math.max(new Date(doc.expires_at).getTime(), Date.now() + DAY + 60_000)).toISOString();
   try {
-    const link = await issueSigningLink(scopedDb(createAdminSupabase(), docs.client_id), doc.signer_id, expiresAt);
+    const db = scopedDb(createAdminSupabase(), docs.client_id);
+    // Task 87 fix round 1: the link is issued for the address the signer row has now
+    const { data: signer, error } = await db.select("signing_signers", "email").eq("id", doc.signer_id).maybeSingle();
+    if (error || !signer) throw Object.assign(new Error("Could not read the signer"), { code: error?.code ?? "NOT_FOUND" });
+    const link = await issueSigningLink(db, doc.signer_id, expiresAt, (signer as { email: string }).email);
     return seeOther(signingLinkPath(link));
   } catch (caught) {
     console.error("partner portal: a signing link was not issued", { code: (caught as { code?: unknown }).code });

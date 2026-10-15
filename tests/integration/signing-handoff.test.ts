@@ -145,7 +145,9 @@ test("the signer hands it on: their link dies, the new person signs on their own
   const signed = await documentRoute(new Request(`http://localhost:3100/s/${jo}/document`, { headers: { "user-agent": "Integration" } }), ctx(jo));
   expect(signed.status).toBe(200);
   const text = drawnHex(await PDFDocument.load(new Uint8Array(await signed.arrayBuffer())));
-  expect(text).toContain(hexOf("Handed to Jo Lane <jo.lane@example.com> by Robin Signer: Jo signs contracts for our company"));
+  // the line may wrap: its words are read joined
+  const words = [...text.matchAll(/<([0-9A-F]+)> TJ/g)].map((m) => Buffer.from(m[1]!, "hex").toString("latin1")).join(" ");
+  expect(words).toContain("Handed from Robin Signer <robin@example.com> to Jo Lane <jo.lane@example.com> by Robin Signer: Jo signs contracts for our");
   expect(text).toContain(hexOf("Handed to someone else"));
   const audit = ok(await admin.from("audit_log").select("actor_user_id, after").eq("client_id", clientId).eq("action", "signing.handed_off"), "read the audit");
   expect(audit).toEqual([{ actor_user_id: null, after: { signer_id: place!.id, by: "signer" } }]);
@@ -167,7 +169,7 @@ test("a refused hand-off says why, and the link still works", async () => {
   expect(blank.status).toBe(400);
   expect(await blank.json()).toEqual({ error: "HAND" });
   // the name opens the email to the new person: never a link or an address
-  for (const name of ["Click https://example.test/x", "see www.example.test", "jo@example.com"]) {
+  for (const name of ["Click https://example.test/x", "see www.example.test", "jo@example.com", `Jo ${String.fromCharCode(0x202e)}enal`, `Jo${String.fromCharCode(0x200b)}Lane`]) {
     expect(await (await handOff(robin, { name, email: JO, reason: "x" })).json()).toEqual({ error: "HAND" });
   }
   // a form post without a script comes back to the page with the reason, where the form opens again

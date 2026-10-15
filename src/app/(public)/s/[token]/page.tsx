@@ -7,7 +7,7 @@ import { fieldName, fieldsForSigner, valueWords } from "@/lib/signing/fields";
 import { buttonVariants } from "@/components/ui/button";
 import { formatDateTime } from "@/lib/format";
 import { CONSENT_LINE, disclosureText } from "@/lib/signing/disclosure";
-import { handOffAllowed, resolveSigningLink, SIGNER_ERRORS, signingLinkPath } from "@/lib/signing/link";
+import { handOffAllowed, MAX_HANDOFFS, resolveSigningLink, SIGNER_ERRORS, signingLinkPath } from "@/lib/signing/link";
 import { businessEmail } from "@/lib/signing/mail";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -224,6 +224,8 @@ export default async function SigningPage({ params, searchParams }: PageProps<"/
           </details>
         ) : handOff === "partner" ? (
           <p className="flex-1 text-sm">This is your own partner document, so it cannot be handed to someone else.</p>
+        ) : handOff === "used" ? (
+          <p className="flex-1 text-sm">{`This was handed on ${MAX_HANDOFFS} times. Ask ${link.business} if someone else should sign.`}</p>
         ) : null}
         <details className="flex flex-1 flex-col gap-2">
           <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium underline underline-offset-4">I do not want to sign</summary>

@@ -21,7 +21,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     const reason = String(form.get("reason") ?? "").trim();
     if (reason.length > MAX_REASON || CONTROL.test(reason)) return signerAnswer(request, token, { error: "REASON" }, 400);
     const { ip, userAgent } = caller(request);
-    const { error } = await db.rpc("signing_decline", { p_signer_id: link.signerId, p_reason: reason || (null as unknown as string), p_ip: ip as string, p_user_agent: userAgent as string });
+    const { error } = await db.rpc("signing_decline", { p_signer_id: link.signerId, p_token_hash: link.hash, p_reason: reason || (null as unknown as string), p_ip: ip as string, p_user_agent: userAgent as string });
     if (error) return signerAnswer(request, token, { error: signerCode(error) ?? "RETRY" }, 409);
     try {
       await tellStopped(db, link.requestId, { id: link.clientId, name: link.business }, "declined", link.signerId);

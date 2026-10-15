@@ -161,8 +161,8 @@ export type StampSigner = {
   handoffs?: Handoff[];
 };
 
-/** One hand-off of a signer's place (Task 87): when, to whom, by whom and why. */
-export type Handoff = { at: Date; toName: string; toEmail: string; byName: string; reason: string };
+/** One hand-off of a signer's place (Task 87): when, from whom, to whom, by whom and why. */
+export type Handoff = { at: Date; fromName: string; fromEmail: string; toName: string; toEmail: string; byName: string; reason: string };
 
 /**
  * A field drawn into the pages (Task 85b): its box as a fraction of the page as displayed (after /Rotate, inside the CropBox), top-left
@@ -246,7 +246,7 @@ export function certificateLines(input: StampInput & { pages: number }): string[
       return [
         "",
         `Signer ${signer.position} (${signer.role}): ${signer.name} <${signer.email}>`,
-        ...(signer.handoffs ?? []).map((h) => `Handed to ${h.toName} <${h.toEmail}> by ${h.byName}: ${h.reason} (${utc(h.at)})`),
+        ...(signer.handoffs ?? []).map((h) => `Handed from ${h.fromName} <${h.fromEmail}> to ${h.toName} <${h.toEmail}> by ${h.byName}: ${h.reason} (${utc(h.at)})`),
         `Agreement to electronic records: version ${signer.consent.version}, text SHA-256 ${signer.consent.sha256}`,
         `Opened the document before signing: ${signer.opened === "opened" ? "Yes, opened it" : signer.opened === "shown" ? "Yes, shown on the signing page" : "No"}`,
         `Signature: ${signer.method === "typed" ? "typed name" : "drawn by hand"}, adopted by pressing "Sign and agree"`,
@@ -265,7 +265,9 @@ export function certificateLines(input: StampInput & { pages: number }): string[
         `Events (UTC, then ${input.timeZone}):`,
         ...shown.map((e) => {
           const at = new Date(e.at);
-          return `${utc(at)} | ${local(at, input.timeZone)} | ${EVENT_WORDS[e.kind] ?? e.kind} | IP ${e.ip ?? "not recorded"} | ${(e.userAgent ?? "no browser recorded").slice(0, 120)}`;
+          // fix round 1 (I2): an earlier person's event (before a hand-off) says whose it was
+          const earlier = e.email && e.email.toLowerCase() !== signer.email.toLowerCase() ? ` | for ${e.email}` : "";
+          return `${utc(at)} | ${local(at, input.timeZone)} | ${EVENT_WORDS[e.kind] ?? e.kind} | IP ${e.ip ?? "not recorded"} | ${(e.userAgent ?? "no browser recorded").slice(0, 120)}${earlier}`;
         }),
         ...(more > 0 ? [`and ${more} more, kept with the request`] : []),
       ];

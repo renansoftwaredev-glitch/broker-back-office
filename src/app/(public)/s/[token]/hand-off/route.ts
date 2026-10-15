@@ -5,7 +5,8 @@ import { newLinkToken } from "@/lib/proposals/token";
 import { linkNotFound, linkReply, smallBody } from "@/lib/vault/link";
 
 const MAX_BODY = 4096; // [A]: a name, an address and a reason of 500 characters, form-encoded
-const CONTROL = /\p{Cc}/u;
+// control characters, and invisible format characters (bidi overrides, zero-width) a name could hide behind (fix round 1, Minor 2)
+const CONTROL = /[\p{Cc}\p{Cf}]/u;
 const CONTROL_BUT_LINES = /(?![\t\n\r])\p{Cc}/u; // a reason keeps its line breaks
 // as the database checks it: ASCII-printable only, so no address only looks like another one
 const EMAIL = /^[!-~]{1,320}$/;
@@ -37,6 +38,7 @@ export async function POST(request: Request, { params }: RouteContext<"/s/[token
     const { ip, userAgent } = caller(request);
     const { data: until, error } = await db.rpc("signing_hand_off", {
       p_signer_id: link.signerId,
+      p_held_hash: link.hash, // the link this hand-off is made from (fix round 1, C1)
       p_name: name,
       p_email: email,
       p_reason: reason,
