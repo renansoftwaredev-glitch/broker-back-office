@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(61);
+select plan(69);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -116,22 +116,22 @@ reset role;
 select is(
   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
    from unnest(array['public.connect_invite_issue_token(bigint, bigint, bytea)', 'public.connect_invite_resolve(bytea)',
-                     'public.connect_invite_state(bigint)', 'public.connect_invite_finish(text)',
-                     'public.connect_invite_connected(bigint, bigint, text)']) f,
+                     'public.connect_invite_state(bigint)', 'public.connect_invite_finish(text, text)',
+                     'public.connect_invite_connected(bigint, bigint, text)', 'public.connect_invite_reopen(bigint, bigint)']) f,
         unnest(array['anon', 'authenticated']) r),
-  array_fill(false, array[10]), 'issue, resolve, state, finish and connected are never a member''s or anon''s');
+  array_fill(false, array[12]), 'issue, resolve, state, finish, connected and reopen are never a member''s or anon''s');
 select is(
   (select array_agg(has_function_privilege('service_role', f, 'execute') order by f)
    from unnest(array['public.connect_invite_issue_token(bigint, bigint, bytea)', 'public.connect_invite_resolve(bytea)',
-                     'public.connect_invite_state(bigint)', 'public.connect_invite_finish(text)',
-                     'public.connect_invite_connected(bigint, bigint, text)']) f),
-  array_fill(true, array[5]), 'the service role runs them');
+                     'public.connect_invite_state(bigint)', 'public.connect_invite_finish(text, text)',
+                     'public.connect_invite_connected(bigint, bigint, text)', 'public.connect_invite_reopen(bigint, bigint)']) f),
+  array_fill(true, array[6]), 'the service role runs them');
 select is(
   (select array_agg(has_function_privilege(r, f, 'execute') order by f, r)
    from unnest(array['public.connect_invite_create(bigint, text, text[])', 'public.connect_invite_revoke(bigint)']) f,
         unnest(array['anon', 'authenticated']) r),
   array[false, true, false, true], 'members create and revoke invites; anon never');
-select is((select count(*) from pg_proc where proname like 'connect\_invite\_%'), 7::bigint, 'one body per invite function (no overloads)');
+select is((select count(*) from pg_proc where proname like 'connect\_invite\_%'), 8::bigint, 'one body per invite function (no overloads)');
 
 -- ---------------------------------------------------------------- connect_invite_issue_token (service role): the server's token
 
@@ -182,21 +182,37 @@ select is((select count(*) from private.oauth_states where invite_id = (select i
 -- ---------------------------------------------------------------- connect_invite_finish (service role): once, while the invite is open
 
 set local role service_role;
-select is((select count(*) from connect_invite_finish((select st from fx))), 0::bigint, 'a replaced state finishes nothing');
-select is((select array[id::text, client_id::text, provider, scopes::text] from connect_invite_finish((select st2 from fx))),
+select is((select count(*) from connect_invite_finish((select st from fx), 'google')), 0::bigint, 'a replaced state finishes nothing');
+select is((select count(*) from connect_invite_finish((select st2 from fx), 'stripe')), 0::bigint, 'a state brought to another provider''s callback is not taken');
+select is((select array[id::text, client_id::text, provider, scopes::text] from connect_invite_finish((select st2 from fx), 'google')),
   array[(select i2 from fx)::text, (select a from fx)::text, 'google', '{gmail}'], 'an invite state finishes once');
-select is((select count(*) from connect_invite_finish((select st2 from fx))), 0::bigint, 'the same state cannot finish again');
+select is((select count(*) from connect_invite_finish((select st2 from fx), 'google')), 0::bigint, 'the same state cannot finish again');
 select ok((select used_at is not null from connect_invites where id = (select i2 from fx)), 'the invite is used');
 select is((select count(*) from connect_invite_resolve(sha256('t2'::bytea))), 0::bigint, 'a used invite no longer resolves');
 select is(connect_invite_state((select i2 from fx)), null, 'a used invite cannot connect again');
-select is((select count(*) from connect_invite_finish('not a state')), 0::bigint, 'a malformed state finishes nothing, without an error');
+select is((select count(*) from connect_invite_finish('not a state', 'google')), 0::bigint, 'a malformed state finishes nothing, without an error');
+
+-- connect_invite_reopen (service role): a try that did not connect opens the invite again, never beside another open one
+select is(connect_invite_reopen((select a2 from fx), (select i2 from fx)), false, 'another client''s invite is never reopened');
+reset role;
+insert into connect_invites (client_id, provider, scopes, token_sha256, expires_at) values ((select a from fx), 'google', '{gmail}', sha256('t4'::bytea), now() + interval '1 day');
+set local role service_role;
+select is(connect_invite_reopen((select a from fx), (select i2 from fx)), false, 'a reopen never makes two open invites for the client and provider');
+reset role;
+update connect_invites set revoked_at = now() where token_sha256 = sha256('t4'::bytea);
+set local role service_role;
+select is(connect_invite_reopen((select a from fx), (select i2 from fx)), true, 'a used invite with no account opens again');
+select is((select count(*) from connect_invite_resolve(sha256('t2'::bytea))), 1::bigint, 'and its link works again');
+select is(connect_invite_reopen((select a from fx), (select i1 from fx)), false, 'a cancelled invite is never reopened');
+update fx set st = connect_invite_state(fx.i2);
+select is((select count(*) from connect_invite_finish((select st from fx), 'google')), 1::bigint, 'the second try finishes');
 
 -- an expired state finishes nothing and leaves the invite open
 update fx set st3 = connect_invite_state(fx.i3);
 reset role;
 update private.oauth_states set expires_at = now() - interval '1 second' where invite_id = (select i3 from fx);
 set local role service_role;
-select is((select count(*) from connect_invite_finish((select st3 from fx))), 0::bigint, 'a state past its 10 minutes finishes nothing');
+select is((select count(*) from connect_invite_finish((select st3 from fx), 'stripe')), 0::bigint, 'a state past its 10 minutes finishes nothing');
 select ok((select used_at is null from connect_invites where id = (select i3 from fx)), 'and the invite stays open');
 
 -- ---------------------------------------------------------------- connect_invite_connected (service role): the account, once, audited
@@ -209,6 +225,7 @@ select is((select array[action, object_id, coalesce(after::text, ''), coalesce(a
   array['connection.connected_by_invite', (select i2 from fx)::text, '{"provider": "google"}', 'none'],
   'the connection through the invite is audited once, with ids and the provider only (no account, no member)');
 set local role service_role;
+select is(connect_invite_reopen((select a from fx), (select i2 from fx)), false, 'a connected invite stays used');
 select throws_ok($$select connect_invite_connected((select a from fx), (select i3 from fx), 'acct_1')$$, '22023', null, 'an unused invite is not connected');
 
 -- ---------------------------------------------------------------- connect_invite_revoke: owners and admins, audited

@@ -3002,12 +3002,15 @@ isOneToOne: false
 { Args: { "p_client_id": number,"p_provider": string,"p_scopes": (string)[] }; Returns: number
                            },
 "connect_invite_finish":
-{ Args: { "p_state": string }; Returns: {
+{ Args: { "p_provider": string,"p_state": string }; Returns: {
               "client_id": number,"id": number,"provider": string,"scopes": (string)[]
             }[]
                            },
 "connect_invite_issue_token":
 { Args: { "p_client_id": number,"p_invite_id": number,"p_token_sha256": string }; Returns: undefined
+                           },
+"connect_invite_reopen":
+{ Args: { "p_client_id": number,"p_invite_id": number }; Returns: boolean
                            },
 "connect_invite_resolve":
 { Args: { "p_token_sha256": string }; Returns: {

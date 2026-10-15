@@ -44,7 +44,7 @@ export async function GET(request: Request, { params }: RouteContext<"/c/callbac
   if (query.has("error") || !code) return done("cancelled");
 
   const admin = createAdminSupabase();
-  const { data, error } = await admin.rpc("connect_invite_finish", { p_state: state });
+  const { data, error } = await admin.rpc("connect_invite_finish", { p_state: state, p_provider: provider });
   if (error) {
     console.error("connect invite: not finished", { code: `DB_${error.code ?? "unknown"}` });
     return inviteFailed();
