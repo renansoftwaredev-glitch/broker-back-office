@@ -68,13 +68,16 @@ test("Stripe's page sends the owner back to words, and any other value shows not
 
 // Usability acceptance: the invoice chaser's Needs reads Ready once a payment provider that makes links is connected (with email and
 // texting in place); a published version depends on that provider's connection (carry 9).
-test("the invoice chaser needs a payment provider until one is connected, and its version depends on that connection", () => {
-  const chaser = loadAllPacks().find((p) => p.key === "hvac")!.workflows!.invoice_chaser!.definition as WorkflowDefinition;
+test("the deposit template needs a payment provider until one is connected, and its version depends on that connection; the chaser needs none", () => {
+  const hvac = loadAllPacks().find((p) => p.key === "hvac")!.workflows!;
+  const deposit = hvac.deposit_on_won!.definition as WorkflowDefinition;
   const status = (payments: boolean): NeedsStatus => ({
     email: true, sms: true, sending: { email_provider: "gmail", sms_provider: "twilio" }, a2p: "approved", payments, calendar: false, connected: new Set(["google", "twilio"]), gaps: [],
   });
-  expect(workflowNeeds(chaser, status(false))).toEqual(["Connect a payment provider"]);
-  expect(workflowNeeds(chaser, status(true))).toEqual([]);
+  expect(workflowNeeds(deposit, status(false))).toEqual(["Connect a payment provider"]);
+  expect(workflowNeeds(deposit, status(true))).toEqual([]);
+  // Task 35 (34b carry): the chaser links the invoice's own page ({{invoice.link}}), which works under Manual too
+  expect(workflowNeeds(hvac.invoice_chaser!.definition as WorkflowDefinition, status(false))).toEqual([]);
   expect(connectionProviders(["payment_provider", "email_provider"], { email_provider: "gmail", sms_provider: null, payment_provider: "stripe" })).toEqual(["google", "stripe"]);
   expect(connectionProviders(["payment_provider"], { email_provider: null, sms_provider: null, payment_provider: "manual" })).toEqual([]);
 });

@@ -1,0 +1,306 @@
+// Deposits, installments, repeating invoices and reminders (engine Task 35), end to end against the local Supabase and the Stripe mock: an
+// owner splits an invoice into a 30% deposit and two payments (three Stripe invoices with their own amounts and due dates, one email with
+// the invoice's page that lists them; the invoice is paid only when every payment is); Stripe's hosted invoice gets the invoice's lines,
+// discount, coupon and taxes as its items; voiding a split invoice voids its payments; a funding client's plan goes by email only; a
+// repeating invoice is made on its day by the hourly sweep and sent by the engine, and its reminder goes 3 days before it is due; a paid
+// deposit puts the job on the Delivery board. Nothing leaves: a fake email sender, the Stripe mock and a fake link provider.
+import { randomBytes, randomUUID } from "node:crypto";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
+
+const session = vi.hoisted(() => ({ client: null as unknown }));
+const fakes = vi.hoisted(() => ({ email: null as unknown }));
+vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
+
+import { type InvoiceDraftInput, saveCoupon, saveInvoiceDraft, saveTaxRates, sendInvoice, voidInvoice } from "@/lib/actions/payments";
+import type { WorkflowDefinition } from "@/lib/automation/definition";
+import { loadAllPacks } from "@/lib/packs/load";
+import type { PaymentProvider, PaymentRegistry } from "@/lib/payments/provider";
+import { issueDate, splitInstallments } from "@/lib/payments/schedule";
+import { scopedDb } from "@/lib/sync/scoped-db";
+import { addDays, localDate } from "@/lib/time";
+import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+import { startStripeMock, type StripeMock } from "./mocks/stripe";
+
+const admin = localAdmin();
+const APP = "http://app.example.test";
+const ZONE = "America/Chicago";
+let stripe: StripeMock;
+let fx: Fixture;
+let owner: Member;
+
+const today = () => localDate(new Date(), ZONE);
+const sid = (prefix: string) => `${prefix}_${randomBytes(8).toString("hex")}`;
+async function client(name: string, pack: string | null = null): Promise<number> {
+  const id = ok(await admin.from("clients").insert({ agency_id: fx.agencyId, name: `${name} ${randomUUID().slice(0, 6)}`, timezone: ZONE, pack_key: pack }).select("id").single(), "make a client").id;
+  ok(await admin.from("locations").insert({ client_id: id, name: "Main office", phone: "+13125550100", address: "1 Main St, Chicago, IL 60601" }).select("id"), "add the location");
+  ok(await admin.from("messaging_settings").upsert({ client_id: id, email_provider: "gmail" }, { onConflict: "client_id" }).select("client_id"), "send email through Gmail");
+  return id;
+}
+async function stripeShop(name: string) {
+  const c = await client(name);
+  const account = sid("acct");
+  stripe.connected.add(account);
+  ok(await admin.from("connections").insert({ client_id: c, provider: "stripe", status: "connected", account_ref: account, scopes: ["read_write"] }).select("id"), "connect Stripe");
+  ok(await admin.from("payment_settings").upsert({ client_id: c, default_provider: "stripe" }, { onConflict: "client_id" }).select("client_id"), "make Stripe the default");
+  const onStripe = () => [...stripe.invoices.values()].filter((i) => i.account === account);
+  return { c, account, onStripe };
+}
+const contact = async (clientId: number) =>
+  ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Ana", last_name: "Lopez", email: `ana.${randomUUID().slice(0, 6)}@example.test` }).select("id").single(), "make a contact").id;
+const linkIn = (body: string) => /http:\/\/app\.example\.test\/i\/([A-Za-z0-9_-]{43})/.exec(body)?.[1] ?? null;
+const draftOf = (c: number, ana: number, over: Partial<InvoiceDraftInput> = {}): InvoiceDraftInput => ({
+  client_id: c,
+  contact_id: ana,
+  lines: [{ description: "Kitchen remodel, phase 1", quantity: "1", price: "3,000", taxable: false }],
+  discount_kind: "none",
+  discount_value: "",
+  coupon_code: "",
+  tax_labels: [],
+  tax_inclusive: false,
+  due_on: "",
+  title: "Invoice",
+  ...over,
+});
+async function drain() {
+  for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) {
+    const { error } = await admin.rpc("engine_match_events", { p_limit: 50 });
+    if (error) throw new Error(`could not drain the event queue: ${error.code}`);
+  }
+}
+const quiet = { error: () => {} };
+
+beforeAll(async () => {
+  vi.stubEnv("APP_URL", APP);
+  vi.stubEnv("LINK_TOKEN_SECRET", randomBytes(32).toString("hex"));
+  stripe = await startStripeMock();
+  fx = await Fixture.create(admin);
+  owner = await fx.owner();
+  await drain();
+});
+afterEach(() => {
+  fakes.email = null;
+});
+afterAll(async () => {
+  await fx?.cleanup();
+  await stripe?.close();
+  vi.unstubAllEnvs();
+});
+
+test("an owner splits an invoice into a 30% deposit and two payments: each its own Stripe invoice, one email, and the invoice is paid when every payment is", async () => {
+  const shop = await stripeShop("Split");
+  const ana = await contact(shop.c);
+  session.client = owner.client;
+  const plan = { kind: "split" as const, deposit: "30", count: "2", first_due: today(), every_days: "30" };
+  const saved = await saveInvoiceDraft(draftOf(shop.c, ana, { plan }));
+  if (!saved.ok) throw new Error(saved.error);
+  expect(ok(await admin.from("invoices").select("split_plan, due_on").eq("id", saved.data.id).single(), "read the draft")).toEqual({
+    split_plan: { deposit_bp: 3000, count: 2, first_due: today(), every_days: 30 },
+    due_on: null,
+  });
+  // a split that leaves a payment under a cent is refused in words
+  expect(await saveInvoiceDraft(draftOf(shop.c, ana, { lines: [{ description: "Tiny", quantity: "1", price: "0.02", taxable: false }], plan: { ...plan, deposit: "", count: "3" } }))).toMatchObject({
+    ok: false,
+    fieldErrors: { plan: "Each payment must be at least $0.01. Use fewer payments." },
+  });
+
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true, data: { status: "sent" } });
+  // the database split it as the editor showed it
+  const expected = splitInstallments(300_000, { deposit: { percent_bp: 3000 }, count: 2, firstDue: today(), everyDays: 30 });
+  const parts = ok(
+    await admin.from("invoices").select("id, installment_seq, total_cents, due_on, status, sent_at, provider_invoice_id, hosted_url, description").eq("installment_of", saved.data.id).order("installment_seq"),
+    "read the payments",
+  );
+  expect(parts.map((p) => [p.installment_seq, p.due_on, p.total_cents])).toEqual(expected.map((r) => [r.seq, r.due_on, r.amount_cents]));
+  expect(parts.map((p) => p.description)).toEqual([`Deposit on ${saved.data.number}`, `Payment 2 of 3 on ${saved.data.number}`, `Payment 3 of 3 on ${saved.data.number}`]);
+  for (const part of parts) expect(part).toMatchObject({ status: "open", sent_at: expect.any(String), hosted_url: expect.stringMatching(/^https:\/\//) });
+  // each payment is its own Stripe invoice, for its own amount
+  expect(shop.onStripe().map((i) => i.amount_due ?? 0).sort((a, b) => a - b)).toEqual([90_000, 105_000, 105_000]);
+  expect(new Set(parts.map((p) => p.provider_invoice_id)).size).toBe(3);
+  expect(ok(await admin.from("invoices").select("status, sent_at, due_on").eq("id", saved.data.id).single(), "read the parent")).toMatchObject({ status: "open", due_on: null });
+
+  // one email: the plan in words and the invoice's own page, which lists the payments with their Pay buttons
+  expect(email.sent).toHaveLength(1);
+  const day = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }).format(new Date(`${today()}T00:00:00Z`));
+  expect(email.sent[0]!.body).toContain(`$3,000.00 in 3 payments; the first, $900.00, is due ${day}.`);
+  const view = ok(await admin.rpc("invoice_view", { p_token: linkIn(email.sent[0]!.body)!, p_record: false }), "read the page") as { installments: { amount_cents: number; pay_url: string | null }[] };
+  expect(view.installments.map((p) => [p.amount_cents, p.pay_url?.startsWith("https://")])).toEqual([[90_000, true], [105_000, true], [105_000, true]]);
+  // each payment is sent, so each has its own reminder (invoice.sent)
+  expect(fx.automationEventRows({ id: shop.c }).filter((e) => e.kind === "invoice.sent")).toHaveLength(4);
+
+  // paid one by one at Stripe: part paid until the last, then paid, once
+  const db = scopedDb(admin, shop.c);
+  const pay = (part: (typeof parts)[number]) =>
+    db.rpc("payment_record", { p_event: { provider: "stripe", type: "succeeded", providerPaymentId: sid("pi"), providerInvoiceId: part.provider_invoice_id, amountCents: part.total_cents, method: "card", occurredAt: new Date().toISOString() } });
+  expect((await pay(parts[0]!)).error).toBeNull();
+  expect(ok(await admin.from("invoices").select("status, amount_paid_cents").eq("id", saved.data.id).single(), "read the parent")).toEqual({ status: "partially_paid", amount_paid_cents: 90_000 });
+  expect((await pay(parts[1]!)).error).toBeNull();
+  expect((await pay(parts[2]!)).error).toBeNull();
+  expect(ok(await admin.from("invoices").select("status, amount_paid_cents").eq("id", saved.data.id).single(), "read the parent")).toEqual({ status: "paid", amount_paid_cents: 300_000 });
+  expect(fx.automationEventRows({ id: shop.c }).filter((e) => e.kind === "invoice.paid")).toHaveLength(4); // each payment, then the invoice once
+});
+
+test("Stripe's hosted invoice shows the invoice's lines, discount, coupon and taxes as its items, adding up to the total", async () => {
+  const shop = await stripeShop("Items");
+  const ana = await contact(shop.c);
+  session.client = owner.client;
+  expect(await saveTaxRates({ client_id: shop.c, rates: [{ label: "State", rate: "8.875" }, { label: "City", rate: "1" }] })).toMatchObject({ ok: true });
+  expect(await saveCoupon({ client_id: shop.c, code: "SAVE5", kind: "fixed", value: "5", max_redemptions: "", limit_per_contact: "", starts_on: "", ends_on: "" })).toMatchObject({ ok: true });
+  const saved = await saveInvoiceDraft(
+    draftOf(shop.c, ana, {
+      lines: [
+        { description: "Furnace tune-up", quantity: "2", price: "150", taxable: true },
+        { description: "Air filter", quantity: "1", price: "25.00", taxable: false },
+      ],
+      discount_kind: "percent",
+      discount_value: "10",
+      coupon_code: "SAVE5",
+      tax_labels: ["State", "City"],
+    }),
+  );
+  if (!saved.ok) throw new Error(saved.error);
+  fakes.email = fakeEmail().sender;
+  expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
+  const [hosted] = shop.onStripe();
+  expect(hosted!.items).toEqual([
+    { description: "Furnace tune-up", amount: 30_000, quantity: 2 },
+    { description: "Air filter", amount: 2_500, quantity: 1 },
+    { description: "Discount 10%", amount: -3_250, quantity: 1 },
+    { description: "Coupon SAVE5", amount: -500, quantity: 1 },
+    { description: "State 8.875%", amount: 2_355, quantity: 1 },
+    { description: "City 1%", amount: 265, quantity: 1 },
+  ]);
+  expect(hosted!.amount_due).toBe(31_370);
+});
+
+test("voiding a split invoice voids each of its payments at Stripe and here; one payment alone is never voided", async () => {
+  const shop = await stripeShop("Void split");
+  const ana = await contact(shop.c);
+  session.client = owner.client;
+  const saved = await saveInvoiceDraft(draftOf(shop.c, ana, { plan: { kind: "split", deposit: "", count: "2", first_due: addDays(today(), 7), every_days: "14" } }));
+  if (!saved.ok) throw new Error(saved.error);
+  fakes.email = fakeEmail().sender;
+  expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
+  const parts = ok(await admin.from("invoices").select("id").eq("installment_of", saved.data.id).order("installment_seq"), "read the payments");
+  expect(parts).toHaveLength(2);
+  expect(await voidInvoice({ invoice_id: parts[0]!.id })).toEqual({ ok: false, error: "This is one payment of an invoice paid in parts. Change, send or void that invoice instead." });
+  expect(await voidInvoice({ invoice_id: saved.data.id })).toEqual({ ok: true, data: { id: saved.data.id } });
+  expect(ok(await admin.from("invoices").select("status").or(`id.eq.${saved.data.id},installment_of.eq.${saved.data.id}`), "read them").map((r) => r.status)).toEqual(["void", "void", "void"]);
+  expect(shop.onStripe().map((i) => i.status)).toEqual(["void", "void"]);
+});
+
+test("a funding client's payment plan is sent by email only, never by text", async () => {
+  const c = await client("Funding plan", "funding");
+  const ana = await contact(c);
+  ok(await admin.from("contacts").update({ phone: "+13125550142" }).eq("id", ana).select("id"), "give Ana a phone");
+  session.client = owner.client;
+  const saved = await saveInvoiceDraft(draftOf(c, ana, { plan: { kind: "split", deposit: "30", count: "2", first_due: today(), every_days: "30" } }));
+  if (!saved.ok) throw new Error(saved.error);
+  expect(await sendInvoice({ invoice_id: saved.data.id, channel: "sms", request_id: randomUUID() })).toEqual({ ok: false, error: "A payment plan or a repeating invoice of this client is sent by email." });
+  expect(ok(await admin.from("invoices").select("id").eq("installment_of", saved.data.id), "read the payments")).toEqual([]); // nothing was split
+});
+
+test("a recurring invoice issues on its day and its reminder goes 3 days before due", async () => {
+  const c = await client("Repeat");
+  const ana = await contact(c);
+  session.client = owner.client;
+  // the first one is due in 10 days and sent now; the next ones each month, sent 4 days before they are due
+  const first = addDays(today(), 10);
+  const plan = { kind: "repeat" as const, frequency: "monthly" as const, interval: "1", ends: "after" as const, max_count: "3", ends_on: "", send_days_before: "4" };
+  const saved = await saveInvoiceDraft(draftOf(c, ana, { lines: [{ description: "Lawn care", quantity: "1", price: "80", taxable: false }], due_on: first, plan }));
+  if (!saved.ok) throw new Error(saved.error);
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  expect(await sendInvoice({ invoice_id: saved.data.id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
+  const rule = ok(await admin.from("recurring_invoices").select("id, active, issued_count, next_issue_on, anchor_on, max_count, send_days_before").eq("source_invoice_id", saved.data.id).single(), "read the rule");
+  const second = issueDate({ frequency: "monthly", interval: 1, anchor: first }, 1);
+  expect(rule).toMatchObject({ active: true, issued_count: 1, next_issue_on: second, anchor_on: first, max_count: 3, send_days_before: 4 });
+  expect(superuserQuery("select private.recurring_invoice_sweep() as n")).toEqual([{ n: 0 }]); // not its day yet
+
+  // its day comes: the next one is due in 4 days, so it is made today, on the client's local date, and the engine sends it by email
+  ok(await admin.from("recurring_invoices").update({ next_issue_on: addDays(today(), 4) }).eq("id", rule.id).select("id"), "bring its day to today");
+  expect(superuserQuery("select private.recurring_invoice_sweep() as n")).toEqual([{ n: 1 }]);
+  expect(superuserQuery("select private.recurring_invoice_sweep() as n")).toEqual([{ n: 0 }]); // once per period
+  const issued = ok(await admin.from("invoices").select("id, number, status, total_cents, due_on, recurring_seq").eq("recurring_invoice_id", rule.id).single(), "read the new invoice");
+  expect(issued).toMatchObject({ status: "draft", total_cents: 8_000, due_on: addDays(today(), 4), recurring_seq: 2 });
+  expect(fx.automationEvents({ id: c }, "invoice.created")).toBe(1);
+
+  // the invoice reminders template, on
+  const template = loadAllPacks().find((p) => p.key === "hvac")!.workflows!.invoice_reminders!.definition as WorkflowDefinition;
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template);
+  email.sent.length = 0;
+  await tick({ providers: { email: email.sender }, log: quiet });
+  expect(ok(await admin.from("invoices").select("status, sent_at").eq("id", issued.id).single(), "read it")).toMatchObject({ status: "open", sent_at: expect.any(String) });
+  expect(email.sent).toHaveLength(1);
+  expect(email.sent[0]!.subject).toBe(`Invoice ${issued.number} from ${ok(await admin.from("clients").select("name").eq("id", c).single(), "the name").name}`);
+
+  // invoice.sent starts its reminder, which waits until 3 days before it is due, at 9:00 on the client's clock
+  await drain();
+  await tick({ providers: { email: email.sender }, log: quiet });
+  const run = ok(await admin.from("enrollments").select("id, status, next_run_at, subject_id").eq("workflow_id", workflowId).eq("subject_id", issued.id).single(), "read the reminder's run");
+  const at = superuserQuery(`select to_char(next_run_at at time zone '${ZONE}', 'YYYY-MM-DD HH24:MI') as at from public.enrollments where id = ${run.id}`) as { at: string }[];
+  expect(at[0]!.at).toBe(`${addDays(today(), 1)} 09:00`); // due in 4 days, less 3
+  // then: the reminder goes, with the invoice's own page
+  email.sent.length = 0;
+  ok(await admin.from("enrollments").update({ next_run_at: new Date(Date.now() - 1_000).toISOString() }).eq("id", run.id).select("id"), "make it due");
+  const until = ((superuserQuery(`select (wait ->> 'until') as until from public.enrollments where id = ${run.id}`) as { until: string }[])[0]!.until);
+  await tick({ providers: { email: email.sender }, log: quiet, now: () => Date.parse(until) + 60_000 });
+  expect(email.sent.map((m) => m.subject)).toEqual([`Invoice ${issued.number} is due soon`]);
+  expect(linkIn(email.sent[0]!.body)).not.toBeNull();
+});
+
+test("a paid deposit puts the job on the Delivery board as Scheduled", async () => {
+  const c = await client("Deposit", "hvac");
+  const ana = await contact(c);
+  const pipe = async (key: string, stages: [string, "open" | "won" | "lost"][]) => {
+    const pipeline = ok(await admin.from("pipelines").insert({ client_id: c, key, name: key }).select("id").single(), "a pipeline").id;
+    const made = ok(
+      await admin.from("pipeline_stages").insert(stages.map(([k, kind], i) => ({ client_id: c, pipeline_id: pipeline, key: k, name: k, kind, position: i + 1 }))).select("id, key"),
+      "its stages",
+    );
+    return { pipeline, stage: (k: string) => made.find((s) => s.key === k)!.id };
+  };
+  const sales = await pipe("sales", [["estimate_sent", "open"], ["won", "won"]]);
+  const delivery = await pipe("delivery", [["scheduled", "open"], ["completed", "open"], ["paid", "won"]]);
+  const job = ok(await admin.from("opportunities").insert({ client_id: c, pipeline_id: sales.pipeline, stage_id: sales.stage("estimate_sent"), contact_id: ana, name: "Furnace", value_cents: 500_000 }).select("id").single(), "a deal").id;
+  const template = loadAllPacks().find((p) => p.key === "hvac")!.workflows!.deposit_on_won!.definition as WorkflowDefinition;
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template);
+
+  // a fake link provider (the step's one call), and the fake email
+  const links: { cents: number; key: string }[] = [];
+  const provider: PaymentProvider = {
+    key: "stripe",
+    async createLink(_ctx, input, key) {
+      links.push({ cents: input.amountCents, key });
+      return { providerInvoiceId: "plink_deposit", url: "https://pay.example.test/plink_deposit" };
+    },
+    async parseWebhook() {
+      return null;
+    },
+  };
+  const payments: PaymentRegistry = { forClient: async () => provider };
+  const email = fakeEmail();
+
+  ok(await admin.from("opportunities").update({ stage_id: sales.stage("won"), status: "won" }).eq("id", job).select("id"), "win the job");
+  await drain();
+  await tick({ providers: { email: email.sender, payments }, log: quiet });
+  await tick({ providers: { email: email.sender, payments }, log: quiet });
+  expect(links.map((l) => l.cents)).toEqual([150_000]); // 30% of $5,000.00
+  expect(email.sent.map((m) => m.body)).toEqual([expect.stringContaining("https://pay.example.test/plink_deposit")]);
+  expect(ok(await admin.from("enrollments").select("status").eq("workflow_id", workflowId).single(), "read the run").status).toBe("active"); // waiting for the payment
+
+  // the deposit is paid: the run goes on and the job is on the Delivery board
+  const paid = await scopedDb(admin, c).rpc("payment_record", {
+    p_event: { provider: "stripe", type: "succeeded", providerPaymentId: sid("pi"), providerInvoiceId: "plink_deposit", amountCents: 150_000, method: "card", occurredAt: new Date().toISOString() },
+  });
+  expect(paid.error).toBeNull();
+  await drain();
+  await tick({ providers: { email: email.sender, payments }, log: quiet });
+  await tick({ providers: { email: email.sender, payments }, log: quiet });
+  const jobs = ok(await admin.from("opportunities").select("name, pipeline_id, stage_id, contact_id").eq("client_id", c).eq("pipeline_id", delivery.pipeline), "read the Delivery board");
+  expect(jobs).toEqual([{ name: "Ana job", pipeline_id: delivery.pipeline, stage_id: delivery.stage("scheduled"), contact_id: ana }]);
+  expect(ok(await admin.from("enrollments").select("status").eq("workflow_id", workflowId).single(), "read the run").status).toBe("completed");
+});

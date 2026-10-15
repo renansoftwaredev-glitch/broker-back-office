@@ -1,6 +1,6 @@
 {
   "key": "job-estimate",
-  "version": 5,
+  "version": 6,
   "name": "Job / estimate business",
   "archetype": "job-estimate",
   "pipelines": [
@@ -183,6 +183,98 @@
               ]
             },
             "max_days": 8
+          }
+        ]
+      }
+    },
+    "deposit_on_won": {
+      "name": "Deposit when a job is won",
+      "definition": {
+        "schema": 1,
+        "triggers": [
+          {
+            "id": "t_won00001",
+            "kind": "opportunity.stage_entered",
+            "params": {
+              "pipeline_key": "sales",
+              "stage_kind": "won"
+            }
+          }
+        ],
+        "settings": {
+          "subject": "opportunity",
+          "reentry": "never",
+          "stop_on_reply": false,
+          "pause_on_closed_days": false
+        },
+        "goals": [],
+        "nodes": [
+          {
+            "id": "n_deplink1",
+            "type": "action",
+            "kind": "payment.create_link",
+            "params": {
+              "amount": {
+                "deal_percent_bp": 3000
+              },
+              "description": "Deposit to schedule your job"
+            },
+            "on_fail": {
+              "mode": "task"
+            }
+          },
+          {
+            "id": "n_depmail1",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "transactional",
+            "params": {
+              "subject": "Your deposit for {{business.name}}",
+              "body": "Hi {{contact.first_name}}, thank you for choosing {{business.name}}. To put your job on our schedule, please pay the deposit here: {{invoice.pay_link}}\n\nIf you have a question, reply to this email or call us at {{business.phone}}."
+            },
+            "on_fail": {
+              "mode": "task"
+            }
+          },
+          {
+            "id": "n_depwait1",
+            "type": "wait",
+            "wait": {
+              "kind": "event",
+              "event": "payment.received",
+              "timeout_minutes": 10080,
+              "on_timeout": [
+                {
+                  "id": "n_deptask1",
+                  "type": "action",
+                  "kind": "create_task",
+                  "params": {
+                    "title": "Follow up on the deposit for {{opportunity.name}}"
+                  },
+                  "on_fail": {
+                    "mode": "task"
+                  }
+                },
+                {
+                  "id": "n_depexit1",
+                  "type": "exit"
+                }
+              ]
+            },
+            "max_days": 8
+          },
+          {
+            "id": "n_depjob01",
+            "type": "action",
+            "kind": "create_deal",
+            "params": {
+              "name": "{{contact.first_name}} job",
+              "pipeline_key": "delivery",
+              "stage_key": "scheduled"
+            },
+            "on_fail": {
+              "mode": "task"
+            }
           }
         ]
       }

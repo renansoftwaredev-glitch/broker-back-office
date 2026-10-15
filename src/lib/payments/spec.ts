@@ -5,19 +5,26 @@ import { dollars } from "@/lib/automation/conditions";
 import { type ActionSpec, defineAction, defineTrigger, type TriggerSpec } from "@/lib/automation/registry";
 import { MAX_VALUE_CENTS } from "@/lib/money";
 
-const AMOUNT = "Choose the deal's value, the invoice total or an amount";
-// Staff-entered amounts only, never an AI's (CW-1.1): the deal's value, the run's invoice total, or a fixed amount in cents.
+const AMOUNT = "Choose the deal's value, a percent of it, the invoice total or an amount";
+const PERCENT = "Enter a percent from 1 to 100";
+// Staff-entered amounts only, never an AI's (CW-1.1): the deal's value, a percent of it (a deposit, Task 35: in basis points, 30% = 3000,
+// rounded half up to the cent), the run's invoice total, or a fixed amount in cents.
 const payAmount = z.union(
   [
     z.literal("deal_value"),
     z.literal("invoice_total"),
     z.strictObject({ cents: z.number(AMOUNT).int("Enter an amount like 500 or 500.50").min(1, "Enter an amount above $0").max(MAX_VALUE_CENTS, "That is too large") }),
+    z.strictObject({ deal_percent_bp: z.number(PERCENT).int(PERCENT).min(100, PERCENT).max(10_000, PERCENT) }),
   ],
   AMOUNT,
 );
 export type PayAmount = z.infer<typeof payAmount>;
 
-const amountWords = (amount: PayAmount) => (amount === "deal_value" ? "the deal's value" : amount === "invoice_total" ? "the invoice total" : dollars(amount.cents));
+const amountWords = (amount: PayAmount) =>
+  amount === "deal_value" ? "the deal's value" : amount === "invoice_total" ? "the invoice total" : "deal_percent_bp" in amount ? `${amount.deal_percent_bp / 100}% of the deal's value` : dollars(amount.cents);
+
+/** A pay amount's cents: a percent of the deal's value is rounded half up to the cent (Task 35's deposit). */
+export const percentOf = (cents: number, bp: number) => Math.floor((cents * bp + 5000) / 10_000);
 const clip = (value: string, max = 40) => (value.length > max ? `${value.slice(0, max)}…` : value);
 
 export const paymentActions: ActionSpec[] = [
@@ -73,4 +80,6 @@ export const paymentTriggers: TriggerSpec[] = [
   defineTrigger({ kind: "invoice.voided", connector: "core", label: "Invoice voided", subjects: ["invoice"], params: z.strictObject({}), fields: [], describe: () => "An invoice is voided, here or at the payment provider" }),
   // Task 34a: the customer first opens the invoice's page (/i/)
   defineTrigger({ kind: "invoice.viewed", connector: "core", label: "Invoice viewed", subjects: ["invoice"], params: z.strictObject({}), fields: [], describe: () => "A customer opens an invoice for the first time" }),
+  // Task 35: a repeating invoice makes its next invoice (the hourly sweep, on the client's local date); Trifecta then sends it by email
+  defineTrigger({ kind: "invoice.created", connector: "core", label: "Repeating invoice made", subjects: ["invoice"], params: z.strictObject({}), fields: [], describe: () => "A repeating invoice makes its next invoice" }),
 ];

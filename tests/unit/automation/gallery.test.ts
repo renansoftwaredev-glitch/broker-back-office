@@ -55,6 +55,7 @@ test("a shared template appears once, under For every business", () => {
     [EVERY_BUSINESS, "Appointment reminders"],
     [EVERY_BUSINESS, "Daily summary"],
     [EVERY_BUSINESS, "Invoice chaser"],
+    [EVERY_BUSINESS, "Invoice reminders"],
     [EVERY_BUSINESS, "No-show rebook"],
     [EVERY_BUSINESS, "Payment receipt"],
     [EVERY_BUSINESS, "Reply to new reviews"],
@@ -66,6 +67,7 @@ test("a shared template appears once, under For every business", () => {
     ["AI agency", "Onboarding stage checklists"],
     ["AI agency", "Sales stage checklists"],
     ["Funding brokerage", "Partner referral received"], // Task 94b
+    ["Job / estimate business", "Deposit when a job is won"],
     ["Job / estimate business", "Payment link when a job is done"],
   ]);
 });
@@ -182,6 +184,7 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "invoice.overdue": { params: {}, reads: "Starts when an invoice is past its due date (checked every hour)." },
   "invoice.voided": { params: {}, reads: "Starts when an invoice is voided, here or at the payment provider." },
   "invoice.viewed": { params: {}, reads: "Starts when a customer opens an invoice for the first time." },
+  "invoice.created": { params: {}, reads: "Starts when a repeating invoice makes its next invoice." },
   "agency.payment_failed": { params: {}, reads: "Starts when a client's subscription payment to the agency fails." },
   "review.received": { params: {}, reads: "Starts when a new Google review comes in." },
 };
@@ -285,8 +288,8 @@ test("the funding and credit repair templates show only for clients on that pack
   expect(keys("credit-repair")).not.toContain("funding_status_check");
   for (const other of ["hvac", "ai-agency", null]) {
     expect(keys(other)).toEqual([
-      "missed_call_text_back", "appointment_reminders", "daily_digest", "invoice_chaser", "no_show_rebook", "payment_receipt", "review_reply", "review_request", "speed_to_lead", "agency_a2p_status",
-      "agency_dunning", "agency_contract_signed", "agency_onboarding_checklists", "agency_sales_checklists", "payment_link_on_complete",
+      "missed_call_text_back", "appointment_reminders", "daily_digest", "invoice_chaser", "invoice_reminders", "no_show_rebook", "payment_receipt", "review_reply", "review_request", "speed_to_lead", "agency_a2p_status",
+      "agency_dunning", "agency_contract_signed", "agency_onboarding_checklists", "agency_sales_checklists", "deposit_on_won", "payment_link_on_complete",
     ]);
   }
   expect(galleryFor(packs, "funding").find((t) => t.key === "funding_status_check")?.category).toBe("Funding brokerage");

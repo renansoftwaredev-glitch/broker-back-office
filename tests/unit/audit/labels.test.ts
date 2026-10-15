@@ -43,6 +43,9 @@ const CODES = [
   // invoice money (Task 34b): the money audit trigger on invoices (insert, update), coupons and saved items
   "money.invoices.insert", "money.invoices.update",
   ...["coupons", "invoice_items"].flatMap((table) => ["insert", "update", "delete"].map((op) => `money.${table}.${op}`)),
+  // payment plans and repeating invoices (Task 35): invoice_installments_make, and the money audit trigger on recurring_invoices
+  "invoice.split",
+  ...["insert", "update", "delete"].map((op) => `money.recurring_invoices.${op}`),
 ];
 
 test("every action code the database writes has a label in words, and no label is left over", () => {

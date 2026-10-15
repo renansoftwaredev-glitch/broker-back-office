@@ -22,6 +22,10 @@ export type PaymentEvent = {
   occurredAt: string;
 };
 
+/** One part of a hosted invoice (Task 35): a line (quantity × unit price), or an amount (a discount or coupon below 0, a tax above). The
+ *  parts add up to the invoice total; a provider that cannot show parts shows the total only. */
+export type InvoiceItem = { description: string; amountCents: number; quantity?: number; unitCents?: number };
+
 /** What a provider call needs: the client, and its own database handle (its secret is read from Vault for one call only). */
 export type PayContext = { clientId: number; db: ScopedDb };
 
@@ -35,7 +39,7 @@ export type PaymentProvider = {
   // triedAt: the first try at this invoice (invoices.provider_tried_at), so every retry under the same key sends the same values (Task 26 N1)
   createInvoice?(
     ctx: PayContext,
-    input: { amountCents: number; description: string; dueOn: string | null; triedAt: string; contact: { email: string | null; name: string | null } },
+    input: { amountCents: number; description: string; dueOn: string | null; triedAt: string; contact: { email: string | null; name: string | null }; items?: InvoiceItem[] },
     idempotencyKey: string,
   ): Promise<{ providerInvoiceId: string; url: string; number: string }>;
   // Task 34a: an invoice voided here is voided at the provider first (its customer can no longer pay it there); a payment link that is

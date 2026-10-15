@@ -329,7 +329,10 @@ test("the invoice chaser sends days 1, 7 and 14, one chase per day, a day-30 tas
   const mine = () => email.sent.filter((m) => m.to === "ana@example.test");
   // day 1: the text goes by email until A2P is approved (EN141's fallback)
   expect(mine().map((m) => m.subject)).toEqual([`Invoice ${inv.number} is past due`]);
-  expect(mine()[0]!.body).toContain("https://invoice.stripe.com/i/acct_x/in_chase");
+  // Task 35 (the 34b carry): the chase links the invoice's own page, whose Pay button is Stripe's hosted invoice
+  const page = /\/i\/([A-Za-z0-9_-]{43})/.exec(mine()[0]!.body)?.[1];
+  expect(page).toBeDefined();
+  expect(ok(await admin.rpc("invoice_view", { p_token: page!, p_record: false }), "read the page")).toMatchObject({ pay_url: "https://invoice.stripe.com/i/acct_x/in_chase" });
   // the sweep the next hour emits nothing for the same local day, and a later day's event starts no second run (re-entry never)
   expect(sweep()).toBe(0);
   ok(await admin.rpc("engine_event_add", { p_client_id: c, p_kind: "invoice.overdue", p_source: "sweep", p_external_id: `overdue:${inv.id}:${addDays(today(), 1)}`, p_subject_type: "invoice", p_subject_id: inv.id, p_contact_id: ana, p_payload: { match: {} } }), "add the next day's event");

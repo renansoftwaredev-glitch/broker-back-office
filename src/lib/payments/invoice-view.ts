@@ -1,5 +1,6 @@
 // What the customer's invoice page (/i/<token>, engine Task 34a) shows: invoice_view's answer, read into a typed shape (anything else is
 // "no invoice"). No server imports, so it stays unit-testable.
+import type { LateFeePolicy } from "./invoice-math";
 
 export type InvoiceView = {
   number: string;
@@ -23,6 +24,10 @@ export type InvoiceView = {
   } | null;
   terms: string | null;
   pay_url: string | null;
+  // Task 35: the late fee the customer may be charged (34b carry), a split invoice's payments, an installment's place in its plan
+  late_fee: LateFeePolicy | null;
+  installments: { label: string; number: string; due_on: string | null; amount_cents: number; paid_cents: number; status: string; pay_url: string | null }[];
+  installment: { parent_number: string; seq: number; count: number } | null;
   business: { name: string; address: string | null; phone: string | null; logo_url: string | null };
   customer: { name: string | null; company: string | null; email: string | null; address: string[] } | null;
 };
@@ -67,6 +72,19 @@ export function readInvoiceView(data: unknown): InvoiceView | null {
       : null;
   const pay = text(v.pay_url);
   const logo = text(business.logo_url);
+  const https = (value: unknown) => {
+    const url = text(value);
+    return url && /^https:\/\//.test(url) ? url : null;
+  };
+  const installments = (Array.isArray(v.installments) ? v.installments : []).flatMap((part) => {
+    const p = object(part);
+    const [amount, paidPart] = [cents(p?.amount_cents), cents(p?.paid_cents)];
+    return p && text(p.label) && text(p.number) && amount !== null && paidPart !== null
+      ? [{ label: p.label as string, number: p.number as string, due_on: text(p.due_on), amount_cents: amount, paid_cents: paidPart, status: text(p.status) ?? "open", pay_url: https(p.pay_url) }]
+      : [];
+  });
+  const place = object(v.installment);
+  const late = object(v.late_fee);
   return {
     number,
     title: text(v.title) ?? "Invoice",
@@ -80,6 +98,12 @@ export function readInvoiceView(data: unknown): InvoiceView | null {
     money,
     terms: text(v.terms),
     pay_url: pay && /^https:\/\//.test(pay) ? pay : null,
+    late_fee: late && (late.kind === "flat" || late.kind === "percent") ? (late as unknown as LateFeePolicy) : null,
+    installments,
+    installment:
+      place && text(place.parent_number) && typeof place.seq === "number" && typeof place.count === "number"
+        ? { parent_number: place.parent_number as string, seq: place.seq, count: place.count }
+        : null,
     business: { name: business.name as string, address: text(business.address), phone: text(business.phone), logo_url: logo && /^https:\/\//.test(logo) ? logo : null },
     customer: customer
       ? {

@@ -6,18 +6,20 @@
 // (payment_record_manual, payment_void_manual) in the member's name; a fee line through fee_invoice (the money power).
 import { z } from "zod";
 import { isStatusOnly } from "@/lib/automation/content";
-import { classify, DbError, ProviderError } from "@/lib/automation/errors";
+import { DbError, ProviderError } from "@/lib/automation/errors";
 import { oneOffAction, oneOffProblem, recipientOf } from "@/lib/automation/one-off";
 import type { Json, TablesUpdate } from "@/lib/database.types";
 import { MAX_VALUE_CENTS, formatMoney, toCents } from "@/lib/money";
 import { PAYMENT_PROVIDERS, PROVIDER_NAMES } from "@/lib/payments/capabilities";
 import { issueInvoiceLink } from "@/lib/payments/invoice-link";
-import { type Coupon, couponApplies, couponCode, couponDiscount, type Discount, invoiceTotals, type Line, type TaxRate } from "@/lib/payments/invoice-math";
+import { type Coupon, couponApplies, couponCode, couponDiscount, type Discount, invoiceTotals, type LateFeePolicy, type Line, type TaxRate } from "@/lib/payments/invoice-math";
 import { paymentProvider, paymentProvidersFor, paymentRegistry } from "@/lib/payments/provider";
+import { issueDate, MAX_INSTALLMENTS, type RepeatRule, splitInstallments, splitProblem } from "@/lib/payments/schedule";
+import { hostInvoice, invoiceMessage, messageValues, planWords } from "@/lib/payments/send";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
-import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, optionalDay, optionalText, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, isDay, optionalDay, optionalText, recordId, requireClientAdmin, requiredText, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 const CREDIT_REPAIR_HOLD = "Credit repair billing is not available yet."; // EN7
@@ -25,6 +27,7 @@ const NO_MONEY = "Only owners, admins and staff with the money permission can se
 const NOT_CONNECTED = "The default payment provider is not connected. Choose one in Settings → Payments.";
 const NO_LINKS = "Connect a payment provider to send a payment link."; // EF35: Manual makes no link
 const NOT_FOUND = "Invoice not found.";
+const PART_OF_PLAN = "This is one payment of an invoice paid in parts. Change, send or void that invoice instead."; // Task 35
 const STAND_IN_LINK = `https://pay.example.test/${"x".repeat(60)}`; // [A] longer than a provider's hosted link (Stripe's is about 45 characters)
 const STAND_IN_INVOICE_LINK = `https://app.example.test/i/${"x".repeat(43)}`; // as long as an /i/ link on a short app address
 
@@ -70,7 +73,7 @@ async function defaultProvider(db: Db, pack: string | null): Promise<Provider | 
 // The invoice as the member's own session reads it: row-level security applies the money rule (EN10), so one the member may not see is
 // "not found".
 const INVOICE_COLUMNS =
-  "id, client_id, contact_id, opportunity_id, number, kind, status, provider, provider_invoice_id, provider_tried_at, total_cents, amount_paid_cents, description, due_on, title, terms, hosted_url, sent_at, deal_fee_id, lines, discount, taxes, tax_inclusive, parent_invoice_id";
+  "id, client_id, contact_id, opportunity_id, number, kind, status, provider, provider_invoice_id, provider_tried_at, total_cents, amount_paid_cents, description, due_on, title, terms, hosted_url, sent_at, deal_fee_id, lines, discount, discount_cents, coupon_id, coupon_code, coupon_cents, taxes, tax_inclusive, parent_invoice_id, split_plan, repeat_plan, installment_of, recurring_invoice_id";
 type InvoiceRow = {
   deal_fee_id: number | null; // the funding fee line it bills (EN191)
   id: number;
@@ -93,10 +96,22 @@ type InvoiceRow = {
   sent_at: string | null;
   lines: Line[]; // Task 34b: empty for an invoice that is one total
   discount: Discount | null;
+  discount_cents: number;
+  coupon_id: number | null;
+  coupon_code: string | null;
+  coupon_cents: number;
   taxes: (TaxRate & { cents: number })[];
   tax_inclusive: boolean;
   parent_invoice_id: number | null; // a late fee's own invoice (Task 34b)
+  split_plan: SplitPlanRow | null; // Task 35: paid in parts (its installments are invoices with installment_of = its id)
+  repeat_plan: RepeatPlanRow | null; // Task 35: repeats once sent (a recurring_invoices rule)
+  installment_of: number | null; // Task 35: one payment of that invoice
+  recurring_invoice_id: number | null; // Task 35: made by a repeating invoice
 };
+// The plans as the database keeps them (private.invoices_plan_guard checks their shape)
+export type SplitPlanRow = { deposit_bp?: number; count: number; first_due: string; every_days: number };
+export type RepeatPlanRow = { frequency: RepeatRule["frequency"]; interval: number; send_days_before: number; max_count?: number; ends_on?: string };
+const splitOf = (plan: SplitPlanRow) => ({ ...(plan.deposit_bp && { deposit: { percent_bp: plan.deposit_bp } }), count: plan.count, firstDue: plan.first_due, everyDays: plan.every_days });
 async function readInvoice(supabase: Supabase, id: number): Promise<InvoiceRow> {
   const { data, error } = await supabase.from("invoices").select(INVOICE_COLUMNS).eq("id", id).maybeSingle();
   if (error) throw dbFailure(error, "read the invoice");
@@ -210,6 +225,42 @@ const lineSchema = z.object({
   price,
   taxable: z.boolean(),
 });
+// Task 35: how it is paid. One payment; split into payments (an optional deposit percent, then a number of payments, the first due date
+// and the days between); or repeat (every N weeks, months, years or days, an end by count or date, sent N days before each due date).
+const whole = (min: number, max: number, message: string) =>
+  z.union([z.string(), z.number()]).transform((value, ctx) => {
+    const text = String(value).trim();
+    if (!/^\d{1,4}$/.test(text) || Number(text) < min || Number(text) > max) ctx.issues.push({ code: "custom", message, input: value });
+    return Number(text);
+  });
+const planSchema = z.discriminatedUnion(
+  "kind",
+  [
+    z.object({ kind: z.literal("one") }),
+    z.object({
+      kind: z.literal("split"),
+      deposit: z.string().trim().max(10), // a percent, or blank for no deposit
+      count: whole(1, MAX_INSTALLMENTS - 1, `Enter 1 to ${MAX_INSTALLMENTS - 1} payments`),
+      first_due: z.string().trim().refine((t) => isDay(t), "Choose the first due date"),
+      every_days: whole(1, 365, "Enter 1 to 365 days"),
+    }),
+    z.object({
+      kind: z.literal("repeat"),
+      frequency: z.enum(["weekly", "monthly", "yearly", "every_n_days"], "Choose how often"),
+      interval: whole(1, 365, "Enter 1 to 365"),
+      ends: z.enum(["never", "after", "on"], "Choose when it ends"),
+      max_count: z.string().trim().max(5),
+      ends_on: z.string().trim().max(10),
+      send_days_before: whole(0, 60, "Enter 0 to 60 days"),
+    }),
+  ],
+  "Choose how it is paid",
+);
+export type PlanInput =
+  | { kind: "one" }
+  | { kind: "split"; deposit: string; count: string; first_due: string; every_days: string }
+  | { kind: "repeat"; frequency: RepeatRule["frequency"]; interval: string; ends: "never" | "after" | "on"; max_count: string; ends_on: string; send_days_before: string };
+
 const draftSchema = z
   .object({
     client_id: recordId(),
@@ -225,6 +276,7 @@ const draftSchema = z
     due_on: optionalDay,
     title: requiredText("Enter a title", 60),
     terms: optionalText(2000),
+    plan: planSchema.optional(),
   })
   .transform((data, ctx) => {
     // "10" or "12.5" percent is 1000 or 1250 basis points (two decimals at most, read as cents are); an amount is dollars
@@ -253,10 +305,11 @@ export type InvoiceDraftInput = {
   due_on: string;
   title: string;
   terms?: string;
+  plan?: PlanInput;
 };
 
-const COUPON_COLUMNS = "id, code, kind, value, active, starts_on, ends_on, max_redemptions, limit_per_contact";
-type CouponRow = Coupon & { id: number; code: string };
+const COUPON_COLUMNS = "id, code, kind, value, active, starts_on, ends_on, max_redemptions, limit_per_contact, duration, duration_months";
+type CouponRow = Coupon & { id: number; code: string; duration: "once" | "forever" | "months"; duration_months: number | null };
 const COUPON_NOT_FOUND = "No coupon has that code.";
 const COUPON_CANNOT = "This coupon cannot be used now: it is off, out of date, or used up.";
 
@@ -283,8 +336,11 @@ async function couponUses(supabase: Supabase, couponId: number, contactId: numbe
   return { redemptions: await count(false), contactRedemptions: await count(true) };
 }
 
+/** A coupon as the editor shows it; duration: how long it lasts on a repeating invoice (Task 35). */
+export type CouponFacts = { id: number; code: string; kind: "percent" | "fixed"; value: number; duration: "once" | "forever" | "months"; duration_months: number | null };
+
 /** "Apply" in the editor: the coupon behind a typed code, when it can be used for this contact today (the client's local day). */
-export async function checkCoupon(input: { client_id: number; contact_id: number; code: string; invoice_id?: number | null }): Promise<ActionResult<{ id: number; code: string; kind: "percent" | "fixed"; value: number }>> {
+export async function checkCoupon(input: { client_id: number; contact_id: number; code: string; invoice_id?: number | null }): Promise<ActionResult<CouponFacts>> {
   return attempt(async () => {
     const { data, supabase } = await begin(z.object({ client_id: recordId(), contact_id: recordId(), code: z.string().max(40), invoice_id: recordId().nullish() }), input);
     const client = await clientRow(supabase, data.client_id);
@@ -292,7 +348,7 @@ export async function checkCoupon(input: { client_id: number; contact_id: number
     const coupon = await findCoupon(supabase, data.client_id, data.code);
     const uses = await couponUses(supabase, coupon.id, data.contact_id, data.invoice_id ?? null);
     if (!couponApplies(coupon, { today: localDate(new Date(), client.timezone), ...uses })) throw invalid({ coupon_code: COUPON_CANNOT });
-    return { ok: true, data: { id: coupon.id, code: coupon.code, kind: coupon.kind, value: coupon.value } };
+    return { ok: true, data: { id: coupon.id, code: coupon.code, kind: coupon.kind, value: coupon.value, duration: coupon.duration, duration_months: coupon.duration_months } };
   });
 }
 
@@ -302,6 +358,8 @@ export type EditorOptions = {
   dueDays: number;
   title: string;
   terms: string | null;
+  lateFee: LateFeePolicy | null; // Task 35 (34b carry): the policy the editor says the customer is told
+  timezone: string; // the client's, for the plan's dates
 };
 
 /** What the invoice editor offers when it opens: the client's tax rates, saved items and invoice defaults (members who reach the
@@ -312,7 +370,7 @@ export async function invoiceEditorOptions(input: { client_id: number }): Promis
     const client = await clientRow(supabase, data.client_id);
     await requireMoney(supabase, data.client_id, client.pack_key);
     const [settings, items] = await Promise.all([
-      supabase.from("payment_settings").select("tax_rates, invoice_due_days, invoice_title, invoice_terms").eq("client_id", data.client_id).maybeSingle(),
+      supabase.from("payment_settings").select("tax_rates, invoice_due_days, invoice_title, invoice_terms, late_fee").eq("client_id", data.client_id).maybeSingle(),
       supabase.from("invoice_items").select("id, name, unit_cents, taxable").eq("client_id", data.client_id).order("name").limit(500),
     ]);
     if (settings.error) throw dbFailure(settings.error, "read the payment settings");
@@ -325,6 +383,8 @@ export async function invoiceEditorOptions(input: { client_id: number }): Promis
         dueDays: settings.data?.invoice_due_days ?? 30,
         title: settings.data?.invoice_title ?? "Invoice",
         terms: settings.data?.invoice_terms ?? null,
+        lateFee: (settings.data?.late_fee as LateFeePolicy | null) ?? null,
+        timezone: client.timezone,
       },
     };
   });
@@ -377,6 +437,7 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
     const before = data.invoice_id ? await readInvoice(supabase, data.invoice_id) : null;
     if (before) {
       if (before.client_id !== data.client_id || before.contact_id !== data.contact_id || before.kind !== "invoice") throw fail(NOT_FOUND);
+      if (before.installment_of) throw fail(PART_OF_PLAN);
       if (before.status !== "draft") throw fail("Only a draft can be changed. Copy this invoice to make a new draft.");
       if (before.provider_invoice_id || before.provider_tried_at)
         throw fail(`${PROVIDER_NAMES[before.provider as keyof typeof PROVIDER_NAMES] ?? "The provider"} may already have this invoice, so it cannot be changed. Remove it and make a new one.`);
@@ -413,12 +474,15 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
     const kept = coupon && held.includes(coupon.id) ? coupon : null;
     let money = moneyColumns(lines, data.discount, kept, rates, data.tax_inclusive);
     const db = scopedDb(createAdminSupabase(), data.client_id);
-    const due = data.due_on ?? addDays(localDate(new Date(), client.timezone), settings?.invoice_due_days ?? 30);
+    const typedDue = data.due_on ?? addDays(localDate(new Date(), client.timezone), settings?.invoice_due_days ?? 30);
+    // Task 35: how it is paid (a split invoice has no due date of its own: each payment has one)
+    const plans = planColumns(data.plan, money0(lines, data.discount, coupon, rates, data.tax_inclusive), before, typedDue);
+    const due = plans.split_plan ? null : typedDue;
     let id: number;
     let number: string;
     if (before) {
       const { data: rows, error } = await db
-        .update("invoices", { ...money.columns, due_on: due, title: data.title, terms: data.terms ?? null })
+        .update("invoices", { ...money.columns, ...plans, due_on: due, title: data.title, terms: data.terms ?? null })
         .eq("id", before.id)
         .eq("status", "draft")
         .is("provider_tried_at", null)
@@ -438,6 +502,7 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
       const { data: row, error } = await db
         .insert("invoices", {
           ...money.columns,
+          ...plans,
           contact_id: data.contact_id,
           opportunity_id: data.opportunity_id ?? null,
           provider: provider.key,
@@ -476,6 +541,38 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
   });
 }
 
+// The plan columns from the editor's "How it is paid" (Task 35), checked: a split into 2 to 24 payments of at least $0.01 each; a repeat
+// whose end is after its second invoice. A late fee or a repeating invoice's own invoice is one payment; a fee invoice is never repeated.
+function planColumns(plan: z.output<typeof planSchema> | undefined, totalCents: number, before: InvoiceRow | null, dueOn: string): { split_plan: SplitPlanRow | null; repeat_plan: RepeatPlanRow | null } {
+  if (!plan || plan.kind === "one") return { split_plan: null, repeat_plan: null };
+  if (before?.parent_invoice_id || before?.recurring_invoice_id) throw invalid({ plan: "A late fee, or an invoice a repeating invoice made, is paid in one payment." });
+  if (plan.kind === "split") {
+    let bp: number | undefined;
+    if (plan.deposit) {
+      const typed = toCents(plan.deposit.replace(/%$/, "").trim());
+      if (typed === null || typed < 1 || typed > 9900) throw invalid({ "plan.deposit": "Enter a deposit from 0.01% to 99%, or clear it" });
+      bp = typed;
+    }
+    const split = { ...(bp && { deposit_bp: bp }), count: plan.count, first_due: plan.first_due, every_days: plan.every_days };
+    const problem = splitProblem(totalCents, splitOf(split));
+    if (problem) throw invalid({ plan: problem });
+    return { split_plan: split, repeat_plan: null };
+  }
+  if (before?.deal_fee_id) throw invalid({ plan: "A fee invoice is not repeated." });
+  let max: number | undefined;
+  let endsOn: string | undefined;
+  const second = issueDate({ frequency: plan.frequency, interval: plan.interval, anchor: dueOn }, 1);
+  if (plan.ends === "after") {
+    max = /^\d{1,3}$/.test(plan.max_count) ? Number(plan.max_count) : 0;
+    if (max < 2 || max > 120) throw invalid({ "plan.max_count": "Enter 2 to 120 invoices" });
+  } else if (plan.ends === "on") {
+    if (!isDay(plan.ends_on)) throw invalid({ "plan.ends_on": "Choose the last day" });
+    if (plan.ends_on < second) throw invalid({ "plan.ends_on": `Choose a day on or after ${second}, when the second invoice is due` });
+    endsOn = plan.ends_on;
+  }
+  return { split_plan: null, repeat_plan: { frequency: plan.frequency, interval: plan.interval, send_days_before: plan.send_days_before, ...(max && { max_count: max }), ...(endsOn && { ends_on: endsOn }) } };
+}
+
 const money0 = (lines: Line[], discount: Discount | null, coupon: CouponRow | null, rates: TaxRate[], inclusive: boolean) =>
   invoiceTotals({ lines, discount, coupon: coupon ? couponDiscount(coupon) : null, taxes: rates, taxInclusive: inclusive }).total;
 
@@ -495,6 +592,7 @@ export async function copyInvoice(input: { invoice_id: number }): Promise<Action
     const client = await clientRow(supabase, invoice.client_id);
     await requireMoney(supabase, invoice.client_id, client.pack_key);
     if (invoice.kind !== "invoice") throw fail("Only an invoice can be copied.");
+    if (invoice.installment_of) throw fail(PART_OF_PLAN);
     // EN191 (review I1): a fee's invoice is copied through fee_invoice, so the copy bills the same fee line and its payment marks the fee
     // paid; fee_invoice allows it only once the fee's own invoice is void (never two live invoices for one fee)
     if (invoice.deal_fee_id) {
@@ -545,8 +643,15 @@ export async function removeDraftInvoice(input: { invoice_id: number }): Promise
     if (invoice.status !== "draft") throw fail("Only a draft can be removed. Void an invoice that was sent.");
     if (invoice.deal_fee_id) throw fail(FEE_DRAFT); // EN191 (review I1): the fee keeps a true record; invoice_remove_draft refuses it too
     if (invoice.parent_invoice_id) throw fail(LATE_FEE_DRAFT); // Task 34b review I-2: removed, the next run would make it again
+    if (invoice.installment_of) throw fail(PART_OF_PLAN);
     const db = scopedDb(createAdminSupabase(), invoice.client_id);
     if (invoice.provider_invoice_id) await voidAtProvider(db, invoice);
+    // Task 35: a split draft's installments made at the provider are voided there first (they go with it); a repeat never started goes too
+    for (const part of invoice.split_plan ? await installmentsOf(supabase, invoice.id) : []) if (part.provider_invoice_id) await voidAtProvider(db, part);
+    if (invoice.repeat_plan) {
+      const { error: ruleError } = await db.delete("recurring_invoices").eq("source_invoice_id", invoice.id).eq("active", false);
+      if (ruleError) throw dbFailure(ruleError, "remove the draft");
+    }
     // ponytail: a draft whose provider call was cut off before Stripe answered (provider_tried_at, no id) may have an unsent invoice at
     // Stripe that nobody holds the page of; it is left there (Stripe never emails it: auto_advance is off)
     const { error } = await db.rpc("invoice_remove_draft", { p_invoice_id: invoice.id, p_actor: userId });
@@ -566,8 +671,17 @@ export async function voidInvoice(input: { invoice_id: number }): Promise<Action
     if (invoice.status === "void") return { ok: true, data: { id: invoice.id } };
     if (invoice.amount_paid_cents > 0) throw fail("This invoice has a payment on it, so it cannot be voided. Remove or refund the payment first.");
     if (!["draft", "open"].includes(invoice.status)) throw fail("This invoice is paid or closed.");
+    if (invoice.installment_of) throw fail(PART_OF_PLAN); // Task 35: the plan is voided whole, never one payment of it
     const db = scopedDb(createAdminSupabase(), invoice.client_id);
     if (invoice.provider_invoice_id) await voidAtProvider(db, invoice);
+    // Task 35: a split invoice's payments are voided first, at the provider and here (none has a payment: the parent's amount paid is theirs)
+    for (const part of invoice.split_plan ? await installmentsOf(supabase, invoice.id) : []) {
+      if (part.status === "void") continue;
+      if (part.provider_invoice_id) await voidAtProvider(db, part);
+      const { data: done, error: partError } = await db.rpc("invoice_void", { p_invoice_id: part.id, p_actor: userId });
+      if (partError) throw dbFailure(partError, "void the invoice");
+      if (!done) throw fail("One of its payments has a payment on it, so it cannot be voided. Remove or refund the payment first.");
+    }
     const { data: voided, error } = await db.rpc("invoice_void", { p_invoice_id: invoice.id, p_actor: userId });
     if (error) throw dbFailure(error, "void the invoice");
     if (!voided) {
@@ -603,6 +717,7 @@ async function voidAtProvider(db: Db, invoice: InvoiceRow) {
 // ---------------------------------------------------------------- sending an invoice (#3, #5)
 
 const sendSchema = z.object({ invoice_id: recordId(), channel: z.enum(["sms", "email"], "Choose text or email"), request_id: z.uuid("Open the form again") });
+const PLAN_BY_EMAIL = "A payment plan or a repeating invoice of this client is sent by email."; // the funding offer policy: never by text
 
 /**
  * "Send" and "Send again": the customer's /i/ link by text or email through the send gate (Task 38's one-off path). A draft is first made
@@ -610,6 +725,10 @@ const sendSchema = z.object({ invoice_id: recordId(), channel: z.enum(["sms", "e
  * sent_at is set the first time (invoice.sent). The link is the invoice's one link, so sending again sends the same link. The message is
  * checked (copy rules, placeholders, content gate, length, sender) before any provider call; a refusal after it leaves the invoice as it
  * was. A funding client's stored copy leaves out the amount (EN10); every stored copy masks the link (EN14).
+ * Task 35: a split draft is first split into its installments (invoice_installments_make, in the member's name), each made at the provider
+ * (its own Pay button on every provider); the message names the plan and links the parent's page, which lists them; once it went, each
+ * installment is opened and counted as sent (its own reminder), then the parent. A repeating draft's rule is kept (off) before the message
+ * and turned on once it went. A funding client's plan goes by email only (the funding offer policy).
  */
 export async function sendInvoice(input: { invoice_id: number; channel: "sms" | "email"; request_id: string }): Promise<ActionResult<{ message_id: number; status: string }>> {
   return attempt(async () => {
@@ -618,11 +737,13 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
     const client = await clientRow(supabase, invoice.client_id);
     await requireMoney(supabase, invoice.client_id, client.pack_key);
     if (invoice.kind !== "invoice") throw fail("Only an invoice can be sent from here.");
+    if (invoice.installment_of) throw fail(PART_OF_PLAN);
     if (!["draft", "open", "partially_paid"].includes(invoice.status)) throw fail("This invoice is paid or closed.");
     if (invoice.contact_id === null) throw fail("This invoice has no contact to send it to.");
+    const statusOnly = isStatusOnly(client.pack_key);
+    if (statusOnly && data.channel === "sms" && (invoice.split_plan || invoice.repeat_plan)) throw fail(PLAN_BY_EMAIL);
     const to = await recipientOf(supabase, invoice.contact_id);
     const db = scopedDb(createAdminSupabase(), invoice.client_id);
-    const statusOnly = isStatusOnly(client.pack_key);
 
     // a draft not yet at a provider is made there first (on the default provider at the time of sending; nothing reached one before)
     const toHost = invoice.status === "draft" && !invoice.provider_invoice_id;
@@ -632,16 +753,21 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
       if (invoice.provider_tried_at && provider.key !== invoice.provider)
         throw fail(`This draft was started on ${PROVIDER_NAMES[invoice.provider as keyof typeof PROVIDER_NAMES] ?? "another provider"}. Remove it and make a new one.`);
     }
-    const payable = toHost ? provider!.key !== "manual" : !!invoice.hosted_url;
-    const message = { ...invoiceMessage(invoice, data.channel, payable), requestId: data.request_id, userId };
-    const problem = oneOffProblem(db, to, { ...message, values: messageValues(invoice, STAND_IN_INVOICE_LINK) });
+    // the plan in words on its first send (sent again, the page shows what is left of it)
+    const parts = invoice.split_plan && toHost ? splitInstallments(invoice.total_cents, splitOf(invoice.split_plan)) : null;
+    const plan = parts ? planWords(parts.length, parts[0]!) : undefined;
+    const payable = toHost ? provider!.key !== "manual" : invoice.split_plan ? (await installmentsOf(supabase, invoice.id)).some((part) => part.hosted_url) : !!invoice.hosted_url;
+    const message = { ...invoiceMessage(invoice, data.channel, payable, plan), requestId: data.request_id, userId };
+    const problem = oneOffProblem(db, to, { ...message, values: messageValues(invoice, STAND_IN_INVOICE_LINK, plan) });
     if (problem) return problem;
     if (toHost) {
       if (provider!.key !== invoice.provider) {
         const { error } = await db.update("invoices", { provider: provider!.key }).eq("id", invoice.id).eq("status", "draft").is("provider_tried_at", null);
         if (error) throw dbFailure(error, "save the invoice");
       }
-      if (provider!.key !== "manual") await hostInvoice(db, invoice, provider!, to.contact);
+      if (invoice.split_plan) await makeInstallments(supabase, db, invoice, provider!, to.contact);
+      else if (provider!.key !== "manual") await hostInvoice(db, invoice, provider!, to.contact);
+      if (invoice.repeat_plan) await keepRepeat(supabase, db, invoice, userId);
     }
 
     let link: string;
@@ -653,119 +779,167 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
     }
     const sent = await oneOffAction(db, to, {
       ...message,
-      values: messageValues(invoice, link),
+      values: messageValues(invoice, link, plan),
       masked: { link: "[invoice link]", ...(statusOnly && { amount: "[amount]" }) },
     });
     // a message that went (or may have gone: oneOffWords' SEND_UNKNOWN words) opens the invoice and records the first send; a refused one
     // leaves it as it was
     const mayHaveGone = sent.ok || /not known whether/.test(sent.error);
-    if (mayHaveGone) {
-      const now = new Date().toISOString();
-      const opened = await db.update("invoices", { status: "open" }).eq("id", invoice.id).eq("status", "draft");
-      if (opened.error) throw dbFailure(opened.error, "open the invoice");
-      const first = await db.update("invoices", { sent_at: now }).eq("id", invoice.id).is("sent_at", null);
-      if (first.error) throw dbFailure(first.error, "record the send");
-    }
+    if (mayHaveGone) await markSent(db, invoice);
     return sent;
   });
 }
 
-// The message's words. Typed by staff only in `description` (the copy rules run on it for a status-only client).
-function invoiceMessage(invoice: InvoiceRow, channel: "sms" | "email", payable: boolean) {
-  const action = payable ? "View and pay it here" : "View it here";
-  const due = invoice.due_on ? ", due {{event.due}}" : "";
-  const what = invoice.description ? ` for ${invoice.description}` : "";
-  return {
-    channel,
-    subject: `${invoice.title ?? "Invoice"} {{event.number}} from {{business.name}}`,
-    body:
-      channel === "sms"
-        ? `{{business.name}}: invoice {{event.number}}${what}, {{event.amount}}${due}. ${action}: {{event.link}}`
-        : `Hello,
-
-Here is invoice {{event.number}}${what}: {{event.amount}}${due}.
-
-${action}: {{event.link}}
-
-{{business.name}}`,
-  };
+// The invoice opened and its first send recorded (invoice.sent); a split one's installments first (each its own reminder), a repeating
+// one's rule turned on.
+async function markSent(db: Db, invoice: InvoiceRow) {
+  const now = new Date().toISOString();
+  if (invoice.split_plan) await openInstallments(db, invoice.id, now);
+  const opened = await db.update("invoices", { status: "open" }).eq("id", invoice.id).eq("status", "draft");
+  if (opened.error) throw dbFailure(opened.error, "open the invoice");
+  const first = await db.update("invoices", { sent_at: now }).eq("id", invoice.id).is("sent_at", null);
+  if (first.error) throw dbFailure(first.error, "record the send");
+  if (invoice.repeat_plan) await startRepeat(db, invoice.id);
+}
+async function openInstallments(db: Db, parentId: number, now: string) {
+  const opened = await db.update("invoices", { status: "open" }).eq("installment_of", parentId).eq("status", "draft");
+  if (opened.error) throw dbFailure(opened.error, "open the payments");
+  const first = await db.update("invoices", { sent_at: now }).eq("installment_of", parentId).is("sent_at", null);
+  if (first.error) throw dbFailure(first.error, "record the send");
+}
+async function startRepeat(db: Db, invoiceId: number) {
+  const { error } = await db.update("recurring_invoices", { active: true }).eq("source_invoice_id", invoiceId).eq("active", false);
+  if (error) throw dbFailure(error, "start the repeating invoice");
 }
 
-const dueWords = (dueOn: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }).format(new Date(`${dueOn}T00:00:00Z`));
+// ---------------------------------------------------------------- payment plans and repeating invoices (Task 35)
 
-function messageValues(invoice: InvoiceRow, link: string): Record<string, string> {
-  return {
-    number: invoice.number ?? "",
-    amount: formatMoney(Math.max(invoice.total_cents - invoice.amount_paid_cents, 0)),
-    link,
-    ...(invoice.due_on && { due: dueWords(invoice.due_on) }),
-  };
+// A split draft's installments, in order, as the member's session reads them.
+async function installmentsOf(supabase: Supabase, parentId: number): Promise<InvoiceRow[]> {
+  const { data, error } = await supabase.from("invoices").select(INVOICE_COLUMNS).eq("installment_of", parentId).order("installment_seq");
+  if (error) throw dbFailure(error, "read the payments");
+  return (data ?? []) as InvoiceRow[];
 }
 
-// The provider's own hosted invoice for our draft (Task 26): its page becomes the invoice's pay button, its number goes to
-// provider_number (EN169; ours stays the only number). The keys are the row's, and the values are figured from the first try
-// (provider_tried_at, N1), so a repeat makes nothing twice. Review M1: a failure before the provider was called (no connection) leaves the
-// draft as it was; a refusal Stripe will repeat (N1) says so, and the owner removes the draft; anything else (a timeout, our own write after
-// the provider finished) keeps the draft, and sending again finishes it.
-async function hostInvoice(db: Db, invoice: InvoiceRow, provider: Provider, person: { first_name: string | null; last_name: string | null; email: string | null }): Promise<string> {
-  const name = PROVIDER_NAMES[provider.key];
-  let triedAt = invoice.provider_tried_at;
-  if (!triedAt) {
-    triedAt = new Date().toISOString();
-    const { data: marked, error } = await db.update("invoices", { provider_tried_at: triedAt }).eq("id", invoice.id).is("provider_tried_at", null).select("provider_tried_at");
-    if (error) throw dbFailure(error, "save the invoice");
-    if (!marked?.length) throw fail("This invoice changed meanwhile. Reload the page and try again.");
-  }
-  try {
-    const contact = { email: person.email?.trim() || null, name: [person.first_name, person.last_name].filter(Boolean).join(" ").trim() || null };
-    const made = await provider.createInvoice!(
-      { clientId: invoice.client_id, db },
-      { amountCents: invoice.total_cents, description: invoice.description ?? invoice.title ?? "Invoice", dueOn: invoice.due_on, triedAt, contact },
-      `invoice:${invoice.client_id}:${invoice.id}`,
-    );
-    const { error } = await db.update("invoices", { provider_invoice_id: made.providerInvoiceId, hosted_url: made.url, provider_number: made.number || null }).eq("id", invoice.id);
-    if (error) throw new DbError("keep the invoice's page", error.code);
-    return made.url;
-  } catch (failure) {
-    const code = failure instanceof ProviderError ? failure.code : failure instanceof DbError ? "DB" : "UNEXPECTED";
-    console.error("invoice: not hosted", { code, clientId: invoice.client_id, invoiceId: invoice.id });
-    if (code === "CONNECTION_MISSING") {
-      // nothing reached the provider: the draft can still be changed
-      await db.update("invoices", { provider_tried_at: null }).eq("id", invoice.id).eq("provider_tried_at", triedAt).is("provider_invoice_id", null);
-      throw fail(NOT_CONNECTED);
+const SPLIT_REFUSALS = ["Only a draft with a payment plan is split.", "This invoice has a payment on it, so it cannot be split.", "Each payment must be at least $0.01. Use fewer payments."];
+
+// The installments made once (the database works the amounts out and refuses a split that does not add up; a second call answers the same
+// ones), then each made at the provider when it hosts invoices: each has its own key, so a retry makes nothing twice.
+async function makeInstallments(supabase: Supabase, db: Db, parent: InvoiceRow, provider: Provider, person: { first_name: string | null; last_name: string | null; email: string | null }) {
+  const { error } = await supabase.rpc("invoice_installments_make", { p_invoice_id: parent.id });
+  if (error?.code === "22023") throw fail(SPLIT_REFUSALS.find((words) => words === error.message) ?? "This invoice could not be split. Reload the page and try again.");
+  if (error) throw dbFailure(error, "split the invoice");
+  if (provider.key === "manual") return;
+  for (const part of await installmentsOf(supabase, parent.id)) if (!part.provider_invoice_id) await hostInvoice(db, part, provider, person);
+}
+
+// A repeating draft's rule (recurring_invoices), kept off until the first invoice is sent (markSent turns it on): its lines, the money parts
+// worked out as they were, with and without the coupon, and the day the coupon stops (its duration: the first invoice only, some months,
+// or every invoice); the first invoice's due date is its anchor, so the next is the rule's second date. Kept again (the same row) when the
+// draft is sent again after a refusal.
+async function keepRepeat(supabase: Supabase, db: Db, invoice: InvoiceRow, userId: string) {
+  const plan = invoice.repeat_plan!;
+  if (!invoice.due_on || invoice.contact_id === null) throw fail("A repeating invoice needs a due date and a contact.");
+  const rates = invoice.taxes.map(({ label, rate_ppm }) => ({ label, rate_ppm }));
+  const plain = moneyColumns(invoice.lines, invoice.discount, null, rates, invoice.tax_inclusive).columns;
+  let withCoupon: typeof plain | null = null;
+  let couponUntil: string | null = null;
+  if (invoice.coupon_id) {
+    const { data: coupon, error } = await supabase.from("coupons").select(COUPON_COLUMNS).eq("id", invoice.coupon_id).maybeSingle();
+    if (error) throw dbFailure(error, "read the coupon");
+    const row = coupon as CouponRow | null;
+    if (row && row.duration !== "once") {
+      withCoupon = moneyColumns(invoice.lines, invoice.discount, row, rates, invoice.tax_inclusive).columns;
+      couponUntil = row.duration === "forever" ? "infinity" : issueDate({ frequency: "monthly", interval: row.duration_months ?? 1, anchor: invoice.due_on }, 1);
     }
-    if (code === "STRIPE_DEAUTHORIZED" || code === "STRIPE_DISCONNECTING") throw fail(`${name} access was removed. Connect it again on the Connections page, then send the invoice again.`);
-    if (failure instanceof ProviderError && classify(failure, "idempotent_key") === "permanent")
-      throw fail(`${name} refused this invoice. An owner or admin can remove the draft and make a new one.`); // N1
-    throw fail(`${name} may have made this invoice, so it is kept as a draft. Send it again to finish it.`);
   }
+  const parts = (columns: typeof plain) => ({
+    subtotal_cents: columns.subtotal_cents,
+    discount: columns.discount,
+    discount_cents: columns.discount_cents,
+    coupon_cents: columns.coupon_cents,
+    taxes: columns.taxes,
+    tax_cents: columns.tax_cents,
+    total_cents: columns.total_cents,
+  });
+  const rule = { frequency: plan.frequency, interval: plan.interval, anchor: invoice.due_on };
+  const { error } = await db.upsert(
+    "recurring_invoices",
+    {
+      contact_id: invoice.contact_id,
+      source_invoice_id: invoice.id,
+      title: invoice.title,
+      terms: invoice.terms,
+      description: forWords(invoice.lines),
+      lines: invoice.lines,
+      tax_inclusive: invoice.tax_inclusive,
+      money: parts(plain) as NonNullable<Json>,
+      money_coupon: withCoupon ? (parts(withCoupon) as Json) : null,
+      coupon_id: withCoupon ? invoice.coupon_id : null,
+      coupon_code: withCoupon ? invoice.coupon_code : null,
+      coupon_until: couponUntil,
+      frequency: plan.frequency,
+      interval: plan.interval,
+      anchor_on: invoice.due_on,
+      ends_on: plan.ends_on ?? null,
+      max_count: plan.max_count ?? null,
+      issued_count: 1,
+      send_days_before: plan.send_days_before,
+      next_issue_on: issueDate(rule, 1),
+      active: false,
+      created_by: userId,
+    },
+    { onConflict: "client_id,source_invoice_id" },
+  );
+  if (error) throw dbFailure(error, "set the invoice to repeat");
+}
+
+/** "Stop repeating": no more invoices from this repeating invoice (the ones made stay as they are). Any member who reaches the client's
+ *  invoices (the money rule EN10). Audited (audit_money). */
+export async function stopRepeating(input: { recurring_id: number }): Promise<ActionResult<{ id: number }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ recurring_id: recordId() }), input);
+    const { data: rule, error } = await supabase.from("recurring_invoices").select("client_id").eq("id", data.recurring_id).maybeSingle();
+    if (error) throw dbFailure(error, "read the repeating invoice");
+    if (!rule) throw fail("Repeating invoice not found.");
+    await requireMoney(supabase, rule.client_id, await clientPack(supabase, rule.client_id));
+    const { error: stopError } = await scopedDb(createAdminSupabase(), rule.client_id).update("recurring_invoices", { active: false }).eq("id", data.recurring_id);
+    if (stopError) throw dbFailure(stopError, "stop the repeating invoice");
+    return { ok: true, data: { id: data.recurring_id } };
+  });
 }
 
 /** "Mark as sent" (review M5): a Manual draft opened with no message, for an invoice handed over another way (on paper, in person, or to a
  *  contact with no email or phone). Owners and admins (who hold the money power). Its link is made, so "Copy link" works after; sent_at
- *  is set (invoice.sent), so the sweep and the chaser count it from now. */
+ *  is set (invoice.sent), so the sweep and the chaser count it from now. Task 35: a split one is split first; a repeating one starts. */
 export async function markInvoiceSent(input: { invoice_id: number }): Promise<ActionResult<{ id: number }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(z.object({ invoice_id: recordId() }), input);
     const invoice = await readInvoice(supabase, data.invoice_id);
     await requireClientAdmin(supabase, userId, invoice.client_id);
     await requireMoney(supabase, invoice.client_id, await clientPack(supabase, invoice.client_id));
+    if (invoice.installment_of) throw fail(PART_OF_PLAN);
     if (invoice.kind !== "invoice" || invoice.status !== "draft") throw fail("Only a draft invoice can be marked as sent.");
-    if (invoice.provider !== "manual" || invoice.provider_invoice_id || invoice.provider_tried_at) throw fail("Only a Manual invoice can be marked as sent. Send this one instead.");
+    if (invoice.provider !== "manual" || invoice.provider_invoice_id || (invoice.provider_tried_at && !invoice.split_plan)) throw fail("Only a Manual invoice can be marked as sent. Send this one instead.");
     const db = scopedDb(createAdminSupabase(), invoice.client_id);
+    if (invoice.split_plan) await makeInstallments(supabase, db, invoice, paymentProvider("manual")!, { first_name: null, last_name: null, email: null });
+    if (invoice.repeat_plan) await keepRepeat(supabase, db, invoice, userId);
     try {
       await issueInvoiceLink(db, invoice.client_id, invoice.id);
     } catch (error) {
       console.error("invoice: no link", { code: (error as { code?: string }).code ?? (error instanceof Error ? error.message : "UNEXPECTED"), clientId: invoice.client_id });
       throw fail("The invoice link could not be made. Please try again.");
     }
+    const now = new Date().toISOString();
+    if (invoice.split_plan) await openInstallments(db, invoice.id, now);
     const { data: rows, error } = await db
-      .update("invoices", { status: "open", sent_at: new Date().toISOString() })
+      .update("invoices", { status: "open", sent_at: now })
       .eq("id", invoice.id)
       .eq("status", "draft")
       .select("id");
     if (error) throw dbFailure(error, "mark the invoice as sent");
     if (!rows?.length) throw fail("This invoice changed meanwhile. Reload the page and try again.");
+    if (invoice.repeat_plan) await startRepeat(db, invoice.id);
     return { ok: true, data: { id: invoice.id } };
   });
 }
@@ -959,6 +1133,10 @@ export async function recordPayment(input: { invoice_id: number; amount: string;
     if (readError) throw dbFailure(readError, "read the invoice");
     if (!invoice) throw fail(NOT_FOUND);
     if (!["draft", "open", "partially_paid"].includes(invoice.status)) throw fail("This invoice is paid or closed.");
+    // Task 35: a split invoice takes each payment on one of its payments (the database refuses it too)
+    const { count: parts, error: partsError } = await supabase.from("invoices").select("id", { count: "exact", head: true }).eq("installment_of", data.invoice_id);
+    if (partsError) throw dbFailure(partsError, "read the invoice");
+    if (parts) throw fail("This invoice is paid in parts. Record the payment on one of its payments.");
     const due = invoice.total_cents - invoice.amount_paid_cents;
     if (invoice.total_cents > 0 && data.amount > due) throw invalid({ amount: `Enter at most ${formatMoney(due)}, the amount due` });
     const { data: id, error } = await supabase.rpc("payment_record_manual", {
@@ -1135,8 +1313,14 @@ const couponSchema = z
     limit_per_contact: wholeOrBlank(1, 1000, "Enter 1 to 1,000 uses, or leave it blank"),
     starts_on: optionalDay,
     ends_on: optionalDay,
+    // Task 35: on a repeating invoice, the first invoice only, every invoice, or for some months
+    duration: z.enum(["once", "forever", "months"], "Choose how long it lasts").default("once"),
+    duration_months: z.string().trim().max(5).default(""),
   })
   .transform((data, ctx) => {
+    const months = /^\d{1,2}$/.test(data.duration_months) ? Number(data.duration_months) : 0;
+    if (data.duration === "months" && (months < 1 || months > 36))
+      ctx.issues.push({ code: "custom", path: ["duration_months"], message: "Enter 1 to 36 months", input: data.duration_months });
     const code = couponCode(data.code);
     if (!code) ctx.issues.push({ code: "custom", path: ["code"], message: "Use 2 to 30 letters, digits, dashes or underscores, like SAVE5", input: data.code });
     const typed = moneyTyped(data.value);
@@ -1146,7 +1330,7 @@ const couponSchema = z
       ctx.issues.push({ code: "custom", path: ["value"], message: "Enter an amount like 5 or 5.50", input: data.value });
     if (data.starts_on && data.ends_on && data.ends_on < data.starts_on)
       ctx.issues.push({ code: "custom", path: ["ends_on"], message: "Choose an end on or after the start", input: data.ends_on });
-    return { ...data, code: code ?? "", value: typed ?? 0 };
+    return { ...data, code: code ?? "", value: typed ?? 0, duration_months: data.duration === "months" ? months : null };
   });
 export type CouponInput = {
   client_id: number;
@@ -1158,6 +1342,8 @@ export type CouponInput = {
   limit_per_contact: string;
   starts_on: string;
   ends_on: string;
+  duration?: "once" | "forever" | "months";
+  duration_months?: string;
 };
 
 /** A coupon made or changed (owners and admins; the database's own policies refuse staff too). The code is kept in capitals, once per
@@ -1174,6 +1360,8 @@ export async function saveCoupon(input: CouponInput): Promise<ActionResult<{ id:
       limit_per_contact: data.limit_per_contact,
       starts_on: data.starts_on ?? null,
       ends_on: data.ends_on ?? null,
+      duration: data.duration,
+      duration_months: data.duration_months,
     };
     const result = data.coupon_id
       ? await supabase.from("coupons").update(values).eq("id", data.coupon_id).eq("client_id", data.client_id).select("id")

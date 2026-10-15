@@ -770,7 +770,8 @@ test("every pack's templates pass the strict schema and publish checks", () => {
 
 // Task 23 adds the E2 templates to the shared file.
 // Task 83 adds the missed-call template; Task 26 the invoice chaser and the payment receipt (ghl-gaps #8); Task 33 the review reply.
-const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest", "missed_call_text_back", "invoice_chaser", "payment_receipt", "review_reply"];
+// Task 35 adds the invoice reminders, before the chaser.
+const SHARED_KEYS = ["speed_to_lead", "appointment_reminders", "no_show_rebook", "review_request", "daily_digest", "missed_call_text_back", "invoice_reminders", "invoice_chaser", "payment_receipt", "review_reply"];
 // Task 26: the job-estimate base (and the overlays on it) add the payment link when a job is done
 const JOB_ESTIMATE = (key: string) => pack(key).archetype === "job-estimate";
 
@@ -779,7 +780,7 @@ test("every base pack inherits the shared templates; ai-agency adds its two chec
   expect(Object.keys(shared)).toEqual(SHARED_KEYS);
   for (const p of packs) expect(Object.keys(p.workflows ?? {}), p.key).toEqual(expect.arrayContaining(Object.keys(shared)));
   expect(Object.keys(pack("ai-agency").workflows!).sort()).toEqual([...SHARED_KEYS, "agency_a2p_status", "agency_contract_signed", "agency_dunning", "agency_onboarding_checklists", "agency_sales_checklists"].sort());
-  for (const p of packs.filter((x) => x.key !== "ai-agency" && x.key !== "funding")) expect(Object.keys(p.workflows!), p.key).toEqual(JOB_ESTIMATE(p.key) ? [...SHARED_KEYS, "payment_link_on_complete"] : SHARED_KEYS);
+  for (const p of packs.filter((x) => x.key !== "ai-agency" && x.key !== "funding")) expect(Object.keys(p.workflows!), p.key).toEqual(JOB_ESTIMATE(p.key) ? [...SHARED_KEYS, "payment_link_on_complete", "deposit_on_won"] : SHARED_KEYS);
   expect(Object.keys(pack("funding").workflows!)).toEqual([...SHARED_KEYS, "partner_referral_received"]); // Task 94b
   expect(packs.filter((p) => p.workflows?.payment_link_on_complete).map((p) => p.key).sort()).toEqual(["hvac", "job-estimate", "plumbing", "roofing"]);
 });
@@ -1027,7 +1028,7 @@ test("no pack's never list asks the AI to take card numbers", () => {
 // version 6 (version 5 as it was at 27e7d3ff).
 test("every pack carries Task 30's templates as version 4 or later, and every pack has the web_lead tag Speed to lead adds", () => {
   for (const p of packs) {
-    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 8 : p.key === "funding" ? 6 : 5); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64)
+    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 9 : p.key === "funding" ? 7 : 6); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link)
     expect(p.tags, p.key).toContain("web_lead");
   }
 });
@@ -1078,12 +1079,52 @@ test("invoice chaser: texts on days 1, 7 and 14 with email fallbacks, a day-30 c
     "send_sms", "wait 6", "send_sms", "wait 7", "send_sms", "wait 16", "create_task",
   ]); // days 1, 7, 14 and 30 [A]
   for (const node of nodes.filter((n) => n.type === "action" && n.kind === "send_sms")) {
-    expect(node).toMatchObject({ purpose: "transactional", params: { body: expect.stringContaining("{{invoice.pay_link}}"), email_fallback: { subject: expect.stringContaining("{{invoice.number}}"), body: expect.stringContaining("{{invoice.pay_link}}") } } });
+    // Task 35 (the 34b carry): the invoice's own page, with its lines and its Pay button, instead of the provider's pay link
+    expect(node).toMatchObject({ purpose: "transactional", params: { body: expect.stringContaining("{{invoice.link}}"), email_fallback: { subject: expect.stringContaining("{{invoice.number}}"), body: expect.stringContaining("{{invoice.link}}") } } });
+    expect(JSON.stringify(node)).not.toContain("pay_link");
   }
   expect(nodes.at(-1)).toMatchObject({ kind: "create_task", params: { title: "Call about invoice {{invoice.number}}" } });
-  // it sends a pay link, so it needs a payment provider that makes one (the Workflows list says Connect a payment provider until then)
-  expect(t.needs).toEqual(expect.arrayContaining(["sms_provider", "email_provider", "payment_provider"]));
+  // the page works under Manual too, so it needs no payment provider
+  expect(t.needs).toEqual(expect.arrayContaining(["sms_provider", "email_provider"]));
+  expect(t.needs).not.toContain("payment_provider");
   expect(JSON.stringify(t.definition)).not.toMatch(/card|late fee|interest|collections/i);
+});
+
+// Task 35: a reminder 3 days before each sent invoice's due date (each installment its own), by email with the invoice's page; it ends
+// once the invoice is paid or voided, and a reminder whose time already passed is not sent (the chaser takes over after the due date).
+test("invoice reminders: an email 3 days before the due date with the invoice's page, ended by a payment or a void", () => {
+  const t = pack("hvac").workflows!.invoice_reminders!;
+  const parsed = parseDefinition(t.definition, "strict");
+  if (!parsed.ok) throw new Error("invoice_reminders does not parse");
+  expect(publishErrors(parsed.def)).toEqual([]);
+  expect(parsed.def.triggers.map((x) => [x.kind, x.params])).toEqual([["invoice.sent", {}]]);
+  expect(parsed.def.settings).toMatchObject({ subject: "invoice", reentry: "never" });
+  expect(parsed.def.goals.map((g) => g.on)).toEqual(["payment.received", "invoice.voided"]);
+  expect(parsed.def.nodes).toMatchObject([
+    { type: "wait", wait: { kind: "record", field: "invoice.due_on", offset_minutes: -3 * 1_440 }, if_passed: "exit" },
+    { type: "action", kind: "send_email", purpose: "transactional", params: { body: expect.stringContaining("{{invoice.link}}") } },
+  ]);
+  expect(t.needs).toEqual(["email_provider"]);
+  expect(JSON.stringify(t.definition)).not.toMatch(/\$|amount|late fee/i); // EN10: no amount for any client's customer
+});
+
+// Task 35 (CW-1.4): a job won in Sales gets a 30% deposit link by email; once paid, the job goes on the Delivery board as Scheduled; a task
+// follows when nothing is paid in 7 days. Never in the consult packs (credit repair cannot take a fee first; a law firm's retainer is a trust
+// question for counsel), never offered by text.
+test("deposit when a job is won: 30% of the deal's value by email, then the job is Scheduled in Delivery, a task after 7 days without payment", () => {
+  const t = pack("job-estimate").workflows!.deposit_on_won!;
+  const parsed = parseDefinition(t.definition, "strict");
+  if (!parsed.ok) throw new Error("deposit_on_won does not parse");
+  expect(publishErrors(parsed.def)).toEqual([]);
+  expect(parsed.def.triggers.map((x) => [x.kind, x.params])).toEqual([["opportunity.stage_entered", { pipeline_key: "sales", stage_kind: "won" }]]);
+  expect(parsed.def.nodes).toMatchObject([
+    { type: "action", kind: "payment.create_link", params: { amount: { deal_percent_bp: 3000 } } },
+    { type: "action", kind: "send_email", purpose: "transactional", params: { body: expect.stringContaining("{{invoice.pay_link}}") } },
+    { type: "wait", wait: { kind: "event", event: "payment.received", timeout_minutes: 7 * 1_440, on_timeout: [{ kind: "create_task" }, { type: "exit" }] } },
+    { type: "action", kind: "create_deal", params: { pipeline_key: "delivery", stage_key: "scheduled" } },
+  ]);
+  expect(JSON.stringify(t.definition)).not.toContain("send_sms");
+  for (const key of ["consult", "law-firm", "credit-repair", "funding", "b2b"]) expect(pack(key).workflows!.deposit_on_won, key).toBeUndefined();
 });
 
 test("payment receipt: a thank-you email for the invoice when a payment comes in, with no amount", () => {

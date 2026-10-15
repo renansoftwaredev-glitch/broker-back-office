@@ -92,6 +92,11 @@ export const AUDIT_LABELS: Record<string, string> = {
   "money.invoice_items.insert": "Saved an invoice item",
   "money.invoice_items.update": "Changed a saved invoice item",
   "money.invoice_items.delete": "Removed a saved invoice item",
+  // payment plans and repeating invoices (engine Task 35)
+  "invoice.split": "Split an invoice into payments",
+  "money.recurring_invoices.insert": "Set an invoice to repeat",
+  "money.recurring_invoices.update": "Changed a repeating invoice",
+  "money.recurring_invoices.delete": "Removed a repeating invoice",
   // Documents & Contracts (engine Tasks 84a and 84b): ids only
   "signing.sent": "Sent a document for signature",
   "signing.signed": "Document signed",

@@ -1,6 +1,6 @@
 {
   "key": "appointment",
-  "version": 5,
+  "version": 6,
   "name": "Appointment-based business",
   "archetype": "appointment",
   "pipelines": [

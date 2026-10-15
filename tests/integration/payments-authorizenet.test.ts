@@ -456,7 +456,7 @@ test("a funding fee invoiced on Authorize.net is sent with its /i/ link, paid th
   expect(ok(await admin.from("deal_fees").select("status, paid_cents").eq("id", fee).single(), "read the fee")).toEqual({ status: "paid", paid_cents: 100_000 });
 });
 
-test("the invoice chaser runs end to end with Authorize.net as the default: the chase carries the /pay/ link and payment ends it", async () => {
+test("the invoice chaser runs end to end with Authorize.net as the default: the chase's invoice page carries the /pay/ link and payment ends it", async () => {
   const s = await shop("Anet chaser");
   const ana = await contact(s.c);
   const { workflowId } = await publishWorkflow(fx, { id: s.c }, chaser);
@@ -475,7 +475,10 @@ test("the invoice chaser runs end to end with Authorize.net as the default: the 
   for (let i = 0; i < 3; i++) await tick({ providers: { email: email.sender }, log: quiet });
   const mine = () => email.sent.filter((m) => m.to === "ana@example.test");
   expect(mine().map((m) => m.subject)).toEqual([`Invoice ${inv.number} is past due`]);
-  expect(mine()[0]!.body).toContain(link.url);
+  // Task 35 (the 34b carry): the chase links the invoice's own page, whose Pay button is the /pay/ link
+  const page = /\/i\/([A-Za-z0-9_-]{43})/.exec(mine()[0]!.body)?.[1];
+  expect(page).toBeDefined();
+  expect(ok(await admin.rpc("invoice_view", { p_token: page!, p_record: false }), "read the page")).toMatchObject({ pay_url: link.url });
 
   const tx = anet.pay(s.account, link.providerInvoiceId, 50_000);
   expect((await deliver(s.connectionId, anet.notify(s.account, `${P}authcapture.created`, tx.transId))).status).toBe(200);

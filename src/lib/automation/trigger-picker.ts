@@ -40,6 +40,7 @@ const PICKS: Record<string, Pick> = {
   "invoice.paid": { group: "Money", title: "An invoice is paid", does: "An invoice is paid in full", also: "bill" },
   "invoice.overdue": { group: "Money", title: "An invoice is past due", does: "Checked every hour", also: "bill late overdue", top: true },
   "invoice.voided": { group: "Money", title: "An invoice is voided", does: "Here or at the payment provider", also: "bill cancelled" },
+  "invoice.created": { group: "Money", title: "A repeating invoice makes its next one", does: "Trifecta then sends it by email", also: "recurring bill subscription" },
   "agency.payment_failed": { group: "Money", title: "A client's payment to you fails", does: "A client's subscription payment to the agency does not go through", also: "agency subscription" },
   "review.received": { group: "Reviews and connected apps", title: "A new review comes in", does: "A new Google review for this business", also: "google rating", top: true },
   "webhook.received": { group: "Reviews and connected apps", title: "A webhook comes in", does: "Another app sends data to one of this business's webhooks", also: "api integration" },

@@ -40,6 +40,7 @@ export type MockInvoice = {
   amount_paid?: number;
   payments?: { object: "list"; data: { status: string; payment: { type: string; payment_intent: string } }[]; has_more: false };
   form?: Record<string, string>;
+  items?: { description: string | null; amount: number; quantity: number }[]; // Task 35: each invoice item, as sent
 };
 export type MockSession = {
   id: string;
@@ -177,8 +178,12 @@ export async function startStripeMock({ port = 0, key: fixedKey }: { port?: numb
     if (method === "POST" && pathname === "/v1/invoiceitems") {
       const invoice = mine(mock.invoices.get(form.invoice ?? ""), account);
       if (!invoice || invoice.status !== "draft") return ERROR(400, "invalid_request_error", "resource_missing");
-      invoice.amount_due = (invoice.amount_due ?? 0) + Number(form.amount ?? 0);
-      return { status: 200, body: { id: id("ii"), object: "invoiceitem", invoice: invoice.id, amount: Number(form.amount ?? 0) } };
+      // Task 35: an amount, or a quantity times a unit amount (unit_amount_decimal); a negative amount takes money off
+      const quantity = Number(form.quantity ?? 1);
+      const amount = form.amount !== undefined ? Number(form.amount) : Math.round(quantity * Number(form.unit_amount_decimal ?? 0));
+      invoice.amount_due = (invoice.amount_due ?? 0) + amount;
+      (invoice.items ??= []).push({ description: form.description ?? null, amount, quantity });
+      return { status: 200, body: { id: id("ii"), object: "invoiceitem", invoice: invoice.id, amount } };
     }
     if (method === "POST" && (match = /^\/v1\/invoices\/([A-Za-z0-9_]+)\/finalize$/.exec(pathname))) {
       const invoice = mine(mock.invoices.get(match[1]!), account);

@@ -73,9 +73,20 @@ export const stripeProvider: PaymentProvider = {
     const due = input.dueOn ? Math.floor(Date.parse(`${input.dueOn}T23:59:59Z`) / 1000) : null;
     const when = due !== null && due > Date.parse(input.triedAt) / 1000 + 60 ? { due_date: due } : { days_until_due: due === null ? 30 : 1 }; // [A]
     const invoice = await onAccount(() => stripe.invoices.create({ customer, collection_method: "send_invoice", ...when, description: input.description, auto_advance: false }, options("invoice")));
-    await onAccount(() =>
-      stripe.invoiceItems.create({ customer, invoice: invoice.id, amount: input.amountCents, currency: "usd", description: input.description }, options("item")),
-    );
+    // Task 35 (34b carry; Verify first 2026-10-15, https://docs.stripe.com/api/invoiceitems/create): each line as its own item (quantity ×
+    // unit_amount_decimal), the discount and the coupon as items below 0 ("a negative amount will reduce the amount_due"), each tax as an
+    // item; up to 250 items a draft. They add up to our total, or the one item with the total goes as before (its key unchanged).
+    const items = input.items?.length && input.items.reduce((sum, item) => sum + item.amountCents, 0) === input.amountCents ? input.items : null;
+    if (items) {
+      for (const [n, item] of items.entries()) {
+        const amount = item.quantity && item.unitCents !== undefined ? { quantity: item.quantity, unit_amount_decimal: Stripe.Decimal.from(item.unitCents) } : { amount: item.amountCents };
+        await onAccount(() => stripe.invoiceItems.create({ customer, invoice: invoice.id, currency: "usd", description: item.description, ...amount }, options(`item:${n}`)));
+      }
+    } else {
+      await onAccount(() =>
+        stripe.invoiceItems.create({ customer, invoice: invoice.id, amount: input.amountCents, currency: "usd", description: input.description }, options("item")),
+      );
+    }
     const final = await onAccount(() => stripe.invoices.finalizeInvoice(invoice.id!, {}, options("finalize")));
     if (!final.hosted_invoice_url) throw new ProviderError("STRIPE_NO_PAY_LINK", null, true, null);
     return { providerInvoiceId: invoice.id!, url: final.hosted_invoice_url, number: final.number ?? "" };

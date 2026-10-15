@@ -14,7 +14,7 @@ import { stripSensitive } from "@/lib/funding/sensitive";
 import { formatMoney } from "@/lib/money";
 import { CAPABILITIES, isPaymentProvider } from "@/lib/payments/capabilities";
 import { type PayContext, paymentRegistry } from "@/lib/payments/provider";
-import type { PayAmount } from "@/lib/payments/spec";
+import { type PayAmount, percentOf } from "@/lib/payments/spec";
 import { newLinkToken } from "@/lib/proposals/token";
 import { missingPrefill, prefillValues } from "@/lib/signing/fields";
 import { businessEmail, sendSigningRequest } from "@/lib/signing/mail";
@@ -387,7 +387,14 @@ const createLink: Executor = async (ctx, node, key, step) => {
   const { amount, description } = node.params as { amount: PayAmount; description: string };
   const invoice = amount === "invoice_total" ? await loadInvoice(ctx.db, ctx.run) : null;
   const deal = amount === "invoice_total" ? null : await runDeal(ctx);
-  const cents = typeof amount === "object" ? amount.cents : amount === "invoice_total" ? (invoice?.total_cents ?? 0) : (deal?.value_cents ?? 0);
+  const cents =
+    typeof amount === "object"
+      ? "deal_percent_bp" in amount
+        ? percentOf(deal?.value_cents ?? 0, amount.deal_percent_bp) // Task 35: a deposit, a percent of the deal's value
+        : amount.cents
+      : amount === "invoice_total"
+        ? (invoice?.total_cents ?? 0)
+        : (deal?.value_cents ?? 0);
   if (cents <= 0) throw new ProviderError("NO_AMOUNT", 400, false, null);
   const provider = await payProvider(ctx, step);
   let contact: { email: string | null; name: string | null } = { email: null, name: null };

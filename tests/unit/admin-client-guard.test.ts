@@ -233,6 +233,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/lib/automation/run.ts: rpc engine_due_alerts", // the daily alert's workflows across clients (Task 21)
   "src/lib/automation/run.ts: rpc engine_fire_schedules",
   "src/lib/automation/run.ts: rpc engine_match_round",
+  "src/lib/automation/run.ts: rpc invoice_send_claim", // repeating invoices to send across clients (Task 35; the CTE claim, a lease each)
   "src/lib/automation/run.ts: rpc signing_bulk_claim", // the bulk sends' items due across clients (Task 87; the CTE claim, a lease each)
   "src/lib/automation/run.ts: rpc signing_due_reminders", // the signing reminders due across clients (Task 84b; claimed once each)
   "src/lib/connectors/stripe/platform.ts: from proposals", // the proposal by the id on Trifecta's own payment link (Task 25)

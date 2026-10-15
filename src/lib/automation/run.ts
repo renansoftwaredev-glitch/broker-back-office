@@ -4,7 +4,7 @@
 // a step, and no step function stays open across a provider call. A round that claims, starts and polls nothing ends the tick.
 // Not "server-only": the route and the integration tests import it. Service-role access is through scopedDb, one per run's or polled
 // connection's client, except the cross-client claim functions (ruling 53: engine_match_round, engine_fire_schedules, engine_claim_polls,
-// engine_claim, engine_due_alerts, signing_due_reminders, engine_claim_client_messages, signing_bulk_claim) and the read of the run's
+// engine_claim, engine_due_alerts, signing_due_reminders, engine_claim_client_messages, signing_bulk_claim, invoice_send_claim) and the read of the run's
 // client's own row by its id
 // (tests/unit/admin-client-guard.test.ts pins this list).
 import type Anthropic from "@anthropic-ai/sdk";
@@ -22,6 +22,7 @@ import { appUrl } from "@/lib/app-url";
 import { emailSenderFor } from "@/lib/connectors/email";
 import { remindSigner, sendBulkItem } from "@/lib/signing/mail";
 import { sendClientMessage } from "@/lib/connectors/client-messages";
+import { sendIssuedInvoice } from "@/lib/payments/send";
 import { type SafePost, safePost } from "./net";
 import { POLL_BATCH, POLL_MIN_BUDGET_MS, pollSpec } from "./polls";
 import { publishErrors, RUN_CHECKS } from "./publish-check";
@@ -39,6 +40,8 @@ const CLIENT_MESSAGE_TRIES = 5; // [A] claims of one message that end with no ou
 const REMINDER_MS = 1_000; // the budget one reminder is given [A]: a tick claims no more than its time left allows
 export const BULK_BATCH = 20; // bulk-send items claimed per tick [A] (Task 87)
 const BULK_MS = 1_000; // the budget one bulk-send item is given [A]
+export const INVOICE_SEND_BATCH = 10; // repeating invoices sent per tick [A] (Task 35)
+const INVOICE_SEND_TRIES = 3; // [A] claims of one invoice that end with no outcome before its owners are told to send it
 
 // The senders. Each connector task defines the interface it first needs: EmailSender lives in src/lib/connectors/email.ts (Task 21),
 // SmsSender in src/lib/connectors/sms.ts (Task 27). A sender given here (tests) replaces the client's own.
@@ -193,6 +196,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
   if (Date.now() < deadline) await clientMessages();
   if (Date.now() < deadline) await reminders();
   if (Date.now() < deadline) await bulkSends();
+  if (Date.now() < deadline) await invoiceSends();
   if (alertEmails) await alerts(alertEmails);
   return totals;
 
@@ -282,6 +286,39 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
         if (mail && !mail.sent) log.error("engine: a bulk-send email did not go", { code: mail.code, ...ids });
       } catch (error) {
         log.error("engine: a bulk-send item failed", { code: failureCode(error), ...ids });
+      }
+    }
+  }
+
+  // Repeating invoices (Task 35): the next invoices private.recurring_invoice_sweep made, claimed across clients with a 2-minute lease each
+  // (invoice_send_claim), then each sent by email through its client's own scoped client (sendIssuedInvoice: its provider's page first, then
+  // the message through the send gate). Sent, it leaves the queue; held by a closed day, it waits until it may go; refused (no email, no
+  // consent, no provider), or still unsent after INVOICE_SEND_TRIES claims, its owners and admins are told to send it themselves. One
+  // invoice never fails the tick; logs are codes and ids.
+  async function invoiceSends() {
+    let due: { client_id: number; invoice_id: number; tries: number }[];
+    try {
+      due = await rows(admin.rpc("invoice_send_claim", { p_limit: INVOICE_SEND_BATCH }), "claim the invoices to send");
+    } catch (error) {
+      return log.error("engine: invoices to send could not be claimed", { code: failureCode(error) });
+    }
+    for (const row of due) {
+      if (Date.now() >= deadline) break; // the rest wait for their lease to run out
+      const db = scopedDb(admin, row.client_id);
+      const ids = { clientId: row.client_id, invoiceId: row.invoice_id };
+      const done = async (failed: boolean, retryAt?: string) => {
+        const { error } = await db.rpc("invoice_send_done", { p_invoice_id: row.invoice_id, p_failed: failed, p_retry_at: (retryAt ?? null) as string });
+        if (error) log.error("engine: an invoice send was not recorded", { code: `DB_${error.code}`, ...ids });
+      };
+      try {
+        const client = await once(clients, row.client_id, () => readClient(admin, db, row.client_id));
+        const facts = { name: client.name, timezone: client.timezone, booking_url: client.bookingUrl, review_url: client.reviewUrl, pack_key: client.packKey, demo: client.demo };
+        const sent = await sendIssuedInvoice(db, row.invoice_id, { ...facts, location: client.location, settings: client.settings, statusOnly: isStatusOnly(client.packKey) }, { payments: providers.payments, email: providers.email });
+        if (sent.outcome === "failed") log.error("engine: a repeating invoice was not sent", { code: sent.code, ...ids });
+        await done(sent.outcome === "failed", sent.outcome === "held" ? sent.until : undefined);
+      } catch (error) {
+        log.error("engine: a repeating invoice send stopped", { code: failureCode(error), ...ids });
+        if (row.tries >= INVOICE_SEND_TRIES) await done(true);
       }
     }
   }

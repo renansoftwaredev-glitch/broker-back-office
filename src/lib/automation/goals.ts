@@ -45,6 +45,18 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     when: "When an invoice is past due",
     rest: ", send a reminder at once, after 6 days and after 13 days, then give your team a call task.",
   },
+  invoice_reminders: {
+    goal: "Get paid",
+    title: "Remind before the due date",
+    when: "When an invoice is sent",
+    rest: ", email the customer 3 days before it is due, with its page to pay it.",
+  },
+  deposit_on_won: {
+    goal: "Get paid",
+    title: "Take a deposit when a job is won",
+    when: "When a job is won in Sales",
+    rest: ", email a link for a 30% deposit and, once it is paid, put the job on the Delivery board.",
+  },
   payment_receipt: {
     goal: "Get paid",
     title: "Thank every payment",

@@ -114,9 +114,10 @@ test("a poll saves its outcome through the scoped client of its connection's cli
       args: { p_client_id: 7, p_connection_id: 41, p_lock: LOCK, p_next_poll_at: "2026-10-12T06:01:00.000Z", p_cursor: "c-1", p_error_code: null },
     },
   ]);
-  // the cross-client calls are the claims only (the signing reminders' too, Task 84b; the client messages', Task 72; the bulk sends', Task 87)
+  // the cross-client calls are the claims only (the signing reminders' too, Task 84b; the client messages', Task 72; the bulk sends', Task 87;
+  // the repeating invoices', Task 35)
   expect([...new Set(rpcs.map((r) => r.name))].sort()).toEqual([
-    "engine_claim", "engine_claim_client_messages", "engine_claim_polls", "engine_fire_schedules", "engine_match_round", "engine_poll_done", "signing_bulk_claim", "signing_due_reminders",
+    "engine_claim", "engine_claim_client_messages", "engine_claim_polls", "engine_fire_schedules", "engine_match_round", "engine_poll_done", "invoice_send_claim", "signing_bulk_claim", "signing_due_reminders",
   ]);
 });
 
