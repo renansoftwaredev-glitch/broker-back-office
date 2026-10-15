@@ -30,13 +30,16 @@ const isA2pStatus = (value: string): value is A2pStatus => (A2P_STATUSES as read
 
 // The newest invite link of a provider (Task 69) in words, in the client's zone; a cancelled one says nothing (the card then offers a new one).
 type InviteRow = { id: number; created_at: string; expires_at: string; used_at: string | null; revoked_at: string | null; account_ref: string | null };
-function inviteView(row: InviteRow | undefined, timeZone: string): InviteView | undefined {
+// connected: the provider's connection is connected now, so an invite with no account noted (a rare failed note, review M2) still says so.
+function inviteView(row: InviteRow | undefined, timeZone: string, connected: boolean): InviteView | undefined {
   if (!row || row.revoked_at) return undefined;
   const day = (iso: string) => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone }).format(new Date(iso));
   if (row.used_at) {
     const line = row.account_ref
       ? `Connected through the invite on ${day(row.used_at)} (${row.account_ref}).`
-      : `The invite was opened on ${day(row.used_at)} but did not connect. Send a new one.`;
+      : connected
+        ? `Connected through the invite on ${day(row.used_at)}.`
+        : `The invite was opened on ${day(row.used_at)} but did not connect. Send a new one.`;
     return { id: row.id, line, open: false };
   }
   if (Date.parse(row.expires_at) <= Date.now()) return { id: row.id, line: `The invite sent on ${day(row.created_at)} ran out without being used.`, open: false };
@@ -174,7 +177,7 @@ export default async function ConnectionsPage({ params, searchParams }: PageProp
   const google = connectionRows.find((c) => c.provider === "google");
   const lastBooking = row(booking, "load the last Calendly booking")?.created_at;
   const inviteRows = rows(invites, "load the invite links");
-  const latestInvite = (provider: string) => inviteView(inviteRows.find((i) => i.provider === provider), client.timezone);
+  const latestInvite = (provider: string) => inviteView(inviteRows.find((i) => i.provider === provider), client.timezone, connectionRows.some((c) => c.provider === provider && c.status === "connected"));
   const chosen = rows(locations, "load the Business Profile locations").map((l) => ({
     ref: l.location_ref,
     title: l.title,

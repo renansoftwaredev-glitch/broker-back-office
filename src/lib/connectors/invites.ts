@@ -7,7 +7,7 @@ import { hookBlocked, hookRefused } from "@/lib/automation/webhooks";
 import type { Database } from "@/lib/database.types";
 import { isLinkToken, tokenHash } from "@/lib/proposals/token";
 import { exchangeGoogleCode, googleAuthUrl } from "@/lib/connectors/google/oauth";
-import { GOOGLE_SCOPE_KEYS, GOOGLE_SCOPES, knownScopes } from "@/lib/connectors/google/spec";
+import { GOOGLE_CONNECT_SCOPES, GOOGLE_SCOPES, knownScopes } from "@/lib/connectors/google/spec";
 import { deauthorizeStripe, exchangeStripeCode, stripeAuthorizeUrl } from "@/lib/connectors/stripe/connect";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 
@@ -18,7 +18,7 @@ import type { ScopedDb } from "@/lib/sync/scoped-db";
 // exactly as the owner's own callback does: both call storeGoogleConnection or storeStripeConnection below. A later OAuth connector adds
 // its entry to INVITE_STARTERS and its redirect to its provider's settings.
 
-/** The words every dead link shows: unknown, used, cancelled, expired, or a state that does not finish. */
+/** The words every dead link shows: unknown, used, cancelled or expired. */
 export const INVITE_GONE = "This link is no longer active. Ask for a new one.";
 export const invitePath = (token: string): string => `/c/${token}`;
 export const inviteCallbackPath = (provider: string): string => `/c/callback/${provider}`;
@@ -28,13 +28,18 @@ export const INVITE_HEADERS = { "Cache-Control": "no-store", "X-Robots-Tag": "no
 export const inviteText = (status: number, words: string, extra: Record<string, string> = {}): Response =>
   new Response(words, { status, headers: { ...INVITE_HEADERS, ...extra, "Content-Type": "text/plain; charset=utf-8" } });
 export const inviteTooMany = (): Response => inviteText(429, "Too many tries. Wait a minute, then open the link again.", { "Retry-After": "60" });
-export const inviteFailed = (): Response => inviteText(500, "Something went wrong. Please try again.");
 export function inviteRedirect(to: string | URL): Response {
   const response = Response.redirect(to, 303);
   const headers = new Headers(response.headers);
   for (const [name, value] of Object.entries(INVITE_HEADERS)) headers.set(name, value);
   return new Response(null, { status: 303, headers });
 }
+/** What /c/done says (its page words each one); with no result it is the dead link's 404. */
+export const INVITE_RESULTS = ["connected", "cancelled", "failed", "scopes", "retry", "unavailable"] as const;
+export type InviteResult = (typeof INVITE_RESULTS)[number];
+/** A 303 to the branded /c/done page, from a /c/ route: the result (for the provider when it is known), or the dead link's page. */
+export const inviteDone = (request: Request, result?: InviteResult, provider?: InviteProvider): Response =>
+  inviteRedirect(new URL(result ? `/c/done?result=${result}${provider ? `&provider=${provider}` : ""}` : "/c/done", request.url));
 /** A code for a log line: a provider's or the database's code, APP_URL_MISSING, or UNEXPECTED; never a message with data in it. */
 export const failureCode = (error: unknown): string =>
   error instanceof ProviderError ? error.code : error instanceof DbError ? `DB_${error.code ?? "unknown"}` : error instanceof Error && error.message === "APP_URL_MISSING" ? error.message : "UNEXPECTED";
@@ -56,9 +61,9 @@ export type InviteStarter = {
 export const INVITE_STARTERS = {
   google: {
     label: "Google",
-    uses: "send email from your Gmail, add events to your Google Calendar and manage your Google Business Profile",
-    // everything the Google connectors use today: Gmail and Calendar (the card's Connect) and the Business Profile (Task 31)
-    scopes: [...GOOGLE_SCOPE_KEYS],
+    uses: "send email from your Gmail and add events to your Google Calendar",
+    // exactly what the Google card's own Connect asks for (review I2); the Business Profile keeps its own Connect until Google approves it
+    scopes: [...GOOGLE_CONNECT_SCOPES],
     start: async ({ scopes, state, redirectUri }) =>
       googleAuthUrl(state, scopes.flatMap((key) => (Object.hasOwn(GOOGLE_SCOPES, key) ? [GOOGLE_SCOPES[key as keyof typeof GOOGLE_SCOPES]] : [])), redirectUri),
     async finish({ db, client, code, redirectUri, scopes }) {

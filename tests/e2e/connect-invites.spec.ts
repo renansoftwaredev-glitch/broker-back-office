@@ -78,8 +78,8 @@ test.describe.serial("connect invites", () => {
         const opened = await phone.goto(link);
         expect(opened!.status()).toBe(200);
         expect(opened!.headers()["x-robots-tag"]).toContain("noindex");
-        await expect(phone.getByRole("heading", { level: 1 })).toHaveText(`Connect ${CLIENT}'s Google`);
-        await expect(phone.getByText("This lets Trifecta send email from your Gmail, add events to your Google Calendar and manage your Google Business Profile.")).toBeVisible();
+        await expect(phone.getByRole("heading", { level: 1 })).toHaveText(`Connect Google for ${CLIENT}`);
+        await expect(phone.getByText("This lets Trifecta send email from your Gmail and add events to your Google Calendar.")).toBeVisible();
         await expect(phone.getByRole("main").getByRole("button")).toHaveCount(1); // the dev overlay's own button sits outside main
         await expect(phone.getByText(ownerEmail)).toHaveCount(0);
         await expect(phone).toHaveTitle("Connect your account");
@@ -108,6 +108,16 @@ test.describe.serial("connect invites", () => {
         await expect(phone.getByText("Ask for a new one.")).toBeVisible();
         await axe(phone);
         await shot(phone, "invite-gone-375");
+
+        // what the client reads when a try did not connect: the same link works again (review I1, I3)
+        await phone.goto("/c/done?result=retry&provider=google");
+        await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Google is not connected");
+        await expect(phone.getByText(/^This try took too long or was started again somewhere else\./)).toBeVisible();
+        await axe(phone);
+        await shot(phone, "invite-retry-375");
+        await phone.goto("/c/done?result=scopes&provider=google");
+        await expect(phone.getByRole("heading", { level: 1 })).toHaveText("Google was not allowed to do anything");
+        await shot(phone, "invite-scopes-375");
       } finally {
         await client.close();
       }

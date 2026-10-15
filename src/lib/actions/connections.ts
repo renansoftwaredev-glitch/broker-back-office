@@ -407,7 +407,8 @@ export async function createConnectInvite(input: { client_id: number; provider: 
     const issued = await clientDb(data.client_id).rpc("connect_invite_issue_token", { p_invite_id: id, p_token_sha256: hash });
     if (issued.error) {
       console.error("connect invite: token not issued", { code: `DB_${issued.error.code ?? "unknown"}`, clientId: data.client_id });
-      const { error: offError } = await supabase.rpc("connect_invite_revoke", { p_id: id });
+      // through the service role (review M6): a member session that just lost its MFA cannot leave a link nobody saw on the card
+      const { error: offError } = await clientDb(data.client_id).update("connect_invites", { revoked_at: new Date().toISOString() }).eq("id", id).is("revoked_at", null);
       if (offError) throw dbFailure(offError, "cancel the unfinished invite");
       throw fail(NO_LINK);
     }

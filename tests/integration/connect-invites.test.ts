@@ -82,6 +82,16 @@ const connectionOf = async (clientId: number, provider = "google") =>
 const inviteStates = (clientId: number) =>
   (superuserQuery(`select count(*)::int as n from private.oauth_states where client_id = ${Number(clientId)} and invite_id is not null`)[0] as { n: number }).n;
 const GONE = "This link is no longer active. Ask for a new one.";
+// A dead link's button: the branded dead-link page (review M3)
+function expectDeadStart(response: Response) {
+  privateHeaders(response);
+  expect(whereTo(response)).toBe("/c/done");
+}
+// A state that does not finish at a provider that takes invites: the branded "try once more" page, the link maybe still open (review I3)
+function expectRetry(response: Response, provider = "google") {
+  privateHeaders(response);
+  expect(whereTo(response)).toBe(`/c/done?result=retry&provider=${provider}`);
+}
 async function expectGone(response: Response) {
   expect(response.status).toBe(404);
   privateHeaders(response);
@@ -139,7 +149,7 @@ test("the invite flow stores the refresh token for the invite's client and marks
     client_id: GOOGLE_ID,
     redirect_uri: `${APP}/c/callback/google`,
     response_type: "code",
-    scope: `${GOOGLE_SCOPES.gmail} ${GOOGLE_SCOPES.calendar} ${GOOGLE_SCOPES.gbp} openid email`,
+    scope: `${GOOGLE_SCOPES.gmail} ${GOOGLE_SCOPES.calendar} openid email`, // what the card's own Connect asks for (review I2)
     access_type: "offline",
     prompt: "consent",
   });
@@ -152,7 +162,7 @@ test("the invite flow stores the refresh token for the invite's client and marks
   expect(await connectionOf(c)).toEqual({
     status: "connected",
     account_ref: google.accountEmail,
-    scopes: [GOOGLE_SCOPES.gmail, GOOGLE_SCOPES.calendar, GOOGLE_SCOPES.gbp],
+    scopes: [GOOGLE_SCOPES.gmail, GOOGLE_SCOPES.calendar],
     connected_by: null, // no member connected it: the client did, through the invite
     vault_secret_name: `conn_google_${c}`,
   });
@@ -168,9 +178,9 @@ test("the invite flow stores the refresh token for the invite's client and marks
     { action: "connection.connected_by_invite", after: { provider: "google" } },
   ]);
 
-  // the link works once: its page's button now answers 404, and a reload of the callback stores nothing more
-  await expectGone(await start(token));
-  await expectGone(await back("google", `code=again&state=${asked.state}`));
+  // the link works once: its page's button now leads to the dead-link page, and a reload of the callback stores nothing more
+  expectDeadStart(await start(token));
+  expectRetry(await back("google", `code=again&state=${asked.state}`));
   expect(google.tokenRequests.filter((r) => r.grant_type === "authorization_code")).toHaveLength(1);
 });
 
@@ -181,17 +191,17 @@ test("an expired, used or revoked invite answers 404 and stores nothing", async 
   const [first] = await inviteRow(c);
   session.client = owner.client;
   expect(await revokeConnectInvite({ id: first!.id })).toEqual({ ok: true, data: { id: first!.id } });
-  await expectGone(await start(revoked));
+  expectDeadStart(await start(revoked));
   // replaced: a second invite cancels the first link
   const older = await inviteLink(c);
   const newer = await inviteLink(c);
-  await expectGone(await start(older));
+  expectDeadStart(await start(older));
   // expired: past its 7 days
   superuserExec(`update public.connect_invites set expires_at = now() - interval '1 second' where client_id = ${c}`);
-  await expectGone(await start(newer));
+  expectDeadStart(await start(newer));
   // never made, or not a token at all
-  await expectGone(await start(randomBytes(32).toString("base64url")));
-  await expectGone(await start("not-a-token"));
+  expectDeadStart(await start(randomBytes(32).toString("base64url")));
+  expectDeadStart(await start("not-a-token"));
   expect(inviteStates(c)).toBe(0);
   expect(await connectionOf(c)).toBeNull();
 });
@@ -202,18 +212,21 @@ test("the callback refuses a state made for another invite, a member's state, or
   const authUrl = whereTo(await start(token));
   const query = await onGooglesPage(authUrl);
   // a state that no invite made
-  await expectGone(await back("google", `code=x&state=${randomBytes(32).toString("base64url")}`));
+  expectRetry(await back("google", `code=x&state=${randomBytes(32).toString("base64url")}`));
   // the state of a member's own Connect Google (Task 20): never usable without that member's session
   session.client = owner.client;
   const { data: memberState } = await owner.client.rpc("oauth_state_create", { p_client_id: c, p_provider: "google", p_scopes: ["gmail"] });
-  await expectGone(await back("google", `code=x&state=${memberState}`));
+  expectRetry(await back("google", `code=x&state=${memberState}`));
   expect(fx.oauthStates(owner.id)).toBe(1); // the member's state is left as it was
-  // the Google invite's state brought to Stripe's callback: nothing is stored
-  await expectGone(await back("stripe", query));
-  expect(await connectionOf(c)).toBeNull();
+  // the Google invite's state brought to Stripe's callback: not taken, nothing stored (review M1)
+  expectRetry(await back("stripe", query), "stripe");
   expect(await connectionOf(c, "stripe")).toBeNull();
-  // an unknown provider
+  // an unknown provider, or a state of the wrong shape: the plain 404
   await expectGone(await back("twilio", query));
+  await expectGone(await back("google", "code=x&state=short"));
+  expect(await connectionOf(c)).toBeNull();
+  // the state was left for its own provider, so Google's callback still connects
+  expect(whereTo(await back("google", query))).toBe("/c/done?result=connected&provider=google");
 });
 
 test("a Cancel on Google's page connects nothing and leaves the invite open for another try", async () => {
@@ -226,6 +239,32 @@ test("a Cancel on Google's page connects nothing and leaves the invite open for 
   expect((await inviteRow(c))[0]!.used_at).toBeNull();
   google.consent = "allow";
   expect(whereTo(await back("google", await onGooglesPage(whereTo(await start(token)))))).toBe("/c/done?result=connected&provider=google");
+});
+
+test("a try that did not connect opens the invite again: every permission unticked, then a second try connects", async () => {
+  const c = await client("Invite unticked");
+  const token = await inviteLink(c);
+  google.newAccount(); // an account that never allowed this app anything (include_granted_scopes adds nothing)
+  google.grant = []; // the person unticks every box on Google's page and presses Allow
+  const refused = await back("google", await onGooglesPage(whereTo(await start(token))));
+  expect(whereTo(refused)).toBe("/c/done?result=scopes&provider=google");
+  expect(await connectionOf(c)).toBeNull();
+  const [row] = await inviteRow(c);
+  expect(row!.used_at).toBeNull(); // the same link works again
+  expect(logged).toContainEqual(["connect invite: not connected", { code: "GOOGLE_SCOPES_REFUSED", clientId: c }]);
+  google.grant = null;
+  expect(whereTo(await back("google", await onGooglesPage(whereTo(await start(token)))))).toBe("/c/done?result=connected&provider=google");
+  expect((await inviteRow(c)).filter((i) => i.used_at === null && i.revoked_at === null)).toHaveLength(0);
+});
+
+test("a state past its 10 minutes sends the client to try once more, and the invite stays open", async () => {
+  const c = await client("Invite slow");
+  const token = await inviteLink(c);
+  const query = await onGooglesPage(whereTo(await start(token)));
+  superuserExec(`update private.oauth_states set expires_at = now() - interval '1 second' where client_id = ${c} and invite_id is not null`);
+  expectRetry(await back("google", query));
+  expect((await inviteRow(c))[0]!.used_at).toBeNull();
+  expect(await connectionOf(c)).toBeNull();
 });
 
 test("a Stripe invite keeps only the account id, and is refused for a funding or credit-repair client", async () => {

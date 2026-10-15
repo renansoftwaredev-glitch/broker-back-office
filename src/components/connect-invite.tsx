@@ -85,7 +85,7 @@ export function ConnectInvite({ clientId, provider, label, invite }: { clientId:
         </div>
       )}
       <FormError id={`${id}-error`} message={error} />
-      <p role="status" className="min-h-5 text-sm">
+      <p role="status" className="text-sm">
         {status}
       </p>
     </form>

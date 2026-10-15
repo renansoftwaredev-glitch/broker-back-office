@@ -22,7 +22,7 @@ export default async function ConnectInvitePage({ params }: PageProps<"/c/[token
   const starter = INVITE_STARTERS[invite.provider];
   return (
     <>
-      <InviteHeading title={`Connect ${invite.business}'s ${starter.label}`} text={`This lets Trifecta ${starter.uses}.`} />
+      <InviteHeading title={`Connect ${starter.label} for ${invite.business}`} text={`This lets Trifecta ${starter.uses}.`} />
       <form method="post" action={`${invitePath(token)}/start`}>
         <button type="submit" className={buttonVariants({ size: "lg" }) + " min-h-11 w-full px-5 text-base"}>
           Continue to {starter.label}
