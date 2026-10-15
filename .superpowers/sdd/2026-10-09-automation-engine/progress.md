@@ -1229,3 +1229,4 @@ Design audit (EN225) DONE: design/audit-2026-10-15/audit.md (121 shots; non-work
 Task 36: fix round 2 DONE (5412db0d; int 605, e2e 10/10; no migration). Scoped re-review 2 dispatched.
 Task 91: implementer DONE_WITH_CONCERNS (3ef2440a…2010b21b; task-91-report.md; test:db 5874, unit 5200, int 619, whole e2e 376/376 on run 2). Review dispatched.
 Task 36: re-review 2 Approved (task-36-re-review-2.md). Task 36: complete (feat/lane2e pushed at 5412db0d). Carry → next payments task: reuse an invoice's hosted_url instead of making a second payment_link. Merge 36 (8 commits; migrations 113101, 131633 re-stamped after feat's newest; seed:packs; add estimate.accepted scoring) after Task 91 completes.
+Task 37: brief written; implementer dispatched (lane 2).
