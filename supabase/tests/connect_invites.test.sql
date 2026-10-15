@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(69);
+select plan(73);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -249,6 +249,27 @@ update connect_invites set revoked_at = null where id = (select i3 from fx);
 update clients set deleted_at = now(), deleted_from_status = status, status = 'archived' where id = (select a from fx);
 set local role service_role;
 select is((select count(*) from connect_invite_resolve(sha256('t3'::bytea))), 0::bigint, 'an invite of a client in Deleted resolves to nothing');
+reset role;
+
+-- a Cancel while the client's try is in flight (the state taken, no account yet) holds, and the reopen after a failed try refuses it (re-review N1)
+insert into connect_invites (client_id, provider, scopes, token_sha256, expires_at, used_at)
+  values ((select a2 from fx), 'google', '{gmail}', sha256('t5'::bytea), now() + interval '1 day', now());
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
+select lives_ok($$select connect_invite_revoke((select id from connect_invites where token_sha256 = sha256('t5'::bytea)))$$,
+  'the owner cancels an invite whose try is in flight');
+reset role;
+select ok((select revoked_at is not null from connect_invites where token_sha256 = sha256('t5'::bytea)), 'and it is cancelled');
+set local role service_role;
+select is(connect_invite_reopen((select a2 from fx), (select id from connect_invites where token_sha256 = sha256('t5'::bytea))), false,
+  'a try that fails after the Cancel does not open it again');
+-- a used invite past its 7 days is not reopened (re-review N2)
+reset role;
+insert into connect_invites (client_id, provider, scopes, token_sha256, expires_at, used_at)
+  values ((select a2 from fx), 'stripe', '{read_write}', sha256('t6'::bytea), now() - interval '1 second', now() - interval '1 minute');
+set local role service_role;
+select is(connect_invite_reopen((select a2 from fx), (select id from connect_invites where token_sha256 = sha256('t6'::bytea))), false,
+  'a used invite past its 7 days is not reopened');
 reset role;
 
 select * from finish();
