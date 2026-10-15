@@ -1,7 +1,8 @@
 // The engine's poll seam (engine Task 20): a connector that has to ask its provider for changes (a calendar's new bookings, new reviews)
 // registers a PollSpec here; runEngine (run.ts) claims each connection whose poll is due with a 120 s lease (engine_claim_polls), runs the
 // provider's spec for it, and saves the cursor it returns under that lease (engine_poll_done). Task 22 adds Google Calendar's, Task 27 Twilio's
-// daily account check, Task 70 GoHighLevel's inbound texts, Task 31 the Business Profile's (inside Google's, below). Not "server-only": run.ts imports it, and the route and the integration tests import run.ts.
+// daily account check, Task 70 GoHighLevel's inbound texts, Task 31 the Business Profile's (inside Google's, below), Task 48 Calendly's daily webhook check. Not "server-only": run.ts imports it, and the route and the integration tests import run.ts.
+import { calendlyWebhookPoll } from "@/lib/connectors/calendly/client";
 import { ghlSmsInboundPoll } from "@/lib/connectors/ghl-sms/inbound";
 import { googleCalendarPoll } from "@/lib/connectors/google/calendar";
 import { pollReviews } from "@/lib/connectors/google/gbp";
@@ -53,7 +54,7 @@ export const googlePoll: PollSpec = {
   },
 };
 
-export const POLLS: PollSpec[] = [googlePoll, twilioAccountPoll, ghlSmsInboundPoll];
+export const POLLS: PollSpec[] = [googlePoll, twilioAccountPoll, ghlSmsInboundPoll, calendlyWebhookPoll];
 
 // The last one registered for the provider: a test registers its own in front of the real one.
 export const pollSpec = (provider: string): PollSpec | undefined => POLLS.findLast((spec) => spec.provider === provider);

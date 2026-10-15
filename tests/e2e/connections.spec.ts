@@ -329,7 +329,8 @@ test.describe.serial("connections", () => {
       await expect(card).toContainText("Waiting for the first booking.");
       expect(account.webhooks).toHaveLength(1);
       const hook = account.webhooks[0]!.callback_url;
-      expect(hook).toMatch(new RegExp(`^${APP_URL}/api/hooks/calendly/\\d+$`));
+      expect(hook).toMatch(new RegExp(`^${APP_URL}/api/hooks/calendly/[A-Za-z0-9_-]{32}$`)); // a random key, never the connection's number
+      await expect(card).toContainText("Only bookings on the pages of the person who makes the token come in.");
 
       // a wrong signature is refused; Calendly's own signed booking is saved
       const start = Date.now() + 3 * 86_400_000;
@@ -346,7 +347,7 @@ test.describe.serial("connections", () => {
 
       await card.getByRole("button", { name: "Disconnect", exact: true }).click();
       await card.getByRole("button", { name: "Yes, disconnect Calendly", exact: true }).click();
-      await expect(card.getByRole("status").filter({ hasText: "Disconnected. We removed our webhook from Calendly" })).toBeVisible();
+      await expect(card.getByRole("status").filter({ hasText: "Disconnected. We asked Calendly to remove our webhook" })).toBeVisible();
       await expect(card).toContainText("Not connected");
       expect(account.webhooks).toEqual([]);
     } finally {

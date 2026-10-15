@@ -9,11 +9,13 @@ import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 
-// The webhook in one client's own Calendly account (engine Task 48): POST /api/hooks/calendly/<connection id>, the address connect gave
-// the subscription. Outside the proxy's session check (src/proxy.ts): the signature guards it. In order:
+// The webhook in one client's own Calendly account (engine Task 48): POST /api/hooks/calendly/<hook key>, the address connect gave the
+// subscription. The hook key is 24 random bytes kept on the connection (fix round 1, I1), so the address cannot be guessed and pushed into
+// step 1's lockout by someone who only knows the connection's number. Outside the proxy's session check (src/proxy.ts): the signature guards it. In order:
 //   1. an address with too many refused posts this minute answers 503 before anything is read (the Task 45/47 counter);
 //   2. the raw body with a 256 KB cap (413), before anything parses it;
-//   3. the connection by its id, the one cross-client lookup (ruling 53): not a Calendly connection is 404; a client in Deleted is 200 with
+//   3. the connection by its hook key, the one cross-client lookup (ruling 53): a key of the wrong shape or no Calendly connection is 404
+//      (never counted); a client in Deleted is 200 with
 //      nothing written (EN100: Calendly retries a non-2xx for 24 hours, then disables the webhook);
 //   4. Calendly-Webhook-Signature: a header of the wrong shape is 401 before the signing key is read from Vault; then the timestamp within
 //      3 minutes and the HMAC of "t.body" with this connection's own key, compared in constant time (401 otherwise, counted in step 1);
@@ -23,20 +25,20 @@ import { failureCode } from "@/lib/sync/worker";
 export const maxDuration = 20;
 
 const MAX_BODY = 262_144;
-const CONNECTION_ID = /^[1-9][0-9]{0,17}$/;
+const HOOK_KEY = /^[A-Za-z0-9_-]{32}$/;
 const reply = (status: number) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
 
-export async function POST(request: Request, context: RouteContext<"/api/hooks/calendly/[connectionId]">) {
+export async function POST(request: Request, context: RouteContext<"/api/hooks/calendly/[hookKey]">) {
   let clientId: number | undefined;
   try {
-    const { connectionId } = await context.params;
-    const address = `calendly:${connectionId}`;
+    const { hookKey } = await context.params;
+    const address = `calendly:${hookKey}`;
     if (hookBlocked(address)) return new Response(null, { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "60" } });
     const raw = await readEvent(request, MAX_BODY);
     if (raw === null) return reply(413);
-    if (!CONNECTION_ID.test(connectionId)) return reply(404);
+    if (!HOOK_KEY.test(hookKey)) return reply(404);
     const admin = createAdminSupabase();
-    const { data: found, error } = await admin.from("connections").select("client_id, provider, clients(deleted_at)").eq("id", Number(connectionId)).maybeSingle();
+    const { data: found, error } = await admin.from("connections").select("client_id, provider, clients(deleted_at)").eq("hook_key", hookKey).eq("provider", "calendly").maybeSingle();
     if (error) throw new DbError("find the connection", error.code);
     if (!found || found.provider !== "calendly") return reply(404);
     if (found.clients?.deleted_at != null) return reply(200);

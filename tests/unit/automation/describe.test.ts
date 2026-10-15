@@ -97,6 +97,9 @@ const NOT_REASONS: Record<string, string> = {
   // Task 48: Calendly's connect and webhook codes, logged or returned to the route; never a run's reason
   CALENDLY_ANSWER_INVALID: "connectCalendly's log code for an answer that does not read",
   MISSING: "verifyCalendly's code for a missing or misshapen signature header (the route answers 401)",
+  // Task 48 fix round 1 (I2): the daily check's connection codes; the Calendly card words them (CALENDLY_INVALID_WORDS) and no step waits on Calendly
+  CALENDLY_WEBHOOK_DISABLED: "connections.last_error_code from calendlyWebhookPoll; never a run's reason",
+  CALENDLY_TOKEN_REVOKED: "as above",
   // Task 47: Google Ads' column ids in the preset's sample lead (user_column_data); never a run's reason
   FULL_NAME: "a Google Ads column id",
   EMAIL: "as above",

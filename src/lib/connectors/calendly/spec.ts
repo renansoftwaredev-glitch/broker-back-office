@@ -30,9 +30,9 @@ export const calendlyCard: ConnectorCard = {
   does:
     "Brings bookings made on your Calendly pages in as appointments, so your reminder and follow-up workflows run for them. A new invitee becomes a contact. Cancelled and moved bookings follow.",
   outsideWait:
-    "First: webhooks need a paid Calendly plan. In Calendly, open Integrations & apps, then API & webhooks, and make a personal access token.",
+    "First: webhooks need a paid Calendly plan. In Calendly, open Integrations & apps, then API & webhooks, and make a personal access token. Only bookings on the pages of the person who makes the token come in.",
   billedBy: "Calendly bills its own plan. Trifecta charges nothing for this.",
-  afterDisconnect: "Disconnected. We removed our webhook from Calendly and deleted the saved token. To be sure, delete the token in Calendly too.",
+  afterDisconnect: "Disconnected. We asked Calendly to remove our webhook and deleted the saved token. To be sure, delete the token in Calendly too.",
 };
 
 // Funding offer policy and the gate: a booking records no consent, so no workflow texts an invitee until they agree to texts.
@@ -41,4 +41,7 @@ export const CALENDLY_TEXTS = "Invitees get no texts from your workflows until t
 // The card's status for a connection whose webhook Calendly would not add (connectCalendly).
 export const CALENDLY_INVALID_WORDS: Readonly<Record<string, string>> = {
   CALENDLY_WEBHOOK_REFUSED: "Calendly would not add the webhook, so no bookings come in. Webhooks need a paid Calendly plan: check it, then connect again.",
+  // the daily check (fix round 1, I2)
+  CALENDLY_WEBHOOK_DISABLED: "Calendly stopped sending bookings to us. Connect again to turn it back on.",
+  CALENDLY_TOKEN_REVOKED: "Calendly no longer accepts the saved token. Make a new one and connect again.",
 };

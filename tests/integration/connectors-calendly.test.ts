@@ -10,11 +10,11 @@ const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("@/lib/automation/kick", () => ({ kickEngine: vi.fn() }));
 
-import { POST as hook } from "@/app/api/hooks/calendly/[connectionId]/route";
+import { POST as hook } from "@/app/api/hooks/calendly/[hookKey]/route";
 import { connectCalendly, disconnectProvider } from "@/lib/actions/connections";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { kickEngine } from "@/lib/automation/kick";
-import { CALENDLY_EVENTS, calendlyCard } from "@/lib/connectors/calendly/spec";
+import { CALENDLY_EVENTS, CALENDLY_INVALID_WORDS, calendlyCard } from "@/lib/connectors/calendly/spec";
 import { loadAllPacks } from "@/lib/packs/load";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
@@ -46,16 +46,16 @@ const connect = (clientId: number, token: string, member = owner) => {
   return connectCalendly({ client_id: clientId, token });
 };
 const connectionOf = async (clientId: number) =>
-  (await admin.from("connections").select("id, status, account_ref, last_error_code, vault_secret_name").eq("client_id", clientId).eq("provider", "calendly").maybeSingle()).data;
+  (await admin.from("connections").select("id, status, account_ref, last_error_code, vault_secret_name, hook_key, next_poll_at").eq("client_id", clientId).eq("provider", "calendly").maybeSingle()).data;
 const secretOf = async (clientId: number) => (await admin.rpc("connection_secret_read", { p_client_id: clientId, p_name: `conn_calendly_${clientId}` })).data;
 async function shop(name: string) {
   const c = await client(name);
   const account = calendly.addAccount();
   expect(await connect(c, account.token)).toEqual({ ok: true, data: { message: "Calendly connected. New bookings come in within a minute." } });
-  return { c, account, connectionId: (await connectionOf(c))!.id };
+  return { c, account, hookKey: (await connectionOf(c))!.hook_key! };
 }
-const post = (connectionId: number | string, d: { raw: string; headers: Record<string, string> }) =>
-  hook(new Request(`${APP}/api/hooks/calendly/${connectionId}`, { method: "POST", headers: d.headers, body: d.raw }), { params: Promise.resolve({ connectionId: String(connectionId) }) });
+const post = (hookKey: string, d: { raw: string; headers: Record<string, string> }) =>
+  hook(new Request(`${APP}/api/hooks/calendly/${hookKey}`, { method: "POST", headers: d.headers, body: d.raw }), { params: Promise.resolve({ hookKey }) });
 const appointmentsOf = async (clientId: number) =>
   ok(await admin.from("appointments").select("id, contact_id, title, starts_at, ends_at, status, source, external_id").eq("client_id", clientId).order("id"), "read the appointments");
 const runOf = async (workflowId: number) =>
@@ -98,16 +98,21 @@ test("connecting creates one webhook subscription with our signing key", async (
   expect(connection).toMatchObject({ status: "connected", account_ref: s.account.user, last_error_code: null, vault_secret_name: `conn_calendly_${s.c}` });
   expect(s.account.webhooks).toHaveLength(1);
   const w = s.account.webhooks[0]!;
-  expect(w).toMatchObject({ callback_url: `${APP}/api/hooks/calendly/${s.connectionId}`, events: [...CALENDLY_EVENTS], scope: "user", user: s.account.user, organization: s.account.organization });
+  expect(w).toMatchObject({ callback_url: `${APP}/api/hooks/calendly/${s.hookKey}`, events: [...CALENDLY_EVENTS], scope: "user", user: s.account.user, organization: s.account.organization });
   expect(w.signing_key).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  // fix round 1, I1: the address is a random key of 24 bytes, not the connection's number; I2: the daily check is due in about a day
+  expect(s.hookKey).toMatch(/^[A-Za-z0-9_-]{32}$/);
+  expect(Date.parse(connection.next_poll_at!) - Date.now()).toBeGreaterThan(23 * HOUR);
   // the token and our key live in Vault only, never in the row
   expect(JSON.parse((await secretOf(s.c))!)).toEqual({ token: s.account.token, signingKey: w.signing_key, webhook: w.uri });
   expect(JSON.stringify(await admin.from("connections").select("*").eq("client_id", s.c))).not.toContain(s.account.token);
 
-  // connecting again: the old subscription goes first, so there is still one, with a new key
+  // connecting again: one subscription still, with a new key, at the same address (I1: the key is kept)
   expect(await connect(s.c, s.account.token)).toMatchObject({ ok: true });
   expect(s.account.webhooks).toHaveLength(1);
   expect(s.account.webhooks[0]!.signing_key).not.toBe(w.signing_key);
+  expect((await connectionOf(s.c))!.hook_key).toBe(s.hookKey);
+  expect(s.account.webhooks[0]!.callback_url).toBe(`${APP}/api/hooks/calendly/${s.hookKey}`);
 
   // one left behind with our address (a lost answer): Calendly says 409, it is replaced, still one
   const before = s.account.webhooks[0]!;
@@ -141,7 +146,7 @@ test("a signed invitee.created makes a contact and an appointment and starts the
   const start = T0 + 3 * DAY;
   const uri = inviteeUri();
   const d = calendly.deliver(s.account, "invitee.created", { uri, name: "Ana Lopez", email: "Ana@Example.test", text_reminder_number: "+1 312-555-0142", start: iso(start), end: iso(start + HOUR), event_name: "Estimate 123-45-6789" });
-  const response = await post(s.connectionId, d);
+  const response = await post(s.hookKey, d);
   expect(response.status).toBe(200);
   expect(vi.mocked(kickEngine)).toHaveBeenCalledTimes(1);
 
@@ -149,8 +154,9 @@ test("a signed invitee.created makes a contact and an appointment and starts the
   expect(a).toMatchObject({ source: "calendly", external_id: uri, status: "booked", title: expect.not.stringContaining("6789") });
   expect([Date.parse(a!.starts_at), Date.parse(a!.ends_at)]).toEqual([start, start + HOUR]);
   const contact = ok(await admin.from("contacts").select("first_name, last_name, email, phone, source, imported_at").eq("id", a!.contact_id).single(), "read the contact");
-  expect(contact).toEqual({ first_name: "Ana", last_name: "Lopez", email: "Ana@Example.test", phone: "+13125550142", source: "Calendly", imported_at: null });
-  // the number is kept, but no consent is recorded: no workflow texts them until they agree
+  // fix round 1, I3: an invitee with an email is matched and kept by email only; the number typed on the booking page goes nowhere
+  expect(contact).toEqual({ first_name: "Ana", last_name: "Lopez", email: "Ana@Example.test", phone: null, source: "Calendly", imported_at: null });
+  // and no consent is recorded: no workflow texts them until they agree
   expect(ok(await admin.from("consents").select("id").eq("contact_id", a!.contact_id), "read the consents")).toEqual([]);
 
   // the reminders template: the confirmation now, then the wait for the day before
@@ -161,7 +167,7 @@ test("a signed invitee.created makes a contact and an appointment and starts the
 
   // a second booking by the same person finds the contact by email (any case), and changes nothing on it
   const again = calendly.deliver(s.account, "invitee.created", { name: "Someone Else", email: "ana@example.test", start: iso(start + DAY), end: iso(start + DAY + HOUR) });
-  expect((await post(s.connectionId, again)).status).toBe(200);
+  expect((await post(s.hookKey, again)).status).toBe(200);
   const both = await appointmentsOf(s.c);
   expect(both.map((x) => x.contact_id)).toEqual([a!.contact_id, a!.contact_id]);
 });
@@ -172,17 +178,17 @@ test("a cancel cancels the appointment and ends its reminders", async () => {
   const email = fakeEmail();
   const start = minute(Date.now()) + 3 * DAY;
   const uri = inviteeUri();
-  expect((await post(s.connectionId, calendly.deliver(s.account, "invitee.created", { uri, start: iso(start), end: iso(start + HOUR) }))).status).toBe(200);
+  expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.created", { uri, start: iso(start), end: iso(start + HOUR) }))).status).toBe(200);
   await tick({ providers: { email: email.sender } });
   expect(email.sent).toHaveLength(1);
-  expect((await post(s.connectionId, calendly.deliver(s.account, "invitee.canceled", { uri, start: iso(start), end: iso(start + HOUR) }))).status).toBe(200);
+  expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.canceled", { uri, start: iso(start), end: iso(start + HOUR) }))).status).toBe(200);
   expect((await appointmentsOf(s.c)).map((a) => a.status)).toEqual(["cancelled"]);
   await tick({ providers: { email: email.sender } });
   const run = await runOf(workflowId);
   expect([run.status, run.error_code]).toEqual(["exited", "GOAL"]);
   expect(email.sent).toHaveLength(1);
   // a cancel of a booking never seen changes nothing
-  expect((await post(s.connectionId, calendly.deliver(s.account, "invitee.canceled", { start: iso(start), end: iso(start + HOUR) }))).status).toBe(200);
+  expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.canceled", { start: iso(start), end: iso(start + HOUR) }))).status).toBe(200);
   expect(await appointmentsOf(s.c)).toHaveLength(1);
 });
 
@@ -193,16 +199,16 @@ test("a reschedule moves the appointment and its reminders", async () => {
   const T0 = minute(Date.now());
   const start = T0 + 3 * DAY;
   const oldUri = inviteeUri();
-  expect((await post(s.connectionId, calendly.deliver(s.account, "invitee.created", { uri: oldUri, start: iso(start), end: iso(start + HOUR) }))).status).toBe(200);
+  expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.created", { uri: oldUri, start: iso(start), end: iso(start + HOUR) }))).status).toBe(200);
   await tick({ now: () => T0, providers: { email: email.sender } });
   const [before] = await appointmentsOf(s.c);
 
   // Calendly sends both, in no set order: here the cancel (rescheduled) first, which leaves the appointment alone, then the new invitee
   const later = start + DAY;
   const newUri = inviteeUri();
-  expect((await post(s.connectionId, calendly.deliver(s.account, "invitee.canceled", { uri: oldUri, rescheduled: true, start: iso(start), end: iso(start + HOUR) }))).status).toBe(200);
+  expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.canceled", { uri: oldUri, rescheduled: true, start: iso(start), end: iso(start + HOUR) }))).status).toBe(200);
   expect((await appointmentsOf(s.c)).map((a) => a.status)).toEqual(["booked"]);
-  expect((await post(s.connectionId, calendly.deliver(s.account, "invitee.created", { uri: newUri, old_invitee: oldUri, start: iso(later), end: iso(later + HOUR) }))).status).toBe(200);
+  expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.created", { uri: newUri, old_invitee: oldUri, start: iso(later), end: iso(later + HOUR) }))).status).toBe(200);
   const after = await appointmentsOf(s.c);
   expect(after).toHaveLength(1);
   expect(after[0]).toMatchObject({ id: before!.id, status: "booked", external_id: newUri });
@@ -217,8 +223,8 @@ test("a reschedule moves the appointment and its reminders", async () => {
   // the other order: the new invitee first, then the cancel marked rescheduled; still one appointment, at the new time
   const third = inviteeUri();
   const latest = later + DAY;
-  expect((await post(s.connectionId, calendly.deliver(s.account, "invitee.created", { uri: third, old_invitee: newUri, start: iso(latest), end: iso(latest + HOUR) }))).status).toBe(200);
-  expect((await post(s.connectionId, calendly.deliver(s.account, "invitee.canceled", { uri: newUri, rescheduled: true, start: iso(later), end: iso(later + HOUR) }))).status).toBe(200);
+  expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.created", { uri: third, old_invitee: newUri, start: iso(latest), end: iso(latest + HOUR) }))).status).toBe(200);
+  expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.canceled", { uri: newUri, rescheduled: true, start: iso(later), end: iso(later + HOUR) }))).status).toBe(200);
   const last = await appointmentsOf(s.c);
   expect(last.map((a) => [a.id, a.status, a.external_id])).toEqual([[before!.id, "booked", third]]);
 });
@@ -229,24 +235,24 @@ test("a bad signature or a stale timestamp is refused", async () => {
   const booking = { start: iso(start), end: iso(start + HOUR) };
   const now = Math.floor(Date.now() / 1000);
   // another key, a time 4 minutes old, one 4 minutes ahead, no header, a header of the wrong shape, a body changed after signing
-  expect((await post(s.connectionId, calendly.deliver(s.account, "invitee.created", booking, { key: "not-our-key" }))).status).toBe(401);
-  expect((await post(s.connectionId, calendly.deliver(s.account, "invitee.created", booking, { t: now - 240 }))).status).toBe(401);
-  expect((await post(s.connectionId, calendly.deliver(s.account, "invitee.created", booking, { t: now + 240 }))).status).toBe(401);
+  expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.created", booking, { key: "not-our-key" }))).status).toBe(401);
+  expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.created", booking, { t: now - 240 }))).status).toBe(401);
+  expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.created", booking, { t: now + 240 }))).status).toBe(401);
   const good = calendly.deliver(s.account, "invitee.created", booking);
-  expect((await post(s.connectionId, { raw: good.raw, headers: { "content-type": "application/json" } })).status).toBe(401);
-  expect((await post(s.connectionId, { raw: good.raw, headers: { "calendly-webhook-signature": "v1=abc" } })).status).toBe(401);
-  expect((await post(s.connectionId, { raw: good.raw.replace("Kitchen estimate", "Kitchen estimatf"), headers: good.headers })).status).toBe(401);
+  expect((await post(s.hookKey, { raw: good.raw, headers: { "content-type": "application/json" } })).status).toBe(401);
+  expect((await post(s.hookKey, { raw: good.raw, headers: { "calendly-webhook-signature": "v1=abc" } })).status).toBe(401);
+  expect((await post(s.hookKey, { raw: good.raw.replace("Kitchen estimate", "Kitchen estimatf"), headers: good.headers })).status).toBe(401);
   expect(await appointmentsOf(s.c)).toEqual([]);
   // another client's connection: its own key only
   const other = await shop("Calendly other");
-  expect((await post(other.connectionId, good)).status).toBe(401);
+  expect((await post(other.hookKey, good)).status).toBe(401);
   // not a Calendly connection, an id of the wrong shape, a body over the cap
   expect((await post("999999999", good)).status).toBe(404);
   expect((await post("abc", good)).status).toBe(404);
-  expect((await post(s.connectionId, { raw: "x".repeat(300_000), headers: good.headers })).status).toBe(413);
+  expect((await post(s.hookKey, { raw: "x".repeat(300_000), headers: good.headers })).status).toBe(413);
   // a 3-minute-old one is still on time, and only now is anything saved
   const onTime = calendly.deliver(s.account, "invitee.created", booking, { t: now - 170 });
-  expect((await post(s.connectionId, onTime)).status).toBe(200);
+  expect((await post(s.hookKey, onTime)).status).toBe(200);
   expect(await appointmentsOf(s.c)).toHaveLength(1);
 });
 
@@ -254,9 +260,9 @@ test("the same invitee event twice makes one appointment", async () => {
   const s = await shop("Calendly twice");
   const start = minute(Date.now()) + 3 * DAY;
   const d = calendly.deliver(s.account, "invitee.created", { start: iso(start), end: iso(start + HOUR), email: "twice@example.test" });
-  const [first, second] = await Promise.all([post(s.connectionId, d), post(s.connectionId, d)]);
+  const [first, second] = await Promise.all([post(s.hookKey, d), post(s.hookKey, d)]);
   expect([first.status, second.status]).toEqual([200, 200]);
-  expect((await post(s.connectionId, d)).status).toBe(200);
+  expect((await post(s.hookKey, d)).status).toBe(200);
   expect(await appointmentsOf(s.c)).toHaveLength(1);
   expect(ok(await admin.from("contacts").select("id").eq("client_id", s.c), "read the contacts")).toHaveLength(1);
 });
@@ -269,7 +275,7 @@ test("Disconnect removes our webhook at Calendly and deletes the saved token", a
   expect(await connectionOf(s.c)).toBeNull();
   expect(await secretOf(s.c)).toBeNull();
   const start = minute(Date.now()) + DAY;
-  expect((await post(s.connectionId, calendly.deliver(s.account, "invitee.created", { start: iso(start), end: iso(start + HOUR) }, { key: "gone" }))).status).toBe(404);
+  expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.created", { start: iso(start), end: iso(start + HOUR) }, { key: "gone" }))).status).toBe(404);
 });
 
 test("a client in Deleted answers 200 and saves nothing", async () => {
@@ -277,6 +283,88 @@ test("a client in Deleted answers 200 and saves nothing", async () => {
   const start = minute(Date.now()) + DAY;
   const d = calendly.deliver(s.account, "invitee.created", { start: iso(start), end: iso(start + HOUR) });
   ok(await admin.from("clients").update({ deleted_at: new Date().toISOString() }).eq("id", s.c).select("id"), "move the client to Deleted");
-  expect((await post(s.connectionId, d)).status).toBe(200);
+  expect((await post(s.hookKey, d)).status).toBe(200);
   expect(await appointmentsOf(s.c)).toEqual([]);
+});
+
+// Fix round 1, I1: the address cannot be guessed from the connection's number, and only posts to the real address count toward its lockout
+test("the address is a random key: a numeric id is 404 and not counted, and only the real address locks out", async () => {
+  const s = await shop("Calendly address");
+  const { id } = (await connectionOf(s.c))!;
+  const start = minute(Date.now()) + 3 * DAY;
+  const booking = { start: iso(start), end: iso(start + HOUR) };
+  const forged = calendly.deliver(s.account, "invitee.created", booking, { key: "not-ours" });
+  for (let i = 0; i < 130; i++) expect((await post(String(id), forged)).status).toBe(404);
+  expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.created", booking))).status).toBe(200); // not locked by the 404s
+  for (let i = 0; i < 120; i++) expect((await post(s.hookKey, forged)).status).toBe(401);
+  const locked = await post(s.hookKey, calendly.deliver(s.account, "invitee.created", booking));
+  expect([locked.status, locked.headers.get("retry-after")]).toEqual([503, "60"]);
+});
+
+// Fix round 1, I2: the daily check of our webhook. A connection only polls while connected, so each case connects again first.
+test("the daily check marks a webhook Calendly disabled or deleted, and a token it no longer takes", async () => {
+  const s = await shop("Calendly check");
+  const due = async () => ok(await admin.from("connections").update({ next_poll_at: iso(Date.now() - 1_000) }).eq("client_id", s.c).eq("provider", "calendly").select("id"), "make the check due");
+  // all is well: still connected, next check in about a day
+  await due();
+  await tick();
+  expect(await connectionOf(s.c)).toMatchObject({ status: "connected", last_error_code: null });
+  expect(Date.parse((await connectionOf(s.c))!.next_poll_at!) - Date.now()).toBeGreaterThan(23 * HOUR);
+
+  s.account.webhooks[0]!.state = "disabled";
+  await due();
+  await tick();
+  expect(await connectionOf(s.c)).toMatchObject({ status: "invalid", last_error_code: "CALENDLY_WEBHOOK_DISABLED" });
+  expect(CALENDLY_INVALID_WORDS.CALENDLY_WEBHOOK_DISABLED).toBe("Calendly stopped sending bookings to us. Connect again to turn it back on.");
+
+  expect(await connect(s.c, s.account.token)).toMatchObject({ ok: true });
+  s.account.webhooks.splice(0); // deleted in Calendly
+  await due();
+  await tick();
+  expect(await connectionOf(s.c)).toMatchObject({ status: "invalid", last_error_code: "CALENDLY_WEBHOOK_DISABLED" });
+
+  expect(await connect(s.c, s.account.token)).toMatchObject({ ok: true });
+  calendly.accounts.delete(s.account.token); // the token was deleted in Calendly
+  await due();
+  await tick();
+  expect(await connectionOf(s.c)).toMatchObject({ status: "invalid", last_error_code: "CALENDLY_TOKEN_REVOKED" });
+  expect(CALENDLY_INVALID_WORDS.CALENDLY_TOKEN_REVOKED).toBe("Calendly no longer accepts the saved token. Make a new one and connect again.");
+  calendly.accounts.set(s.account.token, s.account);
+});
+
+// Fix round 1, I3: Calendly always gives an email; the number is anyone's typing on a public page, so it never picks the contact
+test("an invitee with an email never lands on another contact by phone", async () => {
+  const s = await shop("Calendly shared phone");
+  const alice = ok(await admin.from("contacts").insert({ client_id: s.c, first_name: "Alice", email: "alice@example.test", phone: "+13125550142" }).select("id").single(), "make Alice").id;
+  const noEmail = ok(await admin.from("contacts").insert({ client_id: s.c, first_name: "Carol", phone: "+13125550199" }).select("id").single(), "make Carol").id;
+  const start = minute(Date.now()) + 3 * DAY;
+  const bob = calendly.deliver(s.account, "invitee.created", { name: "Bob Smith", email: "bob@example.test", text_reminder_number: "+1 312-555-0142", start: iso(start), end: iso(start + HOUR) });
+  expect((await post(s.hookKey, bob)).status).toBe(200);
+  const dave = calendly.deliver(s.account, "invitee.created", { name: "Dave Jones", email: "dave@example.test", text_reminder_number: "+1 312-555-0199", start: iso(start + DAY), end: iso(start + DAY + HOUR) });
+  expect((await post(s.hookKey, dave)).status).toBe(200);
+  const [a, b] = await appointmentsOf(s.c);
+  expect([a!.contact_id, b!.contact_id]).not.toContain(alice);
+  expect([a!.contact_id, b!.contact_id]).not.toContain(noEmail);
+  const people = ok(await admin.from("contacts").select("id, first_name, email, phone").eq("client_id", s.c).order("id"), "read the contacts");
+  expect(people).toEqual([
+    { id: alice, first_name: "Alice", email: "alice@example.test", phone: "+13125550142" },
+    { id: noEmail, first_name: "Carol", email: null, phone: "+13125550199" },
+    { id: a!.contact_id, first_name: "Bob", email: "bob@example.test", phone: null },
+    { id: b!.contact_id, first_name: "Dave", email: "dave@example.test", phone: null },
+  ]);
+});
+
+// Fix round 1, M1: the working webhook is removed only after the new one is made and saved
+test("a reconnect that Calendly refuses leaves the working webhook in place", async () => {
+  const s = await shop("Calendly keep");
+  const working = s.account.webhooks[0]!;
+  const free = calendly.addAccount({ paid: false });
+  expect(await connect(s.c, free.token)).toMatchObject({ ok: false });
+  expect(s.account.webhooks).toEqual([working]);
+  expect(await connectionOf(s.c)).toMatchObject({ status: "connected", last_error_code: null }); // still working, so not marked
+  // another paid account: the new webhook is made, and only then is the old one removed
+  const other = calendly.addAccount();
+  expect(await connect(s.c, other.token)).toMatchObject({ ok: true });
+  expect(s.account.webhooks).toEqual([]);
+  expect(other.webhooks.map((w) => w.callback_url)).toEqual([`${APP}/api/hooks/calendly/${s.hookKey}`]);
 });

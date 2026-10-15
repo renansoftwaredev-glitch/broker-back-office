@@ -5,6 +5,7 @@
 //   POST   /webhook_subscriptions                     201 { resource: { uri, callback_url, state, scope, ... } }; 409 when one with this
 //                                                     address exists for the user; 403 for an account on the Free plan
 //   GET    /webhook_subscriptions?organization&user&scope   { collection: [...], pagination }
+//   GET    /webhook_subscriptions/{uuid}              { resource: { ..., state } } (the daily check); 404 when it is not there
 //   DELETE /webhook_subscriptions/{uuid}              204; 404 when it is not there
 // Every call needs "Authorization: Bearer <an account's token>" (401 otherwise). URIs are Calendly's own (https://api.calendly.com/...).
 // `deliver` signs an invitee event the way Calendly does (t.body, HMAC-SHA256, hex) with the subscription's own signing key.
@@ -14,7 +15,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 
 const API = "https://api.calendly.com";
-export type MockSubscription = { uuid: string; uri: string; callback_url: string; events: string[]; scope: string; organization: string; user: string; signing_key: string | null };
+export type MockSubscription = { uuid: string; uri: string; callback_url: string; events: string[]; scope: string; organization: string; user: string; signing_key: string | null; state: "active" | "disabled" };
 export type MockCalendlyAccount = { token: string; user: string; organization: string; paid: boolean; webhooks: MockSubscription[] };
 export type CalendlyMock = {
   url: string;
@@ -67,7 +68,7 @@ export async function startCalendlyMock(opts: { port?: number } = {}): Promise<C
     created_at: "2026-10-15T10:00:00.000000Z",
     updated_at: "2026-10-15T10:00:00.000000Z",
     retry_started_at: null,
-    state: "active",
+    state: w.state,
     events: w.events,
     scope: w.scope,
     organization: w.organization,
@@ -107,6 +108,7 @@ export async function startCalendlyMock(opts: { port?: number } = {}): Promise<C
         organization: account.organization,
         user: account.user,
         signing_key: typeof body.signing_key === "string" ? body.signing_key : null,
+        state: "active",
       };
       account.webhooks.push(w);
       return send(res, 201, { resource: view(w) });
@@ -116,6 +118,10 @@ export async function startCalendlyMock(opts: { port?: number } = {}): Promise<C
       return send(res, 200, { collection: account.webhooks.map(view), pagination: { count: account.webhooks.length, next_page: null, next_page_token: null } });
     }
     const one = /^\/webhook_subscriptions\/([A-Za-z0-9-]+)$/.exec(url.pathname);
+    if (req.method === "GET" && one) {
+      const w = account.webhooks.find((x) => x.uuid === one[1]);
+      return w ? send(res, 200, { resource: view(w) }) : send(res, 404, { title: "Resource Not Found", message: "The server could not find the requested resource." });
+    }
     if (req.method === "DELETE" && one) {
       const at = account.webhooks.findIndex((w) => w.uuid === one[1]);
       if (at < 0) return send(res, 404, { title: "Resource Not Found", message: "The server could not find the requested resource." });

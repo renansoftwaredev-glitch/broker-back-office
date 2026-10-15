@@ -7,6 +7,7 @@ import { DbError, ProviderError } from "@/lib/automation/errors";
 import { appUrl } from "@/lib/app-url";
 import { providerFetch } from "@/lib/connectors/http";
 import { testBase } from "@/lib/connectors/test-override";
+import type { PollSpec } from "@/lib/automation/polls";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { CALENDLY_EVENTS } from "./spec";
 
@@ -75,8 +76,8 @@ export async function removeCalendlyWebhook(token: string, uri: unknown): Promis
   }
 }
 
-/** The address our webhook posts to for this connection. Throws when APP_URL is not set. */
-export const calendlyHookUrl = (connectionId: number) => appUrl(`/api/hooks/calendly/${connectionId}`);
+/** The address our webhook posts to for this connection's hook key (fix round 1, I1). Throws when APP_URL is not set. */
+export const calendlyHookUrl = (hookKey: string) => appUrl(`/api/hooks/calendly/${hookKey}`);
 
 // ---------------------------------------------------------------- what Vault keeps
 
@@ -101,3 +102,33 @@ export async function calendlySecret(db: ScopedDb, clientId: number): Promise<Ca
   if (error) throw new DbError("read the Calendly token", error.code);
   return readCalendlySecret(data);
 }
+
+// ---------------------------------------------------------------- the daily check (fix round 1, I2)
+
+/**
+ * Our webhook as Calendly has it now, once a day (with up to an hour's jitter), as Twilio's daily account check: Calendly disables a
+ * webhook after 24 hours of failed deliveries and tells no one (webhook-errors page), and an owner can delete it or the token in Calendly.
+ * A webhook that is not active or is gone is CALENDLY_WEBHOOK_DISABLED; a token Calendly no longer takes is CALENDLY_TOKEN_REVOKED. Both
+ * are "auth" failures (401), so run.ts marks the connection invalid and the card says what to do. Anything else (Calendly down, a 429)
+ * leaves the connection as it is, and the next check is a day later.
+ */
+export const calendlyWebhookPoll: PollSpec = {
+  provider: "calendly",
+  everyMs: 24 * 3_600_000,
+  jitterMs: 3_600_000,
+  async run({ db, connection }) {
+    const saved = await calendlySecret(db, connection.client_id);
+    const uuid = calendlyUuid(saved?.webhook, "webhook_subscriptions");
+    if (!saved || !uuid) throw new ProviderError("CALENDLY_WEBHOOK_DISABLED", 401, false, null);
+    let state: unknown;
+    try {
+      state = (await resource(await providerFetch("calendly", `${base()}/webhook_subscriptions/${uuid}`, { method: "GET", headers: headers(saved.token) }))).state;
+    } catch (error) {
+      if (error instanceof ProviderError && error.status === 401) throw new ProviderError("CALENDLY_TOKEN_REVOKED", 401, true, null);
+      if (error instanceof ProviderError && error.status === 404) state = "gone";
+      else throw error;
+    }
+    if (state !== "active") throw new ProviderError("CALENDLY_WEBHOOK_DISABLED", 401, true, null);
+    return { cursor: null };
+  },
+};

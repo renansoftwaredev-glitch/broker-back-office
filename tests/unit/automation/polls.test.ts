@@ -46,6 +46,7 @@ const connection = (): Tables<"connections"> => ({
   poll_locked_until: LOCK,
   poll_cursor: "c-0",
   connected_by: null,
+  hook_key: null,
   created_at: "2026-10-12T05:00:00Z",
   updated_at: "2026-10-12T05:00:00Z",
 });

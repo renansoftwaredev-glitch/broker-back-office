@@ -15,8 +15,8 @@ import "server-only";
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import type { PollSpec } from "@/lib/automation/polls";
 import { providerFetch } from "@/lib/connectors/http";
-import { stripSensitive } from "@/lib/funding/sensitive";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
+import { bookingTitle } from "../booking";
 import type { AppointmentUpsert, CalendarProvider } from "../calendar";
 import { googleAccessToken, googleUrl } from "./oauth";
 import { GOOGLE_SCOPES } from "./spec";
@@ -25,7 +25,6 @@ const CALENDAR = "https://www.googleapis.com";
 const EVENTS = "/calendar/v3/calendars/primary/events";
 const PAGE_SIZE = 250; // Google's maxResults default and our page
 const MAX_PAGES = 40; // a hard bound per poll, whatever the deadline: 10,000 events
-const TITLE_MAX = 200; // appointments.title
 
 // ---------------------------------------------------------------- the event id and the cursor
 
@@ -85,7 +84,7 @@ export function mapCalendarEvent(event: unknown, contactsByEmail: ReadonlyMap<st
   const starts = instant(e.start);
   const ends = instant(e.end);
   if (!(starts < ends)) return null; // an all-day event (start.date), a time that does not read, or one that ends before it starts
-  const title = stripSensitive(typeof e.summary === "string" ? e.summary : "").text.trim().slice(0, TITLE_MAX).trim() || "Appointment";
+  const title = bookingTitle(typeof e.summary === "string" ? e.summary : "");
   return {
     external_id: e.id,
     ...(made ? mine : { contact_id: contactId }),

@@ -53,7 +53,7 @@ import { type DomainView, EMAIL_PROVIDER_WORDS, emailSenderChoices, keyWords } f
 import { deauthorizeStripe, stripeAuthorizeUrl, stripeConnectConfigured, stripeRedirectUri } from "@/lib/connectors/stripe/connect";
 import { API_LOGIN_ID, SIGNATURE_KEY, TRANSACTION_KEY } from "@/lib/connectors/authorizenet/spec";
 import { anetConnection, anetCredentials, anetHookUrl, checkKeys, ensureAnetWebhook, removeAnetWebhook, storedKeys } from "@/lib/payments/providers/authorizenet";
-import { addCalendlyWebhook, calendlyHookUrl, calendlyMe, calendlySecret, calendlySecretName, removeCalendlyWebhook } from "@/lib/connectors/calendly/client";
+import { addCalendlyWebhook, calendlyHookUrl, calendlyMe, calendlySecret, calendlySecretName, calendlyWebhookPoll, removeCalendlyWebhook } from "@/lib/connectors/calendly/client";
 import { CALENDLY_TOKEN, CALENDLY_TOKEN_MAX } from "@/lib/connectors/calendly/spec";
 import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
 import type { Json, TablesInsert } from "@/lib/database.types";
@@ -1871,6 +1871,7 @@ const CALENDLY_NO_APP_URL = "This app's web address is not set up yet, so Calend
 const CALENDLY_CONNECTED = "Calendly connected. New bookings come in within a minute.";
 // the card's own words for it, without "so no bookings come in" (nothing came in yet)
 const CALENDLY_NO_WEBHOOK = "Calendly would not add the webhook. Webhooks need a paid Calendly plan: check it, then connect again.";
+const CALENDLY_NO_WEBHOOK_KEPT = "Calendly would not add the webhook for this token, so nothing changed: bookings keep coming in as before. Webhooks need a paid Calendly plan.";
 
 const calendlySchema = z.object({
   client_id: clientId,
@@ -1884,10 +1885,11 @@ const calendlySchema = z.object({
 
 /**
  * Connects the client's own Calendly account (engine Task 48) with a personal access token an owner or admin pastes: Calendly must take
- * it (GET /users/me), else nothing is stored. A webhook made earlier for this client leaves Calendly first (with the token saved then). Our
- * webhook (the token's own bookings, invitee.created and invitee.canceled) is made for this connection's address with a new signing key;
- * the token, the key and the webhook's URI go to Vault, and the connection is marked connected (account_ref: the Calendly user's URI).
- * When Calendly refuses the webhook (a Free plan), the connection says so (CALENDLY_WEBHOOK_REFUSED). The token is never returned or logged.
+ * it (GET /users/me), else nothing is stored. Our webhook (the token's own bookings, invitee.created and invitee.canceled) is made for this
+ * connection's address (its kept random key) with a new signing key; the token, the key and the webhook's URI go to Vault; the connection
+ * is marked connected (account_ref: the Calendly user's URI) with its daily check due in a day; only then does the webhook made before
+ * leave Calendly (fix round 1, M1). When Calendly refuses the webhook (a Free plan), a working connection is left as it was, and any other
+ * says so (CALENDLY_WEBHOOK_REFUSED). The token is never returned or logged.
  */
 export async function connectCalendly(input: { client_id: number; token: string }): Promise<ActionResult<{ message: string }>> {
   return attempt(async () => {
@@ -1913,32 +1915,45 @@ export async function connectCalendly(input: { client_id: number; token: string 
       return failed(failure, "check the token", failure instanceof ProviderError && failure.status === 401 ? CALENDLY_BAD_TOKEN : CALENDLY_NO_ANSWER);
     }
 
+    // the address's random key (fix round 1, I1): made on the first connect and kept on every reconnect, so the address never changes
     const db = clientDb(client);
+    const existing = await db.select("connections", "status, hook_key").eq("provider", "calendly").maybeSingle();
+    if (existing.error) throw dbFailure(existing.error, "connect Calendly");
+    const was = existing.data as { status: string; hook_key: string | null } | null;
+    const hookKey = was?.hook_key ?? randomBytes(24).toString("base64url");
     const before = await calendlySecret(db, client);
-    if (before?.webhook) {
+    const secretName = calendlySecretName(client);
+    const named = await db.upsert("connections", { provider: "calendly", vault_secret_name: secretName, hook_key: hookKey }, { onConflict: "client_id,provider" }).select("id").single();
+    if (named.error) throw dbFailure(named.error, "connect Calendly");
+    const signingKey = randomBytes(32).toString("base64url");
+    let webhook: string;
+    try {
+      webhook = await addCalendlyWebhook(data.token, me, calendlyHookUrl(hookKey), signingKey);
+    } catch (failure) {
+      // a connection that is working stays as it is, with its webhook and key (M1); any other is marked so the card says why
+      if (was?.status !== "connected") {
+        const refused = failure instanceof ProviderError && failure.status === 403;
+        const marked = await db.update("connections", { status: "invalid", last_error_code: "CALENDLY_WEBHOOK_REFUSED", connected_by: userId }).eq("provider", "calendly");
+        if (marked.error) console.error("calendly: not marked", { code: `DB_${marked.error.code}`, clientId: client });
+        return failed(failure, "webhook not made", refused ? CALENDLY_NO_WEBHOOK : CALENDLY_NO_ANSWER);
+      }
+      return failed(failure, "webhook not made", failure instanceof ProviderError && failure.status === 403 ? CALENDLY_NO_WEBHOOK_KEPT : CALENDLY_NO_ANSWER);
+    }
+    const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: JSON.stringify({ token: data.token, signingKey, webhook }) });
+    if (stored.error) throw dbFailure(stored.error, "connect Calendly");
+    const connected = await db
+      .update("connections", { status: "connected", account_ref: me.user, last_error_code: null, connected_by: userId, next_poll_at: new Date(Date.now() + calendlyWebhookPoll.everyMs).toISOString() })
+      .eq("provider", "calendly");
+    if (connected.error) throw dbFailure(connected.error, "connect Calendly");
+    // M1: the webhook made before goes only now, when the new one is made and saved (best effort; for the same account and address
+    // Calendly's 409 path above has replaced it already, and this answers 404, which is nothing to do)
+    if (before?.webhook && before.webhook !== webhook) {
       try {
         await removeCalendlyWebhook(before.token, before.webhook);
       } catch (failure) {
         console.error("calendly: old webhook not removed", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
       }
     }
-    const secretName = calendlySecretName(client);
-    const named = await db.upsert("connections", { provider: "calendly", vault_secret_name: secretName }, { onConflict: "client_id,provider" }).select("id").single();
-    if (named.error) throw dbFailure(named.error, "connect Calendly");
-    const signingKey = randomBytes(32).toString("base64url");
-    let webhook: string;
-    try {
-      webhook = await addCalendlyWebhook(data.token, me, calendlyHookUrl((named.data as { id: number }).id), signingKey);
-    } catch (failure) {
-      const refused = failure instanceof ProviderError && failure.status === 403;
-      const marked = await db.update("connections", { status: "invalid", last_error_code: "CALENDLY_WEBHOOK_REFUSED", connected_by: userId }).eq("provider", "calendly");
-      if (marked.error) console.error("calendly: not marked", { code: `DB_${marked.error.code}`, clientId: client });
-      return failed(failure, "webhook not made", refused ? CALENDLY_NO_WEBHOOK : CALENDLY_NO_ANSWER);
-    }
-    const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: JSON.stringify({ token: data.token, signingKey, webhook }) });
-    if (stored.error) throw dbFailure(stored.error, "connect Calendly");
-    const connected = await db.update("connections", { status: "connected", account_ref: me.user, last_error_code: null, connected_by: userId }).eq("provider", "calendly");
-    if (connected.error) throw dbFailure(connected.error, "connect Calendly");
     return { ok: true, data: { message: CALENDLY_CONNECTED } };
   });
 }
