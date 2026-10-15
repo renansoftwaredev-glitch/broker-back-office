@@ -777,6 +777,32 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"contact_scores": {
+                  Row: {
+                    "client_id": number,"contact_id": number,"created_at": string,"id": number,"score": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"contact_id": number,"created_at"?: string,"id"?: never,"score"?: number,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"contact_id"?: number,"created_at"?: string,"id"?: never,"score"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "contact_scores_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: true
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "contact_scores_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"contacts": {
                   Row: {
                     "address_city": string | null,"address_state": string | null,"address_street": string | null,"address_zip": string | null,"client_id": number,"company_id": number | null,"created_at": string,"custom": NonNullable<Json>,"date_of_birth": string | null,"email": string | null,"email_key": string | null,"first_name": string | null,"id": number,"imported_at": string | null,"last_name": string | null,"location_id": number | null,"owner_user_id": string | null,"phone": string | null,"source": string | null,"tags": (string)[],"timezone": string | null,"updated_at": string,"website": string | null
@@ -1965,6 +1991,58 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "review_locations"
       referencedColumns: ["client_id","location_ref"]
+    }
+                  ]
+                },"score_events": {
+                  Row: {
+                    "automation_event_id": number,"client_id": number,"contact_id": number,"created_at": string,"event_kind": string,"id": number,"points": number,"rule_id": number | null,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "automation_event_id": number,"client_id": number,"contact_id": number,"created_at"?: string,"event_kind": string,"id"?: never,"points": number,"rule_id"?: number | null,"updated_at"?: string
+                  }
+                  Update: {
+                    "automation_event_id"?: number,"client_id"?: number,"contact_id"?: number,"created_at"?: string,"event_kind"?: string,"id"?: never,"points"?: number,"rule_id"?: number | null,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "score_events_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: false
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "score_events_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "score_events_client_id_rule_id_fkey"
+      columns: ["client_id","rule_id"]
+isOneToOne: false
+      referencedRelation: "scoring_rules"
+      referencedColumns: ["client_id","id"]
+    }
+                  ]
+                },"scoring_rules": {
+                  Row: {
+                    "client_id": number,"created_at": string,"enabled": boolean,"event_kind": string,"id": number,"points": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "client_id": number,"created_at"?: string,"enabled"?: boolean,"event_kind": string,"id"?: never,"points": number,"updated_at"?: string
+                  }
+                  Update: {
+                    "client_id"?: number,"created_at"?: string,"enabled"?: boolean,"event_kind"?: string,"id"?: never,"points"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "scoring_rules_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
     }
                   ]
                 },"security_incidents": {

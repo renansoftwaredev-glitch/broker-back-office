@@ -140,6 +140,12 @@ insert into calls (client_id, phone_number_id, provider, provider_call_id, direc
 insert into review_locations (client_id, location_ref, title) select id, 'accounts/1/locations/' || id, 'Main St' from clients;
 insert into reviews (client_id, location_ref, review_ref) select client_id, location_ref, location_ref || '/reviews/r' || id from review_locations;
 insert into review_settings (client_id) select id from clients;
+-- lead scoring (Task 71; owners and admins write the rules, the scoring trigger writes the scores): a rule per client, a score and its
+-- event per contact
+insert into scoring_rules (client_id, event_kind, points) select id, 'payment.received', 20 from clients;
+insert into contact_scores (client_id, contact_id, score) select client_id, id, 20 from contacts;
+insert into score_events (client_id, contact_id, rule_id, event_kind, points, automation_event_id)
+  select k.client_id, k.id, r.id, 'payment.received', 20, k.id from contacts k join scoring_rules r on r.client_id = k.client_id;
 insert into ai_usage (client_id, month, cost_microcents, calls) select id, date_trunc('month', now() at time zone 'utc')::date, 100, 1 from clients;
 -- the partner portal (Task 94a): a program, a partner and its person per client (its links, sessions and tries are the service role's only)
 insert into partner_programs (client_id, name) select id, 'Program' from clients;
@@ -499,7 +505,8 @@ select is(
                                  'enrollment_events', 'messages', 'connections', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'calls',
                                  'signing_requests', 'signing_signers', 'signing_events', 'invoices', 'payments', 'review_locations', 'reviews',
                                  'review_settings', 'ai_usage', 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners',
-                                 'partner_users', 'referrals', 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items') then 'SELECT'
+                                 'partner_users', 'referrals', 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items',
+                                 'contact_scores', 'score_events') then 'SELECT'
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',
