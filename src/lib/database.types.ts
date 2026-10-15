@@ -3730,7 +3730,7 @@ isOneToOne: false
                            },
 "results_email_status":
 { Args: { "p_client_id": number }; Returns: {
-              "demo": boolean,"emailed": boolean,"last_sent_at": string,"owner": boolean,"sender": boolean
+              "alert_client_id": number,"alert_client_name": string,"demo": boolean,"emailed": boolean,"last_code": string,"last_month": string,"last_sent_at": string,"last_status": string,"owner": boolean,"sender": boolean
             }[]
                            },
 "results_month":

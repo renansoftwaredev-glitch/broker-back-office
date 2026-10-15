@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(65);
+select plan(73);
 
 do $$ begin
   if statement_timestamp() = transaction_timestamp() then
@@ -100,14 +100,13 @@ create temp table fx as
 select (select id from clients where name = 'A') as a, (select id from clients where name = 'FD') as fd, (select id from clients where name = 'C') as c,
        (select id from clients where name = 'T') as t, (select id from clients where name = 'Y') as y, (select id from clients where name = 'N') as n,
        pg_temp.run('Follow up', 'k8', 'invoice') as e_inv, pg_temp.run('Text back', 'k1') as e_tb, pg_temp.run('Follow up', 'k2') as e_gen,
-       pg_temp.run('Follow up', 'k4', 'contact', true) as e_test;
+       pg_temp.run('Follow up', 'k4', 'contact', true) as e_test, pg_temp.run('Follow up', 'k1', 'invoice') as e_on, pg_temp.run('Follow up', 'k3', 'invoice') as e_k3;
+update invoices set sent_at = '2025-06-11 15:00Z' where description = 'Job k1';
 grant select on fx to authenticated, service_role;
 insert into payments (client_id, invoice_id, provider, provider_payment_id, amount_cents, status, paid_at)
   select i.client_id, i.id, 'manual', 'm' || i.id, i.total_cents, 'succeeded', v.at
   from (values ('Job k1', timestamptz '2025-06-12 15:00Z'), ('Job k8', '2025-06-20 15:00Z'), ('Job k3', '2025-07-02 15:00Z'), ('Payment 1', '2025-06-10 15:00Z')) v (d, at)
   join invoices i on i.description = v.d;
-select private.payment_effects(id, null, 0, null) from payments order by id; -- as payment_record does: the invoice paid, recovered_by set
-
 -- messages of the runs: counted are the text-back text, the follow-up email (delivered) and the demo text; not the failed text, May's email,
 -- a staff notice (no contact, internal), or the test run's text
 insert into messages (client_id, contact_id, enrollment_id, channel, direction, purpose, status, created_at)
@@ -121,6 +120,15 @@ insert into messages (client_id, contact_id, enrollment_id, channel, direction, 
   join contacts k on k.first_name = v.n;
 insert into messages (client_id, enrollment_id, channel, direction, purpose, status, created_at)
   select a, e_gen, 'email', 'out', 'internal', 'sent', '2025-06-09 15:00Z' from fx;
+-- EN227: the invoices' own runs. i8's run sent a reminder (June 15) before it was paid (June 20): recovered. i1's run sent one email before
+-- the invoice itself went (June 11 14:00, sent_at 15:00) and a text after it was paid (June 13): paid on time, not recovered. i9's run sent
+-- only the invoice (kind invoice, June 25) before it was paid in July: not a reminder.
+insert into messages (client_id, contact_id, enrollment_id, channel, direction, purpose, kind, status, created_at)
+  select a, k.id, v.run, v.ch, 'out', 'transactional', v.kind, 'sent', v.at
+  from fx, (values ('k8', (select e_inv from fx), 'email', null::text, timestamptz '2025-06-15 15:00Z'), ('k1', (select e_on from fx), 'email', null, '2025-06-11 14:00Z'),
+                   ('k1', (select e_on from fx), 'sms', null, '2025-06-13 15:00Z'), ('k3', (select e_k3 from fx), 'email', 'invoice', '2025-06-25 15:00Z')) v (n, run, ch, kind, at)
+  join contacts k on k.first_name = v.n;
+select private.payment_effects(id, null, 0, null) from payments order by id; -- as payment_record does: the invoice paid, recovered_by set
 -- review replies (one by a workflow, one by M, one in July), approvals (one in a test run), appointments booked online and otherwise
 insert into audit_log (agency_id, client_id, action, actor_user_id, created_at)
   select c.agency_id, c.id, 'review.replied', v.who::uuid, v.at from clients c
@@ -140,6 +148,15 @@ grant execute on function pg_temp.as_user(text, text) to authenticated;
 create function pg_temp.r(p_client bigint) returns jsonb language sql as $$ select public.results_month(p_client, '2025-06-01'); $$;
 grant execute on function pg_temp.r(bigint) to authenticated, service_role;
 
+-- ---------------------------------------------------------------- EN227: recovered means a reminder went first
+
+select is((select p.recovered_by_enrollment_id from payments p join invoices i on i.id = p.invoice_id where i.description = 'Job k8'), (select e_inv from fx),
+  'paid after a reminder from the invoice''s run went: recovered by that run');
+select is((select p.recovered_by_enrollment_id from payments p join invoices i on i.id = p.invoice_id where i.description = 'Job k1'), null,
+  'paid on time: a message before the invoice went and one after the payment are no reminder');
+select is((select p.recovered_by_enrollment_id from payments p join invoices i on i.id = p.invoice_id where i.description = 'Job k3'), null,
+  'the invoice itself sent by the run is no reminder');
+
 -- ---------------------------------------------------------------- the numbers, as an owner
 
 set local role authenticated;
@@ -151,14 +168,15 @@ select is((pg_temp.r((select a from fx)) -> 'revenue' ->> 'cents')::bigint, 5400
 select is(pg_temp.r((select a from fx)) -> 'revenue' -> 'sources',
   '[{"cents": 30000, "source": "Google Ads", "invoices": 1}, {"cents": 20000, "source": "Facebook ad", "invoices": 1}, {"cents": 4000, "source": null, "invoices": 1}]'::jsonb,
   'by the source of the deal''s contact (an earlier lead earns in June); an installment counted, its parent not, July''s invoice not');
-select is(pg_temp.r((select a from fx)) -> 'recovered',
-  '{"cents": 24000, "installments_cents": 4000, "after_reminder_cents": 20000, "installments_payments": 1, "after_reminder_payments": 1}'::jsonb,
-  'money recovered: the payment made while a workflow ran for its invoice, plus the installment collected');
-select is((pg_temp.r((select a from fx)) -> 'recovered' ->> 'after_reminder_cents')::bigint,
+select is(pg_temp.r((select a from fx)) -> 'recovered', '{"cents": 20000, "payments": 1}'::jsonb,
+  'money recovered: only the payment that came in after a reminder went (EN227)');
+select is(pg_temp.r((select a from fx)) -> 'installments', '{"cents": 4000, "payments": 1}'::jsonb,
+  'deposits and installments collected are their own line, never summed into recovered');
+select is((pg_temp.r((select a from fx)) -> 'recovered' ->> 'cents')::bigint,
   (select recovered_cents from payment_summary((select a from fx), '2025-06-01', '2025-06-30')), 'the recovered part is payment_summary''s');
 select is(pg_temp.r((select a from fx)) -> 'done',
-  '{"texts": 2, "messages": 3, "approvals": 1, "text_back": 1, "appointments": 1, "review_replies": 2, "review_replies_auto": 1}'::jsonb,
-  'done for you: workflow messages sent (no failed, internal, test or May one), the text-back run, approvals, replies, online bookings');
+  '{"texts": 3, "messages": 7, "approvals": 1, "text_back": 1, "appointments": 1, "review_replies": 2, "review_replies_auto": 1, "messages_one_to_one": 6}'::jsonb,
+  'done for you: workflow messages sent (no failed, internal, test or May one), the one-to-one (transactional) ones, the text-back run, approvals, replies, bookings');
 select is(pg_temp.r((select a from fx)) -> 'funding', 'null'::jsonb, 'no funding results for a client off the funding pack');
 select is((pg_temp.r((select a from fx)) ->> 'money')::boolean, true, 'an owner holds the money power');
 select is(results_month((select a from fx), '2025-07-01') -> 'leads' ->> 'total', '0', 'July 1 04:00Z is June 30 in Chicago: July has no lead');
@@ -171,7 +189,8 @@ select pg_temp.as_user('44444444-4444-4444-4444-444444444444');
 select is(pg_temp.r((select a from fx)) -> 'leads' ->> 'total', '4', 'staff read the leads');
 select is(pg_temp.r((select a from fx)) -> 'revenue', 'null'::jsonb, 'staff without the money grant read no revenue');
 select is(pg_temp.r((select a from fx)) -> 'recovered', 'null'::jsonb, 'nor money recovered');
-select is(pg_temp.r((select a from fx)) -> 'done' ->> 'messages', '3', 'but what was done for the client');
+select is(pg_temp.r((select a from fx)) -> 'installments', 'null'::jsonb, 'nor installments');
+select is(pg_temp.r((select a from fx)) -> 'done' ->> 'messages', '7', 'but what was done for the client');
 select is((pg_temp.r((select a from fx)) ->> 'money')::boolean, false, 'and are told they have no money power');
 select pg_temp.as_user('66666666-6666-6666-6666-666666666666');
 select is((pg_temp.r((select a from fx)) -> 'revenue' ->> 'cents')::bigint, 54000::bigint, 'staff with the money grant read the revenue');
@@ -227,6 +246,7 @@ insert into messaging_settings (client_id, email_provider) select a, 'gmail' fro
   on conflict (client_id) do update set email_provider = 'gmail';
 set local role authenticated;
 select is((select sender from results_email_status((select a from fx))), true, 'the agency''s alert client has an email sender');
+select is((select alert_client_id from results_email_status((select fd from fx))), (select a from fx), 'the card names the client the agency''s mail goes out from');
 reset role;
 
 -- ---------------------------------------------------------------- the sweep
@@ -258,6 +278,9 @@ set local role service_role;
 select is((select count(*)::int from results_email_claim(1)), 1, 'the claim takes at most its batch');
 select is((select count(*)::int from results_email_claim(10)), 2, 'a second claim skips the leased one');
 select is((select count(*)::int from results_email_claim(10)), 0, 'and nothing is claimed twice while leased');
+reset role;
+select is((select sum(tries)::int from private.results_emails), 0, 'a claim alone uses no try (a row left at a tick''s deadline keeps its tries)');
+set local role service_role;
 select is(results_email_gate((select a from fx), '11111111-1111-1111-1111-111111111111', (select a from fx), 'Owner@Example.com'), null, 'an owner may be sent it');
 select is(results_email_gate((select a from fx), '44444444-4444-4444-4444-444444444444', (select a from fx), 's@example.com'), 'NOT_OWNER', 'staff may not');
 select is(results_email_gate((select fd from fx), '11111111-1111-1111-1111-111111111111', (select a from fx), 'owner@example.com'), 'UNSUBSCRIBED', 'nor an owner who turned it off');
@@ -276,7 +299,7 @@ select lives_ok($$select results_email_done((select c from fx), '22222222-2222-2
 reset role;
 select is((select status || ':' || code || ':' || (lease_until > now() + interval '14 minutes') from private.results_emails where client_id = (select c from fx)),
   'queued:GMAIL_HTTP_500:true', 'a retry waits 15 minutes');
-update private.results_emails set tries = 3 where client_id = (select c from fx);
+update private.results_emails set tries = 2 where client_id = (select c from fx);
 set local role service_role;
 select lives_ok($$select results_email_done((select c from fx), '22222222-2222-2222-2222-222222222222', '2026-10-01', 'retry', 'GMAIL_HTTP_500')$$, 'and again');
 select lives_ok($$select results_email_done((select a from fx), '11111111-1111-1111-1111-111111111111', '2026-10-01', 'skipped', 'NO_SENDER')$$, 'a later outcome for a sent email');
@@ -287,6 +310,9 @@ select is((select string_agg(c.name || ':' || e.status || ':' || coalesce(e.code
 set local role authenticated;
 select pg_temp.as_user('11111111-1111-1111-1111-111111111111');
 select isnt((select last_sent_at from results_email_status((select a from fx))), null, 'the card says when it was last sent');
+select pg_temp.as_user('22222222-2222-2222-2222-222222222222');
+select is((select last_month || ':' || last_status || ':' || last_code from results_email_status((select c from fx))), '2026-10-01:failed:GMAIL_HTTP_500',
+  'and when the last one could not go, which month and why (M-2)');
 reset role;
 
 select * from finish();
