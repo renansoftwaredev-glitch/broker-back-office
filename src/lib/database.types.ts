@@ -1667,14 +1667,14 @@ isOneToOne: false
                   ]
                 },"partner_sessions": {
                   Row: {
-                    "client_id": number,"created_at": string,"expires_at": string,"id_hash": string,"partner_user_id": number,"updated_at": string
+                    "client_id": number,"created_at": string,"expires_at": string,"id_hash": string,"partner_user_id": number,"tries": number,"tries_from": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "client_id": number,"created_at"?: string,"expires_at": string,"id_hash": string,"partner_user_id": number,"updated_at"?: string
+                    "client_id": number,"created_at"?: string,"expires_at": string,"id_hash": string,"partner_user_id": number,"tries"?: number,"tries_from"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "client_id"?: number,"created_at"?: string,"expires_at"?: string,"id_hash"?: string,"partner_user_id"?: number,"updated_at"?: string
+                    "client_id"?: number,"created_at"?: string,"expires_at"?: string,"id_hash"?: string,"partner_user_id"?: number,"tries"?: number,"tries_from"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -1727,14 +1727,14 @@ isOneToOne: false
                   ]
                 },"partners": {
                   Row: {
-                    "agreement_request_id": number | null,"client_id": number,"code": string,"contact_id": number | null,"created_at": string,"earns_commission": boolean,"id": number,"kind": string,"name": string,"ref_code": string,"status": string,"updated_at": string,"w9_request_id": number | null
+                    "agreement_request_id": number | null,"client_id": number,"code": string,"contact_id": number | null,"created_at": string,"earns_commission": boolean,"id": number,"kind": string,"name": string,"ref_code": string,"status": string,"tin_value_id": number | null,"updated_at": string,"w9_request_id": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "agreement_request_id"?: number | null,"client_id": number,"code": string,"contact_id"?: number | null,"created_at"?: string,"earns_commission"?: boolean,"id"?: never,"kind": string,"name": string,"ref_code"?: string,"status"?: string,"updated_at"?: string,"w9_request_id"?: number | null
+                    "agreement_request_id"?: number | null,"client_id": number,"code": string,"contact_id"?: number | null,"created_at"?: string,"earns_commission"?: boolean,"id"?: never,"kind": string,"name": string,"ref_code"?: string,"status"?: string,"tin_value_id"?: number | null,"updated_at"?: string,"w9_request_id"?: number | null
                   }
                   Update: {
-                    "agreement_request_id"?: number | null,"client_id"?: number,"code"?: string,"contact_id"?: number | null,"created_at"?: string,"earns_commission"?: boolean,"id"?: never,"kind"?: string,"name"?: string,"ref_code"?: string,"status"?: string,"updated_at"?: string,"w9_request_id"?: number | null
+                    "agreement_request_id"?: number | null,"client_id"?: number,"code"?: string,"contact_id"?: number | null,"created_at"?: string,"earns_commission"?: boolean,"id"?: never,"kind"?: string,"name"?: string,"ref_code"?: string,"status"?: string,"tin_value_id"?: number | null,"updated_at"?: string,"w9_request_id"?: number | null
                   }
                   Relationships: [
                     {
@@ -1754,6 +1754,12 @@ isOneToOne: false
       columns: ["client_id","contact_id"]
 isOneToOne: false
       referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "partners_tin_value_fkey"
+      columns: ["client_id","tin_value_id"]
+isOneToOne: false
+      referencedRelation: "vault_values"
       referencedColumns: ["client_id","id"]
     },{
       foreignKeyName: "partners_w9_request_fkey"
@@ -2031,14 +2037,14 @@ isOneToOne: false
                   ]
                 },"referrals": {
                   Row: {
-                    "business_name": string,"client_id": number,"confirm_expires_at": string | null,"confirm_hash": string | null,"confirm_sent_at": string | null,"consent_sha256": string,"consent_version": string,"contact_id": number | null,"created_at": string,"decided_at": string | null,"decided_by": string | null,"first_name": string,"funded_at": string | null,"id": number,"last_name": string,"notes": string | null,"opportunity_id": number | null,"outcome": string,"owner_consent_at": string | null,"owner_ip": string | null,"owner_user_agent": string | null,"partner_id": number,"partner_user_id": number | null,"purpose": string,"source": string,"updated_at": string
+                    "business_name": string,"client_id": number,"confirm_expires_at": string | null,"confirm_hash": string | null,"confirm_sent_at": string | null,"consent_sha256": string,"consent_version": string,"contact_id": number | null,"created_at": string,"decided_at": string | null,"decided_by": string | null,"first_name": string,"funded_at": string | null,"id": number,"last_name": string,"notes": string | null,"opportunity_id": number | null,"outcome": string,"owner_consent_at": string | null,"owner_ip": string | null,"owner_user_agent": string | null,"partner_id": number,"partner_user_id": number | null,"purpose": string,"source": string,"submit_ip": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "business_name": string,"client_id": number,"confirm_expires_at"?: string | null,"confirm_hash"?: string | null,"confirm_sent_at"?: string | null,"consent_sha256": string,"consent_version": string,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"first_name": string,"funded_at"?: string | null,"id"?: never,"last_name": string,"notes"?: string | null,"opportunity_id"?: number | null,"outcome": string,"owner_consent_at"?: string | null,"owner_ip"?: string | null,"owner_user_agent"?: string | null,"partner_id": number,"partner_user_id"?: number | null,"purpose": string,"source": string,"updated_at"?: string
+                    "business_name": string,"client_id": number,"confirm_expires_at"?: string | null,"confirm_hash"?: string | null,"confirm_sent_at"?: string | null,"consent_sha256": string,"consent_version": string,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"first_name": string,"funded_at"?: string | null,"id"?: never,"last_name": string,"notes"?: string | null,"opportunity_id"?: number | null,"outcome": string,"owner_consent_at"?: string | null,"owner_ip"?: string | null,"owner_user_agent"?: string | null,"partner_id": number,"partner_user_id"?: number | null,"purpose": string,"source": string,"submit_ip"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "business_name"?: string,"client_id"?: number,"confirm_expires_at"?: string | null,"confirm_hash"?: string | null,"confirm_sent_at"?: string | null,"consent_sha256"?: string,"consent_version"?: string,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"first_name"?: string,"funded_at"?: string | null,"id"?: never,"last_name"?: string,"notes"?: string | null,"opportunity_id"?: number | null,"outcome"?: string,"owner_consent_at"?: string | null,"owner_ip"?: string | null,"owner_user_agent"?: string | null,"partner_id"?: number,"partner_user_id"?: number | null,"purpose"?: string,"source"?: string,"updated_at"?: string
+                    "business_name"?: string,"client_id"?: number,"confirm_expires_at"?: string | null,"confirm_hash"?: string | null,"confirm_sent_at"?: string | null,"consent_sha256"?: string,"consent_version"?: string,"contact_id"?: number | null,"created_at"?: string,"decided_at"?: string | null,"decided_by"?: string | null,"first_name"?: string,"funded_at"?: string | null,"id"?: never,"last_name"?: string,"notes"?: string | null,"opportunity_id"?: number | null,"outcome"?: string,"owner_consent_at"?: string | null,"owner_ip"?: string | null,"owner_user_agent"?: string | null,"partner_id"?: number,"partner_user_id"?: number | null,"purpose"?: string,"source"?: string,"submit_ip"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -2853,14 +2859,14 @@ isOneToOne: false
                   ]
                 },"vault_access_log": {
                   Row: {
-                    "action": string,"client_id": number,"created_at": string,"id": number,"item_id": number,"item_kind": string,"reason": string | null,"reason_text": string | null,"refusal": string | null,"updated_at": string,"user_id": string | null
+                    "action": string,"client_id": number,"created_at": string,"id": number,"item_id": number,"item_kind": string,"reason": string | null,"reason_text": string | null,"refusal": string | null,"source": string | null,"updated_at": string,"user_id": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "action": string,"client_id": number,"created_at"?: string,"id"?: never,"item_id": number,"item_kind": string,"reason"?: string | null,"reason_text"?: string | null,"refusal"?: string | null,"updated_at"?: string,"user_id"?: string | null
+                    "action": string,"client_id": number,"created_at"?: string,"id"?: never,"item_id": number,"item_kind": string,"reason"?: string | null,"reason_text"?: string | null,"refusal"?: string | null,"source"?: string | null,"updated_at"?: string,"user_id"?: string | null
                   }
                   Update: {
-                    "action"?: string,"client_id"?: number,"created_at"?: string,"id"?: never,"item_id"?: number,"item_kind"?: string,"reason"?: string | null,"reason_text"?: string | null,"refusal"?: string | null,"updated_at"?: string,"user_id"?: string | null
+                    "action"?: string,"client_id"?: number,"created_at"?: string,"id"?: never,"item_id"?: number,"item_kind"?: string,"reason"?: string | null,"reason_text"?: string | null,"refusal"?: string | null,"source"?: string | null,"updated_at"?: string,"user_id"?: string | null
                   }
                   Relationships: [
                     
@@ -3657,6 +3663,9 @@ isOneToOne: false
 "partner_link_issue":
 { Args: { "p_actor": string,"p_client_id": number,"p_token_hash": string,"p_user_id": number }; Returns: Json
                            },
+"partner_portal_try":
+{ Args: { "p_code": string,"p_session_hash": string }; Returns: boolean
+                           },
 "partner_program_save":
 { Args: { "p_client_id": number,"p_kind": string,"p_name": string }; Returns: number
                            },
@@ -3996,7 +4005,7 @@ isOneToOne: false
                            },
 "vault_access_page":
 { Args: { "p_client_id": number,"p_limit": number,"p_offset": number }; Returns: {
-              "action": string,"contact_name": string,"created_at": string,"deal_name": string,"id": number,"item_class": string,"item_kind": string,"item_number": number,"reason": string,"reason_text": string,"refusal": string,"user_id": string
+              "action": string,"contact_name": string,"created_at": string,"deal_name": string,"id": number,"item_class": string,"item_kind": string,"item_number": number,"reason": string,"reason_text": string,"refusal": string,"source": string,"user_id": string
             }[]
                            },
 "vault_dispose_claim":

@@ -265,11 +265,11 @@ select throws_ok($$select public.partner_referral_submit((select code from fx), 
   pg_temp.r('Ann', 'Lee', 'Lee Co', 'ann@example.com', '555-0120'), pg_temp.k(), null)$$, '22023', null, 'a phone not in +1 form is refused');
 select throws_ok($$select public.partner_referral_submit((select code from fx), pg_temp.h('s1'), null,
   pg_temp.r('Ann', 'Lee', '', 'ann@example.com', '+13125550120'), pg_temp.k(), null)$$, '23514', null, 'a missing business name is refused (acceptance 1)');
--- 20 per partner per hour, form and link together (Lakeshore has 2)
+-- 20 per partner per hour on the form, the link counted apart (Task 92 C36; Lakeshore has 1 from the form and 1 from the link)
 select is((select array_agg(public.partner_referral_submit((select code from fx), pg_temp.h('s1'), null,
              pg_temp.r('Owner', 'N' || i, 'Biz ' || i, 'owner' || i || '@example.com', '+1312555' || lpad((200 + i)::text, 4, '0')), pg_temp.k(), null) ->> 'result')
-           from generate_series(1, 19) i), array_fill('ok'::text, array[18]) || 'limited'::text, 'the 21st referral in an hour is refused (acceptance 7)');
-select is((select count(*) from referrals where partner_id = (select p1 from fx)), 20::bigint, 'twenty stored');
+           from generate_series(1, 20) i), array_fill('ok'::text, array[19]) || 'limited'::text, 'the 21st form referral in an hour is refused (acceptance 7)');
+select is((select count(*) from referrals where partner_id = (select p1 from fx) and source = 'form'), 20::bigint, 'twenty stored from the form');
 -- 5 per address per hour on the link (Meridian's link)
 select is((select array_agg(public.partner_referral_submit((select code from fx), null, (select ref_code from partners where code = 'P-0002'),
              pg_temp.r('Link', 'N' || i, 'Link Biz ' || i, 'link' || i || '@example.com', '+1312556' || lpad(i::text, 4, '0')), pg_temp.k('192.0.2.50'), null) ->> 'result')

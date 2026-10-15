@@ -327,7 +327,7 @@ create temp table r5 as select public.partner_document_send((select a from fx), 
 reset role;
 grant select on r5 to authenticated, service_role;
 select is((select array[k.email, x.email, k.source] from signing_signers x join contacts k on k.id = x.contact_id where x.request_id = (select id from r5)),
-  array['sam@example.com', 'sam@example.com', 'Partner'], 'a new W-9 goes to Sam''s own new contact, though Dana''s is still open');
+  array['sam@example.com', 'sam@example.com', 'Partner'], 'a new W-9 goes to Sam''s own new contact; Dana''s open one is voided (Task 92 C49)');
 select is((select array[(contact_id <> (select id from k1))::text, (w9_request_id = (select id from r5))::text] from partners where id = (select p1 from fx)),
   array['true', 'true'], 'the partner now points at Sam''s contact and his W-9');
 select is((select array[email, first_name] from contacts where id = (select id from k1)), array['dana@example.com', 'Dana'], 'Dana''s contact is left as it was');

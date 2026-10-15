@@ -54,6 +54,18 @@ test("notes with an SSN or a card number are refused (acceptance 8); so are a fo
   expect(fields({ notes: "x".repeat(1001) })).toEqual({ notes: "Use 1,000 characters or fewer" });
 });
 
+test("a name with an SSN or a card number in it is refused too (Task 92 C37)", () => {
+  const fields = (over: Record<string, string>) => {
+    const parsed = parseReferral(form({ ...good, ...over }), "form");
+    return parsed.ok ? {} : parsed.state.fields;
+  };
+  const words = "Take out the Social Security, card or account number.";
+  expect(fields({ business_name: "Acme 123-45-6789 LLC" })).toEqual({ business_name: words });
+  expect(fields({ first_name: "Maria 123 45 6789" })).toEqual({ first_name: words });
+  expect(fields({ last_name: "4111 1111 1111 1111" })).toEqual({ last_name: words });
+  expect(fields({ business_name: "Route 66 Diner 2024" })).toEqual({});
+});
+
 test("on the owner's own page the messages speak to the owner", () => {
   const parsed = parseReferral(form({ ...good, first_name: "", owner_tick: "", consent_tick: "" }), "link");
   expect(parsed.ok ? null : parsed.state.fields).toEqual({

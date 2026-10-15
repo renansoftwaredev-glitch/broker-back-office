@@ -118,7 +118,7 @@ test("the owner opens it after a fresh verify; the object at the signed URL unse
 test("a number saved through the server reveals for the owner, and staff without the grant cannot replace it", async () => {
   as(staff); // the first save of a kind needs client access only
   expect(await saveVaultValue({ client_id: clientId, contact_id: contactId, kind: "ssn", value: "123-45-6789" })).toEqual({ ok: true, data: { last4: "6789" } });
-  expect(await saveVaultValue({ client_id: clientId, contact_id: contactId, kind: "ssn", value: "987-65-4321" })).toEqual({
+  expect(await saveVaultValue({ client_id: clientId, contact_id: contactId, kind: "ssn", value: "234-56-7890" })).toEqual({
     ok: false,
     error: "Only owners, admins and staff with vault access can replace a stored value.",
   });

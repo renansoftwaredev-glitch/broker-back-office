@@ -673,18 +673,34 @@ const starterSchema = z.object({ client_id: recordId() });
 
 /**
  * "Add the starter documents" (owners and admins): Trifecta's starter partner agreement, its version without pay (EN212) and W-9 (placeholders for the client's lawyer to
- * review) become two of the client's templates, through the same path as a typed document and a saved template, and the program's choice.
+ * review) become the client's templates, through the same path as a typed document and a saved template, and the program's choice.
+ * Task 92 C46: only a slot with no live template gets a starter, and each is chosen as soon as it is made, so a second press adds nothing
+ * and a failure part way leaves no template unchosen (the next press fills the rest).
+ * ponytail: two presses at the same moment can both fill an empty slot; the button is disabled while it works.
  */
 export async function addPartnerStarterDocuments(input: { client_id: number }): Promise<ActionResult<Record<StarterKind, number>>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(starterSchema, input);
     await requireClientAdmin(supabase, userId, data.client_id);
-    const { data: program, error: programError } = await supabase.from("partner_programs").select("name").eq("client_id", data.client_id).maybeSingle();
+    const { data: program, error: programError } = await supabase
+      .from("partner_programs")
+      .select("name, agreement_template_id, w9_template_id, unpaid_agreement_template_id")
+      .eq("client_id", data.client_id)
+      .maybeSingle();
     if (programError) throw dbFailure(programError, "read the partner program");
     if (!program) throw fail(message("PD001"));
+    const chosen = [program.agreement_template_id, program.unpaid_agreement_template_id, program.w9_template_id].filter((id): id is number => id !== null);
+    const { data: live, error: liveError } = await supabase.from("signing_templates").select("id").eq("client_id", data.client_id).in("id", chosen).is("archived_at", null);
+    if (liveError) throw dbFailure(liveError, "read the templates");
+    const isLive = (id: number | null) => (id !== null && live.some((t) => t.id === id) ? id : null);
+    const ids: Record<StarterKind, number | null> = {
+      agreement: isLive(program.agreement_template_id),
+      unpaid_agreement: isLive(program.unpaid_agreement_template_id),
+      w9: isLive(program.w9_template_id),
+    };
     const admin = createAdminSupabase();
-    const ids: Partial<Record<StarterKind, number>> = {};
     for (const kind of STARTER_KINDS) {
+      if (ids[kind] !== null) continue;
       const doc = await starterDocument(kind, program.name);
       // a template's file belongs to no contact or deal (the generated type cannot say a bigint argument may be null)
       const documentId = await storeText(supabase, admin, { client_id: data.client_id, contact_id: null as unknown as number, opportunity_id: null }, doc.bytes);
@@ -702,14 +718,14 @@ export async function addPartnerStarterDocuments(input: { client_id: number }): 
       });
       if (!saved.ok) return saved;
       ids[kind] = saved.data.template_id;
+      const { error } = await supabase.rpc("partner_documents_save", {
+        p_client_id: data.client_id,
+        p_agreement_template_id: ids.agreement as number,
+        p_w9_template_id: ids.w9 as number,
+        p_unpaid_agreement_template_id: ids.unpaid_agreement as number,
+      });
+      if (error) throw dbFailure(error, "choose the partner documents");
     }
-    const { error } = await supabase.rpc("partner_documents_save", {
-      p_client_id: data.client_id,
-      p_agreement_template_id: ids.agreement!,
-      p_w9_template_id: ids.w9!,
-      p_unpaid_agreement_template_id: ids.unpaid_agreement!,
-    });
-    if (error) throw dbFailure(error, "choose the partner documents");
     return { ok: true, data: { agreement: ids.agreement!, unpaid_agreement: ids.unpaid_agreement!, w9: ids.w9! } };
   });
 }

@@ -141,6 +141,15 @@ test("nothing goes before the templates are chosen; the starter agreement and W-
     ["Partner agreement, no commission (starter)", "Partner agreement"],
     ["W-9 tax form (starter)", "W-9 tax form"],
   ]);
+  // Task 92 C46: a second press adds nothing; only a slot with no live template gets a new starter, chosen as soon as it is made
+  expect(await addPartnerStarterDocuments({ client_id: clientId })).toEqual(made);
+  ok(await admin.from("signing_templates").update({ archived_at: new Date().toISOString() }).eq("id", made.data.w9).select("id"), "archive the W-9 template");
+  const refilled = await addPartnerStarterDocuments({ client_id: clientId });
+  if (!refilled.ok) throw new Error(refilled.error);
+  expect(refilled.data.agreement).toBe(made.data.agreement);
+  expect(refilled.data.unpaid_agreement).toBe(made.data.unpaid_agreement);
+  expect(refilled.data.w9).not.toBe(made.data.w9);
+  expect(ok(await admin.from("signing_templates").select("id").eq("client_id", clientId).is("archived_at", null), "read the live templates")).toHaveLength(3);
 });
 
 test("the agreement goes to the partner's new contact by email, and the partner signs it from the portal (acceptance 1, 4)", async () => {
@@ -275,4 +284,16 @@ test("a signed agreement goes again to the new person after the sign-in email ch
   if (!sent.ok) throw new Error(sent.error);
   const signer = ok(await admin.from("signing_signers").select("email").eq("request_id", sent.data.request_id).eq("position", 1).single(), "read the signer");
   expect(signer.email).toBe(`sam-${stamp}@example.test`);
+});
+
+// Task 92 C43: the portal's Sign and taxpayer ID posts are limited per session (10 in 15 minutes)
+test("a session gets 10 Sign or taxpayer ID posts in 15 minutes, then is asked to wait (C43)", async () => {
+  const sam = newLinkToken();
+  const person = ok(await admin.from("partner_users").select("id").eq("partner_id", partnerId).single(), "read the person");
+  ok(await admin.from("partner_sessions").insert({ id_hash: sam.hash, client_id: clientId, partner_user_id: person.id, expires_at: new Date(Date.now() + 86_400_000).toISOString() }).select("client_id"), "sign Sam in");
+  const headers = { origin: ORIGIN, cookie: `partner_session=${sam.token}` };
+  for (let i = 0; i < 10; i++) expect((await portalSign("agreement", { csrf: csrfFor(sam.token) }, headers)).headers.get("location")).toMatch(/^\/s\//);
+  expect((await portalSign("agreement", { csrf: csrfFor(sam.token) }, headers)).headers.get("location")).toBe(`/partners/${code}/documents?error=busy`);
+  as(sam.token);
+  expect(await run(() => saveTaxpayerId(code, {}, form({ csrf: csrfFor(sam.token), tin_kind: "ein", tin: TIN })))).toEqual({ error: "Too many tries. Wait 15 minutes and try again." });
 });

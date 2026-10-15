@@ -50,7 +50,9 @@ const name = (what: string, max: number) =>
     .trim()
     .min(1, `Enter ${what}`)
     .max(max, `Use ${max} characters or fewer`)
-    .refine((t) => !/[\u0000-\u001f\u007f<>]/.test(t), "Use letters, numbers and punctuation only");
+    .refine((t) => !/[\u0000-\u001f\u007f<>]/.test(t), "Use letters, numbers and punctuation only")
+    // Task 92 C37: a name becomes a contact, company and deal name, so it never carries an SSN or a card number (the database refuses it too)
+    .refine((t) => !findSensitive(t), "Take out the Social Security, card or account number.");
 
 const ticked = (message: string) => z.literal("on", { error: message });
 

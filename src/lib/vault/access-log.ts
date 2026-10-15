@@ -18,6 +18,7 @@ export type AccessLogRow = {
   item_number: number | null;
   deal_name: string | null; // the document's deal
   contact_name: string | null; // the item's contact
+  source: string | null; // 'partner_portal': a partner's taxpayer ID from their portal (Task 92 C48); null: as user_id says
 };
 
 export const ACCESS_WORDS = {
@@ -30,6 +31,7 @@ export const ACCESS_WORDS = {
   document: "Document",
   value: "Stored number",
   system: "System",
+  partnerPortal: "Partner portal",
   noReason: "None given",
   ownRecords: "The business's own records",
   notOnFile: "No longer on file",
@@ -82,12 +84,17 @@ function reason(row: AccessLogRow): string {
   return row.reason_text ? `${label}: ${row.reason_text}` : label;
 }
 
-// The rows as the screen shows them. A disposal with no user is the retention schedule's, not the client link's.
+// The rows as the screen shows them. A disposal with no user is the retention schedule's, not the client link's; a partner portal save says so.
 export function accessLogRows(rows: AccessLogRow[], emails: Map<string, string>, timeZone: string) {
   return rows.map((row) => ({
     key: row.id,
     when: formatDateTime(row.created_at, timeZone),
-    who: row.user_id === null && row.action === "dispose" ? ACCESS_WORDS.system : vaultActor(row.user_id, emails),
+    who:
+      row.source === "partner_portal"
+        ? ACCESS_WORDS.partnerPortal
+        : row.user_id === null && row.action === "dispose"
+          ? ACCESS_WORDS.system
+          : vaultActor(row.user_id, emails),
     what: what(row),
     where: where(row),
     action: action(row),

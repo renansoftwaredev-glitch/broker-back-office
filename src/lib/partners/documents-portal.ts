@@ -26,6 +26,17 @@ export async function partnerDocuments(code: string, sessionToken: string): Prom
   return data as PartnerDocuments | null;
 }
 
+/**
+ * Counts a Sign or taxpayer ID post from the portal (Task 92 C43): false after the session's 10th in 15 minutes, null for no live session
+ * (the caller then sends the partner to sign in, as for any post).
+ */
+export async function portalTry(code: string, sessionToken: string): Promise<boolean | null> {
+  if (!isProgramCode(code) || !isLinkToken(sessionToken)) return null;
+  const { data, error } = await createAdminSupabase().rpc("partner_portal_try", { p_code: code, p_session_hash: tokenHash(sessionToken) });
+  if (error) throw Object.assign(new Error("Could not count the portal post"), { code: error.code });
+  return data as boolean | null;
+}
+
 /** Documents waiting for the partner: to sign, or (the W-9) a taxpayer ID still to give. */
 export const documentsToDo = (d: PartnerDocuments): number =>
   (d.agreement.state === "to_sign" ? 1 : 0) + (d.w9 && (d.w9.state === "to_sign" || (d.w9.state !== "not_sent" && d.w9.state !== "closed" && d.tin === null)) ? 1 : 0);

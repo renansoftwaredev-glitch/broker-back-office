@@ -68,7 +68,8 @@ export type ValueKind = (typeof VALUE_KINDS)[number];
 // What each kind of number is called (the vault panel, the lender packages).
 export const VALUE_LABELS: Record<ValueKind, string> = { ssn: "SSN", itin: "ITIN", ein: "EIN", dob: "Date of birth", account_number: "Account number" };
 
-// Who uploaded or opened a vault item, in words: a team member's email; "Client link" for no user (the document link); "Former team
+// Who uploaded or opened a vault item, in words: a team member's email; "Client link" for no user (the document link; the access log
+// names the partner portal from its source); "Former team
 // member" for a user no longer on the team, or one whose email could not be read (`||`: an empty email is no name). Never blank.
 export const vaultActor = (userId: string | null, emails: Map<string, string>): string =>
   userId === null ? "Client link" : emails.get(userId) || "Former team member";
@@ -143,6 +144,9 @@ function pastDate(raw: string) {
   }
 }
 
+// Nine digits SSA could have issued: never area 000, 666 or 900-999, group 00 or serial 0000 (Task 92 C44; as sensitive_kind in SQL).
+const SSN = /^(?!000|666|9)[0-9]{3}(?!00)[0-9]{2}(?!0000)[0-9]{4}$/;
+
 // The value to seal and what shows masked: the last four digits ("•••• 6789"), "" for a number under 8 digits, the year for
 // a date of birth. null = not valid.
 export function normalizeVaultValue(kind: ValueKind, raw: string): { value: string; last4: string } | null {
@@ -150,6 +154,7 @@ export function normalizeVaultValue(kind: ValueKind, raw: string): { value: stri
     case "itin":
       return digits(raw, 9, 9, ITIN);
     case "ssn":
+      return digits(raw, 9, 9, SSN);
     case "ein":
       return digits(raw, 9, 9);
     case "account_number":

@@ -26,6 +26,7 @@ const row = (r: Partial<AccessLogRow>): AccessLogRow => ({
   item_number: 2,
   deal_name: "Bakery expansion",
   contact_name: "Robin Vault",
+  source: null,
   ...r,
 });
 const words = (r: Partial<AccessLogRow>) => accessLogRows([row(r)], emails, "America/Chicago")[0]!;
@@ -39,6 +40,11 @@ test("who: a member's email, the client link, a former team member, never blank"
   expect(words({ user_id: null }).who).toBe("Client link");
   expect(words({ user_id: BLANK }).who).toBe("Former team member");
   expect(words({ user_id: null, action: "dispose", reason: null }).who).toBe("System"); // the retention schedule, not the client
+});
+
+test("who: a partner's taxpayer ID from the partner portal says so, not the client link (Task 92 C48)", () => {
+  expect(words({ user_id: null, action: "upload", item_kind: "value", item_class: "ein", source: "partner_portal" }).who).toBe("Partner portal");
+  expect(words({ user_id: null, action: "replace", item_kind: "value", item_class: "ssn", source: "partner_portal" }).who).toBe("Partner portal");
 });
 
 test("what: the class or kind in plain words and its number; an item no longer on file says so", () => {

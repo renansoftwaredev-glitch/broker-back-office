@@ -18,6 +18,7 @@ const day = (iso: string, timeZone: string) => new Intl.DateTimeFormat("en-US", 
 const NOTES: Record<string, string> = {
   closed: "That document is not ready to sign. Reload the page to see where it stands.",
   retry: "Something went wrong. Please try again.",
+  busy: "Too many tries. Wait 15 minutes and try again.",
 };
 
 // "Your documents" (Task 94c; spec §10.3; mockups mock-partner-documents and mock-partner-documents-done): the partner agreement and, for a

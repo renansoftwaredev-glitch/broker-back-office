@@ -187,6 +187,13 @@ describe("normalizeVaultValue", () => {
     ["ssn", "１２３４５６７８９"], // full-width digits
     ["ssn", "123.45.6789"],
     ["ssn", ""],
+    // Task 92 C44: numbers SSA never issues
+    ["ssn", "000-12-3456"],
+    ["ssn", "666-12-3456"],
+    ["ssn", "900-12-3456"],
+    ["ssn", "999-12-3456"],
+    ["ssn", "123-00-4567"],
+    ["ssn", "123-45-0000"],
     ["itin", "91270123"],
     ["itin", "123-45-6789"], // not 9xx
     ["itin", "812-70-1234"],

@@ -9,7 +9,7 @@ import { seal } from "@/lib/vault/crypto";
 import { normalizeVaultValue, valueContext } from "@/lib/vault/files";
 import { newWrappedKey } from "@/lib/vault/server";
 import { csrfMatches, partnerPath, SESSION_COOKIE } from "./auth";
-import { partnerDocuments } from "./documents-portal";
+import { partnerDocuments, portalTry } from "./documents-portal";
 import { appOrigin, programByCode } from "./portal";
 
 // The W-9's taxpayer ID from the partner portal (Task 94c; spec §10). A server action, so it works without JavaScript. The number is sealed
@@ -28,6 +28,8 @@ export async function saveTaxpayerId(code: string, _previous: TinState, form: Fo
   if (!origin || !csrfMatches(sessionToken, form.get("csrf"))) return REFUSED;
   const program = await programByCode(code);
   if (!program) return REFUSED;
+  // Task 92 C43: every post counts, with the Sign posts: 10 per session in 15 minutes
+  if ((await portalTry(code, sessionToken)) === false) return { error: "Too many tries. Wait 15 minutes and try again." };
   const kind = form.get("tin_kind");
   if (kind !== "ssn" && kind !== "ein") return { error: "Choose whether it is an SSN or an EIN.", field: "tin_kind" };
   const normal = normalizeVaultValue(kind, String(form.get("tin") ?? "").slice(0, 40));

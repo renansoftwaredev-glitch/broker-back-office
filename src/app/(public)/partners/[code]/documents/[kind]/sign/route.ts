@@ -1,5 +1,5 @@
 import { cookieFrom, csrfMatches, isProgramCode, partnerPath, sameOrigin, SESSION_COOKIE } from "@/lib/partners/auth";
-import { partnerDocuments } from "@/lib/partners/documents-portal";
+import { partnerDocuments, portalTry } from "@/lib/partners/documents-portal";
 import { appOrigin, forbidden, seeOther, signInPath } from "@/lib/partners/portal";
 import { issueSigningLink, signingLinkPath } from "@/lib/signing/link";
 import { createAdminSupabase } from "@/lib/supabase/admin";
@@ -19,6 +19,8 @@ export async function POST(request: Request, { params }: RouteContext<"/partners
   const token = cookieFrom(request, SESSION_COOKIE) ?? "";
   const form = smallBody(request, 4096) ? await request.formData().catch(() => null) : null;
   if (!csrfMatches(token, form?.get("csrf"))) return forbidden();
+  // Task 92 C43: each post issues a new link, so a session gets 10 in 15 minutes (with the taxpayer ID's)
+  if ((await portalTry(code, token)) === false) return seeOther(partnerPath(code, "/documents?error=busy"));
   const docs = await partnerDocuments(code, token);
   if (!docs) return seeOther(signInPath(code));
   const doc = docs[kind];
