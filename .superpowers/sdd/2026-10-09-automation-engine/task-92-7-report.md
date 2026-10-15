@@ -71,3 +71,36 @@ In `LEDGER\design\built\92-7\`:
 
 ## Concerns
 - `DataList` and `AttentionList` are not on this branch. When lane 1's Task 98 lands, the partner lists could move to `DataList`. That is a design-track follow-up, not a carry.
+
+## Fix round 1
+
+**Status: DONE.** Commit `0c58b71a` fix(partners): Task 92-7 fix round 1 (m1-m4), on top of `53eca010`. No SQL changed: no migration, no test:db or gen:types run.
+
+| Item | Fix |
+|---|---|
+| m1: search words outlive the session | Sign-in (the confirm route) and sign-out now also clear the `partner_search` cookie. The clearing header is `partner_search=; Path=/partners/{code}; Max-Age=0; HttpOnly; SameSite=Lax`, built by `searchCookieCleared` in `auth.ts`. `seeOther` now takes more than one cookie. |
+| m2: the void hint can contradict the button | `openOnOtherTemplate` now also requires that Send is not offered (`!canSendAgain`). The page passes the sign-in email. |
+| m3: catch-up intro with only cancelled lines | The intro paragraph shows only when there are open rows. |
+| m4: a signed W-9 with no counted taxpayer ID has no way back | `canSendAgain` takes a fourth argument, `needsTin`. The page passes it for the W-9 when the partner earns commission and the Taxpayer ID card has no number the partner gave. Staff then get "Send a new one" on a signed W-9, and the Taxpayer ID row says "Not given yet. Send a new W-9: the partner types it in their portal while the W-9 waits to be signed." The SQL already allows a new W-9 after a signed one, and `partner_tin_save` accepts the number while the W-9 is open. An open W-9 still waits. |
+
+**Tests seen failing first:**
+- Unit (`documents.test.ts`):
+  - m2: Dana's open agreement on the old template with Sam signed in → no hint.
+  - m4: a signed W-9 with `needsTin` → sendable; an open one still waits.
+  - Both failed before the change.
+- Integration (`partner-portal.test.ts`): sign-in and sign-out both send the `partner_search` clearing cookie. It failed before the change (only one Set-Cookie header).
+- E2E m3 assertion (the intro is absent when only cancelled lines show): written with the code, not run before it.
+- The existing C51 unit calls gained the new email argument.
+
+**Results:**
+
+| Check | Result |
+|---|---|
+| Unit | 223 files, 5,243 passed |
+| Integration | 70 files, 635 passed |
+| Typecheck | clean |
+| Lint | 0 errors (the same 2 warnings, in the untracked design folder) |
+| E2E partners | 5 passed |
+| `npm run demo:reset` | done |
+
+The refreshed `staff-commissions-cancelled-1440` and `-390` screenshots are copied to `design\built\92-7\`.

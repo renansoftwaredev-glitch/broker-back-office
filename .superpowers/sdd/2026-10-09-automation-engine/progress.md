@@ -1253,3 +1253,4 @@ Task 98 batch 1: re-review 1 Approved (task-98-1-re-review-1.md). Task 98 batch 
 Ruling EN231: Merge 37 now (2 migrations re-stamped after 162206; all 13 packs one past feat's current version; Task 37 re-review N-1–N-4 folded in) — why: main checkout free; Release 3 should carry subscriptions — cost: one merge task.
 Task 92-7: implementer DONE (53eca010 on feat/lane2f; migration 20261015192707; task-92-7-report.md; test:db 5999, unit 5241, int 635, e2e 71). Carry → Task 98 batch 3: partner lists to DataList. Review dispatched.
 Task 92-7: review Approved with a small round (task-92-7-review.md): m1 search cookie outlives the session, m2 C51 hint vs button, m3 intro, m4 (pulled in, not carried) "Send a new W-9" when the gate lacks a TIN. Sent to the implementer, no re-review. Accept m5.
+Task 92-7: fix round 1 done (0c58b71a; unit 5243, int 635, e2e partners 5). Task 92-7: complete (feat/lane2f pushed). Lane 2 next: 92-3 (sensitive-text guards) on feat/lane2f.
