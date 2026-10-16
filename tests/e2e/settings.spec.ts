@@ -111,8 +111,8 @@ test.describe.serial("client settings and packs", () => {
     await page.keyboard.press("Enter");
     await expect.poll(() => names(contactFields)).toEqual(swapped(before, before.length - 2));
     await expect(up).toBeFocused();
-    await page.reload(); // saved, not only drawn
-    expect(await names(contactFields)).toEqual(swapped(before, before.length - 2));
+    await page.reload(); // saved, not only drawn (the tab streams in after its loading state, Task 99: poll, not one read)
+    await expect.poll(() => names(contactFields)).toEqual(swapped(before, before.length - 2));
     await hydrated(page);
 
     // key and type are shown, not offered as inputs

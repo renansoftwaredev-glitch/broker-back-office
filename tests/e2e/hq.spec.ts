@@ -16,6 +16,7 @@ const row = (page: Page, name: string) => page.getByRole("row").filter({ hasText
 const clientsTable = (page: Page) => page.getByRole("table", { name: "Clients" });
 // The cell of a client's row under a column heading. The client's name is the row header, so it is not one of the cells.
 async function cell(page: Page, client: string, column: string) {
+  await expect(clientsTable(page).getByRole("columnheader").first()).toBeVisible(); // the table streams in after HQ's loading state (Task 99)
   const index = (await clientsTable(page).getByRole("columnheader").allInnerTexts()).indexOf(column);
   expect(index, `a column headed ${column}`).toBeGreaterThan(0);
   return row(page, client).getByRole("cell").nth(index - 1);

@@ -326,6 +326,7 @@ test.describe.serial("design pass", () => {
     await page.setViewportSize({ width: 1440, height: 360 });
     await page.goto(`/clients/${clientA}/contacts`);
     const header = page.locator("table.data-table thead th").first();
+    await expect(header).toBeVisible(); // the list streams in after the page's loading state (Task 99)
     expect(Math.round((await header.boundingBox())!.y), "below the page header to begin with").toBeGreaterThan(100);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
