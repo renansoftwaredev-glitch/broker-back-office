@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { ageMfa, axe, type Credentials, expand, hydrated, localQuery, loginWithMfa, PDF, stepUp } from "./helpers";
+import { ageMfa, axe, type Credentials, expand, hydrated, localQuery, loginWithMfa, menuAction, PDF, stepUp } from "./helpers";
 import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedFundedDeal, seedFundingLenders, signedUp } from "./users";
 
 // The lender screens (Funding Task 21, spec §5.3). This spec's own owner and staff member (each with a TOTP factor of their own) join the
@@ -167,7 +167,7 @@ test.describe.serial("lender screens", () => {
     await expect(rules.getByText("3% of the funded amount")).toBeVisible();
     const agreement = page.getByRole("region", { name: "Agreements" }).getByRole("article", { name: "Agreement 1" });
     await expect(agreement.getByText("30 days (section 4.2)")).toBeVisible();
-    await expect(page.getByText("Login kept in: Agency password manager, entry Example Capital")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Details" })).toContainText("Login kept inAgency password manager, entry Example Capital"); // a stated detail (Task 98-3c)
 
     await page.context().clearCookies();
     await loginWithMfa(page, staff);
@@ -184,15 +184,18 @@ test.describe.serial("lender screens", () => {
     // Submissions arrive with Task 23; until then a paused lender's records are what an open file relies on.
     await loginWithMfa(page, staff);
     await open(page, `/clients/${clientId}/funding/lenders/${lenders.active}`);
-    const status = page.getByRole("region", { name: "Status" });
-    await expect(status.getByText("Leaves matching; open files continue.")).toBeVisible();
-    await expect(status.getByText("Leaves matching and keeps every record.")).toBeVisible();
-    await status.getByRole("button", { name: "Pause", exact: true }).click();
-    await expect(status.getByRole("status").filter({ hasText: "Status changed." })).toBeVisible();
-    await expect(status.getByRole("status")).toBeFocused(); // fix round 1, M1: the pressed button is gone; focus is on the result
-    await expect(page.getByText("Paused: left out of matching; open files continue").first()).toBeVisible();
-    await expect(status.getByRole("button", { name: "Pause", exact: true })).toHaveCount(0);
-    await expect(status.getByRole("button", { name: "Mark as active" })).toBeVisible();
+    // Task 98-3c: the status is a chip in the header; Pause and Offboard are not visible until ⋮ is opened, and both ask first
+    await expect(page.locator('[data-slot="page-header"] [data-slot="chip"]')).toHaveText("Active");
+    for (const name of ["Pause", "Offboard"]) await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
+    await menuAction(page, "More actions for Example Capital (Demo)", "Pause");
+    const pause = page.getByRole("dialog", { name: "Pause Example Capital (Demo)? It leaves matching; open files continue." });
+    await expect(pause.getByRole("button", { name: "Yes, pause" })).toBeFocused();
+    await axe(page);
+    await pause.getByRole("button", { name: "Yes, pause" }).click();
+    const changed = page.getByRole("status").filter({ hasText: "Status changed." });
+    await expect(changed).toBeFocused(); // fix round 1, M1: the pressed control is gone; focus is on the result
+    await expect(page.locator('[data-slot="page-header"] [data-slot="chip"]')).toHaveText("Paused: left out of matching; open files continue");
+    await expect(page.getByRole("button", { name: "Mark as active" })).toBeVisible(); // the next step: active again
     await page.reload();
     await hydrated(page);
     await expect(page.getByRole("region", { name: "Agreements" }).getByRole("article", { name: "Agreement 1" })).toBeVisible();
@@ -200,17 +203,17 @@ test.describe.serial("lender screens", () => {
 
     // fix round 1, M1: Offboard asks first; Cancel changes nothing
     await open(page, `/clients/${clientId}/funding/lenders/${lenders.paused}`);
-    const offboard = page.getByRole("region", { name: "Status" });
-    await offboard.getByRole("button", { name: "Offboard", exact: true }).click();
-    await expect(offboard.getByText("Offboard Sample Funding (Demo)? It leaves matching and keeps every record.")).toBeVisible();
+    const menu = "More actions for Sample Funding (Demo)";
+    await menuAction(page, menu, "Offboard");
+    const offboard = page.getByRole("dialog", { name: "Offboard Sample Funding (Demo)? It leaves matching and keeps every record." });
     await expect(offboard.getByRole("button", { name: "Yes, offboard" })).toBeFocused();
     await offboard.getByRole("button", { name: "Cancel" }).click();
-    await expect(offboard.getByRole("button", { name: "Yes, offboard" })).toHaveCount(0);
-    await expect(offboard.getByRole("button", { name: "Offboard", exact: true })).toBeFocused();
+    await expect(offboard).toBeHidden();
+    await expect(page.getByRole("button", { name: menu })).toBeFocused();
     await expect(page.getByText("Paused: left out of matching; open files continue").first()).toBeVisible();
-    await offboard.getByRole("button", { name: "Offboard", exact: true }).click();
+    await menuAction(page, menu, "Offboard");
     await offboard.getByRole("button", { name: "Yes, offboard" }).click();
-    await expect(offboard.getByRole("status").filter({ hasText: "Status changed." })).toBeFocused();
+    await expect(page.getByRole("status").filter({ hasText: "Status changed." })).toBeFocused();
     await expect(page.getByText("Offboarded: records kept").first()).toBeVisible();
 
     await page.context().clearCookies();
@@ -386,7 +389,7 @@ test.describe.serial("lender screens", () => {
       await page.reload();
       await hydrated(page);
     }
-    await expect(vault.getByRole("table", { name: "Documents" }).getByRole("rowheader")).toHaveText(["broker-kit-1.pdf", "broker-kit-2.pdf"]);
+    await expect(vault.getByRole("list", { name: "Documents" }).locator('[data-slot="file-name"]')).toHaveText(["broker-kit-1.pdf", "broker-kit-2.pdf"]);
 
     await open(page, `/clients/${clientId}/funding/programs`);
     const ameris = page.getByRole("article", { name: "Ameris Bank Equipment Finance broker program" });

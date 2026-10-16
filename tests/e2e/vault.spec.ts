@@ -53,7 +53,7 @@ test.describe.serial("the vault", () => {
     await documents.getByRole("button", { name: "Upload" }).click();
     await expect(documents.getByRole("status").filter({ hasText: "File saved to the vault." })).toBeVisible();
 
-    const row = documents.getByRole("table", { name: "Documents" }).getByRole("row").filter({ hasText: "bank-statement-1.pdf" });
+    const row = documents.getByRole("list", { name: "Documents" }).getByRole("listitem").filter({ hasText: "bank-statement-1.pdf" }); // Task 98-3c: a list
     await expect(row).toContainText("Bank statement");
     await expect(row).toContainText(ownerEmail);
     await expect(row).toContainText("Stored");
@@ -79,7 +79,7 @@ test.describe.serial("the vault", () => {
     test.setTimeout(120_000); // stepUp waits up to 30 seconds for a new code
     await loginWithMfa(page, staff);
     let documents = await openDeal(page);
-    await expect(documents.getByRole("row").filter({ hasText: "bank-statement-1.pdf" })).toBeVisible();
+    await expect(documents.getByRole("listitem").filter({ hasText: "bank-statement-1.pdf" })).toBeVisible();
     await expect(documents.getByRole("button", { name: /^Open/ })).toHaveCount(0);
 
     await switchTo(page, owner);
@@ -110,7 +110,7 @@ test.describe.serial("the vault", () => {
     await page.getByRole("link", { name: "Robin Vault" }).click();
     await hydrated(page);
     const documents = page.getByRole("region", { name: "Documents" });
-    await expect(documents.getByRole("row").filter({ hasText: "bank-statement-1.pdf" })).toBeVisible(); // the deal's file is the contact's too
+    await expect(documents.getByRole("listitem").filter({ hasText: "bank-statement-1.pdf" })).toBeVisible(); // the deal's file is the contact's too
 
     await documents.getByText("Save a number", { exact: true }).click();
     await documents.getByLabel("Kind of number").selectOption({ label: "SSN" });

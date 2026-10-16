@@ -9,6 +9,7 @@ import { FormError, SelectField, TextField } from "@/components/text-field";
 import { useSubmit } from "@/components/use-submit";
 import { Button } from "@/components/ui/button";
 import { saveVaultValue } from "@/lib/actions/vault";
+import { dayWords } from "@/lib/format";
 import { VALUE_KINDS, VALUE_LABELS, type ValueKind, type VaultClass } from "@/lib/vault/files";
 
 export type VaultDocumentRow = {
@@ -68,38 +69,28 @@ export function VaultPanel({
       {documents.length === 0 ? (
         <p className="meta">No documents yet.</p>
       ) : (
-        <div className="-mx-2 overflow-x-auto [&_.data-table_:is(th,td)]:px-2">
-          <table className="data-table">
-            <caption className="sr-only">Documents</caption>
-            <thead>
-              <tr>
-                {["File", "Type", "Received", "Uploaded by", "Keep until", "Status"].map((heading) => <th key={heading} scope="col">{heading}</th>)}
-                {canOpen && <th scope="col"><span className="sr-only">Actions</span></th>}
-              </tr>
-            </thead>
-            <tbody>
-              {documents.map((d) => (
-                <tr key={d.id}>
-                  <th scope="row" className="font-normal break-all">{d.file_name}</th>
-                  <td>{CLASS_LABELS[d.class] ?? d.class}</td>
-                  <td className="tabular-nums">{day(d.received_on, "Not yet")}</td>
-                  <td className="break-all">{d.uploaded_by}</td>
-                  <td className="tabular-nums">{day(d.retain_until, "No date yet")}</td>
-                  <td>{STATUS_LABELS[d.status] ?? d.status}</td>
-                  {canOpen && (
-                    <td>
-                      {d.status === "stored" && (
-                        <Button type="button" variant="outline" size="sm" aria-label={`Open ${d.file_name}`} onClick={show({ kind: "document", id: d.id, name: d.file_name })}>
-                          Open
-                        </Button>
-                      )}
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        // Task 98-3c (audit: file names broke one syllable a line in a table's narrow column): a list, the name on its own line, whole
+        // unless it is longer than the line itself, then its type, dates and who uploaded it, and Open
+        <ul aria-label="Documents" className="flex flex-col divide-y">
+          {documents.map((d) => (
+            <li key={d.id} className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0">
+              <span className="flex min-w-0 flex-col">
+                <span data-slot="file-name" className="font-medium [overflow-wrap:anywhere]">{d.file_name}</span>
+                <span className="meta">
+                  {[CLASS_LABELS[d.class] ?? d.class, d.received_on ? `Received ${dayWords(d.received_on)}` : "Not received yet", STATUS_LABELS[d.status] ?? d.status].join(" · ")}
+                </span>
+                <span className="meta [overflow-wrap:anywhere]">
+                  {`Uploaded by ${d.uploaded_by} · ${d.retain_until ? `Kept until ${dayWords(d.retain_until)}` : "No keep-until date yet"}`}
+                </span>
+              </span>
+              {canOpen && d.status === "stored" && (
+                <Button type="button" variant="outline" size="sm" aria-label={`Open ${d.file_name}`} onClick={show({ kind: "document", id: d.id, name: d.file_name })}>
+                  Open
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
       <Collapsible flat title="Upload a document">
         <VaultUpload clientId={clientId} contactId={contactId} opportunityId={opportunityId} classes={classes} />

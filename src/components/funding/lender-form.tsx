@@ -1,6 +1,6 @@
 "use client";
 
-import { Archive, CircleCheck, CircleDashed, CirclePause, Download, Hourglass, type LucideIcon, Plus } from "lucide-react";
+import { Archive, ArrowRight, CircleCheck, CircleDashed, CirclePause, Download, Hourglass, type LucideIcon, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
@@ -8,6 +8,7 @@ import { AppLink } from "@/components/app-link";
 import { RecordHeader } from "@/components/record-header";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
+import { type ChipTone, chipClass } from "@/components/ui/chip";
 import { DataList } from "@/components/ui/data-list";
 import { useSubmit } from "@/components/use-submit";
 import { type LenderInput, loadLenderDirectory, saveLender, setLenderStatus } from "@/lib/actions/lenders";
@@ -18,7 +19,7 @@ import {
 } from "@/lib/funding/lenders";
 import type { LenderStatus } from "@/lib/funding/match";
 
-// The lenders list, the lender form, the status buttons and the directory load of the lender screens (Funding Task 21). Every code shows
+// The lenders list, the lender form, the lender page's header and the directory load of the lender screens (Funding Task 21; Task 98-3). Every code shows
 // in words (carry 3); each form says its result in a status line, and a failure shows under the form or under the field it names.
 
 const STATUS_ICONS: Record<LenderStatus, LucideIcon> = { prospect: CircleDashed, applying: Hourglass, active: CircleCheck, paused: CirclePause, offboarded: Archive };
@@ -254,80 +255,114 @@ export function LenderForm({ clientId, lender: l, contacts }: { clientId: number
   );
 }
 
-// The status buttons: every status but the current one, each saying what it does. Staff pause or offboard a lender; nobody deletes one
-// here (FR39).
-// Offboard asks first (fix round 1, M1). After a change the pressed button is gone, so focus moves to the result line.
-export function LenderStatusButtons({ lenderId, name, status }: { lenderId: number; name: string; status: LenderStatus }) {
+// The next step a lender's header offers as its one primary button (Task 98-3c): not applied yet to applying, applying to active, paused to
+// active again. An active or offboarded lender has none; every other status is in the ⋮ menu.
+const NEXT: Partial<Record<LenderStatus, LenderStatus>> = { prospect: "applying", applying: "active", paused: "active" };
+// The two that take a lender out of matching ask first.
+const ASK: Partial<Record<LenderStatus, { question: (name: string) => string; yes: string }>> = {
+  paused: { question: (name) => `Pause ${name}? It leaves matching; open files continue.`, yes: "Yes, pause" },
+  offboarded: { question: (name) => `Offboard ${name}? It leaves matching and keeps every record.`, yes: "Yes, offboard" },
+};
+const STATUS_TONES: Record<LenderStatus, ChipTone> = { active: "success", applying: "info", prospect: "neutral", paused: "warning", offboarded: "neutral" };
+
+/** A lender's status as a chip (its words exactly, with "see how to join" when it has a program), for its page header. */
+export function LenderStatusChip({ status, hasActiveAgreement, joinHref }: { status: LenderStatus; hasActiveAgreement: boolean; joinHref?: string | null }) {
+  return (
+    <span data-slot="chip" className={`${chipClass(STATUS_TONES[status])} h-auto min-h-6 py-0.5 whitespace-normal`}>
+      <LenderStatusText status={status} hasActiveAgreement={hasActiveAgreement} joinHref={joinHref} />
+    </span>
+  );
+}
+
+// A lender's page header (Task 98-3c, audit S5): the status chip, the next step as the one primary button (pinned to the bottom on a
+// phone), and ⋮ with every other status. Pause and Offboard ask first in a dialog; Offboard is set apart as destructive. Staff pause or
+// offboard a lender; nobody deletes one here (FR39). After a change the pressed control is gone, so focus moves to the result line.
+export function LenderHeader({ lenderId, name, status, back, meta }: { lenderId: number; name: string; status: LenderStatus; back: string; meta: ReactNode }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   const [result, setResult] = useState("");
-  const [confirming, setConfirming] = useState(false);
+  const [asking, setAsking] = useState<LenderStatus | null>(null);
   const resultRef = useRef<HTMLParagraphElement>(null);
-  const offboardRef = useRef<HTMLButtonElement>(null);
-  const confirmRef = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const yes = useRef<HTMLButtonElement>(null);
+  const next = NEXT[status];
+  const question = asking ? ASK[asking] : undefined;
 
+  // the dialog opens at once, while ⋮ still has focus, so closing it gives focus back to ⋮; its question then draws and Yes takes focus
+  const ask = (to: LenderStatus) => {
+    setAsking(to);
+    dialog.current?.showModal();
+  };
   useEffect(() => {
-    if (confirming) confirmRef.current?.focus();
-  }, [confirming]);
+    if (asking) yes.current?.focus();
+  }, [asking]);
 
-  async function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const next = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") as LenderStatus | null;
-    if (!next) return;
+  async function change(to: LenderStatus) {
     setResult("");
-    if (!(await submit(() => setLenderStatus({ id: lenderId, status: next })))) return;
-    setConfirming(false);
+    if (!(await submit(() => setLenderStatus({ id: lenderId, status: to })))) return;
+    dialog.current?.close();
     setResult("Status changed.");
     resultRef.current?.focus();
     router.refresh();
   }
 
-  function cancel() {
-    setConfirming(false);
-    offboardRef.current?.focus();
-  }
-
   return (
-    <form method="post" onSubmit={onSubmit} className="flex flex-col gap-3">
-      <ul className="flex flex-col gap-3">
-        {LENDER_STATUSES.filter((s) => s !== status).map((s) => (
-          <li key={s} className="flex flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              {s === "offboarded" ? (
-                <Button ref={offboardRef} type="button" disabled={busy} aria-expanded={confirming} aria-describedby={`status-${s}-effect`} onClick={() => setConfirming(true)}>
-                  {STATUS_BUTTONS[s].button}
-                </Button>
-              ) : (
-                <Button type="submit" name="status" value={s} variant={s === "paused" ? "default" : "outline"} disabled={busy} aria-describedby={`status-${s}-effect`}>
-                  {STATUS_BUTTONS[s].button}
-                </Button>
-              )}
-              <span id={`status-${s}-effect`} className="text-sm text-muted-foreground">
-                {STATUS_BUTTONS[s].effect}
-              </span>
-            </div>
-            {s === "offboarded" && confirming && (
-              <div className="flex flex-col gap-2 rounded-md border p-3">
-                <p id="offboard-confirm" className="text-sm">
-                  Offboard {name}? It leaves matching and keeps every record.
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button ref={confirmRef} type="submit" name="status" value="offboarded" disabled={busy} aria-describedby="offboard-confirm">
-                    Yes, offboard
-                  </Button>
-                  <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
-                    Cancel
-                  </Button>
-                </div>
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
-      <FormError id="lender-status-error" message={error} />
-      <p ref={resultRef} role="status" tabIndex={-1} className="min-h-5 text-sm">
+    <>
+      <RecordHeader
+        back={{ href: back, label: "Lenders" }}
+        title={name}
+        meta={meta}
+        extra={
+          next && (
+            <Button
+              type="button"
+              disabled={busy}
+              onClick={() => void change(next)}
+              aria-describedby="next-status-effect"
+              data-pinned-bar
+              className="max-md:fixed max-md:inset-x-4 max-md:bottom-4 max-md:z-20 max-md:h-12 max-md:shadow-md"
+            >
+              <ArrowRight aria-hidden="true" />
+              {STATUS_BUTTONS[next].button}
+            </Button>
+          )
+        }
+        panels={[]}
+        menuLabel={`More actions for ${name}`}
+        menu={LENDER_STATUSES.filter((s) => s !== status && s !== next).map((s) => ({
+          label: STATUS_BUTTONS[s].button,
+          destructive: s === "offboarded",
+          run: () => (ASK[s] ? ask(s) : void change(s)),
+        }))}
+      />
+      {next && <span id="next-status-effect" className="sr-only">{STATUS_BUTTONS[next].effect}</span>}
+      {!asking && <FormError id="lender-status-error" message={error} />}
+      <p ref={resultRef} role="status" tabIndex={-1} className="text-sm empty:sr-only">
         {result}
       </p>
-    </form>
+      <dialog
+        ref={dialog}
+        aria-labelledby="status-question"
+        onClose={() => setAsking(null)}
+        className="m-auto w-full max-w-md rounded-lg border bg-popover p-6 text-popover-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)]"
+      >
+        {asking && question && (
+          <>
+            <h2 id="status-question" className="section-title text-balance">{question.question(name)}</h2>
+            <div className="mt-2">
+              <FormError id="status-question-error" message={error} />
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button type="button" variant="outline" disabled={busy} onClick={() => dialog.current?.close()}>
+                Cancel
+              </Button>
+              <Button ref={yes} type="button" variant={asking === "offboarded" ? "destructive" : "default"} disabled={busy} onClick={() => void change(asking)}>
+                {question.yes}
+              </Button>
+            </div>
+          </>
+        )}
+      </dialog>
+    </>
   );
 }

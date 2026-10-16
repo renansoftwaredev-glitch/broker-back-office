@@ -4,7 +4,7 @@ import { claimProblems } from "../../src/lib/funding/claims";
 import { CHOICE_FIRST, DECLINE_CODE_WORDS, OFFER_WORDS, STIP_STATUS_WORDS } from "../../src/lib/funding/offers";
 import { MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
 import { LINK_COPY } from "../../src/lib/funding/templates";
-import { ageMfa, axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, PDF, stepUp } from "./helpers";
+import { ageMfa, axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, menuAction, PDF, stepUp } from "./helpers";
 import {
   createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, seedDeal, seedFundingLenders, seedSubmissionLenders, signedUp,
   SUBMISSION_TEXTS,
@@ -286,9 +286,9 @@ test.describe.serial("matching, packaging and submit", () => {
   test("a lender paused after a submission keeps that open submission on the deal, and drops out of new matches", async () => {
     await staff!.goto(`/clients/${clientId}/funding/lenders/${lenders.active}`);
     await hydrated(staff!);
-    const status = staff!.getByRole("region", { name: "Status" });
-    await status.getByRole("button", { name: "Pause", exact: true }).click();
-    await expect(status.getByRole("status").filter({ hasText: "Status changed." })).toBeVisible();
+    await menuAction(staff!, /^More actions for /, "Pause"); // Task 98-3c: in the header's ⋮, and it asks first
+    await staff!.getByRole("dialog").getByRole("button", { name: "Yes, pause" }).click();
+    await expect(staff!.getByRole("status").filter({ hasText: "Status changed." })).toBeVisible();
 
     const section = await dealPage();
     const packaged = logItem(section, "Packaged, not sent yet");
@@ -328,9 +328,8 @@ test.describe.serial("matching, packaging and submit", () => {
     // the paused lender is made active again, and its email package was sent (as the superuser: the send itself is test 3)
     await staff!.goto(`/clients/${clientId}/funding/lenders/${lenders.active}`);
     await hydrated(staff!);
-    const lenderStatus = staff!.getByRole("region", { name: "Status" });
-    await lenderStatus.getByRole("button", { name: "Mark as active", exact: true }).click();
-    await expect(lenderStatus.getByRole("status").filter({ hasText: "Status changed." })).toBeVisible();
+    await staff!.getByRole("button", { name: "Mark as active", exact: true }).click(); // a paused lender's next step, in the header (Task 98-3c)
+    await expect(staff!.getByRole("status").filter({ hasText: "Status changed." })).toBeVisible();
     localQuery(`update public.submissions set status = 'submitted', submitted_at = now() where opportunity_id = ${dealId} and status = 'packaged' returning id`);
     let section = await dealPage();
     const stip = await addStip(sentItem(section), "Voided business check");

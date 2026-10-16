@@ -1,12 +1,12 @@
 import { notFound } from "next/navigation";
+import type { ReactNode } from "react";
 import { AppLink } from "@/components/app-link";
-import { PageHeader } from "@/components/page-header";
 import { Collapsible } from "@/components/collapsible";
 import { Details, Section } from "@/components/contact-sections";
 import { AgreementForm, type AgreementRow, AgreementTermsList } from "@/components/funding/agreement-form";
 import { CommissionRules } from "@/components/funding/commission-rules";
 import { type CriteriaRow, CriteriaPanel } from "@/components/funding/criteria-form";
-import { type ContactOption, LenderForm, LenderStatusButtons, LenderStatusText } from "@/components/funding/lender-form";
+import { type ContactOption, LenderForm, LenderHeader, LenderStatusChip } from "@/components/funding/lender-form";
 import { VaultPanel } from "@/components/funding/vault-panel";
 import { NotInPlan } from "@/components/not-in-plan";
 import { canManageBilling, getClient, getClientPowers, getMemberRoles, parseId, row, rows } from "@/lib/data/load";
@@ -24,10 +24,12 @@ export const metadata = { title: "Lender" };
 const AGREEMENT_COLUMNS =
   "id, program_id, vault_document_id, status, section_refs, signed_on, ends_on, term_months, auto_renew, notice_days, renewal_check_days, clawback_days, clawback_returns_after_repayment, extra_client_fee_allowed, volume_minimum_cents, non_circumvention, prospect_protection, exclusivity, insurance_duty, data_security_duty, counsel_reviewed_on";
 
-// One lender of a funding client (Funding Task 21, spec §5.3; DL §9.1): its contacts, portal and where the login is kept (never the
-// password), its agreements with every unstated term saying so, its commission rules (only for members with money access; the database
-// hides them from anyone else), its criteria per product with their sources, and the status buttons. Staff pause or offboard a lender;
-// nobody deletes one here (FR39). The lender hub must be on the client's plan (plans spec §9.4): otherwise the locked page.
+// One lender of a funding client (Funding Task 21, spec §5.3; DL §9.1; Task 98-3c): the header holds its status as a chip and the next step
+// (Pause and Offboard wait in ⋮ and ask first); then its details (only what is stated; the rest named in one line and added under "Add
+// details"), where the login is kept (never the password), its criteria per product with their sources, its agreements with every unstated
+// term saying so and the signed files as a list, and its commission rules (only for members with money access; the database hides them
+// from anyone else). Staff pause or offboard a lender; nobody deletes one here (FR39). The lender hub must be on the client's plan (plans
+// spec §9.4): otherwise the locked page.
 export default async function LenderPage({ params }: PageProps<"/clients/[clientId]/funding/lenders/[lenderId]">) {
   const route = await params;
   const client = await getClient(parseId(route.clientId));
@@ -93,7 +95,7 @@ export default async function LenderPage({ params }: PageProps<"/clients/[client
   ]);
   const contactOf = (contactId: number | null) => {
     const c = [...tagged, ...others].find((t) => t.id === contactId);
-    return c ? <AppLink href={`/clients/${client.id}/contacts/${c.id}`}>{contactName(c)}</AppLink> : NOT_STATED;
+    return c ? <AppLink href={`/clients/${client.id}/contacts/${c.id}`}>{contactName(c)}</AppLink> : null;
   };
   // the choices: tagged contacts, and the current manager and backup even if no longer tagged, so a save does not clear them
   const contacts: ContactOption[] = [...tagged, ...others].map((c) => ({ id: c.id, name: contactName(c) }));
@@ -103,44 +105,58 @@ export default async function LenderPage({ params }: PageProps<"/clients/[client
   const fileName = new Map(files.map((f) => [f.id, f.file_name]));
   const agreementLabel = (index: number) => `Agreement ${index + 1}`;
   const portal = lender.portal_url;
+  const kind = Object.hasOwn(LENDER_CLASS_LABELS, lender.class) ? LENDER_CLASS_LABELS[lender.class as LenderClass] : NOT_STATED;
+
+  // Task 98-3c: what the lender states is listed; what it does not is named once, and added under "Add details" (the same form as Edit)
+  const facts: [string, ReactNode | null][] = [
+    ["Kind", kind],
+    ["Partner manager", contactOf(lender.manager_contact_id)],
+    ["Backup contact", contactOf(lender.backup_contact_id)],
+    ["Channel", lender.channel !== null && Object.hasOwn(CHANNEL_LABELS, lender.channel) ? CHANNEL_LABELS[lender.channel as Channel] : null],
+    [
+      "Portal",
+      portal?.startsWith("https://") ? (
+        <a href={portal} rel="noopener noreferrer" className="underline underline-offset-4 [overflow-wrap:anywhere] hover:no-underline">
+          {portal}
+        </a>
+      ) : (
+        portal
+      ),
+    ],
+    ["Login kept in", lender.credentials_location],
+    ["Support desk", lender.support_desk],
+    [
+      "Turn time",
+      lender.turn_time_hours === null ? null : lender.turn_time_source ? `${turnTimeWords(lender.turn_time_hours)} (source: ${lender.turn_time_source})` : turnTimeWords(lender.turn_time_hours),
+    ],
+    ["Bans double funding", lender.bans_double_funding === null ? null : yesNo(lender.bans_double_funding)],
+    ["Next review", lender.next_review_on ? dayWords(lender.next_review_on) : null],
+    ["Conduct notes", lender.conduct_notes],
+  ];
+  const stated = facts.filter((f): f is [string, ReactNode] => f[1] !== null && f[1] !== "");
+  const missing = facts.filter(([, value]) => value === null || value === "").map(([label]) => label.toLowerCase());
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <PageHeader back={{ href: `/clients/${client.id}/funding/lenders`, label: "Lenders" }} title={lender.name} />
-        <p className="text-sm">
-          <LenderStatusText status={status} hasActiveAgreement={hasActiveAgreement} joinHref={programs[0] ? programHref(client.id, programs[0].key) : null} />
-        </p>
-      </div>
+      <LenderHeader
+        lenderId={lender.id}
+        name={lender.name}
+        status={status}
+        back={`/clients/${client.id}/funding/lenders`}
+        meta={
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <LenderStatusChip status={status} hasActiveAgreement={hasActiveAgreement} joinHref={programs[0] ? programHref(client.id, programs[0].key) : null} />
+            <span>{kind}</span>
+          </span>
+        }
+      />
 
       <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 xl:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-6">
           <Section id="details" title="Details">
-            <Details
-              items={[
-                ["Kind", Object.hasOwn(LENDER_CLASS_LABELS, lender.class) ? LENDER_CLASS_LABELS[lender.class as LenderClass] : NOT_STATED],
-                ["Partner manager", contactOf(lender.manager_contact_id)],
-                ["Backup contact", contactOf(lender.backup_contact_id)],
-                ["Channel", lender.channel !== null && Object.hasOwn(CHANNEL_LABELS, lender.channel) ? CHANNEL_LABELS[lender.channel as Channel] : NOT_STATED],
-                ["Support desk", lender.support_desk ?? NOT_STATED],
-                ["Turn time", lender.turn_time_source ? `${turnTimeWords(lender.turn_time_hours)} (source: ${lender.turn_time_source})` : turnTimeWords(lender.turn_time_hours)],
-                ["Bans double funding", yesNo(lender.bans_double_funding)],
-                ["Next review", lender.next_review_on ? dayWords(lender.next_review_on) : NOT_STATED],
-                ["Conduct notes", lender.conduct_notes ?? NOT_STATED],
-              ]}
-            />
-            <p className="text-sm [overflow-wrap:anywhere]">
-              Portal:{" "}
-              {portal?.startsWith("https://") ? (
-                <a href={portal} rel="noopener noreferrer" className="underline underline-offset-4 hover:no-underline">
-                  {portal}
-                </a>
-              ) : (
-                (portal ?? NOT_STATED)
-              )}
-            </p>
-            <p className="text-sm [overflow-wrap:anywhere]">Login kept in: {lender.credentials_location ?? NOT_STATED}</p>
-            <Collapsible flat title="Edit lender">
+            <Details items={stated} />
+            {missing.length > 0 && <p className="meta">{`Not stated yet: ${missing.join(", ")}.`}</p>}
+            <Collapsible flat title={missing.length > 0 ? "Add details" : "Edit lender"}>
               <LenderForm
                 clientId={client.id}
                 contacts={contacts}
@@ -161,10 +177,6 @@ export default async function LenderPage({ params }: PageProps<"/clients/[client
             </Collapsible>
           </Section>
 
-          <Section id="status" title="Status">
-            <LenderStatusButtons lenderId={lender.id} name={lender.name} status={status} />
-          </Section>
-
           <Section id="criteria" title="Criteria">
             <CriteriaPanel clientId={client.id} lenderId={lender.id} rows={rows(criteriaRows, "load the criteria") as CriteriaRow[]} />
           </Section>
@@ -179,7 +191,7 @@ export default async function LenderPage({ params }: PageProps<"/clients/[client
                   {agreementLabel(i)}
                   {a.program_id !== null && programName.has(a.program_id) ? `: ${programName.get(a.program_id)}` : ""}
                 </h3>
-                <p className="text-sm">
+                <p className="text-sm [overflow-wrap:anywhere]">
                   {a.status === "active" ? "Active" : "Ended"}. Signed file: {a.vault_document_id === null ? "none attached" : (fileName.get(a.vault_document_id) ?? "attached")}
                 </p>
                 <AgreementTermsList agreement={a} />
