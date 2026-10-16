@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Collapsible } from "@/components/collapsible";
 import { Details, Section } from "@/components/contact-sections";
@@ -14,6 +15,7 @@ import { localDate } from "@/lib/time";
 import { appUrl } from "@/lib/app-url";
 import { partnerPath } from "@/lib/partners/auth";
 import { PageHeader } from "@/components/page-header";
+import { DataList } from "@/components/ui/data-list";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
 import { formatDateTime } from "@/lib/format";
 import { canSendAgain, DOCUMENT_KINDS, DOCUMENT_WORDS, neededTemplate, openOnOtherTemplate } from "@/lib/partners/documents";
@@ -231,31 +233,37 @@ export default async function PartnerPage({ params }: PageProps<"/clients/[clien
             {referrals.length === 0 ? (
               <p className="meta">Referrals will show here once this partner sends them.</p>
             ) : (
-              <ul aria-label={`Referrals from ${partner.name}`} className="divide-y rounded-lg border">
-                {referrals.map((r) => (
-                  <li key={r.id} className="flex flex-wrap items-start justify-between gap-x-6 gap-y-1 px-4 py-3 [overflow-wrap:anywhere]">
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      {r.opportunity_id ? (
-                        <AppLink href={`/clients/${client.id}/opportunities/${r.opportunity_id}`} className="font-medium">
+              // Task 98-3 (92-7 carry): a data list; the business opens its deal (or contact) as a whole row
+              <DataList
+                bare
+                className="rounded-lg border"
+                caption={`Referrals from ${partner.name}`}
+                rows={referrals}
+                rowKey={(r) => r.id}
+                columns={[
+                  {
+                    header: "Business",
+                    phone: "title",
+                    className: "[overflow-wrap:anywhere]",
+                    cell: (r) =>
+                      r.opportunity_id || r.contact_id ? (
+                        <Link href={`/clients/${client.id}/${r.opportunity_id ? `opportunities/${r.opportunity_id}` : `contacts/${r.contact_id}`}`} className="row-link">
                           {r.business_name}
-                        </AppLink>
-                      ) : r.contact_id ? (
-                        <AppLink href={`/clients/${client.id}/contacts/${r.contact_id}`} className="font-medium">
-                          {r.business_name}
-                        </AppLink>
+                        </Link>
                       ) : (
-                        <span className="font-medium">{r.business_name}</span>
-                      )}
-                      <span className="meta">{`${r.first_name} ${r.last_name} · ${r.source === "link" ? "Sent their own details" : "Referred by the partner"} · ${added(r.created_at, client.timezone)}`}</span>
-                      <span className="meta">{`For: ${r.purpose}`}</span>
-                    </div>
-                    <div className="flex flex-col items-start gap-0.5 text-sm sm:items-end sm:text-right">
-                      <span>{staffReferralStage({ ...r, stage: r.opportunities?.pipeline_stages?.name ?? null })}</span>
-                      <span className="meta">{staffConsentWords(r, now)}</span>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+                        <span className="font-semibold">{r.business_name}</span>
+                      ),
+                  },
+                  {
+                    header: "From",
+                    phone: "meta",
+                    cell: (r) => `${r.first_name} ${r.last_name} · ${r.source === "link" ? "Sent their own details" : "Referred by the partner"} · ${added(r.created_at, client.timezone)}`,
+                  },
+                  { header: "For", phone: "below", cell: (r) => `For: ${r.purpose}` },
+                  { header: "Where it is", phone: "below", cell: (r) => staffReferralStage({ ...r, stage: r.opportunities?.pipeline_stages?.name ?? null }) },
+                  { header: "Contact", phone: "below", cell: (r) => <span className="text-muted-foreground">{staffConsentWords(r, now)}</span> },
+                ]}
+              />
             )}
           </Section>
         </div>
@@ -359,28 +367,43 @@ function CommissionSection({
         </>
       )}
       {lines.length > 0 && (
-        <ul aria-label={`${partner.name}'s commission lines`} className="divide-y rounded-lg border">
-          {lines.map((l) => (
-            <li key={l.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-4 py-3 [overflow-wrap:anywhere]">
-              <div className="flex min-w-0 flex-col gap-0.5">
-                {l.opportunity_id ? (
-                  <AppLink href={`/clients/${clientId}/opportunities/${l.opportunity_id}`} className="font-medium">
-                    {lineName({ kind: l.kind, business: l.referrals?.business_name ?? null })}
-                  </AppLink>
-                ) : (
-                  <span className="font-medium">{lineName({ kind: l.kind, business: l.referrals?.business_name ?? null })}</span>
-                )}
-                <span className="meta tabular-nums">{added(l.created_at, timeZone)}</span>
-                {l.note && <span className="meta">{`Why: ${l.note}`}</span>}
-                {l.status === "void" && l.void_reason && <span className="meta">{`Cancelled: ${l.void_reason}`}</span>}
-              </div>
-              <div className="flex items-center gap-3">
-                <LineWord line={l} who="staff" />
-                <span className={`font-medium tabular-nums ${l.amount_cents < 0 ? "text-destructive" : ""}`}>{formatMoney(l.amount_cents)}</span>
-              </div>
-            </li>
-          ))}
-        </ul>
+        // Task 98-3 (92-7 carry): a data list; a line with a deal opens it as a whole row
+        <DataList
+          bare
+          className="rounded-lg border"
+          caption={`${partner.name}'s commission lines`}
+          rows={lines}
+          rowKey={(l) => l.id}
+          columns={[
+            {
+              header: "Line",
+              phone: "title",
+              className: "[overflow-wrap:anywhere]",
+              cell: (l) => {
+                const name = lineName({ kind: l.kind, business: l.referrals?.business_name ?? null });
+                return (
+                  <span className="flex flex-col">
+                    {l.opportunity_id ? (
+                      <Link href={`/clients/${clientId}/opportunities/${l.opportunity_id}`} className="row-link">{name}</Link>
+                    ) : (
+                      <span className="font-semibold">{name}</span>
+                    )}
+                    {l.note && <span className="meta font-normal">{`Why: ${l.note}`}</span>}
+                    {l.status === "void" && l.void_reason && <span className="meta font-normal">{`Cancelled: ${l.void_reason}`}</span>}
+                  </span>
+                );
+              },
+            },
+            { header: "Added", phone: "meta", className: "tabular-nums whitespace-nowrap", cell: (l) => added(l.created_at, timeZone) },
+            { header: "Status", phone: "meta", cell: (l) => <LineWord line={l} who="staff" /> },
+            {
+              header: "Amount",
+              phone: "aside",
+              num: true,
+              cell: (l) => <span className={`font-medium ${l.amount_cents < 0 ? "text-destructive" : ""}`}>{formatMoney(l.amount_cents)}</span>,
+            },
+          ]}
+        />
       )}
       <AppLink href={`/clients/${clientId}/funding/partners/commissions`} className="text-sm font-medium">
         Approve and pay on Commissions

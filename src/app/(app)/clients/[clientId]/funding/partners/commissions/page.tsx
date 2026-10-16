@@ -6,6 +6,7 @@ import { CatchUpButton, LineButtons, PayoutForm, RuleForm, VoidPayoutButton } fr
 import { LineWord } from "@/components/partners/line-word";
 import { PageHeader } from "@/components/page-header";
 import { buttonVariants } from "@/components/ui/button";
+import { DataList } from "@/components/ui/data-list";
 import { control } from "@/components/text-field";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
 import { plural } from "@/lib/format";
@@ -22,7 +23,8 @@ const day = (ymd: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medi
 
 // Partner commissions and payouts, staff side (Task 94d; spec §11.4; mockup mock-staff-commissions): lines to approve, approved lines ready to
 // pay per partner (held until the documents are on file: partner_documents_on_file), payouts recorded, the program rate and the year-end
-// report. Money holders only (EN10; the tables' policies and the definers say the same); anyone else reads one line saying so.
+// report. Money holders only (EN10; the tables' policies and the definers say the same); anyone else reads one line saying so. Task 98-3
+// (92-7 carry): every list is a data list, a table on a wide screen and stacked rows on a phone.
 export default async function CommissionsPage({ params, searchParams }: PageProps<"/clients/[clientId]/funding/partners/commissions">) {
   const client = await getClient(parseId((await params).clientId));
   const paidId = Number((await searchParams).paid); // a payout just recorded (PayoutForm), said in a status line
@@ -124,38 +126,63 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
           {pending.length === 0 ? (
             <p className="meta">Nothing to approve. A line appears here when a fee from a partner&apos;s referral is paid.</p>
           ) : (
-            <ul aria-label="Lines to approve" className="divide-y rounded-lg border">
-              {pending.map((l) => (
-                <li key={l.id} className="grid gap-x-6 gap-y-2 px-4 py-3 [overflow-wrap:anywhere] sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center">
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    {l.opportunity_id ? (
-                      <AppLink href={`/clients/${client.id}/opportunities/${l.opportunity_id}`} className="font-medium">
-                        {business(l)}
-                      </AppLink>
-                    ) : (
-                      <span className="font-medium">{business(l)}</span>
-                    )}
-                    {l.note && <span className="meta">{`Why: ${l.note}`}</span>}
-                    <span className="meta">
+            <DataList
+              bare
+              className="rounded-lg border"
+              caption="Lines to approve"
+              rows={pending}
+              rowKey={(l) => l.id}
+              columns={[
+                {
+                  header: "Line",
+                  phone: "title",
+                  className: "[overflow-wrap:anywhere]",
+                  cell: (l) => (
+                    <span className="flex flex-col">
+                      {l.opportunity_id ? (
+                        <AppLink href={`/clients/${client.id}/opportunities/${l.opportunity_id}`} className="font-medium">
+                          {business(l)}
+                        </AppLink>
+                      ) : (
+                        <span className="font-medium">{business(l)}</span>
+                      )}
+                      {l.note && <span className="meta font-normal">{`Why: ${l.note}`}</span>}
+                    </span>
+                  ),
+                },
+                {
+                  header: "Partner",
+                  phone: "meta",
+                  cell: (l) => (
+                    <>
                       <Link href={`/clients/${client.id}/funding/partners/${l.partner_id}`} className="underline-offset-4 hover:underline">
                         {l.partners.name}
                       </Link>
-                      {` · ${day(localDate(new Date(l.created_at), client.timezone))}`}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-3 sm:justify-end">
-                    <LineWord line={l} who="staff" />
-                    <span className={`font-medium whitespace-nowrap tabular-nums ${l.amount_cents < 0 ? "text-destructive" : ""}`}>{formatMoney(l.amount_cents)}</span>
-                  </div>
-                  <LineButtons
-                    clientId={client.id}
-                    lineId={l.id}
-                    label={l.kind === "adjustment" ? `${l.partners.name}'s adjustment` : `${l.partners.name}'s line for ${business(l)}`}
-                    amount={formatMoney(l.amount_cents)}
-                  />
-                </li>
-              ))}
-            </ul>
+                      <span className="font-normal text-muted-foreground">{` · ${day(localDate(new Date(l.created_at), client.timezone))}`}</span>
+                    </>
+                  ),
+                },
+                { header: "Status", phone: "meta", cell: (l) => <LineWord line={l} who="staff" /> },
+                {
+                  header: "Amount",
+                  phone: "aside",
+                  num: true,
+                  cell: (l) => <span className={`font-medium whitespace-nowrap ${l.amount_cents < 0 ? "text-destructive" : ""}`}>{formatMoney(l.amount_cents)}</span>,
+                },
+                {
+                  header: <span className="sr-only">Actions</span>,
+                  phone: "below",
+                  cell: (l) => (
+                    <LineButtons
+                      clientId={client.id}
+                      lineId={l.id}
+                      label={l.kind === "adjustment" ? `${l.partners.name}'s adjustment` : `${l.partners.name}'s line for ${business(l)}`}
+                      amount={formatMoney(l.amount_cents)}
+                    />
+                  ),
+                },
+              ]}
+            />
           )}
           <p className="meta">
             If a fee changes after it is paid, or is partly refunded, add an adjustment on the partner&apos;s page. If it is refunded in full, void the fee on the deal: a paid line then gets a reversal.
@@ -175,36 +202,52 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
               )}
             </div>
             {missing.length > 0 && (
-              <ul aria-label="Paid fees with no commission line" className="divide-y rounded-lg border">
-                {missing.map((r) => (
-                  <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 [overflow-wrap:anywhere]">
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      <AppLink href={`/clients/${client.id}/opportunities/${r.opportunity_id}`} className="font-medium">
-                        {r.business_name}
-                      </AppLink>
-                      <span className="meta">{earning.get(r.partner_id)}</span>
-                    </div>
-                    <CatchUpButton clientId={client.id} referralId={r.id} label={`${earning.get(r.partner_id)}'s line for ${r.business_name}`} />
-                  </li>
-                ))}
-              </ul>
+              <DataList
+                bare
+                className="rounded-lg border"
+                caption="Paid fees with no commission line"
+                rows={missing}
+                rowKey={(r) => r.id}
+                columns={[
+                  {
+                    header: "Business",
+                    phone: "title",
+                    className: "[overflow-wrap:anywhere]",
+                    cell: (r) => <AppLink href={`/clients/${client.id}/opportunities/${r.opportunity_id}`} className="font-medium">{r.business_name}</AppLink>,
+                  },
+                  { header: "Partner", phone: "meta", cell: (r) => earning.get(r.partner_id) },
+                  {
+                    header: <span className="sr-only">Actions</span>,
+                    phone: "below",
+                    cell: (r) => <CatchUpButton clientId={client.id} referralId={r.id} label={`${earning.get(r.partner_id)}'s line for ${r.business_name}`} />,
+                  },
+                ]}
+              />
             )}
             {cancelled.length > 0 && (
               <Collapsible title={`Lines your team cancelled (${cancelled.length})`} flat>
-                <ul aria-label="Lines your team cancelled" className="divide-y rounded-lg border">
-                  {cancelled.map((r) => (
-                    <li key={r.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 [overflow-wrap:anywhere]">
-                      <div className="flex min-w-0 flex-col gap-0.5">
-                        <AppLink href={`/clients/${client.id}/opportunities/${r.opportunity_id}`} className="font-medium">
-                          {r.business_name}
-                        </AppLink>
-                        <span className="meta">{earning.get(r.partner_id)}</span>
-                        <span className="meta">{`Cancelled: ${r.reason}`}</span>
-                      </div>
-                      <CatchUpButton clientId={client.id} referralId={r.id} label={`${earning.get(r.partner_id)}'s line for ${r.business_name}`} />
-                    </li>
-                  ))}
-                </ul>
+                <DataList
+                  bare
+                  className="rounded-lg border"
+                  caption="Lines your team cancelled"
+                  rows={cancelled}
+                  rowKey={(r) => r.id}
+                  columns={[
+                    {
+                      header: "Business",
+                      phone: "title",
+                      className: "[overflow-wrap:anywhere]",
+                      cell: (r) => <AppLink href={`/clients/${client.id}/opportunities/${r.opportunity_id}`} className="font-medium">{r.business_name}</AppLink>,
+                    },
+                    { header: "Partner", phone: "meta", cell: (r) => earning.get(r.partner_id) },
+                    { header: "Why", phone: "below", className: "[overflow-wrap:anywhere]", cell: (r) => <span className="text-muted-foreground">{`Cancelled: ${r.reason}`}</span> },
+                    {
+                      header: <span className="sr-only">Actions</span>,
+                      phone: "below",
+                      cell: (r) => <CatchUpButton clientId={client.id} referralId={r.id} label={`${earning.get(r.partner_id)}'s line for ${r.business_name}`} />,
+                    },
+                  ]}
+                />
               </Collapsible>
             )}
           </section>
@@ -234,17 +277,22 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
                       {docs.words}
                     </span>
                   </div>
-                  <ul aria-label={`Approved lines for ${p.name}`} className="divide-y">
-                    {p.lines.map((l) => (
-                      <li key={l.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-4 py-2.5 [overflow-wrap:anywhere]">
-                        <span className="flex min-w-0 flex-col">
-                          <span>{business(l)}</span>
-                          <span className="meta tabular-nums">{day(localDate(new Date(l.created_at), client.timezone))}</span>
-                        </span>
-                        <span className={`font-medium tabular-nums ${l.amount_cents < 0 ? "text-destructive" : ""}`}>{formatMoney(l.amount_cents)}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  <DataList
+                    bare
+                    caption={`Approved lines for ${p.name}`}
+                    rows={p.lines}
+                    rowKey={(l) => l.id}
+                    columns={[
+                      { header: "Line", phone: "title", className: "font-normal [overflow-wrap:anywhere]", cell: (l) => business(l) },
+                      { header: "Added", phone: "meta", className: "tabular-nums whitespace-nowrap", cell: (l) => day(localDate(new Date(l.created_at), client.timezone)) },
+                      {
+                        header: "Amount",
+                        phone: "aside",
+                        num: true,
+                        cell: (l) => <span className={`font-medium ${l.amount_cents < 0 ? "text-destructive" : ""}`}>{formatMoney(l.amount_cents)}</span>,
+                      },
+                    ]}
+                  />
                   {docs.ready && total > 0 ? (
                     <PayoutForm clientId={client.id} partnerId={p.id} partner={p.name} lineIds={p.lines.map((l) => l.id)} totalCents={total} today={today} />
                   ) : (
@@ -278,27 +326,43 @@ export default async function CommissionsPage({ params, searchParams }: PageProp
           {payouts.length === 0 ? (
             <p className="meta">No payouts recorded yet.</p>
           ) : (
-            <ul aria-label="Payouts" className="divide-y rounded-lg border">
-              {payouts.map((p) => (
-                <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 px-4 py-3 [overflow-wrap:anywhere]">
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className="font-medium">{p.partners.name}</span>
-                    <span className="meta tabular-nums">
+            <DataList
+              bare
+              className="rounded-lg border"
+              caption="Payouts"
+              rows={payouts}
+              rowKey={(p) => p.id}
+              columns={[
+                { header: "Partner", phone: "title", className: "[overflow-wrap:anywhere]", cell: (p) => p.partners.name },
+                {
+                  header: "Paid",
+                  phone: "meta",
+                  className: "tabular-nums [overflow-wrap:anywhere]",
+                  cell: (p) => (
+                    <span className="flex flex-col">
                       {[day(p.paid_on), methodWord(p.method), p.reference, p.voided_at ? null : plural(p.commission_lines[0]?.count ?? 0, "line")].filter(Boolean).join(" · ")}
+                      {p.voided_at && <span className="meta font-normal">{`Voided ${day(localDate(new Date(p.voided_at), client.timezone))}: ${p.void_reason}`}</span>}
                     </span>
-                    {p.voided_at && <span className="meta">{`Voided ${day(localDate(new Date(p.voided_at), client.timezone))}: ${p.void_reason}`}</span>}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3">
-                    {p.voided_at ? (
+                  ),
+                },
+                {
+                  header: "Amount",
+                  phone: "aside",
+                  num: true,
+                  cell: (p) => <span className={`font-medium ${p.voided_at ? "text-muted-foreground line-through" : ""}`}>{formatMoney(p.total_cents)}</span>,
+                },
+                {
+                  header: <span className="sr-only">Actions</span>,
+                  phone: "below",
+                  cell: (p) =>
+                    p.voided_at ? (
                       <span className="inline-flex h-6 items-center gap-1 rounded-full bg-secondary px-2 text-xs font-medium text-muted-foreground">Voided</span>
                     ) : (
                       <VoidPayoutButton clientId={client.id} payoutId={p.id} label={`${formatMoney(p.total_cents)} payout to ${p.partners.name}`} />
-                    )}
-                    <span className={`font-medium tabular-nums ${p.voided_at ? "text-muted-foreground line-through" : ""}`}>{formatMoney(p.total_cents)}</span>
-                  </div>
-                </li>
-              ))}
-            </ul>
+                    ),
+                },
+              ]}
+            />
           )}
         </section>
 

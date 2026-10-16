@@ -1,8 +1,9 @@
 import { CircleCheck, CirclePause, CircleDashed } from "lucide-react";
-import { AppLink } from "@/components/app-link";
+import Link from "next/link";
+import { DataList } from "@/components/ui/data-list";
 import { kindWord } from "@/lib/partners/auth";
 
-// The partners table (Task 94a; mockup mock-partners-list): a table from 768 px, stacked rows below it. Status is an icon plus a word.
+// The partners table (Task 94a; mockup mock-partners-list). Status is an icon plus a word.
 // Documents (Task 94d, review deviation 8): what is on file for the person who signs in now, in words (onFileWords).
 
 export type PartnerRow = {
@@ -38,64 +39,43 @@ function Documents({ documents }: { documents: PartnerRow["documents"] }) {
   );
 }
 
+// Task 98-3 (92-7 carry, audit S1): a data list, a table from 768 px and stacked rows below it (name and status, then type and code, then
+// the person and the documents). The whole row opens the partner.
 export function PartnersTable({ clientId, partners }: { clientId: number; partners: PartnerRow[] }) {
-  const href = (id: number) => `/clients/${clientId}/funding/partners/${id}`;
   return (
-    <>
-      <div className="card hidden overflow-x-auto md:block">
-        <table className="data-table">
-          <caption className="sr-only">Partners</caption>
-          <thead>
-            <tr>
-              {["Partner", "Type", "Person", "Last sign-in", "Documents", "Status"].map((heading) => (
-                <th key={heading} scope="col">
-                  {heading}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {partners.map((p) => (
-              <tr key={p.id}>
-                <th scope="row" className="font-normal [overflow-wrap:anywhere]">
-                  <AppLink href={href(p.id)} className="font-medium">
-                    {p.name}
-                  </AppLink>
-                  <span className="block text-xs text-muted-foreground tabular-nums">{p.code}</span>
-                </th>
-                <td>{kindWord(p.kind)}</td>
-                <td className="[overflow-wrap:anywhere]">
-                  {p.person?.name}
-                  <span className="block text-xs text-muted-foreground">{p.person?.email}</span>
-                </td>
-                <td className="tabular-nums">{p.person?.lastSignIn}</td>
-                <td>
-                  <Documents documents={p.documents} />
-                </td>
-                <td>
-                  <PartnerStatus status={p.status} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <ul aria-label="Partners" className="card divide-y md:hidden">
-        {partners.map((p) => (
-          <li key={p.id} className="flex flex-col gap-1 px-4 py-3 [overflow-wrap:anywhere]">
-            <div className="flex items-start justify-between gap-3">
-              <AppLink href={href(p.id)} className="font-medium">
-                {p.name}
-              </AppLink>
-              <PartnerStatus status={p.status} />
-            </div>
-            <p className="meta">{`${p.code} · ${kindWord(p.kind)}`}</p>
-            {p.person && <p className="text-sm">{`${p.person.name} · ${p.person.email}`}</p>}
-            {p.person && <p className="meta">{`Last sign-in: ${p.person.lastSignIn}`}</p>}
-            <Documents documents={p.documents} />
-          </li>
-        ))}
-      </ul>
-    </>
+    <DataList
+      caption="Partners"
+      rows={partners}
+      rowKey={(p) => p.id}
+      columns={[
+        {
+          header: "Partner",
+          phone: "title",
+          className: "[overflow-wrap:anywhere]",
+          cell: (p) => (
+            <span className="flex flex-col">
+              <Link href={`/clients/${clientId}/funding/partners/${p.id}`} className="row-link">{p.name}</Link>
+              <span className="text-xs font-normal text-muted-foreground tabular-nums">{p.code}</span>
+            </span>
+          ),
+        },
+        { header: "Type", phone: "meta", cell: (p) => kindWord(p.kind) },
+        {
+          header: "Person",
+          phone: "below",
+          className: "[overflow-wrap:anywhere]",
+          cell: (p) =>
+            p.person && (
+              <>
+                {p.person.name}
+                <span className="block text-xs text-muted-foreground">{p.person.email}</span>
+              </>
+            ),
+        },
+        { header: "Last sign-in", phone: "hide", className: "tabular-nums", cell: (p) => p.person?.lastSignIn },
+        { header: "Documents", phone: "below", cell: (p) => <Documents documents={p.documents} /> },
+        { header: "Status", phone: "aside", cell: (p) => <PartnerStatus status={p.status} /> },
+      ]}
+    />
   );
 }

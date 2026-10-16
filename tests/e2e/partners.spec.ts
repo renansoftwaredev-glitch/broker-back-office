@@ -63,6 +63,14 @@ async function shot94e(page: Page, name: string) {
 }
 const linkIn = (text: string) => /https?:\/\/\S+\/partners\/[a-z0-9]+\/sign-in\/[A-Za-z0-9_-]{43}/.exec(text)?.[0] ?? null;
 
+// Task 98-3 (92-7 carry): Add a partner opens its form under the header, never always open
+async function addPartner(page: Page) {
+  const panel = page.getByRole("region", { name: "Add a partner" });
+  if (!(await panel.isVisible())) await page.getByRole("button", { name: "Add a partner" }).click();
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
 test.describe.serial("partner portal", () => {
   test.beforeAll(async () => {
     await deleteClientsNamed(CLIENT); // left by an interrupted run
@@ -98,7 +106,8 @@ test.describe.serial("partner portal", () => {
     await expect(page.getByText("No partners yet")).toBeVisible();
 
     // add a partner: the person gets an invite with a sign-in link
-    const form = page.getByRole("region", { name: "Add a partner" });
+    await expect(page.getByRole("region", { name: "Add a partner" })).toHaveCount(0); // Task 98-3: the form is never always open
+    const form = await addPartner(page);
     await form.getByLabel("Partner name").fill("Lakeshore Capital Advisors");
     await form.getByLabel("Type").selectOption({ label: "ISO or broker" });
     await form.getByLabel("Person's name").fill("Dana Whitfield");
@@ -219,11 +228,11 @@ test.describe.serial("partner portal", () => {
     await page.goto(`/clients/${clientId}/funding/partners`);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.reload();
-    await expect(page.getByRole("list", { name: "Partners" })).toContainText("Lakeshore Capital");
+    await expect(page.getByRole("table", { name: "Partners" })).toContainText("Lakeshore Capital"); // Task 98-3: stacked rows of a data list
     await fits(page, 390);
     await axe(page);
     await shot(page, "staff-partners-390");
-    await page.getByRole("list", { name: "Partners" }).getByRole("link", { name: "Lakeshore Capital" }).click();
+    await page.getByRole("table", { name: "Partners" }).getByRole("link", { name: "Lakeshore Capital" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lakeshore Capital");
     await fits(page, 390);
     await shot(page, "staff-partner-detail-390");
@@ -239,7 +248,7 @@ test.describe.serial("partner portal", () => {
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${clientId}/funding/partners`);
     await hydrated(page);
-    const add = page.getByRole("region", { name: "Add a partner" });
+    const add = await addPartner(page);
     await add.getByLabel("Partner name").fill("Meridian Books");
     await add.getByLabel("Type").selectOption({ label: "Accountant or bookkeeper" });
     await add.getByLabel("Person's name").fill("Priya Raman");
@@ -381,17 +390,18 @@ test.describe.serial("partner portal", () => {
     await axe(page);
     await shot94b(page, "staff-partners-claims-1440");
     await expect(page.getByText("Every referral alerts the owners and admins here in the app.")).toBeVisible();
+    await expect(page.getByText(/^No email account is connected/)).toHaveCount(0); // Task 98-3: one notice at a time
     await claims.getByRole("button", { name: "Give Meridian Books credit for Ortega Plumbing" }).click();
     await expect(claims.getByRole("status")).toHaveText("Meridian Books gets credit for Ortega Plumbing.");
     await expect(page.getByRole("heading", { name: "Referrals to check" })).toBeFocused();
     await expect(claims).toContainText("Nothing to check.");
     await page.getByRole("row").filter({ hasText: "Meridian Books" }).getByRole("link", { name: "Meridian Books" }).click();
-    const referrals = page.getByRole("list", { name: "Referrals from Meridian Books" });
-    await expect(referrals.getByRole("listitem")).toHaveCount(3);
-    await expect(referrals.getByRole("listitem").filter({ hasText: "Gonzalez Landscaping" })).toContainText("Owner agreed to be contacted");
-    await expect(referrals.getByRole("listitem").filter({ hasText: "Brightline Logistics" })).toContainText("Waiting for the owner to confirm"); // double opt-in (EN210)
-    await expect(referrals.getByRole("listitem").filter({ hasText: "Ortega Plumbing" })).toContainText("Already a contact: no confirmation asked");
-    await expect(referrals.getByRole("listitem").filter({ hasText: "Ortega Plumbing" })).toContainText("For: Payroll"); // Task 92-7 (C59)
+    const referrals = page.getByRole("table", { name: "Referrals from Meridian Books" }); // Task 98-3: a data list
+    await expect(referrals.getByRole("rowheader")).toHaveCount(3);
+    await expect(referrals.getByRole("row").filter({ hasText: "Gonzalez Landscaping" })).toContainText("Owner agreed to be contacted");
+    await expect(referrals.getByRole("row").filter({ hasText: "Brightline Logistics" })).toContainText("Waiting for the owner to confirm"); // double opt-in (EN210)
+    await expect(referrals.getByRole("row").filter({ hasText: "Ortega Plumbing" })).toContainText("Already a contact: no confirmation asked");
+    await expect(referrals.getByRole("row").filter({ hasText: "Ortega Plumbing" })).toContainText("For: Payroll"); // Task 92-7 (C59)
     await axe(page);
     await shot94b(page, "staff-partner-referrals-1440");
     await shot927(page, "staff-partner-referrals-1440");
@@ -427,7 +437,7 @@ test.describe.serial("partner portal", () => {
     await expect(page.getByLabel("W-9 (earns commission only)").locator("option:checked")).toHaveText("W-9 tax form (starter)");
     await axe(page);
     await shot94c(page, "staff-partners-documents-1440");
-    const add = page.getByRole("region", { name: "Add a partner" });
+    const add = await addPartner(page);
     await expect(add.getByRole("radio", { name: "No" })).toBeChecked(); // EN212b: no commission unless said
     await add.getByLabel("Partner name").fill("Northgate Growth");
     await add.getByLabel("Type").selectOption({ label: "Agency or consultant" });
@@ -582,7 +592,7 @@ test.describe.serial("partner portal", () => {
     await page.reload();
     await hydrated(page);
     const toApprove = page.getByRole("region", { name: "To approve" });
-    const line = toApprove.getByRole("listitem").filter({ hasText: "Harbor Street Bakery" });
+    const line = toApprove.getByRole("row").filter({ hasText: "Harbor Street Bakery" }); // Task 98-3: data lists
     await expect(line).toContainText("$250.00");
     await expect(line).toContainText("To approve");
     await axe(page);
@@ -610,10 +620,10 @@ test.describe.serial("partner portal", () => {
     // fix round 1 (I2): the paid fee with no live line can be caught up, with a reason
     const missing = page.getByRole("region", { name: "Paid fees with no commission line" });
     // Task 92-7 (C55): a line staff cancelled is set apart with its reason, folded away
-    await expect(missing.getByRole("list", { name: "Paid fees with no commission line" })).toHaveCount(0);
+    await expect(missing.getByRole("table", { name: "Paid fees with no commission line" })).toHaveCount(0);
     await expect(missing).not.toContainText("The fee was paid before the partner got credit"); // fix round 1 (m3): not true of a cancelled line
     await missing.getByText("Lines your team cancelled (1)").click();
-    const cancelledLines = missing.getByRole("list", { name: "Lines your team cancelled" });
+    const cancelledLines = missing.getByRole("table", { name: "Lines your team cancelled" });
     await expect(cancelledLines).toContainText("Harbor Street Bakery");
     await expect(cancelledLines).toContainText("Cancelled: Entered by mistake");
     await axe(page);
@@ -650,10 +660,10 @@ test.describe.serial("partner portal", () => {
     await expect(page.getByRole("status").filter({ hasText: "Payout of" })).toHaveText("Payout of $250.00 to Northgate Growth recorded.");
     await expect(ready).toContainText("Nothing to pay.");
     const payouts = page.getByRole("region", { name: "Payouts" });
-    await expect(payouts.getByRole("listitem").filter({ hasText: "Northgate Growth" })).toContainText("Check 1042");
+    await expect(payouts.getByRole("row").filter({ hasText: "Northgate Growth" })).toContainText("Check 1042");
     await expect(payouts).toContainText("$250.00");
     // fix round 1 (I1): a payout recorded by mistake is voided with a reason; its line is ready to pay again
-    const recorded = payouts.getByRole("listitem").filter({ hasText: "Check 1042" });
+    const recorded = payouts.getByRole("row").filter({ hasText: "Check 1042" });
     await recorded.getByRole("button", { name: "Void payout: $250.00 payout to Northgate Growth" }).click();
     await recorded.getByLabel("Why (only your team sees this)").fill("The check bounced");
     await shot94d(page, "staff-commissions-void-1440");
@@ -713,7 +723,7 @@ test.describe.serial("partner portal", () => {
     const card = page.getByRole("region", { name: "Commission" });
     await expect(card).toContainText("Rate: 10% of the fee (the program rate)");
     await expect(card).toContainText("Payouts can be recorded.");
-    await expect(card.getByRole("listitem").filter({ hasText: "Harbor Street Bakery" }).first()).toContainText("Paid");
+    await expect(card.getByRole("row").filter({ hasText: "Harbor Street Bakery" }).first()).toContainText("Paid");
     // fix round 1 (I2): a plus or minus adjustment with a reason only staff see
     await card.getByText("Add an adjustment").click();
     await card.getByRole("textbox", { name: "Amount in dollars" }).fill("50");
@@ -721,7 +731,7 @@ test.describe.serial("partner portal", () => {
     await card.getByRole("button", { name: "Add the adjustment" }).click();
     await expect(card.getByRole("status")).toHaveText("Adjustment added. Approve it on Commissions.");
     await expect(card).toContainText("Waiting to be paid: $50.00");
-    await expect(card.getByRole("listitem").filter({ hasText: "Adjustment" })).toContainText("Why: Bonus for the first referral");
+    await expect(card.getByRole("row").filter({ hasText: "Adjustment" })).toContainText("Why: Bonus for the first referral");
     await axe(page);
     await shot94d(page, "staff-partner-commission-1440");
     await page.setViewportSize({ width: 390, height: 844 });

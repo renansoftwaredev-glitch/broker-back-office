@@ -1,13 +1,14 @@
 "use client";
 
-import { CircleCheck, CirclePause, CirclePlay, CircleX, Copy, Eye, FilePlus2, Send } from "lucide-react";
+import { CircleCheck, CirclePause, CirclePlay, CircleX, Copy, Eye, FilePlus2, Plus, Send, Wallet } from "lucide-react";
+import { RecordHeader } from "@/components/record-header";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useRef, useState } from "react";
 import { useCloseCollapsible } from "@/components/collapsible";
 import { VaultOpenDialog } from "@/components/funding/vault-open-dialog";
 import { FormError, SelectField, TextField } from "@/components/text-field";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import {
   addPartner,
@@ -481,11 +482,14 @@ export type Claim = { id: number; partner: string; partnerId: number; date: stri
 /** "Referrals to check" (Task 94b; spec §9.3): referrals of contacts the client already had. Owners and admins give the partner credit
  *  (the contact's open deal in the program pipeline, or a new one, becomes the partner's) or none; the contact itself never changes. A
  *  decided row leaves the list, focus goes to the heading and the status line says what happened. */
+// Task 98-3 (audit P3): the card shows only once there is a referral to check; after the last decision it stays, with its result line.
 export function ClaimsSection({ clientId, claims, canDecide }: { clientId: number; claims: Claim[]; canDecide: boolean }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   const [said, setSaid] = useState("");
+  const [shown, setShown] = useState(claims.length > 0);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  if (claims.length > 0 && !shown) setShown(true);
   async function decide(claim: Claim, approve: boolean) {
     setSaid("");
     if (!(await submit(() => decidePartnerClaim({ client_id: clientId, id: claim.id, approve })))) return;
@@ -493,6 +497,7 @@ export function ClaimsSection({ clientId, claims, canDecide }: { clientId: numbe
     headingRef.current?.focus();
     router.refresh();
   }
+  if (!shown) return null;
   return (
     <section aria-labelledby="claims-heading" className="card flex flex-col">
       <div className="flex flex-col gap-1 px-5 pt-5">
@@ -678,5 +683,28 @@ export function PartnerDocumentsForm({ clientId, templates, current }: { clientI
       </div>
       <Status message={status} />
     </div>
+  );
+}
+
+// The Partners page's header (Task 98-3, 92-7 carry): Add a partner (owners and admins) is its primary and opens the form under the
+// header, never always open; Commissions (money holders) is a link beside it.
+export function PartnersHeader({ intro, meta, commissionsHref, addForm }: { intro: string; meta?: string; commissionsHref: string | null; addForm: ReactNode | null }) {
+  return (
+    <RecordHeader
+      title="Partners"
+      intro={intro}
+      meta={meta}
+      extra={
+        commissionsHref && (
+          <Link href={commissionsHref} className={buttonVariants({ variant: "outline" })}>
+            <Wallet aria-hidden="true" />
+            Commissions
+          </Link>
+        )
+      }
+      primary={addForm ? "add" : undefined}
+      panels={addForm ? [{ key: "add", label: "Add a partner", title: "Add a partner", icon: <Plus aria-hidden="true" />, content: addForm }] : []}
+      menuLabel="More partner actions"
+    />
   );
 }

@@ -1,12 +1,11 @@
-import { BellRing, Plus, TriangleAlert, UsersRound, Wallet } from "lucide-react";
+import { BellRing, TriangleAlert, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Collapsible } from "@/components/collapsible";
 import { EmptyState } from "@/components/empty-state";
-import { AddPartnerForm, type Claim, ClaimsSection, CopyAddress, PartnerDocumentsForm, ProgramForm, SendAllLinks } from "@/components/funding/partner-forms";
+import { AddPartnerForm, type Claim, ClaimsSection, CopyAddress, PartnerDocumentsForm, PartnersHeader, ProgramForm, SendAllLinks } from "@/components/funding/partner-forms";
 import { type PartnerRow, PartnersTable } from "@/components/funding/partner-list";
 import { PageHeader } from "@/components/page-header";
-import { buttonVariants } from "@/components/ui/button";
 import { appUrl } from "@/lib/app-url";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
 import { contactName } from "@/lib/contacts/phone";
@@ -25,7 +24,8 @@ const INTRO = "People and firms who send you businesses to fund. They sign in to
 // The partner portal's staff side (Task 94a; spec §5, mockup mock-partners-list): a funding client's partner program and its partners.
 // Funding clients only (EN182); any other client gets a 404. Whoever reaches the client reads; owners and admins start the program, add,
 // edit and pause partners and send sign-in links, and (Task 94b) decide referrals of contacts the client already had. A missing email
-// sender is said in words, since partners then get no links.
+// sender is said in words, since partners then get no links. Task 98-3 (92-7 carry): one notice at a time (the missing sender first, else the
+// referral workflow tip), Add a partner opens from the header, and the partners are a data list.
 export default async function PartnersPage({ params }: PageProps<"/clients/[clientId]/funding/partners">) {
   const client = await getClient(parseId((await params).clientId));
   if (client.pack_key !== "funding") notFound();
@@ -88,31 +88,14 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
 
   return (
     <div className="flex min-w-0 flex-col gap-5">
-      <PageHeader
-        title="Partners"
+      <PartnersHeader
         intro={INTRO}
         meta={partners.length > 0 ? `${plural(partners.length, "partner")} · ${active} active` : undefined}
-        actions={
-          powers.admin || powers.money ? (
-            <>
-              {powers.money && (
-                <Link href={`/clients/${client.id}/funding/partners/commissions`} className={buttonVariants({ variant: "outline" })}>
-                  <Wallet aria-hidden="true" />
-                  Commissions
-                </Link>
-              )}
-              {powers.admin && (
-                <a href="#add-partner" className={buttonVariants()}>
-                  <Plus aria-hidden="true" />
-                  Add a partner
-                </a>
-              )}
-            </>
-          ) : undefined
-        }
+        commissionsHref={powers.money ? `/clients/${client.id}/funding/partners/commissions` : null}
+        addForm={powers.admin ? <AddPartnerForm clientId={client.id} /> : null}
       />
       <CopyAddress url={appUrl(partnerPath(current.code, "/sign-in"))} />
-      {!sender && (
+      {!sender ? (
         <p className="flex items-start gap-2 rounded-lg bg-warning-soft px-4 py-3 text-sm text-warning">
           <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span>
@@ -123,34 +106,29 @@ export default async function PartnersPage({ params }: PageProps<"/clients/[clie
             .
           </span>
         </p>
+      ) : (
+        <p className="flex items-start gap-2 rounded-lg bg-info-soft px-4 py-3 text-sm text-info">
+          <BellRing aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+          <span>
+            {"Every referral alerts the owners and admins here in the app. To also give the team a call task due within the hour, switch on the "}
+            <Link href={`/clients/${client.id}/workflows`} className="font-medium underline underline-offset-2">
+              Partner referral received
+            </Link>
+            {" workflow."}
+          </span>
+        </p>
       )}
-      <p className="flex items-start gap-2 rounded-lg bg-info-soft px-4 py-3 text-sm text-info">
-        <BellRing aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-        <span>
-          {"Every referral alerts the owners and admins here in the app. To also give the team a call task due within the hour, switch on the "}
-          <Link href={`/clients/${client.id}/workflows`} className="font-medium underline underline-offset-2">
-            Partner referral received
-          </Link>
-          {" workflow."}
-        </span>
-      </p>
       <ClaimsSection clientId={client.id} claims={claims} canDecide={powers.admin} />
       {powers.admin && active > 0 && <SendAllLinks clientId={client.id} active={active} />}
       {partners.length > 0 ? (
         <PartnersTable clientId={client.id} partners={partners} />
       ) : (
         <EmptyState icon={UsersRound} title="No partners yet">
-          {powers.admin ? "Add your first partner and we will email them a sign-in link." : "An owner or admin can add partners."}
+          {powers.admin ? "Add your first partner with Add a partner above, and we will email them a sign-in link." : "An owner or admin can add partners."}
         </EmptyState>
       )}
       {powers.admin && (
         <div className="flex max-w-4xl flex-col gap-4">
-          <section id="add-partner" aria-labelledby="add-heading" className="card flex scroll-mt-20 flex-col gap-4 p-5">
-            <h2 id="add-heading" className="section-title">
-              Add a partner
-            </h2>
-            <AddPartnerForm clientId={client.id} />
-          </section>
           <Collapsible title="Program settings">
             <ProgramForm clientId={client.id} program={{ name: current.name, kind: current.kind, isNew: false }} />
           </Collapsible>
