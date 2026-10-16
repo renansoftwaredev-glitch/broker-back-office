@@ -1,6 +1,6 @@
 {
   "key": "credit-repair",
-  "version": 8,
+  "version": 9,
   "name": "Credit repair",
   "base": "consult",
   "internal": true,

@@ -13,13 +13,13 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Win new leads",
     title: "Answer every new lead right away",
     when: "When a new lead arrives",
-    rest: ", open a deal, text them, follow up if they do not reply in 15 minutes, and give your team a call task.",
+    rest: ", alert your team and give them a call task due now, email and text the lead, then keep calling and following up for 7 days until they reply or book.",
   },
   missed_call_text_back: {
     goal: "Win new leads",
     title: "Never lose a missed call",
     when: "When a call is missed",
-    rest: ", tell your team at once, create a call-back task, then text the caller back.",
+    rest: ", alert your team by email and in the app, create a call-back task due now, text the caller back, and email them 20 minutes later if they have not replied.",
   },
   partner_referral_received: {
     goal: "Win new leads",
@@ -55,13 +55,13 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Get paid",
     title: "Take a deposit when a job is won",
     when: "When a job is won in Sales",
-    rest: ", email a link for a 30% deposit and, once it is paid, put the job on the Delivery board.",
+    rest: ", email a link for the deposit set in Payments settings (never more than the state allows), remind them after 1 and 3 days, and once it is paid, put the job on the Delivery board.",
   },
   estimate_follow_up: {
     goal: "Get paid",
     title: "Follow up every estimate",
     when: "When an estimate is sent",
-    rest: ", email the customer its page after 1, 3, 7, 30, 60 and 90 days, with a call task at 7 days, until they accept, decline or reply.",
+    rest: ", email the customer its page after 1, 5, 30 and 90 days, text them after 2 and 7 days, and give your team call tasks at 3 and 14 days, until they accept, decline or reply.",
   },
   payment_receipt: {
     goal: "Get paid",
@@ -80,7 +80,7 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Get paid",
     title: "Recover failed payments",
     when: "When a payment fails",
-    rest: ", tell your team, tag the contact past due, and try again after 1, 4 and 9 days, with a call task after the second try.",
+    rest: ", tell your team, tag the contact past due, email the customer the invoice's page, try again after 1 and 7 days, remind them on days 3 and 10, and give your team a call task on day 4.",
   },
   payment_recovered: {
     goal: "Get paid",
@@ -92,7 +92,13 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Get paid",
     title: "Remind before each renewal",
     when: "When a subscription renews in 3 days",
-    rest: ", tell the customer by text the day of their next payment, or by email when a text cannot go.",
+    rest: ", email and text the customer the day, the amount, how often it renews and how to cancel.",
+  },
+  renewal_notice_annual: {
+    goal: "Get paid",
+    title: "Give yearly plans 30 days' notice",
+    when: "When a yearly subscription renews in 30 days",
+    rest: ", email the customer the day, the amount, how often it renews and how to cancel.",
   },
   plan_change: {
     goal: "Get paid",
@@ -108,9 +114,9 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
   },
   review_request: {
     goal: "Get reviews",
-    title: "Ask every happy customer for a review",
-    when: "When a deal is won",
-    rest: ", ask for a review the next day, and once more 3 days later.",
+    title: "Ask every customer for a review",
+    when: "When the work is done or paid",
+    rest: ", ask once per customer by text the next day or 3 days later, and once more by email 3 days after that.",
   },
   review_reply: {
     goal: "Get reviews",

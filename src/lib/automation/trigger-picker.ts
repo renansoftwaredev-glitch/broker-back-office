@@ -48,6 +48,7 @@ const PICKS: Record<string, Pick> = {
   "subscription.created": { group: "Money", title: "A subscription starts", does: "A plan at the payment provider (Stripe) starts or its trial begins", also: "membership plan recurring stripe upgrade" },
   "subscription.cancelled": { group: "Money", title: "A subscription is cancelled", does: "A plan at the payment provider ends", also: "membership plan churn stripe" },
   "subscription.charge_upcoming": { group: "Money", title: "A subscription renews soon", does: "Three days before each renewal (checked every hour)", also: "membership plan reminder recurring stripe" },
+  "subscription.renewal_notice": { group: "Money", title: "A subscription renewal notice is due", does: "A set number of days before each renewal, such as 30 for a yearly plan", also: "membership plan annual yearly notice auto-renewal stripe" },
   "agency.payment_failed": { group: "Money", title: "A client's payment to you fails", does: "A client's subscription payment to the agency does not go through", also: "agency subscription" },
   "review.received": { group: "Reviews and connected apps", title: "A new review comes in", does: "A new Google review for this business", also: "google rating", top: true },
   "webhook.received": { group: "Reviews and connected apps", title: "A webhook comes in", does: "Another app sends data to one of this business's webhooks", also: "api integration" },

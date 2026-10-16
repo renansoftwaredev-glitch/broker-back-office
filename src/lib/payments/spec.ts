@@ -5,13 +5,15 @@ import { dollars } from "@/lib/automation/conditions";
 import { type ActionSpec, defineAction, defineTrigger, type TriggerSpec } from "@/lib/automation/registry";
 import { MAX_VALUE_CENTS } from "@/lib/money";
 
-const AMOUNT = "Choose the deal's value, a percent of it, the invoice total or an amount";
+const AMOUNT = "Choose the deal's value, a percent of it, the deposit, the invoice total or an amount";
 const PERCENT = "Enter a percent from 1 to 100";
 // Staff-entered amounts only, never an AI's (CW-1.1): the deal's value, a percent of it (a deposit, Task 35: in basis points, 30% = 3000,
-// rounded half up to the cent), the run's invoice total, or a fixed amount in cents.
+// rounded half up to the cent), the deposit set in the payment settings and capped by the state (Task 100b, deposit-caps.ts), the run's
+// invoice total, or a fixed amount in cents.
 const payAmount = z.union(
   [
     z.literal("deal_value"),
+    z.literal("deposit"),
     z.literal("invoice_total"),
     z.strictObject({ cents: z.number(AMOUNT).int("Enter an amount like 500 or 500.50").min(1, "Enter an amount above $0").max(MAX_VALUE_CENTS, "That is too large") }),
     z.strictObject({ deal_percent_bp: z.number(PERCENT).int(PERCENT).min(100, PERCENT).max(10_000, PERCENT) }),
@@ -21,7 +23,7 @@ const payAmount = z.union(
 export type PayAmount = z.infer<typeof payAmount>;
 
 const amountWords = (amount: PayAmount) =>
-  amount === "deal_value" ? "the deal's value" : amount === "invoice_total" ? "the invoice total" : "deal_percent_bp" in amount ? `${amount.deal_percent_bp / 100}% of the deal's value` : dollars(amount.cents);
+  amount === "deal_value" ? "the deal's value" : amount === "deposit" ? "the deposit in the payment settings" : amount === "invoice_total" ? "the invoice total" : "deal_percent_bp" in amount ? `${amount.deal_percent_bp / 100}% of the deal's value` : dollars(amount.cents);
 
 /** A pay amount's cents: a percent of the deal's value is rounded half up to the cent (Task 35's deposit). */
 export const percentOf = (cents: number, bp: number) => Math.floor((cents * bp + 5000) / 10_000);
@@ -176,6 +178,10 @@ Here is estimate {{estimate.number}}. See it, and accept or decline it, here: {{
   },
 } as const;
 
+const DAYS_BEFORE = "Use a whole number of days from 7 to 60";
+const SUBSCRIPTION_INTERVALS = ["day", "week", "month", "year"] as const;
+const INTERVAL_WORDS = { day: "daily", week: "weekly", month: "monthly", year: "yearly" } as const;
+
 // Subjects: the invoice (a workflow for invoices runs once per invoice), or its contact.
 const paymentTrigger = (kind: string, label: string, sentence: string) =>
   defineTrigger({ kind, connector: "core", label, subjects: ["invoice", "contact"], params: z.strictObject({}), fields: [], describe: () => sentence });
@@ -207,9 +213,26 @@ export const paymentTriggers: TriggerSpec[] = [
     describe: () => "A subscription starts",
   }),
   defineTrigger({ kind: "subscription.cancelled", connector: "core", label: "Subscription cancelled", subjects: ["contact"], vars: ["subscription_id"], params: z.strictObject({}), fields: [], describe: () => "A subscription is cancelled" }),
+  // Task 100b: {{event.amount}} (none for a funding or credit-repair client, EN10) and {{event.frequency}} ("every year"), which a renewal
+  // reminder states (California AB 2863)
   defineTrigger({
-    kind: "subscription.charge_upcoming", connector: "core", label: "Subscription renews soon", subjects: ["contact"], vars: ["subscription_id", "renews_on"], params: z.strictObject({}), fields: [],
-    help: "3 days before each renewal, checked every hour. {{event.renews_on}} is the day, in words.",
+    kind: "subscription.charge_upcoming", connector: "core", label: "Subscription renews soon", subjects: ["contact"], vars: ["subscription_id", "renews_on", "amount", "frequency"], params: z.strictObject({}), fields: [],
+    help: "3 days before each renewal, checked every hour. {{event.renews_on}} is the day, in words; {{event.amount}} the plan's amount; {{event.frequency}} how often it renews.",
     describe: () => "A subscription renews in 3 days",
+  }),
+  // Task 100b: a renewal notice days_before (7 to 60) days ahead (the hourly sweep, once per renewal), for every plan or one interval: an
+  // annual plan's notice 15 to 45 days ahead in California, 5 to 30 in Massachusetts, 30 to 60 in Utah (template research 1.9)
+  defineTrigger({
+    kind: "subscription.renewal_notice", connector: "core", label: "Subscription renewal notice", subjects: ["contact"], vars: ["subscription_id", "renews_on", "amount", "frequency"],
+    params: z.strictObject({
+      days_before: z.number(DAYS_BEFORE).int(DAYS_BEFORE).min(7, DAYS_BEFORE).max(60, DAYS_BEFORE),
+      interval: z.enum(SUBSCRIPTION_INTERVALS, "Choose how often the plan renews").optional(),
+    }),
+    fields: [
+      { key: "days_before", label: "Days before the renewal", input: "number", min: 7, max: 60, unit: "days", help: "Checked every hour. An annual plan's notice is often due 30 days ahead." },
+      { key: "interval", label: "Only plans that renew every (optional)", input: "select", options: [...SUBSCRIPTION_INTERVALS], help: "Empty sends it for every plan." },
+    ],
+    help: "{{event.renews_on}} is the day, in words; {{event.amount}} the plan's amount; {{event.frequency}} how often it renews.",
+    describe: ({ days_before, interval }) => `A ${interval ? `${INTERVAL_WORDS[interval]} ` : ""}subscription renews in ${days_before} days`,
   }),
 ];

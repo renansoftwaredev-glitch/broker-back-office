@@ -107,16 +107,16 @@ test.describe.serial("workflows", () => {
     await open(page, `/clients/${clientId}/workflows`);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Speed to lead/ }) });
-    await expect(row.getByRole("rowheader")).toHaveText("Speed to leadWhen a new lead arrives · 6 steps");
+    await expect(row.getByRole("rowheader")).toHaveText("Speed to leadWhen a new lead arrives · 18 steps");
     await expect(row.getByRole("switch", { name: "Speed to lead is off" })).not.toBeChecked();
     await expect(row.getByRole("cell").nth(1)).toHaveText("OffVersion 1");
-    // a new client has no email sender chosen yet (EN55), no texting (its texts go by email until then, Task 30), no webhook and no
-    // business phone: the setup chip says how many, and opens the list (Task 95b)
+    // a new client has no email sender chosen yet (EN55), no texting (Task 100b: its first text follows its email and has no email of its
+    // own, so texts wait), no webhook and no business phone: the setup chip says how many, and opens the list (Task 95b)
     await row.getByRole("button", { name: "5 to set up for Speed to lead" }).click();
     await expect(page.getByRole("list", { name: "What Speed to lead still needs" }).getByRole("listitem")).toHaveText([
       "Choose an email sender in the sending settings",
-      "Connect Twilio to send texts (email goes until then)",
-      "Texts go by email until A2P is approved",
+      "Connect Twilio to send texts",
+      "Texts wait for A2P approval",
       "Add a webhook for this client first",
       "Add the business phone in Settings → Locations",
     ]);
@@ -1745,7 +1745,7 @@ test.describe.serial("workflows", () => {
     const speed = goalCard(page, SPEED);
     // the "When …" part first, in bold; the template's name and size under it
     await expect(speed.locator("b")).toHaveText("When a new lead arrives");
-    await expect(speed.getByText("Speed to lead · 6 steps", { exact: true })).toBeVisible();
+    await expect(speed.getByText("Speed to lead · 18 steps", { exact: true })).toBeVisible();
     // what it needs before it can work for this client: no email sender, no webhook, no location phone, no pipeline for its deal
     await expect(speed.getByText("6 to set up", { exact: true })).toBeVisible();
     const steps = speed.getByRole("list", { name: `Steps of ${SPEED}` });
@@ -1755,14 +1755,20 @@ test.describe.serial("workflows", () => {
     await expect(steps.getByRole("listitem")).toHaveText([
       'Create the deal "[Contact first name] web lead"',
       'Add the tag "web_lead"',
-      'Send the text "Hi [Contact first name], thanks for cont…", or the email "We got your request" when a text cannot go',
-      'Wait up to 15 minutes for a reply. If it does not come: send the text "Hi [Contact first name], following up on…", or the email "Following up on your request" when a text cannot go',
-      /^Create the task "Call \[Contact first name\] about their r.*", due in 1 hour$/,
+      "Tell the assigned person with an email and an alert in the app",
+      /^Create the task "Call \[Contact first name\] about their r.*", due now$/,
+      'Send the email "[Business name] got your request"',
+      /^Send the text "Hi \[Contact first name\], this is/,
+      /^Wait up to 30 minutes for a reply/,
+      /^Wait up to 90 minutes for a reply/,
+      /^Wait up to 22 hours for a reply/,
+      /^Wait up to 2 days for a reply/,
+      /^Wait up to 4 days for a reply/,
     ]);
     await expect(speed.getByRole("list", { name: "To set up for this business" }).getByRole("listitem")).toHaveText([
       "Choose an email sender in the sending settings",
-      "Connect Twilio to send texts (email goes until then)",
-      "Texts go by email until A2P is approved",
+      "Connect Twilio to send texts",
+      "Texts wait for A2P approval",
       "Add a webhook for this client first",
       "Add the business phone in Settings → Locations",
       "Add a pipeline in Settings → Pipelines",
@@ -1790,8 +1796,8 @@ test.describe.serial("workflows", () => {
     await row.getByRole("button", { name: "5 to set up for Speed to lead" }).click();
     await expect(page.getByRole("list", { name: "What Speed to lead still needs" }).getByRole("listitem")).toHaveText([
       "Choose an email sender in the sending settings",
-      "Connect Twilio to send texts (email goes until then)",
-      "Texts go by email until A2P is approved",
+      "Connect Twilio to send texts",
+      "Texts wait for A2P approval",
       "Add a webhook for this client first",
       "Add the business phone in Settings → Locations",
     ]);

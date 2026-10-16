@@ -822,6 +822,9 @@ async function seedWorkflows(db: Db, owner: DemoUser, plan: DemoClient, wf: Demo
         .insert(
           wf.runs.map((run) => {
             const last = run.steps.at(-1)!;
+            // Task 100b: a run still waiting (its wait gives up after now) is active there, due when the wait gives up, as the engine leaves it
+            const waiting = run.status === "active" && last.did === "wait" ? last : null;
+            if (run.status === "active" && !waiting) throw new Error(`An active sample run of ${run.workflow} does not end at a wait`);
             return {
               client_id: clientId,
               workflow_id: workflow(run.workflow).id,
@@ -832,7 +835,8 @@ async function seedWorkflows(db: Db, owner: DemoUser, plan: DemoClient, wf: Demo
               status: run.status,
               node_id: last.node,
               visit_no: run.steps.length, // one visit per step
-              next_run_at: run.steps.at(-2)?.at ?? run.startedAt, // the last move on to a step
+              next_run_at: waiting ? waiting.until : (run.steps.at(-2)?.at ?? run.startedAt), // the last move on to a step
+              ...(waiting && { wait: { node: waiting.node, event: waiting.event, timeout_at: waiting.until } }),
               error_code: last.did === "blocked" && last.then === "stop" ? last.reason : null,
               trigger_id: run.trigger,
               caused_by_event_id: leadEvent.get(run.contact) ?? null,
@@ -860,6 +864,18 @@ async function seedWorkflows(db: Db, owner: DemoUser, plan: DemoClient, wf: Demo
   );
   const stepRunIds = inOrder(must(await db.from("step_runs").insert(stepRows.map((x) => x.row)).select("id"), "add the sample runs' steps"), stepRows.length, "steps");
   const stepRun = new Map(stepRows.map((x, i) => [x.step, stepRunIds[i]!]));
+  // Task 100b: a team notice's alert in the app, for the owner (the owners and admins: a new lead has no owner), dated when the step ran
+  for (const [r, run] of wf.runs.entries()) {
+    for (const step of run.steps) {
+      if (step.did !== "notice") continue;
+      const key = `alert:${runIds[r]}:${step.node}:1:${owner.userId}`;
+      done(
+        await db.rpc("notification_add", { p_client_id: clientId, p_user_id: owner.userId, p_text: step.text, p_link: `/clients/${clientId}/contacts/${contactOf(run)}`, p_engine_key: key, p_workflow_id: workflow(run.workflow).id }),
+        "add a sample run's alert",
+      );
+      must(await db.from("notifications").update({ created_at: step.at, last_at: step.at }).eq("client_id", clientId).eq("engine_key", key).select("id"), "date a sample run's alert");
+    }
+  }
   const sends = wf.runs.flatMap((run, r) => run.steps.flatMap((step) => (step.did === "message" ? [{ run, r, step }] : [])));
   const messageIds = sends.length
     ? inOrder(
@@ -917,6 +933,10 @@ async function seedWorkflows(db: Db, owner: DemoUser, plan: DemoClient, wf: Demo
       else if (step.did === "tag") out.push(line(node, at, "step_done", null, { kind: "tag_add", contact_id: contactOf(run) }));
       else if (step.did === "message") out.push(line(node, at, "step_done", null, { message_id: message.get(step)!, step_run_id: stepRun.get(step)! }));
       else if (step.did === "blocked" && step.then === "task") out.push(line(node, at, "step_done", null, { kind: "task_create", task_id: made.get(step)! }), line(node, then, "blocked", step.reason, { channel: step.channel, then: "task" }));
+      // Task 100b: a text with no email fallback, blocked, whose "if it fails" goes on
+      else if (step.did === "blocked" && step.then === "continue") out.push(line(node, at, "step_done", null, { kind: "none" }), line(node, then, "blocked", step.reason, { channel: step.channel, then: "continue" }));
+      // a team notice told the owners and admins in the app (a new lead has no owner: ASSIGNED_NONE); the demo client has no email sender
+      else if (step.did === "notice") out.push(line(node, at, "step_done", "ASSIGNED_NONE", { step_run_id: stepRun.get(step)! }));
       // the step stopped the run: engine_stop's line, then the gate's (held until the stop succeeded)
       else if (step.did === "blocked") out.push(line(node, at, "failed", step.reason, {}), line(node, then, "blocked", step.reason, { channel: step.channel, then: "stop" }));
       else if (step.did === "wait") out.push(line(node, at, "step_done", null, { kind: "none" }), line(node, then, "waiting", null, { until: step.until }));

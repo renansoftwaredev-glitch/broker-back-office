@@ -1,6 +1,6 @@
 {
   "key": "funding",
-  "version": 9,
+  "version": 10,
   "name": "Funding brokerage",
   "base": "b2b",
   "internal": true,
@@ -297,6 +297,210 @@
             "on_fail": {
               "mode": "task"
             }
+          }
+        ]
+      }
+    },
+    "review_request": {
+      "name": "Review request",
+      "definition": {
+        "schema": 1,
+        "triggers": [{"id": "t_funded01", "kind": "opportunity.stage_entered", "params": {"pipeline_key": "business_funding", "stage_key": "funded"}}],
+        "settings": {"subject": "opportunity", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false},
+        "goals": [{"on": "link.clicked", "then": {"exit": true}}, {"on": "review.received", "then": {"exit": true}}],
+        "nodes": [
+          {
+            "id": "n_asked01",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "Already asked",
+                "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "review_requested"}]}]},
+                "nodes": [{"id": "n_asked0x", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
+          {
+            "id": "n_when0001",
+            "type": "split",
+            "paths": [
+              {
+                "id": "p_nextday1",
+                "label": "Next day",
+                "percent": 50,
+                "nodes": [{"id": "n_day00001", "type": "wait", "wait": {"kind": "duration", "minutes": 1440}, "max_days": 1}]
+              },
+              {
+                "id": "p_3days001",
+                "label": "3 days later",
+                "percent": 50,
+                "nodes": [{"id": "n_days0002", "type": "wait", "wait": {"kind": "duration", "minutes": 4320}, "max_days": 3}]
+              }
+            ]
+          },
+          {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
+          {
+            "id": "n_review01",
+            "type": "action",
+            "kind": "send_sms",
+            "purpose": "marketing",
+            "params": {
+              "body": "Hi {{contact.first_name}}, thanks for choosing {{business.name}}! Would you share how it went? {{review.link}} Anything not right? Reply and we will call. Reply STOP to opt out.",
+              "email_fallback": {
+                "subject": "How did we do, {{contact.first_name}}?",
+                "body": "Hi {{contact.first_name}},\n\nThank you for choosing {{business.name}}. If you have a minute, we would like to hear how it went. You can leave a review here: {{review.link}}\n\nIf anything was not right, reply to this email and the owner will get back to you.\n\n{{business.name}}\n{{business.address}}"
+              }
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_days0003", "type": "wait", "wait": {"kind": "duration", "minutes": 4320}, "max_days": 3},
+          {
+            "id": "n_review02",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "marketing",
+            "params": {
+              "subject": "A quick review for {{business.name}}?",
+              "body": "Hi {{contact.first_name}},\n\nIf you have not had a chance yet, a short review of {{business.name}} helps other people decide: {{review.link}}\n\nIf anything was not right, reply to this email and the owner will get back to you.\n\n{{business.name}}\n{{business.address}}"
+            },
+            "on_fail": {"mode": "task"}
+          }
+        ]
+      }
+    },
+    "estimate_follow_up": {
+      "name": "Estimate follow-up",
+      "definition": {
+        "schema": 1,
+        "triggers": [{"id": "t_esent001", "kind": "estimate.sent", "params": {}}],
+        "settings": {"subject": "invoice", "reentry": "never", "stop_on_reply": true, "pause_on_closed_days": false},
+        "goals": [
+          {"on": "estimate.accepted", "then": {"exit": true}},
+          {"on": "estimate.declined", "then": {"exit": true}},
+          {"on": "estimate.expired", "then": {"exit": true}},
+          {"on": "invoice.voided", "then": {"exit": true}},
+          {"on": "team.replied", "then": {"exit": true}}
+        ],
+        "nodes": [
+          {"id": "n_ewait001", "type": "wait", "wait": {"kind": "duration", "minutes": 1440}, "max_days": 1},
+          {
+            "id": "n_efoll001",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "marketing",
+            "params": {
+              "subject": "Your estimate {{estimate.number}} from {{business.name}}",
+              "body": "Hi {{contact.first_name}},\n\nHere again is estimate {{estimate.number}} from {{business.name}}. You can see it, and accept or decline it, here: {{estimate.link}}\n\nQuestions? Reply to this email or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_ewait003", "type": "wait", "wait": {"kind": "duration", "minutes": 2880}, "max_days": 2},
+          {
+            "id": "n_ecall003",
+            "type": "action",
+            "kind": "create_task",
+            "params": {"title": "Call {{contact.first_name}} about estimate {{estimate.number}}"},
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_ewait005", "type": "wait", "wait": {"kind": "duration", "minutes": 2880}, "max_days": 2},
+          {
+            "id": "n_efoll005",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "marketing",
+            "params": {
+              "subject": "What happens next with estimate {{estimate.number}}",
+              "body": "Hi {{contact.first_name}},\n\nIf you go ahead with estimate {{estimate.number}}, here is what happens next: we confirm the details with you, agree on a start date that suits you, and keep you posted until it is done.\n\nYou can accept it, or decline it, here: {{estimate.link}}\n\nQuestions? Reply to this email or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_ewait014", "type": "wait", "wait": {"kind": "duration", "minutes": 12960}, "max_days": 9},
+          {
+            "id": "n_ecall014",
+            "type": "action",
+            "kind": "create_task",
+            "params": {"title": "Call {{contact.first_name}} again about estimate {{estimate.number}}"},
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_ewait030", "type": "wait", "wait": {"kind": "duration", "minutes": 23040}, "max_days": 16},
+          {
+            "id": "n_efoll030",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "marketing",
+            "params": {
+              "subject": "Still thinking about estimate {{estimate.number}}?",
+              "body": "Hi {{contact.first_name}},\n\nEstimate {{estimate.number}} from {{business.name}} is here when you are ready: {{estimate.link}}\n\nIf your plans changed, you can decline it on the same page and we will stop writing about it.\n\nQuestions? Reply to this email or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_ewait090", "type": "wait", "wait": {"kind": "duration", "minutes": 86400}, "max_days": 60},
+          {
+            "id": "n_efoll090",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "marketing",
+            "params": {
+              "subject": "A last note about estimate {{estimate.number}}",
+              "body": "Hi {{contact.first_name}},\n\nThis is our last note about estimate {{estimate.number}}. It stays here if you want it: {{estimate.link}}\n\nThank you for considering {{business.name}}.\n\nQuestions? Reply to this email or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {
+            "id": "n_eclose01",
+            "type": "action",
+            "kind": "internal_notice",
+            "params": {
+              "to": "assigned",
+              "channels": ["task"],
+              "message": "No answer to estimate {{estimate.number}} after 90 days. Call {{contact.first_name}} once more or mark the deal lost."
+            },
+            "on_fail": {"mode": "continue"}
+          }
+        ]
+      }
+    },
+    "subscription_reminder": {
+      "name": "Subscription renewal reminder",
+      "definition": {
+        "schema": 1,
+        "triggers": [{"id": "t_subup001", "kind": "subscription.charge_upcoming", "params": {}}],
+        "settings": {"subject": "contact", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false},
+        "goals": [],
+        "nodes": [
+          {
+            "id": "n_submail01",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "transactional",
+            "params": {
+              "subject": "Your {{business.name}} plan renews on {{event.renews_on}}",
+              "body": "Hi {{contact.first_name}},\n\nYour plan with {{business.name}} renews on {{event.renews_on}}.\n\nAmount: as on your last invoice\nHow often: {{event.frequency}}\n\nTo cancel or change your plan before then, reply to this email or call us at {{business.phone}}. To keep it, you need to do nothing.\n\n{{business.name}}"
+            },
+            "on_fail": {"mode": "task"}
+          }
+        ]
+      }
+    },
+    "renewal_notice_annual": {
+      "name": "Yearly plan renewal notice",
+      "definition": {
+        "schema": 1,
+        "triggers": [{"id": "t_notice01", "kind": "subscription.renewal_notice", "params": {"days_before": 30, "interval": "year"}}],
+        "settings": {"subject": "contact", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false},
+        "goals": [],
+        "nodes": [
+          {
+            "id": "n_notice01",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "transactional",
+            "params": {
+              "subject": "Your {{business.name}} plan renews on {{event.renews_on}}",
+              "body": "Hi {{contact.first_name}},\n\nYour plan with {{business.name}} renews on {{event.renews_on}}.\n\nAmount: as on your last invoice\nHow often: {{event.frequency}}\n\nTo cancel or change your plan before then, reply to this email or call us at {{business.phone}}. To keep it, you need to do nothing.\n\n{{business.name}}"
+            },
+            "on_fail": {"mode": "task"}
           }
         ]
       }

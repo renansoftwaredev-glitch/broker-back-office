@@ -48,7 +48,7 @@ test("a shared template appears once, under For every business", () => {
   expect(speed[0]).toMatchObject({ name: "Speed to lead", category: EVERY_BUSINESS, packKeys: packs.map((p) => p.key).sort() });
   expect(EVERY_BUSINESS).toBe("For every business");
   // its connectors, as a publish computes them
-  expect(speed[0]!.needs).toEqual(["webhooks", "sms_provider", "email_provider"]);
+  expect(speed[0]!.needs).toEqual(["webhooks", "email_provider", "sms_provider"]); // Task 100b: its email goes first
   // For every business comes first, then the packs by name; inside a category, by name
   expect(gallery.map((t) => [t.category, t.name])).toEqual([
     [EVERY_BUSINESS, "Answer a missed call"],
@@ -66,6 +66,7 @@ test("a shared template appears once, under For every business", () => {
     [EVERY_BUSINESS, "Review request"],
     [EVERY_BUSINESS, "Speed to lead"],
     [EVERY_BUSINESS, "Subscription renewal reminder"],
+    [EVERY_BUSINESS, "Yearly plan renewal notice"], // Task 100b
     ["AI agency", "A2P status on the onboarding deal"],
     ["AI agency", "Client payment failed: pay link, then a call"],
     ["AI agency", "Contract signed: deal won"],
@@ -133,7 +134,7 @@ test("a template the checks refuse is left out and logged with a code and ids on
 // Cleanup round 1 (M3): the card's count says what its preview cannot show as lines of their own (a step inside a wait shares the wait's line)
 test("the step count says how many steps sit inside other steps", () => {
   const gallery = galleryFrom(filePacks());
-  expect(stepCountWords(gallery.find((t) => t.key === "speed_to_lead")!.definition)).toBe("6 steps, 1 of them inside a wait");
+  expect(stepCountWords(gallery.find((t) => t.key === "speed_to_lead")!.definition)).toBe("18 steps, 7 of them inside 5 waits"); // Task 100b
   expect(stepCountWords(gallery.find((t) => t.key === "agency_sales_checklists")!.definition)).toBe("1 step");
   const def = (nodes: unknown[]) => {
     const parsed = parseDefinition({ schema: 1, triggers: [{ id: "t_man00001", kind: "manual", params: {} }], nodes }, "draft");
@@ -197,6 +198,7 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "subscription.created": { params: {}, reads: "Starts when a subscription starts." }, // Task 37
   "subscription.cancelled": { params: {}, reads: "Starts when a subscription is cancelled." },
   "subscription.charge_upcoming": { params: {}, reads: "Starts when a subscription renews in 3 days." },
+  "subscription.renewal_notice": { params: { days_before: 30, interval: "year" }, reads: "Starts when a yearly subscription renews in 30 days." }, // Task 100b
   "agency.payment_failed": { params: {}, reads: "Starts when a client's subscription payment to the agency fails." },
   "review.received": { params: {}, reads: "Starts when a new Google review comes in." },
 };
@@ -222,9 +224,15 @@ test("describeDefinition reads triggers and steps as sentences with no codes", (
     steps: [
       'Create the deal "[Contact first name] web lead"',
       'Add the tag "web_lead"',
-      'Send the text "Hi [Contact first name], thanks for cont…", or the email "We got your request" when a text cannot go',
-      'Wait up to 15 minutes for a reply. If it does not come: send the text "Hi [Contact first name], following up on…", or the email "Following up on your request" when a text cannot go',
-      'Create the task "Call [Contact first name] about their re…", due in 1 hour',
+      "Tell the assigned person with an email and an alert in the app",
+      'Create the task "Call [Contact first name] about their re…", due now',
+      'Send the email "[Business name] got your request"',
+      'Send the text "Hi [Contact first name], this is [Busine…"',
+      'Wait up to 30 minutes for a reply. If it does not come: create the task "Call 2 of 6: [Contact first name] has no…", due now',
+      'Wait up to 90 minutes for a reply. If it does not come: create the task "Call 3 of 6: [Contact first name] has no…", due now',
+      'Wait up to 22 hours for a reply. If it does not come: send the text "Hi [Contact first name], [Business name]…", or the email "Still want help with your request?" when a text cannot go, then create the task "Call 4 of 6: [Contact first name] has no…", due now',
+      'Wait up to 2 days for a reply. If it does not come: send the email "Still need help, [Contact first name]?", then create the task "Call 5 of 6: [Contact first name] has no…", due now',
+      'Wait up to 4 days for a reply. If it does not come: create the task "Call 6 of 6, the last: [Contact first na…", due now',
     ],
   });
   expect({ triggers: speed.triggers, steps: speed.steps }).toEqual(describeDefinition(speed.definition));
@@ -301,7 +309,7 @@ test("the funding and credit repair templates show only for clients on that pack
   for (const other of ["hvac", "ai-agency", null]) {
     expect(keys(other)).toEqual([
       "missed_call_text_back", "appointment_reminders", "daily_digest", "estimate_follow_up", "failed_payment", "invoice_chaser", "invoice_reminders", "no_show_rebook", "payment_receipt",
-      "payment_recovered", "plan_change", "review_reply", "review_request", "speed_to_lead", "subscription_reminder", "agency_a2p_status",
+      "payment_recovered", "plan_change", "review_reply", "review_request", "speed_to_lead", "subscription_reminder", "renewal_notice_annual", "agency_a2p_status",
       "agency_dunning", "agency_contract_signed", "agency_onboarding_checklists", "agency_sales_checklists", "deposit_on_won", "payment_link_on_complete",
     ]);
   }

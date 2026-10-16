@@ -23,9 +23,11 @@ export type InvoiceSettings = {
   logo_url: string | null;
   estimate_prefix: string; // Task 36
   estimate_expiry_days: number;
+  deposit_percent: number; // Task 100b: a whole percent
+  deposit_state: string | null;
 };
 
-const FIELDS = ["invoice_prefix", "invoice_due_days", "invoice_title", "invoice_terms", "business_name", "business_address", "business_phone", "logo_url", "estimate_prefix", "estimate_expiry_days"] as const;
+const FIELDS = ["invoice_prefix", "invoice_due_days", "invoice_title", "invoice_terms", "business_name", "business_address", "business_phone", "logo_url", "estimate_prefix", "estimate_expiry_days", "deposit_percent_bp", "deposit_state"] as const;
 
 export function InvoiceSettingsForm({ clientId, settings, fallback }: { clientId: number; settings: InvoiceSettings; fallback: { name: string; address: string | null; phone: string | null } }) {
   const router = useRouter();
@@ -63,6 +65,15 @@ export function InvoiceSettingsForm({ clientId, settings, fallback }: { clientId
         />
         <TextField label="Days an estimate is valid" id="estimate_expiry_days" type="number" inputMode="numeric" min={1} max={365} defaultValue={settings.estimate_expiry_days}
           hint="A new estimate is valid this many days from when it is saved, unless you choose a date. After that its link says it expired." error={fieldErrors.estimate_expiry_days}
+        />
+      </fieldset>
+      <fieldset className="flex flex-col gap-4">
+        <legend className="mb-2 font-medium">Deposits</legend>
+        <TextField label="Deposit when a job is won (percent of its value)" id="deposit_percent_bp" type="number" inputMode="numeric" min={1} max={100} defaultValue={settings.deposit_percent}
+          hint="Used by the deposit workflow. It is never more than your state allows." error={fieldErrors.deposit_percent_bp}
+        />
+        <TextField label="State your jobs are in (optional)" id="deposit_state" autoComplete="off" maxLength={2} defaultValue={settings.deposit_state ?? ""}
+          hint="Two letters, like TX. California holds a deposit to $1,000 or 10%, whichever is less; Maryland and Pennsylvania to one third. Left blank, California's limit applies." error={fieldErrors.deposit_state}
         />
       </fieldset>
       <fieldset className="flex flex-col gap-4">

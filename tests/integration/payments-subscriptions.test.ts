@@ -146,10 +146,13 @@ test("the reminder goes 3 days before the renewal", async () => {
   const email = fakeEmail();
   await ticks(email);
   const day = new Date(`${addDays(today(), 3)}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" });
-  expect(email.sent).toHaveLength(1);
+  expect(email.sent).toHaveLength(1); // the email is the record; the text after it is skipped (no texting here, and no email in its place)
   expect(email.sent[0]!.to).toBe("ana@example.test");
   expect(`${email.sent[0]!.subject} ${email.sent[0]!.body}`).toContain(day);
-  expect(email.sent[0]!.body).not.toMatch(/\$|49/); // no amount in the reminder
+  // Task 100b: the amount, how often and how to cancel (California AB 2863)
+  expect(email.sent[0]!.body).toContain("Amount: $49.00");
+  expect(email.sent[0]!.body).toContain("How often: every month");
+  expect(email.sent[0]!.body).toContain("To cancel or change your plan");
   expect((await runsOf(workflowId)).map((r) => r.status)).toEqual(["completed"]);
 });
 
@@ -258,8 +261,13 @@ test("Stripe's retry pays the open invoice with the step's idempotency key once 
   const { visit_no } = ok(await admin.from("step_runs").select("visit_no").eq("enrollment_id", run!.id).eq("node_id", "n_fpretry1").single(), "read the step");
   expect(pays[0]!.idempotencyKey).toBe(`${run!.id}:n_fpretry1:${visit_no}:pay`);
   expect(pays[0]!.account).toBe(account);
-  expect(email.sent.filter((m) => m.to === "ana@example.test")).toEqual([]); // Stripe charges the saved card: no message
+  expect(fromRetry(email)).toEqual([]); // Stripe charges the saved card: no message
+  expect(notices(email)).toHaveLength(1); // Task 100b: the customer was told at once that the payment did not go through
 });
+
+// Task 100b: the template tells the customer at once (its own email, "Hi Ana,"); the retry step's message is the one that starts "Hello,".
+const notices = (email: ReturnType<typeof fakeEmail>) => email.sent.filter((m) => m.to === "ana@example.test" && m.body.startsWith("Hi Ana,"));
+const fromRetry = (email: ReturnType<typeof fakeEmail>) => email.sent.filter((m) => m.to === "ana@example.test" && !m.body.startsWith("Hi Ana,"));
 
 // EN230 (fix round 1, I-1): a renewal Stripe will still retry itself (next_payment_attempt set) is never charged by the workflow too: the
 // customer gets the hosted page through the send gate instead; one Stripe already says is paid is done, with no call.
@@ -291,7 +299,7 @@ async function failedRenewal(name: string, invoice: { next_payment_attempt: numb
 test("EN230: while Stripe will retry the renewal itself, the workflow sends the hosted page instead of charging the card", async () => {
   const { inv, account, pays, email, step } = await failedRenewal("Stripe retrying gym", { next_payment_attempt: Math.floor((Date.now() + 2 * DAY) / 1000) });
   expect(pays).toEqual([]);
-  const sent = email.sent.filter((m) => m.to === "ana@example.test");
+  const sent = fromRetry(email);
   expect(sent).toHaveLength(1);
   expect(sent[0]!.body).toContain(`https://invoice.stripe.com/i/${account}/${inv}`);
   expect(sent[0]!.body).not.toMatch(/\$|49\.00/);
@@ -304,14 +312,14 @@ test("EN230: once Stripe has stopped retrying, the workflow charges the card onc
   expect(pays).toHaveLength(1);
   const { visit_no } = ok(await admin.from("step_runs").select("visit_no").eq("enrollment_id", runId).eq("node_id", "n_fpretry1").single(), "read the step");
   expect(pays[0]!.idempotencyKey).toBe(`${runId}:n_fpretry1:${visit_no}:pay`);
-  expect(email.sent.filter((m) => m.to === "ana@example.test")).toEqual([]);
+  expect(fromRetry(email)).toEqual([]);
   expect(step).toMatchObject({ status: "done", message_id: null });
 });
 
 test("EN230: a renewal Stripe says is paid already is done with no charge and no message", async () => {
   const { pays, email, step } = await failedRenewal("Stripe paid gym", { next_payment_attempt: null, status: "paid" });
   expect(pays).toEqual([]);
-  expect(email.sent.filter((m) => m.to === "ana@example.test")).toEqual([]);
+  expect(fromRetry(email)).toEqual([]);
   expect(step).toMatchObject({ status: "done", error_code: "ALREADY_PAID" });
 });
 
@@ -335,18 +343,18 @@ test("N-3: a charge step cut off and resumed after Stripe turned to retrying sta
   Object.assign(stripe.invoices.get(inv)!, { status: "open", amount_paid: 0, next_payment_attempt: Math.floor((Date.now() + 2 * DAY) / 1000) });
   await ticks(email, 1);
   expect(paid()).toHaveLength(1);
-  expect(email.sent.filter((m) => m.to === "ana@example.test")).toEqual([]);
+  expect(fromRetry(email)).toEqual([]);
   expect(await retryStep(runId)).toMatchObject({ status: "done", error_code: "PROVIDER_RETRYING", message_id: null });
 });
 
 test("N-3: a message step cut off and resumed after Stripe stopped retrying stays a message, and is not sent twice", async () => {
   const { inv, email, runId } = await failedRenewal("Resumed message gym", { next_payment_attempt: Math.floor((Date.now() + 2 * DAY) / 1000) });
-  expect(email.sent.filter((m) => m.to === "ana@example.test")).toHaveLength(1);
+  expect(fromRetry(email)).toHaveLength(1);
   crashAfterRetry(runId);
   stripe.invoices.get(inv)!.next_payment_attempt = null; // a fresh step would charge the card now
   await ticks(email, 1);
   expect(stripe.requests.filter((r) => r.method === "POST" && r.path === `/v1/invoices/${inv}/pay`)).toEqual([]);
-  expect(email.sent.filter((m) => m.to === "ana@example.test")).toHaveLength(1); // a message is sent at most once
+  expect(fromRetry(email)).toHaveLength(1); // a message is sent at most once
   expect(await retryStep(runId)).toMatchObject({ status: "unknown", error_code: "INTERRUPTED" });
 });
 
@@ -413,7 +421,9 @@ test("a provider without off-session retry gets the pay link again", async () =>
   }
 });
 
-test("failed payment: tag, retries on days 1, 4 and 9, a task after the second failure, and recovery removes the tag", async () => {
+// Task 100b (research 4.14): the customer hears at once; retries on days 1 and 7 (Stripe's Smart Retries do the rest); a text on day 3, a
+// call task on day 4, a last email on day 10, then the team decides. A payment ends it (the goal) and the recovery removes the tag.
+test("failed payment: tag, the customer told at once, retries on days 1 and 7, a text on day 3, a call task on day 4, and recovery removes the tag", async () => {
   const { c, account } = await stripeShop("Dunning gym");
   const ana = await contact(c);
   const s = subscription(account, "ana@example.test", 30);
@@ -432,34 +442,43 @@ test("failed payment: tag, retries on days 1, 4 and 9, a task after the second f
   await ticks(email, 2);
   const [run] = await runsOf(failed.workflowId);
   expect(await tagsOf(ana)).toContain("past_due");
-  // the team is told at once, in the app, with no amount
+  // the team is told at once, in the app, with no amount; the customer by email, with the invoice's page and no amount
   const alerts = ok(await admin.from("notifications").select("text").eq("client_id", c), "read the alerts").map((n) => n.text);
   expect(alerts.some((t) => /payment failed/i.test(t))).toBe(true);
   expect(alerts.join(" ")).not.toMatch(/\$|49/);
-  // day 1, then 3 more days (day 4), then 5 more (day 9); each retry is declined until the third
+  expect(notices(email).map((m) => m.subject)).toEqual([expect.stringMatching(/did not go through$/)]);
+  expect(notices(email)[0]!.body).not.toMatch(/\$|49/);
+  // day 1: the first retry, declined
   expect(await waitDays(run!.id)).toBe(1);
   const declined = { status: 402, body: { error: { type: "card_error", code: "card_declined", message: "declined" } } };
-  stripe.failOn.push({ path: new RegExp(`^/v1/invoices/${inv}/pay$`), times: 2, answer: declined });
+  stripe.failOn.push({ path: new RegExp(`^/v1/invoices/${inv}/pay$`), times: 1, answer: declined });
   await due(run!.id);
   await ticks(email, 2);
+  expect(await waitDays(run!.id)).toBe(2);
+  // day 3: the reminder (no texting here, so its email goes in its place)
+  await due(run!.id);
+  await ticks(email, 2);
+  expect(notices(email).map((m) => m.subject)).toEqual([expect.stringMatching(/did not go through$/), expect.stringMatching(/^Invoice \S+ is still unpaid$/)]);
+  expect(await waitDays(run!.id)).toBe(1);
+  // day 4: a person calls
+  await due(run!.id);
+  await ticks(email, 2);
+  expect(await tasksOf(c)).toContainEqual(expect.stringMatching(/^Call Ana about the failed payment on invoice \S+$/));
   expect(await waitDays(run!.id)).toBe(3);
-  expect(await tasksOf(c)).not.toContain("Second failed payment: call them");
+  // day 7: the second retry is paid
   await due(run!.id);
   await ticks(email, 2);
-  expect(await tasksOf(c)).toContain("Second failed payment: call them");
-  expect(await waitDays(run!.id)).toBe(5);
-  await due(run!.id);
-  await ticks(email, 2);
-  expect(stripe.requests.filter((r) => r.method === "POST" && r.path === `/v1/invoices/${inv}/pay`)).toHaveLength(3);
+  expect(stripe.requests.filter((r) => r.method === "POST" && r.path === `/v1/invoices/${inv}/pay`)).toHaveLength(2);
   expect(stripe.invoices.get(inv)!.status).toBe("paid");
-  // Stripe says it is paid: the payment is recorded on the kept invoice, the dunning ends, the tag goes
+  // Stripe says it is paid: the payment is recorded on the kept invoice, the goal ends the dunning before its last notice, the tag goes
   await deliver(event("invoice.paid", { id: inv, object: "invoice" }, account));
   await drain();
   await ticks(email, 2);
   expect(ok(await admin.from("invoices").select("status").eq("provider_invoice_id", inv).single(), "the invoice").status).toBe("paid");
-  expect((await runsOf(failed.workflowId)).map((r) => r.status)).toEqual(["completed"]);
+  expect((await runsOf(failed.workflowId)).map((r) => [r.status, r.error_code])).toEqual([["exited", "GOAL"]]);
   expect((await runsOf(recovered.workflowId)).map((r) => r.status)).toEqual(["completed"]);
   expect(await tagsOf(ana)).not.toContain("past_due");
+  expect(notices(email)).toHaveLength(2); // no last notice after the payment
 });
 
 // I-3: one cancel per renewal and state of the plan, never a silent "cancelled", and the crash rule (re-read Stripe, done when it shows it)

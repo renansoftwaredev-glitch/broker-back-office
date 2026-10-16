@@ -112,8 +112,26 @@ afterAll(async () => {
   await fx?.cleanup();
 });
 
-test("speed-to-lead texts first when the gates pass and emails before A2P approval", async () => {
-  // approved: the reply is a text, and no email goes
+// A text with its email in its place (Task 30), as a template's later text has: what the gates do when a text cannot go
+const textFirst: WorkflowDefinition = {
+  schema: 1,
+  triggers: [{ id: "t_lead01", kind: "lead.received", params: {} }],
+  settings: { subject: "contact", reentry: "after_end", stop_on_reply: true, pause_on_closed_days: false },
+  goals: [],
+  nodes: [
+    {
+      id: "n_reply01", type: "action", kind: "send_sms", purpose: "transactional",
+      params: { body: "Hi {{contact.first_name}}, thanks for contacting {{business.name}}. We got your request.", email_fallback: { subject: "We got your request", body: "Hi {{contact.first_name}}, we got your request." } },
+      on_fail: { mode: "task" },
+    },
+    { id: "n_wait01", type: "wait", wait: { kind: "event", event: "message.replied", timeout_minutes: 15, on_timeout: [] }, max_days: 1 },
+  ],
+};
+const toContact = (sent: { to: string; subject: string }[], to = "ana.sms@example.test") => sent.filter((m) => m.to === to).map((m) => m.subject);
+
+// Task 100b: Speed to lead emails first (email has no quiet hours) and texts at once; the text has no email of its own (the email went).
+test("speed-to-lead emails and texts at once when the gates pass; a text that cannot go is skipped, and the email has gone", async () => {
+  // approved: the email and the text both go, and the run waits for a reply
   const ready = await client("Speed text");
   const { workflowId } = await publishWorkflow(fx, ready, template("speed_to_lead"));
   const ana = await contact(ready.id);
@@ -123,21 +141,21 @@ test("speed-to-lead texts first when the gates pass and emails before A2P approv
   await lead(ready.id, ana);
   await tick({ now: () => T0, providers: { sms: sms.sender, email: email.sender } });
   expect(sms.sent.map((s) => s.to)).toEqual([PHONE]);
-  expect(sms.sent[0]!.body).toContain("We got your request and will get back to you shortly.");
+  expect(sms.sent[0]!.body).toContain("What is a good time to call you today?");
   expect(sms.sent[0]!.body).toMatch(/Reply STOP to opt out\.$/); // the first text carries the opt-out line (Task 5)
-  expect(email.sent).toEqual([]);
+  expect(toContact(email.sent)).toEqual([`${ready.name} got your request`]);
   let run = await runOf(workflowId);
   expect([run.status, run.node_id]).toEqual(["active", "n_wait01"]);
-
-  // no reply in 15 minutes: the nudge is a text too, then the call task
-  await due(run.id);
-  await tick({ now: () => T0 + 15 * MINUTE, providers: { sms: sms.sender, email: email.sender } });
-  expect(sms.sent).toHaveLength(2);
-  expect(sms.sent[1]!.body).toContain("following up on your request");
-  expect(email.sent).toEqual([]);
   expect(await tasksOf(ready.id)).toEqual(["Call Ana about their request"]);
 
-  // before A2P approval: gate 5 refuses the text and the same reply goes by email, through the email's own gate
+  // no reply in 30 minutes: a second call task, no more messages
+  await due(run.id);
+  await tick({ now: () => T0 + 30 * MINUTE, providers: { sms: sms.sender, email: email.sender } });
+  expect(sms.sent).toHaveLength(1);
+  expect(toContact(email.sent)).toHaveLength(1);
+  expect(await tasksOf(ready.id)).toEqual(["Call Ana about their request", "Call 2 of 6: Ana has not replied yet"]);
+
+  // before A2P approval: gate 5 refuses the text, which has no email of its own, so the run goes on; the email went already
   const waiting = await client("Speed email", { a2p_status: "submitted" });
   const second = await publishWorkflow(fx, waiting, template("speed_to_lead"));
   const bea = await contact(waiting.id);
@@ -146,21 +164,38 @@ test("speed-to-lead texts first when the gates pass and emails before A2P approv
   await lead(waiting.id, bea);
   await tick({ now: () => T0, providers: { sms: sms2.sender, email: email2.sender } });
   expect(sms2.sent).toEqual([]);
-  expect(email2.sent.map((s) => [s.to, s.subject])).toEqual([["ana.sms@example.test", "We got your request"]]);
+  expect(toContact(email2.sent)).toEqual([`${waiting.name} got your request`]);
   run = await runOf(second.workflowId);
+  expect(await blocked(run.id)).toEqual([["A2P_NOT_APPROVED", "continue"]]);
+  expect([run.status, run.node_id]).toEqual(["active", "n_wait01"]);
+});
+
+test("a text that cannot go fails closed into its email: before A2P approval, and with Twilio never connected", async () => {
+  const T0 = minute(Date.now());
+  // before A2P approval: gate 5 refuses the text and the same reply goes by email, through the email's own gate
+  const waiting = await client("Fallback email", { a2p_status: "submitted" });
+  const second = await publishWorkflow(fx, waiting, textFirst);
+  const bea = await contact(waiting.id);
+  const sms2 = fakeSms();
+  const email2 = fakeEmail();
+  await lead(waiting.id, bea);
+  await tick({ now: () => T0, providers: { sms: sms2.sender, email: email2.sender } });
+  expect(sms2.sent).toEqual([]);
+  expect(toContact(email2.sent)).toEqual(["We got your request"]);
+  const run = await runOf(second.workflowId);
   expect(await blocked(run.id)).toEqual([["A2P_NOT_APPROVED", "email"]]);
   expect([run.status, run.node_id]).toEqual(["active", "n_wait01"]);
-  const sent = ok(await admin.from("messages").select("channel, status").eq("client_id", waiting.id).eq("direction", "out"), "read the messages");
+  const sent = ok(await admin.from("messages").select("channel, status").eq("client_id", waiting.id).eq("direction", "out").neq("purpose", "internal"), "read the messages");
   expect(sent).toEqual([{ channel: "email", status: "sent" }]);
 
   // Twilio never connected (its A2P has not started): the text fails closed into its email as well
-  const none = await client("Speed none", { a2p_status: "not_started", a2p_provider: null });
-  const third = await publishWorkflow(fx, none, template("speed_to_lead"));
+  const none = await client("Fallback none", { a2p_status: "not_started", a2p_provider: null });
+  const third = await publishWorkflow(fx, none, textFirst);
   const cy = await contact(none.id);
   const email3 = fakeEmail();
   await lead(none.id, cy);
   await tick({ now: () => T0, providers: { email: email3.sender } });
-  expect(email3.sent.map((s) => s.subject)).toEqual(["We got your request"]);
+  expect(toContact(email3.sent)).toEqual(["We got your request"]);
   expect(await blocked((await runOf(third.workflowId)).id)).toEqual([["A2P_NOT_APPROVED", "email"]]);
 });
 
@@ -175,7 +210,8 @@ test("a held quiet-hours text goes at the open slot", async () => {
   const held = await runOf(workflowId);
   expect(held).toMatchObject({ status: "active", node_id: "n_reply01", error_code: "QUIET_HOURS" });
   expect(sms.sent).toEqual([]);
-  expect(email.sent).toEqual([]); // a hold is not a block: no email in its place
+  // Task 100b: the email went first (email has no quiet hours), so a lead at night hears back; the held text sends no email of its own
+  expect(toContact(email.sent)).toEqual([`${c.name} got your request`]);
 
   // the slot comes (the contact's local time is now inside the window): the text goes once, and only the text
   ok(await admin.from("contacts").update({ timezone: openZone() }).eq("id", ana).select("id"), "move the contact's clock");
@@ -183,7 +219,7 @@ test("a held quiet-hours text goes at the open slot", async () => {
   await tick({ providers: { sms: sms.sender, email: email.sender } });
   await tick({ providers: { sms: sms.sender, email: email.sender } });
   expect(sms.sent).toHaveLength(1);
-  expect(email.sent).toEqual([]);
+  expect(toContact(email.sent)).toHaveLength(1);
   expect((await runOf(workflowId)).node_id).toBe("n_wait01");
 });
 
@@ -336,13 +372,13 @@ test("a text on Do not disturb goes by email only while email is not on Do not d
   const c = await client("DND fallback");
   const ana = await contact(c.id);
   ok(await admin.from("contact_dnd").insert({ client_id: c.id, contact_id: ana, channel: "sms", source: "manual" }).select("id"), "texts on Do not disturb");
-  const first = await publishWorkflow(fx, c, template("speed_to_lead"));
+  const first = await publishWorkflow(fx, c, textFirst);
   const sms = fakeSms();
   const email = fakeEmail();
   await lead(c.id, ana);
   await tick({ providers: { sms: sms.sender, email: email.sender } });
   expect(sms.sent).toEqual([]);
-  expect(email.sent.map((s) => s.subject)).toEqual(["We got your request"]);
+  expect(toContact(email.sent)).toEqual(["We got your request"]);
   expect(await blocked((await runOf(first.workflowId)).id)).toEqual([["DND", "email"]]);
 
   // email on Do not disturb too: nothing goes, and the run goes on (as for an opt-out)
@@ -352,12 +388,12 @@ test("a text on Do not disturb goes by email only while email is not on Do not d
     await admin.from("contact_dnd").insert([{ client_id: d.id, contact_id: bea, channel: "sms", source: "manual" }, { client_id: d.id, contact_id: bea, channel: "email", source: "manual" }]).select("id"),
     "texts and email on Do not disturb",
   );
-  const second = await publishWorkflow(fx, d, template("speed_to_lead"));
+  const second = await publishWorkflow(fx, d, textFirst);
   const email2 = fakeEmail();
   await lead(d.id, bea);
   await tick({ providers: { sms: sms.sender, email: email2.sender } });
   expect(sms.sent).toEqual([]);
-  expect(email2.sent).toEqual([]);
+  expect(toContact(email2.sent)).toEqual([]);
   const run = await runOf(second.workflowId);
   expect(await blocked(run.id)).toEqual([["DND", "email"], ["DND", "none"]]);
   expect([run.status, run.node_id]).toEqual(["active", "n_wait01"]);

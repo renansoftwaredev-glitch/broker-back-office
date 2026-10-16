@@ -62,6 +62,11 @@ export const OPTION_WORDS: Readonly<Record<string, string>> = {
   // "Cancel the subscription" (Task 37)
   this: "This subscription",
   older_active: "Older plans of the same contact",
+  // "Subscription renewal notice" (Task 100b): how often the plan renews
+  day: "Every day",
+  week: "Every week",
+  month: "Every month",
+  year: "Every year",
   // the ways "Notify the team" tells them (Task 82; email as below)
   task: "Task",
   in_app: "In the app",

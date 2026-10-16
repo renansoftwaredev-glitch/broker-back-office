@@ -1,6 +1,6 @@
 {
   "key": "job-estimate",
-  "version": 9,
+  "version": 10,
   "name": "Job / estimate business",
   "archetype": "job-estimate",
   "pipelines": [
@@ -191,37 +191,16 @@
       "name": "Deposit when a job is won",
       "definition": {
         "schema": 1,
-        "triggers": [
-          {
-            "id": "t_won00001",
-            "kind": "opportunity.stage_entered",
-            "params": {
-              "pipeline_key": "sales",
-              "stage_kind": "won"
-            }
-          }
-        ],
-        "settings": {
-          "subject": "opportunity",
-          "reentry": "never",
-          "stop_on_reply": false,
-          "pause_on_closed_days": false
-        },
+        "triggers": [{"id": "t_won00001", "kind": "opportunity.stage_entered", "params": {"pipeline_key": "sales", "stage_kind": "won"}}],
+        "settings": {"subject": "opportunity", "reentry": "never", "stop_on_reply": false, "pause_on_closed_days": false},
         "goals": [],
         "nodes": [
           {
             "id": "n_deplink1",
             "type": "action",
             "kind": "payment.create_link",
-            "params": {
-              "amount": {
-                "deal_percent_bp": 3000
-              },
-              "description": "Deposit to schedule your job"
-            },
-            "on_fail": {
-              "mode": "task"
-            }
+            "params": {"amount": "deposit", "description": "Deposit to schedule your job"},
+            "on_fail": {"mode": "task"}
           },
           {
             "id": "n_depmail1",
@@ -232,9 +211,7 @@
               "subject": "Your deposit for {{business.name}}",
               "body": "Hi {{contact.first_name}}, thank you for choosing {{business.name}}. To put your job on our schedule, please pay the deposit here: {{invoice.pay_link}}\n\nIf you have a question, reply to this email or call us at {{business.phone}}."
             },
-            "on_fail": {
-              "mode": "task"
-            }
+            "on_fail": {"mode": "task"}
           },
           {
             "id": "n_depwait1",
@@ -242,40 +219,143 @@
             "wait": {
               "kind": "event",
               "event": "payment.received",
-              "timeout_minutes": 10080,
+              "timeout_minutes": 1440,
               "on_timeout": [
                 {
-                  "id": "n_deptask1",
+                  "id": "n_deptext1",
                   "type": "action",
-                  "kind": "create_task",
+                  "kind": "send_sms",
+                  "purpose": "transactional",
                   "params": {
-                    "title": "Follow up on the deposit for {{opportunity.name}}"
+                    "body": "Hi {{contact.first_name}}, {{business.name}} here. A reminder to pay the deposit so we can schedule your job: {{invoice.pay_link}} Reply STOP to opt out.",
+                    "email_fallback": {
+                      "subject": "A reminder about your deposit",
+                      "body": "Hi {{contact.first_name}}, a reminder to pay the deposit so {{business.name}} can schedule your job: {{invoice.pay_link}}\n\nIf you have a question, reply to this email or call us at {{business.phone}}."
+                    }
                   },
-                  "on_fail": {
-                    "mode": "task"
-                  }
+                  "on_fail": {"mode": "task"}
                 },
                 {
-                  "id": "n_depexit1",
-                  "type": "exit"
+                  "id": "n_depwait2",
+                  "type": "wait",
+                  "wait": {
+                    "kind": "event",
+                    "event": "payment.received",
+                    "timeout_minutes": 2880,
+                    "on_timeout": [
+                      {
+                        "id": "n_depmail3",
+                        "type": "action",
+                        "kind": "send_email",
+                        "purpose": "transactional",
+                        "params": {
+                          "subject": "Your job with {{business.name}} is waiting for its deposit",
+                          "body": "Hi {{contact.first_name}}, your job is ready to go on our schedule as soon as the deposit is paid: {{invoice.pay_link}}\n\nIf anything is holding you back, reply to this email or call us at {{business.phone}}."
+                        },
+                        "on_fail": {"mode": "task"}
+                      },
+                      {
+                        "id": "n_depwait3",
+                        "type": "wait",
+                        "wait": {
+                          "kind": "event",
+                          "event": "payment.received",
+                          "timeout_minutes": 5760,
+                          "on_timeout": [
+                            {
+                              "id": "n_deptask1",
+                              "type": "action",
+                              "kind": "create_task",
+                              "params": {"title": "Follow up on the deposit for {{opportunity.name}}"},
+                              "on_fail": {"mode": "task"}
+                            },
+                            {"id": "n_depexit1", "type": "exit"}
+                          ]
+                        },
+                        "max_days": 5
+                      }
+                    ]
+                  },
+                  "max_days": 3
                 }
               ]
             },
-            "max_days": 8
+            "max_days": 2
           },
           {
             "id": "n_depjob01",
             "type": "action",
             "kind": "create_deal",
+            "params": {"name": "{{contact.first_name}} job", "pipeline_key": "delivery", "stage_key": "scheduled", "value": "deal_balance"},
+            "on_fail": {"mode": "task"}
+          }
+        ]
+      }
+    },
+    "review_request": {
+      "name": "Review request",
+      "definition": {
+        "schema": 1,
+        "triggers": [{"id": "t_jobpaid1", "kind": "opportunity.stage_entered", "params": {"pipeline_key": "delivery", "stage_key": "paid"}}],
+        "settings": {"subject": "opportunity", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false},
+        "goals": [{"on": "link.clicked", "then": {"exit": true}}, {"on": "review.received", "then": {"exit": true}}],
+        "nodes": [
+          {
+            "id": "n_asked01",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "Already asked",
+                "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "review_requested"}]}]},
+                "nodes": [{"id": "n_asked0x", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
+          {
+            "id": "n_when0001",
+            "type": "split",
+            "paths": [
+              {
+                "id": "p_nextday1",
+                "label": "Next day",
+                "percent": 50,
+                "nodes": [{"id": "n_day00001", "type": "wait", "wait": {"kind": "duration", "minutes": 1440}, "max_days": 1}]
+              },
+              {
+                "id": "p_3days001",
+                "label": "3 days later",
+                "percent": 50,
+                "nodes": [{"id": "n_days0002", "type": "wait", "wait": {"kind": "duration", "minutes": 4320}, "max_days": 3}]
+              }
+            ]
+          },
+          {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
+          {
+            "id": "n_review01",
+            "type": "action",
+            "kind": "send_sms",
+            "purpose": "marketing",
             "params": {
-              "name": "{{contact.first_name}} job",
-              "pipeline_key": "delivery",
-              "stage_key": "scheduled",
-              "value": "deal_balance"
+              "body": "Hi {{contact.first_name}}, thanks for choosing {{business.name}}! Would you share how it went? {{review.link}} Anything not right? Reply and we will call. Reply STOP to opt out.",
+              "email_fallback": {
+                "subject": "How did we do, {{contact.first_name}}?",
+                "body": "Hi {{contact.first_name}},\n\nThank you for choosing {{business.name}}. If you have a minute, we would like to hear how it went. You can leave a review here: {{review.link}}\n\nIf anything was not right, reply to this email and the owner will get back to you.\n\n{{business.name}}\n{{business.address}}"
+              }
             },
-            "on_fail": {
-              "mode": "task"
-            }
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_days0003", "type": "wait", "wait": {"kind": "duration", "minutes": 4320}, "max_days": 3},
+          {
+            "id": "n_review02",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "marketing",
+            "params": {
+              "subject": "A quick review for {{business.name}}?",
+              "body": "Hi {{contact.first_name}},\n\nIf you have not had a chance yet, a short review of {{business.name}} helps other people decide: {{review.link}}\n\nIf anything was not right, reply to this email and the owner will get back to you.\n\n{{business.name}}\n{{business.address}}"
+            },
+            "on_fail": {"mode": "task"}
           }
         ]
       }

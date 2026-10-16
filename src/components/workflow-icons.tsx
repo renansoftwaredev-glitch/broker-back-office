@@ -43,6 +43,7 @@ const TRIGGERS: Record<string, LucideIcon> = {
   "subscription.created": Repeat,
   "subscription.cancelled": Repeat,
   "subscription.charge_upcoming": CalendarClock,
+  "subscription.renewal_notice": CalendarClock,
   "review.received": Star,
   "webhook.received": Webhook,
   "a2p.status_changed": ShieldCheck,

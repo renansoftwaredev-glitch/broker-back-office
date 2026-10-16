@@ -87,6 +87,7 @@ const PAYMENT_TRIGGERS = {
   "subscription.created": "Subscription started", // Task 37
   "subscription.cancelled": "Subscription cancelled",
   "subscription.charge_upcoming": "Subscription renews soon",
+  "subscription.renewal_notice": "Subscription renewal notice", // Task 100b
 };
 // Task 25: the agency's Stripe dunning
 const STRIPE_ACTIONS = { "stripe.invoice_pay_link": "Get the failed invoice's pay link" };
@@ -173,7 +174,7 @@ test("records change only our own data (internal delivery) and every spec names 
   expect(triggerSpec("review.received")).toMatchObject({ connector: "google", subjects: ["review"], vars: ["review_id"] });
   expect(triggerSpec("review.received")?.help).toBe("Each new review starts its own run, so reviews that come in together each get one.");
   // Task 37: a subscription is the provider's, not a repeating invoice; the reminder's day is a value the builder offers
-  expect(TRIGGERS.filter((spec) => spec.help).map((spec) => spec.kind).sort()).toEqual(["contact.score_changed", "review.received", "subscription.charge_upcoming", "subscription.created"]); // Task 71 fix round 1 (I1)
+  expect(TRIGGERS.filter((spec) => spec.help).map((spec) => spec.kind).sort()).toEqual(["contact.score_changed", "review.received", "subscription.charge_upcoming", "subscription.created", "subscription.renewal_notice"]); // Task 71 fix round 1 (I1)
   for (const spec of TRIGGERS) {
     expect(CONNECTOR_KEYS).toContain(spec.connector);
     expect(spec.subjects.length).toBeGreaterThan(0);
@@ -543,6 +544,8 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["subscription.created", {}], // Task 37
   ["subscription.cancelled", {}],
   ["subscription.charge_upcoming", {}],
+  ["subscription.renewal_notice", { days_before: 30 }], // Task 100b
+  ["subscription.renewal_notice", { days_before: 30, interval: "year" }],
   ["agency.payment_failed", {}], // Task 25
   ["review.received", {}],
 ];

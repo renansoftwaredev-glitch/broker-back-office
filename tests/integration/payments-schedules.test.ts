@@ -296,6 +296,8 @@ async function jobShop(name: string, value: number) {
 // the balance, never the deposit again.
 test("a $3,000 job with a paid 30% deposit is Scheduled at $2,100, and its completion link is $2,100", async () => {
   const s = await jobShop("Deposit", 300_000);
+  // Task 100b: the deposit is the client's setting (30% here), in a state with no deposit cap
+  ok(await admin.from("payment_settings").upsert({ client_id: s.c, deposit_percent_bp: 3000, deposit_state: "TX" }, { onConflict: "client_id" }).select("client_id"), "set the deposit");
   const { workflowId } = await publishWorkflow(fx, { id: s.c }, s.template("deposit_on_won"));
   await publishWorkflow(fx, { id: s.c }, s.template("payment_link_on_complete"));
 

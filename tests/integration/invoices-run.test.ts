@@ -252,7 +252,7 @@ test("a copy is a new draft; a new prefix numbers only the invoices after it", a
   expect(firstNumber).toMatch(/^INV-\d{4}$/);
   session.client = owner.client;
   expect(
-    await saveInvoiceSettings({ client_id: c, invoice_prefix: "acme-", invoice_due_days: "7", invoice_title: "Invoice", invoice_terms: "", business_name: "", business_address: "", business_phone: "", logo_url: "", estimate_prefix: "EST-", estimate_expiry_days: "30" }),
+    await saveInvoiceSettings({ client_id: c, invoice_prefix: "acme-", invoice_due_days: "7", invoice_title: "Invoice", invoice_terms: "", business_name: "", business_address: "", business_phone: "", logo_url: "", estimate_prefix: "EST-", estimate_expiry_days: "30", deposit_percent_bp: "10", deposit_state: "" }),
   ).toEqual({ ok: true, data: { id: c } });
   const copied = await copyInvoice({ invoice_id: first });
   if (!copied.ok) throw new Error(copied.error);

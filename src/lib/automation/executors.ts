@@ -13,6 +13,7 @@ import { formatCount } from "@/lib/format";
 import { stripSensitive } from "@/lib/funding/sensitive";
 import { formatMoney } from "@/lib/money";
 import { CAPABILITIES, isPaymentProvider } from "@/lib/payments/capabilities";
+import { DEFAULT_DEPOSIT_BP, depositCents } from "@/lib/payments/deposit-caps";
 import { type PayContext, paymentProvider, paymentRegistry } from "@/lib/payments/provider";
 import { type PayAmount, percentOf } from "@/lib/payments/spec";
 import { cancelAtProvider, SUBSCRIPTION_COLUMNS, type SubscriptionRow } from "@/lib/payments/subscriptions";
@@ -412,10 +413,18 @@ const createLink: Executor = async (ctx, node, key, step) => {
   const deal = amount === "invoice_total" ? null : await runDeal(ctx);
   // Task 35 review I-1: no deposit on a deal that already has money in (a paid invoice can be what won it), nor (Task 36) on one whose
   // accepted estimate made its invoice (that invoice bills the deposit the estimate named); the run ends here, said in words
-  if (typeof amount === "object" && "deal_percent_bp" in amount && deal) {
+  const isDeposit = amount === "deposit" || (typeof amount === "object" && "deal_percent_bp" in amount);
+  if (isDeposit && deal) {
     const { data: paid, error } = await ctx.db.select("invoices", "id").eq("opportunity_id", deal.id).or("amount_paid_cents.gt.0,estimate_id.not.is.null").neq("status", "void").limit(1);
     if (error) throw new DbError("read the deal's invoices", error.code);
     if ((paid ?? []).length > 0) return { status: "done", code: "DEPOSIT_NOT_NEEDED", end: true };
+  }
+  // Task 100b: the deposit set in the payment settings, held under the state's cap (deposit-caps.ts)
+  let deposit: { deposit_percent_bp: number; deposit_state: string | null } | null = null;
+  if (amount === "deposit") {
+    const { data, error } = await ctx.db.select("payment_settings", "deposit_percent_bp, deposit_state").maybeSingle();
+    if (error) throw new DbError("read the deposit setting", error.code);
+    deposit = (data as typeof deposit) ?? { deposit_percent_bp: DEFAULT_DEPOSIT_BP, deposit_state: null };
   }
   const cents =
     typeof amount === "object"
@@ -424,7 +433,9 @@ const createLink: Executor = async (ctx, node, key, step) => {
         : amount.cents
       : amount === "invoice_total"
         ? (invoice?.total_cents ?? 0)
-        : (deal?.value_cents ?? 0);
+        : deposit
+          ? depositCents(deal?.value_cents ?? 0, deposit.deposit_percent_bp, deposit.deposit_state)
+          : (deal?.value_cents ?? 0);
   if (cents <= 0) throw new ProviderError("NO_AMOUNT", 400, false, null);
   const provider = await payProvider(ctx, step);
   let contact: { email: string | null; name: string | null } = { email: null, name: null };

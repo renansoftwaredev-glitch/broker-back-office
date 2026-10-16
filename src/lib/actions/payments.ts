@@ -10,6 +10,7 @@ import { DbError, ProviderError } from "@/lib/automation/errors";
 import { oneOffAction, oneOffProblem, recipientOf } from "@/lib/automation/one-off";
 import type { Json, TablesUpdate } from "@/lib/database.types";
 import { MAX_VALUE_CENTS, formatMoney, toCents } from "@/lib/money";
+import { isState } from "@/lib/funding/rules";
 import { isPaymentProvider, PAYMENT_PROVIDERS, PROVIDER_NAMES } from "@/lib/payments/capabilities";
 import { issueInvoiceLink } from "@/lib/payments/invoice-link";
 import { type Coupon, couponApplies, couponCode, couponDiscount, type Discount, invoiceTotals, type LateFeePolicy, type Line, type TaxRate } from "@/lib/payments/invoice-math";
@@ -1295,6 +1296,13 @@ const settingsSchema = z.object({
     .transform((v) => v.toUpperCase())
     .pipe(z.string().regex(/^[A-Z0-9-]{1,12}$/, "Use 1 to 12 letters, digits or dashes, like EST-")),
   estimate_expiry_days: z.coerce.number("Enter a number of days").int("Enter whole days").min(1, "Enter 1 to 365 days").max(365, "Enter 1 to 365 days"),
+  // Task 100b: the deposit a won job asks for (a whole percent, kept in basis points) and the state whose cap holds it (deposit-caps.ts)
+  deposit_percent_bp: z.coerce.number("Enter a percent").int("Enter a whole percent").min(1, "Enter 1 to 100").max(100, "Enter 1 to 100").transform((n) => n * 100),
+  deposit_state: z
+    .string()
+    .trim()
+    .transform((v) => v.toUpperCase() || null)
+    .refine((v) => v === null || isState(v), "Use a state's two letters, like CA"),
 });
 export type InvoiceSettingsInput = { [K in keyof z.input<typeof settingsSchema>]: K extends "client_id" ? number : string };
 

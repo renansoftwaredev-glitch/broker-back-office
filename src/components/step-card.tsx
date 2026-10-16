@@ -295,7 +295,8 @@ function PayAmountInput({ id, label, value, onChange }: { id: string; label: str
       >
         <option value="">Choose one</option>
         <option value="deal_value">The deal&apos;s value</option>
-        <option value="deal_percent">A percent of the deal&apos;s value (a deposit)</option>
+        <option value="deposit">The deposit set in Payments settings (held under the state&apos;s limit)</option>
+        <option value="deal_percent">A percent of the deal&apos;s value</option>
         <option value="invoice_total">The invoice total</option>
         <option value="fixed">An amount I enter</option>
       </SelectField>

@@ -239,11 +239,11 @@ test("the follow-up cadence stops on a reply", async () => {
   expect(email.sent[0]!.body).toContain(est.number);
   expect(email.sent[0]!.body).toContain("Unsubscribe:"); // a marketing email (the lawyer packet's default for follow-ups)
 
-  // the customer replies: the run ends, and nothing more goes
+  // the customer replies: the run ends, and nothing more goes (Task 100b: by stop on reply, which frees the goals' fifth place)
   superuserQuery(`select private.engine_emit(${c}, 'message.replied', 'contact', ${ana}, ${ana}, '{"match": {"channel": "email"}}'::jsonb)`);
   await drain();
   await tick({ providers: { email: email.sender }, log: quiet });
-  expect(await runOf(workflowId)).toMatchObject({ status: "exited", error_code: "GOAL" });
+  expect(await runOf(workflowId)).toMatchObject({ status: "exited", error_code: "REPLIED" });
   await tick({ providers: { email: email.sender }, log: quiet });
   expect(email.sent).toHaveLength(1);
 });
@@ -297,6 +297,31 @@ test("a job won by its accepted estimate gets no deposit link on top", async () 
   await tick({ providers: { email: fakeEmail().sender, payments }, log: quiet });
   expect(links).toEqual([]);
   expect(await runOf(workflowId)).toMatchObject({ status: "completed" });
+});
+
+// Task 100b: the deposit a won job asks for is the client's deposit setting (Payments settings), held under the state's cap: California
+// the lesser of $1,000 or 10%; a state with no cap here (Texas) takes the client's percent (deposit-caps.ts).
+test("a won job's deposit link is the client's deposit percent, held under its state's cap", async () => {
+  const links: number[] = [];
+  const provider = {
+    key: "stripe",
+    async createLink(_ctx: unknown, input: { amountCents: number }) {
+      links.push(input.amountCents);
+      return { providerInvoiceId: sid("plink"), url: "https://pay.example.test/deposit" };
+    },
+  } as unknown as PaymentProvider;
+  const payments: PaymentRegistry = { forClient: async () => provider };
+  const deposit = loadAllPacks().find((p) => p.key === "hvac")!.workflows!.deposit_on_won!.definition as WorkflowDefinition;
+  for (const state of ["CA", "TX"]) {
+    const c = await client(`Deposit ${state}`);
+    ok(await admin.from("payment_settings").upsert({ client_id: c, deposit_percent_bp: 3000, deposit_state: state }, { onConflict: "client_id" }).select("client_id"), "set the deposit");
+    const { deal, won } = await customer(c);
+    await publishWorkflow(fx, { id: c }, deposit);
+    ok(await admin.from("opportunities").update({ value_cents: 2_000_000, stage_id: won }).eq("id", deal).select("id"), "win the $20,000 job");
+    await drain();
+    await tick({ providers: { email: fakeEmail().sender, payments }, log: quiet });
+  }
+  expect(links).toEqual([100_000, 600_000]); // California: $1,000 (10% would be $2,000); Texas: 30%
 });
 
 // ---------------------------------------------------------------- fix round 1 (task-36-review.md)

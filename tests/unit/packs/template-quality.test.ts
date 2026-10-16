@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { actionSpec } from "@/lib/automation/catalog";
+import { isStatusOnly } from "@/lib/automation/content";
 import { parseDefinition, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
 import { placeholderKeys } from "@/lib/automation/placeholders";
 import { textValue } from "@/lib/automation/registry";
@@ -31,7 +32,8 @@ function definedIn(p: PackDefinition, key: string): string {
 
 type Type =
   | "speed" | "missed_call" | "referral_in" | "reminders" | "no_show" | "review" | "review_reply" | "estimate" | "invoice_due" | "invoice_chase"
-  | "pay_request" | "failed_payment" | "receipt" | "renewal" | "notice" | "nurture" | "reactivation" | "win_back" | "referral" | "onboarding" | "internal";
+  | "pay_request" | "failed_payment" | "receipt" | "renewal" | "notice" | "nurture" | "reactivation" | "win_back" | "referral" | "onboarding" | "internal"
+  | "service_reminder" | "rebook";
 
 // Every template key has a type, so a new template must say what it is.
 const TYPES: Record<string, Type> = {
@@ -48,6 +50,7 @@ const TYPES: Record<string, Type> = {
   payment_receipt: "receipt",
   estimate_follow_up: "estimate",
   subscription_reminder: "renewal",
+  renewal_notice_annual: "renewal", // Task 100b
   failed_payment: "failed_payment",
   payment_recovered: "receipt",
   plan_change: "notice",
@@ -58,13 +61,26 @@ const TYPES: Record<string, Type> = {
   agency_a2p_status: "notice",
   agency_contract_signed: "onboarding",
   agency_dunning: "failed_payment",
+  // Task 100c: the missing templates (research section 5) and the real-time reply alert (4.5)
+  reply_alert: "internal",
+  seasonal_tune_up: "service_reminder",
+  storm_check_in: "reactivation",
+  conflict_check_notice: "notice",
+  second_visit_rebook: "rebook",
+  member_welcome: "onboarding",
+  win_back_lapsed: "win_back",
+  lead_nurture: "nurture",
+  referral_ask: "referral",
+  win_back_lost: "win_back",
 };
+// No event says the agency was paid (only agency.payment_failed exists), so its dunning waits for a second failure instead of a payment goal.
+const NO_PAYMENT_EVENT = new Set(["agency_dunning"]);
 
-const MARKETING: readonly Type[] = ["review", "estimate", "nurture", "reactivation", "win_back", "referral"];
-const STOP_ON_REPLY: readonly Type[] = ["speed", "no_show", "estimate", "nurture", "reactivation", "win_back", "referral", "invoice_chase", "review"];
+const MARKETING: readonly Type[] = ["review", "estimate", "nurture", "reactivation", "win_back", "referral", "rebook"];
+const STOP_ON_REPLY: readonly Type[] = ["speed", "no_show", "estimate", "nurture", "reactivation", "win_back", "referral", "invoice_chase", "review", "rebook", "service_reminder"];
 const CHASE: readonly Type[] = ["invoice_due", "invoice_chase", "pay_request", "failed_payment", "estimate"];
 const ONCE_PER_RECORD: readonly Type[] = ["invoice_due", "invoice_chase", "estimate", "failed_payment"];
-const ASK_ONCE: readonly Type[] = ["review", "referral", "win_back"];
+const ASK_ONCE: readonly Type[] = ["review", "referral", "win_back", "rebook"];
 const ENDS_WITH_A_PERSON: readonly Type[] = ["speed", "no_show", "estimate", "invoice_chase", "pay_request", "failed_payment", "nurture", "reactivation", "win_back"];
 
 // 6.2: the goals each type needs; message.replied is also met by stop_on_reply
@@ -80,6 +96,7 @@ const REQUIRED_GOALS: Partial<Record<Type, string[]>> = {
   reactivation: ["message.replied", "appointment.booked"],
   win_back: ["message.replied", "appointment.booked"],
   referral: ["message.replied"],
+  rebook: ["message.replied", "appointment.booked"],
 };
 
 // 6.3: texts, emails and call tasks on the longest path; a window in days counts only what goes inside it ([A] unless the bar names a source)
@@ -98,45 +115,50 @@ const CAPS: Partial<Record<Type, Cap>> = {
   reactivation: { sms: 1, email: 2, call: 1 },
   win_back: { sms: 1, email: 1, call: 1 },
   referral: { sms: 1, email: 1, call: 0 },
+  rebook: { sms: 1, email: 1, call: 1 }, // [A], as a win-back
+  service_reminder: { sms: 1, email: 1, call: 1 }, // [A]
 };
 
 // ---------------------------------------------------------------- paths
 
 type Action = Extract<WorkflowNode, { type: "action" }>;
-type Hit = { node: Action; at: number };
-type Path = { hits: Hit[]; at: number; ended: boolean };
+// guarded: the step sits in an event wait's timeout list, so the event it waits for (a payment, a reply) already stops it.
+// answered: the path took an event wait's event (the person paid or replied), not its timeout.
+type Hit = { node: Action; at: number; guarded: boolean };
+type Path = { hits: Hit[]; at: number; ended: boolean; answered: boolean };
 // A record wait's time is the record's (a visit, a due date), far from the start: its sends are counted on their own clock.
 const RECORD = 10_000_000;
 
-function walk(list: WorkflowNode[], start: Path[]): Path[] {
+function walk(list: WorkflowNode[], start: Path[], guarded = false): Path[] {
   let current = start;
-  for (const node of list) current = current.flatMap((p) => (p.ended ? [p] : stepPaths(node, p)));
+  for (const node of list) current = current.flatMap((p) => (p.ended ? [p] : stepPaths(node, p, guarded)));
   return current;
 }
-function stepPaths(node: WorkflowNode, p: Path): Path[] {
+function stepPaths(node: WorkflowNode, p: Path, guarded: boolean): Path[] {
   switch (node.type) {
     case "action":
-      return [{ ...p, hits: [...p.hits, { node, at: p.at }] }];
+      return [{ ...p, hits: [...p.hits, { node, at: p.at, guarded }] }];
     case "exit":
       return [{ ...p, ended: true }];
     case "wait": {
       const w = node.wait;
       if (w.kind === "duration") return [{ ...p, at: p.at + w.minutes }];
       if (w.kind === "record") return [{ ...p, at: Math.max(p.at, RECORD + w.offset_minutes) }];
-      if (w.kind === "event" || w.kind === "conditions") return [p, ...walk(w.on_timeout, [{ ...p, at: p.at + (w.timeout_minutes ?? node.max_days * 1440) }])];
+      if (w.kind === "event" || w.kind === "conditions")
+        return [{ ...p, answered: true }, ...walk(w.on_timeout, [{ ...p, at: p.at + (w.timeout_minutes ?? node.max_days * 1440) }], true)];
       return [p];
     }
     case "if_else":
-      return [...node.branches.flatMap((b) => walk(b.nodes, [p])), ...walk(node.else, [p])];
+      return [...node.branches.flatMap((b) => walk(b.nodes, [p], guarded)), ...walk(node.else, [p], guarded)];
     case "split":
-      return node.paths.flatMap((x) => walk(x.nodes, [p]));
+      return node.paths.flatMap((x) => walk(x.nodes, [p], guarded));
     case "approval":
-      return [p, ...walk(node.on_timeout, [p]).map((q) => ({ ...q, ended: true }))];
+      return [p, ...walk(node.on_timeout, [p], guarded).map((q) => ({ ...q, ended: true }))];
     default:
       return [p];
   }
 }
-const allPaths = (def: WorkflowDefinition) => walk(def.nodes, [{ hits: [], at: 0, ended: false }]);
+const allPaths = (def: WorkflowDefinition) => walk(def.nodes, [{ hits: [], at: 0, ended: false, answered: false }]);
 
 const sends = (node: Action) => !!actionSpec(node.kind)?.sends;
 const channelOf = (node: Action): "sms" | "email" =>
@@ -209,9 +231,10 @@ function problems(p: PackDefinition, key: string, raw: unknown, from: string): s
   const goals = new Set(def.goals.map((g) => g.on));
   if (def.settings.stop_on_reply) goals.add("message.replied");
 
-  // Q1
-  if (longest >= 2 && def.goals.length === 0 && !def.settings.stop_on_reply) add("Q1", "two or more messages and no goal");
-  for (const goal of REQUIRED_GOALS[type] ?? []) if (longest >= 1 && !goals.has(goal)) add("Q1", `needs the goal ${goal}`);
+  // Q1: messages at two or more times, outside an event wait's timeout list, need a goal that ends them
+  const sequence = paths.some((path) => new Set(messagesOn(path).filter((h) => !h.guarded).map((h) => h.at)).size >= 2);
+  if (sequence && def.goals.length === 0 && !def.settings.stop_on_reply) add("Q1", "messages at two or more times and no goal");
+  for (const goal of REQUIRED_GOALS[type] ?? []) if (longest >= 1 && !goals.has(goal) && !(NO_PAYMENT_EVENT.has(key) && goal === "payment.received")) add("Q1", `needs the goal ${goal}`);
   // Q2
   if (STOP_ON_REPLY.includes(type) && longest >= 1 && !goals.has("message.replied")) add("Q2", "does not stop on a reply");
   // Q3
@@ -287,9 +310,12 @@ function problems(p: PackDefinition, key: string, raw: unknown, from: string): s
     if (CHASE.includes(type) && sent.some((h, i) => i > 0 && h.at - sent[i - 1]!.at < 1440)) add("Q13", "two payment or estimate messages less than a day apart");
   }
   // Q14
+  // the longest paths (the person who never answers) end with a task, an alert or an explicit exit
   if (ENDS_WITH_A_PERSON.includes(type) && longest >= 2) {
-    const last = def.nodes.at(-1);
-    if (!last || !(last.type === "exit" || (last.type === "action" && (last.kind === "create_task" || last.kind === "internal_notice")))) add("Q14", "does not end with a task, an alert or an exit");
+    const personAtEnd = (path: Path) => path.ended || ["create_task", "internal_notice"].includes(path.hits.at(-1)?.node.kind ?? "");
+    const unanswered = paths.filter((path) => !path.answered);
+    const most = Math.max(0, ...unanswered.map((path) => messagesOn(path).length));
+    if (unanswered.filter((path) => messagesOn(path).length === most).some((path) => !personAtEnd(path))) add("Q14", "does not end with a task, an alert or an exit");
   }
   for (const node of messages) if (node.on_fail?.mode === "stop") add("Q14", `${node.id} stops the run when it fails`);
   // Q15
@@ -323,7 +349,9 @@ function problems(p: PackDefinition, key: string, raw: unknown, from: string): s
   if (type === "renewal") {
     for (const node of messages) {
       const text = allText(node);
-      if (!text.includes("{{event.amount}}") || !text.includes("{{event.frequency}}") || !/cancel/i.test(text)) add("Q21", `${node.id} does not state the amount, how often and how to cancel`);
+      // a status-only client's events carry no amount (EN10), so its notice names where the amount is
+      const amount = isStatusOnly(p.key) ? /amount/i.test(text) : text.includes("{{event.amount}}");
+      if (!amount || !text.includes("{{event.frequency}}") || !/cancel/i.test(text)) add("Q21", `${node.id} does not state the amount, how often and how to cancel`);
     }
   }
   // Q22
@@ -384,36 +412,15 @@ const found = (() => {
 
 // What still fails, by template, and why (100a's run on the templates as they were; 100b and 100c fix them).
 const KNOWN: Record<string, string[]> = {
-  "shared:speed_to_lead": ["Q1", "Q29", "Q4", "Q6"],
   "shared:appointment_reminders": ["Q4", "Q6"],
   "shared:no_show_rebook": ["Q6"],
-  "shared:review_request": ["Q11", "Q15", "Q19", "Q4", "Q5", "Q6"],
-  "shared:missed_call_text_back": ["Q29", "Q6"],
   "shared:invoice_reminders": ["Q6"],
   "shared:invoice_chaser": ["Q4", "Q6"],
-  "shared:estimate_follow_up": ["Q11", "Q14", "Q6"],
-  "shared:subscription_reminder": ["Q21", "Q4"],
-  "shared:failed_payment": ["Q14", "Q6"],
-  "pack:appointment": ["Q21"],
-  "pack:b2b": ["Q21"],
-  "pack:consult": ["Q21"],
   "job-estimate:payment_link_on_complete": ["Q6"],
-  "job-estimate:deposit_on_won": ["Q22", "Q6"],
-  "pack:job-estimate": ["Q21"],
-  "pack:membership": ["Q21"],
-  "pack:visit": ["Q21"],
-  "ai-agency:agency_dunning": ["Q1", "Q6"],
-  "pack:ai-agency": ["Q21"],
-  "pack:credit-repair": ["Q21"],
+  "ai-agency:agency_dunning": ["Q6"],
   "funding:partner_referral_received": ["Q29"],
-  "pack:funding": ["Q21"],
-  "pack:hvac": ["Q21"],
-  "pack:law-firm": ["Q21"],
-  "pack:plumbing": ["Q21"],
   "roofing:estimate_follow_up": ["Q11", "Q14", "Q6"],
   "roofing:payment_link_on_complete": ["Q6"],
-  "roofing:deposit_on_won": ["Q22", "Q6"],
-  "pack:roofing": ["Q21"],
 };
 
 test("every template meets the quality bar, except what KNOWN still lists", () => {
@@ -435,8 +442,8 @@ test("the lint's own rules: segments, GSM-7 and the path walk", () => {
     { id: "n_aaaaaa4", type: "if_else", branches: [{ label: "a", when: { any: [] }, nodes: [{ id: "n_aaaaaa5", type: "exit" }] }], else: [] },
     { id: "n_aaaaaa6", type: "action", kind: "send_email", params: { subject: "s", body: "b" } },
   ] } as unknown as WorkflowDefinition;
-  const walked = allPaths(def).map((path) => path.hits.map((h) => `${h.node.id}@${h.at}`).join(" "));
-  expect(walked.sort()).toEqual(["n_aaaaaa1@0", "n_aaaaaa1@0 n_aaaaaa3@60", "n_aaaaaa1@0 n_aaaaaa3@60 n_aaaaaa6@60", "n_aaaaaa1@0 n_aaaaaa6@0"].sort());
+  const walked = allPaths(def).map((path) => path.hits.map((h) => `${h.node.id}@${h.at}${h.guarded ? "g" : ""}`).join(" "));
+  expect(walked.sort()).toEqual(["n_aaaaaa1@0", "n_aaaaaa1@0 n_aaaaaa3@60g", "n_aaaaaa1@0 n_aaaaaa3@60g n_aaaaaa6@60", "n_aaaaaa1@0 n_aaaaaa6@0"].sort());
   expect(SHAFT.test("Wine night")).toBe(true);
   expect(SHAFT.test("Swine")).toBe(false);
   expect(INCENTIVE.test("get $ off")).toBe(true);

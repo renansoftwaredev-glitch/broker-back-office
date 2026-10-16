@@ -1332,14 +1332,17 @@ export type DemoRunStep = { node: string; at: string; textBlocked?: string } & (
   | { did: "message"; channel: "email"; purpose: "transactional" | "marketing"; subject: string; body: string; status: "demo" } // "Demo: not sent"
   | { did: "blocked"; channel: "email"; reason: string; then: "task"; task: DemoRunTask } // the send was blocked: the step's on_fail task
   | { did: "blocked"; channel: "email"; reason: string; then: "stop" } // the send was blocked and the step's on_fail stops the run: failed here
-  | { did: "wait"; until: string } // an event wait set, with the time it gives up
+  | { did: "blocked"; channel: "sms"; reason: string; then: "continue" } // a text with no email fallback was blocked; its on_fail goes on
+  | { did: "notice"; text: string } // internal_notice: the in-app alert to the owners and admins (a new lead's deal has no owner yet)
+  | { did: "wait"; until: string; event: string } // an event wait set, with the time it gives up and the event it waits for
   | { did: "timeout" } // that time ran out: its on_timeout steps
   | { did: "task"; task: DemoRunTask } // create_task
   | { did: "checklist"; tasks: number[] } // add_stage_checklist: the client's checklist tasks it added (indexes into tasks)
 );
 
 /** A sample run of a switched-on template, on the workflow's live version (the template, with the plan's changes): completed after its
- *  last step, or failed at a blocked send whose step stops the run. */
+ *  last step, failed at a blocked send whose step stops the run, or active at a wait that gives up after now (Task 100b: Speed to lead
+ *  follows a lead up for 7 days). */
 export type DemoRun = {
   workflow: string; // the template's key, as apply_pack installs it
   trigger: string; // the id of the template's trigger that started it
@@ -1347,7 +1350,7 @@ export type DemoRun = {
   contact: number; // index into contacts
   deal: number | null; // index into deals: the run's own deal (an opportunity subject)
   startedAt: string;
-  status: "completed" | "failed";
+  status: "completed" | "failed" | "active";
   steps: DemoRunStep[];
 };
 
@@ -1386,9 +1389,10 @@ function runTask(title: string, createdMs: number, dueMs: number, now: number): 
 }
 
 // One run of the lead template (with the owner's changes) for a lead that arrived as `contact` (the run starts just after its contact is
-// made) and did not reply, so its wait gives up and the follow-up goes too. Each send is recorded "Demo: not sent", or blocked
-// (`blocked`, a reason the engine gives a demo client too, such as NO_EMAIL), and then follows its step's own "if it fails" as the engine
-// does: a task and on, or the run stops failed. The steps are the template's own, read from the pack, with its texts rendered as the
+// made) and did not reply, so each wait gives up and the follow-ups go too, until a wait that gives up after now: the run is still active
+// there (Task 100b: Speed to lead follows a lead up for 7 days). Each send is recorded "Demo: not sent", or blocked (`blocked`, a reason
+// the engine gives a demo client too, such as NO_EMAIL or a text's NO_CONSENT), and then follows its step's own "if it fails" as the engine
+// does: a task and on, on without one, or the run stops failed. A team notice is the owners' alert in the app (the new deal has no owner). The steps are the template's own, read from the pack, with its texts rendered as the
 // engine renders them; a step kind or "if it fails" this walk does not know stops the seed rather than invent a result.
 function leadRun(client: DemoClient, pack: PackDefinition, contact: number, outcome: Outcome, now: number, changes: DemoChange[] = []): DemoRun {
   const def = withChanges(templateOf(pack, LEAD_TEMPLATE), LEAD_TEMPLATE, changes);
@@ -1416,12 +1420,14 @@ function leadRun(client: DemoClient, pack: PackDefinition, contact: number, outc
   const next = () => (at += STEP_MS);
   const steps: DemoRunStep[] = [];
   let stopped = false;
+  let active = false;
   const walk = (nodes: WorkflowNode[]) => {
     for (const node of nodes) {
-      if (stopped) return;
+      if (stopped || active) return;
       if (node.type === "wait" && node.wait.kind === "event") {
         const until = next() + (node.wait.timeout_minutes ?? node.max_days * 1_440) * MINUTE;
-        steps.push({ node: node.id, at: iso(at), did: "wait", until: iso(until) });
+        steps.push({ node: node.id, at: iso(at), did: "wait", until: iso(until), event: node.wait.event });
+        if (until + TICK_MS > now) return void (active = true); // still waiting now
         at = until + TICK_MS;
         steps.push({ node: node.id, at: iso(at), did: "timeout" });
         walk(node.wait.on_timeout);
@@ -1435,12 +1441,18 @@ function leadRun(client: DemoClient, pack: PackDefinition, contact: number, outc
       let textBlocked: string | undefined;
       if (node.kind === "send_sms") {
         const fallback = params.email_fallback as { subject: string; body: string } | undefined;
-        if (!fallback) fail(`${LEAD_TEMPLATE}: the text ${node.id} has no email fallback`);
         if (client.consents.some((x) => x.contact === contact && x.channel === "sms")) fail(`${client.key}: a web lead has a texting consent the walk does not read`);
-        params = fallback!;
+        // Task 100b: a text with no email fallback is blocked, and its "if it fails" (go on) takes the run to the next step
+        if (!fallback) {
+          if ((node.on_fail?.mode ?? actionSpec(node.kind)!.defaultOnFail) !== "continue") fail(`${LEAD_TEMPLATE}: the text ${node.id} has no email fallback and does not go on`);
+          steps.push({ node: node.id, at: iso(when), did: "blocked", channel: "sms", reason: "NO_CONSENT", then: "continue" });
+          continue;
+        }
+        params = fallback;
         textBlocked = "NO_CONSENT";
       }
-      if (node.kind === "create_deal") steps.push({ node: node.id, at: iso(when), did: "deal", name: render(params.name), pipeline: pipeline.key, stage: stage.key });
+      if (node.kind === "internal_notice") steps.push({ node: node.id, at: iso(when), did: "notice", text: render(params.message) });
+      else if (node.kind === "create_deal") steps.push({ node: node.id, at: iso(when), did: "deal", name: render(params.name), pipeline: pipeline.key, stage: stage.key });
       else if (node.kind === "add_tag") steps.push({ node: node.id, at: iso(when), did: "tag", tag: String(params.tag) });
       else if (node.kind === "create_task") {
         const due = when + Number(params.due_in_hours ?? 0) * HOUR;
@@ -1464,13 +1476,13 @@ function leadRun(client: DemoClient, pack: PackDefinition, contact: number, outc
     }
   };
   walk(def.nodes);
-  return { workflow: LEAD_TEMPLATE, trigger: trigger.id, subject: "contact", contact, deal: null, startedAt: iso(start), status: stopped ? "failed" : "completed", steps };
+  return { workflow: LEAD_TEMPLATE, trigger: trigger.id, subject: "contact", contact, deal: null, startedAt: iso(start), status: stopped ? "failed" : active ? "active" : "completed", steps };
 }
 
 // Speed to lead starts from "New lead" (lead.received), which only a delivery to a lead webhook queues (EN91). So its sample runs belong to
-// the client's web leads (buildClient's `webLeads`, delivered by the seed), oldest first, each at least an hour old so its run has finished:
-// a lead with an email address gets both emails recorded "Demo: not sent"; one with only a phone number has them blocked with NO_EMAIL
-// (engine_begin), as a demo client's are.
+// the client's web leads (buildClient's `webLeads`, delivered by the seed), oldest first, each at least an hour old: a lead with an email
+// address gets its emails recorded "Demo: not sent"; one with only a phone number has them blocked with NO_EMAIL (engine_begin), as a demo
+// client's are. Each run is still active at the follow-up wait that gives up after now (Task 100b).
 function webLeadRuns(client: DemoClient, pack: PackDefinition, now: number, changes: DemoChange[]): DemoRun[] {
   return client.contacts
     .flatMap((c, i) => (c.delivered ? [i] : []))
@@ -1517,9 +1529,11 @@ function checklistRuns(client: DemoClient, pack: PackDefinition): DemoWorkflowPl
  * The client's switched-on workflows and their sample runs (docs/demo.md "Workflows"): templates its pack installed, keyed as apply_pack
  * installs them, and only what the real engine does for a demo client (EN89, EN90, EN91). Where Speed to lead is on, the owner first makes
  * the client's lead webhook ("Website form"), and each sample run belongs to a lead delivered to it.
- * - Northside Heating & Air: Speed to lead on, three completed runs. Its texts come first (Task 30) and are refused with NO_CONSENT (a web
- *   lead never agreed to texts), so each step's email fallback goes. Two leads' emails are recorded "Demo: not sent". The third lead left
- *   no email address, so both emails are blocked with NO_EMAIL (engine_begin), each with the step's task.
+ * - Northside Heating & Air: Speed to lead on, three runs, each still active at the follow-up wait due after now (Task 100b: the owners'
+ *   alert in the app, a call task due now, an email, a text, then call tasks and follow-ups over 7 days). Its texts are refused with
+ *   NO_CONSENT (a web lead never agreed to texts): the first goes on without one, a later one's email fallback goes. Two leads' emails are
+ *   recorded "Demo: not sent". The third lead left no email address, so its emails are blocked with NO_EMAIL (engine_begin), each with the
+ *   step's task.
  * - Clearflow Plumbing: Speed to lead on, after the owner changed its first message to stop the workflow when it cannot go out
  *   (version 2). A lead that left only a phone number: the first email is blocked with NO_EMAIL and the run stops, failed, so Agency HQ
  *   shows "Workflow failing".
@@ -1534,7 +1548,7 @@ export function demoWorkflows(client: DemoClient, now: Date, packs: PackDefiniti
     case "northside":
       return { on: [LEAD_TEMPLATE], webhook: WEB_LEAD_SOURCE, changes: [], runs: webLeadRuns(client, pack, t, []) };
     case "clearflow": {
-      const changes: DemoChange[] = [{ workflow: LEAD_TEMPLATE, node: "n_reply01", onFail: { mode: "stop" } }];
+      const changes: DemoChange[] = [{ workflow: LEAD_TEMPLATE, node: "n_mail01", onFail: { mode: "stop" } }];
       return { on: [LEAD_TEMPLATE], webhook: WEB_LEAD_SOURCE, changes, runs: webLeadRuns(client, pack, t, changes) };
     }
     case "trifecta":

@@ -1,6 +1,6 @@
 {
   "key": "visit",
-  "version": 8,
+  "version": 9,
   "name": "Visit / transaction business (restaurant, retail)",
   "archetype": "visit",
   "pipelines": [
@@ -38,7 +38,7 @@
     { "object": "opportunity", "key": "deposit_paid_amount", "label": "Deposit paid", "type": "money", "required": false },
     { "object": "opportunity", "key": "lost_reason", "label": "Lost reason", "type": "dropdown", "options": ["Price", "Date unavailable", "Chose another vendor", "No response", "Other"], "required": false }
   ],
-  "tags": ["regular", "vip", "at_risk", "lapsed", "loyalty_member", "catering_inquiry", "birthday_club", "do_not_contact", "web_lead"],
+  "tags": ["regular", "vip", "at_risk", "lapsed", "loyalty_member", "catering_inquiry", "birthday_club", "do_not_contact", "web_lead", "review_requested"],
   "segments": [
     { "key": "regulars", "name": "Regulars", "filter": { "all": [{ "field": "custom.lifecycle_stage", "op": "eq", "value": "Regular" }] } },
     { "key": "vips", "name": "VIPs", "filter": { "all": [{ "field": "custom.lifecycle_stage", "op": "eq", "value": "VIP" }] } },

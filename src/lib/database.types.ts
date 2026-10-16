@@ -1771,14 +1771,14 @@ isOneToOne: false
                   ]
                 },"payment_settings": {
                   Row: {
-                    "business_address": string | null,"business_name": string | null,"business_phone": string | null,"client_id": number,"created_at": string,"default_provider": string,"estimate_expiry_days": number,"estimate_prefix": string,"invoice_due_days": number,"invoice_prefix": string,"invoice_terms": string | null,"invoice_title": string,"late_fee": Json | null,"logo_url": string | null,"tax_rates": NonNullable<Json>,"updated_at": string
+                    "business_address": string | null,"business_name": string | null,"business_phone": string | null,"client_id": number,"created_at": string,"default_provider": string,"deposit_percent_bp": number,"deposit_state": string | null,"estimate_expiry_days": number,"estimate_prefix": string,"invoice_due_days": number,"invoice_prefix": string,"invoice_terms": string | null,"invoice_title": string,"late_fee": Json | null,"logo_url": string | null,"tax_rates": NonNullable<Json>,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "business_address"?: string | null,"business_name"?: string | null,"business_phone"?: string | null,"client_id": number,"created_at"?: string,"default_provider"?: string,"estimate_expiry_days"?: number,"estimate_prefix"?: string,"invoice_due_days"?: number,"invoice_prefix"?: string,"invoice_terms"?: string | null,"invoice_title"?: string,"late_fee"?: Json | null,"logo_url"?: string | null,"tax_rates"?: NonNullable<Json>,"updated_at"?: string
+                    "business_address"?: string | null,"business_name"?: string | null,"business_phone"?: string | null,"client_id": number,"created_at"?: string,"default_provider"?: string,"deposit_percent_bp"?: number,"deposit_state"?: string | null,"estimate_expiry_days"?: number,"estimate_prefix"?: string,"invoice_due_days"?: number,"invoice_prefix"?: string,"invoice_terms"?: string | null,"invoice_title"?: string,"late_fee"?: Json | null,"logo_url"?: string | null,"tax_rates"?: NonNullable<Json>,"updated_at"?: string
                   }
                   Update: {
-                    "business_address"?: string | null,"business_name"?: string | null,"business_phone"?: string | null,"client_id"?: number,"created_at"?: string,"default_provider"?: string,"estimate_expiry_days"?: number,"estimate_prefix"?: string,"invoice_due_days"?: number,"invoice_prefix"?: string,"invoice_terms"?: string | null,"invoice_title"?: string,"late_fee"?: Json | null,"logo_url"?: string | null,"tax_rates"?: NonNullable<Json>,"updated_at"?: string
+                    "business_address"?: string | null,"business_name"?: string | null,"business_phone"?: string | null,"client_id"?: number,"created_at"?: string,"default_provider"?: string,"deposit_percent_bp"?: number,"deposit_state"?: string | null,"estimate_expiry_days"?: number,"estimate_prefix"?: string,"invoice_due_days"?: number,"invoice_prefix"?: string,"invoice_terms"?: string | null,"invoice_title"?: string,"late_fee"?: Json | null,"logo_url"?: string | null,"tax_rates"?: NonNullable<Json>,"updated_at"?: string
                   }
                   Relationships: [
                     {

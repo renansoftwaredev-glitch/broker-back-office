@@ -498,7 +498,7 @@ test("the missed-call template makes one app alert and one call-back task, sends
   for (let i = 0; i < 3; i++) await tick();
   const alerts = ok(await admin.from("notifications").select("user_id, text").eq("client_id", clientId), "read the alerts");
   // nobody is assigned to a new caller, so the owners and admins are told
-  expect(alerts).toEqual([{ user_id: owner.id, text: `Missed call from ${CALLER}` }]);
+  expect(alerts).toEqual([{ user_id: owner.id, text: `Missed call from ${CALLER}. Call back within 5 minutes.` }]);
   expect(ok(await admin.from("tasks").select("title").eq("client_id", clientId), "read the tasks")).toEqual([{ title: `Call back ${CALLER}` }]);
   expect(ok(await admin.from("messages").select("id").eq("client_id", clientId), "read the messages")).toEqual([]);
   expect(twilio.requests.filter((r) => /Messages\.json$/.test(r.path))).toEqual([]);
@@ -632,7 +632,7 @@ test("a missed call in quiet hours gives the alert and the call-back task at onc
   const c = await textBackClient("Text back quiet", nightZone);
   await c.missed();
   for (let i = 0; i < 3; i++) await tick();
-  expect(ok(await admin.from("notifications").select("text").eq("client_id", c.clientId), "read the alerts")).toEqual([{ text: `Missed call from ${CALLER}` }]);
+  expect(ok(await admin.from("notifications").select("text").eq("client_id", c.clientId), "read the alerts")).toEqual([{ text: `Missed call from ${CALLER}. Call back within 5 minutes.` }]);
   expect(ok(await admin.from("tasks").select("title").eq("client_id", c.clientId), "read the tasks")).toEqual([{ title: `Call back ${CALLER}` }]);
   expect(c.texts()).toEqual([]);
   const run = ok(await admin.from("enrollments").select("status, node_id, error_code").eq("workflow_id", c.workflowId), "read the run");

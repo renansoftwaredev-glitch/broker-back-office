@@ -456,23 +456,36 @@ describe("workflows", () => {
     }
   });
 
-  test("Northside: three completed Speed to lead runs, two whose emails are recorded Demo: not sent, one lead with no email address whose sends are blocked with their tasks (EN89)", () => {
+  // Task 100b: Speed to lead tells the team, makes a call task due now, emails and texts at once, then follows up for 7 days, so each lead's
+  // run is still active at the follow-up wait due after now (the leads are 76, 50 and 12 hours old)
+  test("Northside: three Speed to lead runs, each active at its next follow-up; two leads' emails recorded Demo: not sent, one lead with no email address whose emails are blocked with their tasks (EN89)", () => {
     const { runs } = wf("northside");
     const northside = client(clients, "northside");
-    expect(runs.map((run) => run.status)).toEqual(["completed", "completed", "completed"]);
+    expect(runs.map((run) => run.status)).toEqual(["active", "active", "active"]);
     expect(new Set(runs.map((run) => run.contact)).size).toBe(3);
-    const kinds = runs.map((run) => run.steps.map((step) => step.did));
-    expect(kinds.filter((k) => k.join() === "deal,tag,message,wait,timeout,message,task")).toHaveLength(2);
-    expect(kinds.filter((k) => k.join() === "deal,tag,blocked,wait,timeout,blocked,task")).toHaveLength(1);
-    // the template's own steps, in order: deal, tag, reply, the 15-minute wait set and given up, the follow-up, the call task
-    for (const run of runs) expect(run.steps.map((s) => s.node)).toEqual(["n_deal01", "n_tag001", "n_reply01", "n_wait01", "n_wait01", "n_nudge01", "n_call01"]);
+    const first = ["n_deal01:deal", "n_tag001:tag", "n_alert01:notice", "n_call01:task"];
+    const hours = ["n_reply01:blocked", "n_wait01:wait", "n_wait01:timeout", "n_call02:task", "n_wait02:wait", "n_wait02:timeout", "n_call03:task", "n_wait03:wait"];
+    expect(runs.map((run) => run.steps.map((s) => `${s.node}:${s.did}`))).toEqual([
+      [...first, "n_mail01:message", ...hours, "n_wait03:timeout", "n_nudge01:message", "n_call04:task", "n_wait04:wait", "n_wait04:timeout", "n_mail02:message", "n_call05:task", "n_wait05:wait"],
+      [...first, "n_mail01:blocked", ...hours, "n_wait03:timeout", "n_nudge01:blocked", "n_call04:task", "n_wait04:wait"],
+      [...first, "n_mail01:message", ...hours],
+    ]);
+    for (const run of runs) expect(run.steps.at(-1)).toMatchObject({ did: "wait", event: "message.replied" });
     const sent = runs.flatMap((run) => run.steps.flatMap((step) => (step.did === "message" ? [{ run, step }] : [])));
-    expect(sent.map(({ step }) => step.subject)).toEqual(["We got your request", "Following up on your request", "We got your request", "Following up on your request"]);
+    const lead = (i: number) => northside.contacts[runs[i]!.contact]!.firstName;
+    expect(sent.map(({ step }) => step.subject)).toEqual([
+      "Northside Heating & Air (Demo) got your request",
+      "Still want help with your request?",
+      `Still need help, ${lead(0)}?`,
+      "Northside Heating & Air (Demo) got your request",
+    ]);
     for (const { run, step } of sent) {
       expect(step.body).toContain(`Hi ${northside.contacts[run.contact]!.firstName},`);
       expect(step.body).toContain(northside.location.phone);
     }
-    expect(sent[0]!.step.body).toContain("thanks for contacting Northside Heating & Air (Demo).");
+    expect(sent[0]!.step.body).toContain("Thanks for reaching out to Northside Heating & Air (Demo).");
+    // the first text has no email fallback (the email went just before it): blocked with NO_CONSENT, and the run goes on
+    for (const run of runs) expect(run.steps.find((s) => s.node === "n_reply01")).toMatchObject({ did: "blocked", channel: "sms", reason: "NO_CONSENT", then: "continue" });
     const blocked = runs.flatMap((run) => run.steps.flatMap((step) => (step.did === "blocked" && step.then === "task" ? [{ run, step }] : [])));
     // engine_begin blocks an email to a contact with no address (NO_EMAIL), and the step's on_fail (task) makes its task: what the real
     // engine records for a demo client (the gate never blocks a transactional email for consent)
@@ -486,7 +499,9 @@ describe("workflows", () => {
       const name = northside.contacts[run.contact]!.firstName;
       expect(run.steps[0]).toMatchObject({ did: "deal", name: `${name} web lead`, pipeline: "sales", stage: "new_lead" });
       expect(run.steps[1]).toMatchObject({ did: "tag", tag: "web_lead" });
-      expect(run.steps.at(-1)).toMatchObject({ did: "task", task: { title: `Call ${name} about their request` } });
+      expect(run.steps[2]).toMatchObject({ did: "notice", text: `New lead: ${name}. Call them within 5 minutes.` });
+      expect(run.steps[3]).toMatchObject({ did: "task", task: { title: `Call ${name} about their request` } });
+      expect(ms((run.steps[3] as { task: { dueAt: string } }).task.dueAt)).toBe(ms(run.steps[3]!.at)); // due now
     }
   });
 
@@ -494,8 +509,8 @@ describe("workflows", () => {
     const clearflow = client(clients, "clearflow");
     const { runs, changes } = wf("clearflow");
     // the owner changed the first email to stop the workflow when it cannot go out, and published that as version 2 (EN90)
-    expect(changes).toEqual([{ workflow: "speed_to_lead", node: "n_reply01", onFail: { mode: "stop" } }]);
-    const reply = (def: WorkflowDefinition) => def.nodes.find((node) => node.id === "n_reply01") as { on_fail?: unknown };
+    expect(changes).toEqual([{ workflow: "speed_to_lead", node: "n_mail01", onFail: { mode: "stop" } }]);
+    const reply = (def: WorkflowDefinition) => def.nodes.find((node) => node.id === "n_mail01") as { on_fail?: unknown };
     expect(reply(template(clearflow, "speed_to_lead")).on_fail).toEqual({ mode: "task" }); // as the pack installs it
     const changed = withChanges(template(clearflow, "speed_to_lead"), "speed_to_lead", changes);
     expect(reply(changed).on_fail).toEqual({ mode: "stop" });
@@ -507,7 +522,9 @@ describe("workflows", () => {
     expect(run!.steps.map((s) => [s.node, s.did])).toEqual([
       ["n_deal01", "deal"],
       ["n_tag001", "tag"],
-      ["n_reply01", "blocked"],
+      ["n_alert01", "notice"],
+      ["n_call01", "task"],
+      ["n_mail01", "blocked"],
     ]);
     // a lead that left only a phone number: the first email is blocked with NO_EMAIL, and that step now stops the run
     expect(run!.steps.at(-1)).toMatchObject({ reason: "NO_EMAIL", then: "stop" });
@@ -686,7 +703,9 @@ describe.each(NOWS.map((now) => [now.toISOString(), now] as const))("dates, rela
         for (const step of run.steps) {
           expect(ms(step.at), `${c.key}: ${step.node}`).toBeGreaterThan(last);
           last = ms(step.at);
-          if (step.did === "wait") expect(ms(step.until)).toBeLessThan(ms(run.steps[run.steps.indexOf(step) + 1]!.at));
+          const after = run.steps[run.steps.indexOf(step) + 1];
+          if (step.did === "wait" && after) expect(ms(step.until)).toBeLessThan(ms(after.at));
+          if (step.did === "wait" && !after) expect([run.status, ms(step.until) > t]).toEqual(["active", true]); // a run still waiting now
         }
         expect(last, `${c.key}: ${run.workflow} ends by now`).toBeLessThanOrEqual(t);
         for (const task of runTasks(run.steps)) {

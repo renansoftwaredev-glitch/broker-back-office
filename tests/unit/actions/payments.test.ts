@@ -202,12 +202,16 @@ test("the invoice settings: a prefix of capitals, digits and dashes (typed in an
   fake.ok("payment_settings.update", [{ client_id: 7 }]);
   const settings = {
     client_id: 7, invoice_prefix: "acme-", invoice_due_days: "14", invoice_title: "Invoice", invoice_terms: "", business_name: "Acme Air", business_address: "", business_phone: "", logo_url: "",
-    estimate_prefix: "q-", estimate_expiry_days: "21",
+    estimate_prefix: "q-", estimate_expiry_days: "21", deposit_percent_bp: "25", deposit_state: "md",
   };
   expect(await saveInvoiceSettings(settings)).toEqual({ ok: true, data: { id: 7 } });
   expect(fake.one("payment_settings.update").payload).toEqual({
     invoice_prefix: "ACME-", invoice_due_days: 14, invoice_title: "Invoice", invoice_terms: null, business_name: "Acme Air", business_address: null, business_phone: null, logo_url: null,
-    estimate_prefix: "Q-", estimate_expiry_days: 21,
+    estimate_prefix: "Q-", estimate_expiry_days: 21, deposit_percent_bp: 2500, deposit_state: "MD", // Task 100b: a whole percent, a state's two letters
+  });
+  expect(await saveInvoiceSettings({ ...settings, deposit_percent_bp: "0", deposit_state: "XX" })).toMatchObject({
+    ok: false,
+    fieldErrors: { deposit_percent_bp: "Enter 1 to 100", deposit_state: "Use a state's two letters, like CA" },
   });
   // Task 36 review I-2: the estimate prefix is its own, and an estimate is valid 1 to 365 days
   expect(await saveInvoiceSettings({ ...settings, estimate_prefix: "Acme-" })).toEqual({ ok: false, error: "Check the highlighted fields.", fieldErrors: { estimate_prefix: "Use a prefix different from the invoice prefix." } });

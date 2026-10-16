@@ -4,6 +4,7 @@ import { InvoiceSettingsForm } from "@/components/invoice-settings-form";
 import { PaymentSettingsForm } from "@/components/payment-settings-form";
 import { getClient, getClientPowers, parseId, row, rows } from "@/lib/data/load";
 import { isPaymentProvider, PROVIDER_NAMES } from "@/lib/payments/capabilities";
+import { DEFAULT_DEPOSIT_BP } from "@/lib/payments/deposit-caps";
 import type { LateFeePolicy, TaxRate } from "@/lib/payments/invoice-math";
 import { paymentProvidersFor } from "@/lib/payments/provider";
 import { createServerSupabase } from "@/lib/supabase/server";
@@ -22,7 +23,7 @@ export default async function PaymentSettingsPage({ params }: PageProps<"/client
   const [settings, live, location, coupons, items] = await Promise.all([
     supabase
       .from("payment_settings")
-      .select("default_provider, invoice_prefix, invoice_due_days, invoice_title, invoice_terms, business_name, business_address, business_phone, logo_url, tax_rates, late_fee, estimate_prefix, estimate_expiry_days")
+      .select("default_provider, invoice_prefix, invoice_due_days, invoice_title, invoice_terms, business_name, business_address, business_phone, logo_url, tax_rates, late_fee, estimate_prefix, estimate_expiry_days, deposit_percent_bp, deposit_state")
       .eq("client_id", clientId)
       .maybeSingle(),
     supabase.from("connections").select("provider").eq("client_id", clientId).eq("status", "connected"),
@@ -60,6 +61,8 @@ export default async function PaymentSettingsPage({ params }: PageProps<"/client
           logo_url: stored?.logo_url ?? null,
           estimate_prefix: stored?.estimate_prefix ?? "EST-",
           estimate_expiry_days: stored?.estimate_expiry_days ?? 30,
+          deposit_percent: (stored?.deposit_percent_bp ?? DEFAULT_DEPOSIT_BP) / 100,
+          deposit_state: stored?.deposit_state ?? null,
         }}
         fallback={{ name: client.name, address: first?.address ?? null, phone: first?.phone ?? null }}
       />

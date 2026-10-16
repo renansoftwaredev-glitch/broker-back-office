@@ -1222,13 +1222,14 @@ export async function seedLiveRun(workflowId: number, contactId: number): Promis
 }
 
 // Task 23: the client's installed "Speed to lead" switched on, and a contact ("Rita Replies") whose run of it waits for a reply after the
-// first email, as the engine leaves it (the nudge 15 minutes away). Returns the contact's id. Removed with the client.
+// first email and text, as the engine leaves it (Task 100b: the second call task 30 minutes away). Returns the contact's id. Removed with
+// the client.
 export async function seedReplyWait(clientId: number): Promise<number> {
   const admin = adminClient();
   const workflow = must(await admin.from("workflows").select("id, current_version_id").eq("client_id", clientId).eq("key", "speed_to_lead").single(), "find Speed to lead");
   must(await admin.from("workflows").update({ enabled: true, enabled_at: new Date().toISOString() }).eq("id", workflow.id).select("id"), "switch it on");
   const contact = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Rita", last_name: "Replies", email: "rita@example.test" }).select("id").single(), "add the contact");
-  const timeout = new Date(Date.now() + 15 * 60_000).toISOString();
+  const timeout = new Date(Date.now() + 30 * 60_000).toISOString();
   must(
     await admin
       .from("enrollments")
