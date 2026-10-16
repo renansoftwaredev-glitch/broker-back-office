@@ -2,8 +2,8 @@
 // trigger (settings.<table>.<insert|update|delete> and client.*), the agency_offer trigger (settings.agency_offer.<insert|update>),
 // ghl_connection_save (ghl.*), the client_grants trigger (grant.*), vault_legal_hold_set (vault.*), the authorization triggers
 // (authorization_text.*, authorization.*), the tradeline removal trigger (tradeline.*, tradeline_report.*), the incident register's trigger
-// (security_incident.*, read by owners only), lender_set_status (lender.*) and the money audit trigger on fees, commissions, commission
-// events, commission rules and the default client fee (money.*), client_plan_set, client_internal_set and the launch backfill (plan.*), the
+// (security_incident.*, read by owners only), lender_set_status (lender.*), the state deadline functions (deadline.*) and the money audit
+// trigger on fees, commissions, commission events, commission rules and the default client fee (money.*), client_plan_set, client_internal_set and the launch backfill (plan.*), the
 // engine's workflow and run functions (workflow.*, runs.*), its webhook endpoints (webhook.*), its connections (connection.*), its
 // settings tables (closed days, sending rules) and Documents & Contracts (signing.*). A code without a label (a later feature's) shows as the code itself.
 const SETTINGS = {
@@ -48,6 +48,10 @@ export const AUDIT_LABELS: Record<string, string> = {
   "security_incident.updated": "Changed a security incident",
   "security_incident.deleted": "Deleted a security incident",
   "lender.status_changed": "Changed a lender's status",
+  // a funding client's state deadlines (Task 92-9, C25: state_deadline_done and state_deadline_skip; the state and kind only)
+  "deadline.marked_done": "Marked a state deadline done",
+  "deadline.skipped": "Said a state deadline does not apply",
+  "deadline.unskipped": "Said a state deadline applies again",
   // the partner portal (Task 94a)
   "partner.program_saved": "Saved the partner program",
   "partner.added": "Added a partner",

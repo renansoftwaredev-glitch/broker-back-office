@@ -63,6 +63,7 @@ export type RegistrationRow = {
   renews_on: string | null;
   bond_cents: number | null;
   bond_expires_on: string | null;
+  marked: string | null; // "Oct 16, 2026, by owner@example.com": when a state deadline's "Mark as done" wrote it, and who (C25)
 };
 
 
@@ -165,6 +166,7 @@ export function RegistrationsPanel({ clientId, registrations, admin }: { clientI
             ["Renews on", day(r.renews_on)],
             ["Bond", r.bond_cents === null ? "None recorded" : formatMoney(r.bond_cents)],
             ["Bond expires on", day(r.bond_expires_on)],
+            ...(r.marked ? [["Deadline marked done", r.marked] as [string, string]] : []),
           ];
           return (
             <section key={r.id} aria-labelledby={`registration-${r.id}`} className="card flex max-w-3xl flex-col gap-3 p-5">

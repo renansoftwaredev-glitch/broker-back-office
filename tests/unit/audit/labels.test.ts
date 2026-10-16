@@ -19,6 +19,7 @@ const CODES = [
   "tradeline.removed", "tradeline_report.removed",
   "security_incident.created", "security_incident.updated", "security_incident.deleted",
   "lender.status_changed",
+  "deadline.marked_done", "deadline.skipped", "deadline.unskipped",
   "money.deal_fees.update", "money.commissions.update", "money.commission_events.insert",
   "money.lender_commission_rules.insert", "money.lender_commission_rules.update", "money.lender_commission_rules.delete",
   "money.client_fee_defaults.insert", "money.client_fee_defaults.update", "money.client_fee_defaults.delete", "money.deal_fees.insert",

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(52);
+select plan(60);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -187,6 +187,11 @@ insert into connections (client_id, provider, status)
   join (values ('A', 'twilio', 'invalid'), ('A', 'google', 'invalid'), ('A', 'resend', 'invalid'), ('A', 'microsoft', 'invalid'),
                ('B', 'twilio', 'invalid'), ('T', 'twilio', 'connected'), ('C', 'twilio', 'invalid')) v (cn, p, st) on v.cn = c.name;
 
+-- Getting started facts (Task 92-9, C126): A has two locations (the first, lowest id, is the client's); T's sending settings name Resend.
+insert into locations (client_id, name, phone, address) select id, 'main', '+13125550100', '1 Main St, Chicago, IL 60601' from clients where name = 'A';
+insert into locations (client_id, name) select id, 'second' from clients where name = 'A';
+insert into messaging_settings (client_id, email_provider) select id, 'resend' from clients where name = 'T';
+
 -- Runs (each its own subject). A: one failed and one a guard paused (count); one running, one completed, one removed. B: one paused
 -- because its workflow is off, a test run that failed and one a guard paused (none count). T: one stalled (counts; staff S reads it too,
 -- so a source limited to owners and admins fails). C: one the visit guard paused (counts), one
@@ -293,6 +298,17 @@ select is(pg_temp.reasons('T'), array['refused:t-on:1', 'stalled:t-on:1'], 'the 
 select is(pg_temp.reasons('B'), '{}'::text[], 'the workflow list names nothing for B');
 select is(pg_temp.reasons('C'), '{}'::text[], 'workflow_problems gives nothing of another agency''s client');
 select is(pg_temp.disagree(), 0::bigint, 'every HQ count is the sum of the reasons the workflow list names (owner M)');
+select is((select array_agg(name || ':' || has_contact || ':' || workflow_on order by name) from agency_hq_summary()),
+  array['A:true:true', 'B:true:false', 'T:true:true'],
+  'Getting started (C126): whether each client has a contact, and a workflow switched on and not in Deleted (B''s only one is off)');
+select is((select location_phone || ' | ' || location_address from agency_hq_summary() where name = 'A'), '+13125550100 | 1 Main St, Chicago, IL 60601',
+  'the first location''s phone and address');
+select is((select row(location_phone, location_address, email_provider, sms_provider)::text from agency_hq_summary() where name = 'B'), '(,,,)',
+  'no location and no sending settings: nulls');
+select is((select email_provider || ':' || sms_provider from agency_hq_summary() where name = 'T'), 'resend:twilio', 'the sending settings'' providers');
+select is((select connections from agency_hq_summary() where name = 'T'), '[{"provider": "twilio", "status": "connected", "scopes": []}]'::jsonb,
+  'the connections: provider, status and scopes only');
+select is((select jsonb_array_length(connections) from agency_hq_summary() where name = 'A'), 4, 'every connection of the client');
 
 -- ---------------------------------------------------------------- staff S (MFA done)
 reset role;
@@ -302,6 +318,8 @@ set local role authenticated;
 select results_eq($$select name from agency_hq_summary()$$, array['A', 'B', 'T'], 'staff gets the clients RLS shows them');
 select is((select count(*) from agency_hq_summary() where num_nonnulls(billing_status, monthly_fee_cents, term_ends_on, started_on, went_live_on) > 0), 0::bigint, 'staff receives no billing column from agency_hq_summary');
 select is((select array_agg(workflow_problems order by name) from agency_hq_summary()), array[3, 0, 2], 'staff gets the same workflow problem counts for the clients assigned to them');
+select is((select array_agg(name || ':' || has_contact || ':' || workflow_on || ':' || jsonb_array_length(connections) order by name) from agency_hq_summary()),
+  array['A:true:true:4', 'B:true:false:1', 'T:true:true:1'], 'staff get the same Getting started facts for the clients assigned to them');
 select results_eq($$select client_id from hq_engine_problems()$$, $$select id from clients where name = 'T'$$,
   'staff S gets the engine problem of T, assigned to them, and none of X, not assigned');
 select is(pg_temp.reasons('A'), array['connection:twilio:1', 'failed:a-on:1', 'paused:a-on:1'], 'staff reads the same reasons for a client assigned to them');
@@ -313,6 +331,7 @@ set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","a
 set local role authenticated;
 
 select results_eq($$select name from agency_hq_summary()$$, array['C'], 'another agency sees only its own client');
+select is((select has_contact || ':' || workflow_on from agency_hq_summary() where name = 'C'), 'false:true', 'C has no contact and a workflow on');
 select is((select row(leads_7d, leads_week, last_lead_on)::text from agency_hq_summary() where name = 'C'), '(0,0,)', 'a client with no contacts gets zero leads and no last lead date, not nulls');
 select is((select workflow_problems from agency_hq_summary() where name = 'C'), 5,
   'a visit-guard pause, a schedule that stopped, a stalled run and two events set aside in the last 24 hours (a new contact, a lead that made one) count');

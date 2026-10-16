@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import { isFundingPack } from "@/lib/funding/authorizations";
-import { renewsAfter, STATE_DEADLINES } from "@/lib/funding/deadlines";
+import { isRenewal } from "@/lib/funding/deadlines";
 import { NOTICE_RECIPIENTS, parseConsumers } from "@/lib/funding/incidents";
 import { isState, REGISTRATION_KINDS, REGISTRATION_STATUSES, type RegistrationKind, type RegistrationStatus, STATE_RULES } from "@/lib/funding/rules";
 import { anyDay, attempt, begin, blankText, dbFailure, fail, isDay, optionalDollars, recordId, requireAgencyAdmin, requireClientAdmin, type Supabase, writtenId } from "./common";
@@ -108,9 +108,10 @@ export async function removeRegistration(input: { client_id: number; id: number 
 
 // ---------------------------------------------------------------- state deadlines (engine Task 90)
 
-// Marks one of a funding client's state deadlines done from Funding HQ or Agency HQ: records the registration (or the filing) of that
-// state and kind as active, with the next renewal date for a yearly duty. Owners and admins. The database keeps who (updated_by, from the
-// session) and when (updated_at). `done` is false when the deadline was no longer listed (someone marked it a moment ago).
+// Marks one of a funding client's state deadlines done from Funding HQ: records the registration (or the filing) of that state and kind as
+// active, with the next renewal date for a yearly duty. Owners and admins. The database does it in one step (state_deadline_done): it
+// checks the role again, keeps who marked it and when (done_by, done_at, from the session) and writes an audit row (C25). `done` is false
+// when the deadline was no longer listed (someone marked it a moment ago).
 export async function markDeadlineDone(input: { client_id: number; state: string; kind: RegistrationKind }): Promise<ActionResult<{ done: boolean }>> {
   return attempt<{ done: boolean }>(async () => {
     const { data, supabase, userId } = await begin(
@@ -119,30 +120,23 @@ export async function markDeadlineDone(input: { client_id: number; state: string
     );
     await requireFundingClient(supabase, data.client_id);
     await requireClientAdmin(supabase, userId, data.client_id);
-    const { data: lines, error } = await supabase.rpc("state_deadlines_due", { p_client_id: data.client_id });
-    if (error) throw dbFailure(error, "read the deadlines");
-    const line = lines?.find((l) => l.state === data.state && l.kind === data.kind);
-    const deadline = STATE_DEADLINES.find((d) => d.state === data.state && d.kind === data.kind);
-    if (!line || !deadline) return { ok: true, data: { done: false } };
-    const renews = renewsAfter(deadline, line.due_on);
-    const { error: writeError } = await supabase
-      .from("registrations")
-      .upsert({ client_id: data.client_id, state: data.state, kind: data.kind, status: "active", ...(renews ? { renews_on: renews } : {}) }, { onConflict: "client_id,state,kind" })
-      .select("id");
-    if (writeError) throw dbFailure(writeError, "mark the deadline done");
-    return { ok: true, data: { done: true } };
+    const { data: done, error } = await supabase.rpc("state_deadline_done", { p_client_id: data.client_id, p_state: data.state, p_kind: data.kind });
+    if (error) throw dbFailure(error, "mark the deadline done");
+    return { ok: true, data: { done: done === true } };
   });
 }
 
 // Says that one of a funding client's state deadlines does not apply to it (`skip` true), or undoes that (false), from Funding HQ or Agency
-// HQ (ruling EN196). Owners and admins; the database records who and when, checks the role again (state_deadline_skip) and writes no
-// registration. A skipped deadline is not listed and gets no alert or task. `changed` is false when it already was so.
+// HQ (ruling EN196). Owners and admins; the database records who and when, checks the role again (state_deadline_skip), writes an audit
+// row and no registration, and closes the deadline's open task. A skipped deadline is not listed and gets no alert or task. A renewal of a
+// registration the client holds always applies (C31; the database refuses it too). `changed` is false when it already was so.
 export async function setDeadlineSkip(input: { client_id: number; state: string; kind: RegistrationKind; skip: boolean }): Promise<ActionResult<{ changed: boolean }>> {
   return attempt<{ changed: boolean }>(async () => {
     const { data, supabase, userId } = await begin(
       z.object({ client_id: recordId(), state, kind: z.enum(REGISTRATION_KINDS, { error: "Choose a kind from the list" }), skip: z.boolean() }),
       input,
     );
+    if (data.skip && isRenewal(data.state, data.kind)) throw fail("A renewal of a registration the client holds always applies.");
     await requireFundingClient(supabase, data.client_id);
     await requireClientAdmin(supabase, userId, data.client_id);
     const { data: changed, error } = await supabase.rpc("state_deadline_skip", { p_client_id: data.client_id, p_state: data.state, p_kind: data.kind, p_skip: data.skip });

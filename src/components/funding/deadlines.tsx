@@ -17,13 +17,15 @@ export type DeadlineLine = {
   kind: RegistrationKind;
   text: string; // "Texas: register your business with the state by Dec 31, 2026"
   pastDue: boolean;
+  renewal: boolean; // renews a registration the client holds: it always applies, so it has no "Does not apply" (C31)
   appliesTo: string | null;
   sourceUrl: string;
   canMark: boolean; // owners and admins of the client
 };
 
-// A deadline an owner or admin said does not apply to the client (ruling EN196): "Texas: register your business with the state".
-export type SkippedLine = { clientId: number; clientName: string | null; state: string; kind: RegistrationKind; text: string; canMark: boolean };
+// A deadline an owner or admin said does not apply to the client (ruling EN196): "Texas: register your business with the state", and who
+// said so, when (C32): "By owner@example.com on Oct 16, 2026".
+export type SkippedLine = { clientId: number; clientName: string | null; state: string; kind: RegistrationKind; text: string; by: string; canMark: boolean };
 
 // The state deadlines a funding client has not marked done (engine Task 90) are lines of Funding HQ's "Needs you" (Task 98-3a): each with its
 // official source and, for owners and admins, "Mark as done" and "Does not apply"; the ones marked as not applying follow with Undo. After
@@ -64,15 +66,17 @@ export function DeadlineButtons({ line }: { line: DeadlineLine }) {
         said={(r) => (r.done ? `Marked done: ${line.text}.` : `Already marked done: ${line.text}.`)}
         onDone={done}
       />
-      <ActionButton
-        id={`skip-${key(line)}`}
-        label="Does not apply"
-        name={`Does not apply: ${line.text}`}
-        variant="ghost"
-        run={() => setDeadlineSkip({ client_id: line.clientId, state: line.state, kind: line.kind, skip: true })}
-        said={() => `Marked as not applying: ${line.text}. Undo is under Not applying.`}
-        onDone={done}
-      />
+      {!line.renewal && (
+        <ActionButton
+          id={`skip-${key(line)}`}
+          label="Does not apply"
+          name={`Does not apply: ${line.text}`}
+          variant="ghost"
+          run={() => setDeadlineSkip({ client_id: line.clientId, state: line.state, kind: line.kind, skip: true })}
+          said={() => `Marked as not applying: ${line.text}. Undo is under Not applying.`}
+          onDone={done}
+        />
+      )}
     </div>
   );
 }
@@ -85,7 +89,9 @@ export function NotApplying({ skipped }: { skipped: SkippedLine[] }) {
       <ul className="flex flex-col gap-2">
         {skipped.map((line) => (
           <li key={key(line)} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-            <span className="text-muted-foreground">{line.text}</span>
+            <span className="text-muted-foreground">
+              {line.text}. {line.by}.
+            </span>
             {line.canMark && (
               <ActionButton
                 id={`undo-${key(line)}`}

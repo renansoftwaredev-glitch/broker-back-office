@@ -5,7 +5,7 @@ vi.mock("@/lib/supabase/server", async () => {
   return { createServerSupabase: async () => fake.client() };
 });
 
-import { type RegistrationInput, removeRegistration, saveIncidentNotices, saveRegistration, seedStateRules } from "@/lib/actions/rules";
+import { markDeadlineDone, type RegistrationInput, removeRegistration, saveIncidentNotices, saveRegistration, seedStateRules, setDeadlineSkip } from "@/lib/actions/rules";
 import { STATE_RULES } from "@/lib/funding/rules";
 import { fake } from "./fake-supabase";
 
@@ -86,4 +86,24 @@ test("a notice for a recipient outside the list, or on a day that does not exist
   expect((await saveIncidentNotices({ id: 9, sent: { "123-45-6789": "2026-10-20" } })).ok).toBe(false);
   expect((await saveIncidentNotices({ id: 9, sent: { FTC: "2026-99-99" } })).ok).toBe(false);
   expect(writes()).toEqual([]);
+});
+
+// Task 92-9: "Mark as done" is one database call that records who and when (C25); a renewal of a held registration always applies (C31).
+test("marking a deadline done is one call to state_deadline_done, after the pack and role checks", async () => {
+  fake.ok("rpc.state_deadline_done", true);
+  expect(await markDeadlineDone({ client_id: 7, state: "CA", kind: "annual_report" })).toEqual({ ok: true, data: { done: true } });
+  expect(writes().map((c) => [c.key, c.payload])).toEqual([["rpc.state_deadline_done", { p_client_id: 7, p_state: "CA", p_kind: "annual_report" }]]);
+  fake.ok("rpc.state_deadline_done", false);
+  expect(await markDeadlineDone({ client_id: 7, state: "CA", kind: "annual_report" })).toEqual({ ok: true, data: { done: false } });
+});
+
+test("Does not apply is refused on a renewal of a held registration before any call; Undo is not", async () => {
+  expect(await setDeadlineSkip({ client_id: 7, state: "VA", kind: "sales_based_broker", skip: true })).toEqual({
+    ok: false,
+    error: "A renewal of a registration the client holds always applies.",
+  });
+  expect(fake.calls).toEqual([]);
+  fake.ok("rpc.state_deadline_skip", true);
+  expect(await setDeadlineSkip({ client_id: 7, state: "VA", kind: "sales_based_broker", skip: false })).toEqual({ ok: true, data: { changed: true } });
+  expect(await setDeadlineSkip({ client_id: 7, state: "TX", kind: "sales_based_broker", skip: true })).toEqual({ ok: true, data: { changed: true } });
 });

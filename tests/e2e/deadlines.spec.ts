@@ -4,7 +4,9 @@ import { createMemberInEmptyAgency, createPackClient, deleteAgency, deleteUserBy
 
 // State deadlines and the installable app (engine Task 90). This spec's own owner, in an agency of their own with one funding client:
 // Agency HQ names Texas's registration date in Needs you (Task 98-1c); Funding HQ shows it with its official source; "Mark as done" records the registration and the line
-// goes. The manifest is served to a browser with no session, its icons resolve, and Chromium finds the app installable.
+// goes, recording who marked it and when (shown on the registrations page) and an audit row (Task 92-9, C25). "Does not apply" says who and
+// when (C32), and a renewal of a held registration has no "Does not apply" (C31). The manifest is served to a browser with no session, its
+// icons resolve, and Chromium finds the app installable.
 const ownerEmail = "e2e-deadlines-owner@example.com";
 const CLIENT = "E2E Deadlines Funding";
 const TEXAS = "Texas: register your business with the state by Dec 31, 2026";
@@ -69,6 +71,7 @@ test.describe.serial("state deadlines", () => {
     await caLine.getByRole("button", { name: `Does not apply: ${caText}` }).click();
     await expect(region.getByRole("status")).toHaveText(`Marked as not applying: ${caText}. Undo is under Not applying.`);
     await expect(region.getByText(california)).toHaveCount(0);
+    await expect(region.getByText(`California: file the commercial financing annual report. By ${ownerEmail} on `)).toBeVisible(); // C32: who and when
     await expect(region.getByText(/^Nothing needs you today/)).toBeVisible(); // the region stays with its status (review M2)
     await expect(heading(page)).toBeFocused();
     expect(localQuery<{ n: number }>(`select count(*)::int as n from public.registrations where client_id = ${Number(clientId)} and state = 'CA'`)).toEqual([{ n: 0 }]);
@@ -76,9 +79,30 @@ test.describe.serial("state deadlines", () => {
     await region.getByRole("button", { name: "Undo: California: file the commercial financing annual report" }).click();
     await expect(region.getByRole("status")).toHaveText("Applies again: California: file the commercial financing annual report.");
     await expect(region.getByText(california)).toBeVisible();
-    expect(localQuery<{ status: string; by: boolean }>(
-      `select r.status, r.updated_by = (select id from auth.users where email = '${ownerEmail}') as by from public.registrations r where r.client_id = ${Number(clientId)} and r.state = 'TX'`,
-    )).toEqual([{ status: "active", by: true }]);
+    expect(localQuery<{ status: string; by: boolean; marked: boolean }>(
+      `select r.status, r.updated_by = u.id as by, r.done_by = u.id and r.done_at is not null as marked
+       from public.registrations r, auth.users u where u.email = '${ownerEmail}' and r.client_id = ${Number(clientId)} and r.state = 'TX'`,
+    )).toEqual([{ status: "active", by: true, marked: true }]);
+    // C25: one audit row per mark, skip and undo
+    expect(localQuery<{ action: string }>(
+      `select action from public.audit_log where client_id = ${Number(clientId)} and action like 'deadline.%' order by id`,
+    ).map((r) => r.action)).toEqual(["deadline.marked_done", "deadline.skipped", "deadline.unskipped"]);
+
+    // C31: a renewal of a registration the client holds always applies, so it has "Mark as done" and no "Does not apply"
+    localQuery(`insert into public.registrations (client_id, state, kind, status) values (${Number(clientId)}, 'VA', 'sales_based_broker', 'active') returning id`);
+    await page.reload();
+    await hydrated(page);
+    const virginia = /^Virginia: pay the annual registration fee by Sep 15, 20\d\d$/;
+    const vaLine = deadlines(page).getByRole("listitem").filter({ has: page.getByText(virginia) });
+    await expect(vaLine.getByRole("button", { name: /^Mark as done: Virginia/ })).toBeVisible();
+    await expect(vaLine.getByRole("button", { name: /^Does not apply/ })).toHaveCount(0);
+
+    // C25: the registrations page says who marked Texas done, and when
+    await page.goto(`/clients/${clientId}/settings/registrations`);
+    const texas = page.getByRole("region", { name: /^Texas/ });
+    await expect(texas.getByText("Deadline marked done")).toBeVisible();
+    await expect(texas.getByText(`, by ${ownerEmail}`)).toBeVisible();
+    await axe(page);
 
     // Agency HQ follows: Texas is gone from Needs you, California is back as the client's line
     await page.goto("/hq");

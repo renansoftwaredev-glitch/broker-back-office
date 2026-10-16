@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import { deadlineLine, deadlineText, parseDeadlines, renewsAfter, STATE_DEADLINES } from "@/lib/funding/deadlines";
+import { deadlineLine, deadlineText, isRenewal, parseDeadlines, skippedLine, STATE_DEADLINES } from "@/lib/funding/deadlines";
 
 // State deadlines (engine Task 90): every date is in state-rules.json, with the official source the research read it from; nothing is
 // invented. Each date below is checked against the research's own words.
@@ -52,11 +52,10 @@ describe("state deadlines from state-rules.json", () => {
     );
   });
 
-  test("a yearly duty marked done is next due a year later; a one-time one has no renewal date", () => {
-    const yearly = STATE_DEADLINES.find((d) => d.state === "VA")!;
-    const once = STATE_DEADLINES.find((d) => d.state === "TX")!;
-    expect(renewsAfter(yearly, "2027-09-15")).toBe("2028-09-15");
-    expect(renewsAfter(once, "2026-12-31")).toBeNull();
+  test("a renewal of a held registration always applies (C31): VA, CT and MO; Texas's registration and California's report do not renew one", () => {
+    expect(["VA", "CT", "MO"].map((state) => isRenewal(state, STATE_DEADLINES.find((d) => d.state === state)!.kind))).toEqual([true, true, true]);
+    expect(isRenewal("TX", "sales_based_broker")).toBe(false);
+    expect(isRenewal("CA", "annual_report")).toBe(false);
   });
 });
 
@@ -67,7 +66,25 @@ test("an HQ line: past due only once its day is over; Agency HQ names the client
   };
   expect(deadlineLine(row, { today: "2026-12-31", canMark: true, named: false })).toEqual({
     clientId: 7, clientName: null, state: "TX", stateName: "Texas", kind: "sales_based_broker", text: "Texas: register your business with the state by Dec 31, 2026",
-    pastDue: false, appliesTo: null, sourceUrl: row.source_url, canMark: true,
+    pastDue: false, renewal: false, appliesTo: null, sourceUrl: row.source_url, canMark: true,
   });
   expect(deadlineLine(row, { today: "2027-01-01", canMark: false, named: true })).toMatchObject({ clientName: "Trifecta Funding", pastDue: true, canMark: false });
+  // C26: the database keeps a missed yearly date; the day after it, the line is past due, and a renewal says so
+  const fee = { ...row, state: "VA", state_name: "Virginia", what: "pay the annual registration fee", due_on: "2027-09-15" };
+  expect(deadlineLine(fee, { today: "2027-09-16", canMark: true, named: false })).toMatchObject({
+    text: "Virginia: pay the annual registration fee by Sep 15, 2027", pastDue: true, renewal: true,
+  });
+});
+
+test("a skipped line says who said it does not apply, and on which day in the client's zone (C32)", () => {
+  const row = {
+    client_id: 7, client_name: "Trifecta Funding", state: "TX", state_name: "Texas", kind: "sales_based_broker", what: "register your business with the state",
+    skipped_by: "u1", skipped_at: "2026-10-17T03:00:00Z",
+  };
+  const who = (id: string | null) => (id === "u1" ? "owner@example.com" : "a former team member");
+  expect(skippedLine(row, { canMark: true, named: false, who, timeZone: "America/Chicago" })).toEqual({
+    clientId: 7, clientName: null, state: "TX", kind: "sales_based_broker", text: "Texas: register your business with the state",
+    by: "By owner@example.com on Oct 16, 2026", canMark: true,
+  });
+  expect(skippedLine({ ...row, skipped_by: null }, { canMark: false, named: true, who, timeZone: "UTC" }).by).toBe("By a former team member on Oct 17, 2026");
 });

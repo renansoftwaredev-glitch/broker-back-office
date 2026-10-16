@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(49);
+select plan(76);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -15,7 +15,8 @@ end $$;
 
 -- State deadlines (engine Task 90): state_deadlines_due lists each funding client's dated state duties until a registration marks them
 -- done; the hourly job alerts every owner 60, 30 and 7 days before, once per mark and owner, and makes one task for the first owner.
--- Fixtures (superuser; rolled back at the end), clients back-dated one day (EF10):
+-- Fixtures (superuser; rolled back at the end), clients created on 2026-10-13, the day before the dates the tests read as today (back-dated,
+-- EF10; a fixed day, so a yearly date missed since then is the same whatever day the file runs):
 -- M, M3 = owners of agency 1 (M first)   S = staff of agency 1, assigned to A   M2 = owner of agency 2
 -- A, B = funding clients of agency 1   P = a client of agency 1 with no pack   C = a funding client of agency 2
 insert into auth.users (id) values
@@ -32,7 +33,7 @@ insert into agency_members (agency_id, user_id, role)
                ('agency-2', '22222222-2222-2222-2222-222222222222', 'owner', 4)) v (n, u, r, o) on v.n = a.name
   order by v.o;
 insert into clients (agency_id, name, pack_key, timezone, created_at)
-  select a.id, v.c, v.p, 'America/Chicago', now() - interval '1 day' from agencies a
+  select a.id, v.c, v.p, 'America/Chicago', '2026-10-13 17:00:00+00' from agencies a
   join (values ('agency-1', 'A', 'funding'), ('agency-1', 'B', 'funding'), ('agency-1', 'P', null), ('agency-2', 'C', 'funding')) v (n, c, p) on v.n = a.name;
 insert into client_assignments (agency_id, client_id, user_id)
   select c.agency_id, c.id, '44444444-4444-4444-4444-444444444444' from clients c where c.name = 'A';
@@ -89,7 +90,8 @@ select lives_ok($$insert into registrations (client_id, state, kind, status) sel
 select is(pg_temp.due((select a from fx), '2026-10-14'), array['CA 2027-03-15', 'VA 2027-09-15'], 'its yearly fee is due by next Sept 15');
 update registrations set renews_on = '2028-09-15' where client_id = (select a from fx) and state = 'VA';
 select is(pg_temp.due((select a from fx), '2026-10-14'), array['CA 2027-03-15'], 'marked done for 2027: renews 2028-09-15');
-select is(pg_temp.due((select a from fx), '2027-09-16'), array['CA 2028-03-15', 'VA 2028-09-15'], 'a year on, the 2028 fee is due');
+select is(pg_temp.due((select a from fx), '2027-09-16'), array['CA 2027-03-15', 'VA 2028-09-15'],
+  'a year on, the 2028 fee is due; California''s missed 2027 report stays due with its own date (C26)');
 update registrations set status = 'lapsed', renews_on = null where client_id = (select a from fx) and state = 'VA';
 select is(pg_temp.due((select a from fx), '2026-10-14'), array['CA 2027-03-15'], 'a lapsed registration has no renewal to remind');
 select lives_ok($$insert into registrations (client_id, state, kind, status, renews_on) select a, 'CA', 'annual_report', 'active', '2028-03-15' from fx$$,
@@ -104,10 +106,31 @@ do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); 
 select is(pg_temp.due((select a from fx), '2026-10-14'), array['TX 2026-12-31'], 'staff assigned to A see its lines');
 select throws_ok($$insert into registrations (client_id, state, kind, status) select b, 'TX', 'sales_based_broker', 'active' from fx$$,
   '42501', null, 'staff cannot mark a deadline done');
+select is(pg_temp.due((select b from fx), '2026-10-14'), '{}'::text[],
+  'nor any line of a client not assigned to them (C24: the lines are worked out only for the clients the caller reaches)');
 reset role;
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal1'); end $$;
 select is((select count(*) from state_deadlines_due(null, '2026-10-14')), 0::bigint, 'without MFA, no lines');
 reset role;
+
+-- ---------------------------------------------------------------- a missed yearly date stays due (C26)
+
+-- The owner's session for the reads; the writes run as the superuser (reset role keeps the session's claims).
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+reset role;
+select is(pg_temp.due((select b from fx), '2027-03-15'), array['TX 2026-12-31', 'CA 2027-03-15'], 'on the day, California''s report is due today');
+select is(pg_temp.due((select b from fx), '2027-03-16'), array['TX 2026-12-31', 'CA 2027-03-15'],
+  'one day after the missed date it is still due with that date (Past due), not next year''s');
+select is(pg_temp.due((select b from fx), '2028-01-10'), array['TX 2026-12-31', 'CA 2027-03-15'], 'nor does it roll on at the new year');
+insert into registrations (client_id, state, kind, status, created_at) select b, 'VA', 'sales_based_broker', 'active', '2027-09-20 17:00:00+00' from fx;
+select is(pg_temp.due((select b from fx), '2027-09-21'), array['TX 2026-12-31', 'CA 2027-03-15', 'VA 2028-09-15'],
+  'a Virginia registration recorded after this year''s fee date owes next year''s');
+update registrations set created_at = '2026-10-13 17:00:00+00' where client_id = (select b from fx) and state = 'VA';
+select is(pg_temp.due((select b from fx), '2027-09-21'), array['TX 2026-12-31', 'CA 2027-03-15', 'VA 2027-09-15'],
+  'one held since before the date and not renewed is past due with that date');
+update registrations set status = 'lapsed' where client_id = (select b from fx) and state = 'VA';
+select is(pg_temp.due((select b from fx), '2027-09-21'), array['TX 2026-12-31', 'CA 2027-03-15'], 'until the registration lapses');
+delete from registrations where client_id = (select b from fx) and state = 'VA';
 
 -- ---------------------------------------------------------------- alerts at 60, 30 and 7 days (B owes Texas and California)
 
@@ -169,6 +192,73 @@ select is(state_deadline_skip((select a from fx), 'TX', 'sales_based_broker', fa
 select is(pg_temp.due((select a from fx), '2026-10-14'), array['TX 2026-12-31'], 'the line is back');
 reset role;
 select is(private.state_deadline_alerts('2026-11-01', (select a from fx)), 2, 'and so are its alerts');
+
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select throws_ok($$select state_deadline_skip((select a from fx), 'VA', 'sales_based_broker', true)$$, '22023',
+  'a renewal of a registration the client holds always applies', 'a renewal of a held registration cannot be marked as not applying (C31)');
+reset role;
+insert into private.state_deadline_skips (client_id, state, kind) select p, 'TX', 'sales_based_broker' from fx;
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select is((select count(*) from state_deadlines_skipped(null) where client_id = (select p from fx)), 0::bigint,
+  'a skip of a client not on the funding pack is not listed (C30)');
+reset role;
+select is((select array_agg(action || ' ' || object_type || ' ' || object_id || ' ' || actor_user_id order by id) from audit_log
+           where client_id = (select a from fx) and action like 'deadline.%'),
+  array['deadline.skipped state_deadline TX:sales_based_broker 11111111-1111-1111-1111-111111111111',
+        'deadline.unskipped state_deadline TX:sales_based_broker 11111111-1111-1111-1111-111111111111'],
+  'one audit row per skip and undo, with who; the repeat that changed nothing writes none (C25)');
+
+-- a skip closes the deadline's open task (C29): B has the Texas task the alerts made
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select is(state_deadline_skip((select b from fx), 'TX', 'sales_based_broker', true), true, 'an owner says Texas does not apply to B');
+reset role;
+select is((select done_at = now() from tasks where client_id = (select b from fx) and engine_key = 'deadline:TX:sales_based_broker:2026-12-31'), true,
+  'its open task is closed in the same transaction (C29)');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select is(state_deadline_skip((select b from fx), 'TX', 'sales_based_broker', false), true, 'Undo');
+reset role;
+select is((select done_at is not null from tasks where client_id = (select b from fx) and engine_key = 'deadline:TX:sales_based_broker:2026-12-31'), true,
+  'and undo does not reopen it');
+
+-- ---------------------------------------------------------------- mark as done (C25)
+
+do $$ begin perform pg_temp.as('44444444-4444-4444-4444-444444444444', 'aal2'); end $$;
+select throws_ok($$select state_deadline_done((select a from fx), 'TX', 'sales_based_broker')$$, 'CR007', null, 'staff cannot mark a deadline done');
+reset role;
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal1'); end $$;
+select throws_ok($$select state_deadline_done((select b from fx), 'CA', 'annual_report')$$, '42501', null, 'nor an owner without MFA');
+reset role;
+do $$ begin perform pg_temp.as('22222222-2222-2222-2222-222222222222', 'aal2'); end $$;
+select throws_ok($$select state_deadline_done((select b from fx), 'CA', 'annual_report')$$, '42501', 'client not found', 'another agency''s client');
+select throws_ok($$select state_deadline_done(-1, 'CA', 'annual_report')$$, '42501', 'client not found', 'and an unknown id get the same answer');
+reset role;
+-- California's line for B today (whatever day the file runs), read before it is marked
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+reset role;
+create temp table ca_due as select due_on from public.state_deadlines_due((select b from fx)) where state = 'CA';
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select is(state_deadline_done((select b from fx), 'CA', 'annual_report'), true, 'an owner marks California''s report done for B');
+select is(state_deadline_done((select b from fx), 'CA', 'annual_report'), false, 'marking it again changes nothing: it is no longer open');
+reset role;
+select is((select status || ' ' || (renews_on = (select (due_on + interval '1 year')::date from ca_due)) || ' ' || done_by || ' ' || (done_at = now())
+           from registrations where client_id = (select b from fx) and state = 'CA'),
+  'active true 11111111-1111-1111-1111-111111111111 true', 'the record is active, renews a year after the date it was due, and says who marked it and when');
+select is((select array_agg(action || ' ' || object_id || ' ' || actor_user_id) from audit_log where client_id = (select b from fx) and action = 'deadline.marked_done'),
+  array['deadline.marked_done CA:annual_report 11111111-1111-1111-1111-111111111111'], 'one audit row for the mark, with who');
+select is((select after from audit_log where client_id = (select b from fx) and action = 'deadline.marked_done'),
+  (select jsonb_build_object('due_on', due_on, 'renews_on', (due_on + interval '1 year')::date) from ca_due), 'and the dates');
+do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
+select throws_ok($$update registrations set done_by = '55555555-5555-5555-5555-555555555555' where client_id = (select b from fx)$$, '42501', null,
+  'a member cannot write who marked a deadline done');
+select throws_ok($$insert into registrations (client_id, state, kind, status, done_at) select b, 'MO', 'commercial_broker', 'active', now() from fx$$,
+  '42501', null, 'nor when');
+reset role;
+do $$ begin perform pg_temp.as('55555555-5555-5555-5555-555555555555', 'aal2'); end $$;
+select lives_ok($$update registrations set number = 'R-1' where client_id = (select b from fx) and state = 'CA'$$,
+  'another owner edits the record through the registrations form''s columns');
+reset role;
+select is((select done_by || ' ' || updated_by from registrations where client_id = (select b from fx) and state = 'CA'),
+  '11111111-1111-1111-1111-111111111111 55555555-5555-5555-5555-555555555555', 'who marked it done stays; who last wrote it changes');
 
 select * from finish();
 rollback;

@@ -1,37 +1,40 @@
-import { type Sending, sendingReady } from "@/lib/automation/needs";
+import { sendingReady } from "@/lib/automation/needs";
 import { clientChecklist } from "@/lib/home/checklist";
 
 // Agency HQ's "x of y clients set up" (direction §3.2, carry C33; Task 98-1 fix I-2): a client is set up when its Getting started checklist
-// is complete, judged from the same facts Home reads, here for every client at once from batched rows. Pure: lib/hq/load.ts reads the rows.
+// is complete, judged from the same facts Home reads. The facts come with each client's row of agency_hq_summary (Task 92-9, carry C126),
+// so the count takes no read of its own. Pure.
 
-export type SetupRows = {
-  locations: { client_id: number; id: number; phone: string | null; address: string | null }[];
-  settings: { client_id: number; email_provider: string | null; sms_provider: string | null }[];
-  connections: { client_id: number; provider: string; status: string; scopes: string[] | null }[];
-  enabled: { client_id: number }[]; // a workflow that is switched on, not in Deleted
-  withContacts: ReadonlySet<number>; // the clients with at least one contact
+/** A client's Getting started facts, as agency_hq_summary sends them: its first location (lowest id), its sending settings' providers
+ *  (null without settings), its connections, whether it has a contact and whether a workflow is switched on and not in Deleted. */
+export type SetupFacts = {
+  client_id: number;
+  location_phone: string | null;
+  location_address: string | null;
+  email_provider: string | null;
+  sms_provider: string | null;
+  connections: { provider: string; status: string; scopes: string[] | null }[];
+  has_contact: boolean;
+  workflow_on: boolean;
 };
 
 const filled = (value: string | null | undefined) => !!value && value.trim() !== "";
 
-/** The clients whose checklist is complete. The first location (lowest id) is the client's, as Home reads it. */
-export function setUpClients(clientIds: number[], rows: SetupRows): Set<number> {
+/** The clients whose checklist is complete. */
+export function setUpClients(rows: SetupFacts[]): Set<number> {
   const done = new Set<number>();
-  for (const id of clientIds) {
-    const location = rows.locations.filter((l) => l.client_id === id).sort((a, b) => a.id - b.id)[0];
-    const settings = rows.settings.find((s) => s.client_id === id);
-    const sending: Sending = settings ? { email_provider: settings.email_provider, sms_provider: settings.sms_provider } : null;
-    const ready = sendingReady(sending, rows.connections.filter((c) => c.client_id === id));
-    const checklist = clientChecklist(id, {
-      business: filled(location?.phone) && filled(location?.address),
-      contacts: rows.withContacts.has(id) ? 1 : 0,
+  for (const row of rows) {
+    const ready = sendingReady({ email_provider: row.email_provider, sms_provider: row.sms_provider }, row.connections);
+    const checklist = clientChecklist(row.client_id, {
+      business: filled(row.location_phone) && filled(row.location_address),
+      contacts: row.has_contact ? 1 : 0,
       texting: ready.sms,
       email: ready.email,
-      workflowOn: rows.enabled.some((w) => w.client_id === id),
+      workflowOn: row.workflow_on,
       leadWorkflow: null, // only the step's button uses it
       ghlOnly: false, // only the step's sentence uses it
     });
-    if (checklist.complete) done.add(id);
+    if (checklist.complete) done.add(row.client_id);
   }
   return done;
 }

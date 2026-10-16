@@ -61,8 +61,8 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
         meta={
           <>
             <span>{`${count.toLocaleString("en-US")} active client${count === 1 ? "" : "s"}`}</span>
-            {/* carry C33 (direction §3.2): how many clients have finished Getting started; left out when it could not be counted */}
-            {setUp !== null && count > 0 && (
+            {/* carry C33 (direction §3.2): how many clients have finished Getting started */}
+            {count > 0 && (
               <>
                 {" · "}
                 {setUp.next === null ? (

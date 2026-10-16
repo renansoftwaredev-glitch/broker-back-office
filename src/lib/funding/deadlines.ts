@@ -4,6 +4,7 @@
 // (private.state_deadline_alerts) alerts the owners 60, 30 and 7 days before. Nothing here touches the database.
 import { z } from "zod";
 import { dayWords } from "@/lib/format";
+import { localDate } from "@/lib/time";
 import rules from "./state-rules.json" with { type: "json" };
 import { isState, REGISTRATION_KINDS, stateName } from "./rules";
 
@@ -54,12 +55,12 @@ export const STATE_DEADLINES = parseDeadlines(rules);
 // "Texas: register your business with the state by Dec 31, 2026"
 export const deadlineText = (d: { state: string; what: string }, due: string) => `${stateName(d.state)}: ${d.what} by ${dayWords(due)}`;
 
-// The renewal date "Mark as done" records: a yearly duty is next due a year after `due`; a one-time duty has none.
-export const renewsAfter = (d: Pick<StateDeadline, "every_year">, due: string): string | null =>
-  d.every_year === null ? null : `${Number(due.slice(0, 4)) + 1}${due.slice(4)}`;
+// Whether the deadline renews a registration the client holds (if_registered): it always applies, so it has no "Does not apply" (C31).
+export const isRenewal = (state: string, kind: string) => STATE_DEADLINES.some((d) => d.state === state && d.kind === kind && d.if_registered);
 
-// A row of public.state_deadlines_due as the HQ pages show it. `today` is the client's own date (localDate in its zone): a one-time date
-// before it is past due (a yearly one has already moved to next year). `named`: Agency HQ says whose line it is.
+// A row of public.state_deadlines_due as the HQ pages show it. `today` is the client's own date (localDate in its zone): a date before it
+// is past due, a one-time date and a missed yearly one alike (the database keeps a missed yearly date until it is marked done, C26).
+// `named`: Agency HQ says whose line it is.
 export function deadlineLine(
   row: { client_id: number; client_name: string; state: string; state_name: string; kind: string; what: string; due_on: string; applies_to: string | null; source_url: string },
   { today, canMark, named }: { today: string; canMark: boolean; named: boolean },
@@ -72,21 +73,25 @@ export function deadlineLine(
     kind: row.kind as StateDeadline["kind"],
     text: deadlineText(row, row.due_on),
     pastDue: row.due_on < today,
+    renewal: isRenewal(row.state, row.kind),
     appliesTo: row.applies_to,
     sourceUrl: row.source_url,
     canMark,
   };
 }
 
-// A row of public.state_deadlines_skipped as the HQ pages show it (ruling EN196): "Texas: register your business with the state".
+// A row of public.state_deadlines_skipped as the HQ pages show it (ruling EN196): "Texas: register your business with the state", and who
+// said so and on which day in the client's zone (C32): "By owner@example.com on Oct 16, 2026". `who` names a user id (an email, or words
+// for someone no longer on the team).
 export const skippedLine = (
-  row: { client_id: number; client_name: string; state: string; state_name: string; kind: string; what: string },
-  { canMark, named }: { canMark: boolean; named: boolean },
+  row: { client_id: number; client_name: string; state: string; state_name: string; kind: string; what: string; skipped_by: string | null; skipped_at: string },
+  { canMark, named, who, timeZone }: { canMark: boolean; named: boolean; who: (userId: string | null) => string; timeZone: string },
 ) => ({
   clientId: row.client_id,
   clientName: named ? row.client_name : null,
   state: row.state,
   kind: row.kind as StateDeadline["kind"],
   text: `${row.state_name}: ${row.what}`,
+  by: `By ${who(row.skipped_by)} on ${dayWords(localDate(new Date(row.skipped_at), timeZone))}`,
   canMark,
 });

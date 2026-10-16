@@ -1,28 +1,32 @@
 import { expect, test } from "vitest";
-import { cityFromAddress, type SetupRows, setUpClients } from "@/lib/hq/setup";
+import { cityFromAddress, type SetupFacts, setUpClients } from "@/lib/hq/setup";
 
-// Client 1 has every step; each other client misses exactly one.
-const rows: SetupRows = {
-  locations: [
-    { client_id: 1, id: 10, phone: "+13125550100", address: "1 Main St, Chicago, IL 60601" },
-    { client_id: 1, id: 11, phone: null, address: null }, // a later location does not count
-    { client_id: 2, id: 20, phone: "+13125550101", address: " " }, // no address
-    { client_id: 3, id: 30, phone: "+13125550102", address: "2 Elm St" },
-    { client_id: 4, id: 40, phone: "+13125550103", address: "3 Oak St" },
-    { client_id: 5, id: 50, phone: "+13125550104", address: "4 Pine St" },
+// Client 1 has every step; each other client misses exactly one. Each row is a client's facts as agency_hq_summary sends them (C126).
+const ready: Omit<SetupFacts, "client_id"> = {
+  location_phone: "+13125550100",
+  location_address: "1 Main St, Chicago, IL 60601",
+  email_provider: "resend",
+  sms_provider: "twilio",
+  connections: [
+    { provider: "resend", status: "connected", scopes: [] },
+    { provider: "twilio", status: "connected", scopes: [] },
   ],
-  settings: [1, 2, 3, 4, 5].map((client_id) => ({ client_id, email_provider: "resend", sms_provider: client_id === 4 ? "ghl" : "twilio" })),
-  connections: [1, 2, 3, 4, 5].flatMap((client_id) => [
-    { client_id, provider: "resend", status: client_id === 5 ? "invalid" : "connected", scopes: [] },
-    { client_id, provider: "twilio", status: "connected", scopes: [] },
-  ]),
-  enabled: [{ client_id: 1 }, { client_id: 2 }, { client_id: 4 }, { client_id: 5 }], // 3 has no workflow on
-  withContacts: new Set([1, 2, 3, 4, 5]),
+  has_contact: true,
+  workflow_on: true,
 };
+const rows: SetupFacts[] = [
+  { client_id: 1, ...ready },
+  { client_id: 2, ...ready, location_address: " " }, // no address
+  { client_id: 3, ...ready, workflow_on: false }, // no workflow on
+  { client_id: 4, ...ready, sms_provider: "ghl" }, // texts through GHL, not connected
+  { client_id: 5, ...ready, connections: [{ provider: "resend", status: "invalid", scopes: [] }, ready.connections[1]!] }, // email connection broken
+  { client_id: 6, ...ready, has_contact: false }, // no contact yet
+  { client_id: 7, location_phone: null, location_address: null, email_provider: null, sms_provider: null, connections: [], has_contact: false, workflow_on: false },
+];
 
 test("a client is set up when every Getting started step is done, judged as Home judges it", () => {
-  expect([...setUpClients([1, 2, 3, 4, 5, 6], rows)]).toEqual([1]); // 2 no address, 3 no workflow on, 4 texts through GHL (not connected), 5 email connection broken, 6 nothing
-  expect(setUpClients([1], { ...rows, withContacts: new Set() }).size).toBe(0); // no contact yet
+  expect([...setUpClients(rows)]).toEqual([1]);
+  expect(setUpClients([]).size).toBe(0);
 });
 
 test("the city comes from a written address only, never from the time zone", () => {

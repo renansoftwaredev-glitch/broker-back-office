@@ -2081,14 +2081,14 @@ isOneToOne: false
                   ]
                 },"registrations": {
                   Row: {
-                    "bond_cents": number | null,"bond_expires_on": string | null,"client_id": number,"created_at": string,"id": number,"kind": string,"number": string | null,"renews_on": string | null,"state": string,"status": string,"updated_at": string,"updated_by": string | null,"vault_document_id": number | null
+                    "bond_cents": number | null,"bond_expires_on": string | null,"client_id": number,"created_at": string,"done_at": string | null,"done_by": string | null,"id": number,"kind": string,"number": string | null,"renews_on": string | null,"state": string,"status": string,"updated_at": string,"updated_by": string | null,"vault_document_id": number | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "bond_cents"?: number | null,"bond_expires_on"?: string | null,"client_id": number,"created_at"?: string,"id"?: never,"kind": string,"number"?: string | null,"renews_on"?: string | null,"state": string,"status"?: string,"updated_at"?: string,"updated_by"?: string | null,"vault_document_id"?: number | null
+                    "bond_cents"?: number | null,"bond_expires_on"?: string | null,"client_id": number,"created_at"?: string,"done_at"?: string | null,"done_by"?: string | null,"id"?: never,"kind": string,"number"?: string | null,"renews_on"?: string | null,"state": string,"status"?: string,"updated_at"?: string,"updated_by"?: string | null,"vault_document_id"?: number | null
                   }
                   Update: {
-                    "bond_cents"?: number | null,"bond_expires_on"?: string | null,"client_id"?: number,"created_at"?: string,"id"?: never,"kind"?: string,"number"?: string | null,"renews_on"?: string | null,"state"?: string,"status"?: string,"updated_at"?: string,"updated_by"?: string | null,"vault_document_id"?: number | null
+                    "bond_cents"?: number | null,"bond_expires_on"?: string | null,"client_id"?: number,"created_at"?: string,"done_at"?: string | null,"done_by"?: string | null,"id"?: never,"kind"?: string,"number"?: string | null,"renews_on"?: string | null,"state"?: string,"status"?: string,"updated_at"?: string,"updated_by"?: string | null,"vault_document_id"?: number | null
                   }
                   Relationships: [
                     {
@@ -3041,7 +3041,7 @@ isOneToOne: false
                            },
 "agency_hq_summary":
 { Args: Record<PropertyKey, never>; Returns: {
-              "billing_status": string,"client_id": number,"client_since": string,"collected_month_cents": number,"last_lead_on": string,"last_sync_status": string,"leads_7d": number,"leads_week": number,"monthly_fee_cents": number,"name": string,"oldest_overdue_on": string,"open_value_cents": number,"overdue_tasks": number,"pack_key": string,"pack_version": number,"started_on": string,"term_ends_on": string,"timezone": string,"today": string,"went_live_on": string,"won_month_cents": number,"workflow_problems": number
+              "billing_status": string,"client_id": number,"client_since": string,"collected_month_cents": number,"connections": Json,"email_provider": string,"has_contact": boolean,"last_lead_on": string,"last_sync_status": string,"leads_7d": number,"leads_week": number,"location_address": string,"location_phone": string,"monthly_fee_cents": number,"name": string,"oldest_overdue_on": string,"open_value_cents": number,"overdue_tasks": number,"pack_key": string,"pack_version": number,"sms_provider": string,"started_on": string,"term_ends_on": string,"timezone": string,"today": string,"went_live_on": string,"won_month_cents": number,"workflow_on": boolean,"workflow_problems": number
             }[]
                            },
 "agency_set_alert_client":
@@ -3154,9 +3154,6 @@ isOneToOne: false
                            },
 "client_restore":
 { Args: { "p_client_id": number }; Returns: undefined
-                           },
-"clients_with_contacts":
-{ Args: { "p_client_ids": (number)[] }; Returns: number[]
                            },
 "commission_clawback":
 { Args: { "p_cents": number,"p_commission_id": number,"p_on": string,"p_reason": string }; Returns: undefined
@@ -3964,6 +3961,9 @@ isOneToOne: false
                            },
 "sms_opt_out":
 { Args: { "p_client_id": number,"p_phone": string,"p_source": string }; Returns: boolean
+                           },
+"state_deadline_done":
+{ Args: { "p_client_id": number,"p_kind": string,"p_state": string }; Returns: boolean
                            },
 "state_deadline_skip":
 { Args: { "p_client_id": number,"p_kind": string,"p_skip": boolean,"p_state": string }; Returns: boolean

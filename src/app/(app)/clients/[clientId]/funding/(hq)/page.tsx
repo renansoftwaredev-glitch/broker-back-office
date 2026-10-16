@@ -64,7 +64,7 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
     powers.money ? supabase.from("deal_fees").select("id", { count: "exact", head: true }).match(mine) : null,
     powers.money ? supabase.from("commissions").select("id", { count: "exact", head: true }).match(mine) : null,
     powers.admin ? supabase.rpc("vault_open_bursts", { p_client_id: id }) : null,
-    powers.admin ? getClientTeam(id) : [],
+    getClientTeam(id), // the vault alerts (owners and admins) and who said a deadline does not apply (everyone, C32)
     supabase.rpc("state_deadlines_due", { p_client_id: id }),
     supabase.rpc("state_deadlines_skipped", { p_client_id: id }),
     // New deal (the header's primary action): the business funding pipeline's open stages and the deal fields, as the board's New deal
@@ -100,7 +100,10 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
     }));
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const deadlines = rows(deadlineRows, "load the state deadlines").map((r) => deadlineLine(r, { today, canMark: powers.admin, named: false }));
-  const skipped = rows(skippedRows, "load the deadlines that do not apply").map((r) => skippedLine(r, { canMark: powers.admin, named: false }));
+  const who = (userId: string | null) => (userId && emails.get(userId)) || "a former team member";
+  const skipped = rows(skippedRows, "load the deadlines that do not apply").map((r) =>
+    skippedLine(r, { canMark: powers.admin, named: false, who, timeZone: client.timezone }),
+  );
   const others = fundingNeeds(id, {
     stuck,
     upkeep: lenderHub ? upkeepAlerts(stats, { insurance_expires_on: insurance }, today) : [],
