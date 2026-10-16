@@ -4,7 +4,7 @@ import { INTROS } from "@/lib/page-intros";
 // Task 99: shown the moment a link to this page is clicked, in its own layout, while its data loads.
 export default function Loading() {
   return (
-    <PageSkeleton label="deals" title="Deals" intro={INTROS.deals} className="gap-4">
+    <PageSkeleton label="deals" title="Deals" intro={INTROS.deals} actions className="gap-4">
       <div aria-hidden="true" className="flex items-center gap-5 border-b pb-3">
         <Bar className="h-4 w-20" />
         <Bar className="h-4 w-24" />

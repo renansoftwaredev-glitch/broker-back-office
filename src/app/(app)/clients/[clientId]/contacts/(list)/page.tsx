@@ -40,11 +40,13 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
   sideReads.catch(() => {}); // awaited below
   const owner = ownerParam === "mine" ? await getUserId() : ownerParam;
   // The leads of a month (engine Task 91, from the Results page): `leads` is the month, `source` a source's key (never its words) or
-  // `nosource=1`. A segment carries its own filter, so the leads filter does not apply with one.
-  const { timezone } = await getClient(clientId);
-  const leadsMonth = segmentId ? null : shownMonth(param(query.leads), new Date(), timezone);
+  // `nosource=1`. A segment carries its own filter, so the leads filter does not apply with one. Only that filter needs the client's time
+  // zone: without it the list does not wait for the client (Task 99, fix round 1).
+  const leadsParam = segmentId ? "" : param(query.leads);
+  const timezone = leadsParam ? (await getClient(clientId)).timezone : null;
+  const leadsMonth = timezone ? shownMonth(leadsParam, new Date(), timezone) : null;
   const sourceParam = param(query.source);
-  const leads: LeadsFilter | null = leadsMonth
+  const leads: LeadsFilter | null = leadsMonth && timezone
     ? (() => {
         const { start, end } = monthPeriod(leadsMonth, timezone);
         return { from: start, to: end, sourceKey: SOURCE_KEY.test(sourceParam) ? sourceParam : null, noSource: param(query.nosource) === "1" };

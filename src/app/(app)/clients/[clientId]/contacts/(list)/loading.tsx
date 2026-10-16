@@ -5,7 +5,7 @@ import { INTROS } from "@/lib/page-intros";
 // filters above the rows, as ContactList does.
 export default function Loading() {
   return (
-    <PageSkeleton label="contacts" title="Contacts" intro={INTROS.contacts}>
+    <PageSkeleton label="contacts" title="Contacts" intro={INTROS.contacts} actions>
       <Rows
         rows={8}
         head={

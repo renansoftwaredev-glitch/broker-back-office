@@ -71,7 +71,24 @@ test.describe.serial("loading states", () => {
     await seedFundingLenders(fundingId);
     sql(`insert into public.partner_programs (client_id, name) values (${fundingId}, 'Loader partners')`);
     sql(`insert into public.partners (client_id, code, name, kind) values (${fundingId}, 'LD-1', 'Pat Loader', 'iso')`);
+    sql(`insert into public.contacts (client_id, first_name, last_name) values (${fundingId}, 'Olive', 'Other')`);
   });
+  // Ruling EN246 (review m4): under a loading state a record page's not-found answers 200 with noindex. A contact that does not exist and
+  // one of another client must look the same, so the address tells nothing about what exists elsewhere.
+  test("a missing contact and another client's contact show the same not-found page", async ({ page }) => {
+    await loginWithMfa(page);
+    const [other] = localQuery<{ id: number }>(`select id from public.contacts where client_id = ${fundingId} limit 1`);
+    const statuses: (number | undefined)[] = [];
+    for (const id of [2_000_000_000, other!.id]) {
+      const response = await page.goto(`${home()}/contacts/${id}`);
+      await expect(page.getByText("This page could not be found.")).toBeVisible();
+      await expect(page.locator('meta[name="robots"][content*="noindex"]').first()).toBeAttached();
+      await expect(page.getByText("Olive")).toHaveCount(0);
+      statuses.push(response?.status());
+    }
+    expect(statuses[0]).toBe(statuses[1]);
+  });
+
   test.afterAll(async () => {
     for (const name of [CLIENT, FUNDING]) await deleteClientsNamed(name);
   });

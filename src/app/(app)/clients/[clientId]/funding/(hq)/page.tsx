@@ -34,15 +34,19 @@ const LENDER_REASONS: StuckReason[] = ["no_decision", "stip", "offer_expiring"];
 //    and shown only when the client's plan holds it (plans spec §9.4).
 // The generated types mark every column of the funding RPCs non-null; the rows are read as the hand-written types of hq.ts.
 export default async function FundingHqPage({ params }: PageProps<"/clients/[clientId]/funding">) {
-  const client = await getClient(parseId((await params).clientId));
+  const id = parseId((await params).clientId);
+  // The viewer's powers need only the id: read beside the client, not after it (Task 99, fix round 1). Awaited below; a client of another
+  // pack returns first.
+  const powersRead = getClientPowers(id);
+  powersRead.catch(() => {});
+  const client = await getClient(id);
   if (client.pack_key !== "funding") notFound();
-  const id = client.id;
   const now = new Date();
   const today = localDate(now, client.timezone);
   const yearStart = `${today.slice(0, 4)}-01-01`;
   const monthStart = `${today.slice(0, 7)}-01`;
   const supabase = await createServerSupabase();
-  const [powers, lenderHub] = await Promise.all([getClientPowers(id), moduleOn(id, "lender_hub")]);
+  const [powers, lenderHub] = await Promise.all([powersRead, moduleOn(id, "lender_hub")]);
   const mine = { client_id: id };
 
   const [fileRows, statRows, profile, moneyRows, fees, commissions, bursts, team, deadlineRows, skippedRows, stageRows, fieldRows] = await Promise.all([

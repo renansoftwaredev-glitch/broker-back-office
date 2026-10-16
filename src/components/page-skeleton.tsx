@@ -8,12 +8,14 @@ import { PageHeader } from "@/components/page-header";
 // No shimmer and no spinner (direction §7: no page-load motion). The region says it is busy, and a hidden line names what is loading.
 
 /** A page's loading state: its header (with the back link's words when the page has one), then `children`. `intro`: the page's sentence,
- *  a placeholder line when it is the page's own data (undefined), none when the page has none (null). `meta`: a facts line under it. */
+ *  a placeholder line when it is the page's own data (undefined), none when the page has none (null). `meta`: a facts line under it.
+ *  `actions`: the page's header has buttons; a placeholder keeps their room (on a phone they wrap onto a row of their own). */
 export function PageSkeleton({
   label,
   title,
   intro,
   meta,
+  actions,
   back,
   className,
   children,
@@ -22,6 +24,7 @@ export function PageSkeleton({
   title: string;
   intro?: string | null;
   meta?: boolean;
+  actions?: boolean;
   back?: string;
   className?: string;
   children?: ReactNode;
@@ -39,6 +42,7 @@ export function PageSkeleton({
         title={title}
         intro={intro === null ? undefined : (intro ?? <Bar className="mt-1 h-4 w-72 max-w-full" />)}
         meta={meta ? <Bar className="mt-0.5 h-3 w-56 max-w-full" /> : undefined}
+        actions={actions ? <Bar className="h-9 w-32" /> : undefined}
       />
       {children}
     </div>
