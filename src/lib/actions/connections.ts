@@ -54,7 +54,7 @@ import { deauthorizeStripe, stripeAuthorizeUrl, stripeConnectConfigured, stripeR
 import { INVITE_STARTERS, type InviteProvider, invitePath } from "@/lib/connectors/invites";
 import { newLinkToken } from "@/lib/proposals/token";
 import { API_LOGIN_ID, SIGNATURE_KEY, TRANSACTION_KEY } from "@/lib/connectors/authorizenet/spec";
-import { anetConnection, anetCredentials, anetHookUrl, checkKeys, ensureAnetWebhook, removeAnetWebhook, storedKeys } from "@/lib/payments/providers/authorizenet";
+import { anetConnection, anetCredentials, anetHookUrl, anetHookUrlOf, checkKeys, ensureAnetWebhook, removeAnetWebhook, storedKeys } from "@/lib/payments/providers/authorizenet";
 import { addCalendlyWebhook, calendlyHookUrl, calendlyMe, calendlySecret, calendlySecretName, calendlyWebhookPoll, removeCalendlyWebhook } from "@/lib/connectors/calendly/client";
 import { CALENDLY_TOKEN, CALENDLY_TOKEN_MAX } from "@/lib/connectors/calendly/spec";
 import { WEBHOOK_FIELDS } from "@/lib/connectors/webhooks/spec";
@@ -1294,7 +1294,7 @@ async function tellProvider(client: number, provider: string) {
 // Task 41: our webhook leaves the client's Authorize.net account with the keys (best effort: a failure is logged by tellProvider).
 async function removeOurWebhook(db: ScopedDb) {
   const row = await anetConnection(db);
-  if (row) await removeAnetWebhook(await anetCredentials(db, { stopped: true }), anetHookUrl(row.id));
+  if (row) await removeAnetWebhook(await anetCredentials(db, { stopped: true }), anetHookUrlOf(row));
 }
 
 // Task 48: our webhook leaves the client's Calendly account, with the saved token (best effort: a failure is logged by tellProvider).
@@ -1880,25 +1880,29 @@ export async function connectAuthorizeNet(input: { client_id: number; api_login_
     }
 
     // review C6: another account than before: its keys are read now (the new ones replace them below), and our webhook leaves the old
-    // account once the new keys are stored and the connection saved (Task 41 re-review: a failed store keeps the old webhook working)
+    // account once the new keys are stored and the connection saved (Task 41 re-review: a failed store keeps the old webhook working).
+    // Task 92 (C06): a connection made before Task 92 (no key yet) has its webhook at the old numbered address; in the same account it
+    // leaves the same way, with the keys just checked
     const db = clientDb(client);
     const before = await anetConnection(db);
     let oldAccount: { creds: Awaited<ReturnType<typeof anetCredentials>>; hook: string } | null = null;
     if (before?.account_ref && before.account_ref !== creds.loginId) {
       try {
-        oldAccount = { creds: await anetCredentials(db, { stopped: true }), hook: anetHookUrl(before.id) };
+        oldAccount = { creds: await anetCredentials(db, { stopped: true }), hook: anetHookUrlOf(before) };
       } catch (failure) {
         console.error("authorize.net: old webhook not removed", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
       }
-    }
+    } else if (before && !before.hook_key) oldAccount = { creds, hook: anetHookUrlOf(before) };
 
-    // the row with the secret's name (a new one stays 'pending' until the end, and its delete removes the secret), then the keys
+    // the row with the secret's name and the address's random key (Task 92, C06: made on the first connect and kept, so the address
+    // never changes; a new row stays 'pending' until the end, and its delete removes the secret), then the keys
     const secretName = `conn_authorize_net_${client}`;
-    const named = await db.upsert("connections", { provider: "authorize_net", vault_secret_name: secretName }, { onConflict: "client_id,provider" }).select("id").single();
+    const hookKey = before?.hook_key ?? randomBytes(24).toString("base64url");
+    const named = await db.upsert("connections", { provider: "authorize_net", vault_secret_name: secretName, hook_key: hookKey }, { onConflict: "client_id,provider" }).select("id").single();
     if (named.error) throw dbFailure(named.error, "connect Authorize.net");
     const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: storedKeys(creds) });
     if (stored.error) throw dbFailure(stored.error, "connect Authorize.net");
-    const hookUrl = anetHookUrl((named.data as { id: number }).id);
+    const hookUrl = anetHookUrl(hookKey);
     let byHand: string | null = null;
     try {
       await ensureAnetWebhook(creds, hookUrl);
@@ -1936,6 +1940,7 @@ const CALENDLY_BAD_TOKEN = "Calendly did not accept this token. Make a new perso
 const CALENDLY_NO_ANSWER = "Calendly did not answer. Try again in a minute.";
 const CALENDLY_NO_APP_URL = "This app's web address is not set up yet, so Calendly cannot be connected. Ask whoever runs the app.";
 const CALENDLY_CONNECTED = "Calendly connected. New bookings come in within a minute.";
+const CALENDLY_BUSY = "Calendly is being connected or checked right now. Try again in a minute.";
 // the card's own words for it, without "so no bookings come in" (nothing came in yet)
 const CALENDLY_NO_WEBHOOK = "Calendly would not add the webhook. Webhooks need a paid Calendly plan: check it, then connect again.";
 const CALENDLY_NO_WEBHOOK_KEPT = "Calendly would not add the webhook for this token, so nothing changed: bookings keep coming in as before. Webhooks need a paid Calendly plan.";
@@ -1956,7 +1961,9 @@ const calendlySchema = z.object({
  * connection's address (its kept random key) with a new signing key; the token, the key and the webhook's URI go to Vault; the connection
  * is marked connected (account_ref: the Calendly user's URI) with its daily check due in a day; only then does the webhook made before
  * leave Calendly (fix round 1, M1). When Calendly refuses the webhook (a Free plan), a working connection is left as it was, and any other
- * says so (CALENDLY_WEBHOOK_REFUSED). The token is never returned or logged.
+ * says so (CALENDLY_WEBHOOK_REFUSED). The token is never returned or logged. Task 92 (C79, Task 48 review M2): the connect holds the
+ * connection's lease (poll_locked_until, the daily check's own) from before it reads the saved webhook until it ends, so a second press in
+ * another tab is refused before it reaches Calendly, and no two connects can leave Vault with a key no live subscription uses.
  */
 export async function connectCalendly(input: { client_id: number; token: string }): Promise<ActionResult<{ message: string }>> {
   return attempt(async () => {
@@ -1982,48 +1989,65 @@ export async function connectCalendly(input: { client_id: number; token: string 
       return failed(failure, "check the token", failure instanceof ProviderError && failure.status === 401 ? CALENDLY_BAD_TOKEN : CALENDLY_NO_ANSWER);
     }
 
-    // the address's random key (fix round 1, I1): made on the first connect and kept on every reconnect, so the address never changes
+    // C79: the row (a first connect makes it, 'pending' until the end), then its lease, taken only when free or run out, in one statement
     const db = clientDb(client);
-    const existing = await db.select("connections", "status, hook_key").eq("provider", "calendly").maybeSingle();
-    if (existing.error) throw dbFailure(existing.error, "connect Calendly");
-    const was = existing.data as { status: string; hook_key: string | null } | null;
-    const hookKey = was?.hook_key ?? randomBytes(24).toString("base64url");
-    const before = await calendlySecret(db, client);
     const secretName = calendlySecretName(client);
-    const named = await db.upsert("connections", { provider: "calendly", vault_secret_name: secretName, hook_key: hookKey }, { onConflict: "client_id,provider" }).select("id").single();
-    if (named.error) throw dbFailure(named.error, "connect Calendly");
-    const signingKey = randomBytes(32).toString("base64url");
-    let webhook: string;
+    const made = await db
+      .upsert("connections", { provider: "calendly", vault_secret_name: secretName }, { onConflict: "client_id,provider", ignoreDuplicates: true })
+      .select("id");
+    if (made.error) throw dbFailure(made.error, "connect Calendly");
+    const lease = new Date(Date.now() + 120_000).toISOString();
+    const taken = await db
+      .update("connections", { poll_locked_until: lease })
+      .eq("provider", "calendly")
+      .or(`poll_locked_until.is.null,poll_locked_until.lte.${new Date().toISOString()}`)
+      .select("status, hook_key");
+    if (taken.error) throw dbFailure(taken.error, "connect Calendly");
+    const was = taken.data?.[0] as { status: string; hook_key: string | null } | undefined;
+    if (!was) throw fail(CALENDLY_BUSY);
     try {
-      webhook = await addCalendlyWebhook(data.token, me, calendlyHookUrl(hookKey), signingKey);
-    } catch (failure) {
-      // a connection that is working stays as it is, with its webhook and key (M1); any other is marked so the card says why
-      if (was?.status !== "connected") {
-        const refused = failure instanceof ProviderError && failure.status === 403;
-        const marked = await db.update("connections", { status: "invalid", last_error_code: "CALENDLY_WEBHOOK_REFUSED", connected_by: userId }).eq("provider", "calendly");
-        if (marked.error) console.error("calendly: not marked", { code: `DB_${marked.error.code}`, clientId: client });
-        return failed(failure, "webhook not made", refused ? CALENDLY_NO_WEBHOOK : CALENDLY_NO_ANSWER);
-      }
-      // re-review N1: the daily check runs within a minute, so a kept webhook that is no longer active is said at once
-      const soon = await db.update("connections", { next_poll_at: new Date().toISOString() }).eq("provider", "calendly");
-      if (soon.error) console.error("calendly: check not brought forward", { code: `DB_${soon.error.code}`, clientId: client });
-      return failed(failure, "webhook not made", failure instanceof ProviderError && failure.status === 403 ? CALENDLY_NO_WEBHOOK_KEPT : CALENDLY_NO_ANSWER);
-    }
-    const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: JSON.stringify({ token: data.token, signingKey, webhook }) });
-    if (stored.error) throw dbFailure(stored.error, "connect Calendly");
-    const connected = await db
-      .update("connections", { status: "connected", account_ref: me.user, last_error_code: null, connected_by: userId, next_poll_at: new Date(Date.now() + calendlyWebhookPoll.everyMs).toISOString() })
-      .eq("provider", "calendly");
-    if (connected.error) throw dbFailure(connected.error, "connect Calendly");
-    // M1: the webhook made before goes only now, when the new one is made and saved (best effort; for the same account and address
-    // Calendly's 409 path above has replaced it already, and this answers 404, which is nothing to do)
-    if (before?.webhook && before.webhook !== webhook) {
+      // the address's random key (fix round 1, I1): made on the first connect and kept on every reconnect, so the address never changes
+      const hookKey = was.hook_key ?? randomBytes(24).toString("base64url");
+      const before = await calendlySecret(db, client);
+      const named = await db.update("connections", { vault_secret_name: secretName, hook_key: hookKey }).eq("provider", "calendly");
+      if (named.error) throw dbFailure(named.error, "connect Calendly");
+      const signingKey = randomBytes(32).toString("base64url");
+      let webhook: string;
       try {
-        await removeCalendlyWebhook(before.token, before.webhook);
+        webhook = await addCalendlyWebhook(data.token, me, calendlyHookUrl(hookKey), signingKey);
       } catch (failure) {
-        console.error("calendly: old webhook not removed", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+        // a connection that is working stays as it is, with its webhook and key (M1); any other is marked so the card says why
+        if (was.status !== "connected") {
+          const refused = failure instanceof ProviderError && failure.status === 403;
+          const marked = await db.update("connections", { status: "invalid", last_error_code: "CALENDLY_WEBHOOK_REFUSED", connected_by: userId }).eq("provider", "calendly");
+          if (marked.error) console.error("calendly: not marked", { code: `DB_${marked.error.code}`, clientId: client });
+          return failed(failure, "webhook not made", refused ? CALENDLY_NO_WEBHOOK : CALENDLY_NO_ANSWER);
+        }
+        // re-review N1: the daily check runs within a minute, so a kept webhook that is no longer active is said at once
+        const soon = await db.update("connections", { next_poll_at: new Date().toISOString() }).eq("provider", "calendly");
+        if (soon.error) console.error("calendly: check not brought forward", { code: `DB_${soon.error.code}`, clientId: client });
+        return failed(failure, "webhook not made", failure instanceof ProviderError && failure.status === 403 ? CALENDLY_NO_WEBHOOK_KEPT : CALENDLY_NO_ANSWER);
       }
+      const stored = await db.rpc("connection_secret_store", { p_name: secretName, p_secret: JSON.stringify({ token: data.token, signingKey, webhook }) });
+      if (stored.error) throw dbFailure(stored.error, "connect Calendly");
+      const connected = await db
+        .update("connections", { status: "connected", account_ref: me.user, last_error_code: null, connected_by: userId, next_poll_at: new Date(Date.now() + calendlyWebhookPoll.everyMs).toISOString() })
+        .eq("provider", "calendly");
+      if (connected.error) throw dbFailure(connected.error, "connect Calendly");
+      // M1: the webhook made before goes only now, when the new one is made and saved (best effort; for the same account and address
+      // Calendly's 409 path above has replaced it already, and this answers 404, which is nothing to do)
+      if (before?.webhook && before.webhook !== webhook) {
+        try {
+          await removeCalendlyWebhook(before.token, before.webhook);
+        } catch (failure) {
+          console.error("calendly: old webhook not removed", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+        }
+      }
+      return { ok: true, data: { message: CALENDLY_CONNECTED } };
+    } finally {
+      // the lease goes whatever happened, but only this connect's own (a poll that took it after it ran out keeps its own)
+      const freed = await db.update("connections", { poll_locked_until: null }).eq("provider", "calendly").eq("poll_locked_until", lease);
+      if (freed.error) console.error("calendly: lease not let go", { code: `DB_${freed.error.code}`, clientId: client }); // it runs out
     }
-    return { ok: true, data: { message: CALENDLY_CONNECTED } };
   });
 }

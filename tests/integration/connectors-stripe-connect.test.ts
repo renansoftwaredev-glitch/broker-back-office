@@ -17,7 +17,7 @@ vi.mock("next/navigation", () => ({
   },
 }));
 
-import { POST } from "@/app/api/hooks/stripe/connect/route";
+import { POST } from "@/app/api/hooks/stripe/connect/[hookKey]/route";
 import { GET as callbackGet } from "@/app/api/oauth/stripe/callback/route";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { disconnectProvider, startStripeConnect } from "@/lib/actions/connections";
@@ -39,6 +39,7 @@ const admin = localAdmin();
 const APP = "http://app.example.test";
 const CONNECT_CLIENT = "ca_integration_test_client";
 const SECRET = `whsec_${randomBytes(16).toString("hex")}`;
+const PATH_KEY = randomBytes(24).toString("base64url"); // Task 92 (C06): STRIPE_WEBHOOK_PATH_KEY
 const ZONE = "America/Chicago";
 const signer = new Stripe("sk_test_signer_only", { apiVersion: STRIPE_API_VERSION }); // signs test events; makes no request
 const quiet = { error: () => {} };
@@ -57,7 +58,7 @@ const event = (type: string, object: Record<string, unknown>, account: string | 
 });
 const deliver = (e: object) => {
   const payload = JSON.stringify(e);
-  return POST(new Request(`${APP}/api/hooks/stripe/connect`, { method: "POST", body: payload, headers: { "content-type": "application/json", "stripe-signature": signer.webhooks.generateTestHeaderString({ payload, secret: SECRET }) } }));
+  return POST(new Request(`${APP}/api/hooks/stripe/connect/${PATH_KEY}`, { method: "POST", body: payload, headers: { "content-type": "application/json", "stripe-signature": signer.webhooks.generateTestHeaderString({ payload, secret: SECRET }) } }), { params: Promise.resolve({ hookKey: PATH_KEY }) });
 };
 const today = () => localDate(new Date(), ZONE);
 
@@ -145,6 +146,7 @@ beforeAll(async () => {
   vi.stubEnv("APP_URL", APP);
   vi.stubEnv("STRIPE_CONNECT_CLIENT_ID", CONNECT_CLIENT);
   vi.stubEnv("STRIPE_CONNECT_WEBHOOK_SECRET", SECRET);
+  vi.stubEnv("STRIPE_WEBHOOK_PATH_KEY", PATH_KEY);
   vi.stubEnv("GOOGLE_CLIENT_ID", "integration-stripe-google");
   vi.stubEnv("GOOGLE_CLIENT_SECRET", "integration-stripe-google-secret");
   stripe = await startStripeMock();

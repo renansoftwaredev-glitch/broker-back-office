@@ -62,6 +62,14 @@ test("invitee.canceled cancels, unless it is the half of a reschedule", () => {
   expect(readCalendlyEvent(delivery("invitee.canceled", { rescheduled: true, new_invitee: uri("2") }))).toBeNull();
 });
 
+// Task 92 (C80, Task 48 review M3): a create that arrives after its cancel (a retry, or the two together) says the invitee is canceled
+// already: nothing is booked, so a cancelled booking never comes back as booked
+test("an invitee.created whose invitee is already canceled books nothing", () => {
+  expect(readCalendlyEvent(delivery("invitee.created", { status: "canceled" }))).toBeNull();
+  expect(readCalendlyEvent(delivery("invitee.created", { status: "canceled", uri: uri("2"), old_invitee: uri("1") }))).toBeNull();
+  expect(readCalendlyEvent(delivery("invitee.created", { status: "active" }))).toMatchObject({ kind: "booked" });
+});
+
 test("anything else, or a body missing what a booking needs, is nothing to apply", () => {
   expect(readCalendlyEvent(delivery("invitee_no_show.created"))).toBeNull();
   expect(readCalendlyEvent(delivery("routing_form_submission.created"))).toBeNull();

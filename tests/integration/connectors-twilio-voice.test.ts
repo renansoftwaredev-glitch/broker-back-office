@@ -261,7 +261,7 @@ test("an unanswered call plays the greeting, keeps the voicemail id and emits ca
   expect(await missedCount(clientId)).toBe(1);
 });
 
-test("a recording request without To stores the RE id, and is refused when signed with another token or for an unknown call (C1)", async () => {
+test("a recording request without To stores the RE id, and is refused when signed with another token; an unknown call changes nothing (C1)", async () => {
   const { account, number } = await callingClient("Recording only");
   const sid = callSid();
   await voice("in", callFields(account, number, sid), account.token);
@@ -269,7 +269,7 @@ test("a recording request without To stores the RE id, and is refused when signe
   const other = twilio.addAccount();
   expect((await voice("recording", recordingFields(account, sid, recording, "30"), other.token)).status).toBe(403);
   expect((await voice("recording", { ...recordingFields(account, sid, recording, "30"), AccountSid: other.sid }, account.token)).status).toBe(403);
-  expect((await voice("recording", recordingFields(account, callSid(), recording, "30"), account.token)).status).toBe(403);
+  expect((await voice("recording", recordingFields(account, callSid(), recording, "30"), account.token)).status).toBe(200); // Task 92: as unknown
   expect((await callOf(sid))?.voicemail_ref).toBeNull();
   expect((await voice("recording", recordingFields(account, sid, recording, "30"), account.token)).status).toBe(200);
   expect(await callOf(sid)).toMatchObject({ voicemail_ref: recording, voicemail_seconds: 30 });
@@ -294,11 +294,11 @@ test("each forward number reports its answer, so a caller who hangs up first is 
   await voice("after", callFields(account, number, second, { DialCallStatus: "completed" }), account.token);
   expect(await callOf(second)).toMatchObject({ answered: true });
   expect(await missedCount(clientId)).toBe(0);
-  // a leg signed with another token, or for an unknown call, is refused and changes nothing
+  // a leg signed with another token is refused; one for an unknown call gets the one answer (Task 92); neither changes anything
   const third = callSid();
   await voice("in", callFields(account, number, third), account.token);
   expect((await voice("leg", legFields(account, third, "+13125550100"), twilio.addAccount().token)).status).toBe(403);
-  expect((await voice("leg", legFields(account, callSid(), "+13125550100"), account.token)).status).toBe(403);
+  expect((await voice("leg", legFields(account, callSid(), "+13125550100"), account.token)).status).toBe(200); // Task 92: as unknown
   expect((await callOf(third))?.answered).toBeNull();
 });
 
@@ -352,18 +352,63 @@ test("a voice webhook signed with another client's token is refused", async () =
   expect(await webhookFailures("twilio", String(clientId), 1)).toBe(1); // Task 89 (review I2): the signed refusal only
 });
 
-test("a call to a number Trifecta does not manage is refused", async () => {
+// Task 92 (no oracle): a number Trifecta does not manage, one with calls switched off, one whose client has no Twilio account or token, and
+// a call no step knows get what a Deleted client's number gets (the next test), whatever the request holds, and nothing is written or
+// counted
+test("a call to a number Trifecta does not manage, with calls off, or with no Twilio account or token gets the plain answer", async () => {
   const { account, number, clientId, numberId } = await callingClient("Unmanaged");
   const sid = callSid();
-  expect((await voice("in", callFields(account, number, sid, { To: "+13125559999" }), account.token)).status).toBe(403);
+  const plain = { status: 200, type: "text/xml", body: '<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna" language="en-US">This number is not taking calls right now.</Say></Response>' };
+  const empty = { status: 200, type: "text/xml", body: '<?xml version="1.0" encoding="UTF-8"?><Response></Response>' };
+  const other = twilio.addAccount();
+  for (const token of [account.token, other.token, null]) expect(await voice("in", callFields(account, number, sid, { To: "+13125559999" }), token)).toEqual(plain);
   // a number of the client with calls switched off takes none either
   expect(await save(clientId, numberId, { voice_on: false })).toMatchObject({ ok: true });
-  expect((await voice("in", callFields(account, number, sid), account.token)).status).toBe(403);
+  for (const token of [account.token, other.token, null]) expect(await voice("in", callFields(account, number, sid), token)).toEqual(plain);
+  // a recording or a forward leg for a call no step recorded
+  expect(await voice("recording", recordingFields(account, callSid(), `RE${hex()}`, "30"), account.token)).toEqual(empty);
+  expect(await voice("leg", legFields(account, callSid(), "+13125550100"), null)).toEqual(empty);
+  expect(await callOf(sid)).toBeNull();
+  // a client with no Twilio account (Disconnect clears it), or with no saved token
+  const noAccount = await callingClient("Unmanaged no account");
+  ok(await admin.from("messaging_settings").update({ twilio_account_sid: null }).eq("client_id", noAccount.clientId).select("client_id"), "drop the account");
+  const noToken = await callingClient("Unmanaged no token");
+  ok(await admin.from("connections").update({ vault_secret_name: null }).eq("client_id", noToken.clientId).eq("provider", "twilio").select("id"), "drop the token");
+  for (const c of [noAccount, noToken]) {
+    for (const token of [c.account.token, other.token, null]) {
+      expect(await voice("in", callFields(c.account, c.number, sid), token)).toEqual(plain);
+      expect(await voice("status", callFields(c.account, c.number, sid, { CallStatus: "completed", CallDuration: "9" }), token)).toEqual(empty);
+    }
+    expect(await webhookFailures("twilio", String(c.clientId))).toBe(0);
+  }
   expect(await callOf(sid)).toBeNull();
   // the fallback answers a plain apology and reads nothing (EN145)
   const fallback = await voice("fallback", { CallSid: sid }, null);
   expect(fallback).toMatchObject({ status: 200, type: "text/xml" });
   expect(fallback.body).toContain("Sorry, we cannot take your call right now. Please try again later.");
+});
+
+// Task 92 (C81): a step that fails the same way on every retry (SQLSTATE class 22 or 23) answers 200 with the fallback's own words (what
+// a 500 would have made Twilio fetch), its code logged, and still counts under "app"
+test("a call step that fails the same way every time answers the fallback's words with a logged code", async () => {
+  const { clientId, account, number } = await callingClient("Settled failure");
+  superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
+  const fn = `test_voice_fail_${clientId}`;
+  superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '22001'; end $f$`);
+  superuserExec(`create trigger ${fn} before insert on public.calls for each row when (new.client_id = ${clientId}) execute function public.${fn}()`);
+  try {
+    const sid = callSid();
+    const answer = await voice("in", callFields(account, number, sid), account.token);
+    expect(answer).toMatchObject({ status: 200, type: "text/xml" });
+    expect(answer.body).toContain("Sorry, we cannot take your call right now. Please try again later.");
+    expect(JSON.stringify(logged)).toContain("DB_22001");
+    expect(await webhookFailures("twilio", "app", 1)).toBe(1);
+    expect(await callOf(sid)).toBeNull();
+  } finally {
+    superuserExec(`drop trigger if exists ${fn} on public.calls`);
+    superuserExec(`drop function if exists public.${fn}()`);
+    superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
+  }
 });
 
 test("a call to a Deleted client's number gets a plain answer and nothing is written", async () => {

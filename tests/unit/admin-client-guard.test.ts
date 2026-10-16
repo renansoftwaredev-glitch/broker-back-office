@@ -205,7 +205,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/app/api/engine/route.ts: getUserById (not a literal name)",
   // Task 41: the client of the Authorize.net connection whose webhook address this is, by the connection's id (then written through
   // scopedDb only, after that connection's own signature check)
-  "src/app/api/hooks/authorizenet/[connectionId]/route.ts: from connections",
+  "src/app/api/hooks/authorizenet/[hookKey]/route.ts: from connections",
   // Task 48: the same for the Calendly connection whose webhook address this is, by its random hook key (its own signing key, then
   // scopedDb only)
   "src/app/api/hooks/calendly/[hookKey]/route.ts: from connections",
@@ -216,15 +216,15 @@ const ENGINE_DIRECT_CALLS = [
   // own payment link (whose client is then written through scopedDb only)
   // Task 26: the clients' own Stripe accounts (Connect), after the signature check: the event ids, and the one client whose stripe
   // connection holds the event's account (then written through scopedDb only)
-  "src/app/api/hooks/stripe/connect/route.ts: from connections",
+  "src/app/api/hooks/stripe/connect/[hookKey]/route.ts: from connections",
   // Task 34a: a paid event for an account no client holds any more (disconnected): the invoice or link Trifecta made, by its Stripe id,
   // so the payment is recorded on that invoice's client (then through scopedDb only)
-  "src/app/api/hooks/stripe/connect/route.ts: from invoices",
-  "src/app/api/hooks/stripe/connect/route.ts: rpc stripe_event_done",
-  "src/app/api/hooks/stripe/connect/route.ts: rpc stripe_event_seen",
-  "src/app/api/hooks/stripe/platform/route.ts: handed to applyPlatformEvent",
-  "src/app/api/hooks/stripe/platform/route.ts: rpc stripe_event_done",
-  "src/app/api/hooks/stripe/platform/route.ts: rpc stripe_event_seen",
+  "src/app/api/hooks/stripe/connect/[hookKey]/route.ts: from invoices",
+  "src/app/api/hooks/stripe/connect/[hookKey]/route.ts: rpc stripe_event_done",
+  "src/app/api/hooks/stripe/connect/[hookKey]/route.ts: rpc stripe_event_seen",
+  "src/app/api/hooks/stripe/platform/[hookKey]/route.ts: handed to applyPlatformEvent",
+  "src/app/api/hooks/stripe/platform/[hookKey]/route.ts: rpc stripe_event_done",
+  "src/app/api/hooks/stripe/platform/[hookKey]/route.ts: rpc stripe_event_seen",
   "src/app/api/hooks/twilio/inbound/route.ts: from messaging_settings", // the client that owns the Messaging Service (Task 28)
   "src/app/api/hooks/twilio/status/route.ts: from messages", // the message's client, by our own message id (Task 27)
   "src/app/api/hooks/twilio/voice/[step]/route.ts: from calls", // the client of the call a recording or a forward leg is for (Task 83, C1)

@@ -14,7 +14,7 @@ import { checkResendDomain, connectResend, disconnectProvider, setEmailProvider 
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import type { TablesInsert } from "@/lib/database.types";
-import { Fixture, localAdmin, type Member, ok, webhookFailures } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockResendAccount, type ResendMock, startResendMock } from "./mocks/resend";
 
@@ -347,11 +347,11 @@ test("a bad webhook signature is refused", async () => {
   expect((await messagesOf(clientId))[0]!.status).toBe("sent");
   // Task 89 (review I2): the wrong secret counts toward the health check; the stale and the unsigned posts do not
   expect(await webhookFailures("resend", String(clientId), 1)).toBe(1);
-  // a body over 64 KB is never read whole; an unknown address is not found
+  // a body over 64 KB is never read whole; an unknown address gets the one answer of an address that reaches nothing (Task 92: 200)
   const big = JSON.stringify({ ...delivered, pad: "x".repeat(70_000) });
   expect((await postEvent(publicId, secretOf(account), null, { raw: big })).status).toBe(413);
-  expect((await postEvent("A".repeat(24), secretOf(account), delivered)).status).toBe(404);
-  expect((await postEvent("bad id", secretOf(account), delivered)).status).toBe(404);
+  expect((await postEvent("A".repeat(24), secretOf(account), delivered)).status).toBe(200);
+  expect((await postEvent("bad id", secretOf(account), delivered)).status).toBe(200);
   // the answer is never cached
   expect((await postEvent(publicId, secretOf(account), delivered)).headers.get("cache-control")).toBe("no-store");
   expect((await messagesOf(clientId))[0]!.status).toBe("delivered");
@@ -384,6 +384,49 @@ test("a Deleted client's events answer 200 and write nothing", async () => {
   ok(await admin.from("clients").update({ deleted_at: new Date().toISOString() }).eq("id", clientId).select("id"), "delete the client");
   expect((await postEvent(publicId, secretOf(account), event("email.bounced", message.provider_id!, { bounce: { type: "Permanent" } }))).status).toBe(200);
   expect((await messagesOf(clientId))[0]!.status).toBe("sent");
+});
+
+// Task 92 (no oracle): every address that reaches no live Resend endpoint gets the one answer a client in Deleted gets (200, EN100),
+// whatever the post holds; nothing is read, written or counted, and the "app" streak is neither raised nor cleared (R2-1): an id of the
+// wrong shape, an unknown id, another kind of endpoint's id, a switched-off endpoint, one whose secret is gone, and a client in Deleted.
+test("one answer for an unknown, switched-off, keyless or deleted endpoint's address", async () => {
+  superuserExec("delete from private.webhook_health where provider = 'resend' and account = 'app'");
+  superuserExec("insert into private.webhook_health (provider, account, failures_in_row) values ('resend', 'app', 1)");
+  const live = await sentEmail("Resend one answer");
+  const bounce = event("email.bounced", live.message.provider_id!, { bounce: { type: "Permanent" } });
+  const ids: string[] = ["bad id", "A".repeat(24)];
+  const other = await resendClient("Resend one answer other kind");
+  const otherEndpoint = await endpointOf(other.clientId);
+  ok(await admin.from("webhook_endpoints").update({ preset: "zapier" }).eq("id", otherEndpoint.id).select("id"), "make it another kind");
+  ids.push(otherEndpoint.public_id!);
+  const off = await resendClient("Resend one answer off");
+  const offEndpoint = await endpointOf(off.clientId);
+  ok(await admin.from("webhook_endpoints").update({ enabled: false }).eq("id", offEndpoint.id).select("id"), "switch it off");
+  ids.push(offEndpoint.public_id!);
+  const keyless = await resendClient("Resend one answer keyless");
+  const keylessEndpoint = await endpointOf(keyless.clientId);
+  superuserExec(`delete from vault.secrets where name = 'conn_hook_${keylessEndpoint.id}'`);
+  ids.push(keylessEndpoint.public_id!);
+  const gone = await resendClient("Resend one answer deleted");
+  ids.push((await endpointOf(gone.clientId)).public_id!);
+  ok(await admin.from("clients").update({ deleted_at: new Date().toISOString() }).eq("id", gone.clientId).select("id"), "delete the client");
+  for (const id of ids) {
+    for (const secret of [secretOf(live.account), "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"]) {
+      const answer = await postEvent(id, secret, bounce);
+      expect([answer.status, await answer.text(), answer.headers.get("cache-control")], id).toEqual([200, "", "no-store"]);
+    }
+    const unsigned = await resendRoute(new Request(`${APP}/api/hooks/resend/${id}`, { method: "POST", body: JSON.stringify(bounce) }), { params: Promise.resolve({ publicId: id }) });
+    expect([unsigned.status, await unsigned.text()], id).toEqual([200, ""]);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(await webhookFailures("resend", "app")).toBe(1);
+  for (const c of [other.clientId, off.clientId, keyless.clientId, gone.clientId]) expect(await webhookFailures("resend", String(c))).toBe(0);
+  expect((await messagesOf(live.clientId))[0]!.status).toBe("sent");
+  // the endpoint's own well-signed delivery clears it
+  const livePublicId = (await endpointOf(live.clientId)).public_id!;
+  expect((await postEvent(livePublicId, secretOf(live.account), bounce)).status).toBe(200);
+  expect(await webhookFailures("resend", "app", 0)).toBe(0);
+  expect((await messagesOf(live.clientId))[0]!.status).toBe("failed");
 });
 
 test("a send that may have gone is tried again with the same key, and Resend's daily limit holds it to the next day", async () => {

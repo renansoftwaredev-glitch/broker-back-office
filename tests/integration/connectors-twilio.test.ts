@@ -469,6 +469,44 @@ test("a callback for no known message, with no AccountSid, or for a Deleted clie
   expect((await messageOf(clientId)).status).toBe("sent");
 });
 
+// Task 92 (no oracle): a message whose client has no Twilio account or no saved token (Disconnect clears both) gets the answer an unknown
+// message gets (200, nothing written), whatever the post holds, and nothing is counted
+test("a callback for a client with no Twilio account or token answers as for an unknown message", async () => {
+  const noAccount = await sentText("Twilio one answer no account");
+  ok(await admin.from("messaging_settings").update({ twilio_account_sid: null }).eq("client_id", noAccount.clientId).select("client_id"), "drop the account");
+  const noToken = await sentText("Twilio one answer no token");
+  ok(await admin.from("connections").update({ vault_secret_name: null }).eq("client_id", noToken.clientId).eq("provider", "twilio").select("id"), "drop the token");
+  for (const s of [noAccount, noToken]) {
+    const fields = fieldsFor(s.account, s.message.provider_id!, "delivered");
+    for (const token of [s.account.token, "f".repeat(32), null]) {
+      const answer = await callback(s.message.id, fields, token);
+      expect([answer.status, await answer.text()]).toEqual([200, ""]);
+    }
+    expect((await messageOf(s.clientId)).status).toBe("sent");
+    expect(await webhookFailures("twilio", String(s.clientId))).toBe(0);
+  }
+});
+
+// Task 92 (C81): a callback that fails the same way on every retry (SQLSTATE class 22 or 23) answers 200 with its code logged, and still
+// counts under "app"
+test("a status callback that fails the same way on every retry answers 200 with a logged code", async () => {
+  const { clientId, account, message } = await sentText("Twilio settled failure");
+  superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
+  const fn = `test_twilio_fail_${clientId}`;
+  superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '23514'; end $f$`);
+  superuserExec(`create trigger ${fn} before update on public.messages for each row when (new.client_id = ${clientId}) execute function public.${fn}()`);
+  try {
+    expect((await callback(message.id, fieldsFor(account, message.provider_id!, "delivered"), account.token)).status).toBe(200);
+    expect(JSON.stringify(logged)).toContain("DB_23514");
+    expect(await webhookFailures("twilio", "app", 1)).toBe(1);
+    expect((await messageOf(clientId)).status).toBe("sent");
+  } finally {
+    superuserExec(`drop trigger if exists ${fn} on public.messages`);
+    superuserExec(`drop function if exists public.${fn}()`);
+    superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
+  }
+});
+
 test("a lost send outcome is unknown and never re-sent", async () => {
   const { clientId, account } = await textingClient("Twilio lost");
   const { workflowId } = await textContact(clientId);

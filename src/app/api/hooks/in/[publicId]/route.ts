@@ -5,6 +5,7 @@ import { hookBlocked, hookRefused, keyMatches, type Mapping, mappingSchema, mapP
 import { prepareImportRows } from "@/lib/contacts/prepare-import";
 import type { Database, Json } from "@/lib/database.types";
 import type { FieldDefinition } from "@/lib/fields/validate";
+import { retryRepeats } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -28,12 +29,16 @@ type Answer = { status: number; body: Record<string, unknown>; eventId?: number;
 // Every answer, whatever it says, is never cached (spec §11).
 const reply = ({ status, body }: Answer) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const TOO_LARGE: Answer = { status: 413, body: { error: "Too large" } };
-// One answer for an id of the wrong shape, an unknown id and a switched-off endpoint, so none of them can be told apart.
+// One answer for an id of the wrong shape, an unknown id, a switched-off endpoint, one of a client in Deleted (webhook_endpoint_resolve) and
+// one whose secret is gone (Task 92), so none of them can be told apart.
 const NOT_FOUND: Answer = { status: 404, body: { error: "Not found" } };
 const UNAUTHORIZED: Answer = { status: 401, body: { error: "Unauthorized" }, refused: true };
 const INVALID_JSON: Answer = { status: 400, body: { error: "Invalid JSON" } };
 const INVALID_JSON_UNKEYED: Answer = { ...INVALID_JSON, refused: true }; // payload-key mode: the key cannot be read yet
 const FAILED: Answer = { status: 500, body: { error: "Failed" } };
+// Task 92 (C81, Task 48 review M4): a failure every retry repeats (SQLSTATE class 22 or 23) answers 200, so the sender does not retry it
+// for days; the Connections card still shows 500
+const failedBy = (code: string): Answer => (retryRepeats(code) ? { ...FAILED, status: 200, stored: 500 } : FAILED);
 const NOTHING: Answer = { status: 422, body: { error: "No name, email or phone" } };
 
 export async function POST(request: Request, context: RouteContext<"/api/hooks/in/[publicId]">) {
@@ -60,7 +65,9 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/i
     try {
       answer = await deliver(db, endpoint, request.headers, raw);
     } catch (failure) {
-      console.error("webhook failed", { code: failureCode(failure), endpointId: endpoint.id });
+      const code = failureCode(failure);
+      console.error("webhook failed", { code, endpointId: endpoint.id });
+      answer = failedBy(code);
     }
     // the endpoint's last delivery and its answer, whatever it was (the Connections page shows it; GHL row Q2)
     if (answer.refused) hookRefused(publicId);
@@ -69,8 +76,9 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/i
     if (answer.eventId !== undefined) kickEngine(); // a new event only; after the answer, so the lead's first steps run within the minute
     return reply(answer);
   } catch (error) {
-    console.error("webhook failed", { code: failureCode(error) }); // a code only: a message can quote the payload
-    return reply(FAILED);
+    const code = failureCode(error);
+    console.error("webhook failed", { code }); // a code only: a message can quote the payload
+    return reply(failedBy(code));
   }
 }
 
@@ -109,7 +117,7 @@ async function deliver(db: ScopedDb, endpoint: Endpoint, headers: Headers, raw: 
   // 1. the sender: the endpoint's secret, read for this call only and never logged
   const { data: secret, error: secretError } = await db.rpc("connection_secret_read", { p_name: `conn_hook_${endpoint.id}` });
   if (secretError) throw new DbError("read the endpoint's secret", secretError.code);
-  if (!secret) return UNAUTHORIZED;
+  if (!secret) return NOT_FOUND; // Task 92: as an unknown address, never counted toward the lockout
   let body: unknown;
   let parsed = false;
   const parse = () => {

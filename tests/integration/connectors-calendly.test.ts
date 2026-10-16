@@ -3,7 +3,7 @@
 // invitee.created / invitee.canceled deliveries into appointments and the reminders template (packs/shared/workflows.json), a reschedule
 // as Calendly sends it (a cancel marked rescheduled plus a create naming the old invitee, in either order), refusals, a repeat, and
 // Disconnect. Email goes to a fake sender. Logs carry codes and ids only, never the token or the signing key.
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
 
 const session = vi.hoisted(() => ({ client: null as unknown }));
@@ -16,7 +16,7 @@ import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { kickEngine } from "@/lib/automation/kick";
 import { CALENDLY_EVENTS, CALENDLY_INVALID_WORDS, calendlyCard } from "@/lib/connectors/calendly/spec";
 import { loadAllPacks } from "@/lib/packs/load";
-import { Fixture, localAdmin, type Member, ok } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type CalendlyMock, inviteeUri, startCalendlyMock } from "./mocks/calendly";
 
@@ -246,9 +246,9 @@ test("a bad signature or a stale timestamp is refused", async () => {
   // another client's connection: its own key only
   const other = await shop("Calendly other");
   expect((await post(other.hookKey, good)).status).toBe(401);
-  // not a Calendly connection, an id of the wrong shape, a body over the cap
-  expect((await post("999999999", good)).status).toBe(404);
-  expect((await post("abc", good)).status).toBe(404);
+  // not a Calendly connection, an id of the wrong shape: the one answer of an address that reaches nothing (Task 92: 200); a body over the cap
+  expect((await post("999999999", good)).status).toBe(200);
+  expect((await post("abc", good)).status).toBe(200);
   expect((await post(s.hookKey, { raw: "x".repeat(300_000), headers: good.headers })).status).toBe(413);
   // a 3-minute-old one is still on time, and only now is anything saved
   const onTime = calendly.deliver(s.account, "invitee.created", booking, { t: now - 170 });
@@ -275,7 +275,7 @@ test("Disconnect removes our webhook at Calendly and deletes the saved token", a
   expect(await connectionOf(s.c)).toBeNull();
   expect(await secretOf(s.c)).toBeNull();
   const start = minute(Date.now()) + DAY;
-  expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.created", { start: iso(start), end: iso(start + HOUR) }, { key: "gone" }))).status).toBe(404);
+  expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.created", { start: iso(start), end: iso(start + HOUR) }, { key: "gone" }))).status).toBe(200);
 });
 
 test("a client in Deleted answers 200 and saves nothing", async () => {
@@ -287,14 +287,42 @@ test("a client in Deleted answers 200 and saves nothing", async () => {
   expect(await appointmentsOf(s.c)).toEqual([]);
 });
 
+// Task 92 (no oracle): every address that reaches no live connection gets the one answer a client in Deleted gets (200, EN100), whatever
+// the post holds, and nothing is read, written or counted toward the address's lockout: a key of the wrong shape, an unknown key, a connect
+// still in progress (pending), a connection with no keys, and a client in Deleted.
+test("one answer for an unknown, pending, keyless or deleted connection's address", async () => {
+  const start = minute(Date.now()) + 3 * DAY;
+  const booking = { start: iso(start), end: iso(start + HOUR) };
+  const gone = await shop("Calendly one answer deleted");
+  ok(await admin.from("clients").update({ deleted_at: new Date().toISOString() }).eq("id", gone.c).select("id"), "move the client to Deleted");
+  const pending = await client("Calendly one answer pending");
+  const pendingKey = randomBytes(24).toString("base64url");
+  ok(await admin.from("connections").insert({ client_id: pending, provider: "calendly", status: "pending", vault_secret_name: `conn_calendly_${pending}`, hook_key: pendingKey }).select("id"), "add the pending connection");
+  const keyless = await client("Calendly one answer keyless");
+  const keylessKey = randomBytes(24).toString("base64url");
+  ok(await admin.from("connections").insert({ client_id: keyless, provider: "calendly", status: "connected", account_ref: gone.account.user, hook_key: keylessKey }).select("id"), "add the keyless connection");
+  const signed = calendly.deliver(gone.account, "invitee.created", booking);
+  const forged = calendly.deliver(gone.account, "invitee.created", booking, { key: "not-ours" });
+  const unsigned = { raw: signed.raw, headers: { "content-type": "application/json" } };
+  for (const key of ["abc", "999999999", randomBytes(24).toString("base64url"), pendingKey, keylessKey, gone.hookKey]) {
+    for (const d of [signed, forged, unsigned]) {
+      const answer = await post(key, d);
+      expect([answer.status, await answer.text(), answer.headers.get("cache-control")], key).toEqual([200, "", "no-store"]);
+    }
+  }
+  // never counted toward the address's lockout
+  for (let i = 0; i < 125; i++) expect((await post(pendingKey, forged)).status).toBe(200);
+  for (const c of [gone.c, pending, keyless]) expect(await appointmentsOf(c)).toEqual([]);
+});
+
 // Fix round 1, I1: the address cannot be guessed from the connection's number, and only posts to the real address count toward its lockout
-test("the address is a random key: a numeric id is 404 and not counted, and only the real address locks out", async () => {
+test("the address is a random key: a numeric id reaches nothing and is not counted, and only the real address locks out", async () => {
   const s = await shop("Calendly address");
   const { id } = (await connectionOf(s.c))!;
   const start = minute(Date.now()) + 3 * DAY;
   const booking = { start: iso(start), end: iso(start + HOUR) };
   const forged = calendly.deliver(s.account, "invitee.created", booking, { key: "not-ours" });
-  for (let i = 0; i < 130; i++) expect((await post(String(id), forged)).status).toBe(404);
+  for (let i = 0; i < 130; i++) expect((await post(String(id), forged)).status).toBe(200); // Task 92: the one answer of an unknown address
   expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.created", booking))).status).toBe(200); // not locked by the 404s
   for (let i = 0; i < 120; i++) expect((await post(s.hookKey, forged)).status).toBe(401);
   const locked = await post(s.hookKey, calendly.deliver(s.account, "invitee.created", booking));
@@ -376,4 +404,56 @@ test("a reconnect that Calendly refuses leaves the working webhook in place", as
   expect(await connect(s.c, other.token)).toMatchObject({ ok: true });
   expect(s.account.webhooks).toEqual([]);
   expect(other.webhooks.map((w) => w.callback_url)).toEqual([`${APP}/api/hooks/calendly/${s.hookKey}`]);
+});
+
+// Task 92 (C79, Task 48 review M2): two Connect presses at once (two tabs, two admins) could leave Vault with a signing key that no live
+// subscription uses. A connect holds the connection's lease (the poll's, so a check never runs mid-connect) and a second one is refused
+// before it reaches Calendly; the lease goes when the connect ends, whatever the outcome.
+test("a second connect while one is in progress is refused before it reaches Calendly, and the lease is let go after", async () => {
+  const s = await shop("Calendly busy");
+  const leaseOf = async () => (await admin.from("connections").select("poll_locked_until").eq("client_id", s.c).eq("provider", "calendly").single()).data!.poll_locked_until;
+  expect(await leaseOf()).toBeNull();
+  const held = new Date(Date.now() + 60_000).toISOString();
+  ok(await admin.from("connections").update({ poll_locked_until: held }).eq("client_id", s.c).eq("provider", "calendly").select("id"), "hold the lease");
+  const webhook = s.account.webhooks[0]!;
+  const asked = calendly.requests.length;
+  expect(await connect(s.c, s.account.token)).toEqual({ ok: false, error: "Calendly is being connected or checked right now. Try again in a minute." });
+  expect(calendly.requests.slice(asked).filter((r) => r.path.startsWith("/webhook_subscriptions"))).toEqual([]);
+  expect(s.account.webhooks).toEqual([webhook]);
+  expect(Date.parse((await leaseOf())!)).toBe(Date.parse(held)); // the other holder's lease is left alone
+
+  // a lease that has run out is taken; the connect lets it go when it ends, after a success and after a refusal
+  ok(await admin.from("connections").update({ poll_locked_until: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", s.c).eq("provider", "calendly").select("id"), "let the lease run out");
+  expect(await connect(s.c, s.account.token)).toMatchObject({ ok: true });
+  expect(await leaseOf()).toBeNull();
+  const free = calendly.addAccount({ paid: false });
+  expect(await connect(s.c, free.token)).toMatchObject({ ok: false });
+  expect(await leaseOf()).toBeNull();
+  // the first connect of a client makes its row and takes the lease the same way
+  const c = await client("Calendly first");
+  const account = calendly.addAccount();
+  expect(await connect(c, account.token)).toMatchObject({ ok: true });
+  expect((await admin.from("connections").select("poll_locked_until").eq("client_id", c).eq("provider", "calendly").single()).data!.poll_locked_until).toBeNull();
+});
+
+// Task 92 (C81, Task 48 review M4): a failure every retry repeats (SQLSTATE class 22 or 23) answers 200 with a logged code, so Calendly
+// does not retry it for 24 hours and then disable the webhook; contention still answers 500 and Calendly tries again.
+test("a delivery that fails the same way on every retry answers 200 with a logged code; contention answers 500", async () => {
+  const s = await shop("Calendly settled failure");
+  const fn = `test_calendly_fail_${s.c}`;
+  const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
+  fail("40001");
+  superuserExec(`create trigger ${fn} before insert on public.appointments for each row when (new.client_id = ${s.c}) execute function public.${fn}()`);
+  try {
+    const start = minute(Date.now()) + 3 * DAY;
+    const d = calendly.deliver(s.account, "invitee.created", { start: iso(start), end: iso(start + HOUR) });
+    expect((await post(s.hookKey, d)).status).toBe(500);
+    fail("23514");
+    expect((await post(s.hookKey, d)).status).toBe(200);
+    expect(JSON.stringify(logged)).toContain("DB_23514");
+    expect(await appointmentsOf(s.c)).toEqual([]);
+  } finally {
+    superuserExec(`drop trigger if exists ${fn} on public.appointments`);
+    superuserExec(`drop function if exists public.${fn}()`);
+  }
 });

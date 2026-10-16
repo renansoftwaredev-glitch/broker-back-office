@@ -57,7 +57,9 @@ export function readCalendlyEvent(body: unknown): BookingEvent | null {
     },
   };
   if (body.event === "invitee.canceled") return p.rescheduled === true ? null : { kind: "cancelled", ...common };
-  if (body.event !== "invitee.created") return null;
+  // Task 92 (C80, Task 48 review M3): a create retried after its cancel names the invitee canceled already; booking it would bring a
+  // cancelled booking back (a cancel of an id we never booked is dropped). Whether a real retry carries it: docs/go-live.md click-through.
+  if (body.event !== "invitee.created" || p.status === "canceled") return null;
   const previous = uri(p.old_invitee);
   return previous ? { kind: "rescheduled", previousId: previous, ...common } : { kind: "booked", ...common };
 }

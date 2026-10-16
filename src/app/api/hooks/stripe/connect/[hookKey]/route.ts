@@ -1,9 +1,9 @@
 import type Stripe from "stripe";
 import { DbError } from "@/lib/automation/errors";
-import { stripeClient } from "@/lib/connectors/stripe/client";
+import { stripeClient, stripePathKeyMatches } from "@/lib/connectors/stripe/client";
 import { STRIPE_ACCOUNT } from "@/lib/connectors/stripe/connect";
 import { readEvent } from "@/lib/connectors/resend/webhook";
-import { noteWebhook, watched } from "@/lib/monitoring/webhooks";
+import { failedInside, noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { connectEffects, PAID_EVENTS, snapshotPayments } from "@/lib/payments/providers/stripe";
 import { recordProviderPayment } from "@/lib/payments/record";
 import { keepSubscription } from "@/lib/payments/subscriptions";
@@ -11,7 +11,8 @@ import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 
-// The connected-accounts webhook (engine Task 26): POST /api/hooks/stripe/connect, a Snapshot destination on the pinned API version for
+// The connected-accounts webhook (engine Task 26): POST /api/hooks/stripe/connect/<STRIPE_WEBHOOK_PATH_KEY> (Task 92, C06: else 404 before
+// anything is read, so a forged post cannot count toward the health check), a Snapshot destination on the pinned API version for
 // events from the clients' own Stripe accounts (@accounts; task-26-verify.md rows 17-19). As the platform route (Task 25): the raw body
 // with a 1 MB cap, the Stripe-Signature checked on exactly that text, an event id applied once (private.stripe_events), never cached,
 // codes and ids only in logs. Then, in order:
@@ -28,17 +29,20 @@ import { failureCode } from "@/lib/sync/worker";
 //   5. Task 34a (Task 26 re-review carry): a paid event for an account that can no longer be read is recorded from the event's own
 //      payload (snapshotPayments): the client's connection is stopped, or gone (disconnected) and the paid invoice or link is one Trifecta
 //      made (found by its Stripe id, the second cross-client lookup; a client in Deleted is skipped). Money taken is never lost.
-// A failure answers 500 and Stripe tries again.
+// A failure answers 500 and Stripe tries again, except one every retry repeats (Task 92, C81: SQLSTATE class 22 or 23), which answers 200
+// and still counts as failed inside the app.
 export const maxDuration = 20;
 
 const MAX_EVENT_BYTES = 1_048_576;
 const reply = (status: number) => new Response(null, { status, headers: { "Cache-Control": "no-store" } });
 const liveKey = (key: string) => /^(sk|rk)_live_/.test(key);
 
-async function receive(request: Request) {
+async function receive(request: Request, context: RouteContext<"/api/hooks/stripe/connect/[hookKey]">) {
   const secret = process.env.STRIPE_CONNECT_WEBHOOK_SECRET;
   const key = process.env.STRIPE_SECRET_KEY;
-  if (!secret || !key) return reply(503); // not set up: Stripe tries again later
+  const ours = stripePathKeyMatches((await context.params).hookKey);
+  if (!secret || !key || ours === null) return reply(503); // not set up: Stripe tries again later
+  if (!ours) return reply(404);
   let eventId: string | undefined;
   try {
     const raw = await readEvent(request, MAX_EVENT_BYTES);
@@ -89,8 +93,9 @@ async function receive(request: Request) {
     if (doneError) throw new DbError("mark the event", doneError.code);
     return reply(200);
   } catch (error) {
-    console.error("stripe connect event failed", { code: failureCode(error), eventId });
-    return reply(500);
+    const code = failureCode(error);
+    console.error("stripe connect event failed", { code, eventId });
+    return failedInside(code, reply);
   }
 }
 

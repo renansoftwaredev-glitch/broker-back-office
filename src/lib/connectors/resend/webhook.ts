@@ -34,8 +34,8 @@ const text = (value: unknown, max = 320) => (typeof value === "string" && value.
 
 /**
  * One delivery of the client's webhook: 401 for a signature that does not verify with this endpoint's own secret (another client's secret
- * included) or a time more than 5 minutes off [A]; 400 for a body that is not an event; else 200, whatever the event did. `nowSec` is the
- * clock (EN140: injectable).
+ * included) or a time more than 5 minutes off [A]; 400 for a body that is not an event; null when the endpoint has no secret (Task 92);
+ * else 200, whatever the event did. `nowSec` is the clock (EN140: injectable).
  */
 export async function receiveResendEvent(
   db: ScopedDb,
@@ -45,10 +45,10 @@ export async function receiveResendEvent(
   nowSec: number,
   // Task 89 (review I2): told whether a signed, timely delivery matched the endpoint's own secret; not called for an unsigned or stale one
   onCheck?: (matched: boolean) => void,
-): Promise<200 | 400 | 401> {
+): Promise<200 | 400 | 401 | null> {
   const { data: secret, error } = await db.rpc("connection_secret_read", { p_name: `conn_hook_${endpointId}` });
   if (error) throw new DbError("read the webhook's secret", error.code);
-  if (!secret) return 401;
+  if (!secret) return null; // no secret: the route answers as for an unknown address (Task 92)
   const verified = verifyStandardWebhook(secret, headers, raw, nowSec);
   if (!verified.ok && verified.code === "BAD_SIGNATURE") onCheck?.(false);
   if (!verified.ok) return 401;

@@ -15,7 +15,7 @@ import { draft, offer } from "../fixtures/proposal";
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 
-import { POST } from "@/app/api/hooks/stripe/platform/route";
+import { POST } from "@/app/api/hooks/stripe/platform/[hookKey]/route";
 import { saveProposalDraft, sendProposal } from "@/lib/actions/proposals";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { ProviderError } from "@/lib/automation/errors";
@@ -30,6 +30,7 @@ import { addDays, localDate } from "@/lib/time";
 const admin = localAdmin();
 const quiet = { error: () => {} };
 const SECRET = `whsec_${randomBytes(16).toString("hex")}`;
+const PATH_KEY = randomBytes(24).toString("base64url"); // Task 92 (C06): the address's own key, STRIPE_WEBHOOK_PATH_KEY
 const signer = new Stripe("sk_test_signer_only", { apiVersion: STRIPE_API_VERSION }); // signs test events; makes no request
 const email = fakeEmail();
 let stripe: StripeMock;
@@ -44,8 +45,8 @@ const sid = (prefix: string) => `${prefix}_${randomBytes(8).toString("hex")}`;
 const event = (type: string, object: Record<string, unknown>, id = sid("evt")) => ({
   id, object: "event", api_version: STRIPE_API_VERSION, created: Math.floor(Date.now() / 1000), livemode: false, pending_webhooks: 1, request: null, type, data: { object },
 });
-const post = (body: string, headers: Record<string, string>) =>
-  POST(new Request("http://localhost:3100/api/hooks/stripe/platform", { method: "POST", body, headers: { "content-type": "application/json", ...headers } }));
+const post = (body: string, headers: Record<string, string>, hookKey = PATH_KEY) =>
+  POST(new Request(`http://localhost:3100/api/hooks/stripe/platform/${hookKey}`, { method: "POST", body, headers: { "content-type": "application/json", ...headers } }), { params: Promise.resolve({ hookKey }) });
 const deliver = (e: object, secret = SECRET) => {
   const payload = JSON.stringify(e);
   return post(payload, { "stripe-signature": signer.webhooks.generateTestHeaderString({ payload, secret }) });
@@ -77,6 +78,7 @@ const ticks = async (n = 4) => {
 beforeAll(async () => {
   stripe = await startStripeMock();
   process.env.STRIPE_WEBHOOK_SECRET = SECRET;
+  process.env.STRIPE_WEBHOOK_PATH_KEY = PATH_KEY;
   fx = await Fixture.create(admin);
   hq = (await fx.client(`Stripe HQ ${randomUUID().slice(0, 6)}`, { connect: false })).id;
   ok(await admin.from("agencies").update({ alert_client_id: hq }).eq("id", fx.agencyId).select("id"), "choose the alert client");
@@ -90,6 +92,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   delete process.env.STRIPE_WEBHOOK_SECRET;
+  delete process.env.STRIPE_WEBHOOK_PATH_KEY;
   await fx?.cleanup();
   await stripe?.close();
 });
@@ -113,6 +116,28 @@ test("a bad signature is refused with 400 and nothing written", async () => {
   expect(await billing(clientB)).toMatchObject({ billing_status: "active", stripe_subscription_id: null });
   const { data: seen } = await admin.rpc("stripe_event_seen", { p_event_id: e.id });
   expect(seen).toBe(false);
+});
+
+// Task 92 (C06, merge 89 review M2): the address carries a random key only Trifecta and Stripe know, so nobody else can post a
+// signed-looking body and count refusals toward "Stripe webhooks failing". A wrong key is 404 before anything is read; no key set up is 503.
+test("the address carries its own key: a wrong one is 404 and never counted; none set up is 503", async () => {
+  const e = event("customer.subscription.updated", { id: sid("sub"), object: "subscription", status: "past_due" });
+  const payload = JSON.stringify(e);
+  const forged = { "stripe-signature": signer.webhooks.generateTestHeaderString({ payload, secret: `whsec_${randomBytes(16).toString("hex")}` }) };
+  const streak = await webhookFailures("stripe", "platform");
+  const before = stripe.requests.length;
+  for (const key of [randomBytes(24).toString("base64url"), PATH_KEY.slice(1), "", `${PATH_KEY}x`]) expect((await post(payload, forged, key)).status).toBe(404);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(await webhookFailures("stripe", "platform")).toBe(streak);
+  expect(stripe.requests.length).toBe(before);
+  // the right key: the forged signature is counted as before
+  expect((await post(payload, forged)).status).toBe(400);
+  expect(await webhookFailures("stripe", "platform", streak + 1)).toBe(streak + 1);
+  for (const unset of ["", "too-short"]) {
+    process.env.STRIPE_WEBHOOK_PATH_KEY = unset;
+    expect((await post(payload, forged, unset)).status).toBe(503);
+  }
+  process.env.STRIPE_WEBHOOK_PATH_KEY = PATH_KEY;
 });
 
 test("a subscription event re-fetches the object and writes the billing status it finds", async () => {

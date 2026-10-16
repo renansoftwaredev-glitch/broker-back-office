@@ -14,19 +14,20 @@ export const inboundUrl = () => appUrl("/api/hooks/twilio/inbound");
 
 const MESSAGE_SID = /^(SM|MM)[0-9a-f]{32}$/;
 
-/** "forged": a signature that does not match this client's Auth Token; "refused": no signature, or no token to check with; "ignored":
- *  signed, but not a text we can read. Only "forged" counts toward the health check's webhook problem (Task 89, review I2). */
+/** "forged": a signature that does not match this client's Auth Token; "refused": no signature; "keyless": no token to check with (Task 92:
+ *  the route answers as for a service no client owns); "ignored": signed, but not a text we can read. Only "forged" counts toward the
+ *  health check's webhook problem (Task 89, review I2). */
 export async function receiveTwilioText(
   db: ScopedDb,
   params: Record<string, string>,
   signature: string | null,
   client: { id: number; name: string; deleted: boolean },
-): Promise<InboundOutcome | "forged" | "refused" | "ignored"> {
+): Promise<InboundOutcome | "forged" | "refused" | "keyless" | "ignored"> {
   let token: string;
   try {
     token = (await twilioCredentials(db, { connected: false })).auth.authToken; // an invalid connection still receives
   } catch (error) {
-    if (error instanceof ProviderError && error.code === "TWILIO_NOT_CONNECTED") return "refused";
+    if (error instanceof ProviderError && error.code === "TWILIO_NOT_CONNECTED") return "keyless";
     throw error;
   }
   if (!twilioSignatureMatches(token, inboundUrl(), params, signature)) return signature ? "forged" : "refused";

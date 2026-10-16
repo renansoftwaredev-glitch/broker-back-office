@@ -1,7 +1,7 @@
 import { DbError } from "@/lib/automation/errors";
 import { twilioSignatureMatches } from "@/lib/connectors/twilio/signature";
 import { applyTwilioStatus, statusCallbackUrl } from "@/lib/connectors/twilio/sms";
-import { noteWebhook, watched } from "@/lib/monitoring/webhooks";
+import { failedInside, noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -10,9 +10,10 @@ import { failureCode } from "@/lib/sync/worker";
 // row 11). The message names its client; that client's own Twilio account must be the form's AccountSid (else 403, nothing written), and
 // X-Twilio-Signature must be the HMAC of the address we gave Twilio and every field, under that client's own Auth Token (rows 1-7, 14;
 // else 403). Only then is the message moved forward, and only when MessageSid is the id Twilio gave us for it (a forged id changes
-// nothing). Callbacks come out of order and are retried at most once (EN115): anything stale, unknown, for a Deleted client (EN100) or
-// without an AccountSid answers 200 and writes nothing. Outside the proxy's session check (src/proxy.ts): the signature guards it. The
-// body and the token are never logged; logs hold codes and ids only.
+// nothing). Callbacks come out of order and are retried at most once (EN115): anything stale, unknown, for a Deleted client (EN100),
+// without an AccountSid, or (Task 92, no oracle) for a client with no Twilio account or no saved token answers 200 and writes nothing,
+// whatever the post holds. A failure that a retry repeats (C81: SQLSTATE class 22 or 23) answers 200 too; any other answers 500. Outside
+// the proxy's session check (src/proxy.ts): the signature guards it. The body and the token are never logged; logs hold codes and ids only.
 export const maxDuration = 20;
 
 const MAX_BODY = 16_384; // a status callback is a few hundred bytes
@@ -49,13 +50,15 @@ async function receive(request: Request) {
     for (const result of [settings, connection]) if (result.error) throw new DbError("read the Twilio account", result.error.code);
     const account = (settings.data as { twilio_account_sid: string | null } | null)?.twilio_account_sid;
     const secretName = (connection.data as { vault_secret_name: string | null } | null)?.vault_secret_name;
-    if (!account || account !== params.AccountSid || !secretName) return refused();
+    if (!account || !secretName) return ok(); // Task 92: no Twilio account or token, as an unknown message
+    if (account !== params.AccountSid) return refused();
     const secret = await db.rpc("connection_secret_read", { p_name: secretName });
     if (secret.error) throw new DbError("read the Twilio token", secret.error.code);
+    if (!secret.data) return ok(); // Task 92: the token is gone from Vault, as above
     const signature = request.headers.get("x-twilio-signature");
-    if (!twilioSignatureMatches(secret.data ?? "", statusCallbackUrl(messageId), params, signature)) {
+    if (!twilioSignatureMatches(secret.data, statusCallbackUrl(messageId), params, signature)) {
       // the client's own account, and a signature that does not match its Auth Token (Task 89, review I2); unsigned posts do not count
-      if (signature && secret.data) noteWebhook("twilio", String(found.client_id), true);
+      if (signature) noteWebhook("twilio", String(found.client_id), true);
       return refused();
     }
     noteWebhook("twilio", String(found.client_id), false);
@@ -72,8 +75,9 @@ async function receive(request: Request) {
     }
     return handled();
   } catch (error) {
-    console.error("twilio status failed", { code: failureCode(error), clientId });
-    return new Response(null, { status: 500, headers: { "Cache-Control": "no-store" } });
+    const code = failureCode(error);
+    console.error("twilio status failed", { code, clientId });
+    return failedInside(code, (status) => new Response(null, { status, headers: { "Cache-Control": "no-store" } }));
   }
 }
 

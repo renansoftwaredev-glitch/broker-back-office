@@ -168,7 +168,7 @@ export const stripeProvider: PaymentProvider = {
   },
 
   // The interface's webhook reader: the event checked on its exact text, then connectEffects on its account. The Connect route
-  // (api/hooks/stripe/connect) does the same with its event-id dedupe and the client lookup around it.
+  // (api/hooks/stripe/connect/[hookKey]) does the same with its event-id dedupe and the client lookup around it.
   async parseWebhook(raw, headers, secret) {
     const signature = headers.get("stripe-signature");
     if (!signature) return null;

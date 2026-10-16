@@ -8,7 +8,7 @@ import { POST } from "@/app/api/hooks/in/[publicId]/route";
 import { kickEngine } from "@/lib/automation/kick";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import type { Json, TablesUpdate } from "@/lib/database.types";
-import { Fixture, localAdmin, type Member, ok, type TestClient } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, type TestClient } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 
 const admin = localAdmin();
@@ -293,6 +293,23 @@ test("a disabled or unknown endpoint answers 404", async () => {
   expect((await endpointRow(h.id)).last_status).toBeNull();
 });
 
+// Task 92 (no oracle): an endpoint whose secret is gone, and one of a client in Deleted, answer as an unknown one does, signed or not, and
+// count nothing toward the address's lockout
+test("an endpoint with no secret, or of a client in Deleted, answers 404 as an unknown one does", async () => {
+  const keyless = await hook("Keyless");
+  superuserExec(`delete from vault.secrets where name = 'conn_hook_${keyless.id}'`);
+  const gone = await hook("Deleted");
+  ok(await admin.from("clients").update({ deleted_at: new Date().toISOString() }).eq("id", gone.clientId).select("id"), "move the client to Deleted");
+  const body = lead();
+  for (const h of [keyless, gone]) {
+    for (const headers of [signed(h.secret, "msg_gone", body), signed("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "msg_gone", body), {}]) {
+      expect(await deliver(h.publicId, body, headers)).toEqual({ status: 404, json: { error: "Not found" } });
+    }
+    expect(await contactsOf(h.clientId)).toEqual([]);
+  }
+  for (let i = 0; i < 125; i++) expect((await deliver(keyless.publicId, body)).status).toBe(404); // never locked out: nothing is refused
+});
+
 test("payload_key mode accepts the right key and refuses another", async () => {
   const h = await hook("Payload key", { auth_mode: "payload_key", payload_key_path: "google_key", id_path: "lead_id" });
   const body = (key: unknown, id = "L-1") => JSON.stringify({ google_key: key, lead_id: id, email: "key.lead@example.com", first_name: "Kay" });
@@ -388,4 +405,26 @@ test("a failure answers 500 and logs a code only", async () => {
   expect(logged).toEqual([["webhook failed", { code: "UNEXPECTED" }]]);
   vi.unstubAllEnvs();
   expect(await contactsOf(h.clientId)).toEqual([]);
+});
+
+// Task 92 (C81, Task 48 review M4): a failure every retry repeats (SQLSTATE class 22 or 23) answers 200, so the sender does not retry it
+// forever; the endpoint still shows it failed (500) and the log has its code. Contention still answers 500 and the sender tries again.
+test("a delivery that fails the same way on every retry answers 200 and shows as failed; contention answers 500", async () => {
+  const h = await hook("Settled failure");
+  const fn = `test_hook_fail_${h.clientId}`;
+  const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
+  fail("40001");
+  superuserExec(`create trigger ${fn} before insert on public.contacts for each row when (new.client_id = ${h.clientId}) execute function public.${fn}()`);
+  try {
+    const body = lead();
+    expect(await deliver(h.publicId, body, signed(h.secret, "msg_settled", body))).toEqual({ status: 500, json: { error: "Failed" } });
+    fail("23514");
+    expect(await deliver(h.publicId, body, signed(h.secret, "msg_settled", body))).toEqual({ status: 200, json: { error: "Failed" } });
+    expect((await endpointRow(h.id)).last_status).toBe(500);
+    expect(logged).toContainEqual(["webhook failed", { code: "DB_23514", endpointId: h.id }]);
+    expect(await contactsOf(h.clientId)).toEqual([]);
+  } finally {
+    superuserExec(`drop trigger if exists ${fn} on public.contacts`);
+    superuserExec(`drop function if exists public.${fn}()`);
+  }
 });

@@ -1,7 +1,7 @@
 import { DbError } from "@/lib/automation/errors";
 import { kickEngine } from "@/lib/automation/kick";
 import { receiveTwilioText } from "@/lib/connectors/twilio/inbound";
-import { noteWebhook, watched } from "@/lib/monitoring/webhooks";
+import { failedInside, noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -11,14 +11,18 @@ import { failureCode } from "@/lib/sync/worker";
 // owns, or with none, is someone else's (the client may run other apps on the same Twilio account): 200, nothing written. The form's
 // AccountSid must be that client's account and X-Twilio-Signature the HMAC under that client's own Auth Token, else 403 and nothing
 // written. Handled and ignored texts answer 200 text/xml <Response/> (task-28-verify.md rows 23, 24: TwiML that sends nothing; text/plain
-// would be texted to the person), after the database work (a 5xx is not retried, row 25). Outside the proxy's session check
-// (src/proxy.ts): the signature guards it. The body, numbers and token are never logged; logs hold codes and ids only.
+// would be texted to the person), after the database work (a 5xx is not retried, row 25). Task 92 (no oracle): a service whose client
+// has no Twilio account or no saved token, and one of a client in Deleted, get what a service no client owns gets, whatever the post holds
+// (no signature, a wrong one, another AccountSid), and nothing is counted; a client in Deleted still records a signed opt-out (EN109).
+// A failure that every try repeats (C81: SQLSTATE class 22 or 23) answers the same empty TwiML 200; any other answers 500. Outside the
+// proxy's session check (src/proxy.ts): the signature guards it. The body, numbers and token are never logged; logs hold codes and ids only.
 export const maxDuration = 20;
 
 const MAX_BODY = 65_536; // [A] carry 4: an inbound text is a few kilobytes at most (Body up to 1600 characters)
 const SERVICE = /^MG[0-9a-f]{32}$/;
 const twiml = () => new Response("<Response/>", { status: 200, headers: { "Content-Type": "text/xml", "Cache-Control": "no-store" } });
 const refused = () => new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
+const failure = (status: number) => (status === 200 ? twiml() : new Response(null, { status, headers: { "Cache-Control": "no-store" } }));
 
 async function receive(request: Request) {
   let clientId: number | undefined;
@@ -36,21 +40,24 @@ async function receive(request: Request) {
       .eq("messaging_service_sid", params.MessagingServiceSid!)
       .maybeSingle();
     if (error) throw new DbError("find the client", error.code);
-    if (!found?.clients) return twiml();
+    if (!found?.clients || !found.twilio_account_sid) return twiml(); // no client, or no Twilio account (Task 92: one answer)
     clientId = found.client_id;
-    if (!found.twilio_account_sid || found.twilio_account_sid !== params.AccountSid) return refused();
+    const deleted = found.clients.deleted_at != null;
+    if (found.twilio_account_sid !== params.AccountSid) return deleted ? twiml() : refused();
 
-    const client = { id: found.client_id, name: found.clients.name, deleted: found.clients.deleted_at != null };
+    const client = { id: found.client_id, name: found.clients.name, deleted };
     const outcome = await receiveTwilioText(scopedDb(admin, found.client_id), params, request.headers.get("x-twilio-signature"), client);
+    if (outcome === "keyless" || (deleted && (outcome === "refused" || outcome === "forged"))) return twiml(); // Task 92: one answer
     // Task 89 (review I2): a signature that does not match this client's Auth Token counts; an accepted text clears the streak
-    if (outcome !== "refused") noteWebhook("twilio", String(found.client_id), outcome === "forged"); // unsigned or no token: neither
+    if (outcome !== "refused") noteWebhook("twilio", String(found.client_id), outcome === "forged"); // unsigned: neither
     if (outcome === "refused" || outcome === "forged") return refused();
     if (outcome === "reply") kickEngine(); // a reply resumes or stops runs within the minute
     noteWebhook("twilio", "app", false); // handled: the app's own success return clears its streak (R2-1)
     return twiml();
   } catch (error) {
-    console.error("twilio inbound failed", { code: failureCode(error), clientId });
-    return new Response(null, { status: 500, headers: { "Cache-Control": "no-store" } });
+    const code = failureCode(error);
+    console.error("twilio inbound failed", { code, clientId });
+    return failedInside(code, failure);
   }
 }
 

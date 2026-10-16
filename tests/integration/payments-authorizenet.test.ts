@@ -12,7 +12,7 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
 
 import { GET as payGet, POST as payPost } from "@/app/(public)/pay/[token]/route";
-import { POST as hook } from "@/app/api/hooks/authorizenet/[connectionId]/route";
+import { POST as hook } from "@/app/api/hooks/authorizenet/[hookKey]/route";
 import { connectAuthorizeNet, disconnectProvider } from "@/lib/actions/connections";
 import { invoiceFee, sendInvoice } from "@/lib/actions/payments";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
@@ -50,13 +50,13 @@ const connect = (clientId: number, account: Pick<MockAnetAccount, "loginId" | "t
   return connectAuthorizeNet({ client_id: clientId, api_login_id: account.loginId, transaction_key: account.transactionKey, signature_key: account.signatureKey });
 };
 const connectionOf = async (clientId: number) =>
-  (await admin.from("connections").select("id, status, account_ref, last_error_code, vault_secret_name").eq("client_id", clientId).eq("provider", "authorize_net").maybeSingle()).data;
+  (await admin.from("connections").select("id, status, account_ref, last_error_code, vault_secret_name, hook_key").eq("client_id", clientId).eq("provider", "authorize_net").maybeSingle()).data;
 async function shop(name: string, pack: string | null = null) {
   const c = await client(name, pack);
   const account = anet.addAccount();
   expect(await connect(c, account)).toEqual({ ok: true, data: { webhook: null, madeDefault: true } }); // review M1: the answer says it switched
   const connection = (await connectionOf(c))!;
-  return { c, account, connectionId: connection.id, ctx: { clientId: c, db: scopedDb(admin, c) } };
+  return { c, account, connectionId: connection.id, hookKey: connection.hook_key!, ctx: { clientId: c, db: scopedDb(admin, c) } };
 }
 // An open invoice on Authorize.net for our reference (as a link step or a send keeps it), its /pay/ token, and its row.
 async function payable(s: Awaited<ReturnType<typeof shop>>, cents: number, key = `run:${randomUUID()}:n_link:1`, contactId: number | null = null, dealId: number | null = null) {
@@ -89,8 +89,9 @@ async function plainDeal(clientId: number, contactId: number) {
 }
 const alertsOf = async (clientId: number) => ok(await admin.from("notifications").select("user_id, text, link").eq("client_id", clientId).order("id"), "read the alerts");
 const tasksOf = async (clientId: number) => ok(await admin.from("tasks").select("title, contact_id").eq("client_id", clientId).order("id"), "read the tasks");
-const deliver = (connectionId: number | string, n: { raw: string; headers: Record<string, string> }) =>
-  hook(new Request(`${APP}/api/hooks/authorizenet/${connectionId}`, { method: "POST", headers: n.headers, body: n.raw }), { params: Promise.resolve({ connectionId: String(connectionId) }) });
+// Task 92 (C06): the address names the connection's random key, never its number
+const deliver = (hookKey: string, n: { raw: string; headers: Record<string, string> }) =>
+  hook(new Request(`${APP}/api/hooks/authorizenet/${hookKey}`, { method: "POST", headers: n.headers, body: n.raw }), { params: Promise.resolve({ hookKey }) });
 const pageOf = async (token: string, method: "GET" | "POST" = "GET", query = "") => {
   const request = new Request(`${APP}/pay/${token}${query}`, { method });
   const response = await (method === "GET" ? payGet : payPost)(request, { params: Promise.resolve({ token }) });
@@ -136,7 +137,8 @@ test("connecting Authorize.net checks the keys, keeps them in Vault only, makes 
   const { data: secret } = await admin.rpc("connection_secret_read", { p_client_id: s.c, p_name: `conn_authorize_net_${s.c}` });
   expect(JSON.parse(secret!)).toEqual({ transactionKey: s.account.transactionKey, signatureKey: s.account.signatureKey });
   expect(JSON.stringify(await admin.from("connections").select("*").eq("client_id", s.c))).not.toContain(s.account.transactionKey);
-  expect(s.account.webhooks).toEqual([{ webhookId: expect.any(String), name: "Trifecta payments", url: `${APP}/api/hooks/authorizenet/${s.connectionId}`, eventTypes: [...ANET_EVENTS], status: "active" }]);
+  expect(s.account.webhooks).toEqual([{ webhookId: expect.any(String), name: "Trifecta payments", url: `${APP}/api/hooks/authorizenet/${s.hookKey}`, eventTypes: [...ANET_EVENTS], status: "active" }]);
+  expect(s.hookKey).toMatch(/^[A-Za-z0-9_-]{32}$/); // Task 92 (C06): 24 random bytes, not the connection's number
   expect(ok(await admin.from("payment_settings").select("default_provider").eq("client_id", s.c).single(), "read the settings").default_provider).toBe("authorize_net");
   expect(apiCalls(s.account).map((r) => r.root)).toEqual(["authenticateTestRequest", "getUnsettledTransactionListRequest"]);
 
@@ -148,12 +150,13 @@ test("connecting Authorize.net checks the keys, keeps them in Vault only, makes 
   expect(ok(await admin.from("payment_settings").select("default_provider").eq("client_id", s.c).single(), "read the settings").default_provider).toBe("authorize_net");
   // already the default: nothing switched, and the answer says nothing about it
   expect(await connect(s.c, s.account)).toEqual({ ok: true, data: { webhook: null, madeDefault: false } });
+  expect((await connectionOf(s.c))!.hook_key).toBe(s.hookKey); // the key is kept on every connect, so the address never changes
 
   // review C6: another account's keys: our webhook leaves the old account (with the old keys) before the new keys are kept
   const other = anet.addAccount();
   expect(await connect(s.c, other)).toEqual({ ok: true, data: { webhook: null, madeDefault: false } });
   expect(s.account.webhooks).toEqual([]);
-  expect(other.webhooks.map((w) => w.url)).toEqual([`${APP}/api/hooks/authorizenet/${s.connectionId}`]);
+  expect(other.webhooks.map((w) => w.url)).toEqual([`${APP}/api/hooks/authorizenet/${s.hookKey}`]);
   expect((await connectionOf(s.c))!.account_ref).toBe(other.loginId);
 });
 
@@ -172,7 +175,7 @@ test("wrong keys, a Transaction Details switch that is off, a refused webhook an
   anet.failRest.push({ status: 500 });
   const made = await connect(c, account);
   const connection = (await connectionOf(c))!;
-  expect(made).toEqual({ ok: true, data: { webhook: `${APP}/api/hooks/authorizenet/${connection.id}`, madeDefault: true } }); // the address to add by hand
+  expect(made).toEqual({ ok: true, data: { webhook: `${APP}/api/hooks/authorizenet/${connection.hook_key}`, madeDefault: true } }); // the address to add by hand
   expect(connection.status).toBe("connected");
 });
 
@@ -282,12 +285,13 @@ test("a signed payment is re-fetched, recorded once on our own reference, and pa
   const link = await payable(s, 40_000, undefined, ana, deal);
   const tx = anet.pay(s.account, link.providerInvoiceId, 40_000);
   const note = anet.notify(s.account, `${P}authcapture.created`, tx.transId);
-  // a wrong signature, an unknown connection: refused, nothing written
-  expect((await deliver(s.connectionId, { ...note, headers: { ...note.headers, "x-anet-signature": `sha512=${"0".repeat(128)}` } })).status).toBe(401);
-  expect((await deliver(999_999_999, note)).status).toBe(404);
+  // a wrong signature is refused; an unknown address gets the one answer (Task 92: 200) and nothing is written
+  expect((await deliver(s.hookKey, { ...note, headers: { ...note.headers, "x-anet-signature": `sha512=${"0".repeat(128)}` } })).status).toBe(401);
+  expect((await deliver("999999999", note)).status).toBe(200);
+  expect((await deliver(String(s.connectionId), note)).status).toBe(200); // Task 92 (C06): the old numbered address reaches nothing
   expect(await paymentsOf(s.c)).toEqual([]);
 
-  expect((await deliver(s.connectionId, note)).status).toBe(200);
+  expect((await deliver(s.hookKey, note)).status).toBe(200);
   expect(await paymentsOf(s.c)).toEqual([{ provider_payment_id: tx.transId, amount_cents: 40_000, refunded_cents: 0, status: "succeeded", failure_code: null }]);
   expect(await invoiceRow(link.id)).toEqual({ status: "paid", amount_paid_cents: 40_000 });
   expect(fx.automationEventRows({ id: s.c }).map((e) => e.kind)).toEqual(expect.arrayContaining(["payment.received", "invoice.paid"]));
@@ -298,23 +302,23 @@ test("a signed payment is re-fetched, recorded once on our own reference, and pa
   expect(lines[1]!.body).toMatchObject({ text: "Payment received: $400.00 (Authorize.net)" });
   // the same notification again: applied once, no second re-fetch
   const fetched = apiCalls(s.account, "getTransactionDetailsRequest").length;
-  expect((await deliver(s.connectionId, note)).status).toBe(200);
+  expect((await deliver(s.hookKey, note)).status).toBe(200);
   expect(apiCalls(s.account, "getTransactionDetailsRequest").length).toBe(fetched);
   // the paid page says so
   expect((await pageOf(link.token)).html).toContain("This is paid.");
 
   // the client's other sales (another reference) and events we do not act on: 200, nothing written
   const other = anet.pay(s.account, "TOTHERSALE0000000000", 9_000);
-  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}authcapture.created`, other.transId))).status).toBe(200);
-  expect((await deliver(s.connectionId, anet.notify(s.account, "net.authorize.customer.created", "123"))).status).toBe(200);
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}authcapture.created`, other.transId))).status).toBe(200);
+  expect((await deliver(s.hookKey, anet.notify(s.account, "net.authorize.customer.created", "123"))).status).toBe(200);
   expect(await paymentsOf(s.c)).toHaveLength(1);
   // a re-fetch that fails answers 500, so Authorize.net sends it again, and it is recorded then
   const later = await payable(s, 5_000);
   const retried = anet.pay(s.account, later.providerInvoiceId, 5_000);
   const retriedNote = anet.notify(s.account, `${P}authcapture.created`, retried.transId);
   anet.failNext.push({ status: 503 });
-  expect((await deliver(s.connectionId, retriedNote)).status).toBe(500);
-  expect((await deliver(s.connectionId, retriedNote)).status).toBe(200);
+  expect((await deliver(s.hookKey, retriedNote)).status).toBe(500);
+  expect((await deliver(s.hookKey, retriedNote)).status).toBe(200);
   expect(await invoiceRow(later.id)).toEqual({ status: "paid", amount_paid_cents: 5_000 });
 });
 
@@ -322,19 +326,25 @@ test("a signed payment is re-fetched, recorded once on our own reference, and pa
 // that cannot be read is answered 200 (a non-200 burns Authorize.net's retries), with a code in the log.
 test("a missing or misshapen signature is refused before any Vault read; a signed body we cannot read is answered 200", async () => {
   const c = await client("Anet no keys");
-  // a connection whose keys are not readable: reading them would fail (500), so a 401 proves nothing was read
-  const pending = ok(await admin.from("connections").insert({ client_id: c, provider: "authorize_net", status: "pending" }).select("id").single(), "add the connection").id;
+  superuserExec("delete from private.webhook_health where provider = 'authorize_net'");
+  // a connection whose keys are not in Vault: a 401 for a misshapen header proves nothing was read; the right shape reads them and,
+  // finding none, gets the one answer of an unknown address (Task 92, C05: 200 with nothing written, never a 500 counted under "app")
+  const keyless = randomBytes(24).toString("base64url");
+  ok(await admin.from("connections").insert({ client_id: c, provider: "authorize_net", status: "connected", account_ref: "gone", vault_secret_name: `conn_authorize_net_${c}`, hook_key: keyless }).select("id"), "add the connection");
   const raw = JSON.stringify({ notificationId: randomUUID(), eventType: `${P}authcapture.created`, payload: { id: "1" } });
-  const post = (headers: Record<string, string>, body = raw) => deliver(pending, { raw: body, headers: { "content-type": "application/json", ...headers } });
+  const post = (headers: Record<string, string>, key = keyless) => deliver(key, { raw, headers: { "content-type": "application/json", ...headers } });
+  const shaped = { "x-anet-signature": `sha512=${"0".repeat(128)}` };
   expect((await post({})).status).toBe(401);
   expect((await post({ "x-anet-signature": "sha512=abc" })).status).toBe(401);
   expect((await post({ "x-anet-signature": "0".repeat(128) })).status).toBe(401);
-  expect((await post({ "x-anet-signature": `sha512=${"0".repeat(128)}` })).status).toBe(500); // the right shape: only then is the key read
+  expect((await post(shaped)).status).toBe(200); // the right shape: only then is the key read
+  expect(await webhookFailures("authorize_net", "app")).toBe(0);
+  expect(await webhookFailures("authorize_net", String(c))).toBe(0);
 
   const s = await shop("Anet unreadable");
   const signed = (body: string) => ({ raw: body, headers: { "content-type": "application/json", "x-anet-signature": `sha512=${createHmac("sha512", s.account.signatureKey).update(body).digest("hex")}` } });
-  expect((await deliver(s.connectionId, signed("not json at all"))).status).toBe(200);
-  expect((await deliver(s.connectionId, signed(JSON.stringify({ notificationId: "not an id!", eventType: `${P}authcapture.created` })))).status).toBe(200);
+  expect((await deliver(s.hookKey, signed("not json at all"))).status).toBe(200);
+  expect((await deliver(s.hookKey, signed(JSON.stringify({ notificationId: "not an id!", eventType: `${P}authcapture.created` })))).status).toBe(200);
   expect(JSON.stringify(logged)).toContain("ANET_EVENT_UNREADABLE");
   expect(await paymentsOf(s.c)).toEqual([]);
 });
@@ -349,15 +359,16 @@ test("health: only a failed check with the client's own Signature Key counts as 
   const note = anet.notify(s.account, "net.authorize.customer.created", "123");
   const forged = { ...note, headers: { ...note.headers, "x-anet-signature": `sha512=${"0".repeat(128)}` } };
   // never counted: no signature, a misshapen one, an unknown connection
-  expect((await deliver(s.connectionId, { ...note, headers: { "content-type": "application/json" } })).status).toBe(401);
-  expect((await deliver(s.connectionId, { ...note, headers: { ...note.headers, "x-anet-signature": "sha512=abc" } })).status).toBe(401);
-  expect((await deliver(999_999_999, forged)).status).toBe(404);
+  expect((await deliver(s.hookKey, { ...note, headers: { "content-type": "application/json" } })).status).toBe(401);
+  expect((await deliver(s.hookKey, { ...note, headers: { ...note.headers, "x-anet-signature": "sha512=abc" } })).status).toBe(401);
+  expect((await deliver("A".repeat(32), forged)).status).toBe(200);
+  expect((await deliver(String(s.connectionId), forged)).status).toBe(200); // Task 92 (C06): the number alone reaches nothing
   expect(await webhookFailures("authorize_net", account)).toBe(0);
   // a well-shaped signature that fails the client's own key: counted for that client
-  for (let i = 0; i < 3; i++) expect((await deliver(s.connectionId, forged)).status).toBe(401);
+  for (let i = 0; i < 3; i++) expect((await deliver(s.hookKey, forged)).status).toBe(401);
   expect(await webhookFailures("authorize_net", account, 3)).toBe(3);
   // a correctly signed delivery clears it
-  expect((await deliver(s.connectionId, note)).status).toBe(200);
+  expect((await deliver(s.hookKey, note)).status).toBe(200);
   expect(await webhookFailures("authorize_net", account, 0)).toBe(0);
 
   // inside the app: a re-fetch that fails answers 500 and counts under "app"; the redelivery's 200 clears it
@@ -365,12 +376,107 @@ test("health: only a failed check with the client's own Signature Key counts as 
   const retried = anet.pay(s.account, later.providerInvoiceId, 5_000);
   const retriedNote = anet.notify(s.account, `${P}authcapture.created`, retried.transId);
   anet.failNext.push({ status: 503 });
-  expect((await deliver(s.connectionId, retriedNote)).status).toBe(500);
+  expect((await deliver(s.hookKey, retriedNote)).status).toBe(500);
   expect(await webhookFailures("authorize_net", "app", 1)).toBe(1);
   expect(await webhookFailures("authorize_net", account)).toBe(0); // the client's signature was good
-  expect((await deliver(s.connectionId, retriedNote)).status).toBe(200);
+  expect((await deliver(s.hookKey, retriedNote)).status).toBe(200);
+  expect(await webhookFailures("authorize_net", "app", 0)).toBe(0);
+
+  // Task 92 (C07, R2-1): an anonymous 200 (a client in Deleted answers before any signature) never clears the "app" streak
+  const third = await payable(s, 1_000);
+  const thirdNote = anet.notify(s.account, `${P}authcapture.created`, anet.pay(s.account, third.providerInvoiceId, 1_000).transId);
+  anet.failNext.push({ status: 503 });
+  expect((await deliver(s.hookKey, thirdNote)).status).toBe(500);
+  expect(await webhookFailures("authorize_net", "app", 1)).toBe(1);
+  const gone = await shop("Anet health deleted");
+  ok(await admin.from("clients").update({ deleted_at: new Date().toISOString() }).eq("id", gone.c).select("id"), "move the client to Deleted");
+  expect((await deliver(gone.hookKey, { raw: "{}", headers: { "content-type": "application/json" } })).status).toBe(200);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(await webhookFailures("authorize_net", "app")).toBe(1);
+  expect((await deliver(s.hookKey, thirdNote)).status).toBe(200); // the client's own signed delivery clears it
   expect(await webhookFailures("authorize_net", "app", 0)).toBe(0);
   superuserExec("delete from private.webhook_health where provider = 'authorize_net'");
+});
+
+// Task 92 (no oracle; C05): every address that reaches no live connection gets one answer, whatever the post holds: 200 (what a client in
+// Deleted must get, EN100), no body, nothing read, written or counted, and the "app" streak neither raised nor cleared. That is a key of
+// the wrong shape (an old numbered address too), an unknown key, a connect still in progress (pending), a connection with no keys, and a
+// client in Deleted.
+test("one answer for an unknown, pending, keyless or deleted connection's address", async () => {
+  superuserExec("delete from private.webhook_health where provider = 'authorize_net'");
+  superuserExec("insert into private.webhook_health (provider, account, failures_in_row) values ('authorize_net', 'app', 1)");
+  const live = await shop("Anet one answer");
+  const pending = await client("Anet one answer pending");
+  const pendingKey = randomBytes(24).toString("base64url");
+  ok(await admin.from("connections").insert({ client_id: pending, provider: "authorize_net", status: "pending", vault_secret_name: `conn_authorize_net_${pending}`, hook_key: pendingKey }).select("id"), "add the pending connection");
+  const keyless = await client("Anet one answer keyless");
+  const keylessKey = randomBytes(24).toString("base64url");
+  ok(await admin.from("connections").insert({ client_id: keyless, provider: "authorize_net", status: "connected", account_ref: "gone", hook_key: keylessKey }).select("id"), "add the keyless connection");
+  const gone = await shop("Anet one answer deleted");
+  const inv = await payable(gone, 2_000);
+  const signed = anet.notify(gone.account, `${P}authcapture.created`, anet.pay(gone.account, inv.providerInvoiceId, 2_000).transId);
+  ok(await admin.from("clients").update({ deleted_at: new Date().toISOString() }).eq("id", gone.c).select("id"), "move the client to Deleted");
+  const forged = { ...signed, headers: { ...signed.headers, "x-anet-signature": `sha512=${"0".repeat(128)}` } };
+  const unsigned = { ...signed, headers: { "content-type": "application/json" } };
+  const asked = anet.requests.length;
+  for (const key of ["abc", String(live.connectionId), randomBytes(24).toString("base64url"), pendingKey, keylessKey, gone.hookKey]) {
+    for (const note of [signed, forged, unsigned]) {
+      const answer = await deliver(key, note);
+      expect([answer.status, await answer.text(), answer.headers.get("cache-control")], key).toEqual([200, "", "no-store"]);
+    }
+  }
+  expect(anet.requests.length).toBe(asked); // nothing re-fetched
+  expect(await paymentsOf(gone.c)).toEqual([]);
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(await webhookFailures("authorize_net", "app")).toBe(1);
+  for (const c of [pending, keyless, gone.c]) expect(await webhookFailures("authorize_net", String(c))).toBe(0);
+  superuserExec("delete from private.webhook_health where provider = 'authorize_net'");
+});
+
+// Task 92 (C06): a connection made before Task 92 has no key, and its webhook is at the numbered address. Connecting again gives it a key,
+// makes the webhook at the new address and removes the numbered one; Disconnect of such a connection removes the numbered one.
+test("connecting again moves a connection made before Task 92 from its numbered address to a random key", async () => {
+  const s = await shop("Anet numbered");
+  ok(await admin.from("connections").update({ hook_key: null }).eq("id", s.connectionId).select("id"), "drop the key");
+  s.account.webhooks[0]!.url = `${APP}/api/hooks/authorizenet/${s.connectionId}`;
+  expect(await connect(s.c, s.account)).toEqual({ ok: true, data: { webhook: null, madeDefault: false } });
+  const key = (await connectionOf(s.c))!.hook_key!;
+  expect(key).toMatch(/^[A-Za-z0-9_-]{32}$/);
+  expect(s.account.webhooks.map((w) => w.url)).toEqual([`${APP}/api/hooks/authorizenet/${key}`]);
+
+  const old = await shop("Anet numbered disconnect");
+  ok(await admin.from("connections").update({ hook_key: null }).eq("id", old.connectionId).select("id"), "drop the key");
+  old.account.webhooks[0]!.url = `${APP}/api/hooks/authorizenet/${old.connectionId}`;
+  session.client = owner.client;
+  expect(await disconnectProvider({ client_id: old.c, provider: "authorize_net" })).toEqual({ ok: true, data: { message: authorizeNetCard.afterDisconnect } });
+  expect(old.account.webhooks).toEqual([]);
+});
+
+// Task 92 (C81, Task 48 review M4): a failure every retry repeats (SQLSTATE class 22 or 23) answers 200, so Authorize.net does not burn
+// its retries and switch the webhook off; it is logged by its code and counts under "app". Contention still answers 500.
+test("a delivery that fails the same way on every retry answers 200 with a logged code, and still counts as failed inside", async () => {
+  const s = await shop("Anet settled failure");
+  superuserExec("delete from private.webhook_health where provider = 'authorize_net'");
+  const fn = `test_anet_fail_${s.c}`;
+  // one statement per call (superuserExec); the trigger fails this client's payment writes with `state`
+  const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
+  fail("40001");
+  superuserExec(`create trigger ${fn} before insert on public.payments for each row when (new.client_id = ${s.c}) execute function public.${fn}()`);
+  try {
+    const inv = await payable(s, 4_000);
+    const note = anet.notify(s.account, `${P}authcapture.created`, anet.pay(s.account, inv.providerInvoiceId, 4_000).transId);
+    expect((await deliver(s.hookKey, note)).status).toBe(500); // contention: Authorize.net tries again
+    expect(await webhookFailures("authorize_net", "app", 1)).toBe(1);
+    fail("23514");
+    expect((await deliver(s.hookKey, note)).status).toBe(200);
+    expect(await webhookFailures("authorize_net", "app", 2)).toBe(2);
+    expect(JSON.stringify(logged)).toContain("DB_23514");
+    expect(await paymentsOf(s.c)).toEqual([]);
+  } finally {
+    superuserExec(`drop trigger if exists ${fn} on public.payments`);
+    superuserExec(`drop function if exists public.${fn}()`);
+    superuserExec("delete from private.webhook_health where provider = 'authorize_net'");
+  }
 });
 
 // Review C1, C2 (Ruling EN193): money that lands where nobody expects it gives the owners and admins one alert each and one task.
@@ -379,12 +485,12 @@ test("a payment above the amount due, or on a void invoice, gives the owners one
   const ana = await contact(s.c);
   const over = await payable(s, 10_000, undefined, ana);
   const first = anet.pay(s.account, over.providerInvoiceId, 10_000);
-  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}authcapture.created`, first.transId))).status).toBe(200);
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}authcapture.created`, first.transId))).status).toBe(200);
   expect(await tasksOf(s.c)).toEqual([]); // paid exactly: nothing to say
   const second = anet.pay(s.account, over.providerInvoiceId, 10_000); // paid again from another tab
-  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}authcapture.created`, second.transId))).status).toBe(200);
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}authcapture.created`, second.transId))).status).toBe(200);
   const third = anet.pay(s.account, over.providerInvoiceId, 10_000);
-  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}authcapture.created`, third.transId))).status).toBe(200);
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}authcapture.created`, third.transId))).status).toBe(200);
   expect(await invoiceRow(over.id)).toEqual({ status: "paid", amount_paid_cents: 30_000 });
   expect(await tasksOf(s.c)).toEqual([{ title: `Payment above the amount due on ${over.number}`, contact_id: ana }]);
   const ownerAlerts = (await alertsOf(s.c)).filter((a) => a.user_id === owner.id);
@@ -394,7 +500,7 @@ test("a payment above the amount due, or on a void invoice, gives the owners one
   ok(await admin.from("invoices").update({ status: "void" }).eq("id", voided.id).select("id"), "void it");
   const late = anet.pay(s.account, voided.providerInvoiceId, 8_000); // a hosted page opened before the void
   const note = anet.notify(s.account, `${P}authcapture.created`, late.transId);
-  expect((await deliver(s.connectionId, note)).status).toBe(200);
+  expect((await deliver(s.hookKey, note)).status).toBe(200);
   expect((await paymentsOf(s.c)).find((p) => p.provider_payment_id === late.transId)).toMatchObject({ status: "succeeded", amount_cents: 8_000 });
   expect(await invoiceRow(voided.id)).toMatchObject({ status: "void" });
   expect((await tasksOf(s.c)).map((t) => t.title)).toEqual([`Payment above the amount due on ${over.number}`, `Payment received on void invoice ${voided.number}`]);
@@ -406,18 +512,18 @@ test("a held payment waits for review: its approval pays it; a declined review o
   const s = await shop("Anet held");
   const link = await payable(s, 20_000);
   const tx = anet.pay(s.account, link.providerInvoiceId, 20_000, { responseCode: 4, transactionStatus: "FDSPendingReview" });
-  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}authcapture.created`, tx.transId))).status).toBe(200);
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}authcapture.created`, tx.transId))).status).toBe(200);
   expect(await paymentsOf(s.c)).toEqual([]);
   expect(await invoiceRow(link.id)).toEqual({ status: "open", amount_paid_cents: 0 });
   tx.transactionStatus = "capturedPendingSettlement";
-  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}fraud.approved`, tx.transId))).status).toBe(200);
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}fraud.approved`, tx.transId))).status).toBe(200);
   expect(await invoiceRow(link.id)).toEqual({ status: "paid", amount_paid_cents: 20_000 });
 
   const second = await payable(s, 7_000);
   const declinedReview = anet.pay(s.account, second.providerInvoiceId, 7_000, { responseCode: 4, transactionStatus: "declined" });
-  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}fraud.declined`, declinedReview.transId))).status).toBe(200);
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}fraud.declined`, declinedReview.transId))).status).toBe(200);
   const card = anet.pay(s.account, second.providerInvoiceId, 7_000, { responseCode: 2, transactionStatus: "declined" });
-  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}authcapture.created`, card.transId))).status).toBe(200);
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}authcapture.created`, card.transId))).status).toBe(200);
   expect((await paymentsOf(s.c)).filter((p) => p.status === "failed")).toEqual([
     { provider_payment_id: declinedReview.transId, amount_cents: 7_000, refunded_cents: 0, status: "failed", failure_code: "ANET_DECLINED" },
     { provider_payment_id: card.transId, amount_cents: 7_000, refunded_cents: 0, status: "failed", failure_code: "ANET_DECLINED" },
@@ -430,7 +536,7 @@ test("a refund is a void before settlement (whole amount only) and a refund afte
   // before settlement: a void of the whole amount; a part of it is refused and nothing is sent
   const a = await payable(s, 30_000);
   const txA = anet.pay(s.account, a.providerInvoiceId, 30_000);
-  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}authcapture.created`, txA.transId))).status).toBe(200);
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}authcapture.created`, txA.transId))).status).toBe(200);
   await expect(authorizeNetProvider.refund!(s.ctx, txA.transId, 10_000, "run:1:n_refund:1")).rejects.toMatchObject({ code: "ANET_PARTIAL_BEFORE_SETTLEMENT", status: 400 });
   expect(apiCalls(s.account, "createTransactionRequest")).toHaveLength(0);
   await authorizeNetProvider.refund!(s.ctx, txA.transId, 30_000, "run:1:n_refund:2");
@@ -438,13 +544,13 @@ test("a refund is a void before settlement (whole amount only) and a refund afte
   expect(apiCalls(s.account, "createTransactionRequest").map((r) => (r.body as { createTransactionRequest: { transactionRequest: unknown } }).createTransactionRequest.transactionRequest)).toEqual([
     { transactionType: "voidTransaction", refTransId: txA.transId },
   ]);
-  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}void.created`, txA.transId))).status).toBe(200);
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}void.created`, txA.transId))).status).toBe(200);
   expect((await paymentsOf(s.c))[0]).toMatchObject({ refunded_cents: 30_000, status: "refunded" });
 
   // after settlement: a refund with the last four digits and XXXX, partial allowed
   const b = await payable(s, 50_000);
   const txB = anet.pay(s.account, b.providerInvoiceId, 50_000);
-  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}authcapture.created`, txB.transId))).status).toBe(200);
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}authcapture.created`, txB.transId))).status).toBe(200);
   txB.transactionStatus = "settledSuccessfully";
   await authorizeNetProvider.refund!(s.ctx, txB.transId, 20_000, "run:2:n_refund:1");
   const sent = apiCalls(s.account, "createTransactionRequest").at(-1)!.body as { createTransactionRequest: Record<string, unknown> };
@@ -452,8 +558,8 @@ test("a refund is a void before settlement (whole amount only) and a refund afte
   expect(sent.createTransactionRequest.transactionRequest).toEqual({ transactionType: "refundTransaction", amount: "200.00", payment: { creditCard: { cardNumber: "1111", expirationDate: "XXXX" } }, refTransId: txB.transId });
   const refundTx = [...s.account.transactions.values()].find((t) => t.refTransId === txB.transId)!;
   const refundNote = anet.notify(s.account, `${P}refund.created`, refundTx.transId);
-  expect((await deliver(s.connectionId, refundNote)).status).toBe(200);
-  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}refund.created`, refundTx.transId))).status).toBe(200); // another notification of the same refund
+  expect((await deliver(s.hookKey, refundNote)).status).toBe(200);
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}refund.created`, refundTx.transId))).status).toBe(200); // another notification of the same refund
   expect((await paymentsOf(s.c)).find((p) => p.provider_payment_id === txB.transId)).toMatchObject({ refunded_cents: 20_000, status: "partially_refunded" });
   expect(fx.automationEventRows({ id: s.c }).filter((e) => e.kind === "payment.refunded").length).toBeGreaterThanOrEqual(2);
 
@@ -483,7 +589,7 @@ test("a funding fee invoiced on Authorize.net is sent with its /i/ link, paid th
   expect(inv).toMatchObject({ provider: "authorize_net", provider_invoice_id: anetRef(s.c, `invoice:${s.c}:${made.data.id}`), status: "open" });
   expect(inv.hosted_url).toMatch(new RegExp(`^${APP}/pay/`));
   const tx = anet.pay(s.account, inv.provider_invoice_id!, 100_000);
-  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}authcapture.created`, tx.transId))).status).toBe(200);
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}authcapture.created`, tx.transId))).status).toBe(200);
   expect(ok(await admin.from("deal_fees").select("status, paid_cents").eq("id", fee).single(), "read the fee")).toEqual({ status: "paid", paid_cents: 100_000 });
 });
 
@@ -512,7 +618,7 @@ test("the invoice chaser runs end to end with Authorize.net as the default: the 
   expect(ok(await admin.rpc("invoice_view", { p_token: page!, p_record: false }), "read the page")).toMatchObject({ pay_url: link.url });
 
   const tx = anet.pay(s.account, link.providerInvoiceId, 50_000);
-  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}authcapture.created`, tx.transId))).status).toBe(200);
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}authcapture.created`, tx.transId))).status).toBe(200);
   for (let i = 0; i < 100 && fx.pendingEvents() > 0; i++) ok(await admin.rpc("engine_match_events", { p_limit: 50 }), "match the events");
   for (let i = 0; i < 3; i++) await tick({ providers: { email: email.sender }, log: quiet });
   const [run] = ok(await admin.from("enrollments").select("status").eq("workflow_id", workflowId), "read the run");
@@ -528,7 +634,7 @@ test("Disconnect deletes the keys and removes our webhook; a payment step then h
   const { data: secret } = await admin.rpc("connection_secret_read", { p_client_id: s.c, p_name: `conn_authorize_net_${s.c}` });
   expect(secret).toBeNull();
   expect(s.account.webhooks).toEqual([]);
-  // a notification to the old address: no connection there any more
+  // a notification to the old address: no connection there any more, so the one answer of an unknown address (Task 92: 200)
   const tx = anet.pay(s.account, "T0000000000000000000", 1_000);
-  expect((await deliver(s.connectionId, anet.notify(s.account, `${P}authcapture.created`, tx.transId))).status).toBe(404);
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}authcapture.created`, tx.transId))).status).toBe(200);
 });

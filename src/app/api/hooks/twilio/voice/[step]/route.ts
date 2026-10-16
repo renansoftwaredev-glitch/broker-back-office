@@ -5,15 +5,17 @@ import { twilioCredentials } from "@/lib/connectors/twilio/client";
 import { twilioSignatureMatches } from "@/lib/connectors/twilio/signature";
 import { defaultGreeting, FALLBACK_WORDS, HANG_UP, NOT_TAKING_CALLS, sayOnly, twiml, VOICE_STEPS, type VoiceStep, voiceAnswer, voicemailTwiml, voiceStepUrl, voiceUrls } from "@/lib/connectors/twilio/voice";
 import type { Json } from "@/lib/database.types";
-import { noteWebhook, watched } from "@/lib/monitoring/webhooks";
+import { failedInside, noteWebhook, watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 
 // A call to one of a client's numbers (engine Task 83): POST /api/hooks/twilio/voice/<step>, form-encoded, from the client's own Twilio
-// account (saveNumberCalls points the number here). The called number (To) names the client; one Trifecta does not manage (or, for a new
-// call, one with calls switched off) is refused 403. The form's AccountSid must be that client's account and X-Twilio-Signature the HMAC of
-// this address and every field under that client's own Auth Token, else 403 and nothing written (task-83-verify.md row 61). Then:
+// account (saveNumberCalls points the number here). The called number (To) names the client. Task 92 (no oracle): a number Trifecta does
+// not manage (or, for a new call, one with calls switched off), a call no step recorded, a client with no Twilio account or no saved token,
+// and a client in Deleted (EN100) all get one plain answer, whatever the request holds: "not taking calls" for a new call, an empty TwiML
+// for any other step, nothing written or counted. Otherwise the form's AccountSid must be that client's account and X-Twilio-Signature the
+// HMAC of this address and every field under that client's own Auth Token, else 403 and nothing written (task-83-verify.md row 61). Then:
 //   in        the caller's contact is found or made (source "Phone call"; a withheld number makes none), the call row, and the answer:
 //             the forward numbers ring, or the voicemail at once
 //   after     the Dial ended: completed is answered (a forward phone's own voicemail too, row 10); else unanswered and the voicemail
@@ -24,8 +26,9 @@ import { failureCode } from "@/lib/sync/worker";
 //   fallback  the number's fallback when `in` fails (EN145): a plain apology, nothing read or written
 // The recording callback has no To (verify row 27) and a leg's To is the forward phone, so those two find the client by the call instead:
 // the one Twilio call row with that CallSid (recording) or ParentCallSid (leg), which `in` made (review C1); the same AccountSid and
-// signature checks follow. Callbacks come in any order and some never come (EN144): call_record builds one row by CallSid from whichever arrives. A client in
-// Deleted gets a plain "not taking calls" and nothing is written (EN100). Every answer is TwiML well inside Twilio's 15 seconds (row 62).
+// signature checks follow. Callbacks come in any order and some never come (EN144): call_record builds one row by CallSid from whichever
+// arrives. Every answer is TwiML well inside Twilio's 15 seconds (row 62). A failure that every try repeats (C81: SQLSTATE class 22 or 23)
+// answers 200 with the fallback's own words (what a 500 makes Twilio fetch); any other answers 500.
 // Outside the proxy's session check (src/proxy.ts): the signature guards it. Logs hold codes and ids only: never a number, a recording
 // address or a token.
 export const maxDuration = 20;
@@ -37,6 +40,8 @@ const RECORDING = /^RE[0-9a-f]{32}$/;
 const ENDED = new Set(["completed", "busy", "no-answer", "failed", "canceled"]);
 const xml = (body: string) => new Response(body, { status: 200, headers: { "Content-Type": "text/xml", "Cache-Control": "no-store" } });
 const refused = () => new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
+// Task 92: the one answer for a number, call or client that is not live (see above)
+const plain = (step: VoiceStep) => xml(step === "in" ? sayOnly(NOT_TAKING_CALLS) : twiml(""));
 const seconds = (value: string | undefined) => (value !== undefined && /^[0-9]{1,6}$/.test(value) ? Number(value) : undefined);
 
 // The steps whose request does not name the called number, and the parameter that names the call `in` recorded
@@ -86,23 +91,26 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
         .limit(2);
       if (error) throw new DbError("find the number", error.code);
       owner = number = (found as NumberRow[] | null)?.length === 1 ? (found as NumberRow[])[0]! : null;
-      if (step === "in" && !number?.voice_on) return refused();
+      if (step === "in" && !number?.voice_on) return plain(step);
     }
-    if (!owner?.clients) return refused();
-    if (owner.clients.deleted_at !== null) return xml(step === "in" ? sayOnly(NOT_TAKING_CALLS) : twiml("")); // EN100: nothing written
+    if (!owner?.clients || owner.clients.deleted_at !== null) return plain(step); // EN100: nothing written for a client in Deleted
     const business = owner.clients.name;
     clientId = owner.client_id;
     const db = scopedDb(admin, owner.client_id);
 
-    const settings = await db.select("messaging_settings", "twilio_account_sid").maybeSingle();
-    if (settings.error) throw new DbError("read the Twilio account", settings.error.code);
+    const [settings, connection] = await Promise.all([
+      db.select("messaging_settings", "twilio_account_sid").maybeSingle(),
+      db.select("connections", "vault_secret_name").eq("provider", "twilio").maybeSingle(),
+    ]);
+    for (const result of [settings, connection]) if (result.error) throw new DbError("read the Twilio account", result.error.code);
     const account = (settings.data as { twilio_account_sid: string | null } | null)?.twilio_account_sid;
-    if (!account || account !== params.AccountSid) return refused();
+    if (!account || !(connection.data as { vault_secret_name: string | null } | null)?.vault_secret_name) return plain(step);
+    if (account !== params.AccountSid) return refused();
     let token: string;
     try {
       token = (await twilioCredentials(db, { connected: false })).auth.authToken; // an invalid connection still takes its calls
     } catch (failure) {
-      if (failure instanceof ProviderError && failure.code === "TWILIO_NOT_CONNECTED") return refused();
+      if (failure instanceof ProviderError && failure.code === "TWILIO_NOT_CONNECTED") return plain(step); // the token is gone from Vault
       throw failure;
     }
     const signature = request.headers.get("x-twilio-signature");
@@ -164,8 +172,11 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
     if (answer.status === 200) noteWebhook("twilio", "app", false);
     return answer;
   } catch (failure) {
-    console.error("twilio voice failed", { code: failureCode(failure), clientId, step });
-    return new Response(null, { status: 500, headers: { "Cache-Control": "no-store" } });
+    const code = failureCode(failure);
+    console.error("twilio voice failed", { code, clientId, step });
+    return failedInside(code, (status) =>
+      status === 200 ? xml(step === "in" || step === "after" ? sayOnly(FALLBACK_WORDS) : twiml("")) : new Response(null, { status, headers: { "Cache-Control": "no-store" } }),
+    );
   }
 }
 

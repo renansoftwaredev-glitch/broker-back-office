@@ -91,11 +91,11 @@ export async function checkKeys(creds: AnetCredentials): Promise<void> {
 
 // ---------------------------------------------------------------- the client's connection
 
-type Connection = { id: number; status: string; account_ref: string | null; vault_secret_name: string | null; last_error_code: string | null };
+type Connection = { id: number; status: string; account_ref: string | null; vault_secret_name: string | null; last_error_code: string | null; hook_key: string | null };
 
 /** The client's Authorize.net connection row, or null. */
 export async function anetConnection(db: ScopedDb): Promise<Connection | null> {
-  const { data, error } = await db.select("connections", "id, status, account_ref, vault_secret_name, last_error_code").eq("provider", "authorize_net").maybeSingle();
+  const { data, error } = await db.select("connections", "id, status, account_ref, vault_secret_name, last_error_code, hook_key").eq("provider", "authorize_net").maybeSingle();
   if (error) throw new DbError("read the Authorize.net connection", error.code);
   return data as Connection | null;
 }
@@ -157,8 +157,14 @@ export async function removeAnetWebhook(creds: AnetCredentials, url: string): Pr
   }
 }
 
-/** The webhook's address for a connection: one per connection, its id in the path (no query string, row 28). */
-export const anetHookUrl = (connectionId: number) => appUrl(`/api/hooks/authorizenet/${connectionId}`);
+/** The webhook's address for a connection: one per connection, its random key in the path (no query string, row 28). */
+// Task 92 (C06): the address names the connection's random key (connections.hook_key, as Calendly's), never its number, so nobody who
+// does not have the address can post to it and count refusals against the client's health
+export const anetHookUrl = (hookKey: string) => appUrl(`/api/hooks/authorizenet/${hookKey}`);
+
+/** Where our webhook is now for a connection: its key's address, or, for one made before Task 92 (no key yet), the old numbered one. */
+// ponytail: the numbered fallback lives until every connection made before Task 92 has connected again (docs/go-live.md 11 (d)); then drop it
+export const anetHookUrlOf = (row: { id: number; hook_key: string | null }) => appUrl(`/api/hooks/authorizenet/${row.hook_key ?? row.id}`);
 
 // ---------------------------------------------------------------- our reference and the pay link
 
@@ -405,7 +411,7 @@ export const authorizeNetProvider: PaymentProvider = {
   async deactivateLink() {},
   refund: (ctx, providerPaymentId, refundCents, key) => refundOnce(ctx, providerPaymentId, refundCents, key),
   // The interface's reader checks the signature only (`secret` is the Signature Key): the payment itself is re-fetched with the client's
-  // keys by the webhook route (api/hooks/authorizenet/[connectionId]), so this answers [] for a signed body and null otherwise.
+  // keys by the webhook route (api/hooks/authorizenet/[hookKey]), so this answers [] for a signed body and null otherwise.
   async parseWebhook(raw, headers, secret) {
     return anetSignatureOk(raw, headers.get("x-anet-signature"), secret) ? [] : null;
   },

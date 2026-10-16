@@ -11,7 +11,7 @@ import { POST as inboundRoute } from "@/app/api/hooks/twilio/inbound/route";
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
-import { Fixture, localAdmin, type Member, ok, webhookFailures } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -365,6 +365,51 @@ test("a client in Deleted records an opt-out and nothing else", async () => {
   expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toEqual([{ id: contactId }]);
   expect(fx.automationEvents({ id: c.clientId }, "message.replied")).toBe(0);
   expect(c.account.messages).toEqual([]); // no confirmation: nothing goes out for a Deleted client
+});
+
+// Task 92 (no oracle): a service whose client has no Twilio account or no saved token, and one of a client in Deleted, answer what a
+// service no client owns gets (an empty TwiML 200), whatever the post holds (no signature, a wrong one, another AccountSid), and count
+// nothing. A client in Deleted still records a signed opt-out (the test above). A token gone from Vault while the client still has its
+// Twilio account (no app path does that: Disconnect clears both) is found only when it is read, after the AccountSid check.
+test("one answer for a service with no Twilio account or token, or of a client in Deleted", async () => {
+  const noAccount = await textingClient("Inbound one answer no account");
+  ok(await admin.from("messaging_settings").update({ twilio_account_sid: null }).eq("client_id", noAccount.clientId).select("client_id"), "drop the account");
+  const noToken = await textingClient("Inbound one answer no token");
+  superuserExec(`delete from vault.secrets where name = 'conn_twilio_${noToken.clientId}'`);
+  const gone = await textingClient("Inbound one answer deleted");
+  ok(await admin.from("clients").update({ deleted_at: new Date().toISOString() }).eq("id", gone.clientId).select("id"), "delete the client");
+  for (const c of [noAccount, noToken, gone]) {
+    await expectTwiml(inbound(c, "STOP", { token: null }));
+    await expectTwiml(inbound(c, "STOP", { token: "0".repeat(32) }));
+    if (c !== noToken) await expectTwiml(inbound(c, "STOP", { extra: { AccountSid: `AC${"1".repeat(32)}` } }));
+    expect(await webhookFailures("twilio", String(c.clientId))).toBe(0);
+    expect(fx.suppressions(c.clientId, PHONE)).toEqual([]);
+    expect(await messages(c.clientId)).toEqual([]);
+  }
+  await expectTwiml(inbound(noAccount, "STOP"));
+  await expectTwiml(inbound(noToken, "STOP"));
+  expect(fx.suppressions(noAccount.clientId, PHONE)).toEqual([]);
+  expect(fx.suppressions(noToken.clientId, PHONE)).toEqual([]);
+});
+
+// Task 92 (C81): a text that fails the same way on every try (SQLSTATE class 22 or 23) answers the empty TwiML 200 with its code logged,
+// and still counts under "app"
+test("a text that fails the same way every time answers the empty TwiML with a logged code", async () => {
+  const c = await textingClient("Inbound settled failure");
+  superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
+  const fn = `test_inbound_fail_${c.clientId}`;
+  superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '23514'; end $f$`);
+  superuserExec(`create trigger ${fn} before insert on public.messages for each row when (new.client_id = ${c.clientId}) execute function public.${fn}()`);
+  try {
+    await expectTwiml(inbound(c, "Is Tuesday ok?"));
+    expect(JSON.stringify(logged)).toContain("DB_23514");
+    expect(await webhookFailures("twilio", "app", 1)).toBe(1);
+    expect(await messages(c.clientId)).toEqual([]);
+  } finally {
+    superuserExec(`drop trigger if exists ${fn} on public.messages`);
+    superuserExec(`drop function if exists public.${fn}()`);
+    superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
+  }
 });
 
 test("an opt-out from an unknown number makes a lead whose record shows the opt-out (review M2)", async () => {

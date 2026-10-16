@@ -10,7 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
 const session = vi.hoisted(() => ({ client: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 
-import { POST } from "@/app/api/hooks/stripe/connect/route";
+import { POST } from "@/app/api/hooks/stripe/connect/[hookKey]/route";
 import { cancelSubscription } from "@/lib/actions/payments";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { STRIPE_API_VERSION } from "@/lib/connectors/stripe/spec";
@@ -26,6 +26,7 @@ import { startStripeMock, type StripeMock } from "./mocks/stripe";
 const admin = localAdmin();
 const APP = "https://app.example.test";
 const SECRET = `whsec_${randomBytes(16).toString("hex")}`;
+const PATH_KEY = randomBytes(24).toString("base64url"); // Task 92 (C06): STRIPE_WEBHOOK_PATH_KEY
 const ZONE = "America/Chicago";
 const DAY = 86_400_000;
 const signer = new Stripe("sk_test_signer_only", { apiVersion: STRIPE_API_VERSION }); // signs test events; makes no request
@@ -43,7 +44,7 @@ const event = (type: string, object: Record<string, unknown>, account: string) =
 });
 const deliver = async (e: object) => {
   const payload = JSON.stringify(e);
-  const res = await POST(new Request(`${APP}/api/hooks/stripe/connect`, { method: "POST", body: payload, headers: { "content-type": "application/json", "stripe-signature": signer.webhooks.generateTestHeaderString({ payload, secret: SECRET }) } }));
+  const res = await POST(new Request(`${APP}/api/hooks/stripe/connect/${PATH_KEY}`, { method: "POST", body: payload, headers: { "content-type": "application/json", "stripe-signature": signer.webhooks.generateTestHeaderString({ payload, secret: SECRET }) } }), { params: Promise.resolve({ hookKey: PATH_KEY }) });
   expect(res.status).toBe(200);
 };
 const today = () => localDate(new Date(), ZONE);
@@ -113,6 +114,7 @@ const waitDays = async (runId: number) => {
 beforeAll(async () => {
   vi.stubEnv("APP_URL", APP);
   vi.stubEnv("STRIPE_CONNECT_WEBHOOK_SECRET", SECRET);
+  vi.stubEnv("STRIPE_WEBHOOK_PATH_KEY", PATH_KEY);
   vi.stubEnv("LINK_TOKEN_SECRET", "integration-subscriptions-link-secret-0123456789");
   stripe = await startStripeMock();
   fx = await Fixture.create(admin);

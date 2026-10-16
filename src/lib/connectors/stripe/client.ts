@@ -4,10 +4,22 @@
 import "server-only";
 import Stripe from "stripe";
 import { ProviderError } from "@/lib/automation/errors";
+import { keyMatches } from "@/lib/automation/webhooks";
 import { testBase } from "@/lib/connectors/test-override";
 import { STRIPE_API_VERSION } from "./spec";
 
 export const stripeConfigured = (): boolean => Boolean(process.env.STRIPE_SECRET_KEY);
+
+/**
+ * Task 92 (C06, merge 89 review M2): both Stripe webhook addresses end in STRIPE_WEBHOOK_PATH_KEY (at least 32 letters, digits, - or _),
+ * so nobody without the address can post a signed-looking body that counts toward "Stripe webhooks failing". null: no usable key set up
+ * (the routes answer 503, as for a missing secret). Otherwise whether `given` is that key, compared in constant time.
+ */
+export function stripePathKeyMatches(given: string): boolean | null {
+  const key = process.env.STRIPE_WEBHOOK_PATH_KEY?.trim() ?? "";
+  if (!/^[A-Za-z0-9_-]{32,128}$/.test(key)) return null;
+  return keyMatches(key, given);
+}
 
 let made: { key: string; base: string; client: Stripe } | null = null;
 

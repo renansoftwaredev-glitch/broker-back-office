@@ -6,7 +6,7 @@ import Stripe from "stripe";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { POST as reportError } from "@/app/api/errors/route";
 import { onRequestError } from "@/instrumentation";
-import { POST as stripePlatform } from "@/app/api/hooks/stripe/platform/route";
+import { POST as platformRoute } from "@/app/api/hooks/stripe/platform/[hookKey]/route";
 import { POST as twilioInbound } from "@/app/api/hooks/twilio/inbound/route";
 import { POST as twilioStatus } from "@/app/api/hooks/twilio/status/route";
 import { POST as twilioVoice } from "@/app/api/hooks/twilio/voice/[step]/route";
@@ -15,6 +15,9 @@ import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, we
 
 const admin = localAdmin();
 const stamp = randomUUID().slice(0, 8);
+// Task 92 (C06): Stripe's addresses carry STRIPE_WEBHOOK_PATH_KEY
+const PATH_KEY = `release-safety-path-key-${stamp}`;
+const stripePlatform = (request: Request) => platformRoute(request, { params: Promise.resolve({ hookKey: PATH_KEY }) });
 const JOB = `it-health-${stamp}`;
 let fx: Fixture;
 let owner: Member;
@@ -77,9 +80,10 @@ test("Stripe: anonymous posts raise nothing; five real refusals raise one proble
   superuserExec(`delete from public.health_problems where key = '${key}'`);
   vi.stubEnv("STRIPE_WEBHOOK_SECRET", `whsec_${stamp}`);
   vi.stubEnv("STRIPE_SECRET_KEY", "rk_test_release_safety");
+  vi.stubEnv("STRIPE_WEBHOOK_PATH_KEY", PATH_KEY);
   try {
     const post = (headers: Record<string, string>) =>
-      stripePlatform(new Request("http://localhost:3200/api/hooks/stripe/platform", { method: "POST", headers, body: JSON.stringify({ id: "evt_x" }) }));
+      stripePlatform(new Request(`http://localhost:3200/api/hooks/stripe/platform/${PATH_KEY}`, { method: "POST", headers, body: JSON.stringify({ id: "evt_x" }) }));
     for (let i = 0; i < 5; i++) expect((await post({})).status).toBe(400); // unsigned: anyone can send it
     expect(await webhookFailures("stripe", "platform")).toBe(0);
     for (let i = 0; i < 5; i++) expect((await post({ "stripe-signature": `t=${Math.floor(Date.now() / 1000)},v1=${"0".repeat(64)}` })).status).toBe(400);
@@ -136,13 +140,14 @@ test("a real route: five Stripe deliveries with a valid signature that fail whil
   superuserExec(`delete from public.health_problems where key = '${key}'`);
   vi.stubEnv("STRIPE_WEBHOOK_SECRET", secret);
   vi.stubEnv("STRIPE_SECRET_KEY", "rk_test_release_safety");
+  vi.stubEnv("STRIPE_WEBHOOK_PATH_KEY", PATH_KEY);
   const signer = new Stripe("sk_test_signer");
   try {
     for (let i = 0; i < 5; i++) {
       // invoice.paid makes the route fetch the invoice from Stripe, which this run cannot reach (STRIPE_BASE_URL is a closed port): a 500
       const payload = JSON.stringify({ id: `evt_${stamp}${i}`, object: "event", type: "invoice.paid", data: { object: { id: `in_${stamp}${i}`, object: "invoice" } } });
       const header = signer.webhooks.generateTestHeaderString({ payload, secret });
-      const answer = await stripePlatform(new Request("http://localhost:3200/api/hooks/stripe/platform", { method: "POST", headers: { "stripe-signature": header }, body: payload }));
+      const answer = await stripePlatform(new Request(`http://localhost:3200/api/hooks/stripe/platform/${PATH_KEY}`, { method: "POST", headers: { "stripe-signature": header }, body: payload }));
       expect(answer.status).toBe(500);
     }
     expect(await webhookFailures("stripe", "app", 5)).toBe(5);
