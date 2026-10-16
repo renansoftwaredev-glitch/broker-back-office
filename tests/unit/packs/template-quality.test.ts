@@ -1,0 +1,443 @@
+// Task 100a: the template quality bar (docs/templates/quality-bar.md), checked on every workflow template of every pack, shared and per
+// pack. Each rule id (Q1 …) is the bar's. A template is named by the file that defines it ("shared", or the pack key) and its key, so a
+// shared template is reported once whichever packs carry it. KNOWN lists what still fails; it must match exactly, so a fix that lands
+// takes its line out and a new failure fails the test.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { actionSpec } from "@/lib/automation/catalog";
+import { parseDefinition, type WorkflowDefinition, type WorkflowNode, walkNodes } from "@/lib/automation/definition";
+import { placeholderKeys } from "@/lib/automation/placeholders";
+import { textValue } from "@/lib/automation/registry";
+import { loadAllPacks } from "@/lib/packs/load";
+import type { PackDefinition } from "@/lib/packs/schema";
+
+const packs = loadAllPacks();
+const readPacksFile = (path: string): Record<string, unknown> => JSON.parse(readFileSync(join("packs", path), "utf8")) as Record<string, unknown>;
+const ownKeys = (path: string) => new Set(Object.keys((readPacksFile(path).workflows as Record<string, unknown> | undefined) ?? {}));
+const sidecar = readPacksFile("template-sources.json") as {
+  sources: Record<string, string>;
+  waits: Record<string, Record<string, Record<string, { why: string; sources: string[]; assumption: boolean; test?: string }>>>;
+};
+
+/** The file that defines a pack's template: the overlay's own, else the base's own, else the shared file. */
+function definedIn(p: PackDefinition, key: string): string {
+  if (p.key !== p.archetype && ownKeys(`overlays/${p.key}.json`).has(key)) return p.key;
+  if (ownKeys(`base/${p.archetype}.json`).has(key)) return p.archetype;
+  return "shared";
+}
+
+// ---------------------------------------------------------------- types
+
+type Type =
+  | "speed" | "missed_call" | "referral_in" | "reminders" | "no_show" | "review" | "review_reply" | "estimate" | "invoice_due" | "invoice_chase"
+  | "pay_request" | "failed_payment" | "receipt" | "renewal" | "notice" | "nurture" | "reactivation" | "win_back" | "referral" | "onboarding" | "internal";
+
+// Every template key has a type, so a new template must say what it is.
+const TYPES: Record<string, Type> = {
+  speed_to_lead: "speed",
+  missed_call_text_back: "missed_call",
+  partner_referral_received: "referral_in",
+  appointment_reminders: "reminders",
+  no_show_rebook: "no_show",
+  review_request: "review",
+  review_reply: "review_reply",
+  daily_digest: "internal",
+  invoice_reminders: "invoice_due",
+  invoice_chaser: "invoice_chase",
+  payment_receipt: "receipt",
+  estimate_follow_up: "estimate",
+  subscription_reminder: "renewal",
+  failed_payment: "failed_payment",
+  payment_recovered: "receipt",
+  plan_change: "notice",
+  payment_link_on_complete: "pay_request",
+  deposit_on_won: "pay_request",
+  agency_sales_checklists: "internal",
+  agency_onboarding_checklists: "internal",
+  agency_a2p_status: "notice",
+  agency_contract_signed: "onboarding",
+  agency_dunning: "failed_payment",
+};
+
+const MARKETING: readonly Type[] = ["review", "estimate", "nurture", "reactivation", "win_back", "referral"];
+const STOP_ON_REPLY: readonly Type[] = ["speed", "no_show", "estimate", "nurture", "reactivation", "win_back", "referral", "invoice_chase", "review"];
+const CHASE: readonly Type[] = ["invoice_due", "invoice_chase", "pay_request", "failed_payment", "estimate"];
+const ONCE_PER_RECORD: readonly Type[] = ["invoice_due", "invoice_chase", "estimate", "failed_payment"];
+const ASK_ONCE: readonly Type[] = ["review", "referral", "win_back"];
+const ENDS_WITH_A_PERSON: readonly Type[] = ["speed", "no_show", "estimate", "invoice_chase", "pay_request", "failed_payment", "nurture", "reactivation", "win_back"];
+
+// 6.2: the goals each type needs; message.replied is also met by stop_on_reply
+const REQUIRED_GOALS: Partial<Record<Type, string[]>> = {
+  speed: ["message.replied", "appointment.booked", "team.replied"],
+  reminders: ["appointment.cancelled", "appointment.reschedule_requested"],
+  no_show: ["appointment.booked"],
+  review: ["link.clicked", "review.received"],
+  estimate: ["estimate.accepted", "estimate.declined", "estimate.expired", "message.replied", "invoice.voided"],
+  invoice_chase: ["payment.received", "payment.disputed", "message.replied", "invoice.voided"],
+  failed_payment: ["payment.received"],
+  nurture: ["message.replied", "appointment.booked"],
+  reactivation: ["message.replied", "appointment.booked"],
+  win_back: ["message.replied", "appointment.booked"],
+  referral: ["message.replied"],
+};
+
+// 6.3: texts, emails and call tasks on the longest path; a window in days counts only what goes inside it ([A] unless the bar names a source)
+type Cap = { sms: number; email: number; call: number; smsDays?: number; emailDays?: number; perMonth?: boolean };
+const CAPS: Partial<Record<Type, Cap>> = {
+  speed: { sms: 3, smsDays: 7, email: 5, emailDays: 30, call: 6 },
+  missed_call: { sms: 1, email: 1, call: 1 },
+  reminders: { sms: 4, email: 2, call: 1 },
+  no_show: { sms: 2, email: 2, call: 2 },
+  review: { sms: 1, email: 1, call: 0 },
+  estimate: { sms: 3, email: 5, emailDays: 30, call: 2 },
+  invoice_chase: { sms: 3, email: 3, call: 1 },
+  failed_payment: { sms: 3, email: 4, call: 1 },
+  renewal: { sms: 1, email: 2, call: 0 },
+  nurture: { sms: 1, email: 2, call: 0, perMonth: true },
+  reactivation: { sms: 1, email: 2, call: 1 },
+  win_back: { sms: 1, email: 1, call: 1 },
+  referral: { sms: 1, email: 1, call: 0 },
+};
+
+// ---------------------------------------------------------------- paths
+
+type Action = Extract<WorkflowNode, { type: "action" }>;
+type Hit = { node: Action; at: number };
+type Path = { hits: Hit[]; at: number; ended: boolean };
+// A record wait's time is the record's (a visit, a due date), far from the start: its sends are counted on their own clock.
+const RECORD = 10_000_000;
+
+function walk(list: WorkflowNode[], start: Path[]): Path[] {
+  let current = start;
+  for (const node of list) current = current.flatMap((p) => (p.ended ? [p] : stepPaths(node, p)));
+  return current;
+}
+function stepPaths(node: WorkflowNode, p: Path): Path[] {
+  switch (node.type) {
+    case "action":
+      return [{ ...p, hits: [...p.hits, { node, at: p.at }] }];
+    case "exit":
+      return [{ ...p, ended: true }];
+    case "wait": {
+      const w = node.wait;
+      if (w.kind === "duration") return [{ ...p, at: p.at + w.minutes }];
+      if (w.kind === "record") return [{ ...p, at: Math.max(p.at, RECORD + w.offset_minutes) }];
+      if (w.kind === "event" || w.kind === "conditions") return [p, ...walk(w.on_timeout, [{ ...p, at: p.at + (w.timeout_minutes ?? node.max_days * 1440) }])];
+      return [p];
+    }
+    case "if_else":
+      return [...node.branches.flatMap((b) => walk(b.nodes, [p])), ...walk(node.else, [p])];
+    case "split":
+      return node.paths.flatMap((x) => walk(x.nodes, [p]));
+    case "approval":
+      return [p, ...walk(node.on_timeout, [p]).map((q) => ({ ...q, ended: true }))];
+    default:
+      return [p];
+  }
+}
+const allPaths = (def: WorkflowDefinition) => walk(def.nodes, [{ hits: [], at: 0, ended: false }]);
+
+const sends = (node: Action) => !!actionSpec(node.kind)?.sends;
+const channelOf = (node: Action): "sms" | "email" =>
+  node.kind === "send_sms" ? "sms" : node.kind === "send_email" ? "email" : textValue(node.params, "channel") === "sms" ? "sms" : "email";
+const messagesOn = (path: Path) => path.hits.filter((h) => sends(h.node));
+
+// The customer-facing texts of a step: a text's body, its email fallback's subject and body, an email's subject and body.
+const smsBody = (node: Action) => (node.kind === "send_sms" ? (textValue(node.params, "body") ?? "") : "");
+const emailParts = (node: Action): { subject: string; body: string } | null =>
+  node.kind === "send_email"
+    ? { subject: textValue(node.params, "subject") ?? "", body: textValue(node.params, "body") ?? "" }
+    : node.kind === "send_sms" && textValue(node.params, "email_fallback.body") !== undefined
+      ? { subject: textValue(node.params, "email_fallback.subject") ?? "", body: textValue(node.params, "email_fallback.body") ?? "" }
+      : null;
+const allText = (node: Action) => [smsBody(node), emailParts(node)?.subject ?? "", emailParts(node)?.body ?? ""].join("\n");
+
+// ---------------------------------------------------------------- text rules
+
+// GSM-7 (3GPP 23.038): the basic set, and the extension set whose characters count twice (S88)
+const GSM_BASIC = new Set([..."@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"]);
+const GSM_EXTENDED = new Set([..."^{}\\[~]|€\f"]);
+// 6.5: each value at its longest [A]
+const BUDGET: Record<string, number> = {
+  "contact.first_name": 15, "contact.last_name": 20, "business.name": 35, "business.phone": 14, "appointment.when": 30, "event.caller": 15,
+  "invoice.number": 12, "estimate.number": 12, "business.booking_link": 60, "business.review_link": 100, "business.address": 80,
+  "review.link": 110, "invoice.link": 110, "estimate.link": 110, "invoice.pay_link": 110, "opportunity.name": 40,
+};
+const budget = (key: string) => BUDGET[key] ?? 20;
+const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
+const unfilled = (text: string) => text.replace(PLACEHOLDER, "");
+/** A text's worst-case length in GSM-7 units, with the name and STOP line the engine adds to a first text that lacks them. */
+function smsUnits(body: string, first: boolean): number {
+  let units = [...unfilled(body)].reduce((n, ch) => n + (GSM_EXTENDED.has(ch) ? 2 : 1), 0);
+  for (const key of [...body.matchAll(PLACEHOLDER)].map((m) => (m[1] ?? "").trim())) units += budget(key);
+  if (first && !body.includes("{{business.name}}")) units += 35 + 2;
+  if (first && !/reply\s+stop/i.test(body)) units += 23;
+  return units;
+}
+const segments = (units: number) => (units <= 160 ? 1 : Math.ceil(units / 153));
+
+const words = (list: string[]) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${list.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\p{L}\\p{N}])`, "iu");
+// 6.6 block lists [A], starting points
+const SHAFT = words(["sex", "sexy", "adult", "alcohol", "beer", "wine", "liquor", "firearm", "firearms", "ammunition", "gun", "guns", "tobacco", "vape", "cigar", "cannabis", "marijuana", "CBD", "gambling", "casino"]);
+const GUARANTEE = words(["guarantee", "guaranteed", "guarantees"]);
+const INCENTIVE = words(["discount", "free", "gift card", "coupon", "$ off", "% off", "reward", "rewards", "enter to win", "in exchange"]);
+const THREAT = words(["lawsuit", "sue", "legal action", "attorney", "collections", "collections agency", "credit bureau", "credit report"]);
+const DEDUCTIBLE = words(["waive", "waived", "absorb", "rebate", "cover your deductible", "covered by insurance", "free roof", "no out-of-pocket", "covered"]);
+const LAW_FACTS = words(["what happened", "details", "detail", "describe", "facts", "injury", "injuries", "accident"]);
+const SHORTENERS = /\b(bit\.ly|tinyurl\.com|goo\.gl|t\.co|ow\.ly|is\.gd|buff\.ly|rebrand\.ly|cutt\.ly|shorturl\.at|tiny\.cc)\b/i;
+const LINK_KEYS = ["review.link", "invoice.link", "estimate.link", "invoice.pay_link", "business.booking_link", "business.review_link"];
+
+// Q12: the steps that may send on a closed day
+const SEND_ANYWAY_OK = new Set(["missed_call_text_back:n_sorry001", "appointment_reminders:n_confirm1"]);
+
+// ---------------------------------------------------------------- the check
+
+function problems(p: PackDefinition, key: string, raw: unknown, from: string): string[] {
+  const out: string[] = [];
+  const add = (rule: string, message: string) => out.push(`${rule}: ${message}`);
+  const parsed = parseDefinition(raw, "strict");
+  if (!parsed.ok) return ["PARSE: does not parse"];
+  const def = parsed.def;
+  const type = TYPES[key];
+  if (!type) return [`TYPE: ${key} has no type in TYPES`];
+  const nodes = walkNodes(def).map(({ node }) => node);
+  const actions = nodes.filter((n): n is Action => n.type === "action");
+  const messages = actions.filter(sends);
+  const paths = allPaths(def);
+  const longest = Math.max(0, ...paths.map((path) => messagesOn(path).length));
+  const goals = new Set(def.goals.map((g) => g.on));
+  if (def.settings.stop_on_reply) goals.add("message.replied");
+
+  // Q1
+  if (longest >= 2 && def.goals.length === 0 && !def.settings.stop_on_reply) add("Q1", "two or more messages and no goal");
+  for (const goal of REQUIRED_GOALS[type] ?? []) if (longest >= 1 && !goals.has(goal)) add("Q1", `needs the goal ${goal}`);
+  // Q2
+  if (STOP_ON_REPLY.includes(type) && longest >= 1 && !goals.has("message.replied")) add("Q2", "does not stop on a reply");
+  // Q3
+  for (const node of messages) {
+    const want = MARKETING.includes(type) ? "marketing" : "transactional";
+    if (node.purpose !== want) add("Q3", `${node.id} should be ${want}`);
+  }
+  // Q4
+  const firstSms = nodes.find((n): n is Action => n.type === "action" && n.kind === "send_sms");
+  if (firstSms && (!/reply stop/i.test(smsBody(firstSms)) || !smsBody(firstSms).includes("{{business.name}}"))) add("Q4", `${firstSms.id} lacks the business name or "Reply STOP"`);
+  // Q5
+  const cap = CAPS[type];
+  if (cap) {
+    for (const path of paths) {
+      const sent = messagesOn(path);
+      const count = (channel: "sms" | "email", days?: number) => sent.filter((h) => channelOf(h.node) === channel && (days === undefined || h.at < days * 1440)).length;
+      const calls = path.hits.filter((h) => h.node.kind === "create_task").length;
+      if (cap.perMonth) {
+        for (const h of sent) {
+          const month = (channel: "sms" | "email") => sent.filter((x) => channelOf(x.node) === channel && x.at >= h.at && x.at < h.at + 30 * 1440).length;
+          if (month("sms") > cap.sms || month("email") > cap.email) add("Q5", `more than ${cap.sms} text and ${cap.email} emails in a month`);
+        }
+      } else {
+        if (count("sms", cap.smsDays) > cap.sms) add("Q5", `more than ${cap.sms} texts`);
+        if (count("email", cap.emailDays) > cap.email) add("Q5", `more than ${cap.email} emails`);
+      }
+      if (calls > cap.call) add("Q5", `more than ${cap.call} call tasks`);
+    }
+  }
+  // Q6
+  for (const node of nodes.filter((n) => n.type === "wait")) {
+    const entry = sidecar.waits[from]?.[key]?.[node.id];
+    if (!entry) add("Q6", `${node.id} has no reason in template-sources.json`);
+    else if (entry.sources.some((s) => !Object.hasOwn(sidecar.sources, s))) add("Q6", `${node.id} names a source the registry lacks`);
+    else if (entry.sources.length === 0 && !(entry.assumption && entry.test)) add("Q6", `${node.id} has no source and no test for its assumption`);
+  }
+  // Q7, Q8, Q9, Q10
+  for (const node of messages) {
+    const body = smsBody(node);
+    if (body) {
+      if (segments(smsUnits(body, node === firstSms)) > 2) add("Q7", `${node.id} is more than 2 segments`);
+      const odd = [...unfilled(body)].find((ch) => !GSM_BASIC.has(ch) && !GSM_EXTENDED.has(ch));
+      if (odd) add("Q8", `${node.id} has a character outside GSM-7: ${JSON.stringify(odd)}`);
+      if (SHAFT.test(unfilled(body))) add("Q9", `${node.id} has a word carriers filter`);
+      if (LINK_KEYS.some((k) => placeholderKeys(body).includes(k)) && !body.includes("{{business.name}}")) add("Q10", `${node.id} has a link and does not name the business`);
+    }
+    const text = unfilled(allText(node));
+    if (GUARANTEE.test(text)) add("Q9", `${node.id} promises a guarantee`);
+    if (type === "review" && INCENTIVE.test(text)) add("Q9", `${node.id} offers an incentive for a review`);
+    if (CHASE.includes(type) && THREAT.test(text)) add("Q9", `${node.id} threatens`);
+    if (p.key === "roofing" && DEDUCTIBLE.test(text)) add("Q9", `${node.id} suggests a deductible waiver`);
+    if (SHORTENERS.test(allText(node)) || /https?:\/\//i.test(allText(node))) add("Q10", `${node.id} has a typed or shortened link`);
+  }
+  // Q11
+  for (const node of messages.filter((n) => n.purpose === "marketing")) {
+    const email = emailParts(node);
+    if (!email) continue;
+    if (!email.body.includes("{{business.address}}")) add("Q11", `${node.id}'s marketing email lacks {{business.address}}`);
+    if (!`${email.subject}\n${email.body}`.includes("{{business.name}}")) add("Q11", `${node.id}'s marketing email does not name the business`);
+    if (/^\s*(re|fwd?)\s*:/i.test(email.subject) || (/[A-Z]{4}/.test(unfilled(email.subject)) && unfilled(email.subject) === unfilled(email.subject).toUpperCase())) add("Q11", `${node.id}'s subject is not honest`);
+  }
+  // Q12
+  const w = def.settings.send_window;
+  if (w && (w.start < "09:00" || w.end > "20:00" || (w.weekdays.includes(0) && w.start < "12:00"))) add("Q12", "sending hours wider than 09:00 to 20:00");
+  for (const node of actions.filter((n) => n.send_anyway)) {
+    if (!SEND_ANYWAY_OK.has(`${key}:${node.id}`) || node.purpose === "marketing") add("Q12", `${node.id} sends on closed days`);
+  }
+  // Q13
+  for (const path of paths) {
+    const sent = messagesOn(path);
+    const marketingTexts = sent.filter((h) => h.node.purpose === "marketing" && channelOf(h.node) === "sms");
+    if (marketingTexts.some((h, i) => i > 0 && h.at - marketingTexts[i - 1]!.at < 1440)) add("Q13", "two marketing texts less than 24 hours apart");
+    if (CHASE.includes(type) && sent.some((h, i) => i > 0 && h.at - sent[i - 1]!.at < 1440)) add("Q13", "two payment or estimate messages less than a day apart");
+  }
+  // Q14
+  if (ENDS_WITH_A_PERSON.includes(type) && longest >= 2) {
+    const last = def.nodes.at(-1);
+    if (!last || !(last.type === "exit" || (last.type === "action" && (last.kind === "create_task" || last.kind === "internal_notice")))) add("Q14", "does not end with a task, an alert or an exit");
+  }
+  for (const node of messages) if (node.on_fail?.mode === "stop") add("Q14", `${node.id} stops the run when it fails`);
+  // Q15
+  if (ONCE_PER_RECORD.includes(type) && def.settings.subject === "invoice" && def.settings.reentry !== "never") add("Q15", "can start twice for one record");
+  if (ASK_ONCE.includes(type)) {
+    const checked = nodes.flatMap((n) =>
+      n.type === "if_else" ? n.branches.flatMap((b) => (b.nodes.some((x) => x.type === "exit") ? b.when.any.flatMap((s) => s.all).filter((c) => c.field === "contact.tags" && c.op === "contains").map((c) => String(c.value)) : [])) : [],
+    );
+    const tagged = actions.filter((n) => n.kind === "add_tag").map((n) => textValue(n.params, "tag"));
+    if (!checked.some((tag) => tagged.includes(tag))) add("Q15", "does not check and set a tag, so a person can be asked twice");
+  }
+  // Q19
+  if (type === "review") {
+    if (actions.some((n) => n.kind === "ai_classify")) add("Q19", "sorts people before asking");
+    const otherConditions = nodes.some((n) => n.type === "if_else" && n.branches.some((b) => b.when.any.some((s) => s.all.some((c) => c.field !== "contact.tags"))));
+    if (otherConditions) add("Q19", "branches on something other than the already-asked tag");
+    for (const path of paths) if (messagesOn(path).filter((h) => placeholderKeys(allText(h.node)).includes("review.link")).length > 2) add("Q19", "more than two asks");
+    for (const trigger of def.triggers) {
+      const params = (trigger.params ?? {}) as { stage_key?: string; stage_kind?: string };
+      const ok = ["appointment.completed", "invoice.paid", "payment.received"].includes(trigger.kind) || (trigger.kind === "opportunity.stage_entered" && !!params.stage_key);
+      if (!ok) add("Q19", `starts on ${trigger.kind}${params.stage_kind ? ` (${params.stage_kind})` : ""}, not when the work is done or paid`);
+    }
+  }
+  // Q20
+  const LINK_FOR: Partial<Record<Type, string[]>> = { estimate: ["estimate.link"], invoice_chase: ["invoice.link", "invoice.pay_link"], invoice_due: ["invoice.link", "invoice.pay_link"], pay_request: ["invoice.pay_link", "invoice.link"] };
+  for (const node of messages.filter((n) => n.kind === "send_sms" || n.kind === "send_email")) {
+    const want = LINK_FOR[type];
+    if (want && !want.some((k) => placeholderKeys(allText(node)).includes(k))) add("Q20", `${node.id} has no link to the ${type === "estimate" ? "estimate" : "invoice"}`);
+  }
+  // Q21
+  if (type === "renewal") {
+    for (const node of messages) {
+      const text = allText(node);
+      if (!text.includes("{{event.amount}}") || !text.includes("{{event.frequency}}") || !/cancel/i.test(text)) add("Q21", `${node.id} does not state the amount, how often and how to cancel`);
+    }
+  }
+  // Q22
+  for (const node of actions.filter((n) => n.kind === "payment.create_link")) {
+    const amount = (node.params as { amount?: unknown }).amount;
+    if (typeof amount === "object" && amount !== null && "deal_percent_bp" in amount) add("Q22", `${node.id} fixes its own deposit percent`);
+  }
+  // Q24
+  if (p.key === "law-firm") {
+    for (const node of messages) if (LAW_FACTS.test(unfilled(smsBody(node)))) add("Q24", `${node.id} asks for the facts by text`);
+    if (from === "law-firm" && messages.length && def.triggers.some((t) => ["opportunity.stale", "schedule", "manual"].includes(t.kind))) add("Q24", "starts without the person's own inquiry");
+  }
+  // Q29
+  if (type === "speed" || type === "missed_call" || type === "referral_in") {
+    const told = actions.some((n) => n.kind === "internal_notice" && ["email", "in_app"].every((c) => ((n.params as { channels?: string[] }).channels ?? ["task", "email"]).includes(c)));
+    if (!told) add("Q29", "does not tell the team by email and in the app");
+    if (!actions.some((n) => n.kind === "create_task" && (n.params as { due_in_hours?: number }).due_in_hours === 0)) add("Q29", "has no call task due now");
+  }
+  // F1: a funding client's offers never go by text
+  if (p.key === "funding" && ["estimate", "nurture", "reactivation", "win_back", "referral"].includes(type) && messages.some((n) => channelOf(n) === "sms")) add("F1", "a funding offer by text");
+  return out;
+}
+
+// Q21, across a pack: a pack that reminds before a renewal also gives annual plans a notice 30 or more days ahead
+function renewalProblems(p: PackDefinition): string[] {
+  const defs = Object.values(p.workflows ?? {}).map((t) => t.definition as WorkflowDefinition);
+  const reminds = defs.some((d) => d.triggers.some((t) => t.kind === "subscription.charge_upcoming"));
+  const annual = defs.some((d) =>
+    d.triggers.some((t) => {
+      const params = (t.params ?? {}) as { days_before?: number; interval?: string };
+      return t.kind === "subscription.renewal_notice" && (params.days_before ?? 0) >= 30 && (params.interval === undefined || params.interval === "year");
+    }),
+  );
+  return reminds && !annual ? ["Q21: no notice 30 or more days before an annual plan renews"] : [];
+}
+
+const found = (() => {
+  const all: Record<string, Set<string>> = {};
+  const detail: Record<string, Set<string>> = {};
+  const note = (name: string, list: string[]) => {
+    for (const line of list) {
+      (all[name] ??= new Set()).add(line.split(":")[0]!);
+      (detail[name] ??= new Set()).add(line);
+    }
+  };
+  for (const p of packs) {
+    for (const [key, t] of Object.entries(p.workflows ?? {})) {
+      const from = definedIn(p, key);
+      note(`${from}:${key}`, problems(p, key, t.definition, from));
+    }
+    note(`pack:${p.key}`, renewalProblems(p));
+  }
+  return {
+    codes: Object.fromEntries(Object.entries(all).map(([k, v]) => [k, [...v].sort()])),
+    detail: Object.fromEntries(Object.entries(detail).map(([k, v]) => [k, [...v].sort()])),
+  };
+})();
+
+// What still fails, by template, and why (100a's run on the templates as they were; 100b and 100c fix them).
+const KNOWN: Record<string, string[]> = {
+  "shared:speed_to_lead": ["Q1", "Q29", "Q4", "Q6"],
+  "shared:appointment_reminders": ["Q4", "Q6"],
+  "shared:no_show_rebook": ["Q6"],
+  "shared:review_request": ["Q11", "Q15", "Q19", "Q4", "Q5", "Q6"],
+  "shared:missed_call_text_back": ["Q29", "Q6"],
+  "shared:invoice_reminders": ["Q6"],
+  "shared:invoice_chaser": ["Q4", "Q6"],
+  "shared:estimate_follow_up": ["Q11", "Q14", "Q6"],
+  "shared:subscription_reminder": ["Q21", "Q4"],
+  "shared:failed_payment": ["Q14", "Q6"],
+  "pack:appointment": ["Q21"],
+  "pack:b2b": ["Q21"],
+  "pack:consult": ["Q21"],
+  "job-estimate:payment_link_on_complete": ["Q6"],
+  "job-estimate:deposit_on_won": ["Q22", "Q6"],
+  "pack:job-estimate": ["Q21"],
+  "pack:membership": ["Q21"],
+  "pack:visit": ["Q21"],
+  "ai-agency:agency_dunning": ["Q1", "Q6"],
+  "pack:ai-agency": ["Q21"],
+  "pack:credit-repair": ["Q21"],
+  "funding:partner_referral_received": ["Q29"],
+  "pack:funding": ["Q21"],
+  "pack:hvac": ["Q21"],
+  "pack:law-firm": ["Q21"],
+  "pack:plumbing": ["Q21"],
+  "roofing:estimate_follow_up": ["Q11", "Q14", "Q6"],
+  "roofing:payment_link_on_complete": ["Q6"],
+  "roofing:deposit_on_won": ["Q22", "Q6"],
+  "pack:roofing": ["Q21"],
+};
+
+test("every template meets the quality bar, except what KNOWN still lists", () => {
+  if (process.env.PRINT_KNOWN) console.log(JSON.stringify(found.codes));
+  expect(found.codes, JSON.stringify(found.detail, null, 1)).toEqual(KNOWN);
+});
+
+test("the lint's own rules: segments, GSM-7 and the path walk", () => {
+  expect(segments(160)).toBe(1);
+  expect(segments(161)).toBe(2);
+  expect(segments(306)).toBe(2);
+  expect(segments(307)).toBe(3);
+  expect(smsUnits("Hi {{contact.first_name}}", false)).toBe(3 + 15);
+  expect(smsUnits("a [b]", false)).toBe(7);
+  expect(smsUnits("Hi", true)).toBe(2 + 37 + 23);
+  const def = { nodes: [
+    { id: "n_aaaaaa1", type: "action", kind: "send_sms", params: { body: "x" } },
+    { id: "n_aaaaaa2", type: "wait", wait: { kind: "event", event: "message.replied", timeout_minutes: 60, on_timeout: [{ id: "n_aaaaaa3", type: "action", kind: "send_sms", params: { body: "y" } }] }, max_days: 1 },
+    { id: "n_aaaaaa4", type: "if_else", branches: [{ label: "a", when: { any: [] }, nodes: [{ id: "n_aaaaaa5", type: "exit" }] }], else: [] },
+    { id: "n_aaaaaa6", type: "action", kind: "send_email", params: { subject: "s", body: "b" } },
+  ] } as unknown as WorkflowDefinition;
+  const walked = allPaths(def).map((path) => path.hits.map((h) => `${h.node.id}@${h.at}`).join(" "));
+  expect(walked.sort()).toEqual(["n_aaaaaa1@0", "n_aaaaaa1@0 n_aaaaaa3@60", "n_aaaaaa1@0 n_aaaaaa3@60 n_aaaaaa6@60", "n_aaaaaa1@0 n_aaaaaa6@0"].sort());
+  expect(SHAFT.test("Wine night")).toBe(true);
+  expect(SHAFT.test("Swine")).toBe(false);
+  expect(INCENTIVE.test("get $ off")).toBe(true);
+});
