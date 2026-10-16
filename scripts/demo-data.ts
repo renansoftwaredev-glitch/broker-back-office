@@ -1625,9 +1625,9 @@ export function demoConversations(client: DemoClient, now: Date): DemoConversati
       read: false,
       kind: "text",
       direction: "out",
-      body: `Hi ${b.c.firstName}, this is ${client.name.replace(" (Demo)", "")}. Your tune-up is booked for Thursday between 8 and 10 am. Reply here if that time does not work.`,
+      body: `Hi ${b.c.firstName}, this is ${client.name.replace(" (Demo)", "")}. Your visit is booked for Thursday between 8 and 10 am. Reply here if that time does not work.`,
     },
-    { contact: b.i, at: ago(120), read: false, kind: "text", direction: "in", body: "Thursday works. Should I clear some space around the furnace?" },
+    { contact: b.i, at: ago(120), read: false, kind: "text", direction: "in", body: "Thursday works. Should I clear some space around the unit?" },
     { contact: c.i, at: ago(50), read: false, kind: "call", answered: false, durationSeconds: null },
     { contact: a.i, at: ago(25), read: false, kind: "text", direction: "in", body: "Hi, is anyone free to look at my furnace today? It bangs loudly every time it kicks on." },
   ];
