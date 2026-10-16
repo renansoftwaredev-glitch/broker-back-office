@@ -356,6 +356,8 @@ async function step(ctx: StepContext): Promise<void> {
     await settle(ctx);
     line(ctx, "goal", null, { event_id: num(wait.event_id) });
     if ("exit" in goal.then) return void (await stop(ctx, "exited", "GOAL"));
+    // Task 92 C21 (T32 review M4): as a go_to step, a goal never takes a run out of a timed-out approval's steps to the steps it was to approve
+    if (inApprovalTimeout(def, node.id) && !inApprovalTimeout(def, goal.then.go_to)) return void (await stop(ctx, "exited", "APPROVAL_TIMEOUT"));
     return void (await apply(ctx, NONE, { node_id: goal.then.go_to }));
   }
 

@@ -230,6 +230,13 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
     one("n_goto001", "APPROVAL_TIMEOUT_JOINS"),
   ],
   ["control: a task in the timeout list", def([approval("n_appr001", [], [task("n_task001")]), task("n_task002")]), []],
+  // Task 92 C21 (T32 review M4): a goal can fire while a run is in a timed-out approval's steps, so its go_to may not lead out of them
+  [
+    "APPROVAL_TIMEOUT_JOINS: a goal's go_to in a workflow with a timed-out approval's steps",
+    def([task("n_task001"), approval("n_appr001", [], [task("n_task002")]), task("n_task003")], { goals: [{ on: "payment.received", then: { go_to: "n_task003" } }] }),
+    one(null, "APPROVAL_TIMEOUT_JOINS"),
+  ],
+  ["control: a goal's go_to with an approval that has no timeout steps", def([task("n_task001"), approval("n_appr001", []), task("n_task003")], { goals: [{ on: "payment.received", then: { go_to: "n_task003" } }] }), []],
   // CALL_TRIGGER_SMS
   ["CALL_TRIGGER_SMS: a text in a workflow a call starts", def([text("n_text001", "Thanks for calling")], { triggers: [trigger("t_call0001", "test.call")] }), one("n_text001", "CALL_TRIGGER_SMS")],
   [
@@ -261,6 +268,33 @@ const PUBLISH_CASES: [string, WorkflowDefinition, Expected][] = [
     one("n_text001", "CALL_TRIGGER_SMS"),
   ],
   ["control: the missed-call reply, then a wait", def([text("n_text001", "Sorry"), pause("n_wait0001", 20)], { triggers: [trigger("t_miss0001", "call.missed")] }), []],
+  // Task 92 C22 (T93 re-review gap 1): an approval waits too, so a text after it is not the reply
+  [
+    "CALL_TRIGGER_SMS: the missed-call reply after an approval",
+    def([approval("n_appr001", []), text("n_text001", "Sorry")], { triggers: [trigger("t_miss0001", "call.missed")] }),
+    one("n_text001", "CALL_TRIGGER_SMS"),
+  ],
+  // Task 92 C23 (gap 2): a go_to or a goal back to the reply, or to a step before it, would send it again
+  [
+    "CALL_TRIGGER_SMS: a go_to back to the missed-call reply",
+    def([text("n_text001", "Sorry"), pause("n_wait0001", 20), goTo("n_goto001", "n_text001")], { triggers: [trigger("t_miss0001", "call.missed")] }),
+    one("n_goto001", "CALL_TRIGGER_SMS"),
+  ],
+  [
+    "CALL_TRIGGER_SMS: a go_to back to a step before the missed-call reply",
+    def([task("n_task001"), text("n_text001", "Sorry"), pause("n_wait0001", 20), goTo("n_goto001", "n_task001")], { triggers: [trigger("t_miss0001", "call.missed")] }),
+    one("n_goto001", "CALL_TRIGGER_SMS"),
+  ],
+  [
+    "CALL_TRIGGER_SMS: a goal's go_to back to the missed-call reply",
+    def([text("n_text001", "Sorry"), pause("n_wait0001", 20), task("n_task001")], { triggers: [trigger("t_miss0001", "call.missed")], goals: [{ on: "payment.received", then: { go_to: "n_text001" } }] }),
+    one(null, "CALL_TRIGGER_SMS"),
+  ],
+  [
+    "control: a go_to back to a step after the missed-call reply",
+    def([text("n_text001", "Sorry"), task("n_task001"), pause("n_wait0001", 20), goTo("n_goto001", "n_task001")], { triggers: [trigger("t_miss0001", "call.missed")] }),
+    [],
+  ],
   // UNKNOWN_FIELD and UNKNOWN_TRIGGER (Task 73)
   ["UNKNOWN_FIELD: a condition on a field that does not exist", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("deal.colour", "eq", "red"))]), one("n_if00001", "UNKNOWN_FIELD")],
   ["UNKNOWN_FIELD: a record that does not exist", def([ifElse("n_if00001", [[task("n_task001")]], [], condition("lead.score", "gte", 3))]), one("n_if00001", "UNKNOWN_FIELD")],

@@ -83,8 +83,14 @@ export function publishErrors(def: WorkflowDefinition, fields?: { object: string
   const missedCallOnly = def.triggers.length > 0 && def.triggers.every((trigger) => trigger.kind === "call.missed");
   const walked = walkNodes(def).map(({ node }) => node);
   const firstText = walked.find((node) => node.type === "action" && actionSpec(node.kind)?.sends === "sms");
-  const firstWait = walked.findIndex((node) => node.type === "wait");
+  // Task 92 C22 (T93 re-review gap 1): an approval waits too, for a person, up to its timeout
+  const firstWait = walked.findIndex((node) => node.type === "wait" || node.type === "approval");
   const replyId = firstText && (firstWait === -1 || walked.indexOf(firstText) < firstWait) ? firstText.id : null;
+  // Task 92 C23 (gap 2): a jump back to the reply, or to a step before it, would send it again
+  const replyIndex = replyId === null ? undefined : walked.indexOf(firstText!);
+  const LOOPS_REPLY = "A workflow started by Missed call sends one text: going back to it, or to a step before it, would send it again.";
+  // Task 92 C21 (T32 review M4): steps a timed-out approval runs, which a goal's go_to could take a run out of
+  const timeoutSteps = walked.some((node) => inApprovalTimeout(def, node.id));
   // {{event.<name>}} is known only when every trigger carries it, because any one of them may start the run. A kind that is not registered carries nothing.
   const carried = def.triggers.map((trigger) => triggerSpec(trigger.kind)?.vars ?? []);
   const eventsKnown = new Set((carried[0] ?? []).filter((name) => carried.every((vars) => vars.includes(name))));
@@ -100,6 +106,9 @@ export function publishErrors(def: WorkflowDefinition, fields?: { object: string
   for (const goal of def.goals) {
     if (!GOAL_EVENTS.includes(goal.on)) add(null, "UNKNOWN_EVENT", `The goal "${goal.on}" waits for an event that does not exist.`);
     if ("go_to" in goal.then && !order.has(goal.then.go_to)) add(null, "GOTO_TARGET", `The goal "${goal.on}" goes to a step that does not exist.`);
+    else if ("go_to" in goal.then && timeoutSteps && !inApprovalTimeout(def, goal.then.go_to))
+      add(null, "APPROVAL_TIMEOUT_JOINS", `The goal "${goal.on}" goes to a step a timed-out approval's steps cannot go back to: it could take a run there unapproved.`);
+    else if ("go_to" in goal.then && replyIndex !== undefined && missedCallOnly && order.get(goal.then.go_to)! <= replyIndex) add(null, "CALL_TRIGGER_SMS", LOOPS_REPLY);
   }
 
   // An if/else's paths, or a condition wait's (Task 74): each code once per step, so its card shows one message.
@@ -122,6 +131,7 @@ export function publishErrors(def: WorkflowDefinition, fields?: { object: string
       if (target === undefined || target >= (order.get(node.id) ?? 0)) add(node.id, "GOTO_TARGET", "Go back to an earlier step.");
       // Task 32 (ledger l.58): going back from a timed-out approval would reach the steps it was to approve
       else if (inApprovalTimeout(def, node.id) && !inApprovalTimeout(def, node.target)) add(node.id, "APPROVAL_TIMEOUT_JOINS", "A timed-out approval ends the run here: its steps cannot go back to earlier steps.");
+      else if (missedCallOnly && replyIndex !== undefined && target <= replyIndex) add(node.id, "CALL_TRIGGER_SMS", LOOPS_REPLY);
     } else if (node.type === "if_else") {
       checkConditions(node, node.branches.flatMap((branch) => branch.when.any.flatMap((set) => set.all)));
     } else if (node.type === "split") {

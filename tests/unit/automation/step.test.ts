@@ -399,6 +399,20 @@ describe("history lines and waits", () => {
     expect(kept.lines).toEqual([expect.objectContaining({ kind: "goal", detail: { event_id: 5 }, node_id: "n_tag00001" })]);
   });
 
+  // Task 92 C21 (T32 review M4): a goal that fires while the run is in a timed-out approval's steps ends it, as a go_to step there does
+  test("a goal's go_to never takes a run out of a timed-out approval's steps", async () => {
+    const approval: WorkflowNode = { id: "n_appr0001", type: "approval", approver: { role: "owner_or_admin" }, reviews: [], timeout_hours: 24, on_timeout: [tag("n_tag00002")] };
+    const nodes = [tag("n_tag00001"), tag("n_tag00003"), approval];
+    const back = { goals: [{ on: "link.clicked", then: { go_to: "n_tag00001" } }] };
+    const inside = stub();
+    await runStep(context(inside.db, nodes, { node_id: "n_tag00002", wait: { fired: "link.clicked", event_id: 5 } }, back));
+    expect(inside.call("engine_stop")).toMatchObject({ p_status: "exited", p_reason: "APPROVAL_TIMEOUT" });
+    expect(inside.names()).not.toContain("engine_apply");
+    const main = stub();
+    await runStep(context(main.db, nodes, { node_id: "n_tag00003", wait: { fired: "link.clicked", event_id: 5 } }, back));
+    expect(main.call("engine_apply")).toMatchObject({ p_next: { node_id: "n_tag00001" } });
+  });
+
   test("a branch line is dropped when the lease is gone", async () => {
     const db = stub({ engine_apply: () => ({ data: { applied: false, reason: "STALE" } }) });
     const branch: WorkflowNode = { id: "n_if000001", type: "if_else", branches: [{ label: "VIP", when: { any: [{ all: [] }] }, nodes: [tag("n_tag00001")] }], else: [] };
