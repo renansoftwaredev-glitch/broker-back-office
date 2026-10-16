@@ -39,7 +39,7 @@ export function SigningTable({ clientId, rows, timeZone, caption }: { clientId: 
                 <td className="min-w-40">
                   <span className="flex flex-col items-start gap-1">
                     <StatusBadge status={state.words} />
-                    {state.waiting && <SendAgainButton clientId={clientId} requestId={row.id} title={row.title} />}
+                    <SendAgainButton clientId={clientId} requestId={row.id} title={row.title} waiting={state.waiting} />
                   </span>
                 </td>
                 <td className="whitespace-nowrap tabular-nums">{formatDateTime(row.sent_at, timeZone)}</td>

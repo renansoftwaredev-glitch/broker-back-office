@@ -4,7 +4,7 @@ import { PDFDocument } from "@pdfme/pdf-lib";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { ageMfa, axe, type Credentials, expand, hydrated, loginWithMfa } from "./helpers";
+import { ageMfa, axe, type Credentials, expand, hydrated, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
 import { closeClientToday, createMember, createPackClient, dealContact, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDeal, seedSigningSender, totp } from "./users";
 
 // Documents & Contracts, the staff side (engine Task 84b): an owner sends a PDF from a deal in one form and one click, the contact signs on
@@ -157,9 +157,14 @@ test.describe.serial("signing for staff", () => {
     await closeClientToday(clientId, false);
     const sent = account.emails.length;
     await row.getByRole("button", { name: "Send again E2E Typed agreement" }).click();
-    await expect(row.getByRole("status")).toHaveText("Sent again. The earlier link no longer works.");
+    // Task 92-12: a timeout is the cause of this wait's budget. Send again makes a new link and emails it (a server round trip, then the
+    // list's refresh), which under a full run's load passed 5 s. Its words stay after the refresh, which ends the row's wait.
+    await expect(row.getByRole("status")).toHaveText("Sent again. The earlier link no longer works.", { timeout: PAGE_LOAD_MS });
     expect(account.emails.length).toBe(sent + 1);
-    await expect(page.getByRole("row").filter({ hasText: "E2E Typed agreement" })).toContainText("Sent");
+    // the refreshed row no longer waits for its email (no Send again, no "Not sent yet"), and the words are still there
+    await expect(row.getByRole("button", { name: "Send again E2E Typed agreement" })).toHaveCount(0, { timeout: PAGE_LOAD_MS });
+    await expect(row).not.toContainText("Not sent yet");
+    await expect(row.getByRole("status")).toHaveText("Sent again. The earlier link no longer works.");
   });
 
   test("the Documents tab, send form and request page pass axe at 375 px", async ({ page }) => {

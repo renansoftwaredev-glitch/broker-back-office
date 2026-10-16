@@ -12,8 +12,10 @@ import { archiveSigningTemplate, pauseBulkSend, replaceSigner, sendSigningAgain,
 
 const UNREACHABLE = "Could not reach the server. Check your connection and try again.";
 
-/** Send again: a fresh link to the contact's current email; the earlier link stops working (EN152). */
-export function SendAgainButton({ clientId, requestId, title }: { clientId: number; requestId: number; title: string }) {
+/** Send again: a fresh link to the contact's current email; the earlier link stops working (EN152). In a list, `waiting` says whether the
+ *  request still waits for its email: the button shows only then, but the component stays, so what it said survives the refresh that ends
+ *  the wait (Task 92-12: the list's row then had no Send again, and "Sent again" went with it). */
+export function SendAgainButton({ clientId, requestId, title, waiting = true }: { clientId: number; requestId: number; title: string; waiting?: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
@@ -33,11 +35,14 @@ export function SendAgainButton({ clientId, requestId, title }: { clientId: numb
     router.refresh();
   }
 
+  if (!waiting && !status && !error) return null;
   return (
     <span className="flex flex-col items-start gap-1">
-      <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void again()}>
-        Send again<span className="sr-only"> {title}</span>
-      </Button>
+      {waiting && (
+        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void again()}>
+          Send again<span className="sr-only"> {title}</span>
+        </Button>
+      )}
       <span role="status" className="meta min-h-5">
         {status}
       </span>
