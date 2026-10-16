@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { type Credentials, expectInvoiceRow, hydrated, loginWithMfa } from "./helpers";
+import { type Credentials, expectInvoiceRow, hydrated, loginWithMfa, menuAction } from "./helpers";
 import { addContact, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedSigningSender } from "./users";
 
 // Estimates with accept and decline (engine Task 36). This spec's own owner joins the suite's single agency, with an HVAC client (email
@@ -90,6 +90,9 @@ test.describe.serial("estimates", () => {
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu")).toHaveCount(0); // closed (the page behind an open menu is hidden from assistive tech)
     await axe(page);
+    // Task 92-5 (C97): an open estimate is extended from its ⋮, valid for the client's default days more
+    await menuAction(page, `Actions for ${number}`, `Extend ${number}`);
+    await expect(invoicesOf(page).getByText(new RegExp(`^${number} is now valid until [A-Z][a-z]{2} \\d{1,2}, \\d{4}\\.$`))).toBeFocused();
 
     // the customer, on a phone, with no session: the token is the only check
     const phone = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
@@ -142,5 +145,11 @@ test.describe.serial("estimates", () => {
     const row = invoicesOf(page).getByRole("listitem").filter({ hasText: number }).first();
     await expect(row).toContainText("Declined");
     await expect(row).toContainText("Their reason: “We went with a smaller job for now.”");
+    // Task 92-5 (C97): a declined estimate's next action is a copy, a new draft estimate
+    await row.getByRole("button", { name: `Make a copy of ${number}` }).click();
+    const notice = invoicesOf(page).getByText(new RegExp(`^EST-\\d{4} was made as a draft from ${number}\\.$`));
+    await expect(notice).toBeFocused();
+    const copy = (await notice.textContent())!.match(/EST-\d{4}/)![0];
+    await expectInvoiceRow(invoicesOf(page).getByRole("listitem").filter({ hasText: copy }).first(), "Draft", /\$400\.00 · valid until /);
   });
 });

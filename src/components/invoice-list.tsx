@@ -224,7 +224,7 @@ export function InvoiceList(props: {
                             }
                           : null
                       }
-                      invoice={{ ...invoice, number: name, status }}
+                      invoice={{ ...invoice, number: name, status, extendable: isEstimate && invoice.status === "open" }}
                       sending={sending?.id === invoice.id}
                       onSend={(opener) => (setNotice(""), setSending({ id: invoice.id, opener }))}
                       removals={removable.map((p) => ({ id: p.id, label: `Remove the ${formatMoney(p.amount_cents)} payment`, name: `Remove the ${formatMoney(p.amount_cents)} payment on ${name}` }))}

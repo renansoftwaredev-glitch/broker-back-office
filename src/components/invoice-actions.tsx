@@ -6,7 +6,8 @@ import { ChannelChoice, Outcome, STATUS_ONLY_HINT, useOneOff } from "@/component
 import { EllipsisVertical } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { copyInvoice, estimateLink, invoiceLink, markInvoiceSent, removeDraftInvoice, sendEstimate, sendInvoice, voidInvoice } from "@/lib/actions/payments";
+import { dayWords } from "@/components/invoice-plan";
+import { copyInvoice, estimateLink, extendEstimate, invoiceLink, markInvoiceSent, removeDraftInvoice, sendEstimate, sendInvoice, voidInvoice } from "@/lib/actions/payments";
 import type { ActionResult } from "@/lib/actions/result";
 
 // What a member does with one invoice (engine Task 34a, ghl-gaps #5): Send (a draft: made at the default provider when it hosts invoices,
@@ -15,7 +16,9 @@ import type { ActionResult } from "@/lib/actions/result";
 // for; Copy link (a sent invoice's /i/ link); Make a copy (a new draft); Void an unpaid one; Remove a draft (owners and admins). Each
 // result is said in the list's live notice; focus goes to the notice when the button that had it is gone (WCAG 2.4.3).
 // Task 36: an estimate has Send (its /e/ link, where the customer accepts or declines it) and Send again while open, Change while a draft,
-// Copy link once sent, Withdraw (its link then says so, and its follow-up ends) and Remove a draft; no copy, no payment.
+// Copy link once sent, Withdraw (its link then says so, and its follow-up ends) and Remove a draft; no payment.
+// Task 92-5 (C97): an estimate is copied like an invoice (into a new draft estimate; the next action of an expired or declined one), and an
+// open one is extended (valid for the client's default days more; the next action once its day passed).
 
 export type ActionInvoice = {
   id: number;
@@ -36,6 +39,7 @@ export type ActionInvoice = {
   split_plan?: unknown; // Task 35: paid in parts
   repeat_plan?: unknown; // Task 35: repeats once sent
   installment_of?: number | null; // Task 35: one payment of an invoice paid in parts: sent, changed and voided with that invoice
+  extendable?: boolean; // Task 92-5: an estimate still open in the database (shown Expired once its day passed, before the hourly sweep)
 };
 
 type Props = {
@@ -104,7 +108,7 @@ export function InvoiceActions({ invoice, admin, busy, sending, onSend, removals
 
   // Task 98-2b (audit S5): one action shows, the one this invoice needs next (Send a draft, Record a payment on an open invoice, else Send
   // again); every other action waits in the invoice's ⋮ menu. Each keeps its own words and its name with the invoice's number.
-  type Key = "send" | "record" | "change" | "copy-link" | "mark-sent" | "copy" | "withdraw" | "void" | "remove";
+  type Key = "send" | "record" | "change" | "copy-link" | "mark-sent" | "copy" | "extend" | "withdraw" | "void" | "remove";
   type Act = { key: Key; label: string; name: string; destructive?: boolean };
   const acts: Act[] = [];
   const sendable = (isInvoice || (isEstimate && invoice.status !== "partially_paid")) && !part && (draft || OPEN.has(invoice.status)) && !sending;
@@ -114,7 +118,8 @@ export function InvoiceActions({ invoice, admin, busy, sending, onSend, removals
   if ((isInvoice || isEstimate) && invoice.sent_at && invoice.status !== "void") acts.push({ key: "copy-link", label: "Copy link", name: `Copy link to ${name}` });
   // review M5: a Manual draft handed over another way opens with no message (owners and admins)
   if (admin && isInvoice && editable && invoice.provider === "manual") acts.push({ key: "mark-sent", label: "Mark as sent", name: `Mark as sent: ${name}` });
-  if (isInvoice && !part) acts.push({ key: "copy", label: "Make a copy", name: `Make a copy of ${name}` });
+  if ((isInvoice || isEstimate) && !part) acts.push({ key: "copy", label: "Make a copy", name: `Make a copy of ${name}` });
+  if (isEstimate && invoice.extendable) acts.push({ key: "extend", label: "Extend", name: `Extend ${name}` });
   if (unpaid && isEstimate) acts.push({ key: "withdraw", label: "Withdraw", name: `Withdraw ${name}`, destructive: true });
   if (unpaid && !isEstimate) acts.push({ key: "void", label: "Void", name: `Void ${name}`, destructive: true });
   if (admin && draft && !part && !invoice.parent_invoice_id) acts.push({ key: "remove", label: "Remove", name: `Remove the draft ${name}`, destructive: true });
@@ -127,6 +132,7 @@ export function InvoiceActions({ invoice, admin, busy, sending, onSend, removals
     else if (key === "copy-link") void copyLink();
     else if (key === "mark-sent") void act(() => markInvoiceSent({ invoice_id: invoice.id }), () => `${name} is marked as sent. No message went to the customer.`);
     else if (key === "copy") void act(() => copyInvoice({ invoice_id: invoice.id }), (data) => `${data.number} was made as a draft from ${name}.`);
+    else if (key === "extend") void act(() => extendEstimate({ invoice_id: invoice.id }), (data) => `${name} is now valid until ${dayWords(data.expires_on)}.`);
     else if (key === "withdraw")
       void act(() => voidInvoice({ invoice_id: invoice.id }), () => `${name} is withdrawn.`, `Withdraw ${name}? Its link then says it was withdrawn, so the customer can no longer accept it, and its follow-up stops.`);
     else if (key === "void") void act(() => voidInvoice({ invoice_id: invoice.id }), () => `${name} is void.`, `Void ${name}? The customer can no longer pay it, and reminders about it stop.`);
@@ -146,7 +152,8 @@ export function InvoiceActions({ invoice, admin, busy, sending, onSend, removals
     trigger.current?.focus();
     onRemove?.(id);
   }
-  const first = acts.find((a) => a.key === (draft ? "send" : "record")) ?? acts.find((a) => a.key === "send");
+  const next = draft ? "send" : isEstimate && invoice.status === "expired" ? (invoice.extendable ? "extend" : "copy") : isEstimate && invoice.status === "declined" ? "copy" : "record";
+  const first = acts.find((a) => a.key === next) ?? acts.find((a) => a.key === "send");
   const rest = acts.filter((a) => a !== first);
   const destructive = rest.some((a) => a.destructive) || removals.length > 0;
 

@@ -12,7 +12,7 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
 
 import { POST } from "@/app/(public)/e/[token]/answer/route";
-import { type InvoiceDraftInput, saveInvoiceDraft, sendEstimate } from "@/lib/actions/payments";
+import { copyInvoice, extendEstimate, type InvoiceDraftInput, saveInvoiceDraft, sendEstimate } from "@/lib/actions/payments";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import type { Json } from "@/lib/database.types";
 import { loadAllPacks } from "@/lib/packs/load";
@@ -518,4 +518,35 @@ test("a payment link for an accepted estimate's invoice held as a draft waits an
   expect(links).toEqual([]);
   expect(await runOf(workflowId)).toMatchObject({ status: "active", error_code: "TRANSIENT" }); // waiting on the retry ladder
   expect(ok(await admin.from("invoices").select("provider_invoice_id, hosted_url").eq("estimate_id", est.id).single(), "read its invoice")).toEqual({ provider_invoice_id: null, hosted_url: null });
+});
+
+// Task 92-5 (C97, Task 36 review): an open estimate is extended by the client's default days (from its day, or from today once it passed);
+// an answered one is no longer extended but copied into a new draft estimate (its lines and money; valid from today), never an invoice.
+test("an open estimate is extended; a declined one is copied into a new draft estimate", async () => {
+  const shop = await stripeShop("Extend");
+  const { ana, deal } = await customer(shop.c);
+  ok(await admin.from("payment_settings").update({ estimate_expiry_days: 21 }).eq("client_id", shop.c).select("client_id"), "valid for 21 days");
+  const est = await sent(shop.c, ana, deal, { expires_on: addDays(today(), 2) });
+  expect(await extendEstimate({ invoice_id: est.id })).toEqual({ ok: true, data: { expires_on: addDays(today(), 23) } });
+  // its day passed before the hourly sweep: counted from today, and the customer's page is open again
+  ok(await admin.from("invoices").update({ expires_on: addDays(today(), -5) }).eq("id", est.id).select("id"), "its day passed");
+  expect(await extendEstimate({ invoice_id: est.id })).toEqual({ ok: true, data: { expires_on: addDays(today(), 21) } });
+  expect(ok(await admin.rpc("estimate_view", { p_token: est.token }), "read the page")).toMatchObject({ status: "open", expires_on: addDays(today(), 21) });
+
+  expect((await answer(est.token, "decline", "Too much for now")).status).toBe(303);
+  expect(await extendEstimate({ invoice_id: est.id })).toEqual({ ok: false, error: "Only an open estimate can be extended. Make a copy of it instead." });
+  const copy = await copyInvoice({ invoice_id: est.id });
+  if (!copy.ok) throw new Error(copy.error);
+  expect(copy.data.number).toMatch(/^EST-\d{4}$/);
+  expect(ok(await admin.from("invoices").select("kind, status, contact_id, opportunity_id, total_cents, lines, due_on, expires_on, sent_at").eq("id", copy.data.id).single(), "read the copy")).toMatchObject({
+    kind: "estimate",
+    status: "draft",
+    contact_id: ana,
+    opportunity_id: deal,
+    total_cents: 300_000,
+    lines: [{ description: "Kitchen remodel, phase 1" }, { description: "Permit and inspection" }],
+    due_on: null,
+    expires_on: addDays(today(), 21),
+    sent_at: null,
+  });
 });

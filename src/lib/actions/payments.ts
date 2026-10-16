@@ -139,9 +139,9 @@ async function readInvoice(supabase: Supabase, id: number): Promise<InvoiceRow> 
 
 // The client's invoice defaults (payment_settings), with the column defaults when it has no row yet.
 async function invoiceDefaults(supabase: Supabase, clientId: number) {
-  const { data, error } = await supabase.from("payment_settings").select("invoice_due_days, invoice_title, invoice_terms").eq("client_id", clientId).maybeSingle();
+  const { data, error } = await supabase.from("payment_settings").select("invoice_due_days, invoice_title, invoice_terms, estimate_expiry_days").eq("client_id", clientId).maybeSingle();
   if (error) throw dbFailure(error, "read the invoice settings");
-  return { dueDays: data?.invoice_due_days ?? 30, title: data?.invoice_title ?? "Invoice", terms: data?.invoice_terms ?? null };
+  return { dueDays: data?.invoice_due_days ?? 30, title: data?.invoice_title ?? "Invoice", terms: data?.invoice_terms ?? null, estimateDays: data?.estimate_expiry_days ?? 30 };
 }
 
 // ---------------------------------------------------------------- invoices
@@ -636,14 +636,16 @@ async function heldCoupons(supabase: Supabase, invoice: InvoiceRow | null): Prom
   return (data ?? []).map((row) => row.coupon_id);
 }
 
-/** A new draft with the same contact, deal, line, title and terms (#5); its due date is today plus the default due-after days. */
+/** A new draft with the same contact, deal, line, title and terms (#5); its due date is today plus the default due-after days. Task 92-5
+ *  (C97): an estimate (any state: an expired or declined one is sent again this way) is copied into a new draft estimate, valid from today
+ *  for the client's default days. */
 export async function copyInvoice(input: { invoice_id: number }): Promise<ActionResult<{ id: number; number: string }>> {
   return attempt(async () => {
     const { data, supabase, userId } = await begin(z.object({ invoice_id: recordId() }), input);
     const invoice = await readInvoice(supabase, data.invoice_id);
     const client = await clientRow(supabase, invoice.client_id);
     await requireMoney(supabase, invoice.client_id, client.pack_key);
-    if (invoice.kind !== "invoice") throw fail("Only an invoice can be copied.");
+    if (invoice.kind !== "invoice" && invoice.kind !== "estimate") throw fail("Only an invoice or an estimate can be copied.");
     if (invoice.installment_of) throw fail(PART_OF_PLAN);
     // EN191 (review I1): a fee's invoice is copied through fee_invoice, so the copy bills the same fee line and its payment marks the fee
     // paid; fee_invoice allows it only once the fee's own invoice is void (never two live invoices for one fee)
@@ -671,8 +673,10 @@ export async function copyInvoice(input: { invoice_id: number }): Promise<Action
         opportunity_id: invoice.opportunity_id,
         provider: provider.key,
         status: "draft",
-        kind: "invoice",
-        due_on: addDays(localDate(new Date(), client.timezone), defaults.dueDays),
+        kind: invoice.kind,
+        ...(invoice.kind === "estimate"
+          ? { due_on: null, expires_on: addDays(localDate(new Date(), client.timezone), defaults.estimateDays) }
+          : { due_on: addDays(localDate(new Date(), client.timezone), defaults.dueDays) }),
         title: invoice.title ?? defaults.title,
         terms: invoice.terms,
         created_by: userId,
@@ -1060,6 +1064,27 @@ export async function sendEstimate(input: { invoice_id: number; channel: "sms" |
       if (first.error) throw dbFailure(first.error, "record the send");
     }
     return sent;
+  });
+}
+
+/** "Extend" (Task 92-5, C97, Task 36 review): an open estimate stays valid for the client's default days more, counted from its valid-until
+ *  day, or from today once that passed (before the hourly sweep marked it expired). Its link stays the same; the customer's page shows the
+ *  new day. An answered, expired or withdrawn one is copied instead. Members who reach the client's invoices (the money rule EN10). */
+export async function extendEstimate(input: { invoice_id: number }): Promise<ActionResult<{ expires_on: string }>> {
+  return attempt(async () => {
+    const { data, supabase } = await begin(z.object({ invoice_id: recordId() }), input);
+    const estimate = await readInvoice(supabase, data.invoice_id);
+    const client = await clientRow(supabase, estimate.client_id);
+    await requireMoney(supabase, estimate.client_id, client.pack_key);
+    if (estimate.kind !== "estimate" || estimate.status !== "open") throw fail("Only an open estimate can be extended. Make a copy of it instead.");
+    const today = localDate(new Date(), client.timezone);
+    const from = estimate.expires_on && estimate.expires_on > today ? estimate.expires_on : today;
+    const expires = addDays(from, (await invoiceDefaults(supabase, estimate.client_id)).estimateDays);
+    // answered or swept meanwhile (both lock the row): nothing changes
+    const { data: rows, error } = await scopedDb(createAdminSupabase(), estimate.client_id).update("invoices", { expires_on: expires }).eq("id", estimate.id).eq("status", "open").select("id");
+    if (error) throw dbFailure(error, "extend the estimate");
+    if (!rows?.length) throw fail("This estimate changed meanwhile. Reload the page and try again.");
+    return { ok: true, data: { expires_on: expires } };
   });
 }
 
