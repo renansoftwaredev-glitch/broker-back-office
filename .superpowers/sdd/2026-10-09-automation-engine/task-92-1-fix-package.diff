@@ -1,0 +1,2271 @@
+eee65a8a fix(security): Task 92-1 fix round 2 (EN240): lasting Health alert for webhook failures a retry repeats
+39bb74ce fix(security): Task 92-1 fix round 1 (I1, m1, m2, m4, m5, m7, m8; EN236)
+ tests/integration/payments-authorizenet.test.ts    |  17 ++-
+ tests/unit/monitoring/webhooks.test.ts             |  35 ++++--
+ 34 files changed, 806 insertions(+), 75 deletions(-)
+diff --git a/docs/go-live.md b/docs/go-live.md
+index b0d66447..a59723ad 100644
+--- a/docs/go-live.md
++++ b/docs/go-live.md
+@@ -448,19 +448,22 @@ Done once per mode (test, then live) and checked at each release that touches th
+ **Webhook addresses that Task 92 changed (once, in the release that brings Task 92).** Twilio, Resend, Calendly and "Webhooks in" addresses do not change.
+ 
+ | Provider | Old address | New address |
+ | --- | --- | --- |
+ | Stripe, "Your account" destination | `https://<app>/api/hooks/stripe/platform` | `https://<app>/api/hooks/stripe/platform/<STRIPE_WEBHOOK_PATH_KEY>` |
+ | Stripe, "Connected accounts" destination | `https://<app>/api/hooks/stripe/connect` | `https://<app>/api/hooks/stripe/connect/<STRIPE_WEBHOOK_PATH_KEY>` |
+ | Authorize.net, each client's "Trifecta payments" webhook | `https://<app>/api/hooks/authorizenet/<the connection's number>` | `https://<app>/api/hooks/authorizenet/<the connection's random key>` |
+ 
+-1. Before the deploy: make a hex value ((a), "Make a random value"), save it in Vercel as `STRIPE_WEBHOOK_PATH_KEY` (each deployment that takes Stripe webhooks: staging, later production), then deploy. Until step 2 Stripe's posts to the old addresses get 404 and Stripe retries them.
+-2. Stripe, in test mode and again in live mode: Developers → Webhooks → the "Your account" destination → **Edit destination** → the new platform address; the "Connected accounts" destination → the new connect address. The signing secrets stay the same, so `STRIPE_WEBHOOK_SECRET` and `STRIPE_CONNECT_WEBHOOK_SECRET` do not change. On each destination's event deliveries, **Resend** any that failed after the deploy.
+-3. Authorize.net: on every client whose Authorize.net card says Connected (staging: the sandbox accounts), press **Connect** again with its three current keys. The app makes the webhook at the new address and removes the old numbered one from that account. Until then Authorize.net's notifications reach nothing (answered 200, not recorded): compare the client's Authorize.net transaction list from the deploy until the reconnect with its payments in the app, and record any missing one by hand. Check: the client's Authorize.net account → **Account** → **Webhooks** lists one "Trifecta payments" webhook, Active, whose address ends in a 32-character key.
++0. **Release gate, before the deploy.** In the target project's SQL editor run `select count(*) from public.connections where provider = 'authorize_net' and hook_key is null;`. On any deployment that takes real payments it must be **0**. If it is not, do not deploy: such a connection's notifications would reach nothing until its client connects again (step 3). First add a grace path for its numbered address (the address's own Signature Key check, never counted toward health; review `task-92-1-review.md`, "Migration path"). On staging (sandbox accounts only) a number above 0 is allowed: step 3 is the fix.
++1. Before the deploy: make a hex value ((a), "Make a random value"), save it in Vercel as `STRIPE_WEBHOOK_PATH_KEY` (each deployment that takes Stripe webhooks: staging, later production), then deploy. From then until step 2, Stripe's posts to the old addresses get 404. Live mode retries them for up to 3 days; test mode (staging) retries only a few times over some hours. So do step 2 in the same sitting as the deploy.
++2. Stripe, in test mode and again in live mode: Developers → Webhooks → the "Your account" destination → **Edit destination** → the new platform address; the "Connected accounts" destination → the new connect address. The signing secrets stay the same, so `STRIPE_WEBHOOK_SECRET` and `STRIPE_CONNECT_WEBHOOK_SECRET` do not change. Then:
++   - **Check:** on each destination, open a recent delivery, press **Resend**, and see it answered **200** at the new address. A 404 means the address or `STRIPE_WEBHOOK_PATH_KEY` differs; a 503 means `STRIPE_WEBHOOK_PATH_KEY` is not set on that deployment; a 400 means the signing secret changed.
++   - **Resend** every delivery that failed after the deploy. On staging (test mode) this is required, not optional: Stripe stops retrying them within hours.
++3. Authorize.net: on every client whose Authorize.net card says Connected (staging: the sandbox accounts), press **Connect** again with its three current keys. The app makes the webhook at the new address and removes the old numbered one from that account. Until then Authorize.net's notifications reach nothing (answered 200, not recorded): compare the client's Authorize.net transaction list from the deploy until the reconnect with its payments in the app, and record any missing one by hand. Check: the client's Authorize.net account → **Account** → **Webhooks** lists one "Trifecta payments" webhook, Active, whose address ends in a 32-character key; and the step 0 query returns 0.
+ 4. Calendly: nothing to do.
+ 
+ When a signature check keeps failing, the health check (h) raises "… failed their signature check 5 times in a row" for that account only, with its own fix: **Stripe**: a signing secret changed in Stripe's dashboard was not copied into Vercel (copy it, redeploy; if Stripe's dashboard shows its deliveries succeeding, the refused posts did not come from Stripe); **Twilio**: the client's Auth Token was changed in Twilio (connect again on the client's Twilio card); **Resend**: connect again on the client's Resend card (the app manages that secret); **Authorize.net**: the client's Signature Key was changed in Authorize.net (connect again on the client's Authorize.net card with the current keys). Posts without a signature, or naming an account the app does not hold, are never counted, so Twilio's and Resend's alert cannot be raised from outside. Since Task 92 neither can Stripe's nor Authorize.net's without the webhook address itself: Stripe's addresses end in `STRIPE_WEBHOOK_PATH_KEY` and each client's Authorize.net address in a random key of its connection (a post to any other Stripe key is 404; an Authorize.net address that reaches no live connection gets 200 with nothing written, the same answer whether it is unknown, mid-connect, keyless or a client in Deleted; neither is ever counted). If the provider's dashboard shows its own deliveries succeeding, the address has leaked: change `STRIPE_WEBHOOK_PATH_KEY` and both addresses in Stripe, or for Authorize.net press Disconnect, then connect again (a new connection gets a new key; connecting again without Disconnect keeps the address).
+ 
+ ### (e) Rollback: a database copy before each push, and the previous deploy
+ 
+ **Before every `db push`** (section 9, step 3), in the Staging folder, save a copy of the staging database. The Staging folder is the one linked to the staging project, so these commands read staging and nothing else. They need Docker running (the Supabase CLI runs `pg_dump` in a container):
+ 
+@@ -502,13 +505,13 @@ Migrations apply in the order of their time stamps, and a hosted database refuse
+ 
+ 1. A lane-2 migration keeps its name while it lives on `feat/lane2`.
+ 2. When lane 2's work comes onto the engine branch, every lane-2 migration stamped **older than the branch's newest** migration is re-stamped (EN183): `git mv supabase/migrations/<old stamp>_<name>.sql supabase/migrations/<new stamp>_<name>.sql`, with a new stamp later than every migration on the branch, keeping the order of the lane-2 migrations and their content unchanged, in one commit that says "re-stamped". Locally: `npx supabase db reset`, then `npm run seed:packs` and `npm run demo:seed`.
+ 3. **After the first release**, also compare with staging: in the Staging folder, `npx supabase migration list` shows the newest migration staging applied (the last row with a time under Remote). Any migration of the release stamped older than that one is re-stamped the same way **before it reaches `main`**. A migration staging already applied is never renamed.
+ 4. Section 9, step 3's check catches a miss: a pending migration listed above an applied one means stop and re-stamp.
+ 
+ ### (h) Health and errors (Task 89)
+ 
+-- **Agency HQ** (owners only) shows **Health**: every problem the 15-minute check finds, in words with what to do: a scheduled job that failed or is late (b), a provider's webhooks failing 5 times in a row (d), the engine behind (section 9). A problem clears by itself once the check stops finding it.
++- **Agency HQ** (owners only) shows **Health**: every problem the 15-minute check finds, in words with what to do: a scheduled job that failed or is late (b), a provider's webhooks failing 5 times in a row (d), the engine behind (section 9). A problem clears by itself once the check stops finding it, except two kinds that only a person closes with **Mark done** (an owner or admin, Task 92): a payment notification from Stripe or Authorize.net that could not be recorded (the provider was told it arrived, so it never sends it again: check that payment by hand), and a webhook that failed the same way more than 3 times within an hour. Both are also counted under Errors as `WebhookNotRecorded`.
+ - **Errors** on the same page: the latest errors of the server and the browser, with no personal data (where, the kind, a code, how many times). One that keeps coming back needs a fix.
+ - **Team alert**: each new problem sends one alert to each of the agency's owners in the app, on the agency's alert client. A problem that clears and comes back within 6 hours shows on Agency HQ again without a new alert. Choose that client once: open the agency's own client → **Settings** → **Connections** → **Use this client's email for agency alerts**. Without it the problems still show on Agency HQ, with no alert.
+ - After each release, open Agency HQ: Health says "No problems found", or each problem's "What to do" is done.
+ - Anyone can post a browser error report (public link pages report too), so the browser part of Errors can be filled with made-up rows (at most 1,000; the server's own errors are counted apart and never crowded out). A page full of odd browser rows means `/api/errors` is being flooded: the Vercel Firewall rule on `/api/errors` (for example 60 requests a minute per IP) is the guard; add it when the plan offers it.
+diff --git a/src/app/api/hooks/authorizenet/[hookKey]/route.ts b/src/app/api/hooks/authorizenet/[hookKey]/route.ts
+index 14e4ab7a..25302c54 100644
+--- a/src/app/api/hooks/authorizenet/[hookKey]/route.ts
++++ b/src/app/api/hooks/authorizenet/[hookKey]/route.ts
+@@ -44,16 +44,17 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
+ // the answer to a well-signed delivery: it clears the "app" streak (C07, R2-1: watched() is told not to clear on any 2xx)
+ const handled = () => {
+   noteWebhook("authorize_net", "app", false);
+   return reply(200);
+ };
+ 
+ async function receive(request: Request, context: RouteContext<"/api/hooks/authorizenet/[hookKey]">) {
+   let clientId: number | undefined;
++  let event: string | undefined; // the notification's id, once read (fix round 2: the Health problem names it)
+   try {
+     const raw = await readEvent(request, MAX_EVENT_BYTES);
+     if (raw === null) return reply(413);
+     const { hookKey } = await context.params;
+     if (!HOOK_KEY.test(hookKey)) return nothingHere();
+     const admin = createAdminSupabase();
+     const { data: found, error } = await admin
+       .from("connections")
+@@ -88,16 +89,17 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/autho
+       note = JSON.parse(raw);
+     } catch {
+       note = null;
+     }
+     if (!isRecord(note) || typeof note.notificationId !== "string" || !NOTIFICATION_ID.test(note.notificationId) || typeof note.eventType !== "string") {
+       console.error("authorize.net event not read", { code: "ANET_EVENT_UNREADABLE", clientId });
+       return handled();
+     }
++    event = note.notificationId;
+     const transId = isRecord(note.payload) && (typeof note.payload.id === "string" || typeof note.payload.id === "number") ? String(note.payload.id) : null;
+     const seen = await db.rpc("provider_event_seen", { p_provider: "authorize_net", p_event_id: note.notificationId });
+     if (seen.error) throw new DbError("check the notification", seen.error.code);
+     if (seen.data) return handled();
+ 
+     const tx = transId && TRANS_ID.test(transId) && note.eventType.startsWith("net.authorize.payment.") ? await transactionDetails(creds, transId) : null;
+     const effect = tx ? notificationEffect(note.eventType, tx) : { kind: "none" as const };
+     if (effect.kind === "payment") {
+@@ -126,17 +128,17 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/autho
+       }
+     }
+     const done = await db.rpc("provider_event_done", { p_provider: "authorize_net", p_event_id: note.notificationId });
+     if (done.error) throw new DbError("mark the notification", done.error.code);
+     return handled();
+   } catch (error) {
+     const code = failureCode(error);
+     console.error("authorize.net event failed", { code, clientId });
+-    return failedInside(code, reply);
++    return failedInside(code, reply, { provider: "authorize_net", clientId, event });
+   }
+ }
+ 
+ export const POST = watched("authorize_net", receive, false);
+ 
+ export function GET() {
+   return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });
+ }
+diff --git a/src/app/api/hooks/calendly/[hookKey]/route.ts b/src/app/api/hooks/calendly/[hookKey]/route.ts
+index f55d228c..01ff7fe4 100644
+--- a/src/app/api/hooks/calendly/[hookKey]/route.ts
++++ b/src/app/api/hooks/calendly/[hookKey]/route.ts
+@@ -75,15 +75,15 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/c
+     const booking = readCalendlyEvent(body);
+     if (!booking) return reply(200);
+     const applied = await applyBooking(db, "calendly", booking);
+     if (applied) kickEngine();
+     return reply(200);
+   } catch (error) {
+     const code = failureCode(error);
+     console.error("calendly event failed", { code, clientId });
+-    return failedInside(code, reply);
++    return failedInside(code, reply, { provider: "calendly", clientId });
+   }
+ }
+ 
+ export function GET() {
+   return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });
+ }
+diff --git a/src/app/api/hooks/in/[publicId]/route.ts b/src/app/api/hooks/in/[publicId]/route.ts
+index 1245ba4a..aa16cdb0 100644
+--- a/src/app/api/hooks/in/[publicId]/route.ts
++++ b/src/app/api/hooks/in/[publicId]/route.ts
+@@ -1,16 +1,16 @@
+ import { createHash } from "node:crypto";
+ import { DbError } from "@/lib/automation/errors";
+ import { kickEngine } from "@/lib/automation/kick";
+ import { hookBlocked, hookRefused, keyMatches, type Mapping, mappingSchema, mapPayload, PRESETS, readPath, verifyStandardWebhook } from "@/lib/automation/webhooks";
+ import { prepareImportRows } from "@/lib/contacts/prepare-import";
+ import type { Database, Json } from "@/lib/database.types";
+ import type { FieldDefinition } from "@/lib/fields/validate";
+-import { retryRepeats } from "@/lib/monitoring/webhooks";
++import { noteFailure, retryRepeats } from "@/lib/monitoring/webhooks";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
+ import { failureCode } from "@/lib/sync/worker";
+ 
+ // Webhooks in (Task 11, spec §3 and §11): a form or tool posts a lead to /api/hooks/in/<public id>. The route checks the size, finds the
+ // endpoint, verifies the sender with the endpoint's secret, then in one transaction (webhook_delivery) skips a redelivery, saves the lead
+ // (fill-only, R42; cleaned as a CSV row is, EF19), records the consent the mapping names for the addresses the lead gave, and queues one
+ // engine event: lead.received for a lead source, else webhook.received. The body is never stored or logged. Outside the proxy's
+@@ -25,25 +25,31 @@ type Endpoint = Database["public"]["Functions"]["webhook_endpoint_resolve"]["Ret
+ // is not the one answered (a signed sender's post with nothing to save: 200, stored as 422; a test lead: 200, stored as 202); refused: a
+ // post refused before the key was found good, the only kind the rate limit counts (fix round 2, N3)
+ type Answer = { status: number; body: Record<string, unknown>; eventId?: number; stored?: number; refused?: true };
+ 
+ // Every answer, whatever it says, is never cached (spec §11).
+ const reply = ({ status, body }: Answer) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+ const TOO_LARGE: Answer = { status: 413, body: { error: "Too large" } };
+ // One answer for an id of the wrong shape, an unknown id, a switched-off endpoint, one of a client in Deleted (webhook_endpoint_resolve) and
+-// one whose secret is gone (Task 92), so none of them can be told apart.
++// one whose secret is gone (Task 92), so none of them can be told apart. Only the last kind is found, so its card records the delivery
++// (last_status 404), which no sender can see.
+ const NOT_FOUND: Answer = { status: 404, body: { error: "Not found" } };
+ const UNAUTHORIZED: Answer = { status: 401, body: { error: "Unauthorized" }, refused: true };
+ const INVALID_JSON: Answer = { status: 400, body: { error: "Invalid JSON" } };
+ const INVALID_JSON_UNKEYED: Answer = { ...INVALID_JSON, refused: true }; // payload-key mode: the key cannot be read yet
+ const FAILED: Answer = { status: 500, body: { error: "Failed" } };
+ // Task 92 (C81, Task 48 review M4): a failure every retry repeats (SQLSTATE class 22 or 23) answers 200, so the sender does not retry it
+-// for days; the Connections card still shows 500
+-const failedBy = (code: string): Answer => (retryRepeats(code) ? { ...FAILED, status: 200, stored: 500 } : FAILED);
++// for days; the Connections card still shows 500, and (fix round 2, EN240) it is recorded for Health: a problem there once the same code
++// repeats more than 3 times within the hour
++const failedBy = (code: string, clientId?: number): Answer => {
++  if (!retryRepeats(code)) return FAILED;
++  noteFailure({ provider: "hooks_in", clientId }, code);
++  return { ...FAILED, status: 200, stored: 500 };
++};
+ const NOTHING: Answer = { status: 422, body: { error: "No name, email or phone" } };
+ 
+ export async function POST(request: Request, context: RouteContext<"/api/hooks/in/[publicId]">) {
+   try {
+     if (Number(request.headers.get("content-length")) > MAX_BODY) return reply(TOO_LARGE);
+     const { publicId } = await context.params;
+     if (!PUBLIC_ID.test(publicId)) return reply(NOT_FOUND);
+     // an address with HOOK_LIMIT refused posts this minute is closed until the minute ends, before the body is read or the key looked up;
+@@ -62,17 +68,17 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/i
+ 
+     const db = scopedDb(admin, endpoint.client_id);
+     let answer = FAILED;
+     try {
+       answer = await deliver(db, endpoint, request.headers, raw);
+     } catch (failure) {
+       const code = failureCode(failure);
+       console.error("webhook failed", { code, endpointId: endpoint.id });
+-      answer = failedBy(code);
++      answer = failedBy(code, endpoint.client_id);
+     }
+     // the endpoint's last delivery and its answer, whatever it was (the Connections page shows it; GHL row Q2)
+     if (answer.refused) hookRefused(publicId);
+     const saved = await db.update("webhook_endpoints", { last_delivery_at: new Date().toISOString(), last_status: answer.stored ?? answer.status }).eq("id", endpoint.id);
+     if (saved.error) console.error("webhook status not saved", { code: `DB_${saved.error.code}`, endpointId: endpoint.id });
+     if (answer.eventId !== undefined) kickEngine(); // a new event only; after the answer, so the lead's first steps run within the minute
+     return reply(answer);
+   } catch (error) {
+@@ -112,17 +118,17 @@ const deliveryId = (value: unknown) => {
+ };
+ 
+ async function deliver(db: ScopedDb, endpoint: Endpoint, headers: Headers, raw: string): Promise<Answer> {
+   const preset = PRESETS[endpoint.preset ?? "generic"] ?? PRESETS.generic!;
+ 
+   // 1. the sender: the endpoint's secret, read for this call only and never logged
+   const { data: secret, error: secretError } = await db.rpc("connection_secret_read", { p_name: `conn_hook_${endpoint.id}` });
+   if (secretError) throw new DbError("read the endpoint's secret", secretError.code);
+-  if (!secret) return NOT_FOUND; // Task 92: as an unknown address, never counted toward the lockout
++  if (!secret) return NOT_FOUND; // Task 92: answered as an unknown address, never counted toward the lockout (the card still shows 404)
+   let body: unknown;
+   let parsed = false;
+   const parse = () => {
+     try {
+       body = JSON.parse(raw);
+       parsed = true;
+     } catch {
+       // answered 400 below
+diff --git a/src/app/api/hooks/resend/[publicId]/route.ts b/src/app/api/hooks/resend/[publicId]/route.ts
+index 1f164a8d..171964d5 100644
+--- a/src/app/api/hooks/resend/[publicId]/route.ts
++++ b/src/app/api/hooks/resend/[publicId]/route.ts
+@@ -40,17 +40,17 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/resen
+     };
+     const status = await receiveResendEvent(scopedDb(admin, data.client_id), data.id, request.headers, raw, Math.floor(Date.now() / 1000), onCheck);
+     if (status === null) return nothingHere(); // its secret is gone
+     if (matched && status === 200) noteWebhook("resend", "app", false); // its own 200 to a well-signed delivery clears the "app" streak (R2-1)
+     return reply(status);
+   } catch (error) {
+     const code = failureCode(error);
+     console.error("resend event failed", { code, clientId });
+-    return failedInside(code, reply); // Resend tries again (row 31), unless a retry would fail the same way (Task 92, C81: 200)
++    return failedInside(code, reply, { provider: "resend", clientId }); // Resend tries again (row 31), unless a retry would fail the same way (Task 92, C81: 200)
+   }
+ }
+ 
+ // A delivery that fails inside the app counts toward the health check's "webhooks failing" problem (Task 89); refusals are reported above.
+ export const POST = watched("resend", receive, false);
+ 
+ export function GET() {
+   return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });
+diff --git a/src/app/api/hooks/stripe/connect/[hookKey]/route.ts b/src/app/api/hooks/stripe/connect/[hookKey]/route.ts
+index 0567b7a7..2e043880 100644
+--- a/src/app/api/hooks/stripe/connect/[hookKey]/route.ts
++++ b/src/app/api/hooks/stripe/connect/[hookKey]/route.ts
+@@ -39,16 +39,17 @@ const liveKey = (key: string) => /^(sk|rk)_live_/.test(key);
+ 
+ async function receive(request: Request, context: RouteContext<"/api/hooks/stripe/connect/[hookKey]">) {
+   const secret = process.env.STRIPE_CONNECT_WEBHOOK_SECRET;
+   const key = process.env.STRIPE_SECRET_KEY;
+   const ours = stripePathKeyMatches((await context.params).hookKey);
+   if (!secret || !key || ours === null) return reply(503); // not set up: Stripe tries again later
+   if (!ours) return reply(404);
+   let eventId: string | undefined;
++  let clientId: number | undefined; // the client being written for, once known (fix round 2: the Health problem names it)
+   try {
+     const raw = await readEvent(request, MAX_EVENT_BYTES);
+     if (raw === null) return reply(413);
+     const signature = request.headers.get("stripe-signature");
+     if (!signature) return reply(400);
+     const stripe = stripeClient();
+     let event: Stripe.Event;
+     try {
+@@ -69,38 +70,42 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/strip
+     if (seen) return reply(200);
+     const { data: found, error: findError } = await admin
+       .from("connections")
+       .select("client_id, status, updated_at, clients(deleted_at)")
+       .eq("provider", "stripe")
+       .eq("account_ref", account)
+       .maybeSingle();
+     if (findError) throw new DbError("find the account's client", findError.code);
+-    if (found && found.clients?.deleted_at == null) await apply(scopedDb(admin, found.client_id), found.client_id, stripe, event, account, found);
++    if (found && found.clients?.deleted_at == null) {
++      clientId = found.client_id;
++      await apply(scopedDb(admin, found.client_id), found.client_id, stripe, event, account, found);
++    }
+     else if (!found && PAID_EVENTS.has(event.type)) {
+       // no connection holds the account any more (disconnected): our own invoice or link by its Stripe id, recorded from the payload
+       for (const payment of snapshotPayments(event)) {
+         const { data: ours, error: oursError } = await admin
+           .from("invoices")
+           .select("client_id, clients(deleted_at)")
+           .eq("provider", "stripe")
+           .eq("provider_invoice_id", payment.providerInvoiceId!)
+           .maybeSingle();
+         if (oursError) throw new DbError("find what the payment is for", oursError.code);
+         if (!ours || ours.clients?.deleted_at != null) continue;
++        clientId = ours.client_id;
+         await recordProviderPayment(scopedDb(admin, ours.client_id), ours.client_id, { ...payment, provider: "stripe" });
+       }
+     }
+     const { error: doneError } = await admin.rpc("stripe_event_done", { p_event_id: event.id });
+     if (doneError) throw new DbError("mark the event", doneError.code);
+     return reply(200);
+   } catch (error) {
+     const code = failureCode(error);
+     console.error("stripe connect event failed", { code, eventId });
+-    return failedInside(code, reply);
++    return failedInside(code, reply, { provider: "stripe", clientId, event: eventId });
+   }
+ }
+ 
+ // A delivery that fails inside the app counts toward the health check's "webhooks failing" problem (Task 89); refusals are reported above.
+ export const POST = watched("stripe", receive);
+ 
+ async function apply(db: ReturnType<typeof scopedDb>, clientId: number, stripe: Stripe, event: Stripe.Event, account: string, connection: { status: string; updated_at: string }) {
+   // a stopped connection cannot re-fetch: a paid event is recorded from its own payload (Task 34a), anything else as connectEffects says
+diff --git a/src/app/api/hooks/stripe/platform/[hookKey]/route.ts b/src/app/api/hooks/stripe/platform/[hookKey]/route.ts
+index 6264777c..52c1cd35 100644
+--- a/src/app/api/hooks/stripe/platform/[hookKey]/route.ts
++++ b/src/app/api/hooks/stripe/platform/[hookKey]/route.ts
+@@ -48,17 +48,17 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/strip
+     if (seen) return reply(200); // a duplicate delivery (verify row 6)
+     await applyPlatformEvent(admin, stripe, event);
+     const { error: doneError } = await admin.rpc("stripe_event_done", { p_event_id: event.id });
+     if (doneError) throw new DbError("mark the event", doneError.code);
+     return reply(200);
+   } catch (error) {
+     const code = failureCode(error);
+     console.error("stripe platform event failed", { code, eventId });
+-    return failedInside(code, reply);
++    return failedInside(code, reply, { provider: "stripe", event: eventId }); // Trifecta's own account: no client
+   }
+ }
+ 
+ // A delivery that fails inside the app counts toward the health check's "webhooks failing" problem (Task 89); refusals are reported above.
+ export const POST = watched("stripe", receive);
+ 
+ export function GET() {
+   return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });
+diff --git a/src/app/api/hooks/twilio/inbound/route.ts b/src/app/api/hooks/twilio/inbound/route.ts
+index 4b64bd09..b6616ed0 100644
+--- a/src/app/api/hooks/twilio/inbound/route.ts
++++ b/src/app/api/hooks/twilio/inbound/route.ts
+@@ -4,18 +4,18 @@ import { receiveTwilioText } from "@/lib/connectors/twilio/inbound";
+ import { failedInside, noteWebhook, watched } from "@/lib/monitoring/webhooks";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { failureCode } from "@/lib/sync/worker";
+ 
+ // A text to one of a client's numbers (engine Task 28): POST /api/hooks/twilio/inbound, form-encoded, from the client's own Messaging
+ // Service (Task 27 points every service here). The service names the client (one service per client); a text for a service no client
+ // owns, or with none, is someone else's (the client may run other apps on the same Twilio account): 200, nothing written. The form's
+-// AccountSid must be that client's account and X-Twilio-Signature the HMAC under that client's own Auth Token, else 403 and nothing
+-// written. Handled and ignored texts answer 200 text/xml <Response/> (task-28-verify.md rows 23, 24: TwiML that sends nothing; text/plain
++// AccountSid must be that client's account (else, Ruling EN236, the same 200 as a service no client owns) and X-Twilio-Signature the HMAC
++// under that client's own Auth Token, else 403 and nothing written. Handled and ignored texts answer 200 text/xml <Response/> (task-28-verify.md rows 23, 24: TwiML that sends nothing; text/plain
+ // would be texted to the person), after the database work (a 5xx is not retried, row 25). Task 92 (no oracle): a service whose client
+ // has no Twilio account or no saved token, and one of a client in Deleted, get what a service no client owns gets, whatever the post holds
+ // (no signature, a wrong one, another AccountSid), and nothing is counted; a client in Deleted still records a signed opt-out (EN109).
+ // A failure that every try repeats (C81: SQLSTATE class 22 or 23) answers the same empty TwiML 200; any other answers 500. Outside the
+ // proxy's session check (src/proxy.ts): the signature guards it. The body, numbers and token are never logged; logs hold codes and ids only.
+ export const maxDuration = 20;
+ 
+ const MAX_BODY = 65_536; // [A] carry 4: an inbound text is a few kilobytes at most (Body up to 1600 characters)
+@@ -38,31 +38,31 @@ async function receive(request: Request) {
+       .from("messaging_settings")
+       .select("client_id, twilio_account_sid, clients(name, deleted_at)")
+       .eq("messaging_service_sid", params.MessagingServiceSid!)
+       .maybeSingle();
+     if (error) throw new DbError("find the client", error.code);
+     if (!found?.clients || !found.twilio_account_sid) return twiml(); // no client, or no Twilio account (Task 92: one answer)
+     clientId = found.client_id;
+     const deleted = found.clients.deleted_at != null;
+-    if (found.twilio_account_sid !== params.AccountSid) return deleted ? twiml() : refused();
++    if (found.twilio_account_sid !== params.AccountSid) return twiml(); // EN236: another account's text, as a service no client owns
+ 
+     const client = { id: found.client_id, name: found.clients.name, deleted };
+     const outcome = await receiveTwilioText(scopedDb(admin, found.client_id), params, request.headers.get("x-twilio-signature"), client);
+     if (outcome === "keyless" || (deleted && (outcome === "refused" || outcome === "forged"))) return twiml(); // Task 92: one answer
+     // Task 89 (review I2): a signature that does not match this client's Auth Token counts; an accepted text clears the streak
+     if (outcome !== "refused") noteWebhook("twilio", String(found.client_id), outcome === "forged"); // unsigned: neither
+     if (outcome === "refused" || outcome === "forged") return refused();
+     if (outcome === "reply") kickEngine(); // a reply resumes or stops runs within the minute
+     noteWebhook("twilio", "app", false); // handled: the app's own success return clears its streak (R2-1)
+     return twiml();
+   } catch (error) {
+     const code = failureCode(error);
+     console.error("twilio inbound failed", { code, clientId });
+-    return failedInside(code, failure);
++    return failedInside(code, failure, { provider: "twilio", clientId });
+   }
+ }
+ 
+ // A delivery that fails inside the app counts toward the health check's "webhooks failing" problem (Task 89); refusals are reported above.
+ export const POST = watched("twilio", receive, false);
+ 
+ export function GET() {
+   return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });
+diff --git a/src/app/api/hooks/twilio/status/route.ts b/src/app/api/hooks/twilio/status/route.ts
+index d9c97f44..be6956d8 100644
+--- a/src/app/api/hooks/twilio/status/route.ts
++++ b/src/app/api/hooks/twilio/status/route.ts
+@@ -2,17 +2,18 @@ import { DbError } from "@/lib/automation/errors";
+ import { twilioSignatureMatches } from "@/lib/connectors/twilio/signature";
+ import { applyTwilioStatus, statusCallbackUrl } from "@/lib/connectors/twilio/sms";
+ import { failedInside, noteWebhook, watched } from "@/lib/monitoring/webhooks";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { failureCode } from "@/lib/sync/worker";
+ 
+ // Twilio's status callback for a text (engine Task 27): POST /api/hooks/twilio/status?m=<our message id>, form-encoded (task-27-verify.md
+-// row 11). The message names its client; that client's own Twilio account must be the form's AccountSid (else 403, nothing written), and
++// row 11). The message names its client; that client's own Twilio account must be the form's AccountSid (else, Ruling EN236, the 200 of
++// an unknown message: our ids are sequential, so a refusal would tell outsiders which messages exist; nothing written), and
+ // X-Twilio-Signature must be the HMAC of the address we gave Twilio and every field, under that client's own Auth Token (rows 1-7, 14;
+ // else 403). Only then is the message moved forward, and only when MessageSid is the id Twilio gave us for it (a forged id changes
+ // nothing). Callbacks come out of order and are retried at most once (EN115): anything stale, unknown, for a Deleted client (EN100),
+ // without an AccountSid, or (Task 92, no oracle) for a client with no Twilio account or no saved token answers 200 and writes nothing,
+ // whatever the post holds. A failure that a retry repeats (C81: SQLSTATE class 22 or 23) answers 200 too; any other answers 500. Outside
+ // the proxy's session check (src/proxy.ts): the signature guards it. The body and the token are never logged; logs hold codes and ids only.
+ export const maxDuration = 20;
+ 
+@@ -46,17 +47,17 @@ async function receive(request: Request) {
+     const [settings, connection] = await Promise.all([
+       db.select("messaging_settings", "twilio_account_sid").maybeSingle(),
+       db.select("connections", "vault_secret_name").eq("provider", "twilio").maybeSingle(),
+     ]);
+     for (const result of [settings, connection]) if (result.error) throw new DbError("read the Twilio account", result.error.code);
+     const account = (settings.data as { twilio_account_sid: string | null } | null)?.twilio_account_sid;
+     const secretName = (connection.data as { vault_secret_name: string | null } | null)?.vault_secret_name;
+     if (!account || !secretName) return ok(); // Task 92: no Twilio account or token, as an unknown message
+-    if (account !== params.AccountSid) return refused();
++    if (account !== params.AccountSid) return ok(); // EN236: another account's callback, as an unknown message
+     const secret = await db.rpc("connection_secret_read", { p_name: secretName });
+     if (secret.error) throw new DbError("read the Twilio token", secret.error.code);
+     if (!secret.data) return ok(); // Task 92: the token is gone from Vault, as above
+     const signature = request.headers.get("x-twilio-signature");
+     if (!twilioSignatureMatches(secret.data, statusCallbackUrl(messageId), params, signature)) {
+       // the client's own account, and a signature that does not match its Auth Token (Task 89, review I2); unsigned posts do not count
+       if (signature) noteWebhook("twilio", String(found.client_id), true);
+       return refused();
+@@ -72,17 +73,17 @@ async function receive(request: Request) {
+     if (params.ErrorCode === "30002") {
+       const marked = await db.update("connections", { status: "invalid", last_error_code: "TWILIO_ACCOUNT_INACTIVE" }).eq("provider", "twilio").neq("status", "invalid");
+       if (marked.error) throw new DbError("mark the connection", marked.error.code);
+     }
+     return handled();
+   } catch (error) {
+     const code = failureCode(error);
+     console.error("twilio status failed", { code, clientId });
+-    return failedInside(code, (status) => new Response(null, { status, headers: { "Cache-Control": "no-store" } }));
++    return failedInside(code, (status) => new Response(null, { status, headers: { "Cache-Control": "no-store" } }), { provider: "twilio", clientId });
+   }
+ }
+ 
+ // A delivery that fails inside the app counts toward the health check's "webhooks failing" problem (Task 89); refusals are reported above.
+ export const POST = watched("twilio", receive, false);
+ 
+ export function GET() {
+   return new Response(null, { status: 405, headers: { Allow: "POST", "Cache-Control": "no-store" } });
+diff --git a/src/app/api/hooks/twilio/voice/[step]/route.ts b/src/app/api/hooks/twilio/voice/[step]/route.ts
+index 75d4baa4..c35e5993 100644
+--- a/src/app/api/hooks/twilio/voice/[step]/route.ts
++++ b/src/app/api/hooks/twilio/voice/[step]/route.ts
+@@ -6,21 +6,23 @@ import { twilioSignatureMatches } from "@/lib/connectors/twilio/signature";
+ import { defaultGreeting, FALLBACK_WORDS, HANG_UP, NOT_TAKING_CALLS, sayOnly, twiml, VOICE_STEPS, type VoiceStep, voiceAnswer, voicemailTwiml, voiceStepUrl, voiceUrls } from "@/lib/connectors/twilio/voice";
+ import type { Json } from "@/lib/database.types";
+ import { failedInside, noteWebhook, watched } from "@/lib/monitoring/webhooks";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { failureCode } from "@/lib/sync/worker";
+ 
+ // A call to one of a client's numbers (engine Task 83): POST /api/hooks/twilio/voice/<step>, form-encoded, from the client's own Twilio
+-// account (saveNumberCalls points the number here). The called number (To) names the client. Task 92 (no oracle): a number Trifecta does
+-// not manage (or, for a new call, one with calls switched off), a call no step recorded, a client with no Twilio account or no saved token,
+-// and a client in Deleted (EN100) all get one plain answer, whatever the request holds: "not taking calls" for a new call, an empty TwiML
+-// for any other step, nothing written or counted. Otherwise the form's AccountSid must be that client's account and X-Twilio-Signature the
+-// HMAC of this address and every field under that client's own Auth Token, else 403 and nothing written (task-83-verify.md row 61). Then:
++// account (saveNumberCalls points the number here). The called number (To) names the client. Task 92 (no oracle; Ruling EN236): a number
++// Trifecta does not manage (or, for a new call, one with calls switched off), a call no step recorded, a client with no Twilio account or
++// no saved token, a client in Deleted (EN100), and a form whose AccountSid is not the client's account all get one plain answer, whatever
++// the request holds: "not taking calls" for a new call, an empty TwiML for any other step, nothing written or counted. Phone numbers are
++// public, so any other answer would tell outsiders which numbers belong to Trifecta's clients. Only a request naming the client's own
++// AccountSid whose X-Twilio-Signature is not the HMAC of this address and every field under that client's own Auth Token is refused 403,
++// with nothing written (task-83-verify.md row 61). Then:
+ //   in        the caller's contact is found or made (source "Phone call"; a withheld number makes none), the call row, and the answer:
+ //             the forward numbers ring, or the voicemail at once
+ //   after     the Dial ended: completed is answered (a forward phone's own voicemail too, row 10); else unanswered and the voicemail
+ //   recorded  the Record ended: hang up (its request has no recording id, row 25)
+ //   recording the recording's callback: its RE id and length (EN142)
+ //   status    the end of the call, the only callback Twilio always sends: its length; never answered means missed (EN144)
+ //   leg       a forward phone answered (<Number statusCallbackEvent="answered">): the call is answered, whatever comes after (review I1)
+ //   fallback  the number's fallback when `in` fails (EN145): a plain apology, nothing read or written
+@@ -100,17 +102,17 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
+ 
+     const [settings, connection] = await Promise.all([
+       db.select("messaging_settings", "twilio_account_sid").maybeSingle(),
+       db.select("connections", "vault_secret_name").eq("provider", "twilio").maybeSingle(),
+     ]);
+     for (const result of [settings, connection]) if (result.error) throw new DbError("read the Twilio account", result.error.code);
+     const account = (settings.data as { twilio_account_sid: string | null } | null)?.twilio_account_sid;
+     if (!account || !(connection.data as { vault_secret_name: string | null } | null)?.vault_secret_name) return plain(step);
+-    if (account !== params.AccountSid) return refused();
++    if (account !== params.AccountSid) return plain(step); // EN236: another account's request, as an unknown number
+     let token: string;
+     try {
+       token = (await twilioCredentials(db, { connected: false })).auth.authToken; // an invalid connection still takes its calls
+     } catch (failure) {
+       if (failure instanceof ProviderError && failure.code === "TWILIO_NOT_CONNECTED") return plain(step); // the token is gone from Vault
+       throw failure;
+     }
+     const signature = request.headers.get("x-twilio-signature");
+@@ -169,18 +171,21 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
+           return xml(twiml(""));
+       }
+     })();
+     if (answer.status === 200) noteWebhook("twilio", "app", false);
+     return answer;
+   } catch (failure) {
+     const code = failureCode(failure);
+     console.error("twilio voice failed", { code, clientId, step });
+-    return failedInside(code, (status) =>
+-      status === 200 ? xml(step === "in" || step === "after" ? sayOnly(FALLBACK_WORDS) : twiml("")) : new Response(null, { status, headers: { "Cache-Control": "no-store" } }),
++    return failedInside(
++      code,
++      (status) =>
++        status === 200 ? xml(step === "in" || step === "after" ? sayOnly(FALLBACK_WORDS) : twiml("")) : new Response(null, { status, headers: { "Cache-Control": "no-store" } }),
++      { provider: "twilio", clientId },
+     );
+   }
+ }
+ 
+ // A delivery that fails inside the app counts toward the health check's "webhooks failing" problem (Task 89); refusals are reported above.
+ export const POST = watched("twilio", receive, false);
+ 
+ export function GET() {
+diff --git a/src/components/hq-health.tsx b/src/components/hq-health.tsx
+index 8b9808e9..67bce5fb 100644
+--- a/src/components/hq-health.tsx
++++ b/src/components/hq-health.tsx
+@@ -1,23 +1,40 @@
++"use client";
++
+ import { Activity, AlertTriangle, ChevronDown } from "lucide-react";
++import { useRouter } from "next/navigation";
++import { type FormEvent, useRef, useState } from "react";
++import { FormError } from "@/components/text-field";
++import { Button } from "@/components/ui/button";
++import { useSubmit } from "@/components/use-submit";
++import { markHealthProblemDone } from "@/lib/actions/alerts";
+ import { formatCount, formatDateTime } from "@/lib/format";
+ import type { AppErrorRow, HealthProblemRow } from "@/lib/hq/health";
+ 
+ // Agency HQ for owners (engine Task 89, EN178; one line since Task 98-1c): what the health check found, each problem with what to do next,
+ // and behind "Details" the latest errors the app captured (no personal data: where, what kind, a code, how often). Times in UTC: the app's
+-// own clock, not any client's.
++// own clock, not any client's. Task 92-1 fix round 2 (Ruling EN240): a payment notification that could not be recorded, or a webhook that
++// failed the same way again and again, stays until an owner or admin presses Mark done; the status line and the focus (on the summary)
++// outlive the refresh that takes the problem away.
+ const when = (iso: string) => formatDateTime(iso, "UTC");
++const BY_HAND = new Set(["payment_unrecorded", "webhook_repeat"]);
+ 
+ export function HqSystemHealth({ problems, errors }: { problems: HealthProblemRow[]; errors: AppErrorRow[] }) {
++  const [said, setSaid] = useState("");
++  const summary = useRef<HTMLElement>(null);
+   const errorsLine = errors.length === 0 ? "No app errors in the last 30 days." : `${formatCount(errors.length)} kinds of app error in the last 30 days.`;
++  const done = (text: string) => {
++    setSaid(text);
++    summary.current?.focus();
++  };
+   return (
+     <section aria-label="System health" id="health" className="card flex flex-col">
+       <details className="group" open={problems.length > 0}>
+-        <summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 md:px-5 [&::-webkit-details-marker]:hidden">
++        <summary ref={summary} className="flex min-h-12 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 md:px-5 [&::-webkit-details-marker]:hidden">
+           {problems.length === 0 ? (
+             <Activity aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+           ) : (
+             <AlertTriangle aria-hidden="true" className="size-4 shrink-0 text-destructive" />
+           )}
+           <span className="min-w-0 flex-1 text-sm">
+             <span className="font-semibold">
+               {problems.length === 0 ? "System health: all checks passing." : `System health: ${problems.length === 1 ? "1 problem" : `${problems.length} problems`} found.`}
+@@ -40,16 +57,17 @@ export function HqSystemHealth({ problems, errors }: { problems: HealthProblemRo
+                   </p>
+                   <p>
+                     <span className="font-medium">What to do: </span>
+                     {problem.todo}
+                   </p>
+                   <p className="meta">
+                     Found {when(problem.opened_at)}; still there at {when(problem.seen_at)}.
+                   </p>
++                  {BY_HAND.has(problem.key.split(":")[0] ?? "") && <MarkDone problem={problem} onDone={done} />}
+                 </li>
+               ))}
+             </ul>
+           )}
+           <p className="meta">
+             The checks cover scheduled jobs, provider webhooks and the automation engine. Below are the latest errors the app hit, without any
+             personal data. One that keeps coming back needs a fix: send its page, kind and code to whoever maintains the app. Kept 30 days.
+           </p>
+@@ -80,11 +98,37 @@ export function HqSystemHealth({ problems, errors }: { problems: HealthProblemRo
+                     </tr>
+                   ))}
+                 </tbody>
+               </table>
+             </div>
+           )}
+         </div>
+       </details>
++      <p role="status" className="px-4 text-sm md:px-5 [&:not(:empty)]:pb-3">
++        {said}
++      </p>
+     </section>
+   );
+ }
++
++function MarkDone({ problem, onDone }: { problem: HealthProblemRow; onDone: (said: string) => void }) {
++  const router = useRouter();
++  const { busy, error, submit } = useSubmit();
++  const errorId = `health-done-error-${problem.id}`;
++
++  async function onSubmit(event: FormEvent<HTMLFormElement>) {
++    event.preventDefault();
++    const result = await submit(() => markHealthProblemDone({ id: problem.id }));
++    if (result === null) return;
++    onDone(result.done ? `Marked done: ${problem.words}` : `Already done: ${problem.words}`);
++    router.refresh();
++  }
++
++  return (
++    <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-1">
++      <Button type="submit" variant="secondary" size="sm" className="w-fit" disabled={busy} aria-label={`Mark done: ${problem.words}`} aria-describedby={error ? errorId : undefined}>
++        Mark done
++      </Button>
++      <FormError id={errorId} message={error} />
++    </form>
++  );
++}
+diff --git a/src/lib/actions/alerts.ts b/src/lib/actions/alerts.ts
+index 5aa578ee..4eb24dfc 100644
+--- a/src/lib/actions/alerts.ts
++++ b/src/lib/actions/alerts.ts
+@@ -1,16 +1,28 @@
+ "use server";
+ 
+ import { z } from "zod";
+-import { attempt, begin, dbFailure } from "./common";
++import { attempt, begin, dbFailure, recordId } from "./common";
+ import type { ActionResult } from "./result";
+ 
+ // Team alerts (engine Task 82): the signed-in member marks every alert of theirs read, in one click. Row-level security limits the update
+ // to their own alerts of clients they reach, and the column grant to read_at.
+ export async function markAllAlertsRead(): Promise<ActionResult<{ count: number }>> {
+   return attempt(async () => {
+     const { supabase } = await begin(z.object({}), {});
+     const { data, error } = await supabase.from("notifications").update({ read_at: new Date().toISOString() }).is("read_at", null).select("id");
+     if (error) throw dbFailure(error, "mark the alerts read");
+     return { ok: true, data: { count: data.length } };
+   });
+ }
++
++// System health on Agency HQ (Task 92-1 fix round 2, Ruling EN240): an owner or admin (with MFA) marks a problem that only a person closes
++// done (a payment notification that could not be recorded, or a webhook failing the same way again and again). The database checks the
++// role again and audits it. `done` is false when it was closed already, or is one the health check clears by itself.
++export async function markHealthProblemDone(input: { id: number }): Promise<ActionResult<{ done: boolean }>> {
++  return attempt(async () => {
++    const { data, supabase } = await begin(z.object({ id: recordId() }), input);
++    const { data: done, error } = await supabase.rpc("health_problem_done", { p_id: data.id });
++    if (error) throw dbFailure(error, "mark the problem done");
++    return { ok: true, data: { done: done === true } };
++  });
++}
+diff --git a/src/lib/actions/connections.ts b/src/lib/actions/connections.ts
+index 830d7933..c474f09e 100644
+--- a/src/lib/actions/connections.ts
++++ b/src/lib/actions/connections.ts
+@@ -2004,18 +2004,20 @@ export async function connectCalendly(input: { client_id: number; token: string
+       .select("status, hook_key");
+     if (taken.error) throw dbFailure(taken.error, "connect Calendly");
+     const was = taken.data?.[0] as { status: string; hook_key: string | null } | undefined;
+     if (!was) throw fail(CALENDLY_BUSY);
+     try {
+       // the address's random key (fix round 1, I1): made on the first connect and kept on every reconnect, so the address never changes
+       const hookKey = was.hook_key ?? randomBytes(24).toString("base64url");
+       const before = await calendlySecret(db, client);
+-      const named = await db.update("connections", { vault_secret_name: secretName, hook_key: hookKey }).eq("provider", "calendly");
++      const named = await db.update("connections", { vault_secret_name: secretName, hook_key: hookKey }).eq("provider", "calendly").select("id");
+       if (named.error) throw dbFailure(named.error, "connect Calendly");
++      // review m8: a Disconnect in another tab since the lease was taken deleted the row; stop before anything reaches Calendly or Vault
++      if (!named.data?.length) throw fail(CALENDLY_BUSY);
+       const signingKey = randomBytes(32).toString("base64url");
+       let webhook: string;
+       try {
+         webhook = await addCalendlyWebhook(data.token, me, calendlyHookUrl(hookKey), signingKey);
+       } catch (failure) {
+         // a connection that is working stays as it is, with its webhook and key (M1); any other is marked so the card says why
+         if (was.status !== "connected") {
+           const refused = failure instanceof ProviderError && failure.status === 403;
+diff --git a/src/lib/database.types.ts b/src/lib/database.types.ts
+index 0a11221a..90af2b38 100644
+--- a/src/lib/database.types.ts
++++ b/src/lib/database.types.ts
+@@ -3528,16 +3528,19 @@ isOneToOne: false
+ { Args: { "p_client_id": number,"p_count": number }; Returns: number
+                            },
+ "ghl_token_read":
+ { Args: { "p_client_id": number }; Returns: string
+                            },
+ "grant_set":
+ { Args: { "p_client_id": number,"p_grant": string,"p_on": boolean,"p_user_id": string }; Returns: undefined
+                            },
++"health_problem_done":
++{ Args: { "p_id": number }; Returns: boolean
++                           },
+ "hq_engine_problems":
+ { Args: Record<PropertyKey, never>; Returns: {
+               "client_id": number,"problems": number,"reason": string,"workflow_id": number
+             }[]
+                            },
+ "import_contacts":
+ { Args: { "p_client_id": number,"p_fill_only"?: boolean,"p_rows": Json }; Returns: {
+               "contact_id": number,"created": boolean,"idx": number,"tags_dropped": number
+@@ -4062,16 +4065,19 @@ isOneToOne: false
+ "webhook_endpoint_rotate":
+ { Args: { "p_id": number }; Returns: string
+                            },
+ "webhook_endpoint_urls":
+ { Args: { "p_client_id": number }; Returns: {
+               "id": number,"url": string
+             }[]
+                            },
++"webhook_failure_record":
++{ Args: { "p_client_id": number,"p_code": string,"p_event": string,"p_provider": string }; Returns: undefined
++                           },
+ "webhook_outcome":
+ { Args: { "p_account": string,"p_provider": string,"p_refused": boolean }; Returns: undefined
+                            },
+ "workflow_delete":
+ { Args: { "p_workflow_id": number }; Returns: undefined
+                            },
+ "workflow_folder_delete":
+ { Args: { "p_folder_id": number }; Returns: undefined
+diff --git a/src/lib/hq/health.ts b/src/lib/hq/health.ts
+index 3d82d241..3833cbe6 100644
+--- a/src/lib/hq/health.ts
++++ b/src/lib/hq/health.ts
+@@ -1,17 +1,18 @@
+ import "server-only";
+ import { rows } from "@/lib/data/load";
+ import { createServerSupabase } from "@/lib/supabase/server";
+ 
+ // Agency HQ's Health and Errors (engine Task 89): through the member's own session; row-level security lets agency owners (with MFA) read
+ // both and everyone else nothing.
+-export type HealthProblemRow = { id: number; words: string; todo: string; opened_at: string; seen_at: string };
++// `key`: its kind before the colon; "payment_unrecorded" and "webhook_repeat" stay until an owner or admin marks them done (Task 92)
++export type HealthProblemRow = { id: number; key: string; words: string; todo: string; opened_at: string; seen_at: string };
+ export type AppErrorRow = { id: number; source: string; route: string; name: string; code: string | null; count: number; last_at: string };
+ 
+ export async function loadHealth(): Promise<{ problems: HealthProblemRow[]; errors: AppErrorRow[] }> {
+   const supabase = await createServerSupabase();
+   const [problems, errors] = await Promise.all([
+-    supabase.from("health_problems").select("id, words, todo, opened_at, seen_at").is("resolved_at", null).order("opened_at"),
++    supabase.from("health_problems").select("id, key, words, todo, opened_at, seen_at").is("resolved_at", null).order("opened_at"),
+     supabase.from("app_errors").select("id, source, route, name, code, count, last_at").order("last_at", { ascending: false }).limit(20),
+   ]);
+   return { problems: rows(problems, "load the health problems"), errors: rows(errors, "load the errors") };
+ }
+diff --git a/src/lib/monitoring/record.ts b/src/lib/monitoring/record.ts
+index 9f9a7dfd..7cbf0f8e 100644
+--- a/src/lib/monitoring/record.ts
++++ b/src/lib/monitoring/record.ts
+@@ -1,22 +1,25 @@
+-// Writes of the error capture and the webhook outcomes (engine Task 89, EN178) with the service role, through the two database functions
+-// that take nothing else (app_error_record, webhook_outcome). Never throws: a capture that fails is logged by its code, so an error report
+-// can never raise another error or hold back an answer.
++// Writes of the error capture and the webhook outcomes (engine Task 89, EN178) and of webhook failures that a retry would repeat (Task 92
++// fix round 2, EN240) with the service role, through the database functions that take nothing else (app_error_record, webhook_outcome,
++// webhook_failure_record). Never throws: a capture that fails is logged by its code, so an error report can never raise another error or
++// hold back an answer.
+ import "server-only";
+ import { createAdminSupabase } from "@/lib/supabase/admin";
+ import type { ErrorReport } from "./scrub";
+ 
+ // a failure's own code, never its message (as failureCode in sync/worker.ts, without that module's Node.js imports)
+ const failureCode = (error: unknown): string => {
+   const code = typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+   return typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code) ? code : "UNEXPECTED";
+ };
+ 
+ export type WebhookProvider = "stripe" | "twilio" | "resend" | "authorize_net";
++/** Every webhook route's provider, for webhook_failure_record: the four above, Calendly, and "Webhooks in" (/api/hooks/in). */
++export type FailureProvider = WebhookProvider | "calendly" | "hooks_in";
+ 
+ export async function recordAppError(report: ErrorReport): Promise<void> {
+   try {
+     const { error } = await createAdminSupabase().rpc("app_error_record", {
+       p_source: report.source,
+       p_kind: report.kind,
+       p_route: report.route,
+       p_name: report.name,
+@@ -26,16 +29,26 @@ export async function recordAppError(report: ErrorReport): Promise<void> {
+       p_stack: report.stack as string,
+     });
+     if (error) console.error("error capture failed", { code: error.code });
+   } catch (error) {
+     console.error("error capture failed", { code: failureCode(error) });
+   }
+ }
+ 
++export async function recordWebhookFailure(provider: FailureProvider, clientId: number | null, event: string | null, code: string): Promise<void> {
++  try {
++    // the generated types mark every argument as required; the function reads null as "none"
++    const { error } = await createAdminSupabase().rpc("webhook_failure_record", { p_provider: provider, p_client_id: clientId as number, p_event: event as string, p_code: code });
++    if (error) console.error("webhook failure not recorded", { provider, code: error.code });
++  } catch (error) {
++    console.error("webhook failure not recorded", { provider, code: failureCode(error) });
++  }
++}
++
+ export async function recordWebhookOutcome(provider: WebhookProvider, account: string, refused: boolean): Promise<void> {
+   try {
+     const { error } = await createAdminSupabase().rpc("webhook_outcome", { p_provider: provider, p_account: account, p_refused: refused });
+     if (error) console.error("webhook outcome not recorded", { provider, code: error.code });
+   } catch (error) {
+     console.error("webhook outcome not recorded", { provider, code: failureCode(error) });
+   }
+ }
+diff --git a/src/lib/monitoring/webhooks.ts b/src/lib/monitoring/webhooks.ts
+index 68ce99ec..a724d28f 100644
+--- a/src/lib/monitoring/webhooks.ts
++++ b/src/lib/monitoring/webhooks.ts
+@@ -7,44 +7,65 @@
+ // provider's "app" account: a 500 or a thrown error adds to it, a 2xx answer clears it (the accepted call above comes before processing).
+ // Twilio's routes answer 200 to junk too (Twilio retries nothing and shows the caller no error), and since Task 92 Authorize.net's and
+ // Resend's answer 200 before any signature to every address that reaches no live target (no oracle), so for them a 2xx clears nothing
+ // (`clears: false`) and each route clears the streak itself at its own success returns (noteWebhook(provider, "app", false); Task 93 and
+ // Task 92 C07, task-89-re-review-2.md R2-1): an anonymous post can no longer hide an outage.
+ // Written after the answer (after()), so the provider never waits; outside a request (a test calling the route directly) straight away.
+ import "server-only";
+ import { after } from "next/server";
+-import { recordWebhookOutcome, type WebhookProvider } from "./record";
++import { type FailureProvider, recordWebhookFailure, recordWebhookOutcome, type WebhookProvider } from "./record";
+ 
+ /** `account`: the client's id for Twilio, Resend and Authorize.net, "platform" or "connect" for Stripe's two endpoints. */
+ export function noteWebhook(provider: WebhookProvider, account: string, refused: boolean): void {
+   const write = () => recordWebhookOutcome(provider, account, refused); // never rejects
+   try {
+     after(write);
+   } catch {
+     void write(); // after() outside a request scope
+   }
+ }
+ 
+ // Task 92 (C81, Task 48 review M4): SQLSTATE class 22 (data) or 23 (a constraint) fails the same way on every retry, so the provider would
+ // retry it for days and then switch the webhook off. Such a failure answers 200 (logged by its code by the route) and still counts as
+ // failed inside the app; anything else (contention, a timeout, a provider that did not answer) answers 500 and the provider tries again.
++// Fix round 2 (Ruling EN240): as the provider never sends it again, it also leaves a lasting trace (webhook_failure_record): Errors counts
++// it, a money one (Stripe, Authorize.net) opens a Health problem at once that stays until an owner or admin marks it done, and any other
++// opens one when the same code repeats more than 3 times within the hour.
+ const REPEATS = /^DB_2[23][0-9A-Z]{3}$/;
++const EVENT = /^[A-Za-z0-9_.:-]{1,255}$/;
+ const failed = new WeakSet<Response>();
+ 
+ /** Whether a failure code (failureCode in sync/worker.ts) fails the same way on a retry. */
+ export const retryRepeats = (code: string): boolean => REPEATS.test(code);
+ 
+-/** The answer to a delivery that failed inside the app: `reply(500)`, or `reply(200)` when a retry repeats it; watched() counts both. */
+-export function failedInside(code: string, reply: (status: number) => Response): Response {
+-  const response = reply(retryRepeats(code) ? 200 : 500);
++/** Where a delivery failed: its provider, the client when the route knows it, and the provider's own event id (never the body). */
++export type FailedAt = { provider: FailureProvider; clientId?: number; event?: string };
++
++/** The answer to a delivery that failed inside the app: `reply(500)`, or `reply(200)` when a retry repeats it (then recorded for Health,
++ *  noteFailure); watched() counts both. */
++export function failedInside(code: string, reply: (status: number) => Response, at: FailedAt): Response {
++  const repeats = retryRepeats(code);
++  if (repeats) noteFailure(at, code);
++  const response = reply(repeats ? 200 : 500);
+   failed.add(response);
+   return response;
+ }
+ 
++/** A failure that a retry would repeat, recorded after the answer (as noteWebhook); an event id of another shape is left out. */
++export function noteFailure(at: FailedAt, code: string): void {
++  const event = at.event !== undefined && EVENT.test(at.event) ? at.event : null;
++  const write = () => recordWebhookFailure(at.provider, at.clientId ?? null, event, code); // never rejects
++  try {
++    after(write);
++  } catch {
++    void write();
++  }
++}
++
+ export function watched<A extends unknown[]>(provider: WebhookProvider, handler: (...args: A) => Promise<Response>, clears = true): (...args: A) => Promise<Response> {
+   return async (...args: A) => {
+     let response: Response | undefined; // none: a thrown error, a delivery that failed inside the app
+     try {
+       response = await handler(...args);
+       return response;
+     } finally {
+       // the routes' own "failed inside" answer counts (a 500, or failedInside's 200); a 2xx clears it; anything else (a refusal, 503
+diff --git a/supabase/migrations/20261016015223_connections_hook_key_hidden.sql b/supabase/migrations/20261016015223_connections_hook_key_hidden.sql
+new file mode 100644
+index 00000000..ce222070
+--- /dev/null
++++ b/supabase/migrations/20261016015223_connections_hook_key_hidden.sql
+@@ -0,0 +1,9 @@
++-- Task 92-1 fix round 1 (review m2): a connection's webhook address key (connections.hook_key, Calendly since Task 48, Authorize.net since
++-- Task 92) is no longer readable by members. Members keep reading every other column of the rows their policy shows (connections_select:
++-- the clients they can access); the app reads hook_key only as the service role (the connect actions and the webhook routes). The
++-- smallest change that keeps the key out of member reads: the table-wide select becomes a column list without hook_key. A column added
++-- later is hidden from members until it is granted here too. Grants only; no function is re-created.
++revoke select on public.connections from authenticated;
++grant select (id, client_id, provider, status, account_ref, scopes, vault_secret_name, last_error_code, next_poll_at, poll_locked_until,
++              poll_cursor, connected_by, created_at, updated_at)
++  on public.connections to authenticated;
+diff --git a/supabase/migrations/20261016023446_webhook_failure_alerts.sql b/supabase/migrations/20261016023446_webhook_failure_alerts.sql
+new file mode 100644
+index 00000000..8d217e19
+--- /dev/null
++++ b/supabase/migrations/20261016023446_webhook_failure_alerts.sql
+@@ -0,0 +1,136 @@
++-- Task 92-1 fix round 2 (Ruling EN240; review m3): a webhook delivery that fails the same way on every retry (SQLSTATE class 22 or 23) is
++-- answered 200 (C81), so the provider never sends it again. It now leaves a lasting trace on Agency HQ's System health, the path Health
++-- already reads (public.health_problems for what to do, public.app_errors for how often):
++--  * public.webhook_failure_record (service role: the webhook routes, src/lib/monitoring/webhooks.ts) counts every such failure in
++--    app_errors (one row per provider, code and hour [A]). For money (Stripe, Authorize.net) it also opens one Health problem per
++--    notification at once, in plain words with what to do, and alerts the owners as the health check does. For any other provider a
++--    Health problem opens only when the same code repeats more than 3 times within the hour [A]. No payload, card or bank data is kept:
++--    the provider, the client's name, the provider's event id and the code.
++--  * These problems stay open until an owner or admin marks them done (public.health_problem_done, audited). The health check closes
++--    every open problem it did not find in its run; a trigger keeps these two kinds open against any update but Mark done, so
++--    private.health_check is not re-created.
++-- New functions and one trigger only; nothing existing is re-created.
++
++-- ---------------------------------------------------------------- problems only a person closes
++
++create function private.health_problems_keep_manual() returns trigger
++language plpgsql set search_path = ''
++as $$
++begin
++  if old.resolved_at is null and new.resolved_at is not null and split_part(old.key, ':', 1) in ('payment_unrecorded', 'webhook_repeat')
++     and coalesce(current_setting('app.health_problem_done', true), '') <> 'on' then
++    return null; -- the row is left as it was (the health check's sweep, or any other write)
++  end if;
++  return new;
++end;
++$$;
++revoke execute on function private.health_problems_keep_manual() from public, anon, authenticated, service_role;
++create trigger health_problems_keep_manual before update on public.health_problems
++  for each row execute function private.health_problems_keep_manual();
++
++-- ---------------------------------------------------------------- record one failure
++
++create function public.webhook_failure_record(p_provider text, p_client_id bigint, p_event text, p_code text) returns void
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_name text;
++  v_client text;
++  v_code text;
++  v_count integer;
++  v_key text;
++  v_words text;
++  v_todo text;
++  v_id bigint;
++  v_alerted timestamptz;
++  v_to record;
++begin
++  if p_provider is null or p_provider not in ('stripe', 'authorize_net', 'twilio', 'resend', 'calendly', 'hooks_in')
++     or coalesce(p_code, '') !~ '^[A-Za-z0-9_.-]{1,64}$' or (p_event is not null and p_event !~ '^[A-Za-z0-9_.:-]{1,255}$') then
++    raise exception 'not a webhook failure this app records' using errcode = '22023';
++  end if;
++  v_name := case p_provider when 'stripe' then 'Stripe' when 'authorize_net' then 'Authorize.net' when 'twilio' then 'Twilio'
++                            when 'resend' then 'Resend' when 'calendly' then 'Calendly' else 'Incoming' end;
++  v_code := regexp_replace(p_code, '^DB_', '');
++  -- every one is counted in Errors: one row per provider, code and clock hour [A]
++  insert into public.app_errors as e (fingerprint, source, kind, route, name, code)
++  values (md5(concat_ws('|', 'webhook', p_provider, p_code, extract(epoch from date_trunc('hour', now()))::bigint)),
++          'server', 'webhook',
++          '/api/hooks/' || case p_provider when 'authorize_net' then 'authorizenet' when 'hooks_in' then 'in' else p_provider end,
++          'WebhookNotRecorded', p_code)
++  on conflict (fingerprint) do update set count = e.count + 1, last_at = now()
++  returning e.count into v_count;
++
++  if p_provider in ('stripe', 'authorize_net') then
++    -- money: one problem per notification, at once
++    v_client := (select left(c.name, 80) from public.clients c where c.id = p_client_id);
++    v_key := 'payment_unrecorded:' || p_provider || '.' || md5(concat_ws('|', coalesce(p_event, p_code), p_client_id));
++    v_words := format('A payment notification from %s for %s could not be recorded (code %s).', v_name,
++                      coalesce(v_client, case when p_client_id is null then 'Trifecta''s own account' else 'a client' end), v_code);
++    v_todo := case
++      when p_client_id is null then
++        format('In Stripe (Trifecta''s own account), Developers, Events, open %s and check the subscription or payment it names against the ' ||
++               'app by hand; fix what is missing. Then press Mark done here.', coalesce(left(p_event, 100), 'the event'))
++      else
++        format('Open %s, Payments, and check the payment by hand against %s (notification %s): record it if it is missing. ' ||
++               'Then press Mark done here.', coalesce(v_client, 'the client'), v_name, coalesce(left(p_event, 100), 'unknown'))
++    end;
++  else
++    -- any other provider: a problem only when the same code repeats more than 3 times within the hour [A]
++    if v_count <= 3 then
++      return;
++    end if;
++    v_key := 'webhook_repeat:' || p_provider || '.' || p_code;
++    v_words := format('%s webhooks could not be saved %s times within an hour, the same way each time (code %s).', v_name, v_count, v_code);
++    v_todo := 'The sender was told each one arrived, so it will not send them again, and what they carried was not saved. Send the code ' ||
++              'to whoever maintains the app (Errors below lists it as WebhookNotRecorded). Once it is fixed, press Mark done here.';
++  end if;
++
++  insert into public.health_problems as h (key, words, todo) values (v_key, left(v_words, 220), left(v_todo, 600))
++  on conflict (key) where resolved_at is null do update set seen_at = now(), words = excluded.words
++  returning h.id, h.alerted_at into v_id, v_alerted;
++  if v_alerted is not null then
++    return; -- open already, and alerted
++  end if;
++  update public.health_problems h set alerted_at = now() where h.id = v_id;
++  -- one alert for each owner of every agency that chose its alert client, as the health check sends (Task 82's channel)
++  for v_to in
++    select a.alert_client_id, m.user_id from public.agencies a join public.agency_members m on m.agency_id = a.id and m.role = 'owner'
++    where a.alert_client_id is not null
++  loop
++    perform public.notification_add(v_to.alert_client_id, v_to.user_id, 'Health problem: ' || left(v_words, 220) || ' Open Agency HQ for what to do.',
++                                    null, 'health:' || v_id || ':' || v_to.user_id);
++  end loop;
++end;
++$$;
++revoke execute on function public.webhook_failure_record(text, bigint, text, text) from public, anon, authenticated;
++grant execute on function public.webhook_failure_record(text, bigint, text, text) to service_role;
++
++-- ---------------------------------------------------------------- Mark done
++
++-- An owner or admin (with MFA) closes one of the problems above; the health check's own problems clear by themselves (false).
++create function public.health_problem_done(p_id bigint) returns boolean
++language plpgsql security definer set search_path = ''
++as $$
++declare
++  v_agency bigint := (select min(x) from private.agency_ids_with_role(array['owner', 'admin']) x);
++  v_key text;
++begin
++  if v_agency is null then
++    raise exception 'Only owners and admins can do this.' using errcode = 'CR007';
++  end if;
++  perform set_config('app.health_problem_done', 'on', true);
++  update public.health_problems h set resolved_at = now()
++  where h.id = p_id and h.resolved_at is null and split_part(h.key, ':', 1) in ('payment_unrecorded', 'webhook_repeat')
++  returning h.key into v_key;
++  perform set_config('app.health_problem_done', '', true);
++  if v_key is null then
++    return false;
++  end if;
++  perform private.audit(v_agency, null, 'health.problem_done', 'health_problem', p_id::text, null, jsonb_build_object('key', v_key),
++                        (select auth.uid()));
++  return true;
++end;
++$$;
++revoke execute on function public.health_problem_done(bigint) from public, anon, service_role;
++grant execute on function public.health_problem_done(bigint) to authenticated;
+diff --git a/supabase/tests/connections_hook_key.test.sql b/supabase/tests/connections_hook_key.test.sql
+new file mode 100644
+index 00000000..4b4f8d07
+--- /dev/null
++++ b/supabase/tests/connections_hook_key.test.sql
+@@ -0,0 +1,56 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(8);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
++-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
++-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
++-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task 92-1 fix round 1 (review m2): members read every column of their clients' connections but hook_key, the random key in a webhook
++-- address (Calendly, Authorize.net); only the service role reads it. Fixtures (superuser; rolled back at the end): owner O and staff S
++-- (assigned to A) of one agency, client A with a Calendly connection that has a key. Back-dated one day (audit_settings).
++insert into auth.users (id) values ('11111111-1111-1111-1111-111111111111'), ('44444444-4444-4444-4444-444444444444');
++insert into agencies (name) values ('agency-1');
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, v.r from agencies a,
++    (values ('11111111-1111-1111-1111-111111111111', 'owner'), ('44444444-4444-4444-4444-444444444444', 'staff')) v (u, r);
++insert into clients (agency_id, name, created_at) select id, 'A', now() - interval '1 day' from agencies;
++insert into client_assignments (agency_id, client_id, user_id)
++  select agency_id, id, '44444444-4444-4444-4444-444444444444' from clients where name = 'A';
++insert into connections (client_id, provider, status, account_ref, vault_secret_name, hook_key)
++  select id, 'calendly', 'connected', 'https://api.calendly.com/users/u1', 'conn_calendly_' || id, repeat('k', 32) from clients where name = 'A';
++
++select ok(not has_column_privilege('authenticated', 'public.connections', 'hook_key', 'select')
++          and has_column_privilege('authenticated', 'public.connections', 'status', 'select'),
++  'members may read a connection''s status, never its hook_key');
++
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++set local role authenticated;
++select is((select count(*) from connections where provider = 'calendly' and status = 'connected'), 1::bigint,
++  'an owner still sees the client''s connection');
++select lives_ok($$select id, client_id, provider, status, account_ref, scopes, vault_secret_name, last_error_code, next_poll_at,
++                         poll_locked_until, poll_cursor, connected_by, created_at, updated_at from connections$$,
++  'every other column is readable, as the app reads them');
++select throws_ok($$select hook_key from connections$$, '42501', null, 'an owner cannot read the webhook address key');
++select throws_ok($$select * from connections$$, '42501', null, 'nor all columns at once');
++reset role;
++
++set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
++set local role authenticated;
++select is((select count(*) from connections), 1::bigint, 'assigned staff see the connection');
++select throws_ok($$select hook_key from connections$$, '42501', null, 'assigned staff cannot read the key either');
++reset role;
++
++set local role service_role;
++select is((select hook_key from connections where provider = 'calendly'), repeat('k', 32), 'the service role (the routes) reads it');
++reset role;
++
++select * from finish();
++rollback;
+diff --git a/supabase/tests/schema.test.sql b/supabase/tests/schema.test.sql
+index 8c3ea06b..1a046e3b 100644
+--- a/supabase/tests/schema.test.sql
++++ b/supabase/tests/schema.test.sql
+@@ -153,17 +153,17 @@ select is(
+           from aclexplode(c.relacl) x join pg_roles g on g.oid = x.grantee
+           where g.rolname in ('anon', 'authenticated', 'service_role'))
+          <> case
+               when c.relname in ('audit_log', 'vault_access_log', 'signing_events') then 'authenticated:SELECT,service_role:SELECT'
+               when c.relname in ('authorizations', 'enrollment_events') then 'authenticated:SELECT,service_role:INSERT,service_role:SELECT'
+               when c.relname = 'authorization_texts' then 'authenticated:INSERT,authenticated:SELECT,service_role:INSERT,service_role:SELECT'
+               when c.relname in ('agencies', 'agency_members', 'packs', 'ghl_connections', 'sync_errors', 'sync_map', 'client_assignments', 'client_grants',
+                                  'vault_documents', 'vault_values', 'submissions', 'deal_fees', 'commissions', 'commission_events', 'client_fee_defaults',
+-                                 'client_plans', 'usage_counters', 'workflows', 'workflow_folders', 'workflow_versions', 'enrollments', 'step_runs', 'messages', 'connections',
++                                 'client_plans', 'usage_counters', 'workflows', 'workflow_folders', 'workflow_versions', 'enrollments', 'step_runs', 'messages',
+                                  'messaging_settings', 'enrollment_jobs', 'phone_numbers', 'contact_dnd', 'a2p_registrations', 'notifications', 'calls',
+                                  'payment_settings', 'invoices', 'payments', 'review_locations', 'reviews', 'review_settings', 'ai_usage',
+                                  'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners', 'partner_users', 'referrals',
+                                  'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items', 'contact_scores', 'score_events',
+                                  'connect_invites', 'coupons', 'coupon_redemptions', 'recurring_invoices', 'subscriptions')
+                 then 'authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries')
+                 then 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+@@ -173,19 +173,21 @@ select is(
+               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'offers', 'clients')
+                 then 'authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname in ('document_links', 'document_requests')
+                 then 'authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname = 'tradeline_reports'
+                 then 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               when c.relname = 'webhook_endpoints'
+                 then 'authenticated:DELETE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
++              when c.relname = 'connections' -- Task 92-1 fix round 1: members read every column but hook_key (column grants)
++                then 'service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+               else 'authenticated:DELETE,authenticated:INSERT,authenticated:SELECT,authenticated:UPDATE,service_role:DELETE,service_role:INSERT,service_role:SELECT,service_role:UPDATE'
+             end),
+-  0::bigint, 'grant matrix: audit_log, vault_access_log and signing_events select-only for authenticated and service_role (append-only); authorizations and enrollment_events append-only (service_role inserts) and authorization_texts insert-only (published versions never change); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents, vault_values, submissions, deal_fees, commissions, commission_events, client_fee_defaults, client_plans, usage_counters, workflow_versions, enrollments, step_runs, messages, connections, enrollment_jobs, phone_numbers, contact_dnd, calls, invoices, payments, review_locations, reviews, review_settings, client_messages, app_errors, health_problems, partner_programs, partners, partner_users, referrals, commission_rules, commission_lines, payouts, signing_bulk_sends, signing_bulk_items, contact_scores, score_events, connect_invites, coupon_redemptions, recurring_invoices and subscriptions (written by definer functions, the engine and server code); partner_login_links, partner_sessions and partner_sign_in_tries the service role''s only (Task 94a); signing_requests and signing_signers read by members, never deleted by the service role, and workflows, workflow_folders, messaging_settings, a2p_registrations, notifications, payment_settings and coupons (members write only through column grants), select and insert on sync_jobs, proposal_versions and consents (append-only for members, EN31), select, insert and update on client_billing, agency_offer, proposals and offers, and on clients (no member deletes a client row, EN101), and on document_links and document_requests (which not even the service role deletes); tradeline_reports never updated by members (a report is removed and recorded again); webhook_endpoints read (every column but url, EN59) and deleted by members, who edit only through column grants and create through webhook_endpoint_create; anon nothing');
++  0::bigint, 'grant matrix: audit_log, vault_access_log and signing_events select-only for authenticated and service_role (append-only); authorizations and enrollment_events append-only (service_role inserts) and authorization_texts insert-only (published versions never change); otherwise service_role full; authenticated read-only on tenancy and system tables, client_assignments, client_grants, vault_documents, vault_values, submissions, deal_fees, commissions, commission_events, client_fee_defaults, client_plans, usage_counters, workflow_versions, enrollments, step_runs, messages, enrollment_jobs, phone_numbers, contact_dnd, calls, invoices, payments, review_locations, reviews, review_settings, client_messages, app_errors, health_problems, partner_programs, partners, partner_users, referrals, commission_rules, commission_lines, payouts, signing_bulk_sends, signing_bulk_items, contact_scores, score_events, connect_invites, coupon_redemptions, recurring_invoices and subscriptions (written by definer functions, the engine and server code); partner_login_links, partner_sessions and partner_sign_in_tries the service role''s only (Task 94a); signing_requests and signing_signers read by members, never deleted by the service role, and workflows, workflow_folders, messaging_settings, a2p_registrations, notifications, payment_settings and coupons (members write only through column grants), select and insert on sync_jobs, proposal_versions and consents (append-only for members, EN31), select, insert and update on client_billing, agency_offer, proposals and offers, and on clients (no member deletes a client row, EN101), and on document_links and document_requests (which not even the service role deletes); tradeline_reports never updated by members (a report is removed and recorded again); webhook_endpoints read (every column but url, EN59) and deleted by members, who edit only through column grants and create through webhook_endpoint_create; connections read by members on every column but hook_key (Task 92), written by server code; anon nothing');
+ select is(
+   (select has_schema_privilege('anon', 'private', 'usage') or has_schema_privilege('authenticated', 'private', 'usage')),
+   false, 'private schema is closed to API roles');
+ 
+ -- Documents & Contracts, several signers (engine Task 85a): the signer's new columns, a waiting signer has no link yet, and the new statuses
+ select is(
+   (select array_agg(column_name::text order by column_name) from information_schema.columns
+    where table_schema = 'public' and table_name = 'signing_signers'
+diff --git a/supabase/tests/webhook_failure_alerts.test.sql b/supabase/tests/webhook_failure_alerts.test.sql
+new file mode 100644
+index 00000000..d5f7fb95
+--- /dev/null
++++ b/supabase/tests/webhook_failure_alerts.test.sql
+@@ -0,0 +1,126 @@
++begin;
++create extension if not exists pgtap with schema extensions;
++select plan(25);
++
++-- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
++-- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
++-- The delete sits in a guard block that refuses to run outside this file's transaction: statement_timestamp() equals
++-- transaction_timestamp() for a statement that is not inside a transaction (autocommit) and for a file sent as one message.
++do $$ begin
++  if statement_timestamp() = transaction_timestamp() then
++    raise exception 'run inside the test file''s transaction';
++  end if;
++  delete from public.agencies;
++end $$;
++
++-- Task 92-1 fix round 2 (Ruling EN240; review m3): a webhook delivery that fails the same way on every retry (SQLSTATE class 22 or 23)
++-- is answered 200, so the provider never sends it again. For money (Stripe, Authorize.net) each one opens a Health problem at once, which
++-- stays open until an owner or admin marks it done; for any other provider a Health problem opens only when the same code repeats more
++-- than 3 times within the hour. Fixtures (superuser; rolled back at the end): owner O, admin D and staff S of one agency, whose alert
++-- client is Clearflow (back-dated one day).
++delete from public.health_problems;
++delete from public.app_errors;
++insert into auth.users (id) values
++  ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222'), ('44444444-4444-4444-4444-444444444444');
++insert into agencies (name) values ('agency-1');
++insert into agency_members (agency_id, user_id, role)
++  select a.id, v.u::uuid, v.r from agencies a,
++    (values ('11111111-1111-1111-1111-111111111111', 'owner'), ('22222222-2222-2222-2222-222222222222', 'admin'),
++            ('44444444-4444-4444-4444-444444444444', 'staff')) v (u, r);
++insert into clients (agency_id, name, created_at) select id, 'Clearflow', now() - interval '1 day' from agencies;
++update agencies set alert_client_id = (select id from clients where name = 'Clearflow');
++create temp table fx as select (select id from clients where name = 'Clearflow') as a;
++grant select on fx to authenticated, service_role;
++create function pg_temp.open_count(p_prefix text) returns bigint language sql as $$
++  select count(*) from public.health_problems where resolved_at is null and split_part(key, ':', 1) = p_prefix $$;
++
++-- ---------------------------------------------------------------- money: one lasting problem per notification
++set local role service_role;
++select lives_ok($$select public.webhook_failure_record('stripe', (select a from fx), 'evt_1A2b3C', 'DB_23505')$$,
++  'the webhook routes record a failure that every retry repeats');
++reset role;
++select is(pg_temp.open_count('payment_unrecorded'), 1::bigint, 'a money failure opens one Health problem at once');
++select is((select words from health_problems where key like 'payment\_unrecorded:%'),
++  'A payment notification from Stripe for Clearflow could not be recorded (code 23505).', 'its words name the provider, the client and the code');
++select ok((select todo from health_problems where key like 'payment\_unrecorded:%')
++          like 'Open Clearflow, Payments, and check the payment by hand against Stripe (notification evt_1A2b3C)%Mark done%',
++  'what to do: check that payment by hand, then mark it done');
++select is((select count(*) from notifications where user_id = '11111111-1111-1111-1111-111111111111'
++           and text like 'Health problem: A payment notification from Stripe for Clearflow%'), 1::bigint, 'the owner gets one alert');
++set local role service_role;
++select public.webhook_failure_record('stripe', (select a from fx), 'evt_1A2b3C', 'DB_23505');
++reset role;
++select is(pg_temp.open_count('payment_unrecorded'), 1::bigint, 'the same failure again does not open a second problem');
++select is((select count(*) from notifications where text like 'Health problem: A payment notification%'), 1::bigint, '... nor send a second alert');
++select is((select count from app_errors where kind = 'webhook' and name = 'WebhookNotRecorded' and code = 'DB_23505'), 2,
++  'Errors counts every one, by provider, code and hour');
++set local role service_role;
++select public.webhook_failure_record('authorize_net', (select a from fx), '7b7c9e0e-1d0e-4a4f-9a51-0c2f1c3a9f10', 'DB_22001');
++select public.webhook_failure_record('stripe', null, 'evt_platform1', 'DB_23514');
++reset role;
++select is((select array_agg(words order by words) from health_problems where key like 'payment\_unrecorded:%'),
++  array['A payment notification from Authorize.net for Clearflow could not be recorded (code 22001).',
++        'A payment notification from Stripe for Clearflow could not be recorded (code 23505).',
++        'A payment notification from Stripe for Trifecta''s own account could not be recorded (code 23514).'],
++  'each notification is its own problem; one with no client is Trifecta''s own account''s');
++
++-- the health check closes what it no longer finds, but never these: only a person does
++select private.health_check();
++select is(pg_temp.open_count('payment_unrecorded'), 3::bigint, 'the health check leaves them open');
++update health_problems set resolved_at = now() where key like 'payment\_unrecorded:%';
++select is(pg_temp.open_count('payment_unrecorded'), 3::bigint, 'and so does any other update that is not Mark done');
++
++-- ---------------------------------------------------------------- any other provider: a problem only past 3 in the hour
++set local role service_role;
++select public.webhook_failure_record('twilio', (select a from fx), null, 'DB_23514') from generate_series(1, 3);
++reset role;
++select is(pg_temp.open_count('webhook_repeat'), 0::bigint, 'three of the same code within the hour open nothing (the log has them)');
++set local role service_role;
++select public.webhook_failure_record('twilio', (select a from fx), null, 'DB_23514');
++select public.webhook_failure_record('twilio', (select a from fx), null, 'DB_23514');
++reset role;
++select is(pg_temp.open_count('webhook_repeat'), 1::bigint, 'the fourth opens one problem; the fifth does not open another');
++select is((select words from health_problems where key like 'webhook\_repeat:%'),
++  'Twilio webhooks could not be saved 5 times within an hour, the same way each time (code 23514).', 'its words keep the count');
++select is(pg_temp.open_count('payment_unrecorded'), 3::bigint, 'a non-money failure never opens a payment problem');
++
++-- ---------------------------------------------------------------- refusals
++set local role service_role;
++select throws_ok($$select public.webhook_failure_record('paypal', null, 'x', 'DB_23505')$$, '22023', null, 'an unknown provider is refused');
++select throws_ok($$select public.webhook_failure_record('stripe', null, 'evt 1', 'DB_23505')$$, '22023', null, 'an event id with spaces is refused');
++reset role;
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++set local role authenticated;
++select throws_ok($$select public.webhook_failure_record('stripe', null, 'evt_x', 'DB_23505')$$, '42501', null, 'members cannot record one');
++reset role;
++
++-- ---------------------------------------------------------------- Mark done: an owner or admin, with MFA
++set local request.jwt.claims = '{"sub":"44444444-4444-4444-4444-444444444444","aal":"aal2"}';
++set local role authenticated;
++select throws_ok($$select public.health_problem_done((select min(id) from public.health_problems))$$, 'CR007', null, 'staff cannot mark one done');
++reset role;
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal1"}';
++set local role authenticated;
++select throws_ok($$select public.health_problem_done(1)$$, 'CR007', null, 'nor an owner without MFA');
++reset role;
++create temp table done_ids as select id from health_problems where key like 'payment\_unrecorded:%' order by id limit 2;
++grant select on done_ids to authenticated;
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++set local role authenticated;
++select is(public.health_problem_done((select min(id) from done_ids)), true, 'an owner marks a payment problem done');
++reset role;
++set local request.jwt.claims = '{"sub":"22222222-2222-2222-2222-222222222222","aal":"aal2"}';
++set local role authenticated;
++select is(public.health_problem_done((select max(id) from done_ids)), true, 'so does an admin');
++reset role;
++select is(pg_temp.open_count('payment_unrecorded'), 1::bigint, 'both are closed');
++insert into health_problems (key, words, todo) values ('engine_behind', 'The automation engine is behind.', 'Check the engine.');
++set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
++set local role authenticated;
++select is(public.health_problem_done((select id from public.health_problems where key = 'engine_behind')), false,
++  'a problem the health check owns is not closed by hand (it clears by itself)');
++reset role;
++select is((select count(*) from audit_log where action = 'health.problem_done'), 2::bigint, 'each Mark done is audited');
++
++select * from finish();
++rollback;
+diff --git a/tests/e2e/hq.spec.ts b/tests/e2e/hq.spec.ts
+index cc16b7fd..9cb56140 100644
+--- a/tests/e2e/hq.spec.ts
++++ b/tests/e2e/hq.spec.ts
+@@ -104,16 +104,38 @@ test.describe.serial("agency hq", () => {
+       await expect(reported).toContainText("TypeError");
+       await expect(page.locator("main")).not.toContainText("pat@example.com");
+     } finally {
+       await removeHealthProblem(key);
+       await removeAppErrors(route);
+     }
+   });
+ 
++  // Task 92-1 fix round 2 (Ruling EN240): a payment notification that could not be recorded stays on System health until an owner or
++  // admin presses Mark done; the status line says so and the problem goes
++  test("owner: a payment problem stays until Mark done", async ({ page }) => {
++    const key = "payment_unrecorded:e2e-hq-done";
++    const words = "A payment notification from Stripe for E2E HQ could not be recorded (code 23505).";
++    await seedHealthProblem(key, words, "Open E2E HQ, Payments, and check the payment by hand against Stripe (notification evt_e2e): record it if it is missing. Then press Mark done here.");
++    try {
++      await loginWithMfa(page, owner);
++      await page.goto("/hq");
++      await hydrated(page);
++      const health = page.getByRole("region", { name: "System health" });
++      const problem = health.getByRole("listitem").filter({ hasText: words });
++      await expect(problem).toContainText("What to do: Open E2E HQ, Payments, and check the payment by hand");
++      await problem.getByRole("button", { name: `Mark done: ${words}` }).click();
++      await expect(health.getByRole("status")).toHaveText(`Marked done: ${words}`);
++      await expect(problem).toHaveCount(0);
++      await expect(health.locator("summary")).toBeFocused();
++    } finally {
++      await removeHealthProblem(key);
++    }
++  });
++
+   test("tiles link to the list behind them", async ({ page }) => {
+     await loginWithMfa(page, owner);
+     await page.goto("/hq");
+     await hydrated(page); // a link clicked before React takes over reloads the page, which would replace the element probed below
+     // The status region is on the page before any filter and is the same element after one (a client-side navigation), so a screen reader announces its text.
+     const status = page.locator('#clients [role="status"]');
+     await expect(status).toHaveText("");
+     await status.evaluate((element) => element.setAttribute("data-probe", "same"));
+diff --git a/tests/integration/connectors-calendly.test.ts b/tests/integration/connectors-calendly.test.ts
+index 5e39c04d..d7b526a8 100644
+--- a/tests/integration/connectors-calendly.test.ts
++++ b/tests/integration/connectors-calendly.test.ts
+@@ -11,17 +11,17 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
+ vi.mock("@/lib/automation/kick", () => ({ kickEngine: vi.fn() }));
+ 
+ import { POST as hook } from "@/app/api/hooks/calendly/[hookKey]/route";
+ import { connectCalendly, disconnectProvider } from "@/lib/actions/connections";
+ import type { WorkflowDefinition } from "@/lib/automation/definition";
+ import { kickEngine } from "@/lib/automation/kick";
+ import { CALENDLY_EVENTS, CALENDLY_INVALID_WORDS, calendlyCard } from "@/lib/connectors/calendly/spec";
+ import { loadAllPacks } from "@/lib/packs/load";
+-import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
++import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+ import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+ import { type CalendlyMock, inviteeUri, startCalendlyMock } from "./mocks/calendly";
+ 
+ const admin = localAdmin();
+ const APP = "https://app.example.test";
+ const ZONE = "America/Chicago";
+ const MINUTE = 60_000;
+ const HOUR = 60 * MINUTE;
+@@ -308,16 +308,27 @@ test("one answer for an unknown, pending, keyless or deleted connection's addres
+     for (const d of [signed, forged, unsigned]) {
+       const answer = await post(key, d);
+       expect([answer.status, await answer.text(), answer.headers.get("cache-control")], key).toEqual([200, "", "no-store"]);
+     }
+   }
+   // never counted toward the address's lockout
+   for (let i = 0; i < 125; i++) expect((await post(pendingKey, forged)).status).toBe(200);
+   for (const c of [gone.c, pending, keyless]) expect(await appointmentsOf(c)).toEqual([]);
++
++  // review m5 (M13): a connection whose token is gone from Vault (its row still names it): a right-shaped signature reads Vault, finds
++  // nothing and gets the same answer, never a refusal counted toward the lockout
++  const vanished = await shop("Calendly one answer vanished");
++  superuserExec(`delete from vault.secrets where name = 'conn_calendly_${vanished.c}'`);
++  const shaped = calendly.deliver(vanished.account, "invitee.created", booking, { key: "not-ours" });
++  for (let i = 0; i < 125; i++) {
++    const answer = await post(vanished.hookKey, shaped);
++    expect([answer.status, await answer.text()]).toEqual([200, ""]);
++  }
++  expect(await appointmentsOf(vanished.c)).toEqual([]);
+ });
+ 
+ // Fix round 1, I1: the address cannot be guessed from the connection's number, and only posts to the real address count toward its lockout
+ test("the address is a random key: a numeric id reaches nothing and is not counted, and only the real address locks out", async () => {
+   const s = await shop("Calendly address");
+   const { id } = (await connectionOf(s.c))!;
+   const start = minute(Date.now()) + 3 * DAY;
+   const booking = { start: iso(start), end: iso(start + HOUR) };
+@@ -431,16 +442,38 @@ test("a second connect while one is in progress is refused before it reaches Cal
+   expect(await leaseOf()).toBeNull();
+   // the first connect of a client makes its row and takes the lease the same way
+   const c = await client("Calendly first");
+   const account = calendly.addAccount();
+   expect(await connect(c, account.token)).toMatchObject({ ok: true });
+   expect((await admin.from("connections").select("poll_locked_until").eq("client_id", c).eq("provider", "calendly").single()).data!.poll_locked_until).toBeNull();
+ });
+ 
++// Task 92-1 review m8: a Disconnect in another tab between the connect's lease and its first write deletes the row; the connect stops
++// with the busy words before anything reaches Calendly or Vault (the trigger below plays the Disconnect at that moment)
++test("a connect whose row is deleted after it took the lease stops before reaching Calendly", async () => {
++  const c = await client("Calendly disconnected meanwhile");
++  const account = calendly.addAccount();
++  const fn = `test_calendly_gone_${c}`;
++  superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin delete from public.connections where id = new.id; return null; end $f$`);
++  superuserExec(`create trigger ${fn} after update of poll_locked_until on public.connections for each row when (new.client_id = ${c} and new.poll_locked_until is not null) execute function public.${fn}()`);
++  try {
++    const asked = calendly.requests.length;
++    expect(await connect(c, account.token)).toEqual({ ok: false, error: "Calendly is being connected or checked right now. Try again in a minute." });
++    expect(calendly.requests.slice(asked).filter((r) => r.path.startsWith("/webhook_subscriptions"))).toEqual([]);
++    expect(account.webhooks).toEqual([]);
++    expect(await connectionOf(c)).toBeNull();
++    expect(await secretOf(c)).toBeNull();
++  } finally {
++    superuserExec(`drop trigger if exists ${fn} on public.connections`);
++    superuserExec(`drop function if exists public.${fn}()`);
++    superuserExec(`delete from vault.secrets where name = 'conn_calendly_${c}'`); // an unfixed connect leaves its token with no row
++  }
++});
++
+ // Task 92 (C81, Task 48 review M4): a failure every retry repeats (SQLSTATE class 22 or 23) answers 200 with a logged code, so Calendly
+ // does not retry it for 24 hours and then disable the webhook; contention still answers 500 and Calendly tries again.
+ test("a delivery that fails the same way on every retry answers 200 with a logged code; contention answers 500", async () => {
+   const s = await shop("Calendly settled failure");
+   const fn = `test_calendly_fail_${s.c}`;
+   const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
+   fail("40001");
+   superuserExec(`create trigger ${fn} before insert on public.appointments for each row when (new.client_id = ${s.c}) execute function public.${fn}()`);
+@@ -448,12 +481,13 @@ test("a delivery that fails the same way on every retry answers 200 with a logge
+     const start = minute(Date.now()) + 3 * DAY;
+     const d = calendly.deliver(s.account, "invitee.created", { start: iso(start), end: iso(start + HOUR) });
+     expect((await post(s.hookKey, d)).status).toBe(500);
+     fail("23514");
+     expect((await post(s.hookKey, d)).status).toBe(200);
+     expect(JSON.stringify(logged)).toContain("DB_23514");
+     expect(await appointmentsOf(s.c)).toEqual([]);
+   } finally {
++    clearWebhookFailures();
+     superuserExec(`drop trigger if exists ${fn} on public.appointments`);
+     superuserExec(`drop function if exists public.${fn}()`);
+   }
+ });
+diff --git a/tests/integration/connectors-resend.test.ts b/tests/integration/connectors-resend.test.ts
+index adc7afca..8a086df0 100644
+--- a/tests/integration/connectors-resend.test.ts
++++ b/tests/integration/connectors-resend.test.ts
+@@ -9,17 +9,17 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
+ const session = vi.hoisted(() => ({ client: null as unknown }));
+ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+ 
+ import { POST as resendRoute } from "@/app/api/hooks/resend/[publicId]/route";
+ import { checkResendDomain, connectResend, disconnectProvider, setEmailProvider } from "@/lib/actions/connections";
+ import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
+ import { signStandardWebhook } from "@/lib/automation/webhooks";
+ import type { TablesInsert } from "@/lib/database.types";
+-import { Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
++import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
+ import { publishWorkflow, tick } from "./engine-fixture";
+ import { type MockResendAccount, type ResendMock, startResendMock } from "./mocks/resend";
+ 
+ const admin = localAdmin();
+ const APP = "http://app.example.test";
+ const EVENTS = ["email.delivered", "email.delivery_delayed", "email.bounced", "email.complained", "email.failed", "email.suppressed"];
+ let fx: Fixture;
+ let owner: Member;
+@@ -424,16 +424,43 @@ test("one answer for an unknown, switched-off, keyless or deleted endpoint's add
+   expect((await messagesOf(live.clientId))[0]!.status).toBe("sent");
+   // the endpoint's own well-signed delivery clears it
+   const livePublicId = (await endpointOf(live.clientId)).public_id!;
+   expect((await postEvent(livePublicId, secretOf(live.account), bounce)).status).toBe(200);
+   expect(await webhookFailures("resend", "app", 0)).toBe(0);
+   expect((await messagesOf(live.clientId))[0]!.status).toBe("failed");
+ });
+ 
++// Task 92 (C81; review m5): an event that fails the same way on every retry (SQLSTATE class 22 or 23) answers 200 with its code logged,
++// so Resend does not retry it and switch the webhook off, and still counts under "app"; contention still answers 500
++test("an event that fails the same way on every retry answers 200 with a logged code; contention answers 500", async () => {
++  const { clientId, account, message } = await sentEmail("Resend settled failure");
++  const publicId = (await endpointOf(clientId)).public_id!;
++  const fn = `test_resend_fail_${clientId}`;
++  const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
++  fail("40001");
++  superuserExec(`create trigger ${fn} before update on public.messages for each row when (new.client_id = ${clientId}) execute function public.${fn}()`);
++  superuserExec("delete from private.webhook_health where provider = 'resend' and account = 'app'");
++  try {
++    const bounce = event("email.bounced", message.provider_id!, { bounce: { type: "Permanent" } });
++    const id = `msg_${randomUUID().replace(/-/g, "")}`;
++    expect((await postEvent(publicId, secretOf(account), bounce, { id })).status).toBe(500);
++    fail("23514");
++    expect((await postEvent(publicId, secretOf(account), bounce, { id })).status).toBe(200);
++    expect(JSON.stringify(logged)).toContain("DB_23514");
++    expect(await webhookFailures("resend", "app", 2)).toBe(2);
++    expect((await messagesOf(clientId))[0]!.status).toBe("sent");
++  } finally {
++    clearWebhookFailures();
++    superuserExec(`drop trigger if exists ${fn} on public.messages`);
++    superuserExec(`drop function if exists public.${fn}()`);
++    superuserExec("delete from private.webhook_health where provider = 'resend' and account = 'app'");
++  }
++});
++
+ test("a send that may have gone is tried again with the same key, and Resend's daily limit holds it to the next day", async () => {
+   const { clientId, account } = await resendClient("Resend retry");
+   resend.failSend = [{ status: 500, body: { statusCode: 500, name: "internal_server_error", message: "boom" }, sent: true }];
+   const { workflowId } = await emailContact(clientId);
+   await tick();
+   expect((await runOf(workflowId)).error_code).toBe("TRANSIENT");
+   await due(workflowId);
+   await tick();
+diff --git a/tests/integration/connectors-stripe-connect.test.ts b/tests/integration/connectors-stripe-connect.test.ts
+index e46605db..5302eb46 100644
+--- a/tests/integration/connectors-stripe-connect.test.ts
++++ b/tests/integration/connectors-stripe-connect.test.ts
+@@ -13,29 +13,31 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
+ vi.mock("next/navigation", () => ({
+   redirect: (url: string) => {
+     session.redirectedTo = url;
+     throw new Error("NEXT_REDIRECT");
+   },
+ }));
+ 
+ import { POST } from "@/app/api/hooks/stripe/connect/[hookKey]/route";
++import { loadHealth } from "@/lib/hq/health";
+ import { GET as callbackGet } from "@/app/api/oauth/stripe/callback/route";
++import { markHealthProblemDone } from "@/lib/actions/alerts";
+ import { CODE_MESSAGES } from "@/lib/actions/common";
+ import { disconnectProvider, startStripeConnect } from "@/lib/actions/connections";
+ import { recordPayment } from "@/lib/actions/payments";
+ import type { WorkflowDefinition } from "@/lib/automation/definition";
+ import { stripeCard, STRIPE_API_VERSION } from "@/lib/connectors/stripe/spec";
+ import { googleCard } from "@/lib/connectors/google/spec";
+ import type { Json } from "@/lib/database.types";
+ import { loadAllPacks } from "@/lib/packs/load";
+ import { stripeProvider } from "@/lib/payments/providers/stripe";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { addDays, localDate } from "@/lib/time";
+-import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
++import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailureProblems, webhookFailures } from "./db";
+ import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+ import { type GoogleMock, startGoogleMock } from "./mocks/google";
+ import { startStripeMock, type StripeMock } from "./mocks/stripe";
+ 
+ const admin = localAdmin();
+ const APP = "http://app.example.test";
+ const CONNECT_CLIENT = "ca_integration_test_client";
+ const SECRET = `whsec_${randomBytes(16).toString("hex")}`;
+@@ -287,16 +289,72 @@ test("a paid session whose re-fetch is refused for a permission answers 500 and
+   expect((await deliver(paid.event)).status).toBe(200); // Stripe's redelivery
+   expect(ok(await admin.from("payments").select("provider_payment_id").eq("client_id", c), "read the payments")).toEqual([{ provider_payment_id: paid.pi }]);
+   // a 401 (a wrong platform key) is retried too
+   const again = paidSession(account, link.providerInvoiceId, 12_000);
+   stripe.failNext.push({ status: 401, body: { error: { type: "invalid_request_error", message: "Invalid API Key" } } });
+   expect((await deliver(again.event)).status).toBe(500);
+ });
+ 
++// Task 92 (C81; review m5): a paid event that fails the same way on every retry (SQLSTATE class 22 or 23) answers 200 with its code
++// logged and still counts under "app"; contention still answers 500. Fix round 2 (Ruling EN240): as Stripe never sends it again, it
++// opens exactly one Health problem in plain words, which Agency HQ shows; the same failure again does not open another; the health check
++// leaves it open, and an owner closes it with Mark done.
++test("a paid event that fails the same way on every retry answers 200 with a logged code, and leaves one lasting Health problem", async () => {
++  const c = await client("Stripe settled failure");
++  const account = await connect(c);
++  const ana = await contact(c);
++  const link = await stripeProvider.createLink({ clientId: c, db: scopedDb(admin, c) }, { amountCents: 9_000, description: "Tune-up", contact: { email: null, name: null } }, "run:8:n_link:1");
++  await invoice(c, ana, { provider: "stripe", provider_invoice_id: link.providerInvoiceId, kind: "payment_link", total_cents: 9_000, hosted_url: link.url, due_on: null });
++  const fn = `test_connect_fail_${c}`;
++  const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
++  fail("40001");
++  superuserExec(`create trigger ${fn} before insert on public.payments for each row when (new.client_id = ${c}) execute function public.${fn}()`);
++  superuserExec("delete from private.webhook_health where provider = 'stripe' and account = 'app'");
++  clearWebhookFailures();
++  const name = ok(await admin.from("clients").select("name").eq("id", c).single(), "read the client").name;
++  try {
++    const paid = paidSession(account, link.providerInvoiceId, 9_000);
++    expect((await deliver(paid.event)).status).toBe(500);
++    expect(await webhookFailureProblems()).toEqual([]); // contention: Stripe sends it again, nothing lasting
++    fail("23514");
++    expect((await deliver(paid.event)).status).toBe(200);
++    expect(JSON.stringify(logged)).toContain("DB_23514");
++    expect(await webhookFailures("stripe", "app", 2)).toBe(2);
++    expect(ok(await admin.from("payments").select("id").eq("client_id", c), "read the payments")).toEqual([]);
++
++    // one lasting problem, in plain words, with what to do
++    const [problem, ...more] = await webhookFailureProblems(1);
++    expect(more).toEqual([]);
++    expect(problem!.key).toMatch(/^payment_unrecorded:stripe\.[0-9a-f]{32}$/);
++    expect(problem!.words).toBe(`A payment notification from Stripe for ${name} could not be recorded (code 23514).`);
++    expect(problem!.todo).toBe(`Open ${name}, Payments, and check the payment by hand against Stripe (notification ${paid.event.id}): record it if it is missing. Then press Mark done here.`);
++    expect(JSON.stringify(problem)).not.toMatch(/cs_|pi_/); // the event's id only: no session or payment id
++    // Agency HQ's System health shows it to an owner
++    session.client = owner.client;
++    expect((await loadHealth()).problems).toContainEqual(expect.objectContaining({ id: problem!.id, words: problem!.words, todo: problem!.todo }));
++    // the same failure again (a resend from Stripe's dashboard) does not open a second one
++    expect((await deliver(paid.event)).status).toBe(200);
++    await new Promise((resolve) => setTimeout(resolve, 500));
++    expect((await webhookFailureProblems()).map((p) => p.id)).toEqual([problem!.id]);
++    // the health check closes only what it found itself
++    superuserQuery("select private.health_check()");
++    expect((await webhookFailureProblems()).map((p) => p.id)).toEqual([problem!.id]);
++    // an owner marks it done
++    expect(await markHealthProblemDone({ id: problem!.id })).toEqual({ ok: true, data: { done: true } });
++    expect(await webhookFailureProblems()).toEqual([]);
++    expect(await markHealthProblemDone({ id: problem!.id })).toEqual({ ok: true, data: { done: false } });
++  } finally {
++    superuserExec(`drop trigger if exists ${fn} on public.payments`);
++    superuserExec(`drop function if exists public.${fn}()`);
++    superuserExec("delete from private.webhook_health where provider = 'stripe' and account = 'app'");
++    clearWebhookFailures();
++  }
++});
++
+ test("a refund event updates the payment and emits payment.refunded", async () => {
+   const c = await client("Stripe refund");
+   const account = await connect(c);
+   await setDefault(c, "stripe");
+   const ana = await contact(c);
+   const link = await stripeProvider.createLink({ clientId: c, db: scopedDb(admin, c) }, { amountCents: 40_000, description: "Tune-up", contact: { email: null, name: null } }, "run:2:n_link:1");
+   const inv = await invoice(c, ana, { provider: "stripe", provider_invoice_id: link.providerInvoiceId, kind: "payment_link", total_cents: 40_000, hosted_url: link.url, due_on: null });
+   const paid = paidSession(account, link.providerInvoiceId, 40_000);
+diff --git a/tests/integration/connectors-stripe-platform.test.ts b/tests/integration/connectors-stripe-platform.test.ts
+index d8f678fe..ef57e6fc 100644
+--- a/tests/integration/connectors-stripe-platform.test.ts
++++ b/tests/integration/connectors-stripe-platform.test.ts
+@@ -2,17 +2,17 @@
+ // nothing reaches Stripe): the platform webhook's signature, its event-id dedupe and its re-fetch of each object; the billing status and the
+ // AI add-on from the subscription; the agency's dunning in its alert client (the failed invoice's pay link by email, then a task on the
+ // second failure); and a proposal sent with "Pay the setup fee", whose payment moves the deal to won. Signatures come from the SDK's own
+ // generateTestHeaderString (verify row 27). Email goes to a fake sender.
+ import { randomBytes, randomUUID } from "node:crypto";
+ import { readFileSync } from "node:fs";
+ import Stripe from "stripe";
+ import { afterAll, beforeAll, expect, test, vi } from "vitest";
+-import { Fixture, localAdmin, type Member, ok, webhookFailures } from "./db";
++import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, webhookFailureProblems, webhookFailures } from "./db";
+ import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+ import { type MockInvoice, startStripeMock, type StripeMock } from "./mocks/stripe";
+ import { draft, offer } from "../fixtures/proposal";
+ 
+ const session = vi.hoisted(() => ({ client: null as unknown }));
+ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+ 
+ import { POST } from "@/app/api/hooks/stripe/platform/[hookKey]/route";
+@@ -152,16 +152,48 @@ test("a subscription event re-fetches the object and writes the billing status i
+   expect((await deliver(event("customer.subscription.updated", { id: sub, object: "subscription" }))).status).toBe(200);
+   expect(await billing(clientA)).toMatchObject({ billing_status: "active" });
+   stripe.subscriptions.get(sub)!.status = "incomplete"; // EN163: no change
+   expect((await deliver(event("customer.subscription.updated", { id: sub, object: "subscription" }))).status).toBe(200);
+   expect(await billing(clientA)).toMatchObject({ billing_status: "active" });
+   stripe.subscriptions.get(sub)!.status = "active";
+ });
+ 
++// Task 92 (C81; review m5, M20): an event that fails the same way on every retry (SQLSTATE class 22 or 23) answers 200 with its code
++// logged, so Stripe does not retry it for days, and still counts under "app"; contention still answers 500
++test("an event that fails the same way on every retry answers 200 with a logged code; contention answers 500", async () => {
++  ok(await admin.from("client_billing").upsert({ client_id: clientA, stripe_customer_id: "cus_Apay", billing_contact_id: pat }, { onConflict: "client_id" }).select("client_id"), "link A");
++  const fn = `test_platform_fail_${clientA}`;
++  const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
++  fail("40001");
++  superuserExec(`create trigger ${fn} before insert or update on public.client_billing for each row when (new.client_id = ${clientA}) execute function public.${fn}()`);
++  superuserExec("delete from private.webhook_health where provider = 'stripe' and account = 'app'");
++  clearWebhookFailures();
++  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
++  try {
++    const sub = subscription("cus_Apay", "past_due");
++    const e = event("customer.subscription.updated", { id: sub, object: "subscription" });
++    expect((await deliver(e)).status).toBe(500); // contention: Stripe tries again
++    fail("23514");
++    expect((await deliver(e)).status).toBe(200);
++    expect(JSON.stringify(errors.mock.calls)).toContain("DB_23514");
++    expect(await webhookFailures("stripe", "app", 2)).toBe(2);
++    // fix round 2 (EN240): one lasting Health problem, for Trifecta's own account (no client)
++    const problems = await webhookFailureProblems(1);
++    expect(problems.map((p) => p.words)).toEqual(["A payment notification from Stripe for Trifecta's own account could not be recorded (code 23514)."]);
++    expect(problems[0]!.todo).toContain(`open ${e.id} and check the subscription or payment it names`);
++  } finally {
++    clearWebhookFailures();
++    errors.mockRestore();
++    superuserExec(`drop trigger if exists ${fn} on public.client_billing`);
++    superuserExec(`drop function if exists public.${fn}()`);
++    superuserExec("delete from private.webhook_health where provider = 'stripe' and account = 'app'");
++  }
++});
++
+ test("a subscription with the AI add-on price sets ai_addon, and removing the item clears it", async () => {
+   const sub = subscription("cus_Bsig", "active", ["ai_growth", "ai_unlimited"]);
+   expect((await deliver(event("customer.subscription.created", { id: sub, object: "subscription" }))).status).toBe(200);
+   expect(await billing(clientB)).toMatchObject({ billing_status: "active", ai_addon: "unlimited", stripe_subscription_id: sub });
+   stripe.subscriptions.get(sub)!.items = stripe.subscriptions.get(sub)!.items.filter((item) => item.price.metadata.trifecta_addon !== "ai_unlimited");
+   await deliver(event("customer.subscription.updated", { id: sub, object: "subscription" }));
+   expect(await billing(clientB)).toMatchObject({ ai_addon: "growth" });
+   stripe.subscriptions.get(sub)!.items = stripe.subscriptions.get(sub)!.items.filter((item) => !item.price.metadata.trifecta_addon);
+diff --git a/tests/integration/connectors-twilio-inbound.test.ts b/tests/integration/connectors-twilio-inbound.test.ts
+index 3b01d893..ef493cf7 100644
+--- a/tests/integration/connectors-twilio-inbound.test.ts
++++ b/tests/integration/connectors-twilio-inbound.test.ts
+@@ -6,17 +6,17 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
+ 
+ const session = vi.hoisted(() => ({ client: null as unknown }));
+ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+ 
+ import { POST as inboundRoute } from "@/app/api/hooks/twilio/inbound/route";
+ import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
+ import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
+ import { twilioSignature } from "@/lib/connectors/twilio/signature";
+-import { Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
++import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
+ import { publishWorkflow, tick } from "./engine-fixture";
+ import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
+ 
+ const admin = localAdmin();
+ const APP = "http://app.example.test";
+ const INBOUND = `${APP}/api/hooks/twilio/inbound`;
+ const PHONE = "+12125550166";
+ let fx: Fixture;
+@@ -314,30 +314,30 @@ test("the same inbound message twice is handled once", async () => {
+   expect(fx.automationEvents({ id: c.clientId }, "message.replied")).toBe(1);
+   expect(c.account.messages).toHaveLength(1); // one confirmation
+ });
+ 
+ test("a bad signature is refused", async () => {
+   const c = await textingClient("Inbound bad signature");
+   expect((await inbound(c, "STOP", { token: "0".repeat(32) })).status).toBe(403);
+   expect((await inbound(c, "STOP", { token: null })).status).toBe(403);
+-  // an AccountSid that is not the client's account
+-  expect((await inbound(c, "STOP", { extra: { AccountSid: `AC${"1".repeat(32)}` } })).status).toBe(403);
++  // an AccountSid that is not the client's account: the answer of a service no client owns (Ruling EN236), nothing written
++  await expectTwiml(inbound(c, "STOP", { extra: { AccountSid: `AC${"1".repeat(32)}` } }));
+   expect(await messages(c.clientId)).toEqual([]);
+   expect(fx.suppressions(c.clientId, PHONE)).toEqual([]);
+   expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toEqual([]);
+   // Task 89 (review I2): only the signed refusal counts; the unsigned post and the other AccountSid do not
+   expect(await webhookFailures("twilio", String(c.clientId), 1)).toBe(1);
+ });
+ 
+ test("a text signed with another client's token is refused", async () => {
+   const c = await textingClient("Inbound victim");
+   const other = await textingClient("Inbound other");
+   expect((await inbound(c, "STOP", { token: other.account.token })).status).toBe(403);
+-  expect((await inbound(c, "STOP", { token: other.account.token, extra: { AccountSid: other.account.sid } })).status).toBe(403);
++  await expectTwiml(inbound(c, "STOP", { token: other.account.token, extra: { AccountSid: other.account.sid } })); // EN236: as no client's
+   expect(await messages(c.clientId)).toEqual([]);
+   expect(fx.suppressions(c.clientId, PHONE)).toEqual([]);
+ });
+ 
+ test("a text for a Messaging Service no client owns is ignored", async () => {
+   const c = await textingClient("Inbound not ours");
+   await expectTwiml(inbound(c, "STOP", { extra: { MessagingServiceSid: `MG${"0".repeat(32)}` } }));
+   await expectTwiml(inbound(c, "STOP", { drop: ["MessagingServiceSid"] }));
+@@ -364,53 +364,59 @@ test("a client in Deleted records an opt-out and nothing else", async () => {
+   expect(await messages(c.clientId)).toEqual([]);
+   expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toEqual([{ id: contactId }]);
+   expect(fx.automationEvents({ id: c.clientId }, "message.replied")).toBe(0);
+   expect(c.account.messages).toEqual([]); // no confirmation: nothing goes out for a Deleted client
+ });
+ 
+ // Task 92 (no oracle): a service whose client has no Twilio account or no saved token, and one of a client in Deleted, answer what a
+ // service no client owns gets (an empty TwiML 200), whatever the post holds (no signature, a wrong one, another AccountSid), and count
+-// nothing. A client in Deleted still records a signed opt-out (the test above). A token gone from Vault while the client still has its
+-// Twilio account (no app path does that: Disconnect clears both) is found only when it is read, after the AccountSid check.
++// nothing, and the "app" streak is not cleared (R2-1). A client in Deleted still records a signed opt-out (the test above).
+ test("one answer for a service with no Twilio account or token, or of a client in Deleted", async () => {
++  superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
++  superuserExec("insert into private.webhook_health (provider, account, failures_in_row) values ('twilio', 'app', 1)");
+   const noAccount = await textingClient("Inbound one answer no account");
+   ok(await admin.from("messaging_settings").update({ twilio_account_sid: null }).eq("client_id", noAccount.clientId).select("client_id"), "drop the account");
+   const noToken = await textingClient("Inbound one answer no token");
+   superuserExec(`delete from vault.secrets where name = 'conn_twilio_${noToken.clientId}'`);
+   const gone = await textingClient("Inbound one answer deleted");
+   ok(await admin.from("clients").update({ deleted_at: new Date().toISOString() }).eq("id", gone.clientId).select("id"), "delete the client");
+   for (const c of [noAccount, noToken, gone]) {
+     await expectTwiml(inbound(c, "STOP", { token: null }));
+     await expectTwiml(inbound(c, "STOP", { token: "0".repeat(32) }));
+-    if (c !== noToken) await expectTwiml(inbound(c, "STOP", { extra: { AccountSid: `AC${"1".repeat(32)}` } }));
++    await expectTwiml(inbound(c, "STOP", { extra: { AccountSid: `AC${"1".repeat(32)}` } }));
+     expect(await webhookFailures("twilio", String(c.clientId))).toBe(0);
+     expect(fx.suppressions(c.clientId, PHONE)).toEqual([]);
+     expect(await messages(c.clientId)).toEqual([]);
+   }
+   await expectTwiml(inbound(noAccount, "STOP"));
+   await expectTwiml(inbound(noToken, "STOP"));
+   expect(fx.suppressions(noAccount.clientId, PHONE)).toEqual([]);
+   expect(fx.suppressions(noToken.clientId, PHONE)).toEqual([]);
++  // review m5 (M19): none of these answers clears the "app" streak, the signed ones included
++  await new Promise((resolve) => setTimeout(resolve, 300));
++  expect(await webhookFailures("twilio", "app")).toBe(1);
++  superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
+ });
+ 
+ // Task 92 (C81): a text that fails the same way on every try (SQLSTATE class 22 or 23) answers the empty TwiML 200 with its code logged,
+ // and still counts under "app"
+ test("a text that fails the same way every time answers the empty TwiML with a logged code", async () => {
+   const c = await textingClient("Inbound settled failure");
+   superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
+   const fn = `test_inbound_fail_${c.clientId}`;
+   superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '23514'; end $f$`);
+   superuserExec(`create trigger ${fn} before insert on public.messages for each row when (new.client_id = ${c.clientId}) execute function public.${fn}()`);
+   try {
+     await expectTwiml(inbound(c, "Is Tuesday ok?"));
+     expect(JSON.stringify(logged)).toContain("DB_23514");
+     expect(await webhookFailures("twilio", "app", 1)).toBe(1);
+     expect(await messages(c.clientId)).toEqual([]);
+   } finally {
++    clearWebhookFailures();
+     superuserExec(`drop trigger if exists ${fn} on public.messages`);
+     superuserExec(`drop function if exists public.${fn}()`);
+     superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
+   }
+ });
+ 
+ test("an opt-out from an unknown number makes a lead whose record shows the opt-out (review M2)", async () => {
+   const c = await textingClient("Inbound new STOP");
+diff --git a/tests/integration/connectors-twilio-voice.test.ts b/tests/integration/connectors-twilio-voice.test.ts
+index 196fa412..9d14dec7 100644
+--- a/tests/integration/connectors-twilio-voice.test.ts
++++ b/tests/integration/connectors-twilio-voice.test.ts
+@@ -11,17 +11,17 @@ const session = vi.hoisted(() => ({ client: null as unknown }));
+ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
+ 
+ import { GET as voicemailRoute } from "@/app/(app)/clients/[clientId]/calls/[callId]/voicemail/route";
+ import { POST as voiceRoute } from "@/app/api/hooks/twilio/voice/[step]/route";
+ import { attachTwilioNumbers, connectTwilio, disconnectProvider, saveNumberCalls } from "@/lib/actions/connections";
+ import type { WorkflowDefinition } from "@/lib/automation/definition";
+ import { twilioSignature } from "@/lib/connectors/twilio/signature";
+ import { loadAllPacks } from "@/lib/packs/load";
+-import { Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
++import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
+ import { publishWorkflow, tick } from "./engine-fixture";
+ import { type MockAccount, type MockNumber, startTwilioMock, type TwilioMock } from "./mocks/twilio";
+ 
+ const admin = localAdmin();
+ const APP = "http://app.example.test";
+ const CALLER = "+12125550177";
+ let fx: Fixture;
+ let owner: Member;
+@@ -263,17 +263,22 @@ test("an unanswered call plays the greeting, keeps the voicemail id and emits ca
+ 
+ test("a recording request without To stores the RE id, and is refused when signed with another token; an unknown call changes nothing (C1)", async () => {
+   const { account, number } = await callingClient("Recording only");
+   const sid = callSid();
+   await voice("in", callFields(account, number, sid), account.token);
+   const recording = `RE${hex()}`;
+   const other = twilio.addAccount();
+   expect((await voice("recording", recordingFields(account, sid, recording, "30"), other.token)).status).toBe(403);
+-  expect((await voice("recording", { ...recordingFields(account, sid, recording, "30"), AccountSid: other.sid }, account.token)).status).toBe(403);
++  // Ruling EN236: another account's request gets the one answer of an unknown call, never a refusal
++  expect(await voice("recording", { ...recordingFields(account, sid, recording, "30"), AccountSid: other.sid }, account.token)).toEqual({
++    status: 200,
++    type: "text/xml",
++    body: '<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
++  });
+   expect((await voice("recording", recordingFields(account, callSid(), recording, "30"), account.token)).status).toBe(200); // Task 92: as unknown
+   expect((await callOf(sid))?.voicemail_ref).toBeNull();
+   expect((await voice("recording", recordingFields(account, sid, recording, "30"), account.token)).status).toBe(200);
+   expect(await callOf(sid)).toMatchObject({ voicemail_ref: recording, voicemail_seconds: 30 });
+ });
+ 
+ test("each forward number reports its answer, so a caller who hangs up first is not a missed call (I1)", async () => {
+   const { clientId, account, number } = await callingClient("Answered leg", ["+13125550100", "+13125550101"]);
+@@ -340,18 +345,19 @@ test("a withheld caller is logged and starts nothing", async () => {
+ });
+ 
+ test("a voice webhook signed with another client's token is refused", async () => {
+   const { clientId, account, number } = await callingClient("Signed");
+   const other = twilio.addAccount();
+   const sid = callSid();
+   expect((await voice("in", callFields(account, number, sid), other.token)).status).toBe(403);
+   expect((await voice("in", callFields(account, number, sid), null)).status).toBe(403);
+-  // the right token over another account's AccountSid: refused before the signature is checked
+-  expect((await voice("in", callFields(account, number, sid, { AccountSid: other.sid }), account.token)).status).toBe(403);
++  // Ruling EN236: another account's AccountSid gets the plain answer of an unknown number before the signature is checked (a 403 would
++  // tell anyone which public numbers are Trifecta clients); only the client's own AccountSid with a bad signature is refused
++  expect((await voice("in", callFields(account, number, sid, { AccountSid: other.sid }), account.token)).status).toBe(200);
+   expect(await callOf(sid)).toBeNull();
+   expect(ok(await admin.from("contacts").select("id").eq("client_id", clientId), "contacts")).toEqual([]);
+   expect(await webhookFailures("twilio", String(clientId), 1)).toBe(1); // Task 89 (review I2): the signed refusal only
+ });
+ 
+ // Task 92 (no oracle): a number Trifecta does not manage, one with calls switched off, one whose client has no Twilio account or token, and
+ // a call no step knows get what a Deleted client's number gets (the next test), whatever the request holds, and nothing is written or
+ // counted
+@@ -400,22 +406,48 @@ test("a call step that fails the same way every time answers the fallback's word
+     const sid = callSid();
+     const answer = await voice("in", callFields(account, number, sid), account.token);
+     expect(answer).toMatchObject({ status: 200, type: "text/xml" });
+     expect(answer.body).toContain("Sorry, we cannot take your call right now. Please try again later.");
+     expect(JSON.stringify(logged)).toContain("DB_22001");
+     expect(await webhookFailures("twilio", "app", 1)).toBe(1);
+     expect(await callOf(sid)).toBeNull();
+   } finally {
++    clearWebhookFailures();
+     superuserExec(`drop trigger if exists ${fn} on public.calls`);
+     superuserExec(`drop function if exists public.${fn}()`);
+     superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
+   }
+ });
+ 
++// Ruling EN236 (Task 92-1 review I1): a live client's number asked with another AccountSid, and a number Trifecta does not manage, get
++// byte-identical answers (status, headers, body) on every step, signed or not, so a probe cannot tell which numbers are Trifecta clients
++test("a live client's number with another AccountSid answers exactly as an unknown number does", async () => {
++  const { clientId, account, number } = await callingClient("Probe");
++  const other = twilio.addAccount();
++  const raw = async (step: string, fields: Record<string, string>, token: string | null) => {
++    const url = `${APP}/api/hooks/twilio/voice/${step}`;
++    const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded" };
++    if (token) headers["x-twilio-signature"] = twilioSignature(token, url, fields);
++    const response = await voiceRoute(new Request(url, { method: "POST", headers, body: new URLSearchParams(fields).toString() }), { params: Promise.resolve({ step }) });
++    return { status: response.status, headers: [...response.headers.entries()].sort(), body: await response.text() };
++  };
++  for (const step of ["in", "status", "after"]) {
++    for (const token of [other.token, null]) {
++      const sid = callSid();
++      const live = await raw(step, callFields(account, number, sid, { AccountSid: other.sid, CallStatus: "completed" }), token);
++      const unknown = await raw(step, callFields(other, number, sid, { AccountSid: other.sid, To: "+13125559999", CallStatus: "completed" }), token);
++      expect(live, `${step} ${token ? "signed" : "unsigned"}`).toEqual(unknown);
++      expect(live.status).toBe(200);
++    }
++  }
++  expect(ok(await admin.from("calls").select("id").eq("client_id", clientId), "calls")).toEqual([]);
++  expect(await webhookFailures("twilio", String(clientId))).toBe(0);
++});
++
+ test("a call to a Deleted client's number gets a plain answer and nothing is written", async () => {
+   const { clientId, account, number } = await callingClient("Deleted calls");
+   ok(await admin.from("clients").update({ deleted_at: new Date().toISOString(), deleted_from_status: "active", status: "archived" }).eq("id", clientId).select("id"), "delete the client");
+   const sid = callSid();
+   const answer = await voice("in", callFields(account, number, sid), account.token);
+   expect(answer.body).toBe('<?xml version="1.0" encoding="UTF-8"?><Response><Say voice="Polly.Joanna" language="en-US">This number is not taking calls right now.</Say></Response>');
+   expect(await callOf(sid)).toBeNull();
+   expect(ok(await admin.from("contacts").select("id").eq("client_id", clientId), "contacts")).toEqual([]);
+diff --git a/tests/integration/connectors-twilio.test.ts b/tests/integration/connectors-twilio.test.ts
+index 869c2b6a..eefc25c4 100644
+--- a/tests/integration/connectors-twilio.test.ts
++++ b/tests/integration/connectors-twilio.test.ts
+@@ -29,17 +29,17 @@ import {
+   connectTwilio,
+   disconnectProvider,
+   findTwilioNumber,
+   listTwilioNumbers,
+ } from "@/lib/actions/connections";
+ import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
+ import { twilioSignature } from "@/lib/connectors/twilio/signature";
+ import type { TablesInsert } from "@/lib/database.types";
+-import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailures } from "./db";
++import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailures } from "./db";
+ import { publishWorkflow, tick } from "./engine-fixture";
+ import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
+ 
+ const admin = localAdmin();
+ const APP = "http://app.example.test";
+ let fx: Fixture;
+ let owner: Member;
+ let staff: Member;
+@@ -385,22 +385,27 @@ test("a callback signed with another client's token is refused", async () => {
+   const second = await textingClient("Twilio second");
+   // the second client's own account and token, naming the first client's message
+   const forged = fieldsFor(second.account, first.message.provider_id!, "delivered", { AccountSid: first.account.sid });
+   expect((await callback(first.message.id, forged, second.account.token)).status).toBe(403);
+   expect((await messageOf(first.clientId)).status).toBe("sent");
+   expect(await webhookFailures("twilio", String(first.clientId), 1)).toBe(1); // the first client's account, signed wrongly (Task 89)
+ });
+ 
+-test("a callback whose AccountSid is not the message's client's account is refused", async () => {
++// Ruling EN236: our message ids are sequential, so another AccountSid gets the 200 of an unknown message, not a refusal that says the
++// message exists; nothing is written or counted
++test("a callback whose AccountSid is not the message's client's account answers as for an unknown message", async () => {
+   const first = await sentText("Twilio account mismatch");
+   const other = twilio.addAccount();
+   const fields = fieldsFor(first.account, first.message.provider_id!, "delivered", { AccountSid: other.sid });
+-  expect((await callback(first.message.id, fields, other.token)).status).toBe(403);
+-  expect((await callback(first.message.id, fields, first.account.token)).status).toBe(403);
++  for (const token of [other.token, first.account.token, null]) {
++    const live = await callback(first.message.id, fields, token);
++    const unknown = await callback(999_999_999, fields, token);
++    expect([live.status, [...live.headers.entries()].sort(), await live.text()]).toEqual([200, [...unknown.headers.entries()].sort(), await unknown.text()]);
++  }
+   expect((await messageOf(first.clientId)).status).toBe("sent");
+   expect(await webhookFailures("twilio", String(first.clientId))).toBe(0); // anyone can send another AccountSid: never counted (Task 89)
+ });
+ 
+ test("a callback whose MessageSid does not match the message changes nothing", async () => {
+   const { clientId, account, message } = await sentText("Twilio wrong sid");
+   const response = await callback(message.id, fieldsFor(account, `SM${"0".repeat(32)}`, "delivered"), account.token);
+   expect(response.status).toBe(200);
+@@ -496,16 +501,17 @@ test("a status callback that fails the same way on every retry answers 200 with
+   superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '23514'; end $f$`);
+   superuserExec(`create trigger ${fn} before update on public.messages for each row when (new.client_id = ${clientId}) execute function public.${fn}()`);
+   try {
+     expect((await callback(message.id, fieldsFor(account, message.provider_id!, "delivered"), account.token)).status).toBe(200);
+     expect(JSON.stringify(logged)).toContain("DB_23514");
+     expect(await webhookFailures("twilio", "app", 1)).toBe(1);
+     expect((await messageOf(clientId)).status).toBe("sent");
+   } finally {
++    clearWebhookFailures();
+     superuserExec(`drop trigger if exists ${fn} on public.messages`);
+     superuserExec(`drop function if exists public.${fn}()`);
+     superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
+   }
+ });
+ 
+ test("a lost send outcome is unknown and never re-sent", async () => {
+   const { clientId, account } = await textingClient("Twilio lost");
+diff --git a/tests/integration/db.ts b/tests/integration/db.ts
+index de73a622..bb134e92 100644
+--- a/tests/integration/db.ts
++++ b/tests/integration/db.ts
+@@ -34,16 +34,37 @@ export function superuserQuery(sql: string): unknown[] {
+   return JSON.parse(runLocal(sql)) as unknown[];
+ }
+ 
+ // A statement that returns no rows (a DO block), run the same way.
+ export function superuserExec(sql: string): void {
+   runLocal(sql);
+ }
+ 
++// Task 92-1 fix round 2 (Ruling EN240): the open Health problems that webhook failures opened (they stay until an owner or admin marks them
++// done). The routes record them after their answer, so this waits (at most 5 seconds) for `want` rows when it is given.
++export type FailureProblem = { id: number; key: string; words: string; todo: string };
++export async function webhookFailureProblems(want?: number): Promise<FailureProblem[]> {
++  const read = () =>
++    superuserQuery(
++      "select id, key, words, todo from public.health_problems where resolved_at is null and split_part(key, ':', 1) in ('payment_unrecorded', 'webhook_repeat') order by id",
++    ) as FailureProblem[];
++  let rows = read();
++  for (let i = 0; i < 50 && want !== undefined && rows.length !== want; i++) {
++    await new Promise((resolve) => setTimeout(resolve, 100));
++    rows = read();
++  }
++  return rows;
++}
++// ... and their removal with their Errors tally, so no test leaves a problem on System health (tests/e2e/hq.spec.ts counts them)
++export function clearWebhookFailures(): void {
++  superuserExec("delete from public.health_problems where split_part(key, ':', 1) in ('payment_unrecorded', 'webhook_repeat')");
++  superuserExec("delete from public.app_errors where kind = 'webhook' and name = 'WebhookNotRecorded'");
++}
++
+ // Task 89 (review I2): a provider account's run of refused webhook deliveries (private.webhook_health). The routes write it after their
+ // answer, so this waits (at most 5 seconds) for `want` when it is given. Provider and account are the test's own literals.
+ export async function webhookFailures(provider: string, account: string, want?: number): Promise<number> {
+   const read = () =>
+     (superuserQuery(`select coalesce((select failures_in_row from private.webhook_health where provider = '${provider}' and account = '${account}'), 0) as n`)[0] as { n: number }).n;
+   let n = read();
+   for (let i = 0; i < 50 && want !== undefined && n !== want; i++) {
+     await new Promise((resolve) => setTimeout(resolve, 100));
+diff --git a/tests/integration/hooks.test.ts b/tests/integration/hooks.test.ts
+index 2d29193b..841b0a68 100644
+--- a/tests/integration/hooks.test.ts
++++ b/tests/integration/hooks.test.ts
+@@ -3,17 +3,17 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from "vi
+ // POST /api/hooks/in/[publicId] (Task 11): signed inbound webhooks against the local database. The kick is mocked (it needs a Next.js
+ // request scope); a test that needs the engine runs one tick itself, as the kick would right after the answer.
+ vi.mock("@/lib/automation/kick", () => ({ kickEngine: vi.fn() }));
+ 
+ import { POST } from "@/app/api/hooks/in/[publicId]/route";
+ import { kickEngine } from "@/lib/automation/kick";
+ import { signStandardWebhook } from "@/lib/automation/webhooks";
+ import type { Json, TablesUpdate } from "@/lib/database.types";
+-import { Fixture, localAdmin, type Member, ok, superuserExec, type TestClient } from "./db";
++import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, type TestClient, webhookFailureProblems } from "./db";
+ import { publishWorkflow, tick } from "./engine-fixture";
+ 
+ const admin = localAdmin();
+ let fx: Fixture;
+ let owner: Member;
+ let logged: unknown[][] = [];
+ 
+ type Hook = { id: number; clientId: number; publicId: string; secret: string };
+@@ -303,16 +303,17 @@ test("an endpoint with no secret, or of a client in Deleted, answers 404 as an u
+   const body = lead();
+   for (const h of [keyless, gone]) {
+     for (const headers of [signed(h.secret, "msg_gone", body), signed("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "msg_gone", body), {}]) {
+       expect(await deliver(h.publicId, body, headers)).toEqual({ status: 404, json: { error: "Not found" } });
+     }
+     expect(await contactsOf(h.clientId)).toEqual([]);
+   }
+   for (let i = 0; i < 125; i++) expect((await deliver(keyless.publicId, body)).status).toBe(404); // never locked out: nothing is refused
++  expect((await endpointRow(keyless.id)).last_status).toBe(404); // review m7: its own card records the delivery; no sender sees that
+ });
+ 
+ test("payload_key mode accepts the right key and refuses another", async () => {
+   const h = await hook("Payload key", { auth_mode: "payload_key", payload_key_path: "google_key", id_path: "lead_id" });
+   const body = (key: unknown, id = "L-1") => JSON.stringify({ google_key: key, lead_id: id, email: "key.lead@example.com", first_name: "Kay" });
+   expect(await deliver(h.publicId, body("wrong"))).toEqual({ status: 401, json: { error: "Unauthorized" } });
+   expect(await deliver(h.publicId, body(undefined))).toEqual({ status: 401, json: { error: "Unauthorized" } });
+   expect(await deliver(h.publicId, body(h.secret + "x"))).toEqual({ status: 401, json: { error: "Unauthorized" } });
+@@ -414,17 +415,25 @@ test("a delivery that fails the same way on every retry answers 200 and shows as
+   const fn = `test_hook_fail_${h.clientId}`;
+   const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
+   fail("40001");
+   superuserExec(`create trigger ${fn} before insert on public.contacts for each row when (new.client_id = ${h.clientId}) execute function public.${fn}()`);
+   try {
+     const body = lead();
+     expect(await deliver(h.publicId, body, signed(h.secret, "msg_settled", body))).toEqual({ status: 500, json: { error: "Failed" } });
+     fail("23514");
++    clearWebhookFailures();
+     expect(await deliver(h.publicId, body, signed(h.secret, "msg_settled", body))).toEqual({ status: 200, json: { error: "Failed" } });
+     expect((await endpointRow(h.id)).last_status).toBe(500);
+     expect(logged).toContainEqual(["webhook failed", { code: "DB_23514", endpointId: h.id }]);
+     expect(await contactsOf(h.clientId)).toEqual([]);
++    // fix round 2 (EN240): not money, so a Health problem only when the same code repeats more than 3 times within the hour
++    for (let i = 0; i < 2; i++) expect((await deliver(h.publicId, body, signed(h.secret, "msg_settled", body))).status).toBe(200);
++    await new Promise((resolve) => setTimeout(resolve, 500));
++    expect(await webhookFailureProblems()).toEqual([]);
++    expect((await deliver(h.publicId, body, signed(h.secret, "msg_settled", body))).status).toBe(200);
++    expect((await webhookFailureProblems(1)).map((p) => p.words)).toEqual(["Incoming webhooks could not be saved 4 times within an hour, the same way each time (code 23514)."]);
+   } finally {
++    clearWebhookFailures();
+     superuserExec(`drop trigger if exists ${fn} on public.contacts`);
+     superuserExec(`drop function if exists public.${fn}()`);
+   }
+ });
+diff --git a/tests/integration/payments-authorizenet.test.ts b/tests/integration/payments-authorizenet.test.ts
+index 1c2d5fed..3be6258b 100644
+--- a/tests/integration/payments-authorizenet.test.ts
++++ b/tests/integration/payments-authorizenet.test.ts
+@@ -16,17 +16,17 @@ import { POST as hook } from "@/app/api/hooks/authorizenet/[hookKey]/route";
+ import { connectAuthorizeNet, disconnectProvider } from "@/lib/actions/connections";
+ import { invoiceFee, sendInvoice } from "@/lib/actions/payments";
+ import type { WorkflowDefinition } from "@/lib/automation/definition";
+ import { authorizeNetCard, ANET_EVENTS } from "@/lib/connectors/authorizenet/spec";
+ import { loadAllPacks } from "@/lib/packs/load";
+ import { anetRef, authorizeNetProvider } from "@/lib/payments/providers/authorizenet";
+ import { scopedDb } from "@/lib/sync/scoped-db";
+ import { addDays, localDate } from "@/lib/time";
+-import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailures } from "./db";
++import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailureProblems, webhookFailures } from "./db";
+ import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
+ import { type AnetMock, type MockAnetAccount, startAnetMock } from "./mocks/authorizenet";
+ 
+ const admin = localAdmin();
+ const APP = "https://app.example.test";
+ const ZONE = "America/Chicago";
+ const quiet = { error: () => {} };
+ const hvac = loadAllPacks().find((p) => p.key === "hvac")!;
+@@ -403,17 +403,24 @@ test("health: only a failed check with the client's own Signature Key counts as
+ // the wrong shape (an old numbered address too), an unknown key, a connect still in progress (pending), a connection with no keys, and a
+ // client in Deleted.
+ test("one answer for an unknown, pending, keyless or deleted connection's address", async () => {
+   superuserExec("delete from private.webhook_health where provider = 'authorize_net'");
+   superuserExec("insert into private.webhook_health (provider, account, failures_in_row) values ('authorize_net', 'app', 1)");
+   const live = await shop("Anet one answer");
+   const pending = await client("Anet one answer pending");
+   const pendingKey = randomBytes(24).toString("base64url");
+-  ok(await admin.from("connections").insert({ client_id: pending, provider: "authorize_net", status: "pending", vault_secret_name: `conn_authorize_net_${pending}`, hook_key: pendingKey }).select("id"), "add the pending connection");
++  // review m5 (M2): with its Login ID and secret name, so only the route's own pending check gives the one answer (else 401 unsigned)
++  ok(
++    await admin
++      .from("connections")
++      .insert({ client_id: pending, provider: "authorize_net", status: "pending", account_ref: "pending-login", vault_secret_name: `conn_authorize_net_${pending}`, hook_key: pendingKey })
++      .select("id"),
++    "add the pending connection",
++  );
+   const keyless = await client("Anet one answer keyless");
+   const keylessKey = randomBytes(24).toString("base64url");
+   ok(await admin.from("connections").insert({ client_id: keyless, provider: "authorize_net", status: "connected", account_ref: "gone", hook_key: keylessKey }).select("id"), "add the keyless connection");
+   const gone = await shop("Anet one answer deleted");
+   const inv = await payable(gone, 2_000);
+   const signed = anet.notify(gone.account, `${P}authcapture.created`, anet.pay(gone.account, inv.providerInvoiceId, 2_000).transId);
+   ok(await admin.from("clients").update({ deleted_at: new Date().toISOString() }).eq("id", gone.c).select("id"), "move the client to Deleted");
+   const forged = { ...signed, headers: { ...signed.headers, "x-anet-signature": `sha512=${"0".repeat(128)}` } };
+@@ -452,32 +459,38 @@ test("connecting again moves a connection made before Task 92 from its numbered
+   expect(old.account.webhooks).toEqual([]);
+ });
+ 
+ // Task 92 (C81, Task 48 review M4): a failure every retry repeats (SQLSTATE class 22 or 23) answers 200, so Authorize.net does not burn
+ // its retries and switch the webhook off; it is logged by its code and counts under "app". Contention still answers 500.
+ test("a delivery that fails the same way on every retry answers 200 with a logged code, and still counts as failed inside", async () => {
+   const s = await shop("Anet settled failure");
+   superuserExec("delete from private.webhook_health where provider = 'authorize_net'");
++  clearWebhookFailures();
+   const fn = `test_anet_fail_${s.c}`;
+   // one statement per call (superuserExec); the trigger fails this client's payment writes with `state`
+   const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
+   fail("40001");
+   superuserExec(`create trigger ${fn} before insert on public.payments for each row when (new.client_id = ${s.c}) execute function public.${fn}()`);
+   try {
+     const inv = await payable(s, 4_000);
+     const note = anet.notify(s.account, `${P}authcapture.created`, anet.pay(s.account, inv.providerInvoiceId, 4_000).transId);
+     expect((await deliver(s.hookKey, note)).status).toBe(500); // contention: Authorize.net tries again
+     expect(await webhookFailures("authorize_net", "app", 1)).toBe(1);
+     fail("23514");
+     expect((await deliver(s.hookKey, note)).status).toBe(200);
+     expect(await webhookFailures("authorize_net", "app", 2)).toBe(2);
+     expect(JSON.stringify(logged)).toContain("DB_23514");
+     expect(await paymentsOf(s.c)).toEqual([]);
++    // fix round 2 (EN240): one lasting Health problem naming the client and the notification
++    const problems = await webhookFailureProblems(1);
++    expect(problems[0]!.words).toMatch(/^A payment notification from Authorize\.net for Anet settled failure .{6} could not be recorded \(code 23514\)\.$/);
++    expect(problems[0]!.todo).toContain(`(notification ${(JSON.parse(note.raw) as { notificationId: string }).notificationId})`);
+   } finally {
++    clearWebhookFailures();
+     superuserExec(`drop trigger if exists ${fn} on public.payments`);
+     superuserExec(`drop function if exists public.${fn}()`);
+     superuserExec("delete from private.webhook_health where provider = 'authorize_net'");
+   }
+ });
+ 
+ // Review C1, C2 (Ruling EN193): money that lands where nobody expects it gives the owners and admins one alert each and one task.
+ test("a payment above the amount due, or on a void invoice, gives the owners one alert and one task per invoice", async () => {
+diff --git a/tests/unit/monitoring/webhooks.test.ts b/tests/unit/monitoring/webhooks.test.ts
+index 17ff2a27..832f4e92 100644
+--- a/tests/unit/monitoring/webhooks.test.ts
++++ b/tests/unit/monitoring/webhooks.test.ts
+@@ -1,37 +1,58 @@
+ // Task 92 (C81, Task 48 review M4): a delivery that fails the same way on every retry (SQLSTATE class 22 data or 23 constraint) answers 200,
+-// so the provider does not burn its retries and switch the webhook off, and still counts under "app" for the health check.
++// so the provider does not burn its retries and switch the webhook off, and still counts under "app" for the health check. Fix round 2
++// (Ruling EN240): it is also recorded for Health (webhook_failure_record), with the provider, the client and the event id only.
+ import { afterEach, expect, test, vi } from "vitest";
+ 
+ const outcomes = vi.hoisted(() => [] as [string, string, boolean][]);
++const failures = vi.hoisted(() => [] as [string, number | null, string | null, string][]);
+ vi.mock("next/server", () => ({ after: (write: () => unknown) => void write() }));
+-vi.mock("@/lib/monitoring/record", () => ({ recordWebhookOutcome: async (provider: string, account: string, refused: boolean) => void outcomes.push([provider, account, refused]) }));
++vi.mock("@/lib/monitoring/record", () => ({
++  recordWebhookOutcome: async (provider: string, account: string, refused: boolean) => void outcomes.push([provider, account, refused]),
++  recordWebhookFailure: async (provider: string, clientId: number | null, event: string | null, code: string) => void failures.push([provider, clientId, event, code]),
++}));
+ 
+ import { failedInside, retryRepeats, watched } from "@/lib/monitoring/webhooks";
+ 
+ const reply = (status: number) => new Response(null, { status });
+-afterEach(() => void outcomes.splice(0));
++const at = { provider: "stripe" as const, clientId: 7, event: "evt_1" };
++afterEach(() => {
++  outcomes.splice(0);
++  failures.splice(0);
++});
+ 
+ test("only data and constraint failures repeat on a retry", () => {
+   for (const code of ["DB_23514", "DB_23505", "DB_22001", "DB_22P02", "DB_23P01"]) expect(retryRepeats(code)).toBe(true);
+   for (const code of ["DB_40001", "DB_40P01", "DB_57014", "DB_08006", "DB_P0001", "DB_CR020", "DB_unknown", "UNEXPECTED", "STRIPE_HTTP_500", "23514"]) expect(retryRepeats(code)).toBe(false);
+ });
+ 
+ test("a failure answers 500, or 200 when a retry repeats it; either counts under app, and a plain 200 clears it", async () => {
+-  expect(failedInside("DB_40001", reply).status).toBe(500);
+-  expect(failedInside("DB_23514", reply).status).toBe(200);
++  expect(failedInside("DB_40001", reply, at).status).toBe(500);
++  expect(failedInside("DB_23514", reply, at).status).toBe(200);
+ 
+-  const route = watched("stripe", async (code: string | null) => (code ? failedInside(code, reply) : reply(200)));
++  const route = watched("stripe", async (code: string | null) => (code ? failedInside(code, reply, at) : reply(200)));
+   expect((await route("DB_23514")).status).toBe(200);
+   expect((await route("DB_40001")).status).toBe(500);
+   expect((await route(null)).status).toBe(200);
+   expect(outcomes).toEqual([
+     ["stripe", "app", true],
+     ["stripe", "app", true],
+     ["stripe", "app", false],
+   ]);
+ 
+   // a route that clears the streak itself (clears: false) still counts the 200 that hides a failure
+-  const own = watched("authorize_net", async () => failedInside("DB_22001", reply), false);
++  const own = watched("authorize_net", async () => failedInside("DB_22001", reply, { provider: "authorize_net" }), false);
+   expect((await own()).status).toBe(200);
+   expect(outcomes.at(-1)).toEqual(["authorize_net", "app", true]);
+ });
++
++test("only a failure that a retry repeats is recorded for Health, and an event id of another shape is left out", () => {
++  failedInside("DB_40001", reply, at); // the provider tries again: nothing lasting
++  failedInside("DB_23505", reply, at);
++  failedInside("DB_22001", reply, { provider: "calendly" });
++  failedInside("DB_23514", reply, { provider: "stripe", event: "evt 1; drop" });
++  expect(failures).toEqual([
++    ["stripe", 7, "evt_1", "DB_23505"],
++    ["calendly", null, null, "DB_22001"],
++    ["stripe", null, null, "DB_23514"],
++  ]);
++});

@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lender</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Petrona:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  color-scheme:light;
+  /* existing app tokens (src/app/globals.css), unchanged */
+  --background:oklch(0.982 0.004 260);--foreground:oklch(0.205 0.032 262);--card:oklch(1 0 0);
+  --primary:oklch(0.255 0.045 262);--primary-foreground:oklch(0.985 0.003 260);
+  --secondary:oklch(0.955 0.007 260);--muted:oklch(0.962 0.006 260);--muted-foreground:oklch(0.48 0.024 262);
+  --accent:oklch(0.952 0.009 260);--destructive:oklch(0.515 0.175 27);--destructive-soft:oklch(0.962 0.022 27);
+  --success:oklch(0.47 0.105 158);--success-soft:oklch(0.958 0.03 158);--brand:oklch(0.53 0.1 72);--brand-soft:oklch(0.962 0.025 82);
+  --border:oklch(0.912 0.008 262);--input:oklch(0.64 0.02 262);--ring:oklch(0.53 0.1 72);
+  --sidebar:oklch(0.205 0.035 263);--sidebar-foreground:oklch(0.86 0.016 262);--sidebar-primary:oklch(0.82 0.09 82);
+  --sidebar-accent:oklch(0.27 0.04 263);--sidebar-accent-foreground:oklch(0.985 0.003 260);--sidebar-border:oklch(0.3 0.035 263);--sidebar-muted:oklch(0.7 0.022 262);
+  --elev-xs:0 1px 2px oklch(0.205 0.032 262 / 0.05);
+  --elev-sm:0 1px 2px oklch(0.205 0.032 262 / 0.04),0 2px 8px -2px oklch(0.205 0.032 262 / 0.07);
+  --elev-md:0 2px 4px -1px oklch(0.205 0.032 262 / 0.06),0 10px 24px -6px oklch(0.205 0.032 262 / 0.12);
+  --edge:inset 0 1px 0 oklch(1 0 0 / 0.12);
+  --radius:0.5rem;
+  /* proposed additions (direction.md, "Tokens") */
+  --warning:oklch(0.52 0.13 48);--warning-soft:oklch(0.965 0.03 60);
+  --info:oklch(0.48 0.09 250);--info-soft:oklch(0.962 0.02 250);
+  --surface-2:oklch(0.972 0.006 262);
+  --flow-line:oklch(0.82 0.012 262);
+  --font-sans:"Geist",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-heading:"Petrona",Georgia,serif;
+}
+*{box-sizing:border-box;margin:0;padding:0;border-color:var(--border)}
+html{font-family:var(--font-sans);font-size:16px;-webkit-font-smoothing:antialiased}
+body{background:var(--background);color:var(--foreground);font-size:.875rem;line-height:1.25rem;min-height:100vh}
+::selection{background:var(--brand-soft);color:var(--foreground)}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+input,textarea,select{font:inherit;color:inherit;caret-color:var(--brand)}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+.ic{width:18px;height:18px;flex-shrink:0}
+.ic-sm{width:16px;height:16px;flex-shrink:0}
+.ic-xs{width:14px;height:14px;flex-shrink:0}
+.page-title{font-family:var(--font-heading);font-size:1.875rem;line-height:2.25rem;font-weight:500;letter-spacing:-.012em;text-wrap:balance}
+.section-title{font-family:var(--font-heading);font-size:1.125rem;line-height:1.5rem;font-weight:600;letter-spacing:-.005em}
+.meta{color:var(--muted-foreground);font-size:.8125rem;line-height:1.25rem}
+.intro{color:var(--muted-foreground);font-size:.9375rem;line-height:1.5rem;max-width:62ch;margin-top:.25rem}
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--elev-sm),var(--edge)}
+.num{font-variant-numeric:tabular-nums}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:.5rem;height:2.25rem;padding:0 .875rem;border-radius:calc(var(--radius)*.8);font-weight:500;font-size:.875rem;white-space:nowrap;border:1px solid transparent;transition:background-color .15s,border-color .15s}
+.btn-primary{background:var(--primary);color:var(--primary-foreground)}
+.btn-primary:hover{background:oklch(0.3 0.05 262)}
+.btn-outline{background:var(--card);border-color:var(--border);box-shadow:var(--elev-xs)}
+.btn-outline:hover{background:var(--accent)}
+.btn-ghost:hover{background:var(--accent)}
+.btn-sm{height:2rem;padding:0 .625rem;font-size:.8125rem}
+.btn-icon{width:2.25rem;padding:0}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+.chip{display:inline-flex;align-items:center;gap:.3rem;height:1.375rem;padding:0 .5rem;border-radius:999px;font-size:.75rem;font-weight:500;line-height:1;white-space:nowrap}
+.chip-on{background:var(--success-soft);color:var(--success)}
+.chip-off{background:var(--secondary);color:var(--muted-foreground)}
+.chip-draft{background:var(--info-soft);color:var(--info)}
+.chip-warn{background:var(--warning-soft);color:var(--warning)}
+.chip-bad{background:var(--destructive-soft);color:var(--destructive)}
+.chip-brand{background:var(--brand-soft);color:oklch(0.45 0.09 70)}
+.dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+.switch{position:relative;display:inline-block;width:2.5rem;height:1.375rem;border-radius:999px;background:var(--input);flex-shrink:0}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:1rem;height:1rem;border-radius:50%;background:#fff;box-shadow:var(--elev-xs)}
+.switch.on{background:var(--primary)}.switch.on::after{left:auto;right:3px}
+.field{display:flex;flex-direction:column;gap:.375rem}
+.label{font-size:.8125rem;font-weight:500}
+.hint{font-size:.8125rem;color:var(--muted-foreground)}
+.input{height:2.25rem;border:1px solid var(--input);border-radius:calc(var(--radius)*.8);padding:0 .75rem;background:var(--card);width:100%}
+.textarea{border:1px solid var(--input);border-radius:calc(var(--radius)*.8);padding:.625rem .75rem;background:var(--card);width:100%;min-height:6.5rem;line-height:1.375rem}
+.select{display:flex;align-items:center;justify-content:space-between;gap:.5rem;height:2.25rem;border:1px solid var(--input);border-radius:calc(var(--radius)*.8);padding:0 .625rem 0 .75rem;background:var(--card);width:100%}
+.token{display:inline-flex;align-items:center;padding:0 .375rem;margin:0 .0625rem;border-radius:.3rem;background:var(--brand-soft);color:oklch(0.42 0.09 70);font-weight:500;font-size:.8125rem;line-height:1.25rem;border:1px solid oklch(0.88 0.05 80)}
+.kbd{display:inline-flex;align-items:center;height:1.25rem;padding:0 .3rem;border:1px solid var(--border);border-bottom-width:2px;border-radius:.25rem;font-size:.6875rem;font-weight:500;color:var(--muted-foreground);background:var(--card)}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* shell */
+.shell{display:flex;min-height:100vh}
+.side{width:16rem;flex-shrink:0;background:var(--sidebar);color:var(--sidebar-foreground)}
+.side-in{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:1rem;padding:1rem .75rem}
+.side.rail{width:4.5rem}.rail .side-in{align-items:center}
+.side .logo img{height:34px;width:auto;display:block}
+.switcher{display:flex;align-items:center;gap:.75rem;width:100%;padding:.5rem;border:1px solid var(--sidebar-border);border-radius:var(--radius);background:var(--sidebar-accent);text-align:left}
+.mono{display:flex;align-items:center;justify-content:center;width:2.5rem;height:2.5rem;border-radius:var(--radius);background:var(--sidebar);font-family:var(--font-heading);font-weight:600;color:var(--sidebar-primary);flex-shrink:0}
+.switcher b{display:block;color:var(--sidebar-accent-foreground);font-size:.875rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.switcher small{display:block;color:var(--sidebar-muted);font-size:.75rem}
+.nav{display:flex;flex-direction:column;gap:1.125rem;overflow-y:auto;flex:1;min-height:0}
+.nav h3{padding:0 .75rem .375rem;font-size:.6875rem;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--sidebar-muted)}
+.nav ul{list-style:none;display:flex;flex-direction:column;gap:2px}
+.nav a{display:flex;align-items:center;gap:.75rem;height:2.25rem;padding:0 .75rem;border-radius:calc(var(--radius)*.8);font-weight:500;color:var(--sidebar-foreground)}
+.nav a .ic{color:var(--sidebar-muted)}
+.nav a:hover{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground)}
+.nav a[aria-current]{background:var(--sidebar-accent);color:var(--sidebar-accent-foreground);box-shadow:inset 0 0 0 1px var(--sidebar-border)}
+.nav a[aria-current] .ic{color:var(--sidebar-primary)}
+.nav .count{margin-left:auto;font-size:.6875rem;font-weight:600;padding:0 .4rem;height:1.125rem;line-height:1.125rem;border-radius:999px;background:var(--sidebar-primary);color:var(--sidebar)}
+.side-foot{flex:none!important;overflow:visible!important;border-top:1px solid var(--sidebar-border);padding-top:.75rem;width:100%}
+.rail .nav a{width:2.75rem;justify-content:center;padding:0}.rail .nav ul{align-items:center}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:.75rem;height:4rem;padding:0 2rem;background:oklch(1 0 0 / .85);backdrop-filter:blur(8px);border-bottom:1px solid var(--border)}
+.find{display:flex;align-items:center;gap:.5rem;height:2.25rem;width:min(28rem,100%);padding:0 .5rem 0 .75rem;border:1px solid var(--border);border-radius:calc(var(--radius)*.8);background:var(--surface-2);color:var(--muted-foreground)}
+.find>span:not(.kbd){flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.find .kbd{flex:none}
+.top .spacer{flex:1}
+.avatar{display:flex;align-items:center;justify-content:center;width:2rem;height:2rem;border-radius:50%;background:var(--secondary);font-size:.75rem;font-weight:600}
+.badge-wrap{position:relative}
+.badge-wrap i{min-width:1.125rem;height:1.125rem;padding:0 .3rem;border-radius:999px;background:var(--brand-soft);color:oklch(0.42 0.09 70);font-style:normal;font-size:.6875rem;font-weight:700;line-height:1.125rem;text-align:center}
+.content{padding:2rem;max-width:84rem;width:100%}
+.mtop{display:none}
+.page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:1rem;flex-wrap:wrap;margin-bottom:1.5rem}
+@media (max-width:767px){
+  .side{display:none}
+  .top{display:none}
+  .mtop{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:.5rem;height:3.5rem;padding:0 1rem;background:oklch(1 0 0 / .92);backdrop-filter:blur(8px);border-bottom:1px solid var(--border)}
+  .mtop .where{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .content{padding:1.25rem 1rem 6rem}
+  .page-title{font-size:1.5rem;line-height:2rem}
+  .hide-m{display:none!important}
+}
+@media (min-width:768px){.only-m{display:none!important}}
+
+.content{display:flex;flex-direction:column;gap:1.75rem}
+.back{display:inline-flex;align-items:center;gap:.25rem;color:var(--muted-foreground);font-size:.875rem;margin-bottom:.5rem}
+.head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:.75rem 1.5rem}
+.acts{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.metaline{display:flex;flex-wrap:wrap;align-items:center;gap:.375rem .75rem;margin-top:.375rem;color:var(--muted-foreground);font-size:.8125rem}
+.sec{padding:1.25rem;display:flex;flex-direction:column;gap:.75rem}
+.sech{display:flex;align-items:baseline;justify-content:space-between;gap:.75rem;flex-wrap:wrap}
+.count{margin-left:.375rem;font-family:var(--font-sans);font-size:.875rem;font-weight:500;color:var(--muted-foreground)}
+/* attention list */
+.att{list-style:none}
+.att li{display:grid;grid-template-columns:2.25rem minmax(0,1fr) auto;gap:.625rem .875rem;align-items:center;padding:.75rem 1.25rem;border-top:1px solid var(--border)}
+.att li:first-child{border-top:0}
+.att .tile{width:2.25rem;height:2.25rem;border-radius:calc(var(--radius)*.8);display:flex;align-items:center;justify-content:center}
+.t-danger{background:var(--destructive-soft);color:var(--destructive)}.t-warn{background:var(--warning-soft);color:var(--warning)}.t-info{background:var(--info-soft);color:var(--info)}
+.att .who{font-size:.75rem;line-height:1rem;font-weight:600;letter-spacing:.02em;color:var(--muted-foreground)}
+.att .ttl{font-size:.9375rem;line-height:1.25rem;font-weight:600}
+.att .ctl{display:flex;gap:.5rem;justify-self:end}
+.att a.src{text-decoration:underline;text-underline-offset:3px}
+.foot{display:flex;align-items:center;gap:.375rem;padding:.75rem 1.25rem;border-top:1px solid var(--border);font-size:.875rem;font-weight:500}
+@media (max-width:767px){.att li{grid-template-columns:2.25rem minmax(0,1fr);padding:.75rem 1rem}.att .ctl{grid-column:2;justify-self:start}.att .tile{align-self:start}}
+/* numbers */
+.nums{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1px;background:var(--border);overflow:hidden}
+@media (min-width:1280px){.nums{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.nums a{background:var(--card);padding:1.125rem 1.25rem;display:flex;flex-direction:column;gap:.25rem}
+.nums .lb{display:flex;justify-content:space-between;gap:.5rem;color:var(--muted-foreground);font-size:.8125rem}
+.nums b{font-size:1.75rem;line-height:2.25rem;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.nothing{font-size:.8125rem;color:var(--muted-foreground);padding:.625rem 1.25rem;border-top:1px solid var(--border);background:var(--card)}
+.nothing a{text-decoration:underline;text-underline-offset:3px;color:var(--foreground)}
+@media (max-width:767px){.nums a{padding:1rem}.nums b{font-size:1.375rem;line-height:1.75rem}.nothing{padding:.625rem 1rem}}
+/* tables */
+table.dt{width:100%;border-collapse:separate;border-spacing:0;font-size:.875rem}
+.dt th{font-size:.78125rem;font-weight:500;color:var(--muted-foreground);text-align:left;padding:0 .75rem;height:2.5rem;border-bottom:1px solid var(--border);white-space:nowrap}
+.dt td,.dt tbody th{padding:.5rem .75rem;height:3.25rem;border-bottom:1px solid var(--border);text-align:left;font-weight:400;vertical-align:middle}
+.dt tr:last-child>*{border-bottom:0}
+.dt .r{text-align:right;font-variant-numeric:tabular-nums}
+.dt .nm{font-weight:600}
+.dt .sub{display:block;font-size:.8125rem;color:var(--muted-foreground);font-weight:400;max-width:15rem}
+.dt td.span{color:var(--muted-foreground)}
+@media (max-width:767px){
+  .dt thead{display:none}
+  .dt,.dt tbody{display:block}
+  .dt tr{display:flex;flex-wrap:wrap;gap:.25rem .75rem;padding:.875rem 1rem;border-bottom:1px solid var(--border)}
+  .dt td,.dt tbody th{padding:0;height:auto;border:0}
+  .dt .t{flex:1 1 0;min-width:0}
+  .dt .m{order:3;font-size:.8125rem;color:var(--muted-foreground)}
+  .dt .brk{order:2;flex-basis:100%;height:0}
+  .dt .h{display:none}
+  .dt .sub{max-width:none}
+}
+.tabs{display:flex;gap:1.25rem;border-bottom:1px solid var(--border);font-size:.875rem;overflow-x:auto}
+.tabs a{padding:.5rem 0;color:var(--muted-foreground);white-space:nowrap;font-weight:500;display:inline-flex;gap:.375rem}
+.tabs a small{font-weight:400;font-variant-numeric:tabular-nums}
+.tabs a[aria-current]{color:var(--foreground);box-shadow:inset 0 -2px 0 var(--foreground)}
+.bar{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:.75rem 1.5rem}
+.searchbox{position:relative;width:16rem}.searchbox .ic-sm{position:absolute;left:.625rem;top:.625rem;color:var(--muted-foreground)}.searchbox .input{padding-left:2rem}
+@media (max-width:767px){.searchbox{width:100%}}
+.link{text-decoration:underline;text-underline-offset:4px}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr);gap:1.5rem;align-items:start}
+@media (min-width:1280px){.grid2{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+.col{display:flex;flex-direction:column;gap:1.5rem;min-width:0}
+dl.kv{display:grid;grid-template-columns:9rem minmax(0,1fr);gap:.625rem 1rem;font-size:.875rem}
+dl.kv.wide{grid-template-columns:13rem minmax(0,1fr)}
+dl.kv dt{color:var(--muted-foreground)}
+dl.kv dt small{display:block;font-size:.75rem;line-height:1rem}
+@media (max-width:767px){dl.kv,dl.kv.wide{grid-template-columns:7.5rem minmax(0,1fr)}}
+.files{list-style:none}
+.files li{display:flex;align-items:center;justify-content:space-between;gap:.75rem;padding:.625rem 0;border-top:1px solid var(--border)}
+.files li:first-child{border-top:0}
+.files b{font-weight:600;overflow-wrap:anywhere}
+.disc{display:flex;align-items:center;gap:.5rem;font-weight:500;min-height:1.75rem}
+.menu{position:absolute;z-index:4;background:var(--card);border-radius:var(--radius);box-shadow:var(--elev-md);border:1px solid var(--border);padding:.25rem;min-width:15rem;font-size:.875rem}
+.menu div{padding:.375rem .5rem;border-radius:.3rem}
+.menu .sep{border-top:1px solid var(--border);margin-top:.25rem;padding-top:.5rem}
+.menu .bad{color:var(--destructive)}
+.pinned{display:none}
+@media (max-width:767px){.pinned{display:flex;position:fixed;left:0;right:0;bottom:0;padding:.75rem 1rem;background:oklch(1 0 0 / .94);backdrop-filter:blur(8px);border-top:1px solid var(--border);z-index:6}.pinned .btn{flex:1;height:2.75rem}}
+/* stage rail */
+.rail{padding:1rem 1.25rem;display:flex;flex-direction:column;gap:.75rem}
+.rail ol{list-style:none;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:.25rem}
+.rail li{display:flex;flex-direction:column;gap:.5rem;min-width:0}
+.rail .b{height:.375rem;border-radius:999px;background:var(--secondary)}
+.rail .done .b{background:oklch(0.78 0.06 158)}.rail .now .b{background:var(--brand)}
+.rail .nm{font-size:.75rem;line-height:1rem;color:var(--muted-foreground);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.rail .now .nm{color:var(--foreground);font-weight:600}
+@media (max-width:767px){.rail ol .nm{display:none}}
+/* readiness */
+.prog{display:flex;flex-direction:column;gap:.5rem}
+.prog .fig{display:flex;align-items:baseline;gap:.5rem}
+.prog .fig b{font-size:1.5rem;line-height:2rem;font-weight:600;font-variant-numeric:tabular-nums}
+.meter{height:.5rem;border-radius:999px;background:var(--secondary);overflow:hidden}.meter span{display:block;height:100%;background:var(--success);border-radius:999px}
+.rows{list-style:none;border:1px solid var(--border);border-radius:var(--radius)}
+.rows li{display:grid;grid-template-columns:1.25rem minmax(0,1fr) auto;gap:.5rem .75rem;align-items:center;padding:.625rem .875rem;border-top:1px solid var(--border);font-size:.875rem}
+.rows li:first-child{border-top:0}
+.rows .i-bad{color:var(--destructive)}.rows .i-mute{color:var(--muted-foreground)}
+.label-note{font-size:.8125rem;color:var(--muted-foreground)}
+.panel{padding:1rem 1.25rem;display:flex;flex-direction:column;gap:.75rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--card);box-shadow:var(--elev-sm);max-width:48rem}
+.fgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.75rem}
+@media (max-width:767px){.fgrid{grid-template-columns:minmax(0,1fr)}}
+.statuschip{white-space:normal;height:auto;min-height:1.375rem;padding:.125rem .5rem}
+.mtop .where{white-space:normal;line-height:1.1rem}</style></head><body><div class="shell">
+<aside class="side"><div class="side-in">
+  <a class="logo" href="#"><span style="font-family:var(--font-heading);font-weight:600;color:#fff;font-size:1.25rem;letter-spacing:.06em">TRIFECTA</span></a>
+  <button class="switcher"><span class="mono">TF</span><span style="min-width:0;flex:1"><b>Trifecta Funding (Demo)</b><small>New York · Funding brokerage</small></span><svg class="ic-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg></button>
+  <nav class="nav" aria-label="Main"><div><ul><li><a href="#" ><svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Home</span></a></li></ul></div><div><h3>Funding</h3><ul><li><a href="#" ><svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/></svg><span>Funding HQ</span></a></li><li><a href="#" aria-current="page"><svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m11 17 2 2a1 1 0 1 0 3-3"/><path d="m14 14 2.5 2.5a1 1 0 1 0 3-3l-3.88-3.88a3 3 0 0 0-4.24 0l-.88.88a1 1 0 1 1-3-3l2.81-2.81a5.79 5.79 0 0 1 7.06-.87l.47.28a2 2 0 0 0 1.42.25L21 4"/><path d="m21 3 1 11h-2"/><path d="M3 3 2 14l6.5 6.5a1 1 0 1 0 3-3"/><path d="M3 4h8"/></svg><span>Lenders</span></a></li><li><a href="#" ><svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z"/></svg><span>Programs</span></a></li><li><a href="#" ><svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path d="m16 9-5.5 5.5L8 12"/></svg><span>Broker profile</span></a></li><li><a href="#" ><svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg><span>Partners</span></a></li></ul></div><div><h3>Customers</h3><ul><li><a href="#" ><svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg><span>Contacts</span></a></li><li><a href="#" ><svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/></svg><span>Deals</span></a></li><li><a href="#" ><svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/></svg><span>Reviews</span></a></li></ul></div><div><h3>Automate</h3><ul><li><a href="#" ><svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></svg><span>Workflows</span></a></li></ul></div><div><h3>Get paid</h3><ul><li><a href="#" ><svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17V7"/><path d="M16 8h-6a2 2 0 0 0 0 4h4a2 2 0 0 1 0 4H8"/><path d="M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z"/></svg><span>Payments</span></a></li><li><a href="#" ><svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.364 13.634a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506l4.013-4.009a1 1 0 0 0-3.004-3.004z"/><path d="M14.487 7.858A1 1 0 0 1 14 7V2"/><path d="M20 19.645V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l2.516 2.516"/><path d="M8 18h1"/></svg><span>Documents</span></a></li></ul></div></nav>
+  <div class="side-foot nav"><ul><li><a href="#" ><svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg><span>Settings</span></a></li><li><a href="#" ><svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg><span>Agency HQ</span></a></li></ul></div>
+</div></aside>
+<div class="main">
+  <header class="top">
+    <button class="find"><svg class="ic-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg><span>Find a contact, deal, workflow or page…</span><span class="kbd">Ctrl K</span></button>
+    <span class="spacer"></span><span class="chip chip-off">Demo data</span>
+    <a class="btn btn-ghost btn-sm" href="#"><svg class="ic-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/></svg>My tasks</a>
+    <button class="btn btn-ghost btn-icon"><svg class="ic-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg></button><span class="avatar">DL</span>
+  </header>
+  <header class="mtop"><button class="btn btn-ghost btn-icon"><svg class="ic-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></svg></button>
+    <span class="where">Kapitus<small style="display:block;font-weight:400;font-size:.75rem;color:var(--muted-foreground)">Trifecta Funding (Demo)</small></span>
+    <button class="btn btn-ghost btn-icon"><svg class="ic-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg></button></header>
+  <main class="content">
+  <header>
+  <a class="back" href="#"><svg class="ic-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>Lenders</a>
+  <div class="head"><div style="max-width:62ch"><h1 class="page-title">Kapitus</h1><div class="metaline"><span class="chip chip-off"><svg class="ic-xs" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/></svg>Not applied yet — see how to join</span><span>Merchant cash advance providers</span></div></div>
+  <div class="acts"><span class="hide-m acts"><button class="btn btn-primary"><svg class="ic-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Mark as applying</button><button class="btn btn-ghost btn-icon" aria-label="More actions for Kapitus"><svg class="ic-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg></button></span><span class="only-m"><button class="btn btn-ghost btn-icon" aria-label="More actions for Kapitus"><svg class="ic-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></svg></button></span></div></div></header>
+  <div class="grid2">
+    <div class="col">
+      <section class="card sec"><h2 class="section-title">Details</h2>
+        <dl class="kv"><dt>Kind</dt><dd>Merchant cash advance providers</dd></dl>
+        <p class="meta">Not stated yet: partner manager, backup contact, channel, portal, login kept in, support desk, turn time, bans double funding, next review, conduct notes.</p>
+        <span class="disc"><svg class="ic-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>Add details</span>
+      </section>
+      <section class="card sec"><h2 class="section-title">Criteria</h2><p class="meta">No criteria entered yet. Matching says so for every product.</p><span class="disc"><svg class="ic-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>Add criteria for a product</span></section>
+    </div>
+    <div class="col">
+      <section class="card sec"><h2 class="section-title">Agreements</h2><p class="meta">No agreement recorded yet.</p><span class="disc"><svg class="ic-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>Add an agreement</span>
+        <div style="border-top:1px solid var(--border);padding-top:1rem;display:flex;flex-direction:column;gap:.5rem"><h3 style="font-weight:600">Agreement files</h3>
+        <ul class="files">
+          <li><span style="display:flex;flex-direction:column;min-width:0"><b>lender-agreement-1.pdf</b><span class="meta">Lender agreement · Received Oct 15, 2026 · Stored</span></span><button class="btn btn-outline btn-sm">Open</button></li>
+          <li><span style="display:flex;flex-direction:column;min-width:0"><b>lender-agreement-2.pdf</b><span class="meta">Lender agreement · Received Oct 15, 2026 · Stored</span></span><button class="btn btn-outline btn-sm">Open</button></li>
+        </ul><span class="disc"><svg class="ic-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>Upload a document</span></div>
+      </section>
+      <section class="card sec"><h2 class="section-title">Commission rules</h2><p class="meta">Record an agreement first: commission rules belong to an agreement.</p></section>
+    </div>
+  </div>
+  <div class="menu hide-m" style="right:2rem;top:9.5rem"><div>Mark as active</div><div>Pause</div><div class="sep bad">Offboard</div></div>
+</main><div class="pinned only-m"><button class="btn btn-primary"><svg class="ic-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>Mark as applying</button></div>
+</div></div></body></html>
