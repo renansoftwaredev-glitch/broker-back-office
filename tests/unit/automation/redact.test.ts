@@ -56,3 +56,16 @@ test("a long value with no space or slash is read quickly", () => {
     expect(performance.now() - start, filler.slice(0, 3)).toBeLessThan(1500);
   }
 });
+
+// Task 92-12 (C127): a link's part after its scheme is at most 255 characters, so a long run of "http://" with no space is not tried
+// again from every "http://" to the end (1.1 s on 49 KB before).
+test("a long run of http:// is read quickly", () => {
+  const run = "http://".repeat(7_000);
+  let start = performance.now();
+  expect(redact(run)).toBe(run);
+  expect(performance.now() - start).toBeLessThan(100);
+  // with a link at its end, every link pattern runs: still linear, and the link is still redacted
+  start = performance.now();
+  expect(redact(`${run}https://app.example.test/d/${"S".repeat(43)}`)).toMatch(/http:\/\/\[document link\]$/);
+  expect(performance.now() - start).toBeLessThan(1000);
+});

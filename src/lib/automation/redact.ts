@@ -11,28 +11,32 @@ import { fold } from "@/lib/proposals/modules";
 // then read in linear time). The numbers are looked for in the folded text (EN41,
 // as messages are checked): fullwidth digits, en-dashes or hidden zero-width characters are the same number to whoever reads it. A value
 // with no such number stays as it was.
+// Task 92-12 (C127): a link's part between its scheme and its marker is at most 255 characters (the most Postgres' regex allows in one
+// bound, so the SQL twin is the same). Unbounded, a long run of "http://" with no space was tried again from every "http://" to the end
+// (1.1 s on 49 KB). Every pattern ends in a 43-character tag, so a value with no such run skips them all.
+const TAG = /[A-Za-z0-9_-]{43}/;
 const LINKS: [RegExp, string][] = [
-  [/https?:\/\/\S*\/d\/[A-Za-z0-9_-]{43}/gi, "[document link]"],
-  [/https?:\/\/\S*\/p\/[A-Za-z0-9_-]{43}/gi, "[proposal link]"],
-  [/https?:\/\/\S*\/s\/[A-Za-z0-9_-]{43}/gi, "[signing link]"],
-  [/https?:\/\/\S*\/i\/[A-Za-z0-9_-]{43}/gi, "[invoice link]"], // Task 34a
-  [/https?:\/\/\S*\/e\/[A-Za-z0-9_-]{43}/gi, "[estimate link]"], // Task 36
+  [/https?:\/\/\S{0,255}\/d\/[A-Za-z0-9_-]{43}/gi, "[document link]"],
+  [/https?:\/\/\S{0,255}\/p\/[A-Za-z0-9_-]{43}/gi, "[proposal link]"],
+  [/https?:\/\/\S{0,255}\/s\/[A-Za-z0-9_-]{43}/gi, "[signing link]"],
+  [/https?:\/\/\S{0,255}\/i\/[A-Za-z0-9_-]{43}/gi, "[invoice link]"], // Task 34a
+  [/https?:\/\/\S{0,255}\/e\/[A-Za-z0-9_-]{43}/gi, "[estimate link]"], // Task 36
   [/[^\s/]{0,253}(?:\/|%(?:25)*2f)d(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[document link]"],
   [/[^\s/]{0,253}(?:\/|%(?:25)*2f)p(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[proposal link]"],
   [/[^\s/]{0,253}(?:\/|%(?:25)*2f)s(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[signing link]"],
   [/[^\s/]{0,253}(?:\/|%(?:25)*2f)i(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[invoice link]"],
   [/[^\s/]{0,253}(?:\/|%(?:25)*2f)e(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{43}/gi, "[estimate link]"],
-  [/https?:\/\/\S*\/u\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[unsubscribe link]"],
-  [/https?:\/\/\S*\/r\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[review link]"],
+  [/https?:\/\/\S{0,255}\/u\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[unsubscribe link]"],
+  [/https?:\/\/\S{0,255}\/r\/[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[review link]"],
   [/[^\s/]{0,253}(?:\/|%(?:25)*2f)u(?:\/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[unsubscribe link]"],
   [/[^\s/]{0,253}(?:\/|%(?:25)*2f)r(?:\/|%(?:25)*2f)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}/gi, "[review link]"],
-  [/https?:\/\/\S*\/pay\/[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{43}/gi, "[payment link]"], // Task 41's pay page (EN233)
+  [/https?:\/\/\S{0,255}\/pay\/[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{43}/gi, "[payment link]"], // Task 41's pay page (EN233)
   [/[^\s/]{0,253}(?:\/|%(?:25)*2f)pay(?:\/|%(?:25)*2f)[A-Za-z0-9_-]{1,100}\.[A-Za-z0-9_-]{43}/gi, "[payment link]"],
 ];
 
 export function redact(value: Json): Json {
   if (typeof value === "string") {
-    const text = LINKS.reduce((out, [pattern, words]) => out.replace(pattern, words), value);
+    const text = TAG.test(value) ? LINKS.reduce((out, [pattern, words]) => out.replace(pattern, words), value) : value;
     const folded = fold(text);
     return findSensitive(folded) ? stripSensitive(folded).text : text;
   }
