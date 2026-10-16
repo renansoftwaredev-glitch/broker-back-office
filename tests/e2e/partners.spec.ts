@@ -154,7 +154,10 @@ test.describe.serial("partner portal", () => {
     const again = await other.newPage();
     await again.goto(link);
     await again.getByRole("button", { name: "Sign in" }).click();
-    await expect(again.getByRole("alert")).toHaveText("That sign-in link has expired or was already used. Enter your email for a new one.");
+    // by its words: Next adds an empty alert of its own (its route announcer) once the page has moved, sooner or later under load (Task 92-12)
+    await expect(again.getByRole("alert").filter({ hasText: "That sign-in link has expired" })).toHaveText(
+      "That sign-in link has expired or was already used. Enter your email for a new one.",
+    );
     await other.close();
 
     // sign out
