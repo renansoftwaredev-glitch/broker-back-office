@@ -14,6 +14,7 @@ import { fold } from "@/lib/proposals/modules";
 // Task 92-12 (C127): a link's part between its scheme and its marker is at most 255 characters (the most Postgres' regex allows in one
 // bound, so the SQL twin is the same). Unbounded, a long run of "http://" with no space was tried again from every "http://" to the end
 // (1.1 s on 49 KB). Every pattern ends in a 43-character tag, so a value with no such run skips them all.
+// ponytail: 255 is the ceiling (Postgres' largest bound); a longer part before the marker falls to the bare pattern, which still drops the tag.
 const TAG = /[A-Za-z0-9_-]{43}/;
 const LINKS: [RegExp, string][] = [
   [/https?:\/\/\S{0,255}\/d\/[A-Za-z0-9_-]{43}/gi, "[document link]"],
