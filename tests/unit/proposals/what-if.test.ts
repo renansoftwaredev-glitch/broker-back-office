@@ -78,7 +78,7 @@ test("with nothing changed, the browser's math reproduces every sent figure of e
         }
   }
   for (const n of Object.values(seen)) expect(n).toBeGreaterThan(0);
-}, 30_000); // about half a second alone, but it builds over a hundred proposals and timed out at the default 5 s under the full suite's load
+}, 30_000); // it builds over a hundred proposals: about 0.2 s since the fixture reads the packs once (Task 92-12; it was 3 s, and 30 s under load)
 
 test("750 calls move the missed-call estimate and the total, in both cases", () => {
   const r = recompute(model, { inbound_calls_per_month: 750 });

@@ -6,9 +6,12 @@ import type { OwnFigure, ProposalDraft, RoiPack } from "../../src/lib/proposals/
 import { MODULE_KEYS, MODULES, type ModuleKey, type ModuleRegistry } from "../../src/lib/proposals/modules";
 import { DEFAULT_OFFER, offerFormSchema, toOfferForm, type OfferFormValues, type PlanKey } from "../../src/lib/proposals/offer";
 
+// The packs are read once per test process (Task 92-12): reading and checking every pack file took about 20 ms a call, and a test that
+// builds a hundred proposals spent seconds on it alone and 30 s under a full run's load. Each call still gets its own copy to change.
+let packs: ReturnType<typeof loadAllPacks> | undefined;
 export const roiPack = (key: string): RoiPack => {
-  const p = loadAllPacks().find((x) => x.key === key)!;
-  return { key: p.key, name: p.name, version: p.version, roi: p.roi! };
+  const p = (packs ??= loadAllPacks()).find((x) => x.key === key)!;
+  return structuredClone({ key: p.key, name: p.name, version: p.version, roi: p.roi! });
 };
 // Exactly these modules live, every other one planned, whatever the real registry says today (the lender hub is live since Funding Task 25).
 export const live = (...keys: ModuleKey[]): ModuleRegistry =>
