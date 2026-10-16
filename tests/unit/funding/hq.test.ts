@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
-import { FEES_COLLECTED_LABEL, type FundingFile, fundingTiles, type LenderStat, scorecardRows, stuckReasons, upkeepAlerts } from "@/lib/funding/hq";
+import { FEES_COLLECTED_LABEL, type FundingFile, fundingNeeds, fundingTiles, type LenderStat, scorecardRows, stuckReasons, upkeepAlerts } from "@/lib/funding/hq";
 import { DOCS_COMPLETE_DAYS, OFFER_EXPIRING_DAYS, STUCK_STAGE_DAYS, UPKEEP_CONTACT_DAYS, UPKEEP_DUE_DAYS } from "@/lib/funding/thresholds";
 
 // Task 28 (spec §9.3; FB §7; carries 1-9): stuck files, the Funding HQ tiles, the lender scorecard and upkeep, from the facts the three SQL
@@ -215,30 +215,30 @@ test("an offboarded lender still appears in money stats while a commission is op
 
 test("a lender not contacted in 31 days and insurance expiring in 30 days raise upkeep alerts", () => {
   expect(upkeepAlerts([stat({ last_contact_on: "2026-09-09" })], { insurance_expires_on: "2026-11-09" }, "2026-10-10")).toEqual([
-    { lender: "Example Capital (Demo)", text: "Last contact with Example Capital (Demo) was 31 days ago, on Sep 9, 2026" },
-    { lender: null, text: "Insurance expires Nov 9, 2026" },
+    { lender: "Example Capital (Demo)", lenderId: 1, text: "Last contact with Example Capital (Demo) was 31 days ago, on Sep 9, 2026" },
+    { lender: null, lenderId: null, text: "Insurance expires Nov 9, 2026" },
   ]);
   expect(upkeepAlerts([stat({ last_contact_on: "2026-09-10" })], { insurance_expires_on: "2026-11-10" }, "2026-10-10")).toEqual([]);
   expect(upkeepAlerts([stat({ last_contact_on: null })], { insurance_expires_on: null }, "2026-10-10")).toEqual([
-    { lender: "Example Capital (Demo)", text: "No contact with Example Capital (Demo) on record" },
+    { lender: "Example Capital (Demo)", lenderId: 1, text: "No contact with Example Capital (Demo) on record" },
   ]);
 });
 
 test("a review date within 30 days, volume below an agreement's minimum and expired insurance raise upkeep alerts; other lenders do not", () => {
   const today = "2026-10-10";
   expect(upkeepAlerts([stat({ next_review_on: "2026-11-09" })], { insurance_expires_on: null }, today)).toEqual([
-    { lender: "Example Capital (Demo)", text: "Review of Example Capital (Demo) is due Nov 9, 2026" },
+    { lender: "Example Capital (Demo)", lenderId: 1, text: "Review of Example Capital (Demo) is due Nov 9, 2026" },
   ]);
   expect(upkeepAlerts([stat({ next_review_on: "2026-10-01" })], { insurance_expires_on: null }, today)[0]?.text).toBe(
     "Review of Example Capital (Demo) was due Oct 1, 2026",
   );
   expect(upkeepAlerts([stat({ next_review_on: "2026-11-10" })], { insurance_expires_on: null }, today)).toEqual([]);
   expect(upkeepAlerts([stat({ volume_minimum_cents: 10_000_000, funded_30d_cents: 4_000_000 })], { insurance_expires_on: null }, today)).toEqual([
-    { lender: "Example Capital (Demo)", text: "$40,000 funded with Example Capital (Demo) in the last 30 days, below the agreement's volume minimum of $100,000" },
+    { lender: "Example Capital (Demo)", lenderId: 1, text: "$40,000 funded with Example Capital (Demo) in the last 30 days, below the agreement's volume minimum of $100,000" },
   ]);
   expect(upkeepAlerts([stat({ volume_minimum_cents: 10_000_000, funded_30d_cents: 10_000_000 })], { insurance_expires_on: null }, today)).toEqual([]);
   // insurance is in date only while it expires after today (Task 19 M8)
-  expect(upkeepAlerts([], { insurance_expires_on: "2026-10-10" }, today)).toEqual([{ lender: null, text: "Insurance expired Oct 10, 2026" }]);
+  expect(upkeepAlerts([], { insurance_expires_on: "2026-10-10" }, today)).toEqual([{ lender: null, lenderId: null, text: "Insurance expired Oct 10, 2026" }]);
   // upkeep is for active lenders: a prospect, a paused or an offboarded one raises nothing
   const quiet = { last_contact_on: null, next_review_on: "2026-10-01", volume_minimum_cents: 1, funded_30d_cents: 0 };
   expect(
@@ -286,4 +286,28 @@ test("every stuck, upkeep and scorecard text passes the claims check and shows n
     expect(claimProblems(text), text).toEqual([]);
     expect(text, text).not.toMatch(/_|\bnull\b|undefined|NaN/);
   }
+});
+
+// Task 98-3a: Funding HQ's "Needs you" lines (besides the state deadlines, which carry their own buttons): a vault alert first, then each
+// stuck file with all its reasons, then upkeep; each line has one button to the place that fixes it, and says who, when and how many for a
+// vault alert, never what was opened.
+test("fundingNeeds: vault alerts, stuck files and upkeep as one line each, with one action to the place that fixes it", () => {
+  const lines = fundingNeeds(7, {
+    stuck: [{ id: 41, name: "Bakery", stage: "Docs Needed", reasons: ["9 days in Docs Needed", "1 lender condition overdue"] }],
+    upkeep: [
+      { lender: "Sample Funding (Demo)", lenderId: 12, text: "No contact with Sample Funding (Demo) on record" },
+      { lender: null, lenderId: null, text: "Insurance expires Nov 9, 2026" },
+    ],
+    bursts: [{ key: "u1-2026-10-10T19:00:00Z", who: "dave@example.com", hour: "2026-10-10T19:00:00Z", opens: 21 }],
+    timeZone: "America/Chicago",
+  });
+  expect(lines.map((l) => [l.kind, l.tone, l.who, l.title, l.sentence, l.action?.label, l.action?.href])).toEqual([
+    ["vault_alert", "danger", "Vault alert", "dave@example.com", "21 vault opens in the hour from Oct 10, 2026, 2:00 PM CDT. More than 20 in one hour is flagged.", "Open the vault log", "/clients/7/settings/vault-log"],
+    ["funding_stuck", "warning", "Docs Needed", "Bakery", "9 days in Docs Needed. 1 lender condition overdue.", "Open the file", "/clients/7/opportunities/41"],
+    ["upkeep", "info", "Upkeep", "Sample Funding (Demo)", "No contact with Sample Funding (Demo) on record.", "Open the lender", "/clients/7/funding/lenders/12"],
+    ["upkeep", "info", "Upkeep", "Broker profile", "Insurance expires Nov 9, 2026.", "Open the broker profile", "/clients/7/funding/profile"],
+  ]);
+  expect(new Set(lines.map((l) => l.key)).size).toBe(4);
+  for (const line of lines) expect(claimProblems(`${line.title} ${line.sentence} ${line.action?.label}`), line.key).toEqual([]);
+  expect(fundingNeeds(7, { stuck: [], upkeep: [], bursts: [], timeZone: "UTC" })).toEqual([]);
 });

@@ -304,15 +304,22 @@ test.describe.serial("Funding HQ", () => {
     await expect(tile(page, "Fees outstanding $5,000")).toBeVisible();
     await expect(tile(page, "Funded this year $50,000")).toBeVisible();
     await expect(tile(page, "Complete documents within 7 days, links made this month 1 of 1")).toBeVisible();
-    await expect(tile(page, "Median days from application to funded, this year 0 days")).toBeVisible();
-    await expect(tile(page, "Fees invoiced, this month $0")).toBeVisible(); // a fee exists, so 0 is a true 0
-    const fundedFile = page.getByRole("region", { name: "Funded this year" }).getByRole("listitem");
+    // Task 98-3a: at most four full-size tiles; the fifth figure is on the small Also line, still a link named by its figure; a 0 (fees
+    // invoiced this month, though a fee exists) is named on the Nothing yet line, never a $0 tile
+    const numbers = page.getByRole("region", { name: "Numbers" });
+    await expect(numbers.locator('[data-slot="tile"]')).toHaveCount(4);
+    await expect(tile(page, "Median days from application to funded, this year Same day")).toBeVisible();
+    await expect(numbers.getByRole("link", { name: /^Fees invoiced/ })).toHaveCount(0);
+    await expect(numbers.getByText(/^Nothing yet: /)).toContainText("Fees invoiced, this month");
+    expect(await numbers.innerText()).not.toMatch(/\$0(?![\d,.])/);
+    const fundedFile = page.getByRole("table", { name: "Files funded this year" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: DEAL }) });
     await expect(fundedFile.getByRole("link", { name: DEAL })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${dealId}`);
-    await expect(fundedFile).toContainText("$50,000 funded");
-    await expect(page.getByRole("region", { name: "Stuck files" })).toContainText("No file is stuck.");
+    await expect(fundedFile).toContainText("$50,000");
+    await expect(page.getByRole("region", { name: /^Needs you/ }).getByRole("link", { name: /^Open the file/ })).toHaveCount(0); // no file is stuck
     const scorecard = page.getByRole("table", { name: /^Lender scorecard/ });
-    const example = scorecard.getByRole("row").filter({ has: page.getByRole("rowheader", { name: EXAMPLE }) });
-    await expect(example.getByRole("cell")).toHaveText(["Active", "1", "1 of 1 (100%)", "1 of 1 (100%)", "1 of 1 (100%)", "0", "0 days", "0 days", "0", "none"]);
+    const example = scorecard.getByRole("row").filter({ has: page.getByRole("rowheader", { name: new RegExp(`^${EXAMPLE.replace(/[()]/g, "\\$&")}`) }) });
+    await expect(example.getByRole("rowheader")).toHaveText(`${EXAMPLE}Active`);
+    await expect(example.getByRole("cell")).toHaveText(["1", "1 of 1 (100%)", "1 of 1 (100%)", "1 of 1 (100%)", "0", "0 days", "0 days", "0", "none"], { useInnerText: true });
     await axe(page);
   });
 
@@ -334,10 +341,12 @@ test.describe.serial("Funding HQ", () => {
     await expect(staff.getByRole("heading", { level: 1 })).toHaveText("Funding HQ");
     await expect(tile(staff, "Funded this month $50,000")).toBeVisible(); // the files' own figures, which every member reads
     await expect(staff.getByRole("region", { name: "Numbers" }).getByRole("link")).toHaveCount(4);
-    const stuck = staff.getByRole("region", { name: "Stuck files" }).getByRole("listitem").filter({ has: staff.getByRole("link", { name: STALLED }) });
+    // Task 98-3a: the stuck file is a line of Needs you, first on the page, with one button to the file
+    const needs = staff.getByRole("region", { name: /^Needs you/ });
+    const stuck = needs.getByRole("listitem").filter({ hasText: STALLED });
     await expect(stuck).toContainText("10 days in Docs Needed");
-    await expect(stuck.getByRole("link", { name: STALLED })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${stalled}`);
-    await expect(staff.getByRole("region", { name: "Vault alerts" })).toHaveCount(0);
+    await expect(stuck.getByRole("link", { name: `Open the file: Docs Needed, ${STALLED}` })).toHaveAttribute("href", `/clients/${clientId}/opportunities/${stalled}`);
+    await expect(needs.getByText("Vault alert", { exact: true })).toHaveCount(0);
     // carry 2: no money in the HTML or in the RSC payload, as Task 27's review probe read them
     const flight = (page: Page) => page.evaluate(async (url) => (await fetch(url, { headers: { RSC: "1" } })).text(), hqPath());
     for (const body of [await staff.content(), await flight(staff)]) {
@@ -349,8 +358,9 @@ test.describe.serial("Funding HQ", () => {
     // Dave (positive control): the money and the vault alert, with who, when and how many, and nothing about what was opened
     const owner = await open("owner", hqPath());
     for (const body of [await owner.content(), await flight(owner)]) for (const marker of ["Fees outstanding", "$5,000"]) expect(body, marker).toContain(marker);
-    const alerts = owner.getByRole("region", { name: "Vault alerts" });
-    await expect(alerts.getByRole("listitem")).toHaveText(new RegExp(`^${emails.owner.replace(/[.]/g, "\\.")}: 21 opens in the hour from \\w{3} \\d+, \\d{4}, \\d+:00 [AP]M C[DS]T$`));
+    const alert = owner.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Vault alert" });
+    await expect(alert).toContainText(new RegExp(`${emails.owner.replace(/[.]/g, "\\.")}21 vault opens in the hour from \\w{3} \\d+, \\d{4}, \\d+:00 [AP]M C[DS]T\\. More than 20 in one hour is flagged\\.`));
+    await expect(alert.getByRole("link", { name: /^Open the vault log/ })).toHaveAttribute("href", `/clients/${clientId}/settings/vault-log`);
 
     // the Agency HQ flags the client for staff, who still see no money there
     const hq = await open("staff", "/hq");
@@ -374,8 +384,14 @@ test.describe.serial("Funding HQ", () => {
     await open("owner", hqPath());
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Funding HQ");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the page does not scroll sideways").toBe(true);
+    // Task 98-3a: the scorecard's rows stack on a phone, so its card does not scroll either
     const card = page.getByRole("table", { name: /^Lender scorecard/ }).locator("..");
-    expect(await card.evaluate((el) => el.scrollWidth > el.clientWidth), "the scorecard scrolls inside its card").toBe(true);
+    expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth), "the scorecard fits its card").toBe(true);
+    await expect(page.getByRole("table", { name: /^Lender scorecard/ }).getByRole("row").first()).toHaveCSS("display", "flex");
+    await axe(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open("owner", hqPath());
+    expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth), "the scorecard fits 1440 px without a cut column").toBe(true);
     await axe(page);
   });
 });

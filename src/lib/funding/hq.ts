@@ -3,7 +3,8 @@
 //  * Every clock reads a stored time (carry 1). "N days" counts calendar days from the client's today, and a stored time is first put
 //    on the client's calendar (carry 2): each row carries its client's time_zone and today.
 //  * The scorecard shows components only, never a combined score; a rate reads "3 of 5 (60%)", or "no submissions" (carry 7).
-import { plural } from "@/lib/format";
+import { formatDateTime, plural } from "@/lib/format";
+import type { AttentionItem } from "@/lib/hq/attention";
 import { usd } from "@/lib/proposals/figure";
 import { daysBetween, localDate } from "@/lib/time";
 import { dayWords, lenderStatusWords } from "./lenders";
@@ -148,6 +149,7 @@ export function scorecardRows(stats: LenderStat[]) {
       lenderId: s.lender_id,
       name: s.name,
       status: lenderStatusWords(s.status, s.has_active_agreement),
+      quiet: s.submitted + s.withdrawn === 0, // nothing sent in the period: the row says so once (Task 98-3a)
       submitted: String(s.submitted),
       approvalRate: rate(s.approved, s.submitted),
       offerRate: rate(s.offers, s.submitted),
@@ -171,10 +173,10 @@ export function scorecardRows(stats: LenderStat[]) {
 //  * Funded in the trailing 30 days below an active agreement's volume minimum.
 //  * Insurance is in date only while it expires after today (Task 19 M8); it alerts once it expires within UPKEEP_DUE_DAYS.
 export function upkeepAlerts(stats: LenderStat[], profile: { insurance_expires_on: string | null }, today: string) {
-  const out: { lender: string | null; text: string }[] = [];
+  const out: { lender: string | null; lenderId: number | null; text: string }[] = [];
   for (const s of stats) {
     if (s.status !== "active") continue;
-    const alert = (text: string) => out.push({ lender: s.name, text });
+    const alert = (text: string) => out.push({ lender: s.name, lenderId: s.lender_id, text });
     if (s.last_contact_on === null) alert(`No contact with ${s.name} on record`);
     else {
       const since = daysBetween(s.last_contact_on, today);
@@ -191,8 +193,52 @@ export function upkeepAlerts(stats: LenderStat[], profile: { insurance_expires_o
   }
   const expires = profile.insurance_expires_on;
   if (expires !== null) {
-    if (expires <= today) out.push({ lender: null, text: `Insurance expired ${dayWords(expires)}` });
-    else if (daysBetween(today, expires) <= UPKEEP_DUE_DAYS) out.push({ lender: null, text: `Insurance expires ${dayWords(expires)}` });
+    if (expires <= today) out.push({ lender: null, lenderId: null, text: `Insurance expired ${dayWords(expires)}` });
+    else if (daysBetween(today, expires) <= UPKEEP_DUE_DAYS) out.push({ lender: null, lenderId: null, text: `Insurance expires ${dayWords(expires)}` });
   }
   return out;
+}
+
+// Funding HQ's "Needs you" lines (Task 98-3a, audit S9), besides the state deadlines (they carry their own buttons): a vault alert first (who,
+// when and how many, never what was opened), then each stuck file with all its reasons, then upkeep. Each line has one button to the place
+// that fixes it.
+export function fundingNeeds(
+  clientId: number,
+  { stuck, upkeep, bursts, timeZone }: {
+    stuck: { id: number; name: string; stage: string; reasons: string[] }[];
+    upkeep: ReturnType<typeof upkeepAlerts>;
+    bursts: { key: string; who: string; hour: string; opens: number }[];
+    timeZone: string;
+  },
+): AttentionItem[] {
+  const base = `/clients/${clientId}`;
+  return [
+    ...bursts.map((b): AttentionItem => ({
+      key: `vault-${b.key}`,
+      kind: "vault_alert",
+      tone: "danger",
+      who: "Vault alert",
+      title: b.who,
+      sentence: `${b.opens} vault opens in the hour from ${formatDateTime(b.hour, timeZone)}. More than 20 in one hour is flagged.`,
+      action: { label: "Open the vault log", href: `${base}/settings/vault-log` },
+    })),
+    ...stuck.map((f): AttentionItem => ({
+      key: `stuck-${f.id}`,
+      kind: "funding_stuck",
+      tone: "warning",
+      who: f.stage,
+      title: f.name,
+      sentence: `${f.reasons.join(". ")}.`,
+      action: { label: "Open the file", href: `${base}/opportunities/${f.id}` },
+    })),
+    ...upkeep.map((u, i): AttentionItem => ({
+      key: `upkeep-${i}`,
+      kind: "upkeep",
+      tone: "info",
+      who: "Upkeep",
+      title: u.lender ?? "Broker profile",
+      sentence: `${u.text}.`,
+      action: u.lenderId === null ? { label: "Open the broker profile", href: `${base}/funding/profile` } : { label: "Open the lender", href: `${base}/funding/lenders/${u.lenderId}` },
+    })),
+  ];
 }

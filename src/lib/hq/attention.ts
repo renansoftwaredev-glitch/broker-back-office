@@ -8,7 +8,7 @@ import { daysBetween } from "@/lib/time";
 // one line each with one place to fix it, the most urgent first. Pure: the page reads the rows, this says them in words. Only what the
 // rows hold is said: no guess at a cause.
 
-export type AttentionKind = FlagKey | "deadline";
+export type AttentionKind = FlagKey | "deadline" | "upkeep" | "vault_alert"; // the last two: Funding HQ only (Task 98-3a)
 export type AttentionTone = "danger" | "warning" | "info";
 export type AttentionItem = {
   key: string;
@@ -132,7 +132,7 @@ export function needsYou(clients: HqListClient[], deadlines: DeadlineNeed[], stu
       sentence: rest.length
         ? `Also due: ${rest.map((other) => (other.pastDue ? `${other.text} (past due)` : other.text)).join("; ")}.`
         : (line.appliesTo ?? "Funding HQ has the official source and marks it done."),
-      action: { label: "Open deadlines", href: `/clients/${clientId}/funding#deadlines` },
+      action: { label: "Open deadlines", href: `/clients/${clientId}/funding#needs` },
     });
   }
   const rank = (item: AttentionItem) => ATTENTION_ORDER.indexOf(item.kind) * 2 + (item.kind === "deadline" && item.tone === "warning" ? 1 : 0);

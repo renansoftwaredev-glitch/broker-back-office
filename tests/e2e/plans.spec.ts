@@ -662,7 +662,7 @@ test.describe.serial("plans and entitlements", () => {
     await axe(page);
   });
 
-  // Funding HQ's number tiles: each is one link named by its figure (hq-panels.tsx)
+  // Funding HQ's figures with a value: each is one link named by its figure (hq-panels.tsx)
   const tile = (page: Page, label: string) => page.getByRole("link", { name: new RegExp(`^${label}\\b`) });
   const COMMISSION_TILES = ["Commissions expected", "Commissions received", "Commissions late"];
 
@@ -679,8 +679,9 @@ test.describe.serial("plans and entitlements", () => {
       money: page.getByRole("heading", { level: 2, name: "Money", exact: true }),
       fee: page.getByRole("heading", { name: "Client fee", exact: true }),
       commission: page.getByRole("heading", { name: "Lender commission", exact: true }),
-      upkeep: page.getByRole("heading", { level: 2, name: "Upkeep", exact: true }),
-      stuck: page.getByRole("heading", { level: 2, name: "Stuck files", exact: true }),
+      // Task 98-3a: upkeep is a line of Needs you (Example Capital has no contact on record), which stays on the pack
+      upkeep: page.getByRole("region", { name: /^Needs you/ }).getByText("Upkeep", { exact: true }).first(),
+      stuck: page.getByRole("heading", { level: 2, name: /^Needs you/ }),
     });
     const s = sections(page);
     await loginWithMfa(page, owner); // an owner holds the money power, so the page loads the Money section
@@ -694,14 +695,17 @@ test.describe.serial("plans and entitlements", () => {
     await page.goto(`/clients/${lenderClient}/funding`);
     await expect(page.getByRole("heading", { level: 1, name: "Funding HQ" })).toBeVisible();
     await expect(s.stuck).toBeVisible(); // Funding HQ stays on the pack
-    await expect(tile(page, "Fees outstanding")).toBeVisible(); // so do its fee tiles; the commission tiles are the hub's
-    for (const hidden of [s.lenders, s.upkeep, ...COMMISSION_TILES.map((label) => tile(page, label))]) await expect(hidden).toHaveCount(0);
+    await expect(tile(page, "Fees outstanding")).toBeVisible(); // so do its fee figures; the commission figures are the hub's
+    for (const hidden of [s.lenders, s.upkeep]) await expect(hidden).toHaveCount(0);
+    for (const label of COMMISSION_TILES) await expect(page.getByRole("region", { name: "Numbers" })).not.toContainText(label);
 
     await putOnPlan(lenderClient, { plan_key: "starter", addons: ["lender_hub"] });
     await page.goto(`/clients/${lenderClient}/opportunities/${dealId}`);
     for (const shown of [s.lenders, s.markFunded, s.money, s.fee, s.commission]) await expect(shown).toBeVisible();
     await page.goto(`/clients/${lenderClient}/funding`);
-    for (const shown of [s.lenders, s.upkeep, s.stuck, ...COMMISSION_TILES.map((label) => tile(page, label))]) await expect(shown).toBeVisible();
+    for (const shown of [s.lenders, s.upkeep, s.stuck]) await expect(shown).toBeVisible();
+    // each commission figure is named: a tile or an Also link when it has a value, the Nothing yet line when it is 0 (Task 98-3a)
+    for (const label of COMMISSION_TILES) await expect(page.getByRole("region", { name: "Numbers" })).toContainText(label);
   });
 
   test("without the lender hub an owner marks a funding deal Funded with no lender, and gets its fee line on the deal and in Funding HQ", async ({ page }) => {
@@ -728,6 +732,7 @@ test.describe.serial("plans and entitlements", () => {
     await page.goto(`/clients/${lenderClient}/funding`);
     await expect(tile(page, "Fees outstanding")).toHaveAccessibleName(/^Fees outstanding \$8,850\./); // this fee line and the earlier deal's $4,850
     for (const label of COMMISSION_TILES) await expect(tile(page, label)).toHaveCount(0);
-    await expect(page.locator("#funded")).toContainText("E2E Plans core funded deal$40,000 funded"); // the won deal counts as funded
+    // the won deal counts as funded (Task 98-3a: a row of the funded files list)
+    await expect(page.getByRole("table", { name: "Files funded this year" }).getByRole("row").filter({ hasText: "E2E Plans core funded deal" })).toContainText("$40,000");
   });
 });

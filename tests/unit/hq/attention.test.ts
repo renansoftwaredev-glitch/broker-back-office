@@ -49,7 +49,7 @@ test("Needs you: one line per flag and deadline, most urgent first, each with th
   expect(items.map((i) => [i.who, i.title, i.sentence, i.action.label, i.action.href])).toEqual([
     ["Clearflow", "Payment past due", "Their $497 monthly fee is past due.", "Open billing", "/clients/2/settings/billing"],
     ["Clearflow", "A workflow is failing", "1 problem in its workflows. The workflow list says what and where to fix it.", "Open workflows", "/clients/2/workflows"],
-    ["Funding", "Texas: register your business with the state by Dec 31, 2026", "Funding HQ has the official source and marks it done.", "Open deadlines", "/clients/3/funding#deadlines"],
+    ["Funding", "Texas: register your business with the state by Dec 31, 2026", "Funding HQ has the official source and marks it done.", "Open deadlines", "/clients/3/funding#needs"],
     ["Funding", "1 funding file stuck", "Inventory loan: 8 days in Docs Needed.", "Open the file", "/clients/3/opportunities/77"],
     ["Clearflow", "4 overdue tasks", "The oldest was due Oct 9, 2026.", "Open client", "/clients/2"],
     ["Summit", "Renewal due Nov 3, 2026", "$997 a month. The term ends in 19 days.", "Open billing", "/clients/1/settings/billing"],

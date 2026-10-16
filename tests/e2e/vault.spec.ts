@@ -159,7 +159,7 @@ test.describe.serial("the vault", () => {
   test("an owner reads the vault access log from Funding HQ; staff, even with the vault grant, get a 404", async ({ page }) => {
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${clientId}/funding`);
-    await page.getByRole("region", { name: "Vault alerts" }).getByRole("link", { name: "See the full vault access log" }).click();
+    await page.getByRole("region", { name: /^Needs you/ }).getByRole("link", { name: "See the full vault access log" }).click(); // Task 98-3a
     await expect(page).toHaveURL(new RegExp(`/clients/${clientId}/settings/vault-log$`));
     await expect(page.getByRole("navigation", { name: "Settings pages" }).getByRole("link", { name: "Vault log", exact: true })).toHaveAttribute("aria-current", "page");
     const log = page.getByRole("table", { name: "Vault access log" });
