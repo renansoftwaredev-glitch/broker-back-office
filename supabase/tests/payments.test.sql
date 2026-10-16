@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(62);
+select plan(66);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -194,6 +194,19 @@ select throws_ok($$insert into invoices (client_id, provider, status, total_cent
 select lives_ok($$insert into invoices (client_id, provider, status, total_cents) select a, 'manual', 'open', 100 from fx$$, 'the next invoice');
 select is((select number from invoices where client_id = (select a from fx) order by id desc limit 1), 'INV-0002', 'a refused insert uses no number: the next one follows on');
 select is((select number from invoices where id = (select inv_c from fx)), 'INV-0001', 'another agency''s client starts at INV-0001 too');
+
+-- ---------------------------------------------------------------- Task 92-4 (C87): a Stripe refund of a payment recorded from a snapshot
+-- An invoice paid while the client's Stripe account could not be read is recorded from the event's payload, keyed '<invoice>:paid' (no
+-- PaymentIntent then). A refund made in Stripe names the PaymentIntent and, re-fetched, the invoice it paid: it lands on that payment,
+-- which is re-keyed to the PaymentIntent, never on a second row beside it.
+insert into invoices (client_id, provider, provider_invoice_id, status, total_cents, description) select a, 'stripe', 'in_snap', 'open', 30000, 'Repair' from fx;
+select lives_ok($$select payment_record((select a from fx), '{"provider": "stripe", "type": "succeeded", "providerPaymentId": "in_snap:paid", "providerInvoiceId": "in_snap", "amountCents": 30000, "method": "other"}')$$,
+  'a payment recorded from a snapshot');
+select lives_ok($$select payment_record((select a from fx), '{"provider": "stripe", "type": "refunded", "providerPaymentId": "pi_snap", "providerInvoiceId": "in_snap", "amountCents": 30000, "refundedCents": 10000, "method": "other"}')$$,
+  'its refund, keyed on the PaymentIntent');
+select is((select array_agg(row(provider_payment_id, status, refunded_cents)::text) from payments where client_id = (select a from fx) and provider_payment_id in ('in_snap:paid', 'pi_snap')),
+  array['(pi_snap,partially_refunded,10000)'], 'the refund lands on the snapshot payment, now keyed on its PaymentIntent');
+select is((select amount_paid_cents from invoices where provider_invoice_id = 'in_snap'), 20000::bigint, 'the invoice counts the refund');
 
 select * from finish();
 rollback;

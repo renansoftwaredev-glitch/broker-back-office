@@ -552,6 +552,34 @@ test("a paid event after a disconnect, or on a stopped connection, is recorded f
   expect(ok(await admin.from("payments").select("amount_cents, provider_payment_id").eq("client_id", d), "read the payments")).toEqual([{ amount_cents: 7_500, provider_payment_id: session.payment_intent }]);
 });
 
+// Task 92-4 (C87, Task 34a review M6): a payment recorded from a snapshot is keyed <invoice>:paid (the payload has no PaymentIntent). A
+// refund made later in Stripe names only the PaymentIntent; the invoice it paid is re-fetched, so the refund lands on that payment (now
+// keyed on the PaymentIntent) instead of being skipped or doubled.
+test("a refund in Stripe of an invoice payment recorded from its snapshot lands on that payment", async () => {
+  const c = await client("Snapshot refund");
+  const account = await connect(c);
+  const ana = await contact(c);
+  const made = await stripeProvider.createInvoice!({ clientId: c, db: scopedDb(admin, c) }, { amountCents: 20_000, description: "Repair", dueOn: null, triedAt: new Date().toISOString(), contact: { email: "ana@example.test", name: "Ana" } }, `invoice:test:${randomUUID()}`);
+  const inv = await invoice(c, ana, { provider: "stripe", provider_invoice_id: made.providerInvoiceId, hosted_url: made.url, total_cents: 20_000 });
+  const payments = async () => ok(await admin.from("payments").select("provider_payment_id, amount_cents, refunded_cents, status").eq("client_id", c), "read the payments");
+  // paid while Stripe had stopped the access: recorded from the payload
+  ok(await admin.from("connections").update({ status: "invalid", last_error_code: "STRIPE_DEAUTHORIZED" }).eq("client_id", c).eq("provider", "stripe").select("id"), "stop the connection");
+  stripe.connected.delete(account);
+  expect((await deliver(event("invoice.paid", { id: made.providerInvoiceId, object: "invoice", status: "paid", amount_paid: 20_000 }, account))).status).toBe(200);
+  expect(await payments()).toEqual([{ provider_payment_id: `${made.providerInvoiceId}:paid`, amount_cents: 20_000, refunded_cents: 0, status: "succeeded" }]);
+  // the access is back; the customer is refunded in Stripe
+  stripe.connected.add(account);
+  ok(await admin.from("connections").update({ status: "connected", last_error_code: null }).eq("client_id", c).eq("provider", "stripe").select("id"), "connect again");
+  const pi = sid("pi");
+  Object.assign(stripe.invoices.get(made.providerInvoiceId)!, { status: "paid", amount_paid: 20_000, payments: { object: "list", data: [{ status: "paid", payment: { type: "payment_intent", payment_intent: pi } }], has_more: false } });
+  const ch = sid("ch");
+  stripe.charges.set(ch, { id: ch, object: "charge", amount: 20_000, amount_refunded: 20_000, payment_intent: pi, account });
+  expect((await deliver(event("charge.refunded", { id: ch, object: "charge" }, account))).status).toBe(200);
+  expect(await payments()).toEqual([{ provider_payment_id: pi, amount_cents: 20_000, refunded_cents: 20_000, status: "refunded" }]);
+  expect(ok(await admin.from("invoices").select("amount_paid_cents").eq("id", inv.id).single(), "read the invoice").amount_paid_cents).toBe(0);
+  expect(fx.automationEventRows({ id: c }).map((e) => e.kind)).toContain("payment.refunded");
+});
+
 test("a deauthorized event marks the Stripe connection invalid and holds payment steps", async () => {
   const c = await client("Stripe deauth");
   const account = await connect(c);

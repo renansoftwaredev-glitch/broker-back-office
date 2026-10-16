@@ -306,8 +306,12 @@ export async function connectEffects(stripe: Stripe, event: Stripe.Event, accoun
         const charge = await stripe.charges.retrieve(id, {}, opts);
         const paymentId = idOf(charge.payment_intent);
         if (!paymentId || charge.amount_refunded <= 0) return NOTHING;
+        // Task 92-4 (C87): the invoice this PaymentIntent paid, if any (a Charge no longer names it), so a payment recorded from a
+        // snapshot as <invoice>:paid is found and re-keyed to the PaymentIntent by payment_record; none for a payment link's charge
+        const paid = await stripe.invoicePayments.list({ payment: { type: "payment_intent", payment_intent: paymentId }, limit: 1 }, opts);
+        const invoice = idOf(paid.data[0]?.invoice);
         return {
-          payments: [{ type: "refunded", providerPaymentId: paymentId, providerInvoiceId: null, amountCents: charge.amount, refundedCents: charge.amount_refunded, method: "other", occurredAt: at(event.created) }],
+          payments: [{ type: "refunded", providerPaymentId: paymentId, providerInvoiceId: invoice, amountCents: charge.amount, refundedCents: charge.amount_refunded, method: "other", occurredAt: at(event.created) }],
         };
       }
       case "charge.dispute.created": {

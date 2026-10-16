@@ -12,7 +12,7 @@
 //   POST /v1/invoices, /v1/invoiceitems, /v1/invoices/{id}/finalize    a hosted invoice: draft, its item on it, then open with its page
 //   POST /v1/invoices/{id}/void           an open invoice voided (Task 34a)
 //   POST /v1/payment_links/{id}           active=false (a superseded link)
-//   POST /v1/refunds; GET /v1/charges/{id}, /v1/disputes/{id}
+//   POST /v1/refunds; GET /v1/charges/{id}, /v1/disputes/{id}, /v1/invoice_payments (by PaymentIntent, Task 92-4)
 //   GET /v1/customers/{id}; POST /v1/subscriptions/{id} (cancel_at_period_end), DELETE /v1/subscriptions/{id} (cancelled now);
 //   POST /v1/invoices/{id}/pay (an open invoice paid off session; failOn answers a decline) (Task 37)
 //   POST /oauth/token                     a code from `codes`, once: a second use answers invalid_grant and revokes the account (row 11)
@@ -244,6 +244,14 @@ export async function startStripeMock({ port = 0, key: fixedKey }: { port?: numb
     if (method === "GET" && (match = /^\/v1\/charges\/([A-Za-z0-9_]+)$/.exec(pathname))) {
       const charge = mine(mock.charges.get(match[1]!), account);
       return charge ? { status: 200, body: charge } : missing;
+    }
+    if (method === "GET" && pathname === "/v1/invoice_payments") {
+      // Task 92-4 (C87): the payments of the account's invoices that a PaymentIntent made (payment[type]=payment_intent&payment[payment_intent]=…)
+      const pi = params.get("payment[payment_intent]");
+      const data = [...mock.invoices.values()]
+        .filter((i) => (i.account ?? null) === account)
+        .flatMap((i) => (i.payments?.data ?? []).filter((p) => pi && p.payment.payment_intent === pi).map((p) => ({ id: id("inpay"), object: "invoice_payment", invoice: i.id, status: p.status, payment: p.payment })));
+      return { status: 200, body: list(data.slice(0, Number(params.get("limit") ?? 10)), "/v1/invoice_payments") };
     }
     if (method === "GET" && (match = /^\/v1\/disputes\/([A-Za-z0-9_]+)$/.exec(pathname))) {
       const dispute = mine(mock.disputes.get(match[1]!), account);
