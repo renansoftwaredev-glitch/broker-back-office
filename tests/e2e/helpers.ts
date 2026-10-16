@@ -76,16 +76,19 @@ export async function savePassword(page: Page, password: string) {
   await page.getByRole("button", { name: "Save password" }).click();
 }
 
+// Task 92-12: the time a wait for a page to arrive gets, where a timeout is the cause. `next dev` renders a page unoptimized (and builds
+// it on its first visit), and under a full run's load (CPU at 100%) a page's data after a click, or a sign-in, went past the 5 s an
+// assertion gets. Only for a wait on a page load, never on a UI change.
+export const PAGE_LOAD_MS = 20_000;
+
 // Password, then the TOTP code: ends on /hq with a full (aal2) session.
-// C86 (Task 92-12): a timeout is the cause here. Each step's wait is a sign-in, not a UI change: Auth's password hash check (or the code's
-// challenge and verify), then the next page, which `next dev` builds on its first visit and HQ reads in full. Under a full run's load
-// that went past the 5 s an assertion gets, so these two waits get a page load's time.
-const SIGN_IN_MS = 20_000;
+// C86: each step's wait is a sign-in, not a UI change: Auth's password hash check (or the code's challenge and verify), then the next
+// page, which HQ reads in full.
 export async function loginWithMfa(page: Page, { email, password, totpSecret }: Credentials = owner()) {
   await signIn(page, email, password);
-  await expect(page).toHaveURL(/\/mfa$/, { timeout: SIGN_IN_MS });
+  await expect(page).toHaveURL(/\/mfa$/, { timeout: PAGE_LOAD_MS });
   await submitCode(page, totp(totpSecret).generate());
-  await expect(page).toHaveURL(/\/hq$/, { timeout: SIGN_IN_MS });
+  await expect(page).toHaveURL(/\/hq$/, { timeout: PAGE_LOAD_MS });
 }
 
 // The vault's step-up (Funding Task 8): in the open dialog, a fresh code from the authenticator. It waits for the next 30-second TOTP

@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, type ResendMock, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
-import { axe, type Credentials, hydrated, loginWithMfa } from "./helpers";
+import { axe, type Credentials, hydrated, loginWithMfa, PAGE_LOAD_MS } from "./helpers";
 import { clearPartnerSignInTries, createMember, createPackClient, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedEmailSender, seedKnownContact, seedPaidReferralFee, setDealValues } from "./users";
 
 // The partner portal (Task 94a; spec ledger design/partner-portal-spec.md): an owner starts the program on a funding client and adds a
@@ -169,7 +169,8 @@ test.describe.serial("partner portal", () => {
     await page.reload();
     await expect(row).not.toContainText("Never");
     await row.getByRole("link", { name: "Lakeshore Capital Advisors" }).click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lakeshore Capital Advisors");
+    // the partner's page loads: its loading state ("Partner") gives way to its data, which under a full run's load passed 5 s (Task 92-12)
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lakeshore Capital Advisors", { timeout: PAGE_LOAD_MS });
     await hydrated(page);
     await axe(page);
     await shot(page, "staff-partner-detail-1440");
@@ -211,7 +212,7 @@ test.describe.serial("partner portal", () => {
 
     // the owner edits the partner and its person
     await page.getByRole("link", { name: "Lakeshore Capital Advisors" }).first().click();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lakeshore Capital Advisors");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Lakeshore Capital Advisors", { timeout: PAGE_LOAD_MS });
     await hydrated(page);
     const details = page.getByRole("region", { name: "Details" });
     await details.getByText("Edit details").click();

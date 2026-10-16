@@ -127,6 +127,9 @@ test.describe.serial("invoices", () => {
     await expect(invoices.getByText(`${number} was sent by email.`)).toBeFocused();
     await expectInvoiceRow(row, "Due", "$480.00");
     await row.getByRole("button", { name: `Actions for ${number}` }).click();
+    // Task 92-12: the menu first. It opens a moment after the click: before it, the check below passed on no menu at all, and Escape
+    // pressed then was lost, so the menu opened afterwards and stayed open.
+    await expect(page.getByRole("menu")).toBeVisible();
     await expect(page.getByRole("menuitem", { name: `Change ${number}` })).toHaveCount(0); // sent: no longer changed
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu")).toHaveCount(0);
