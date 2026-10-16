@@ -44,8 +44,14 @@ set local role authenticated;
 update payment_settings set late_fee = '{"kind": "flat", "cents": 2500, "grace_days": 0, "since": "2000-01-01T00:00:00Z"}' where client_id = (select a from fx);
 reset role;
 select is((select (late_fee ->> 'since')::timestamptz from payment_settings where client_id = (select a from fx)), now(), 'since is the server''s now(), whatever the member sent');
+-- since backdated past the trigger (as time passing would), so a trigger that stamps now() again cannot pass (C90: now() is the same
+-- all through this transaction)
+set local session_replication_role = replica;
+update payment_settings set late_fee = late_fee || jsonb_build_object('since', now() - interval '1 day') where client_id = (select a from fx);
+set local session_replication_role = origin;
 update payment_settings set tax_rates = '[{"label": "State", "rate_ppm": 88750}]' where client_id = (select a from fx);
-select is((select (late_fee ->> 'since')::timestamptz from payment_settings where client_id = (select a from fx)), now(), 'a tax change keeps since');
+select is((select (late_fee ->> 'since')::timestamptz from payment_settings where client_id = (select a from fx)), now() - interval '1 day',
+  'a tax change keeps since');
 
 -- a policy turned on yesterday (backdated past the trigger, as time passing would): an invoice sent before it gets no late fee, one sent
 -- after it does
