@@ -112,6 +112,8 @@ const NOT_REASONS: Record<string, string> = {
   FULL_NAME: "a Google Ads column id",
   EMAIL: "as above",
   PHONE_NUMBER: "as above",
+  // Task R4a-1: the inbox's refusal of a conversation the member does not reach (or that does not exist); a CODE_MESSAGES code, never a run's
+  CV001: "conversation_read, conversation_unread and conversation_archive's no-oracle refusal, said by CODE_MESSAGES; never a run's reason",
 };
 const isNotReason = (code: string) => Object.hasOwn(NOT_REASONS, code) || /^WF\d{3}$/.test(code); // WF codes are CODE_MESSAGES
 
