@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(62);
+select plan(63);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -259,6 +259,29 @@ set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","a
 set local role authenticated;
 select is(conversation_counts((select a from fx)), '{"mine": 1, "unassigned": 0, "all": 2}'::jsonb, 'an inbound text unarchives it and it counts again');
 reset role;
+
+-- ---------------------------------------------------------------- the functions' security
+
+-- the definers and the invokers, each postgres-owned with an empty search_path; read, unread, archive, the list and the counts for members
+-- only (never anon); the private ones closed to every API role
+select ok(
+  (select count(*) filter (where p.prosecdef = (p.proname not in ('conversation_list', 'conversation_counts', 'conversation_preview', 'call_preview', 'conversations_backfill'))
+                             and coalesce(p.proconfig @> array['search_path=""'], false) and pg_get_userbyid(p.proowner) = 'postgres') = 12
+   from pg_proc p
+   where p.oid in ('public.conversation_read(bigint)'::regprocedure, 'public.conversation_unread(bigint)'::regprocedure,
+                   'public.conversation_archive(bigint,boolean)'::regprocedure, 'public.conversation_counts(bigint)'::regprocedure,
+                   'public.conversation_list(bigint,text,boolean,boolean,boolean,text,text,text,timestamptz,bigint,int)'::regprocedure,
+                   'private.conversation_touch(bigint,bigint,timestamptz,text,text,text,boolean)'::regprocedure, 'private.conversation_message()'::regprocedure,
+                   'private.conversation_call()'::regprocedure, 'private.conversation_mine(bigint)'::regprocedure, 'private.conversations_backfill()'::regprocedure,
+                   'private.conversation_preview(text,text)'::regprocedure, 'private.call_preview(public.calls)'::regprocedure))
+  and not exists (select 1 from unnest(array['public.conversation_read(bigint)', 'public.conversation_unread(bigint)', 'public.conversation_archive(bigint,boolean)',
+                                             'public.conversation_counts(bigint)', 'public.conversation_list(bigint,text,boolean,boolean,boolean,text,text,text,timestamptz,bigint,int)']) f (fn)
+                  where not has_function_privilege('authenticated', f.fn, 'execute') or has_function_privilege('anon', f.fn, 'execute'))
+  and not exists (select 1 from unnest(array['anon', 'authenticated', 'service_role']) r (role),
+                                unnest(array['private.conversation_touch(bigint,bigint,timestamptz,text,text,text,boolean)', 'private.conversation_message()', 'private.conversation_call()',
+                                             'private.conversation_mine(bigint)', 'private.conversations_backfill()']) f (fn)
+                  where has_function_privilege(r.role, f.fn, 'execute')),
+  'the conversations functions: definers and invokers as meant, each postgres-owned with an empty search_path; members run the public ones, anon none, and no API role the private ones');
 
 select * from finish();
 rollback;
