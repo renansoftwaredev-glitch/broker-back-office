@@ -339,7 +339,10 @@ export function builderAi(statusOnly: boolean, status: unknown): BuilderAi {
 // version, the split counts and the runs on an older version) together.
 export async function loadWorkflow(clientId: number, workflowId: number) {
   const supabase = await createServerSupabase();
-  const [workflowRow, client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team, workflowRows, listRows, templateRows, agencyOwn, aiRow] = await Promise.all([
+  // the team (three reads in a row: the client, its members, their emails) starts now and is awaited with the second round
+  const teamRead = getClientTeam(clientId);
+  teamRead.catch(() => {}); // awaited below; a workflow that is not found returns first
+  const [workflowRow, client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, workflowRows, listRows, templateRows, agencyOwn, aiRow] = await Promise.all([
     supabase
       .from("workflows")
       .select("id, name, draft, updated_at, enabled, current_version_id, trigger_kinds")
@@ -355,7 +358,6 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     supabase.from("pipelines").select("id, key, name").eq("client_id", clientId).order("position").order("id"),
     supabase.from("pipeline_stages").select("pipeline_id, key, name").eq("client_id", clientId).order("position").order("id"),
     supabase.from("field_definitions").select("object, key, label, type, options").eq("client_id", clientId).in("object", ["contact", "opportunity"]).order("position").order("id"),
-    getClientTeam(clientId),
     supabase.from("workflows").select("id, key, name, enabled, trigger_kinds").eq("client_id", clientId).is("deleted_at", null).neq("id", workflowId).order("name").order("id"),
     supabase.from("segments").select("id, name").eq("client_id", clientId).order("name").order("id"),
     supabase.from("signing_templates").select("id, name").eq("client_id", clientId).is("archived_at", null).order("name").order("id"),
@@ -369,7 +371,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
   const draft = draftOf(workflow.draft);
   const splitIds = draft ? walkNodes(draft).flatMap(({ node }) => (node.type === "split" ? [node.id] : [])) : [];
   const current = versions.find((v) => v.id === workflow.current_version_id) ?? null;
-  const [liveRow, splitRows, olderRuns] = await Promise.all([
+  const [liveRow, splitRows, olderRuns, team] = await Promise.all([
     // the live version's definition: the header says "with changes not published" while the draft differs from it (Task 95e)
     workflow.current_version_id === null
       ? null
@@ -379,6 +381,7 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     powers.admin && current && versions.length > 1
       ? supabase.rpc("workflow_move_runs", { p_workflow_id: workflowId, p_apply: false }).then((result) => row(result, "count the running contacts") ?? 0)
       : 0,
+    teamRead,
   ]);
   const splits = Object.fromEntries(splitRows);
   const live = liveRow ? (row(liveRow, "load the live version")?.definition ?? null) : null;

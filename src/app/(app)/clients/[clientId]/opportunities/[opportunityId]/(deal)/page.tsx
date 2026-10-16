@@ -104,8 +104,15 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   const supabase = await createServerSupabase();
   const mine = { client_id: clientId };
 
+  // Started now and awaited with the second round (Task 99): the team (three reads in a row: the client, its members, their emails) and the
+  // saved contracts (the vault power, then the files) take longer than the first round and must not hold it up. Who may countersign
+  // (Task 85a), own the deal or take a task (Task 86); the contracts the send form offers.
+  const teamRead = getClientTeam(clientId);
+  const contractsRead = Promise.all([getClientPowers(clientId), getUserId()]).then(([p, user]) => signingContracts(supabase, clientId, p.vault, user));
+  for (const read of [teamRead, contractsRead]) read.catch(() => {}); // awaited below; a deal that is not found returns first
+
   // Independent queries, one round trip's worth; row-level security limits all of them to this agency's clients.
-  const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult, vaultDocs, appointments, signings, invoices, payPowers, signTeam, templates, contracts] = await Promise.all([
+  const [client, userId, roles, dealResult, stageRows, defs, taskRows, history, proposalResult, vaultDocs, appointments, signings, invoices, payPowers, templates] = await Promise.all([
     getClient(clientId),
     getUserId(),
     getMemberRoles(),
@@ -129,20 +136,19 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     // this deal's own invoices only (GHL row B21), with their payments (Task 24; money data, EN10)
     supabase.from("invoices").select(INVOICE_LIST_COLUMNS).match({ ...mine, opportunity_id: id }).order("id", { ascending: false }),
     getClientPowers(clientId),
-    getClientTeam(clientId), // who may countersign (Task 85a), own the deal or take a task (Task 86)
     signingTemplates(supabase, clientId), // the saved templates (Task 85b)
-    // the saved contracts the send form offers, by the vault power
-    Promise.all([getClientPowers(clientId), getUserId()]).then(([powers, user]) => signingContracts(supabase, clientId, powers.vault, user)),
   ]);
   const deal = row(dealResult, "load the opportunity") ?? notFound();
   const historyRows = rows(history, "load the history");
   const invoiceList = rows(invoices, "load the invoices") as InvoiceRecord[]; // lines, discount and taxes: jsonb the database checks (invoices_money_guard)
   // the engine's texts and emails of the deal's runs (EF20) and the documents its signing lines name (Task 84b)
-  const [sentMessages, signingTitles, invoiceRows] = await Promise.all([
+  const [sentMessages, signingTitles, invoiceRows, signTeam, contracts] = await Promise.all([
     timelineMessages(supabase, historyRows),
     timelineSignings(supabase, clientId, historyRows),
     // Task 35: the installments (they carry no deal) and repeating invoices behind the listed invoices
     withPlanRows(supabase, invoiceList),
+    teamRead,
+    contractsRead,
   ]);
   // The vault belongs to the funding and credit-repair packs; see the contact page.
   const vault = isFundingPack(client.pack_key);

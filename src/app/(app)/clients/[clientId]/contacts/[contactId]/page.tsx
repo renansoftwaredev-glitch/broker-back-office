@@ -73,8 +73,15 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
       : null,
   );
 
+  // Started now and awaited with the second round (Task 99): the team (three reads in a row: the client, its members, their emails) and the
+  // saved contracts (the vault power, then the files) take longer than the first round and must not hold it up. Who may countersign
+  // (Task 85a), own the contact or take a task (Task 86); the contracts the send form offers.
+  const teamRead = getClientTeam(clientId);
+  const contractsRead = Promise.all([getClientPowers(clientId), getUserId()]).then(([p, user]) => signingContracts(supabase, clientId, p.vault, user));
+  for (const read of [teamRead, contractsRead]) read.catch(() => {}); // awaited below; a contact that is not found returns first
+
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, signTeam, templates, contracts] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, templates] = await Promise.all([
     getClient(clientId),
     getUserId(),
     contactRead,
@@ -103,10 +110,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     supabase.from("scoring_rules").select("id").match({ ...mine, enabled: true }).limit(1),
     // Task 37: their subscriptions at the payment provider (money data, the same rule)
     supabase.from("subscriptions").select(SUBSCRIPTION_VIEW_COLUMNS).match({ ...mine, contact_id: contactId }).order("id", { ascending: false }),
-    getClientTeam(clientId), // who may countersign (Task 85a), own the contact or take a task (Task 86)
     signingTemplates(supabase, clientId), // the saved templates (Task 85b)
-    // the saved contracts the send form offers, by the vault power
-    Promise.all([getClientPowers(clientId), getUserId()]).then(([powers, user]) => signingContracts(supabase, clientId, powers.vault, user)),
   ]);
   const subscriptionRows = rows(subscriptions, "load the subscriptions") as SubscriptionView[];
   const contact = row(contactResult, "load the contact") ?? notFound();
@@ -118,21 +122,23 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
 
   const consentRows = rows(consents, "load the consents");
   const inForce = consentsInForce(consentRows);
-  // Do not disturb (Task 28b): a member who turned a switch on is named by their email, from the client's team (read only when one did)
   const dndRows = rows(dndRead, "load Do not disturb");
-  const dndTeam = dndRows.some((d) => d.set_by) ? new Map((await getClientTeam(clientId)).map((m) => [m.userId, m.email])) : new Map<string, string>();
   const onDay = (iso: string) => `on ${when(iso)}`;
-  const dnd = dndSwitches(dndRows, onDay, (id) => dndTeam.get(id) || undefined);
   const stopNotes = textsNotes(rows(stoppedRead, "load the STOP in force"), onDay);
   const timeline = rows(activities, "load the timeline");
   const invoiceList = rows(invoices, "load the invoices") as InvoiceRecord[]; // lines, discount and taxes: jsonb the database checks (invoices_money_guard)
-  const [sentMessages, callRows, signingTitles, invoiceRows] = await Promise.all([
+  const [sentMessages, callRows, signingTitles, invoiceRows, signTeam, contracts] = await Promise.all([
     timelineMessages(supabase, timeline), // the engine's texts and emails on it (EF20)
     timelineCalls(supabase, clientId, timeline), // its calls (Task 83)
     timelineSignings(supabase, clientId, timeline), // its documents sent for signature (Task 84b)
     // Task 35: the installments and repeating invoices behind the listed invoices
     withPlanRows(supabase, invoiceList),
+    teamRead,
+    contractsRead,
   ]);
+  // Do not disturb (Task 28b): a member who turned a switch on is named by their email, from the client's team
+  const dndTeam = new Map(signTeam.map((m) => [m.userId, m.email]));
+  const dnd = dndSwitches(dndRows, onDay, (id) => dndTeam.get(id) || undefined);
   const teamOptions = signTeam.map((m) => ({ userId: m.userId, email: m.email }));
   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
   const opportunityRows = rows(opportunities, "load the opportunities");
