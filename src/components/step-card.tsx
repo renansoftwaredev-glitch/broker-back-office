@@ -2,6 +2,7 @@
 
 import { ChevronDown, CircleAlert, Info, Lock, Plus } from "lucide-react";
 import { createContext, Fragment, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { AppLink } from "@/components/app-link";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { TextWithValues } from "@/components/text-with-values";
 import { Button } from "@/components/ui/button";
@@ -1116,9 +1117,7 @@ function AiStatus({ id }: { id: string }) {
           {ai?.access === "addon" ? (
             <>
               This step will not run until the client has AI Plus or AI Pro on its{" "}
-              <a href={`/clients/${clientId}/settings/plan`} className="underline underline-offset-4 hover:no-underline">
-                plan
-              </a>
+              <AppLink href={`/clients/${clientId}/settings/plan`}>plan</AppLink>
               , or the AI add-on. You can still build it.
             </>
           ) : (
@@ -1138,9 +1137,7 @@ function AiStatus({ id }: { id: string }) {
       <meter className="ai-meter" min={0} max={Math.max(ai.capCents, 1)} high={Math.max(ai.capCents, 1) * 0.9} value={Math.min(ai.usedCents, ai.capCents)} aria-labelledby={`${id}-ai-use`} aria-valuetext={`${words} used`} />
       <p className="text-xs leading-5 text-muted-foreground">
         At the cap, AI steps stop until the 1st of next month. The cap is in{" "}
-        <a href={`/clients/${clientId}/settings/connections#rules-title`} className="underline underline-offset-4 hover:no-underline">
-          Sending rules
-        </a>
+        <AppLink href={`/clients/${clientId}/settings/connections#rules-title`}>Sending rules</AppLink>
         .
       </p>
     </div>
