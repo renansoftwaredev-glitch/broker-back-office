@@ -52,7 +52,7 @@ Read this first, then the last ~60 lines of the ledger: `.superpowers/sdd/2026-1
 
 ## Detailed notes for the next session (read all)
 
-### First 10 minutes — check that GitHub and the files match
+### First 10 minutes — check that GitHub and the files match (old cloud-era steps; on the PC just fetch and compare each branch with origin)
 1. `git fetch --all --prune`, then compare each branch with GitHub. Each line must show `0 0`:
    - `git rev-list --left-right --count origin/feat/automation-engine...feat/automation-engine`
    - the same for `feat/delete-client`, `release/engine-e1` and `main`.
@@ -62,7 +62,7 @@ Read this first, then the last ~60 lines of the ledger: `.superpowers/sdd/2026-1
 5. Compare the ledger's last lines (`.superpowers/sdd/2026-10-09-automation-engine/progress.md`) with what `git log` shows. If they disagree, trust git, and add a ledger line saying what you found.
 6. Check that the files the ledger names exist: `ls supabase/migrations | tail -5` on each branch. The engine branch ends with Task 20's `20261012061651_engine_poll_done_keeps_invalid.sql`. The delete-client branch ends with `20261012191004_client_trash_runs.sql`, plus any fix-round-1 migration.
 
-### Environment (cloud container)
+### Environment (old cloud container notes; the PC setup is in pc-context.md and pc-context-lane2.md)
 - **Docker:** `service docker start` (or `nohup dockerd &`).
   - Subagents may be refused permission to start Docker. The controller starts it.
   - If an image pull gets 429 from Docker Hub: `docker pull mirror.gcr.io/<repo>:<tag>`, then `docker tag mirror.gcr.io/<repo>:<tag> <repo>:<tag>`. This was needed for `supabase/postgres:17.11.0.004` and `postgrest/postgrest:v16.4`.
