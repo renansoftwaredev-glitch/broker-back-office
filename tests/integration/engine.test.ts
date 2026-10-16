@@ -971,10 +971,13 @@ test("a run moved onto a split whose paths changed takes the path the new shape 
   const c = await client("Split moved");
   const v1 = flow([goTag], [pause("n_wait01", 60), splitOf([["Path A", 50, [tag("n_patha001", "path_a")]], ["Path B", 50, [tag("n_pathb001", "path_b")]]])]);
   const { workflowId } = await publishWorkflow(fx, c, v1);
-  const ids = await contacts(c.id, 20, { tags: ["go"] });
-  await tick(); // every run waits at n_wait01, before the split
-  // version 2: three paths with other shares, the same step id
+  // version 2's shares: three paths with other shares, the same step id
   const shares = [10, 10, 80];
+  const ids = await contacts(c.id, 20, { tags: ["go"] });
+  // C116: a contact's path is a hash of the workflow's and the contact's ids, so 20 contacts all land on the 80% path once in 87 runs. One
+  // more contact at a time until two paths are in use, so the spread checked below is always there.
+  while (new Set(ids.map((id) => pathOf(shares, workflowId, id))).size < 2) ids.push(...(await contacts(c.id, 1, { tags: ["go"] })));
+  await tick(); // every run waits at n_wait01, before the split
   const v2 = await publishVersion(
     fx,
     c,
@@ -982,12 +985,12 @@ test("a run moved onto a split whose paths changed takes the path the new shape 
     flow([goTag], [pause("n_wait01", 60), splitOf([["Small A", 10, [tag("n_patha001", "path_a")]], ["Small B", 10, [tag("n_pathb001", "path_b")]], ["Everyone else", 80, [tag("n_pathc001", "path_c")]]])]),
     2,
   );
-  expect(ok(await owner.client.rpc("workflow_move_runs", { p_workflow_id: workflowId, p_apply: true }), "move the runs")).toBe(20);
+  expect(ok(await owner.client.rpc("workflow_move_runs", { p_workflow_id: workflowId, p_apply: true }), "move the runs")).toBe(ids.length);
   for (const run of ok(await admin.from("enrollments").select("id").eq("workflow_id", workflowId), "read the runs")) await makeDue(run.id);
   await tick({ now: later(61) });
 
   const lines = await branchLines(workflowId);
-  expect(lines).toHaveLength(20);
+  expect(lines).toHaveLength(ids.length);
   for (const id of ids) {
     const index = pathOf(shares, workflowId, id);
     const line = lines.find((l) => l.contactId === id)!;
@@ -995,8 +998,7 @@ test("a run moved onto a split whose paths changed takes the path the new shape 
     expect([line.version, line.detail], `contact ${id}`).toEqual([2, { branch: index, path: pathIdAt(index), split: true }]);
     expect((await contactRow(id)).tags, `contact ${id}`).toEqual(["go", ["path_a", "path_b", "path_c"][index]]);
   }
-  // all three paths are in use by these contacts, and all runs ended on the new version
-  expect(new Set(ids.map((id) => pathOf(shares, workflowId, id))).size).toBeGreaterThan(1);
+  // all runs ended on the new version (more than one path is in use: see the contacts above)
   const runs = ok(await admin.from("enrollments").select("status, version_id").eq("workflow_id", workflowId), "read the runs");
   expect(runs.every((run) => run.status === "completed" && run.version_id === v2)).toBe(true);
 });
