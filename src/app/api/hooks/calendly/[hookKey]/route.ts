@@ -80,7 +80,7 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/c
   } catch (error) {
     const code = failureCode(error);
     console.error("calendly event failed", { code, clientId });
-    return failedInside(code, reply);
+    return failedInside(code, reply, { provider: "calendly", clientId });
   }
 }
 

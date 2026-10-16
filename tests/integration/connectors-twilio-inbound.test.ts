@@ -11,7 +11,7 @@ import { POST as inboundRoute } from "@/app/api/hooks/twilio/inbound/route";
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
-import { Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
+import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -411,6 +411,7 @@ test("a text that fails the same way every time answers the empty TwiML with a l
     expect(await webhookFailures("twilio", "app", 1)).toBe(1);
     expect(await messages(c.clientId)).toEqual([]);
   } finally {
+    clearWebhookFailures();
     superuserExec(`drop trigger if exists ${fn} on public.messages`);
     superuserExec(`drop function if exists public.${fn}()`);
     superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");

@@ -49,6 +49,7 @@ const handled = () => {
 
 async function receive(request: Request, context: RouteContext<"/api/hooks/authorizenet/[hookKey]">) {
   let clientId: number | undefined;
+  let event: string | undefined; // the notification's id, once read (fix round 2: the Health problem names it)
   try {
     const raw = await readEvent(request, MAX_EVENT_BYTES);
     if (raw === null) return reply(413);
@@ -93,6 +94,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/autho
       console.error("authorize.net event not read", { code: "ANET_EVENT_UNREADABLE", clientId });
       return handled();
     }
+    event = note.notificationId;
     const transId = isRecord(note.payload) && (typeof note.payload.id === "string" || typeof note.payload.id === "number") ? String(note.payload.id) : null;
     const seen = await db.rpc("provider_event_seen", { p_provider: "authorize_net", p_event_id: note.notificationId });
     if (seen.error) throw new DbError("check the notification", seen.error.code);
@@ -131,7 +133,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/autho
   } catch (error) {
     const code = failureCode(error);
     console.error("authorize.net event failed", { code, clientId });
-    return failedInside(code, reply);
+    return failedInside(code, reply, { provider: "authorize_net", clientId, event });
   }
 }
 

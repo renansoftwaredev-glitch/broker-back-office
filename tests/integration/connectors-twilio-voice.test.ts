@@ -16,7 +16,7 @@ import { attachTwilioNumbers, connectTwilio, disconnectProvider, saveNumberCalls
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
 import { loadAllPacks } from "@/lib/packs/load";
-import { Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
+import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockAccount, type MockNumber, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -411,6 +411,7 @@ test("a call step that fails the same way every time answers the fallback's word
     expect(await webhookFailures("twilio", "app", 1)).toBe(1);
     expect(await callOf(sid)).toBeNull();
   } finally {
+    clearWebhookFailures();
     superuserExec(`drop trigger if exists ${fn} on public.calls`);
     superuserExec(`drop function if exists public.${fn}()`);
     superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");

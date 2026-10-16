@@ -8,7 +8,7 @@ import { POST } from "@/app/api/hooks/in/[publicId]/route";
 import { kickEngine } from "@/lib/automation/kick";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import type { Json, TablesUpdate } from "@/lib/database.types";
-import { Fixture, localAdmin, type Member, ok, superuserExec, type TestClient } from "./db";
+import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, type TestClient, webhookFailureProblems } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 
 const admin = localAdmin();
@@ -420,11 +420,19 @@ test("a delivery that fails the same way on every retry answers 200 and shows as
     const body = lead();
     expect(await deliver(h.publicId, body, signed(h.secret, "msg_settled", body))).toEqual({ status: 500, json: { error: "Failed" } });
     fail("23514");
+    clearWebhookFailures();
     expect(await deliver(h.publicId, body, signed(h.secret, "msg_settled", body))).toEqual({ status: 200, json: { error: "Failed" } });
     expect((await endpointRow(h.id)).last_status).toBe(500);
     expect(logged).toContainEqual(["webhook failed", { code: "DB_23514", endpointId: h.id }]);
     expect(await contactsOf(h.clientId)).toEqual([]);
+    // fix round 2 (EN240): not money, so a Health problem only when the same code repeats more than 3 times within the hour
+    for (let i = 0; i < 2; i++) expect((await deliver(h.publicId, body, signed(h.secret, "msg_settled", body))).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await webhookFailureProblems()).toEqual([]);
+    expect((await deliver(h.publicId, body, signed(h.secret, "msg_settled", body))).status).toBe(200);
+    expect((await webhookFailureProblems(1)).map((p) => p.words)).toEqual(["Incoming webhooks could not be saved 4 times within an hour, the same way each time (code 23514)."]);
   } finally {
+    clearWebhookFailures();
     superuserExec(`drop trigger if exists ${fn} on public.contacts`);
     superuserExec(`drop function if exists public.${fn}()`);
   }

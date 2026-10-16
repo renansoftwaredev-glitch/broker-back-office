@@ -57,7 +57,7 @@ async function receive(request: Request) {
   } catch (error) {
     const code = failureCode(error);
     console.error("twilio inbound failed", { code, clientId });
-    return failedInside(code, failure);
+    return failedInside(code, failure, { provider: "twilio", clientId });
   }
 }
 

@@ -12,7 +12,7 @@
 // Written after the answer (after()), so the provider never waits; outside a request (a test calling the route directly) straight away.
 import "server-only";
 import { after } from "next/server";
-import { recordWebhookOutcome, type WebhookProvider } from "./record";
+import { type FailureProvider, recordWebhookFailure, recordWebhookOutcome, type WebhookProvider } from "./record";
 
 /** `account`: the client's id for Twilio, Resend and Authorize.net, "platform" or "connect" for Stripe's two endpoints. */
 export function noteWebhook(provider: WebhookProvider, account: string, refused: boolean): void {
@@ -27,17 +27,38 @@ export function noteWebhook(provider: WebhookProvider, account: string, refused:
 // Task 92 (C81, Task 48 review M4): SQLSTATE class 22 (data) or 23 (a constraint) fails the same way on every retry, so the provider would
 // retry it for days and then switch the webhook off. Such a failure answers 200 (logged by its code by the route) and still counts as
 // failed inside the app; anything else (contention, a timeout, a provider that did not answer) answers 500 and the provider tries again.
+// Fix round 2 (Ruling EN240): as the provider never sends it again, it also leaves a lasting trace (webhook_failure_record): Errors counts
+// it, a money one (Stripe, Authorize.net) opens a Health problem at once that stays until an owner or admin marks it done, and any other
+// opens one when the same code repeats more than 3 times within the hour.
 const REPEATS = /^DB_2[23][0-9A-Z]{3}$/;
+const EVENT = /^[A-Za-z0-9_.:-]{1,255}$/;
 const failed = new WeakSet<Response>();
 
 /** Whether a failure code (failureCode in sync/worker.ts) fails the same way on a retry. */
 export const retryRepeats = (code: string): boolean => REPEATS.test(code);
 
-/** The answer to a delivery that failed inside the app: `reply(500)`, or `reply(200)` when a retry repeats it; watched() counts both. */
-export function failedInside(code: string, reply: (status: number) => Response): Response {
-  const response = reply(retryRepeats(code) ? 200 : 500);
+/** Where a delivery failed: its provider, the client when the route knows it, and the provider's own event id (never the body). */
+export type FailedAt = { provider: FailureProvider; clientId?: number; event?: string };
+
+/** The answer to a delivery that failed inside the app: `reply(500)`, or `reply(200)` when a retry repeats it (then recorded for Health,
+ *  noteFailure); watched() counts both. */
+export function failedInside(code: string, reply: (status: number) => Response, at: FailedAt): Response {
+  const repeats = retryRepeats(code);
+  if (repeats) noteFailure(at, code);
+  const response = reply(repeats ? 200 : 500);
   failed.add(response);
   return response;
+}
+
+/** A failure that a retry would repeat, recorded after the answer (as noteWebhook); an event id of another shape is left out. */
+export function noteFailure(at: FailedAt, code: string): void {
+  const event = at.event !== undefined && EVENT.test(at.event) ? at.event : null;
+  const write = () => recordWebhookFailure(at.provider, at.clientId ?? null, event, code); // never rejects
+  try {
+    after(write);
+  } catch {
+    void write();
+  }
 }
 
 export function watched<A extends unknown[]>(provider: WebhookProvider, handler: (...args: A) => Promise<Response>, clears = true): (...args: A) => Promise<Response> {

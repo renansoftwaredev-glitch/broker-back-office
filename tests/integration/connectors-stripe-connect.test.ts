@@ -18,7 +18,9 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { POST } from "@/app/api/hooks/stripe/connect/[hookKey]/route";
+import { loadHealth } from "@/lib/hq/health";
 import { GET as callbackGet } from "@/app/api/oauth/stripe/callback/route";
+import { markHealthProblemDone } from "@/lib/actions/alerts";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { disconnectProvider, startStripeConnect } from "@/lib/actions/connections";
 import { recordPayment } from "@/lib/actions/payments";
@@ -30,7 +32,7 @@ import { loadAllPacks } from "@/lib/packs/load";
 import { stripeProvider } from "@/lib/payments/providers/stripe";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
-import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailures } from "./db";
+import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailureProblems, webhookFailures } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type GoogleMock, startGoogleMock } from "./mocks/google";
 import { startStripeMock, type StripeMock } from "./mocks/stripe";
@@ -293,8 +295,10 @@ test("a paid session whose re-fetch is refused for a permission answers 500 and 
 });
 
 // Task 92 (C81; review m5): a paid event that fails the same way on every retry (SQLSTATE class 22 or 23) answers 200 with its code
-// logged and still counts under "app"; contention still answers 500
-test("a paid event that fails the same way on every retry answers 200 with a logged code; contention answers 500", async () => {
+// logged and still counts under "app"; contention still answers 500. Fix round 2 (Ruling EN240): as Stripe never sends it again, it
+// opens exactly one Health problem in plain words, which Agency HQ shows; the same failure again does not open another; the health check
+// leaves it open, and an owner closes it with Mark done.
+test("a paid event that fails the same way on every retry answers 200 with a logged code, and leaves one lasting Health problem", async () => {
   const c = await client("Stripe settled failure");
   const account = await connect(c);
   const ana = await contact(c);
@@ -305,18 +309,44 @@ test("a paid event that fails the same way on every retry answers 200 with a log
   fail("40001");
   superuserExec(`create trigger ${fn} before insert on public.payments for each row when (new.client_id = ${c}) execute function public.${fn}()`);
   superuserExec("delete from private.webhook_health where provider = 'stripe' and account = 'app'");
+  clearWebhookFailures();
+  const name = ok(await admin.from("clients").select("name").eq("id", c).single(), "read the client").name;
   try {
     const paid = paidSession(account, link.providerInvoiceId, 9_000);
     expect((await deliver(paid.event)).status).toBe(500);
+    expect(await webhookFailureProblems()).toEqual([]); // contention: Stripe sends it again, nothing lasting
     fail("23514");
     expect((await deliver(paid.event)).status).toBe(200);
     expect(JSON.stringify(logged)).toContain("DB_23514");
     expect(await webhookFailures("stripe", "app", 2)).toBe(2);
     expect(ok(await admin.from("payments").select("id").eq("client_id", c), "read the payments")).toEqual([]);
+
+    // one lasting problem, in plain words, with what to do
+    const [problem, ...more] = await webhookFailureProblems(1);
+    expect(more).toEqual([]);
+    expect(problem!.key).toMatch(/^payment_unrecorded:stripe\.[0-9a-f]{32}$/);
+    expect(problem!.words).toBe(`A payment notification from Stripe for ${name} could not be recorded (code 23514).`);
+    expect(problem!.todo).toBe(`Open ${name}, Payments, and check the payment by hand against Stripe (notification ${paid.event.id}): record it if it is missing. Then press Mark done here.`);
+    expect(JSON.stringify(problem)).not.toMatch(/cs_|pi_/); // the event's id only: no session or payment id
+    // Agency HQ's System health shows it to an owner
+    session.client = owner.client;
+    expect((await loadHealth()).problems).toContainEqual(expect.objectContaining({ id: problem!.id, words: problem!.words, todo: problem!.todo }));
+    // the same failure again (a resend from Stripe's dashboard) does not open a second one
+    expect((await deliver(paid.event)).status).toBe(200);
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect((await webhookFailureProblems()).map((p) => p.id)).toEqual([problem!.id]);
+    // the health check closes only what it found itself
+    superuserQuery("select private.health_check()");
+    expect((await webhookFailureProblems()).map((p) => p.id)).toEqual([problem!.id]);
+    // an owner marks it done
+    expect(await markHealthProblemDone({ id: problem!.id })).toEqual({ ok: true, data: { done: true } });
+    expect(await webhookFailureProblems()).toEqual([]);
+    expect(await markHealthProblemDone({ id: problem!.id })).toEqual({ ok: true, data: { done: false } });
   } finally {
     superuserExec(`drop trigger if exists ${fn} on public.payments`);
     superuserExec(`drop function if exists public.${fn}()`);
     superuserExec("delete from private.webhook_health where provider = 'stripe' and account = 'app'");
+    clearWebhookFailures();
   }
 });
 

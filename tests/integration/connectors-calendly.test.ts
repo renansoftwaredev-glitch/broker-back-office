@@ -16,7 +16,7 @@ import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { kickEngine } from "@/lib/automation/kick";
 import { CALENDLY_EVENTS, CALENDLY_INVALID_WORDS, calendlyCard } from "@/lib/connectors/calendly/spec";
 import { loadAllPacks } from "@/lib/packs/load";
-import { Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type CalendlyMock, inviteeUri, startCalendlyMock } from "./mocks/calendly";
 
@@ -486,6 +486,7 @@ test("a delivery that fails the same way on every retry answers 200 with a logge
     expect(JSON.stringify(logged)).toContain("DB_23514");
     expect(await appointmentsOf(s.c)).toEqual([]);
   } finally {
+    clearWebhookFailures();
     superuserExec(`drop trigger if exists ${fn} on public.appointments`);
     superuserExec(`drop function if exists public.${fn}()`);
   }

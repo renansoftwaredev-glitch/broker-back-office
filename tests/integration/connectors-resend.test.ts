@@ -14,7 +14,7 @@ import { checkResendDomain, connectResend, disconnectProvider, setEmailProvider 
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import type { TablesInsert } from "@/lib/database.types";
-import { Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
+import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockResendAccount, type ResendMock, startResendMock } from "./mocks/resend";
 
@@ -449,6 +449,7 @@ test("an event that fails the same way on every retry answers 200 with a logged 
     expect(await webhookFailures("resend", "app", 2)).toBe(2);
     expect((await messagesOf(clientId))[0]!.status).toBe("sent");
   } finally {
+    clearWebhookFailures();
     superuserExec(`drop trigger if exists ${fn} on public.messages`);
     superuserExec(`drop function if exists public.${fn}()`);
     superuserExec("delete from private.webhook_health where provider = 'resend' and account = 'app'");

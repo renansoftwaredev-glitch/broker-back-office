@@ -78,7 +78,7 @@ async function receive(request: Request) {
   } catch (error) {
     const code = failureCode(error);
     console.error("twilio status failed", { code, clientId });
-    return failedInside(code, (status) => new Response(null, { status, headers: { "Cache-Control": "no-store" } }));
+    return failedInside(code, (status) => new Response(null, { status, headers: { "Cache-Control": "no-store" } }), { provider: "twilio", clientId });
   }
 }
 

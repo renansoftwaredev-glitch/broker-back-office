@@ -7,7 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import Stripe from "stripe";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
+import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, webhookFailureProblems, webhookFailures } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type MockInvoice, startStripeMock, type StripeMock } from "./mocks/stripe";
 import { draft, offer } from "../fixtures/proposal";
@@ -166,6 +166,7 @@ test("an event that fails the same way on every retry answers 200 with a logged 
   fail("40001");
   superuserExec(`create trigger ${fn} before insert or update on public.client_billing for each row when (new.client_id = ${clientA}) execute function public.${fn}()`);
   superuserExec("delete from private.webhook_health where provider = 'stripe' and account = 'app'");
+  clearWebhookFailures();
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   try {
     const sub = subscription("cus_Apay", "past_due");
@@ -175,7 +176,12 @@ test("an event that fails the same way on every retry answers 200 with a logged 
     expect((await deliver(e)).status).toBe(200);
     expect(JSON.stringify(errors.mock.calls)).toContain("DB_23514");
     expect(await webhookFailures("stripe", "app", 2)).toBe(2);
+    // fix round 2 (EN240): one lasting Health problem, for Trifecta's own account (no client)
+    const problems = await webhookFailureProblems(1);
+    expect(problems.map((p) => p.words)).toEqual(["A payment notification from Stripe for Trifecta's own account could not be recorded (code 23514)."]);
+    expect(problems[0]!.todo).toContain(`open ${e.id} and check the subscription or payment it names`);
   } finally {
+    clearWebhookFailures();
     errors.mockRestore();
     superuserExec(`drop trigger if exists ${fn} on public.client_billing`);
     superuserExec(`drop function if exists public.${fn}()`);

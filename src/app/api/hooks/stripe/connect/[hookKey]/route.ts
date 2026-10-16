@@ -44,6 +44,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/strip
   if (!secret || !key || ours === null) return reply(503); // not set up: Stripe tries again later
   if (!ours) return reply(404);
   let eventId: string | undefined;
+  let clientId: number | undefined; // the client being written for, once known (fix round 2: the Health problem names it)
   try {
     const raw = await readEvent(request, MAX_EVENT_BYTES);
     if (raw === null) return reply(413);
@@ -74,7 +75,10 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/strip
       .eq("account_ref", account)
       .maybeSingle();
     if (findError) throw new DbError("find the account's client", findError.code);
-    if (found && found.clients?.deleted_at == null) await apply(scopedDb(admin, found.client_id), found.client_id, stripe, event, account, found);
+    if (found && found.clients?.deleted_at == null) {
+      clientId = found.client_id;
+      await apply(scopedDb(admin, found.client_id), found.client_id, stripe, event, account, found);
+    }
     else if (!found && PAID_EVENTS.has(event.type)) {
       // no connection holds the account any more (disconnected): our own invoice or link by its Stripe id, recorded from the payload
       for (const payment of snapshotPayments(event)) {
@@ -86,6 +90,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/strip
           .maybeSingle();
         if (oursError) throw new DbError("find what the payment is for", oursError.code);
         if (!ours || ours.clients?.deleted_at != null) continue;
+        clientId = ours.client_id;
         await recordProviderPayment(scopedDb(admin, ours.client_id), ours.client_id, { ...payment, provider: "stripe" });
       }
     }
@@ -95,7 +100,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/strip
   } catch (error) {
     const code = failureCode(error);
     console.error("stripe connect event failed", { code, eventId });
-    return failedInside(code, reply);
+    return failedInside(code, reply, { provider: "stripe", clientId, event: eventId });
   }
 }
 

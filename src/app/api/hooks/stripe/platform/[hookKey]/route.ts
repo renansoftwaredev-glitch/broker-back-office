@@ -53,7 +53,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/strip
   } catch (error) {
     const code = failureCode(error);
     console.error("stripe platform event failed", { code, eventId });
-    return failedInside(code, reply);
+    return failedInside(code, reply, { provider: "stripe", event: eventId }); // Trifecta's own account: no client
   }
 }
 

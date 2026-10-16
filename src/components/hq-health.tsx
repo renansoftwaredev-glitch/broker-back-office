@@ -1,18 +1,35 @@
+"use client";
+
 import { Activity, AlertTriangle, ChevronDown } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { type FormEvent, useRef, useState } from "react";
+import { FormError } from "@/components/text-field";
+import { Button } from "@/components/ui/button";
+import { useSubmit } from "@/components/use-submit";
+import { markHealthProblemDone } from "@/lib/actions/alerts";
 import { formatCount, formatDateTime } from "@/lib/format";
 import type { AppErrorRow, HealthProblemRow } from "@/lib/hq/health";
 
 // Agency HQ for owners (engine Task 89, EN178; one line since Task 98-1c): what the health check found, each problem with what to do next,
 // and behind "Details" the latest errors the app captured (no personal data: where, what kind, a code, how often). Times in UTC: the app's
-// own clock, not any client's.
+// own clock, not any client's. Task 92-1 fix round 2 (Ruling EN240): a payment notification that could not be recorded, or a webhook that
+// failed the same way again and again, stays until an owner or admin presses Mark done; the status line and the focus (on the summary)
+// outlive the refresh that takes the problem away.
 const when = (iso: string) => formatDateTime(iso, "UTC");
+const BY_HAND = new Set(["payment_unrecorded", "webhook_repeat"]);
 
 export function HqSystemHealth({ problems, errors }: { problems: HealthProblemRow[]; errors: AppErrorRow[] }) {
+  const [said, setSaid] = useState("");
+  const summary = useRef<HTMLElement>(null);
   const errorsLine = errors.length === 0 ? "No app errors in the last 30 days." : `${formatCount(errors.length)} kinds of app error in the last 30 days.`;
+  const done = (text: string) => {
+    setSaid(text);
+    summary.current?.focus();
+  };
   return (
     <section aria-label="System health" id="health" className="card flex flex-col">
       <details className="group" open={problems.length > 0}>
-        <summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 md:px-5 [&::-webkit-details-marker]:hidden">
+        <summary ref={summary} className="flex min-h-12 cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 md:px-5 [&::-webkit-details-marker]:hidden">
           {problems.length === 0 ? (
             <Activity aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           ) : (
@@ -45,6 +62,7 @@ export function HqSystemHealth({ problems, errors }: { problems: HealthProblemRo
                   <p className="meta">
                     Found {when(problem.opened_at)}; still there at {when(problem.seen_at)}.
                   </p>
+                  {BY_HAND.has(problem.key.split(":")[0] ?? "") && <MarkDone problem={problem} onDone={done} />}
                 </li>
               ))}
             </ul>
@@ -85,6 +103,32 @@ export function HqSystemHealth({ problems, errors }: { problems: HealthProblemRo
           )}
         </div>
       </details>
+      <p role="status" className="px-4 text-sm md:px-5 [&:not(:empty)]:pb-3">
+        {said}
+      </p>
     </section>
+  );
+}
+
+function MarkDone({ problem, onDone }: { problem: HealthProblemRow; onDone: (said: string) => void }) {
+  const router = useRouter();
+  const { busy, error, submit } = useSubmit();
+  const errorId = `health-done-error-${problem.id}`;
+
+  async function onSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const result = await submit(() => markHealthProblemDone({ id: problem.id }));
+    if (result === null) return;
+    onDone(result.done ? `Marked done: ${problem.words}` : `Already done: ${problem.words}`);
+    router.refresh();
+  }
+
+  return (
+    <form method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-1">
+      <Button type="submit" variant="secondary" size="sm" className="w-fit" disabled={busy} aria-label={`Mark done: ${problem.words}`} aria-describedby={error ? errorId : undefined}>
+        Mark done
+      </Button>
+      <FormError id={errorId} message={error} />
+    </form>
   );
 }

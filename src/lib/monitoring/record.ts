@@ -1,6 +1,7 @@
-// Writes of the error capture and the webhook outcomes (engine Task 89, EN178) with the service role, through the two database functions
-// that take nothing else (app_error_record, webhook_outcome). Never throws: a capture that fails is logged by its code, so an error report
-// can never raise another error or hold back an answer.
+// Writes of the error capture and the webhook outcomes (engine Task 89, EN178) and of webhook failures that a retry would repeat (Task 92
+// fix round 2, EN240) with the service role, through the database functions that take nothing else (app_error_record, webhook_outcome,
+// webhook_failure_record). Never throws: a capture that fails is logged by its code, so an error report can never raise another error or
+// hold back an answer.
 import "server-only";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import type { ErrorReport } from "./scrub";
@@ -12,6 +13,8 @@ const failureCode = (error: unknown): string => {
 };
 
 export type WebhookProvider = "stripe" | "twilio" | "resend" | "authorize_net";
+/** Every webhook route's provider, for webhook_failure_record: the four above, Calendly, and "Webhooks in" (/api/hooks/in). */
+export type FailureProvider = WebhookProvider | "calendly" | "hooks_in";
 
 export async function recordAppError(report: ErrorReport): Promise<void> {
   try {
@@ -28,6 +31,16 @@ export async function recordAppError(report: ErrorReport): Promise<void> {
     if (error) console.error("error capture failed", { code: error.code });
   } catch (error) {
     console.error("error capture failed", { code: failureCode(error) });
+  }
+}
+
+export async function recordWebhookFailure(provider: FailureProvider, clientId: number | null, event: string | null, code: string): Promise<void> {
+  try {
+    // the generated types mark every argument as required; the function reads null as "none"
+    const { error } = await createAdminSupabase().rpc("webhook_failure_record", { p_provider: provider, p_client_id: clientId as number, p_event: event as string, p_code: code });
+    if (error) console.error("webhook failure not recorded", { provider, code: error.code });
+  } catch (error) {
+    console.error("webhook failure not recorded", { provider, code: failureCode(error) });
   }
 }
 

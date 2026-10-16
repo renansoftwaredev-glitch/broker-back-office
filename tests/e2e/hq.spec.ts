@@ -109,6 +109,28 @@ test.describe.serial("agency hq", () => {
     }
   });
 
+  // Task 92-1 fix round 2 (Ruling EN240): a payment notification that could not be recorded stays on System health until an owner or
+  // admin presses Mark done; the status line says so and the problem goes
+  test("owner: a payment problem stays until Mark done", async ({ page }) => {
+    const key = "payment_unrecorded:e2e-hq-done";
+    const words = "A payment notification from Stripe for E2E HQ could not be recorded (code 23505).";
+    await seedHealthProblem(key, words, "Open E2E HQ, Payments, and check the payment by hand against Stripe (notification evt_e2e): record it if it is missing. Then press Mark done here.");
+    try {
+      await loginWithMfa(page, owner);
+      await page.goto("/hq");
+      await hydrated(page);
+      const health = page.getByRole("region", { name: "System health" });
+      const problem = health.getByRole("listitem").filter({ hasText: words });
+      await expect(problem).toContainText("What to do: Open E2E HQ, Payments, and check the payment by hand");
+      await problem.getByRole("button", { name: `Mark done: ${words}` }).click();
+      await expect(health.getByRole("status")).toHaveText(`Marked done: ${words}`);
+      await expect(problem).toHaveCount(0);
+      await expect(health.locator("summary")).toBeFocused();
+    } finally {
+      await removeHealthProblem(key);
+    }
+  });
+
   test("tiles link to the list behind them", async ({ page }) => {
     await loginWithMfa(page, owner);
     await page.goto("/hq");

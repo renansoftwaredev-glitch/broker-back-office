@@ -3533,6 +3533,9 @@ isOneToOne: false
 "grant_set":
 { Args: { "p_client_id": number,"p_grant": string,"p_on": boolean,"p_user_id": string }; Returns: undefined
                            },
+"health_problem_done":
+{ Args: { "p_id": number }; Returns: boolean
+                           },
 "hq_engine_problems":
 { Args: Record<PropertyKey, never>; Returns: {
               "client_id": number,"problems": number,"reason": string,"workflow_id": number
@@ -4066,6 +4069,9 @@ isOneToOne: false
 { Args: { "p_client_id": number }; Returns: {
               "id": number,"url": string
             }[]
+                           },
+"webhook_failure_record":
+{ Args: { "p_client_id": number,"p_code": string,"p_event": string,"p_provider": string }; Returns: undefined
                            },
 "webhook_outcome":
 { Args: { "p_account": string,"p_provider": string,"p_refused": boolean }; Returns: undefined

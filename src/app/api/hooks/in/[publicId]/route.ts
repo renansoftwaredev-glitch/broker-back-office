@@ -5,7 +5,7 @@ import { hookBlocked, hookRefused, keyMatches, type Mapping, mappingSchema, mapP
 import { prepareImportRows } from "@/lib/contacts/prepare-import";
 import type { Database, Json } from "@/lib/database.types";
 import type { FieldDefinition } from "@/lib/fields/validate";
-import { retryRepeats } from "@/lib/monitoring/webhooks";
+import { noteFailure, retryRepeats } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { type ScopedDb, scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -38,8 +38,13 @@ const INVALID_JSON: Answer = { status: 400, body: { error: "Invalid JSON" } };
 const INVALID_JSON_UNKEYED: Answer = { ...INVALID_JSON, refused: true }; // payload-key mode: the key cannot be read yet
 const FAILED: Answer = { status: 500, body: { error: "Failed" } };
 // Task 92 (C81, Task 48 review M4): a failure every retry repeats (SQLSTATE class 22 or 23) answers 200, so the sender does not retry it
-// for days; the Connections card still shows 500
-const failedBy = (code: string): Answer => (retryRepeats(code) ? { ...FAILED, status: 200, stored: 500 } : FAILED);
+// for days; the Connections card still shows 500, and (fix round 2, EN240) it is recorded for Health: a problem there once the same code
+// repeats more than 3 times within the hour
+const failedBy = (code: string, clientId?: number): Answer => {
+  if (!retryRepeats(code)) return FAILED;
+  noteFailure({ provider: "hooks_in", clientId }, code);
+  return { ...FAILED, status: 200, stored: 500 };
+};
 const NOTHING: Answer = { status: 422, body: { error: "No name, email or phone" } };
 
 export async function POST(request: Request, context: RouteContext<"/api/hooks/in/[publicId]">) {
@@ -68,7 +73,7 @@ export async function POST(request: Request, context: RouteContext<"/api/hooks/i
     } catch (failure) {
       const code = failureCode(failure);
       console.error("webhook failed", { code, endpointId: endpoint.id });
-      answer = failedBy(code);
+      answer = failedBy(code, endpoint.client_id);
     }
     // the endpoint's last delivery and its answer, whatever it was (the Connections page shows it; GHL row Q2)
     if (answer.refused) hookRefused(publicId);

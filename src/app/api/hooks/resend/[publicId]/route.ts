@@ -45,7 +45,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/resen
   } catch (error) {
     const code = failureCode(error);
     console.error("resend event failed", { code, clientId });
-    return failedInside(code, reply); // Resend tries again (row 31), unless a retry would fail the same way (Task 92, C81: 200)
+    return failedInside(code, reply, { provider: "resend", clientId }); // Resend tries again (row 31), unless a retry would fail the same way (Task 92, C81: 200)
   }
 }
 

@@ -39,6 +39,27 @@ export function superuserExec(sql: string): void {
   runLocal(sql);
 }
 
+// Task 92-1 fix round 2 (Ruling EN240): the open Health problems that webhook failures opened (they stay until an owner or admin marks them
+// done). The routes record them after their answer, so this waits (at most 5 seconds) for `want` rows when it is given.
+export type FailureProblem = { id: number; key: string; words: string; todo: string };
+export async function webhookFailureProblems(want?: number): Promise<FailureProblem[]> {
+  const read = () =>
+    superuserQuery(
+      "select id, key, words, todo from public.health_problems where resolved_at is null and split_part(key, ':', 1) in ('payment_unrecorded', 'webhook_repeat') order by id",
+    ) as FailureProblem[];
+  let rows = read();
+  for (let i = 0; i < 50 && want !== undefined && rows.length !== want; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    rows = read();
+  }
+  return rows;
+}
+// ... and their removal with their Errors tally, so no test leaves a problem on System health (tests/e2e/hq.spec.ts counts them)
+export function clearWebhookFailures(): void {
+  superuserExec("delete from public.health_problems where split_part(key, ':', 1) in ('payment_unrecorded', 'webhook_repeat')");
+  superuserExec("delete from public.app_errors where kind = 'webhook' and name = 'WebhookNotRecorded'");
+}
+
 // Task 89 (review I2): a provider account's run of refused webhook deliveries (private.webhook_health). The routes write it after their
 // answer, so this waits (at most 5 seconds) for `want` when it is given. Provider and account are the test's own literals.
 export async function webhookFailures(provider: string, account: string, want?: number): Promise<number> {

@@ -21,7 +21,7 @@ import { loadAllPacks } from "@/lib/packs/load";
 import { anetRef, authorizeNetProvider } from "@/lib/payments/providers/authorizenet";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
-import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailures } from "./db";
+import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailureProblems, webhookFailures } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type AnetMock, type MockAnetAccount, startAnetMock } from "./mocks/authorizenet";
 
@@ -464,6 +464,7 @@ test("connecting again moves a connection made before Task 92 from its numbered 
 test("a delivery that fails the same way on every retry answers 200 with a logged code, and still counts as failed inside", async () => {
   const s = await shop("Anet settled failure");
   superuserExec("delete from private.webhook_health where provider = 'authorize_net'");
+  clearWebhookFailures();
   const fn = `test_anet_fail_${s.c}`;
   // one statement per call (superuserExec); the trigger fails this client's payment writes with `state`
   const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
@@ -479,7 +480,12 @@ test("a delivery that fails the same way on every retry answers 200 with a logge
     expect(await webhookFailures("authorize_net", "app", 2)).toBe(2);
     expect(JSON.stringify(logged)).toContain("DB_23514");
     expect(await paymentsOf(s.c)).toEqual([]);
+    // fix round 2 (EN240): one lasting Health problem naming the client and the notification
+    const problems = await webhookFailureProblems(1);
+    expect(problems[0]!.words).toMatch(/^A payment notification from Authorize\.net for Anet settled failure .{6} could not be recorded \(code 23514\)\.$/);
+    expect(problems[0]!.todo).toContain(`(notification ${(JSON.parse(note.raw) as { notificationId: string }).notificationId})`);
   } finally {
+    clearWebhookFailures();
     superuserExec(`drop trigger if exists ${fn} on public.payments`);
     superuserExec(`drop function if exists public.${fn}()`);
     superuserExec("delete from private.webhook_health where provider = 'authorize_net'");

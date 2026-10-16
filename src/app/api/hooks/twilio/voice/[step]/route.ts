@@ -176,8 +176,11 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
   } catch (failure) {
     const code = failureCode(failure);
     console.error("twilio voice failed", { code, clientId, step });
-    return failedInside(code, (status) =>
-      status === 200 ? xml(step === "in" || step === "after" ? sayOnly(FALLBACK_WORDS) : twiml("")) : new Response(null, { status, headers: { "Cache-Control": "no-store" } }),
+    return failedInside(
+      code,
+      (status) =>
+        status === 200 ? xml(step === "in" || step === "after" ? sayOnly(FALLBACK_WORDS) : twiml("")) : new Response(null, { status, headers: { "Cache-Control": "no-store" } }),
+      { provider: "twilio", clientId },
     );
   }
 }
