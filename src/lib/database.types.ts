@@ -855,6 +855,52 @@ isOneToOne: false
       referencedColumns: ["client_id","id"]
     }
                   ]
+                },"conversation_stars": {
+                  Row: {
+                    "conversation_id": number,"created_at": string,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "conversation_id": number,"created_at"?: string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Update: {
+                    "conversation_id"?: number,"created_at"?: string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "conversation_stars_conversation_id_fkey"
+      columns: ["conversation_id"]
+isOneToOne: false
+      referencedRelation: "conversations"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"conversations": {
+                  Row: {
+                    "archived_at": string | null,"client_id": number,"contact_id": number,"created_at": string,"id": number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at": string | null,"preview": string,"unread": number,"updated_at": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "archived_at"?: string | null,"client_id": number,"contact_id": number,"created_at"?: string,"id"?: never,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at"?: string | null,"preview"?: string,"unread"?: number,"updated_at"?: string
+                  }
+                  Update: {
+                    "archived_at"?: string | null,"client_id"?: number,"contact_id"?: number,"created_at"?: string,"id"?: never,"last_at"?: string,"last_channel"?: string,"last_direction"?: string,"last_inbound_at"?: string | null,"preview"?: string,"unread"?: number,"updated_at"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "conversations_client_id_contact_id_fkey"
+      columns: ["client_id","contact_id"]
+isOneToOne: true
+      referencedRelation: "contacts"
+      referencedColumns: ["client_id","id"]
+    },{
+      foreignKeyName: "conversations_client_id_fkey"
+      columns: ["client_id"]
+isOneToOne: false
+      referencedRelation: "clients"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"coupon_redemptions": {
                   Row: {
                     "client_id": number,"contact_id": number | null,"coupon_id": number,"created_at": string,"id": number,"invoice_id": number,"updated_at": string
@@ -3268,6 +3314,23 @@ isOneToOne: false
         isOneToOne: false
         isSetofReturn: true
       } },
+"conversation_archive":
+{ Args: { "p_id": number,"p_on": boolean }; Returns: undefined
+                           },
+"conversation_counts":
+{ Args: { "p_client": number }; Returns: Json
+                           },
+"conversation_list":
+{ Args: { "p_awaiting"?: boolean,"p_before"?: string,"p_before_id"?: number,"p_channel"?: string,"p_client": number,"p_limit"?: number,"p_q"?: string,"p_starred"?: boolean,"p_tab"?: string,"p_tag"?: string,"p_unread"?: boolean }; Returns: {
+              "archived_at": string,"contact_id": number,"email": string,"first_name": string,"id": number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at": string,"last_name": string,"owner_user_id": string,"phone": string,"preview": string,"starred": boolean,"tags": (string)[],"unread": number
+            }[]
+                           },
+"conversation_read":
+{ Args: { "p_id": number }; Returns: undefined
+                           },
+"conversation_unread":
+{ Args: { "p_id": number }; Returns: undefined
+                           },
 "coupon_redeem":
 { Args: { "p_contact_id": number,"p_coupon_id": number,"p_invoice_id": number }; Returns: boolean
                            },
