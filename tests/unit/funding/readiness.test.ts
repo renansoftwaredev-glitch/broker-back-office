@@ -12,7 +12,7 @@ import { saveReadinessInputs } from "@/lib/actions/readiness";
 import { loadReadinessFacts } from "@/lib/data/readiness";
 import { claimProblems } from "@/lib/funding/claims";
 import { ReadinessCard } from "@/components/funding/readiness-card";
-import { type Lane, laneText, READINESS_LABEL, READINESS_WORDS, readiness, type ReadinessFacts, type ReadinessInputs, type ReadinessLane, readinessLanes } from "@/lib/funding/readiness";
+import { HOW_TO_FIX, INPUT_ITEMS, type Lane, laneText, READINESS_LABEL, READINESS_WORDS, readiness, type ReadinessFacts, type ReadinessInputs, type ReadinessLane, readinessLanes } from "@/lib/funding/readiness";
 import { fake } from "../actions/fake-supabase";
 
 const TODAY = "2026-10-09";
@@ -225,7 +225,7 @@ test("the result is counts and words, never a number out of 100", () => {
   expect(full).not.toMatch(/"score":\s*\d|percent|out of 100|\/100/i);
   const result = readiness(allReady, readyFacts, TODAY);
   expect(Object.keys(result).sort()).toEqual(["business", "label", "personal"]);
-  expect(Object.keys(result.personal).sort()).toEqual(["blockedBy", "blockers", "notYet", "ready", "shown", "stale", "total"]);
+  expect(Object.keys(result.personal).sort()).toEqual(["blockedBy", "blockers", "notYet", "notYetBy", "ready", "shown", "stale", "total"]);
 });
 
 test("every word the card shows passes the claims check", () => {
@@ -447,4 +447,21 @@ test("blockers name their item; the card offers Update the inputs or the page's 
   expect(html).toMatch(/<a [^>]*href="#documents"[^>]*>Request documents<\/a>/);
   expect(html).toContain('style="width:75%"'); // Personal: 6 of 8 ready
   expect(claimProblems(html.replace(/<[^>]+>/g, " "))).toEqual([]);
+});
+
+// Task 98-3 review m1: a blocker or an item not judged yet is never a dead end. Each item either reads the card's own inputs ("Update the
+// inputs") or has a "How to fix" line naming where to go; a page can give a link instead (`fixes`), such as the deal's own Edit deal panel.
+test("every item that can block or wait has a way to fix it: the inputs, a link the page gives, or a How to fix line", () => {
+  const all = readiness({}, { ...facts, softPullAuthorized: false, verifiedTradelines: 0, bureauScorePresent: false }, TODAY);
+  const names = new Set([...all.personal.blockedBy, ...all.personal.notYetBy, ...all.business.blockedBy, ...all.business.notYetBy]);
+  expect(names.size).toBe(14); // every item of both lanes
+  for (const name of names) expect(INPUT_ITEMS.includes(name) || Object.hasOwn(HOW_TO_FIX, name), name).toBe(true);
+  for (const words of Object.values(HOW_TO_FIX)) expect(claimProblems(words), words).toEqual([]);
+  const html = renderToStaticMarkup(
+    createElement(ReadinessCard, { clientId: 1, contactId: 2, today: TODAY, result: all, inputs: {}, fixes: { "Business bureau score": { label: "Edit deal", href: "#panel-edit" } } }),
+  ).replace(/&#x27;/g, "'");
+  expect(html).toMatch(/<a [^>]*href="#panel-edit"[^>]*>Edit deal<\/a>/); // a link the page gives wins over the How to fix line
+  expect(html).toContain(`How to fix: ${HOW_TO_FIX["Soft-pull authorization"]}`);
+  expect(html).toContain(`How to fix: ${HOW_TO_FIX["Debt-to-income"]}`); // a row not judged yet gets its way too
+  expect(html.match(/>Update the inputs<\/button>/g)?.length).toBe(all.personal.notYetBy.concat(all.business.notYetBy).filter((n) => INPUT_ITEMS.includes(n)).length);
 });

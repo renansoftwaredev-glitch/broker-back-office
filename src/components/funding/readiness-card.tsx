@@ -2,7 +2,7 @@
 
 import { CircleDashed, RefreshCw, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { Collapsible } from "@/components/collapsible";
 import { FormError, SelectField, TextField } from "@/components/text-field";
@@ -10,9 +10,12 @@ import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveReadinessInputs } from "@/lib/actions/readiness";
 import { dayWords } from "@/lib/format";
-import { type Dated, INPUT_ITEMS, type Lane, laneText, READINESS_LABEL, READINESS_WORDS as W, type ReadinessInputs, type ReadinessLane } from "@/lib/funding/readiness";
+import {
+  type Dated, HOW_TO_FIX, INPUT_ITEMS, type Lane, laneText, READINESS_LABEL, READINESS_WORDS as W, type ReadinessInputs, type ReadinessLane,
+} from "@/lib/funding/readiness";
 
-/** Where a blocker the inputs do not hold is fixed on the page that shows the card ("Documents for the lender" → the deal's Documents). */
+/** Where an item the inputs do not hold is fixed on the page that shows the card ("Documents for the lender" → the deal's Documents; a
+ *  `#panel-<key>` link opens the page header's panel of that key, such as Edit deal). Without one, the card says how to fix it. */
 export type ReadinessFixes = Record<string, { label: string; href: string }>;
 
 type Result = { personal: Lane; business: Lane };
@@ -99,22 +102,42 @@ export function ReadinessCard({ clientId, contactId, today, result, inputs, lane
 }
 
 const ROW = "flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-3 py-2";
+const LINK = "rounded-sm text-sm whitespace-nowrap underline underline-offset-4 hover:no-underline";
 
 function LaneView({ id, name, lane, fixes, openInputs }: { id: string; name: string; lane: Lane; fixes: ReadinessFixes; openInputs: () => void }) {
-  const others: [string, string, string[], typeof CircleDashed][] = [
-    ["not-yet", W.notYet, lane.notYet, CircleDashed],
-    ["stale", W.stale, lane.stale, RefreshCw],
-  ];
-  const fix = (item: string) => {
-    if (INPUT_ITEMS.includes(item))
-      return (
-        <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={openInputs}>
-          {W.updateShort}
-        </Button>
-      );
+  const update = (
+    <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={openInputs}>
+      {W.updateShort}
+    </Button>
+  );
+  // Task 98-3 review m1: every item that blocks or waits has its way to be fixed: the inputs below, a link the page gives (a page fragment
+  // stays a plain link, so a #panel- link reaches the header), else a How to fix line under its words.
+  const fix = (item: string): { action: ReactNode; how: string | null } => {
+    if (INPUT_ITEMS.includes(item)) return { action: update, how: null };
     const to = fixes[item];
-    return to ? <AppLink href={to.href} className="text-sm whitespace-nowrap">{to.label}</AppLink> : null;
+    if (to)
+      return {
+        action: to.href.startsWith("#") ? <a href={to.href} className={LINK}>{to.label}</a> : <AppLink href={to.href} className="text-sm whitespace-nowrap">{to.label}</AppLink>,
+        how: null,
+      };
+    return { action: null, how: HOW_TO_FIX[item] ?? null };
   };
+  const row = (key: string, text: ReactNode, item: string, icon: ReactNode, muted: boolean) => {
+    const { action, how } = fix(item);
+    return (
+      <li key={key} className={ROW}>
+        <span className={`flex min-w-0 flex-1 items-start gap-2 break-words ${muted ? "text-muted-foreground" : ""}`}>
+          {icon}
+          <span className="flex min-w-0 flex-col">
+            {text}
+            {how && <span className="meta">{`${W.howToFix} ${how}`}</span>}
+          </span>
+        </span>
+        {action}
+      </li>
+    );
+  };
+  const notYetIcon = <CircleDashed aria-hidden="true" className="mt-0.5 size-4 shrink-0" />;
   const share = lane.total === 0 ? 0 : lane.ready / lane.total;
   return (
     <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-2.5">
@@ -131,33 +154,37 @@ function LaneView({ id, name, lane, fixes, openInputs }: { id: string; name: str
         <div className="flex flex-col gap-1">
           <h4 id={`${id}-blockers`} className="text-sm font-medium">{W.blockers}</h4>
           <ul aria-labelledby={`${id}-blockers`} className="divide-y rounded-md border text-sm">
-            {lane.blockers.map((text, i) => (
+            {lane.blockers.map((text, i) =>
+              row(text, <span data-slot="blocker">{text}</span>, lane.blockedBy[i] ?? "", <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />, false),
+            )}
+          </ul>
+        </div>
+      )}
+      {lane.notYet.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <h4 id={`${id}-not-yet`} className="text-sm font-medium">{W.notYet}</h4>
+          <ul aria-labelledby={`${id}-not-yet`} className="divide-y rounded-md border text-sm">
+            {lane.notYet.map((text, i) => row(text, text, lane.notYetBy[i] ?? "", notYetIcon, true))}
+          </ul>
+        </div>
+      )}
+      {lane.stale.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <h4 id={`${id}-stale`} className="text-sm font-medium">{W.stale}</h4>
+          {/* every input that needs a refresh is one of the card's own inputs */}
+          <ul aria-labelledby={`${id}-stale`} className="divide-y rounded-md border text-sm">
+            {lane.stale.map((text) => (
               <li key={text} className={ROW}>
-                <span className="flex min-w-0 items-start gap-2 break-words">
-                  <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
-                  <span data-slot="blocker">{text}</span>
+                <span className="flex min-w-0 flex-1 items-start gap-2 break-words text-muted-foreground">
+                  <RefreshCw aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                  {text}
                 </span>
-                {fix(lane.blockedBy[i] ?? "")}
+                {update}
               </li>
             ))}
           </ul>
         </div>
       )}
-      {others
-        .filter(([, , items]) => items.length > 0)
-        .map(([key, title, items, Icon]) => (
-          <div key={key} className="flex flex-col gap-1">
-            <h4 id={`${id}-${key}`} className="text-sm font-medium">{title}</h4>
-            <ul aria-labelledby={`${id}-${key}`} className="flex flex-col gap-1 text-sm">
-              {items.map((item) => (
-                <li key={item} className="flex items-start gap-2 break-words text-muted-foreground">
-                  <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-                  {item}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
       {lane.shown.length > 0 && (
         <div className="flex flex-col gap-1">
           <h4 id={`${id}-shown`} className="text-sm font-medium">{W.shown}</h4>

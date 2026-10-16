@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronRight } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
@@ -35,65 +36,96 @@ export type ProgramCardData = {
 const https = (url: string | null): url is string => url !== null && /^https:\/\/\S+$/i.test(url);
 const link = "underline underline-offset-4 hover:no-underline [overflow-wrap:anywhere]";
 
-// One program on the hub (Funding Task 22, spec §5.2): what is missing in words, its source page and the day it was last verified, the
-// products the research lists for its lender (never claimed for the program's own page, Task 19 M3), the stated reply time or "not
-// stated", the application tracked as a deal, and the application pack. Its id is the anchor "see how to join" links to; on the card
-// itself that link goes to its How to apply line (fix round 1, M7).
-export function ProgramCard({ clientId, timeZone, canOpen, kit, program: p }: { clientId: number; timeZone: string; canOpen: boolean; kit: { id: number; file_name: string }[]; program: ProgramCardData }) {
+// One program on the hub as a row (Funding Task 22, spec §5.2; Task 98-3 review m2): its name (a button that opens its details in place),
+// its lender with the lender's status words, how many of its entry gates are met, the products the research lists for its lender (never
+// claimed for the program's own page, Task 19 M3) and its application (Start, then its tracker deal and Mark submitted). The details: what is
+// missing in words, its source and the day it was last verified, the stated reply time or "not stated", how to apply and the application
+// pack (the products are on the row). Its id is the anchor "see how to join" links to (with ?program=, which opens it). `open`: the details start open.
+export function ProgramRow({ clientId, timeZone, canOpen, kit, program: p, gates, open: initial = false }: {
+  clientId: number;
+  timeZone: string;
+  canOpen: boolean;
+  kit: { id: number; file_name: string }[];
+  program: ProgramCardData;
+  gates: string; // "2 of 4 gates met", "Every gate met" or "Gates not published"
+  open?: boolean;
+}) {
+  const [open, setOpen] = useState(initial);
   const id = `program-${p.key}`;
   return (
-    <article id={id} aria-labelledby={`${id}-name`} className="flex scroll-mt-4 flex-col gap-3 rounded-md border p-4">
-      <h3 id={`${id}-name`} className="font-medium break-words">
-        {p.name}
-      </h3>
-      <p className="text-sm">
-        {p.lender}: <LenderStatusText status={p.lenderStatus} hasActiveAgreement={p.hasActiveAgreement} joinHref={`#${id}-apply`} />
-      </p>
-      {p.gaps.length > 0 && (
-        <div className="flex flex-col gap-1 text-sm">
-          <p id={`${id}-missing`} className="font-medium">
-            {PROGRAM_WORDS.missing}
-          </p>
-          <ul aria-labelledby={`${id}-missing`} className="list-disc pl-5">
-            {p.gaps.map((gap) => (
-              <li key={gap}>{gap}</li>
-            ))}
-          </ul>
+    <li id={id} className="scroll-mt-20">
+      <div className="grid gap-x-5 gap-y-1.5 px-4 py-3 md:grid-cols-[minmax(0,1.6fr)_8.5rem_minmax(0,1.2fr)_minmax(0,1.2fr)] md:items-start md:px-5">
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <h3 id={`${id}-name`} className="text-[0.9375rem] leading-5 font-semibold [overflow-wrap:anywhere]">
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={`${id}-details`}
+              onClick={() => setOpen(!open)}
+              className="-ml-1 inline-flex min-h-6 items-start gap-1 rounded-sm px-1 text-left hover:underline hover:underline-offset-4"
+            >
+              <ChevronRight aria-hidden="true" className={`mt-0.5 size-4 shrink-0 transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
+              {p.name}
+            </button>
+          </h3>
+          <span className="meta pl-5">
+            {p.lender}: <LenderStatusText status={p.lenderStatus} hasActiveAgreement={p.hasActiveAgreement} />
+          </span>
         </div>
-      )}
-      <div className="flex flex-col gap-1 text-sm">
-        <p>
-          Source:{" "}
-          {https(p.url) ? (
-            <a href={p.url} rel="noopener noreferrer" className={link}>
-              {p.url}
-            </a>
-          ) : (
-            (p.url ?? NOT_STATED)
-          )}
-          <span className="text-muted-foreground">{` · Last verified ${p.verified_on ? dayWords(p.verified_on) : NOT_STATED}`}</span>
-        </p>
-        <p>
-          {PRODUCTS_HEADING}: {p.products.length > 0 ? p.products.join(", ") : NOT_STATED}
-        </p>
-        <p>
-          Reply time: {replyWords(p.reply_hours, p.reply_text)}
-          {https(p.reply_source) && (
-            <>
-              {" "}
-              (
-              <a href={p.reply_source} rel="noopener noreferrer" aria-label={`Reply time source for ${p.name}`} className={link}>
-                source
-              </a>
-              )
-            </>
-          )}
-        </p>
-        <p id={`${id}-apply`} className="scroll-mt-4">How to apply: {p.method ?? NOT_STATED}</p>
+        <span className="text-sm max-md:pl-5">{gates}</span>
+        <span className="meta [overflow-wrap:anywhere] max-md:pl-5">
+          <span className="sr-only">{`${PRODUCTS_HEADING}: `}</span>
+          {p.products.length > 0 ? p.products.join(", ") : NOT_STATED}
+        </span>
+        <div className="max-md:pl-5">
+          <Tracker clientId={clientId} timeZone={timeZone} program={p} />
+        </div>
       </div>
-      <Tracker clientId={clientId} timeZone={timeZone} program={p} />
-      {p.answers.length > 0 && <ApplicationPack clientId={clientId} programKey={p.key} answers={p.answers} kit={kit} canOpen={canOpen} />}
-    </article>
+      <div id={`${id}-details`} hidden={!open} aria-labelledby={`${id}-name`} role="region" className="border-t bg-surface-2">
+        <div className="flex flex-col gap-3 px-4 py-3 text-sm md:px-5 md:pl-10">
+          {p.gaps.length > 0 && (
+            <div className="flex flex-col gap-1">
+              <p id={`${id}-missing`} className="font-medium">
+                {PROGRAM_WORDS.missing}
+              </p>
+              <ul aria-labelledby={`${id}-missing`} className="list-disc pl-5">
+                {p.gaps.map((gap) => (
+                  <li key={gap}>{gap}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="flex flex-col gap-1">
+            <p>
+              Source:{" "}
+              {https(p.url) ? (
+                <a href={p.url} rel="noopener noreferrer" className={link}>
+                  {p.url}
+                </a>
+              ) : (
+                (p.url ?? NOT_STATED)
+              )}
+              <span className="text-muted-foreground">{` · Last verified ${p.verified_on ? dayWords(p.verified_on) : NOT_STATED}`}</span>
+            </p>
+            <p>
+              Reply time: {replyWords(p.reply_hours, p.reply_text)}
+              {https(p.reply_source) && (
+                <>
+                  {" "}
+                  (
+                  <a href={p.reply_source} rel="noopener noreferrer" aria-label={`Reply time source for ${p.name}`} className={link}>
+                    source
+                  </a>
+                  )
+                </>
+              )}
+            </p>
+            <p id={`${id}-apply`} className="scroll-mt-4">How to apply: {p.method ?? NOT_STATED}</p>
+          </div>
+          {p.answers.length > 0 && <ApplicationPack clientId={clientId} programKey={p.key} answers={p.answers} kit={kit} canOpen={canOpen} />}
+        </div>
+      </div>
+    </li>
   );
 }
 
@@ -122,7 +154,7 @@ function Tracker({ clientId, timeZone, program: p }: { clientId: number; timeZon
 
   const open = p.deal !== null && (BEFORE_SUBMITTED as readonly string[]).includes(p.deal.stageKey);
   return (
-    <div className="flex flex-col gap-2 border-t pt-3 text-sm">
+    <div className="flex flex-col gap-1.5 text-sm">
       {p.deal === null ? (
         <div>
           {/* what it does is said once, at the top of the page (Task 98-3d) */}
@@ -148,7 +180,7 @@ function Tracker({ clientId, timeZone, program: p }: { clientId: number; timeZon
         </>
       )}
       <FormError id={`program-${p.key}-error`} message={error} />
-      <p ref={resultRef} role="status" tabIndex={-1} className="min-h-5">
+      <p ref={resultRef} role="status" tabIndex={-1} className="empty:sr-only">
         {result}
       </p>
     </div>

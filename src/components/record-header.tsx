@@ -52,6 +52,23 @@ export function RecordHeader({
     if (open) box.current?.querySelector<HTMLElement>("input:not([type=hidden]), textarea, select")?.focus();
   }, [open]);
 
+  // A link to "#panel-<key>" on the page opens that panel (Task 98-3 review m1: the readiness card's "Edit deal"); focus goes back to the
+  // link on Close. The fragment is then taken off the address, so the same link works again.
+  const keys = panels.map((p) => p.key).join(" ");
+  useEffect(() => {
+    const fromHash = () => {
+      const key = window.location.hash.startsWith("#panel-") ? window.location.hash.slice("#panel-".length) : "";
+      if (!key || !keys.split(" ").includes(key)) return;
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setOpen(key);
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+      box.current?.scrollIntoView({ block: "start" });
+    };
+    fromHash();
+    window.addEventListener("hashchange", fromHash);
+    return () => window.removeEventListener("hashchange", fromHash);
+  }, [keys]);
+
   const show = (key: string, from: HTMLElement | null) => {
     opener.current = from;
     setOpen(open === key ? null : key);
@@ -96,41 +113,45 @@ export function RecordHeader({
         intro={intro}
         meta={meta}
         actions={
-          <>
-            {extra}
-            {primary && button(primary, true)}
-            {buttons.map((key) => button(key, false))}
-            {menu.length > 0 && (
-              <DropdownMenu>
-                <DropdownMenuTrigger ref={trigger} aria-label={menuLabel} title={menuLabel} className={buttonVariants({ variant: "ghost", size: "icon" })}>
-                  <EllipsisVertical aria-hidden="true" />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  align="end"
-                  className="w-56 max-w-(--available-width)"
-                  finalFocus={() => {
-                    const keep = !handoff.current;
-                    handoff.current = false;
-                    return keep;
-                  }}
-                >
-                  <DropdownMenuGroup>
-                    {menu.filter((item) => !item.destructive).map((item) => (
-                      <DropdownMenuItem key={item.label} onClick={() => pick(item)}>
-                        {item.label}
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuGroup>
-                  {menu.some((item) => item.destructive) && <DropdownMenuSeparator />}
-                  {menu.filter((item) => item.destructive).map((item) => (
-                    <DropdownMenuItem key={item.label} variant="destructive" onClick={() => pick(item)}>
+          (extra || primary || buttons.length > 0) && (
+            <>
+              {extra}
+              {primary && button(primary, true)}
+              {buttons.map((key) => button(key, false))}
+            </>
+          )
+        }
+        menu={
+          menu.length > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger ref={trigger} aria-label={menuLabel} title={menuLabel} className={buttonVariants({ variant: "ghost", size: "icon" })}>
+                <EllipsisVertical aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                align="end"
+                className="w-56 max-w-(--available-width)"
+                finalFocus={() => {
+                  const keep = !handoff.current;
+                  handoff.current = false;
+                  return keep;
+                }}
+              >
+                <DropdownMenuGroup>
+                  {menu.filter((item) => !item.destructive).map((item) => (
+                    <DropdownMenuItem key={item.label} onClick={() => pick(item)}>
                       {item.label}
                     </DropdownMenuItem>
                   ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            )}
-          </>
+                </DropdownMenuGroup>
+                {menu.some((item) => item.destructive) && <DropdownMenuSeparator />}
+                {menu.filter((item) => item.destructive).map((item) => (
+                  <DropdownMenuItem key={item.label} variant="destructive" onClick={() => pick(item)}>
+                    {item.label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )
         }
       />
       {/* the hidden attribute on a box with no display class of its own, so the card's styles cannot override it */}

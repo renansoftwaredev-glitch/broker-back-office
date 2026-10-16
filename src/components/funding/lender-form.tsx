@@ -15,7 +15,7 @@ import { type LenderInput, loadLenderDirectory, saveLender, setLenderStatus } fr
 import { LENDER_CLASS_LABELS } from "@/lib/funding/authorizations";
 import {
   CHANNEL_LABELS, CHANNELS, CREDENTIALS_HINT, LENDER_CLASSES, LENDER_STATUSES, type LenderClass, type LenderListRow, lenderListWords, lenderStatusWords,
-  programHref, STATUS_BUTTONS,
+  NOT_STATED, programHref, STATUS_BUTTONS,
 } from "@/lib/funding/lenders";
 import type { LenderStatus } from "@/lib/funding/match";
 
@@ -48,8 +48,10 @@ export function LenderStatusText({ status, hasActiveAgreement, joinHref }: { sta
 }
 
 // The client's lenders (Task 98-3b, audit S1): a data list, a table on a wide screen and stacked rows on a phone (the name, the kind, then the
-// status). The whole row opens the lender; "see how to join" stays its own link.
-export function LendersTable({ clientId, lenders }: { clientId: number; lenders: LenderListRow[] }) {
+// status). The whole row opens the lender; "see how to join" stays its own link. `notApplied` (the Not applied tab, 98-3 review m5): a
+// lender not applied to has no channel, turn time or agreement yet, so those columns give way to its program.
+export function LendersTable({ clientId, lenders, notApplied = false }: { clientId: number; lenders: LenderListRow[]; notApplied?: boolean }) {
+  const words = (l: LenderListRow) => lenderListWords(l);
   return (
     <DataList
       caption="Lenders"
@@ -66,16 +68,20 @@ export function LendersTable({ clientId, lenders }: { clientId: number; lenders:
             </Link>
           ),
         },
-        { header: "Kind of lender", phone: "meta", cell: (l) => lenderListWords(l).kind },
+        { header: "Kind of lender", phone: "meta", cell: (l) => words(l).kind },
         {
           header: "Status",
           phone: "below",
           className: "md:min-w-72",
           cell: (l) => <LenderStatusText status={l.status} hasActiveAgreement={l.hasActiveAgreement} joinHref={l.programKey ? programHref(clientId, l.programKey) : null} />,
         },
-        { header: "Channel", phone: "hide", className: "whitespace-nowrap", cell: (l) => lenderListWords(l).channel },
-        { header: "Turn time", phone: "hide", className: "whitespace-nowrap", cell: (l) => lenderListWords(l).turnTime },
-        { header: "Active agreement", phone: "hide", cell: (l) => lenderListWords(l).agreement },
+        ...(notApplied
+          ? [{ header: "Program", phone: "hide" as const, cell: (l: LenderListRow) => l.programName ?? NOT_STATED }]
+          : [
+              { header: "Channel", phone: "hide" as const, className: "whitespace-nowrap", cell: (l: LenderListRow) => words(l).channel },
+              { header: "Turn time", phone: "hide" as const, className: "whitespace-nowrap", cell: (l: LenderListRow) => words(l).turnTime },
+              { header: "Active agreement", phone: "hide" as const, cell: (l: LenderListRow) => words(l).agreement },
+            ]),
       ]}
     />
   );

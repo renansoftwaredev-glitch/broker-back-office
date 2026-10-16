@@ -144,6 +144,12 @@ test.describe.serial("business credit tradelines", () => {
     await expect(blockers("Personal: 0 of 8 ready")).toHaveText(["No soft-pull authorization on file"]);
     await expect(items("Personal: 0 of 8 ready", "Blockers").getByRole("link", { name: "Request documents" })).toHaveAttribute("href", "#documents");
     await expect(items("Business: 0 of 6 ready", "Blockers").getByRole("link", { name: "Open tradelines" })).toHaveAttribute("href", "#tradelines");
+    // 98-3 review m1: the bureau scores are this deal's own fields, so the blocker opens the header's Edit deal panel; nothing is a dead end
+    await items("Business: 0 of 6 ready", "Blockers").getByRole("link", { name: "Edit deal" }).click();
+    const edit = page.getByRole("region", { name: "Edit deal", exact: true });
+    await expect(edit).toBeVisible();
+    await edit.getByRole("button", { name: "Close" }).click();
+    await expect(edit).toHaveCount(0);
     await expect(items("Personal: 0 of 8 ready", "Not judged yet")).toContainText(["Total utilization: not entered yet", "Debt-to-income: needs a chosen lender"]);
     await expect(blockers("Business: 0 of 6 ready")).toHaveText(["1 verified tradeline, 2 needed", "No business bureau score on file yet"]);
 

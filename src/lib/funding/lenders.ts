@@ -67,10 +67,12 @@ export type LenderListRow = {
   turn_time_hours: number | null;
   hasActiveAgreement: boolean;
   programKey?: string | null; // its first program, whose card on the program hub "see how to join" links to (Task 21 M12)
+  programName?: string | null; // that program's name (the Not applied tab's Program column, Task 98-3 review m5)
 };
 
-// The program hub's card of a program (Task 22): where "Not applied yet — see how to join" leads.
-export const programHref = (clientId: number, key: string) => `/clients/${clientId}/funding/programs#program-${key}`;
+// The program hub's row of a program (Task 22): where "Not applied yet — see how to join" leads. `?program=` opens its tab and its details
+// (Task 98-3 review m2: the hub shows one group at a time).
+export const programHref = (clientId: number, key: string) => `/clients/${clientId}/funding/programs?program=${encodeURIComponent(key)}#program-${key}`;
 
 // One row of the lenders list in words (a code the words do not know shows as "not stated", never as itself).
 export const lenderListWords = (l: LenderListRow) => ({
@@ -256,8 +258,8 @@ export const CRITERIA_COLUMNS =
 
 // The hub's own words; each passes claimProblems (a test checks). Gaps are gateGap's sentences, unchanged.
 export const PROGRAM_WORDS = {
-  // the page's one help sentence (Task 98-3d): what starting an application does, said once instead of on every card
-  intro: "Lender programs from the research, grouped by whether your figures meet their entry gates. Starting an application tracks it as a deal in Lender programs, and a lender not applied to yet becomes applying.",
+  // the page's one help sentence (Task 98-3d, its review m2: one sentence): what starting an application does, said once, not on every row
+  intro: "Lender programs from the research, by whether your figures meet their entry gates; starting an application tracks it as a deal and marks its lender as applying.",
   open: "Open now",
   notPublished: "Gates not published",
   notYet: "Not yet",
@@ -271,7 +273,20 @@ export const PROGRAM_WORDS = {
   kitAsked: "Documents it asks for",
   kitFiles: "Broker kit files, each its own download (every download is recorded)",
   noKit: "No broker kit files yet — add them on the broker profile",
+  everyGate: "Every gate met",
+  details: "Details",
 } as const;
+
+// The Programs page's tabs (Task 98-3 review m2), the same pattern as Lenders: one group at a time, with counts.
+export type ProgramTab = "open" | "not-published" | "not-yet";
+export const PROGRAM_TABS: { key: ProgramTab; words: string }[] = [
+  { key: "open", words: PROGRAM_WORDS.open },
+  { key: "not-published", words: PROGRAM_WORDS.notPublished },
+  { key: "not-yet", words: PROGRAM_WORDS.notYet },
+];
+// "2 of 4 gates met" for a program with unmet gates; every gate met; or none published.
+export const gatesWords = (tab: ProgramTab, met: number, total: number) =>
+  tab === "open" ? PROGRAM_WORDS.everyGate : tab === "not-published" ? PROGRAM_WORDS.notPublished : `${met} of ${total} gates met`;
 export const PRODUCTS_HEADING = "Products this lender offers (from the research)";
 export const NOT_ON_FILE = "Not on file yet — add it on the broker profile";
 export const FUNDED_30D_LABEL = "Total funded in the last 30 days (all lenders)";

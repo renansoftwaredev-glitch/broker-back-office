@@ -66,7 +66,8 @@ test.describe.serial("lender screens", () => {
     await expect(page.getByRole("status").filter({ hasText: "19 added; 0 already loaded, left as they are." })).toBeVisible();
     await expect(views.getByRole("link")).toHaveText(["Working with 1", "Not applied 17", "Paused 1"]);
     await views.getByRole("link", { name: /^Not applied/ }).click();
-    await expect(cells("Fora Financial")).toHaveText(["Merchant cash advance providers", "Not applied yet — see how to join", "not stated", "not stated", "No"]);
+    // Task 98-3 review m5: a lender not applied to shows its program, not three empty columns
+    await expect(cells("Fora Financial")).toHaveText(["Merchant cash advance providers", "Not applied yet — see how to join", "Fora Financial broker partner"]);
     await expect(cells("Lendflow").first()).toHaveText("Lending marketplaces (they pass your file to many lenders)");
     await hydrated(page);
     await page.getByRole("button", { name: "Load the programs from the research" }).click();
@@ -243,9 +244,23 @@ test.describe.serial("lender screens", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Programs");
     await expect(nav.getByRole("link", { name: "Programs", exact: true })).toHaveAttribute("aria-current", "page");
     await hydrated(page);
-    await expect(page.getByRole("heading", { level: 2 })).toHaveText(["Open now", "Gates not published", "Not yet"]);
-
-    const kapitus = page.getByRole("region", { name: "Not yet" }).getByRole("article", { name: "Kapitus Sales Partner" });
+    // Task 98-3 review m2: one group at a time in tabs with counts (the Lenders pattern); the first group with a program opens
+    const views = page.getByRole("navigation", { name: "Program views" });
+    await expect(views.getByRole("link")).toHaveText([/^Open now 0$/, /^Gates not published \d+$/, /^Not yet \d+$/]);
+    await expect(views.getByRole("link", { name: /^Gates not published/ })).toHaveAttribute("aria-current", "page");
+    // each program is one row; its name opens its details in place
+    const greenbox = page.locator("#program-greenbox_capital_iso");
+    await expect(greenbox.getByText("Reply time: 1 business day")).toBeHidden();
+    await greenbox.getByRole("button", { name: "Greenbox Capital ISO", exact: true }).click();
+    await expect(greenbox.getByRole("button", { name: "Greenbox Capital ISO", exact: true })).toHaveAttribute("aria-expanded", "true");
+    await expect(greenbox.getByText("Reply time: 1 business day")).toBeVisible();
+    await views.getByRole("link", { name: /^Open now/ }).click();
+    await expect(page.getByText("No program has every gate met yet.")).toBeVisible();
+    await views.getByRole("link", { name: /^Not yet/ }).click();
+    const kapitus = page.locator("#program-kapitus_sales_partner");
+    await expect(kapitus).toContainText(/\d+ of \d+ gates met/);
+    await hydrated(page);
+    await kapitus.getByRole("button", { name: "Kapitus Sales Partner", exact: true }).click();
     const gaps = kapitus.getByRole("list", { name: "What is missing" }).getByRole("listitem");
     await expect(gaps).toHaveText([
       "needs 12 months in business; the formation date is not on file",
@@ -257,10 +272,11 @@ test.describe.serial("lender screens", () => {
     await expect(kapitus.getByText("Last verified Oct 8, 2026")).toBeVisible();
     await expect(kapitus.getByText("Products this lender offers (from the research): Term loan, Merchant cash advance, Revenue-based financing")).toBeVisible();
     await expect(kapitus.getByText("Reply time: not stated")).toBeVisible();
-    const greenbox = page.getByRole("region", { name: "Gates not published" }).getByRole("article", { name: "Greenbox Capital ISO" });
-    await expect(greenbox.getByText("Reply time: 1 business day")).toBeVisible();
-    await expect(page.getByRole("region", { name: "Open now" }).getByText("No program has every gate met yet.")).toBeVisible();
     await axe(page);
+    // the search (program, lender or product) applies as you type; the tabs count its matches
+    await page.getByLabel("Search programs by name, lender or product").fill("kapitus");
+    await expect(page.getByRole("heading", { level: 3 })).toHaveText(["Kapitus Sales Partner"]);
+    await expect(views.getByRole("link")).toHaveText(["Open now 0", "Gates not published 1", "Not yet 1"]);
 
     // the broker profile: entered once; the figures beside it are computed, never typed
     await nav.getByRole("link", { name: "Broker profile", exact: true }).click();
@@ -281,13 +297,17 @@ test.describe.serial("lender screens", () => {
     await expect(page.getByText(/Months in business \d+ · Funded in the last 30 days \$120,000/)).toBeVisible();
     await axe(page);
 
-    await open(page, `/clients/${clientId}/funding/programs`);
+    await open(page, `/clients/${clientId}/funding/programs?program=kapitus_sales_partner`); // its tab, its details open
     await expect(gaps).toHaveText(["needs $500,000 a month; you funded $120,000 in the last 30 days"]);
 
-    // carry 12: "see how to join" leads to the lender's program card on the hub
+    // carry 12: "see how to join" leads to the lender's program on the hub, in its tab, with its details open
     await open(page, `/clients/${clientId}/funding/lenders?show=not-applied`);
     const row = page.getByRole("table", { name: "Lenders" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Kapitus" }) });
-    await expect(row.getByRole("link", { name: "see how to join" })).toHaveAttribute("href", `/clients/${clientId}/funding/programs#program-kapitus_referral_partner`);
+    const join = row.getByRole("link", { name: "see how to join" });
+    await expect(join).toHaveAttribute("href", `/clients/${clientId}/funding/programs?program=kapitus_referral_partner#program-kapitus_referral_partner`);
+    await join.click();
+    await expect(page.locator("#program-kapitus_referral_partner").getByRole("button", { name: "Kapitus Referral Partner", exact: true })).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator("#program-kapitus_referral_partner").getByText(/^How to apply: /)).toBeVisible();
 
     // a credit-repair client has neither
     await open(page, `/clients/${creditId}`);
@@ -299,7 +319,7 @@ test.describe.serial("lender screens", () => {
   test("starting Greenbox's application tracks it as a deal, and Mark submitted adds the follow-up", async ({ page }) => {
     await loginWithMfa(page, staff);
     await open(page, `/clients/${clientId}/funding/programs`);
-    const greenbox = page.getByRole("region", { name: "Gates not published" }).getByRole("article", { name: "Greenbox Capital ISO" });
+    const greenbox = page.locator("#program-greenbox_capital_iso"); // a row (Task 98-3 review m2); its application is on the row
     await greenbox.getByRole("button", { name: "Start the application" }).click();
     await expect(greenbox.getByRole("status").filter({ hasText: "Application started. It is tracked as a deal." })).toBeVisible();
     await expect(greenbox.getByText("Application: Applying")).toBeVisible();
@@ -332,7 +352,7 @@ test.describe.serial("lender screens", () => {
     await expect(vault.getByRole("table", { name: "Numbers" }).getByRole("row").filter({ hasText: "SSN" })).toContainText("•••• 6789");
 
     await ageMfa(page, owner.email); // signed in "long ago": the reveal must ask for a fresh code
-    await open(page, `/clients/${clientId}/funding/programs`);
+    await open(page, `/clients/${clientId}/funding/programs?program=kapitus_sales_partner`); // its details (the pack) open
     const pack = page.getByRole("region", { name: "Kapitus Sales Partner Application pack" }); // fix round 1, M8: each pack has its own name
     const answer = (label: string) => pack.getByRole("listitem").filter({ has: page.getByText(label, { exact: true }) });
     await expect(answer("Last 4 digits of the owner's SSN")).toContainText("•••• 6789");
@@ -391,8 +411,8 @@ test.describe.serial("lender screens", () => {
     }
     await expect(vault.getByRole("list", { name: "Documents" }).locator('[data-slot="file-name"]')).toHaveText(["broker-kit-1.pdf", "broker-kit-2.pdf"]);
 
-    await open(page, `/clients/${clientId}/funding/programs`);
-    const ameris = page.getByRole("article", { name: "Ameris Bank Equipment Finance broker program" });
+    await open(page, `/clients/${clientId}/funding/programs?program=ameris_equipment_broker`);
+    const ameris = page.locator("#program-ameris_equipment_broker");
     await expect(ameris.getByText("Documents it asks for: Voided check, W-9, Driver's license copy")).toBeVisible();
     await expect(ameris.getByRole("button", { name: /^Download / })).toHaveText(["Download", "Download"]);
     await expect(ameris.getByRole("button", { name: "Download broker-kit-1.pdf" })).toBeVisible();

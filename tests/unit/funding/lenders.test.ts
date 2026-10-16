@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { LENDER_CLASS_LABELS, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
-import { LENDER_TABS, lenderStatusWords, lenderTab } from "@/lib/funding/lenders";
+import { gatesWords, LENDER_TABS, lenderStatusWords, lenderTab, PROGRAM_TABS, PROGRAM_WORDS, programHref } from "@/lib/funding/lenders";
 
 // FR36, FR37: lenders.class (Task 18's migration) holds codes; staff and clients only ever read their labels, the lender words of the
 // document link.
@@ -48,4 +48,12 @@ test("lenderTab puts each status in its tab, and the tabs keep their words", () 
     "Paused: left out of matching; open files continue",
     "Offboarded: records kept",
   ]);
+});
+
+// Task 98-3 review m2: Programs in the Lenders pattern: three tabs, a gates figure per row, and "see how to join" opening the program's tab.
+test("program tabs, gate words and the program link", () => {
+  expect(PROGRAM_TABS.map((t) => t.words)).toEqual(["Open now", "Gates not published", "Not yet"]);
+  expect([gatesWords("open", 0, 0), gatesWords("not-published", 0, 0), gatesWords("not-yet", 2, 4)]).toEqual(["Every gate met", "Gates not published", "2 of 4 gates met"]);
+  expect(programHref(7, "kapitus_sales_partner")).toBe("/clients/7/funding/programs?program=kapitus_sales_partner#program-kapitus_sales_partner");
+  expect(PROGRAM_WORDS.intro.match(/\./g)).toHaveLength(1); // one sentence
 });

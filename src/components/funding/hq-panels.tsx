@@ -172,7 +172,7 @@ export function LenderScorecard({ clientId, rows, period }: { clientId: number; 
             {
               header: "Lender",
               phone: "title",
-              className: "md:min-w-44 md:max-w-60",
+              className: "md:min-w-72", // the status words on two lines at most (98-3 review m7)
               cell: (r) => (
                 <span className="flex flex-col">
                   <Link href={`/clients/${clientId}/funding/lenders/${r.lenderId}`} className="row-link">{r.name}</Link>
@@ -184,11 +184,11 @@ export function LenderScorecard({ clientId, rows, period }: { clientId: number; 
             { header: "Approved", phone: "meta", className: nowrap, cell: (r) => r.approvalRate, unit: "approved" },
             { header: "Offers", phone: "hide", className: nowrap, cell: (r) => r.offerRate },
             { header: "Funded", phone: "meta", className: nowrap, cell: (r) => r.fundedRate, unit: "funded" },
-            { header: "Withdrawn", phone: "hide", num: true, cell: (r) => r.withdrawn },
-            { header: "Days to decision", phone: "hide", cell: (r) => r.daysToDecision },
-            { header: "Days to funding", phone: "hide", cell: (r) => r.daysToFunding },
-            { header: "Conditions per deal", phone: "hide", num: true, cell: (r) => r.stipsPerDeal },
-            { header: "Decline reasons", phone: "hide", cell: (r) => r.declineReasons },
+            { header: "Withdrawn", phone: "hide", num: true, wrapHeader: true, cell: (r) => r.withdrawn },
+            { header: "Days to decision", phone: "hide", wrapHeader: true, cell: (r) => r.daysToDecision },
+            { header: "Days to funding", phone: "hide", wrapHeader: true, cell: (r) => r.daysToFunding },
+            { header: "Conditions per deal", phone: "hide", num: true, wrapHeader: true, cell: (r) => r.stipsPerDeal },
+            { header: "Decline reasons", phone: "hide", wrapHeader: true, cell: (r) => r.declineReasons },
           ]}
         />
       )}

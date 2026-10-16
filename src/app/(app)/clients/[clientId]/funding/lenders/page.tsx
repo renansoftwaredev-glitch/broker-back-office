@@ -37,12 +37,16 @@ export default async function LendersPage({ params, searchParams }: PageProps<"/
       .order("name"),
     supabase.from("contacts").select("id, first_name, last_name, email, phone").match(mine).contains("tags", ["lender_contact"]).order("first_name"),
   ]);
-  const all = rows(lenderRows, "load the lenders").map(({ lender_agreements, lender_programs, ...l }) => ({
-    ...l,
-    status: l.status as LenderStatus,
-    hasActiveAgreement: lender_agreements.some((a) => a.status === "active"),
-    programKey: lender_programs.toSorted((a, b) => a.name.localeCompare(b.name, "en"))[0]?.key ?? null, // its first program's card on the hub
-  }));
+  const all = rows(lenderRows, "load the lenders").map(({ lender_agreements, lender_programs, ...l }) => {
+    const program = lender_programs.toSorted((a, b) => a.name.localeCompare(b.name, "en"))[0]; // its first program's card on the hub
+    return {
+      ...l,
+      status: l.status as LenderStatus,
+      hasActiveAgreement: lender_agreements.some((a) => a.status === "active"),
+      programKey: program?.key ?? null,
+      programName: program?.name ?? null,
+    };
+  });
   const contacts: ContactOption[] = rows(contactRows, "load the lender contacts").map((c) => ({ id: c.id, name: contactName(c) }));
 
   const found = q ? all.filter((l) => l.name.toLowerCase().includes(q.toLowerCase())) : all;
@@ -84,7 +88,7 @@ export default async function LendersPage({ params, searchParams }: PageProps<"/
           label="Find lenders"
           filtered={q !== ""}
           quiet={shown.length === 0}
-          result={q === "" ? "" : `${plural(shown.length, "lender")} in ${tabs.find((t) => t.key === show)?.words} match “${q}”.`}
+          result={q === "" ? "" : `${plural(shown.length, "lender")} in ${tabs.find((t) => t.key === show)?.words} ${shown.length === 1 ? "matches" : "match"} “${q}”.`}
           className="w-full md:w-auto"
         >
           <input type="hidden" name="show" value={show} />
@@ -105,7 +109,7 @@ export default async function LendersPage({ params, searchParams }: PageProps<"/
         </FilterForm>
       </div>
       {shown.length > 0 ? (
-        <LendersTable clientId={client.id} lenders={shown} />
+        <LendersTable clientId={client.id} lenders={shown} notApplied={show === "not-applied"} />
       ) : q ? (
         <EmptyState icon={Search} title={`No lender matches “${q}” here`}>
           {found.length > 0 ? "Another tab has a match: its count says how many." : "Try another name, or clear the search."}

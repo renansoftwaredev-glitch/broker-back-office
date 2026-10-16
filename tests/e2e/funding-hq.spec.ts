@@ -36,6 +36,8 @@ const MONEY_MARKERS = [
   "Fees invoiced", FEES_COLLECTED_LABEL, "Fees outstanding", "Commissions expected", "Commissions received", "Commissions late", "$5,000", "fees_outstanding_cents",
   "commissions_expected_cents", "hasFees",
 ];
+// the vault alert line's own words (Funding HQ's Needs you), which a staff member without the vault power must never receive
+const VAULT_MARKERS = ["Vault alert", "21 vault opens", "More than 20 in one hour is flagged"];
 let clientId = 0;
 let creditId = 0;
 let plainId = 0;
@@ -352,12 +354,13 @@ test.describe.serial("Funding HQ", () => {
     for (const body of [await staff.content(), await flight(staff)]) {
       expect(body).toContain(STALLED); // the fetch worked
       for (const marker of MONEY_MARKERS) expect(body, marker).not.toContain(marker);
-      expect(body).not.toContain("21 opens");
+      // the vault alert is the owners' and admins' (98-3 review m4: these markers are the line's own words, so the check can fail)
+      for (const marker of VAULT_MARKERS) expect(body, marker).not.toContain(marker);
     }
 
     // Dave (positive control): the money and the vault alert, with who, when and how many, and nothing about what was opened
     const owner = await open("owner", hqPath());
-    for (const body of [await owner.content(), await flight(owner)]) for (const marker of ["Fees outstanding", "$5,000"]) expect(body, marker).toContain(marker);
+    for (const body of [await owner.content(), await flight(owner)]) for (const marker of ["Fees outstanding", "$5,000", ...VAULT_MARKERS]) expect(body, marker).toContain(marker);
     const alert = owner.getByRole("region", { name: /^Needs you/ }).getByRole("listitem").filter({ hasText: "Vault alert" });
     await expect(alert).toContainText(new RegExp(`${emails.owner.replace(/[.]/g, "\\.")}21 vault opens in the hour from \\w{3} \\d+, \\d{4}, \\d+:00 [AP]M C[DS]T\\. More than 20 in one hour is flagged\\.`));
     await expect(alert.getByRole("link", { name: /^Open the vault log/ })).toHaveAttribute("href", `/clients/${clientId}/settings/vault-log`);

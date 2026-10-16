@@ -16,7 +16,8 @@ import { ConsentForm, NoteForm, TaskForm, TimezoneForm } from "@/components/cont
 import { appointmentRows, Collapsible, CustomFields, Details, Section, TaskList, Timeline } from "@/components/contact-sections";
 import { EditContactForm } from "@/components/edit-contact";
 import { AuthorizationsGiven } from "@/components/funding/link-panel";
-import { ReadinessCard } from "@/components/funding/readiness-card";
+import { ReadinessCard, type ReadinessFixes } from "@/components/funding/readiness-card";
+import { BUSINESS_CREDIT } from "@/lib/funding/tradelines";
 import { VaultPanel } from "@/components/funding/vault-panel";
 import { OpportunityForm, type StageGroup } from "@/components/opportunity-form";
 import { OwnerForm } from "@/components/owner-form";
@@ -28,7 +29,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { loadContactRuns } from "@/lib/automation/load";
 import { consentsInForce } from "@/lib/consents";
 import { dndSwitches, emailUnsubscribed, textsNotes } from "@/lib/contacts/dnd";
-import { getClient, getClientPowers, getUserId, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
+import { getClient, getClientPowers, getUserId, one, parseId, row, rows, signingContracts, signingRows, signingTemplates, timelineCalls, timelineMessages, timelineSignings } from "@/lib/data/load";
 import { givenGrants, isFundingPack } from "@/lib/funding/authorizations";
 import { READINESS_WORDS } from "@/lib/funding/readiness";
 import { loadReadiness } from "@/lib/data/readiness";
@@ -80,7 +81,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     supabase.from("field_definitions").select("key, label, type, options, required").match({ ...mine, object: "contact" }).order("position"),
     supabase.from("activities").select("id, type, body, created_at, opportunity_id").match({ ...mine, contact_id: contactId }).order("created_at", { ascending: false }).limit(TIMELINE_LIMIT),
     supabase.from("tasks").select("id, title, due_at, done_at, assignee_user_id").match({ ...mine, contact_id: contactId }).order("due_at", { nullsFirst: false }),
-    supabase.from("opportunities").select("id, name, status, value_cents, stage_id").match({ ...mine, contact_id: contactId }).order("id"),
+    supabase.from("opportunities").select("id, name, status, value_cents, stage_id, pipelines(key)").match({ ...mine, contact_id: contactId }).order("id"),
     supabase.from("consents").select("id, channel, purpose, status, source, captured_at").match({ ...mine, contact_id: contactId }).order("captured_at", { ascending: false }).order("id", { ascending: false }),
     supabase.from("pipelines").select("id, name").match(mine).order("position").order("id"),
     supabase.from("pipeline_stages").select("id, name, kind, pipeline_id").match(mine).order("position").order("id"),
@@ -133,6 +134,17 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const teamOptions = signTeam.map((m) => ({ userId: m.userId, email: m.email }));
   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));
   const opportunityRows = rows(opportunities, "load the opportunities");
+  // where the readiness card's blockers are fixed from this page (Task 98-3 review m1): the vault's Documents below, and the newest business
+  // credit deal for its tradelines and business bureau score; anything else names its place in a How to fix line
+  const creditDeal = opportunityRows.filter((o) => one(o.pipelines)?.key === BUSINESS_CREDIT).at(-1);
+  const readinessFixes: ReadinessFixes = {
+    "Documents for the lender": { label: "Open documents", href: "#documents" },
+    ...(creditDeal
+      ? Object.fromEntries(
+          ["Verified tradelines", "Business bureau score"].map((item) => [item, { label: "Open the business credit file", href: `/clients/${clientId}/opportunities/${creditDeal.id}` }]),
+        )
+      : {}),
+  };
   const stages = rows(stageRows, "load the stages");
   const stageNames = new Map(stages.map((s) => [s.id, s.name]));
   // A new deal starts in an open stage of any of the client's pipelines.
@@ -281,7 +293,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
 
           {readinessCard && (
             <Section id="readiness" title={READINESS_WORDS.title}>
-              <ReadinessCard clientId={clientId} contactId={contactId} {...readinessCard} />
+              <ReadinessCard clientId={clientId} contactId={contactId} fixes={readinessFixes} {...readinessCard} />
             </Section>
           )}
 

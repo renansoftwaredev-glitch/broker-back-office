@@ -83,7 +83,7 @@ test.describe.serial("matching, packaging and submit", () => {
 
     const unknown = lenderItem(section, MATCH_WORDS.unknown, "Fourth Lender (Demo)");
     await expect(unknown).toContainText(`${MATCH_WORDS.missing}: credit range`);
-    await expect(unknown.getByRole("link", { name: "see how to join" })).toHaveAttribute("href", `/clients/${clientId}/funding/programs#program-fourth_demo`);
+    await expect(unknown.getByRole("link", { name: "see how to join" })).toHaveAttribute("href", `/clients/${clientId}/funding/programs?program=fourth_demo#program-fourth_demo`); // its tab and details open (98-3 review m2)
     await expect(unknown.locator("summary")).toHaveCount(0); // FR45: a lender files cannot go to yet has no package
     await expect(lenderItem(section, MATCH_WORDS.unknown, "Personal Lender (Demo)")).toContainText(`${MATCH_WORDS.missing}: criteria for Merchant cash advance not entered`);
     await expect(section.getByText("Sample Funding (Demo)")).toHaveCount(0); // FR40: paused, so left out of matching

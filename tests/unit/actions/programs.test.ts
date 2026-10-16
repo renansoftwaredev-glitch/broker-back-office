@@ -12,7 +12,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {} }) }))
 const openVaultItem = vi.fn();
 vi.mock("@/lib/actions/vault", () => ({ openVaultItem: (input: unknown) => openVaultItem(input) }));
 
-import { ProgramCard, type ProgramCardData } from "@/components/funding/program-card";
+import { type ProgramCardData, ProgramRow } from "@/components/funding/program-card";
 import { CODE_MESSAGES } from "@/lib/actions/common";
 import { type BrokerProfileInput, markProgramSubmitted, openLastFour, saveBrokerProfile, startProgram } from "@/lib/actions/programs";
 import { claimProblems } from "@/lib/funding/claims";
@@ -276,13 +276,13 @@ const card = (p: (typeof DIRECTORY)[number], extra: Partial<ProgramCardData> = {
   reply_hours: p.reply_hours, reply_text: p.reply_text, reply_source: p.reply_source, method: p.method, gaps: [], answers: packAnswers(p.questions, facts), deal: null, ...extra,
 });
 
-describe("ProgramCard", () => {
+describe("ProgramRow", () => {
   test("every word on a card passes the claims check, names no code, and lists the products as the research's, not the program page's", () => {
     const kit = [{ id: 40, file_name: "broker-kit-1.pdf" }, { id: 41, file_name: "broker-kit-2.pdf" }];
     // fix round 1, M5: before the application, and with its tracker deal at Applying (the Mark submitted line and its follow-up words)
     const deals = [null, { id: 1, stageKey: "applying", stageName: "Applying" }];
     for (const [p, deal] of DIRECTORY.flatMap((d) => deals.map((x) => [d, x] as const))) {
-      const html = renderToStaticMarkup(createElement(ProgramCard, { clientId: 7, timeZone: "UTC", canOpen: true, kit, program: card(p, { gaps: ["needs 12 months in business; you have 7"], deal }) }));
+      const html = renderToStaticMarkup(createElement(ProgramRow, { clientId: 7, timeZone: "UTC", canOpen: true, kit, gates: "1 of 2 gates met", program: card(p, { gaps: ["needs 12 months in business; you have 7"], deal }) }));
       const text = html.replace(/<[^>]+>/g, " ");
       expect(text, p.key).toContain(deal ? PROGRAM_WORDS.markSubmitted : PROGRAM_WORDS.start);
       expect(text, p.key).not.toContain("as a deal in Lender programs"); // Task 98-3d: said once, at the top of the page, not on every card
@@ -297,7 +297,7 @@ describe("ProgramCard", () => {
   });
 
   test("Kapitus: masked SSN with Reveal, Copy beside each answer on file, and a link to the profile for what is missing", () => {
-    const html = renderToStaticMarkup(createElement(ProgramCard, { clientId: 7, timeZone: "UTC", canOpen: true, kit: [], program: card(kapitus) }));
+    const html = renderToStaticMarkup(createElement(ProgramRow, { clientId: 7, timeZone: "UTC", canOpen: true, kit: [], gates: "Gates not published", program: card(kapitus) }));
     expect(html).toContain("•••• 6789");
     expect(html).toContain("Reveal");
     expect(html).not.toContain("123456789");
@@ -305,22 +305,24 @@ describe("ProgramCard", () => {
     expect(html).toContain('href="/clients/7/funding/profile"');
     expect(html).toContain(FUNDED_30D_LABEL);
     expect(html.match(/>Copy</g)?.length).toBe(6); // the six answers on file; none for the masked or missing ones
-    // fix round 1, M7: on the card itself, "see how to join" leads to its How to apply line
-    expect(html).toContain('href="#program-kapitus_sales_partner-apply"');
+    // Task 98-3 review m2: a row; its name opens its details in place, where How to apply is (closed until then)
     expect(html).toContain('id="program-kapitus_sales_partner-apply"');
+    expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*aria-controls="program-kapitus_sales_partner-details"/);
+    expect(html).toMatch(/id="program-kapitus_sales_partner-details" hidden=""/);
+    expect(html).toContain("Gates not published");
     // fix round 1, M8: the pack is named with its program, so two packs are two names
     expect(html).toContain('aria-labelledby="program-kapitus_sales_partner-name program-kapitus_sales_partner-pack"');
   });
 
   test("the reply time's source link names its program (fix round 1, M8)", () => {
     const greenbox = DIRECTORY.find((p) => p.key === "greenbox_capital_iso")!;
-    const html = renderToStaticMarkup(createElement(ProgramCard, { clientId: 7, timeZone: "UTC", canOpen: true, kit: [], program: card(greenbox) }));
+    const html = renderToStaticMarkup(createElement(ProgramRow, { clientId: 7, timeZone: "UTC", canOpen: true, kit: [], gates: "Gates not published", program: card(greenbox) }));
     expect(html).toContain('aria-label="Reply time source for Greenbox Capital ISO"');
   });
 
   test("Ameris: each kit file has its own download, and there is no zip", () => {
     const kit = [{ id: 40, file_name: "broker-kit-1.pdf" }, { id: 41, file_name: "broker-kit-2.pdf" }];
-    const html = renderToStaticMarkup(createElement(ProgramCard, { clientId: 7, timeZone: "UTC", canOpen: true, kit, program: card(ameris) }));
+    const html = renderToStaticMarkup(createElement(ProgramRow, { clientId: 7, timeZone: "UTC", canOpen: true, kit, gates: "1 of 2 gates met", program: card(ameris) }));
     expect(html).toContain('aria-label="Download broker-kit-1.pdf"');
     expect(html).toContain('aria-label="Download broker-kit-2.pdf"');
     expect(html).toContain("Voided check, W-9, Driver&#x27;s license copy");

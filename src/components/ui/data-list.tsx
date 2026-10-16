@@ -11,6 +11,7 @@ export type DataColumn<T> = {
   num?: boolean; // right-aligned figures
   unit?: string | ((row: T) => string); // said after the value on the meta line only ("6 leads", "1 lead"); the column heading says it on a wide screen
   className?: string;
+  wrapHeader?: boolean; // a long heading may take two lines, so a narrow figure column stays narrow (Task 98-3 review m7)
 };
 
 // A table on a wide screen and stacked rows under 768 px (Task 98-1d, audit S1; the pattern the workflows list uses): the title cell
@@ -37,7 +38,7 @@ export function DataList<T>({ caption, rows, rowKey, columns, className, bare = 
         <thead role="rowgroup">
           <tr role="row">
             {columns.map((column, i) => (
-              <th key={i} scope="col" role="columnheader" className={cn(column.num && "num")}>{column.header}</th>
+              <th key={i} scope="col" role="columnheader" className={cn(column.num && "num", column.wrapHeader && "whitespace-normal")}>{column.header}</th>
             ))}
           </tr>
         </thead>

@@ -165,7 +165,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   // The deal's lenders wait only for the plan, the readiness card only for the lenders (its chosen lender), the money only for the powers.
   const powersP = vault ? getClientPowers(clientId) : null;
   const lendersP = vault ? lenderHubP.then((hub) => (hub ? loadDealLenders(supabase, clientId, id, deal.contact_id) : null)) : null;
-  const [lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, offer] = await Promise.all([
+  const [lenderHub, powers, team, link, tradelineRows, dealLenders, money, readinessCard, offer, creditRows] = await Promise.all([
     lenderHubP,
     powersP,
     vault ? getClientTeam(clientId) : [],
@@ -207,7 +207,18 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
       ? null
       : Promise.resolve(lendersP).then((dl) => loadReadiness(supabase, clientId, readinessContact, client.timezone, chosenLender(dl?.submissions ?? [], dl?.lenders ?? [], documents))),
     proposals && proposal && proposal.proposal_versions.length > 0 ? loadOffer(supabase, client.agency_id) : null,
+    // the contact's newest business credit deal, where the tradelines and the business bureau score the readiness card reads are kept
+    // (Task 98-3 review m1: its blockers link there from another deal)
+    readinessContact !== null && !businessCredit
+      ? supabase
+          .from("opportunities")
+          .select("id, pipelines!inner(key)")
+          .match({ ...mine, contact_id: readinessContact, "pipelines.key": BUSINESS_CREDIT })
+          .order("id", { ascending: false })
+          .limit(1)
+      : null,
   ]);
+  const creditDeal = creditRows ? (rows(creditRows, "load the business credit deal")[0]?.id ?? null) : null;
   const emails = new Map(team.map((m) => [m.userId, m.email]));
   const teamOptions = signTeam.map((m) => ({ userId: m.userId, email: m.email }));
   const stages = rows(stageRows, "load the stages").filter((s) => s.pipeline_id === deal.pipeline_id);
@@ -419,7 +430,15 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 // where a blocker that the checklist's own inputs do not hold is fixed on this page (Task 98-3e)
                 fixes={{
                   ...(vault && link ? { "Documents for the lender": { label: "Open documents", href: "#documents" }, "Soft-pull authorization": { label: "Request documents", href: "#documents" } } : {}),
-                  ...(businessCredit ? { "Verified tradelines": { label: "Open tradelines", href: "#tradelines" } } : {}),
+                  // on a business credit deal its own Tradelines and Edit deal (the bureau scores are its fields; #panel-edit opens the
+                  // header's panel), else the contact's business credit deal when there is one (98-3 review m1)
+                  ...(businessCredit
+                    ? { "Verified tradelines": { label: "Open tradelines", href: "#tradelines" }, "Business bureau score": { label: "Edit deal", href: "#panel-edit" } }
+                    : creditDeal !== null
+                      ? Object.fromEntries(
+                          ["Verified tradelines", "Business bureau score"].map((item) => [item, { label: "Open the business credit file", href: `/clients/${clientId}/opportunities/${creditDeal}` }]),
+                        )
+                      : {}),
                   ...(dealLenders ? { "Debt-to-income": { label: "Open lenders", href: "#lenders" }, "Minimum income": { label: "Open lenders", href: "#lenders" } } : {}),
                 }}
                 {...readinessCard}
