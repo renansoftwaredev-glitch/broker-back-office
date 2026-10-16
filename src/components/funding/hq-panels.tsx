@@ -188,7 +188,7 @@ export function LenderScorecard({ clientId, rows, period }: { clientId: number; 
             { header: "Days to decision", phone: "hide", cell: (r) => r.daysToDecision },
             { header: "Days to funding", phone: "hide", cell: (r) => r.daysToFunding },
             { header: "Conditions per deal", phone: "hide", num: true, cell: (r) => r.stipsPerDeal },
-            { header: "Decline reasons", phone: "below", cell: (r) => r.declineReasons },
+            { header: "Decline reasons", phone: "hide", cell: (r) => r.declineReasons },
           ]}
         />
       )}

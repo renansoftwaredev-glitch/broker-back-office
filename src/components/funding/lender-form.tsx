@@ -70,9 +70,10 @@ export function LendersTable({ clientId, lenders }: { clientId: number; lenders:
         {
           header: "Status",
           phone: "below",
+          className: "md:min-w-72",
           cell: (l) => <LenderStatusText status={l.status} hasActiveAgreement={l.hasActiveAgreement} joinHref={l.programKey ? programHref(clientId, l.programKey) : null} />,
         },
-        { header: "Channel", phone: "hide", cell: (l) => lenderListWords(l).channel },
+        { header: "Channel", phone: "hide", className: "whitespace-nowrap", cell: (l) => lenderListWords(l).channel },
         { header: "Turn time", phone: "hide", className: "whitespace-nowrap", cell: (l) => lenderListWords(l).turnTime },
         { header: "Active agreement", phone: "hide", cell: (l) => lenderListWords(l).agreement },
       ]}
