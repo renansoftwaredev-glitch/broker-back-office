@@ -15,7 +15,7 @@ import { ConnectionsPanel } from "@/components/connections-panel";
 import { CONNECTOR_CARDS } from "@/lib/automation/catalog";
 import { CAPABILITIES, providerActions } from "@/lib/payments/capabilities";
 import { paymentProvider, paymentProvidersFor } from "@/lib/payments/provider";
-import { type AnetTransaction, anetRef, anetSignatureOk, hostedPageRequest, notificationEffect, payToken, readPayToken } from "@/lib/payments/providers/authorizenet";
+import { type AnetTransaction, anetRef, anetSignatureOk, hostedPageRequest, notificationEffect, payToken, readPayToken, reconcileEffect } from "@/lib/payments/providers/authorizenet";
 
 const SECRET = "x".repeat(32);
 const KEY = "4F0C12A1B6C3D9E8F7A6B5C4D3E2F1A0B9C8D7E6F5A4B3C2D1E0F9A8B7C6D5E4F3A2B1C0D9E8F7A6B5C4D3E2F1A0B9C8D7E6F5A4B3C2D1E0F9A8B7C6D5E4F3A2";
@@ -113,6 +113,26 @@ describe("what a notification means, from its re-fetched transaction", () => {
   });
 });
 
+// Task 92-4 (C03): what the daily check applies from a transaction it found in the account's lists: money that moved only
+describe("what a transaction the daily check finds means", () => {
+  test("captured or settled on our reference is paid, after a held review too", () => {
+    expect(reconcileEffect(tx())).toEqual(notificationEffect("net.authorize.payment.authcapture.created", tx()));
+    expect(reconcileEffect(tx({ transactionStatus: "settledSuccessfully" }))).toMatchObject({ kind: "payment", event: { type: "succeeded", providerPaymentId: "60001" } });
+    expect(reconcileEffect(tx({ responseCode: 4 }))).toMatchObject({ kind: "payment", event: { type: "succeeded" } });
+  });
+  test("a decline, an error, a held payment or one without our reference changes nothing", () => {
+    expect(reconcileEffect(tx({ responseCode: 2, transactionStatus: "declined" }))).toEqual({ kind: "none" });
+    expect(reconcileEffect(tx({ responseCode: 3, transactionStatus: "generalError" }))).toEqual({ kind: "none" });
+    expect(reconcileEffect(tx({ responseCode: 4, transactionStatus: "FDSPendingReview" }))).toEqual({ kind: "none" });
+    expect(reconcileEffect(tx({ invoiceNumber: null }))).toEqual({ kind: "none" });
+  });
+  test("a void names the voided payment; a refund names its original", () => {
+    expect(reconcileEffect(tx({ transactionStatus: "voided" }))).toEqual({ kind: "void", paymentRef: "60001" });
+    const refund = tx({ transId: "70001", refTransId: "60001", transactionType: "refundTransaction", transactionStatus: "refundSettledSuccessfully", authAmountCents: 2_000, invoiceNumber: null });
+    expect(reconcileEffect(refund)).toEqual({ kind: "refund", refundId: "70001", paymentRef: "60001", cents: 2_000, at: "2026-10-14T15:00:00.000Z" });
+  });
+});
+
 test("the hosted page request is in the reference's order, with no bank account, our reference, and the business's name only", () => {
   const request = hostedPageRequest(
     { loginId: "5KP3u95bQpv", transactionKey: "346HZ32z3fP4hTG2", signatureKey: KEY },
@@ -168,5 +188,17 @@ describe("the provider and its card", () => {
     expect(staff).not.toContain("<input");
     expect(card(panel([{ provider: "authorize_net", status: "invalid", last_error_code: "ANET_E00007" }]))).toContain("Authorize.net no longer accepts the saved keys.");
     expect(card(panel([{ provider: "authorize_net", status: "invalid", last_error_code: "ANET_E00011" }]))).toContain("Transaction Details API");
+  });
+
+  // Task 92-4 (C03): the daily check could not switch the webhook back on: the card says so, and the connection still works
+  test("a webhook the daily check could not put right says Webhook inactive and what to do; any other check failure stays Connected", () => {
+    const off = card(panel([{ provider: "authorize_net", status: "connected", last_error_code: "ANET_WEBHOOK_INACTIVE" }]));
+    expect(off).toContain(">Webhook inactive<");
+    expect(off).toContain("payments show here up to a day late");
+    expect(off).toContain("under Account, Webhooks, set Trifecta payments to Active, or press Connect again.");
+    expect(off).toMatch(/<button[^>]*>Disconnect<\/button>/);
+    const slow = card(panel([{ provider: "authorize_net", status: "connected", last_error_code: "ANET_TIMEOUT" }]));
+    expect(slow).toContain(">Connected<");
+    expect(slow).not.toContain("Webhook inactive");
   });
 });

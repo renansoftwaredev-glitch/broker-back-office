@@ -3,7 +3,8 @@
 // as task-41-verify.md records them:
 //   POST /xml/v1/request.api   the JSON API: one root element (authenticateTestRequest, getUnsettledTransactionListRequest,
 //                              getHostedPaymentPageRequest, getTransactionDetailsRequest, createTransactionRequest for a void or a
-//                              refund), merchantAuthentication first; every answer is HTTP 200 with messages.resultCode Ok or Error and
+//                              refund; Task 92-4: getSettledBatchListRequest and getTransactionListRequest, paged as the unsettled list),
+//                              merchantAuthentication first; every answer is HTTP 200 with messages.resultCode Ok or Error and
 //                              starts with a byte-order mark, as Authorize.net's does
 //   GET|POST /rest/v1/webhooks, PUT|DELETE /rest/v1/webhooks/{id}   the webhook REST API, HTTP Basic with the Login ID and Transaction Key
 //   POST /payment/payment      the hosted payment form (the customer's browser posts `token`): a page that says which token it got
@@ -25,7 +26,9 @@ export type MockTx = {
   invoiceNumber?: string;
   cardNumber?: string; // masked: XXXX1111
   submitTimeUTC: string;
+  batchId?: string; // Task 92-4: settled in this batch; none while unsettled
 };
+export type MockBatch = { batchId: string; settlementTimeUTC: string };
 export type MockWebhook = { webhookId: string; name: string; url: string; eventTypes: string[]; status: string };
 export type MockAnetAccount = {
   loginId: string;
@@ -34,6 +37,7 @@ export type MockAnetAccount = {
   details: boolean; // the Transaction Details API switch
   webhooks: MockWebhook[];
   transactions: Map<string, MockTx>;
+  batches: MockBatch[];
 };
 export type MockRequest = { method: string; path: string; root: string | null; loginId: string | null; body: unknown };
 
@@ -53,6 +57,8 @@ export type AnetMock = {
   pay(account: MockAnetAccount, ref: string, cents: number, over?: Partial<MockTx>): MockTx;
   /** A notification for `transId`, signed with the account's Signature Key (or `key`): its raw body and headers. */
   notify(account: MockAnetAccount, eventType: string, transId: string, opts?: { notificationId?: string; key?: string }): { raw: string; headers: Record<string, string> };
+  /** Task 92-4: the unsettled transactions settled in one new batch at `at` (captured ones settled, refunds settled, voids stay void). */
+  settle(account: MockAnetAccount, at?: Date): MockBatch;
   close(): Promise<void>;
 };
 
@@ -95,6 +101,7 @@ export async function startAnetMock({ port = 0 }: { port?: number } = {}): Promi
         details,
         webhooks: [],
         transactions: new Map(),
+        batches: [],
       };
       mock.accounts.set(account.loginId, account);
       return account;
@@ -131,7 +138,35 @@ export async function startAnetMock({ port = 0 }: { port?: number } = {}): Promi
       const signature = createHmac("sha512", key ?? account.signatureKey).update(raw).digest("hex").toUpperCase();
       return { raw, headers: { "content-type": "application/json", "x-anet-signature": `sha512=${signature}` } };
     },
+    settle(account, at = new Date()) {
+      const batch: MockBatch = { batchId: String(nextTrans++), settlementTimeUTC: at.toISOString() };
+      account.batches.push(batch);
+      for (const tx of account.transactions.values()) {
+        if (tx.batchId) continue;
+        tx.batchId = batch.batchId;
+        if (tx.transactionStatus === "capturedPendingSettlement") tx.transactionStatus = "settledSuccessfully";
+        if (tx.transactionStatus === "refundPendingSettlement") tx.transactionStatus = "refundSettledSuccessfully";
+      }
+      return batch;
+    },
     close: () => new Promise((resolve, reject) => holder.server!.close((e) => (e ? reject(e) : resolve()))),
+  };
+  // a list's page as the reporting API answers it: oldest first, `paging.limit` per page from `paging.offset` (1 is the first page)
+  const page = (txs: MockTx[], req: Record<string, unknown>) => {
+    const paging = record(req.paging);
+    const limit = Number(paging.limit ?? 1000);
+    const offset = Number(paging.offset ?? 1);
+    const sorted = [...txs].sort((a, b) => a.submitTimeUTC.localeCompare(b.submitTimeUTC));
+    const transactions = sorted.slice((offset - 1) * limit, offset * limit).map((tx) => ({
+      transId: tx.transId,
+      submitTimeUTC: tx.submitTimeUTC,
+      transactionStatus: tx.transactionStatus,
+      ...(tx.invoiceNumber && { invoiceNumber: tx.invoiceNumber }),
+      accountType: "Visa",
+      accountNumber: tx.cardNumber ?? "XXXX1111",
+      settleAmount: tx.authAmount,
+    }));
+    return ok({ ...(transactions.length > 0 && { transactions }), totalNumInResultSet: sorted.length });
   };
 
   const send = (response: ServerResponse, status: number, body: unknown, bom = true) => {
@@ -152,7 +187,19 @@ export async function startAnetMock({ port = 0 }: { port?: number } = {}): Promi
       case "authenticateTestRequest":
         return ok();
       case "getUnsettledTransactionListRequest":
-        return account.details ? ok({ totalNumInResultSet: 0 }) : error("E00011", "Access denied. You do not have permissions to call the Transaction Details API.");
+        if (!account.details) return error("E00011", "Access denied. You do not have permissions to call the Transaction Details API.");
+        return page([...account.transactions.values()].filter((tx) => !tx.batchId), req);
+      case "getSettledBatchListRequest": {
+        if (!account.details) return error("E00011", "Access denied. You do not have permissions to call the Transaction Details API.");
+        const first = Date.parse(String(req.firstSettlementDate));
+        const last = Date.parse(String(req.lastSettlementDate));
+        if (!(last - first <= 31 * 86_400_000)) return error("E00003", "The date range cannot exceed 31 days.");
+        const batchList = account.batches.filter((b) => Date.parse(b.settlementTimeUTC) >= first && Date.parse(b.settlementTimeUTC) <= last);
+        return ok(batchList.length > 0 ? { batchList: batchList.map((b) => ({ ...b, settlementState: "settledSuccessfully" })) } : {});
+      }
+      case "getTransactionListRequest":
+        if (!account.details) return error("E00011", "Access denied. You do not have permissions to call the Transaction Details API.");
+        return page([...account.transactions.values()].filter((tx) => tx.batchId === String(req.batchId)), req);
       case "getHostedPaymentPageRequest": {
         const token = randomBytes(48).toString("base64");
         mock.tokens.set(token, { loginId: account.loginId, body: req });

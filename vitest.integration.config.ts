@@ -30,6 +30,7 @@ export default defineConfig({
       TWILIO_BASE_URL: "http://127.0.0.1:9",
       RESEND_BASE_URL: "http://127.0.0.1:9",
       STRIPE_BASE_URL: "http://127.0.0.1:9",
+      AUTHORIZENET_BASE_URL: "http://127.0.0.1:9", // Task 92-4: the daily check of a connection another file left behind
       STRIPE_SECRET_KEY: "",
       STRIPE_WEBHOOK_SECRET: "",
     },

@@ -1,8 +1,7 @@
 import { DbError, ProviderError } from "@/lib/automation/errors";
 import { readEvent } from "@/lib/connectors/resend/webhook";
 import { failedInside, noteWebhook, watched } from "@/lib/monitoring/webhooks";
-import { anetCredentials, anetSignatureOk, notificationEffect, TRANS_ID, transactionDetails } from "@/lib/payments/providers/authorizenet";
-import { recordProviderPayment } from "@/lib/payments/record";
+import { anetCredentials, anetSignatureOk, applyAnetEffect, notificationEffect, TRANS_ID, transactionDetails } from "@/lib/payments/providers/authorizenet";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
@@ -102,31 +101,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/autho
 
     const tx = transId && TRANS_ID.test(transId) && note.eventType.startsWith("net.authorize.payment.") ? await transactionDetails(creds, transId) : null;
     const effect = tx ? notificationEffect(note.eventType, tx) : { kind: "none" as const };
-    if (effect.kind === "payment") {
-      const ours = await db.select("invoices", "id").eq("provider", "authorize_net").eq("provider_invoice_id", effect.event.providerInvoiceId!).maybeSingle();
-      if (ours.error) throw new DbError("find what the payment is for", ours.error.code);
-      if (ours.data) {
-        await recordProviderPayment(db, found.client_id, { ...effect.event, provider: "authorize_net" }); // with the overpaid or void-invoice alert
-      }
-    } else if (effect.kind === "refund") {
-      const { error: refundError } = await db.rpc("payment_refund_once", {
-        p_provider: "authorize_net",
-        p_refund_id: effect.refundId,
-        p_payment_ref: effect.paymentRef,
-        p_cents: effect.cents,
-        p_at: effect.at ?? new Date().toISOString(),
-      });
-      if (refundError) throw new DbError("record the refund", refundError.code);
-    } else if (effect.kind === "void") {
-      const paid = await db.select("payments", "amount_cents").eq("provider", "authorize_net").eq("provider_payment_id", effect.paymentRef).maybeSingle();
-      if (paid.error) throw new DbError("find the voided payment", paid.error.code);
-      const amount = (paid.data as { amount_cents: number } | null)?.amount_cents;
-      if (amount) {
-        const voided = { type: "refunded", providerPaymentId: effect.paymentRef, providerInvoiceId: null, amountCents: amount, refundedCents: amount, method: "card", occurredAt: new Date().toISOString() };
-        const { error: voidError } = await db.rpc("payment_record", { p_event: { ...voided, provider: "authorize_net" } });
-        if (voidError) throw new DbError("record the void", voidError.code);
-      }
-    }
+    await applyAnetEffect(db, found.client_id, effect); // with the overpaid or void-invoice alert (Task 92-4: shared with the daily check)
     const done = await db.rpc("provider_event_done", { p_provider: "authorize_net", p_event_id: note.notificationId });
     if (done.error) throw new DbError("mark the notification", done.error.code);
     return handled();

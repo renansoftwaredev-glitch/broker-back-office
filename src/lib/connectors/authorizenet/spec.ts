@@ -29,6 +29,13 @@ export const ANET_INVALID_WORDS: Readonly<Record<string, string>> = {
   ANET_E00011: "Authorize.net refused to show the transactions. Turn on the Transaction Details API in Authorize.net, then connect again.",
 };
 
+// Task 92-4 (C03): the daily check found the app's webhook off or gone in the client's account and could not put it right
+// (ANET_WEBHOOK_INACTIVE on a connected row). Payments still work; the daily check records what the webhook missed.
+export const ANET_WEBHOOK_INACTIVE = "ANET_WEBHOOK_INACTIVE";
+export const ANET_WEBHOOK_INACTIVE_STATUS = "Webhook inactive";
+export const ANET_WEBHOOK_INACTIVE_WORDS =
+  "Authorize.net has the webhook to this app switched off, or the app could not check it, so payments show here up to a day late, when the daily check finds them. In Authorize.net, under Account, Webhooks, set Trifecta payments to Active, or press Connect again.";
+
 // The events the app's webhook in the client's account asks for (row 31): payments, refunds, voids and the review of held payments.
 export const ANET_EVENTS = [
   "net.authorize.payment.authcapture.created",

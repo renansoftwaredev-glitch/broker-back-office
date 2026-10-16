@@ -9,7 +9,7 @@ import { NumberCallSettings } from "@/components/phone-number-settings";
 import { TwilioControls } from "@/components/twilio-card";
 import { Chip, type ChipTone } from "@/components/ui/chip";
 import { GHL_INVALID_WORDS, ghlTextingMissing } from "@/lib/connectors/ghl-sms/spec";
-import { ANET_INVALID_WORDS } from "@/lib/connectors/authorizenet/spec";
+import { ANET_INVALID_WORDS, ANET_WEBHOOK_INACTIVE, ANET_WEBHOOK_INACTIVE_STATUS, ANET_WEBHOOK_INACTIVE_WORDS } from "@/lib/connectors/authorizenet/spec";
 import { CALENDLY_INVALID_WORDS, CALENDLY_TEXTS } from "@/lib/connectors/calendly/spec";
 import { allowedLine, INVALID_WORDS as GOOGLE_INVALID_WORDS, notAllowedLine } from "@/lib/connectors/google/spec";
 import { RESEND_INVALID_WORDS } from "@/lib/connectors/resend/spec";
@@ -77,7 +77,7 @@ function cardStatus(card: ConnectorCard, facts: Facts): string {
     return facts.endpoints.some((e) => e.direction === direction && e.enabled) ? "Connected" : "Not connected";
   }
   const connection = connectionOf(card, facts);
-  if (connection?.status === "connected") return "Connected";
+  if (connection?.status === "connected") return webhookInactive(card, connection) ? ANET_WEBHOOK_INACTIVE_STATUS : "Connected";
   // Resend (Task 58): the key is saved and the domain waits for its DNS records (EN138)
   if (connection?.status === "pending" && card.key === "resend") return "Waiting for the domain to be verified";
   if (connection?.status !== "invalid") return "Not connected";
@@ -85,6 +85,9 @@ function cardStatus(card: ConnectorCard, facts: Facts): string {
   return Object.hasOwn(INVALID_WORDS, code) ? INVALID_WORDS[code]! : "Needs reconnecting";
 }
 const connectionOf = (card: ConnectorCard, facts: Facts) => facts.connections.find((c) => c.provider === card.key);
+// Task 92-4 (C03): Authorize.net's daily check could not put the webhook right; the connection still works
+const webhookInactive = (card: ConnectorCard, connection: Connection | undefined) =>
+  card.key === "authorize_net" && connection?.status === "connected" && connection.last_error_code === ANET_WEBHOOK_INACTIVE;
 
 // What must happen first for a webhook card; any other card says it in its own outsideWait.
 const ADD_A_WEBHOOK = "First: add one under Webhooks below. Nothing outside this app needs to happen.";
@@ -138,6 +141,7 @@ function ConnectionCards({ facts, clientId, admin }: { facts: Facts; clientId: n
               <p className="text-sm">{facts.lastBooking ? <><span className="font-medium">Last booking received</span> {facts.lastBooking}</> : "Waiting for the first booking."}</p>
             )}
             {card.key === "calendly" && <p className="meta">{CALENDLY_TEXTS}</p>}
+            {webhookInactive(card, connection) && <p className="text-sm">{ANET_WEBHOOK_INACTIVE_WORDS}</p>}
             {card.billedBy && <p className="meta">{card.billedBy}</p>}
             {first && <p className="meta">{first}</p>}
             {card.key === "twilio" && facts.numbers && facts.numbers.length > 0 && <p className="text-sm">Numbers texting through Trifecta: {facts.numbers.join(", ")}</p>}

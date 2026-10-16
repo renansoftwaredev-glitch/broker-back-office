@@ -1871,8 +1871,8 @@ function anetFailed(error: unknown, client: number, what: string): never {
  * must work and the transactions must be readable (task-41-verify.md rows 22, 47), else nothing is stored. Then the two keys go to Vault
  * (the Login ID is the connection's account_ref), our webhook is made in the client's account for this connection's own address (rows
  * 25-28; when Authorize.net refuses it, the answer holds the address to add by hand), the connection is marked connected (audited with
- * this member), Authorize.net becomes the default payment provider when the default was Manual, and steps held for it go on. The keys are
- * never returned or logged.
+ * this member) with its daily check due now (Task 92-4: missed payments applied), Authorize.net becomes the default payment provider
+ * when the default was Manual, and steps held for it go on. The keys are never returned or logged.
  */
 export async function connectAuthorizeNet(input: { client_id: number; api_login_id: string; transaction_key: string; signature_key: string }): Promise<ActionResult<{ webhook: string | null; madeDefault: boolean }>> {
   return attempt(async () => {
@@ -1925,8 +1925,10 @@ export async function connectAuthorizeNet(input: { client_id: number; api_login_
       console.error("authorize.net: webhook not made", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
       byHand = hookUrl;
     }
+    // Task 92-4 (C03): the daily check runs at once with no cursor, so what the webhook missed in the last 30 days is applied (a check
+    // already running under the old lease saves nothing)
     const connected = await db
-      .update("connections", { status: "connected", account_ref: creds.loginId, last_error_code: null, connected_by: userId })
+      .update("connections", { status: "connected", account_ref: creds.loginId, last_error_code: null, connected_by: userId, next_poll_at: new Date().toISOString(), poll_cursor: null, poll_locked_until: null })
       .eq("provider", "authorize_net");
     if (connected.error) throw dbFailure(connected.error, "connect Authorize.net");
     if (oldAccount) {
