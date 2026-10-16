@@ -3,6 +3,7 @@ import { cache } from "react";
 import { CODE_MESSAGES, fail, type Supabase } from "@/lib/actions/common";
 import { MODULE_KEYS, type ModuleKey } from "@/lib/proposals/modules";
 import { isRecord } from "@/lib/record";
+import { fromShell } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { type Entitlements, hasModule, isCore, noEntitlements, USAGE_METRIC_KEYS } from "./setup";
 
@@ -12,7 +13,7 @@ const isModuleKey = (key: string): key is ModuleKey => (MODULE_KEYS as readonly 
 
 // One answer of public.client_entitlements as the TypeScript shape. A module this code does not know is left out (it grants nothing here),
 // and so is a usage entry that is not { used: number, included: number | null }: no entry means no notice.
-function toEntitlements(row: Row): Entitlements {
+export function toEntitlements(row: Row): Entitlements {
   const usage: Entitlements["usage"] = {};
   const counted = isRecord(row.usage) ? row.usage : {};
   for (const metric of USAGE_METRIC_KEYS) {
@@ -34,12 +35,20 @@ export async function loadEntitlements(supabase: Supabase, clientIds: number[]):
   return new Map((data ?? []).map((row) => [row.client_id, toEntitlements(row)]));
 }
 
-// One read per render; a server action pays one read per call (React's `cache` memoizes per render, not inside a server action body). The
-// client layout's usage notice and every gated page of one render share it. A client with no row (or a failed read) has the core only.
-export const getEntitlements = cache(async (clientId: number): Promise<Entitlements> => {
-  const supabase = await createServerSupabase();
-  return (await loadEntitlements(supabase, [clientId])).get(clientId) ?? noEntitlements(clientId);
-});
+// One read per render, none when the app shell (Task 99) lists the client; a server action pays one read per call (React's `cache` memoizes
+// per render, not inside a server action body). The client layout's usage notice and every gated page of one render share it. A client
+// with no row (or a failed read) has the core only.
+export const getEntitlements = cache(
+  (clientId: number): Promise<Entitlements> =>
+    fromShell(
+      (shell) => {
+        const own = shell.entitlements.find((row) => row.client_id === clientId);
+        if (own) return toEntitlements(own);
+        return shell.clients.some((client) => client.id === clientId) ? noEntitlements(clientId) : undefined;
+      },
+      async () => (await loadEntitlements(await createServerSupabase(), [clientId])).get(clientId) ?? noEntitlements(clientId),
+    ),
+);
 
 // For pages: whether the client's plan holds the module. A core key is true without asking the database.
 export async function moduleOn(clientId: number, key: ModuleKey): Promise<boolean> {

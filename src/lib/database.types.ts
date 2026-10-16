@@ -3059,6 +3059,9 @@ isOneToOne: false
 "app_error_record":
 { Args: { "p_code": string,"p_digest": string,"p_kind": string,"p_name": string,"p_route": string,"p_source": string,"p_stack": string }; Returns: undefined
                            },
+"app_shell":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
 "apply_pack":
 { Args: { "p_client_id": number,"p_pack_key": string,"p_pack_version": number }; Returns: Json
                            },

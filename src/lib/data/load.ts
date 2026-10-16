@@ -35,26 +35,85 @@ export const getClaims = cache(async () => (await (await createServerSupabase())
 // The signed-in user's id, from the session's verified claims. The (app) layout has already required a full MFA session.
 export const getUserId = cache(async () => (await getClaims())?.claims.sub ?? redirect("/login"));
 
-// Shared by the client layout and its pages: one query per request. A client the user cannot see is a 404.
-export const getClient = cache(async (clientId: number) => {
-  const supabase = await createServerSupabase();
-  const client = row(
-    await supabase.from("clients").select("id, agency_id, name, timezone, pack_key, pack_version, tag_options").eq("id", clientId).maybeSingle(),
-    "load the client",
-  );
-  return client ?? notFound();
-});
-
 export type MemberRole = { agency_id: number; role: Role };
 const isMemberRole = (row: { agency_id: number; role: string }): row is MemberRole => (ROLES as readonly string[]).includes(row.role);
 
-// The signed-in user's role in each agency they belong to, through the RLS client. One query per request. A role this code does not know
-// is left out, so it grants nothing.
-export const getMemberRoles = cache(async (): Promise<MemberRole[]> => {
-  const supabase = await createServerSupabase();
-  const userId = await getUserId();
-  return rows(await supabase.from("agency_members").select("agency_id, role").eq("user_id", userId), "load your team roles").filter(isMemberRole);
-});
+// ---- The app shell (Task 99): the (app) layout's reads in one round trip (public.app_shell, security invoker: each part under the caller's
+// own row-level security, as the six separate reads were).
+type ClientRow = { id: number; agency_id: number; name: string; timezone: string; pack_key: string | null; pack_version: number | null; tag_options: string[] };
+type ListedClient = ClientRow & { status: string; agencies: { is_demo: boolean } | null };
+export type ShellEntitlements = { client_id: number; all_modules: boolean; modules: string[]; usage: unknown };
+export type Shell = {
+  clients: ListedClient[]; // by name; agencies is the demo flag (null when the agency cannot be read)
+  packs: { key: string; name: string }[]; // newest version first
+  roles: MemberRole[];
+  entitlements: ShellEntitlements[]; // one per listed client the plan read answered
+  approvals: number[]; // the client of each approval waiting for the caller
+  open_tasks: number;
+};
+
+// One slot per render. getShell fills it; the helpers below take their answer from it only when this render's (app) layout asked for the
+// shell. A page rendered on its own (a client-side navigation renders the new page, not the layouts above it) makes only its own small reads.
+const shellSlot = cache((): { shell?: Promise<Shell | null> } => ({}));
+
+/** The (app) layout's reads, one rpc per render; null when it failed (only the error code is logged: the message can carry row values). */
+export function getShell(): Promise<Shell | null> {
+  const slot = shellSlot();
+  slot.shell ??= (async () => {
+    const { data, error } = await (await createServerSupabase()).rpc("app_shell");
+    if (error) {
+      console.error("could not load the app shell", { code: error.code });
+      return null;
+    }
+    const shell = data as unknown as Shell; // the function's own jsonb (supabase/tests/app_shell.test.sql pins its shape)
+    return { ...shell, roles: shell.roles.filter(isMemberRole) }; // a role this code does not know grants nothing
+  })();
+  return slot.shell;
+}
+
+// What this render's shell holds (pick), else the helper's own read: without the shell, with a failed shell, or when it does not hold the
+// answer (a client it does not list is read again, so only that read decides a 404).
+export async function fromShell<T>(pick: (shell: Shell) => T | undefined, own: () => Promise<T>): Promise<T> {
+  const shell = await shellSlot().shell;
+  const found = shell ? pick(shell) : undefined;
+  return found === undefined ? own() : found;
+}
+
+// Shared by the client layout and its pages: one query per request, none when the shell lists the client. A client the user cannot see is
+// a 404.
+export const getClient = cache(
+  (clientId: number): Promise<ClientRow> =>
+    fromShell(
+      (shell) => {
+        const listed = shell.clients.find((c) => c.id === clientId);
+        if (!listed) return undefined;
+        const { id, agency_id, name, timezone, pack_key, pack_version, tag_options } = listed;
+        return { id, agency_id, name, timezone, pack_key, pack_version, tag_options };
+      },
+      async () => {
+        const supabase = await createServerSupabase();
+        const client = row(
+          await supabase.from("clients").select("id, agency_id, name, timezone, pack_key, pack_version, tag_options").eq("id", clientId).maybeSingle(),
+          "load the client",
+        );
+        return client ?? notFound();
+      },
+    ),
+);
+
+// The signed-in user's role in each agency they belong to, through the RLS client. One query per request (none with the shell). A role
+// this code does not know is left out, so it grants nothing.
+export const getMemberRoles = cache(
+  (): Promise<MemberRole[]> =>
+    fromShell(
+      (shell) => shell.roles,
+      async () => {
+        const supabase = await createServerSupabase();
+        const userId = await getUserId();
+        return rows(await supabase.from("agency_members").select("agency_id, role").eq("user_id", userId), "load your team roles").filter(isMemberRole);
+      },
+    ),
+);
 
 // Billing is for owners and admins: of the given agency, or of any agency when none is given. The database enforces the same rule; this
 // only decides what to show.
@@ -77,15 +136,21 @@ export const getClientPowers = cache(async (clientId: number): Promise<{ admin: 
   return { admin: !!powers?.admin, money: !!powers?.money, vault: !!powers?.vault };
 });
 
-// The clients the user can see, by name. One query per request, shared by the app shell's sidebar and the client list. The raw result is
-// returned so that each caller decides what a failure means: the list shows the error page, the sidebar goes on with no clients.
+// The clients the user can see, by name. One query per request (none with the shell), shared by the app shell's sidebar and the client
+// list. The raw result is returned so that each caller decides what a failure means: the list shows the error page.
 // `agencies(is_demo)` rides along (a to-one embed, filtered by the agencies select policy; named by its foreign key, as agencies.alert_client_id
 // is a second link between the two tables, engine Task 21) so the shell can label a demo workspace
 // without a query of its own; see toSidebarClients and showDemoBadge in src/lib/shell.ts.
-export const getClients = cache(async () => {
-  const supabase = await createServerSupabase();
-  return supabase.from("clients").select("id, agency_id, name, timezone, pack_key, pack_version, status, agencies!clients_agency_id_fkey(is_demo)").order("name");
-});
+export const getClients = cache(
+  (): Promise<Result<ListedClient[] | null>> =>
+    fromShell<Result<ListedClient[] | null>>(
+      (shell) => ({ data: shell.clients, error: null }),
+      async () => {
+        const supabase = await createServerSupabase();
+        return supabase.from("clients").select("id, agency_id, name, timezone, pack_key, pack_version, status, tag_options, agencies!clients_agency_id_fkey(is_demo)").order("name");
+      },
+    ),
+);
 
 // The Deleted list of All clients (ruling EN100): the clients in Deleted of the agencies the user owns, newest first; none for anyone else.
 export const getDeletedClients = cache(async () => {
@@ -94,10 +159,16 @@ export const getDeletedClients = cache(async () => {
 });
 
 // Pack names for the sidebar, newest version first (so the first name seen for a key is the current one).
-export const getPackNames = cache(async () => {
-  const supabase = await createServerSupabase();
-  return supabase.from("packs").select("key, name").order("version", { ascending: false });
-});
+export const getPackNames = cache(
+  (): Promise<Result<{ key: string; name: string }[] | null>> =>
+    fromShell<Result<{ key: string; name: string }[] | null>>(
+      (shell) => ({ data: shell.packs, error: null }),
+      async () => {
+        const supabase = await createServerSupabase();
+        return supabase.from("packs").select("key, name").order("version", { ascending: false });
+      },
+    ),
+);
 
 // The engine's messages the timeline's text and email activities point at ({"message_id": n}, engine Task 21, EF20), read with the
 // member's own row-level security: by id, for the timeline to show the subject or the first words and the status. A message retention
