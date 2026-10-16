@@ -324,6 +324,15 @@ test.describe.serial("invoices", () => {
     await editor.getByLabel("Line 1: what it is").scrollIntoViewIfNeeded();
     await expect(editor.locator("[data-pinned-total]")).toHaveText("Total$313.70");
     await expect(editor.locator("[data-pinned-total]")).toBeInViewport();
+    // Task 92-5 fix round 1 (review M-6, WCAG 2.4.11): a field sitting under the pinned total is scrolled clear of it when it takes focus
+    const title = editor.getByLabel("Title", { exact: true });
+    await title.evaluate((field) => {
+      const dialog = field.closest("dialog")!;
+      dialog.scrollTop += field.getBoundingClientRect().bottom - (dialog.getBoundingClientRect().bottom - 10); // its bottom 10 px above the dialog's
+    });
+    await title.focus();
+    const [field, bar] = [(await title.boundingBox())!, (await editor.locator("[data-pinned-total]").boundingBox())!];
+    expect(field.y + field.height).toBeLessThanOrEqual(bar.y);
     await page.setViewportSize(size);
     await axe(page);
     await editor.getByRole("button", { name: "Save and send" }).click();

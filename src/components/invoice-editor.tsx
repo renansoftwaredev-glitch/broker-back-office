@@ -23,7 +23,8 @@ import { addDays, localDate } from "@/lib/time";
 // date, is paid in one payment or a split counted from the day it is accepted (never a repeat), and "Send as estimate" sends its link, where
 // the customer accepts or declines it. A funding client's estimate goes by email only.
 // Task 92-5 (C89, 34b review M-5): the heading names the customer (inside a modal over the contact page, the only check that it is the right
-// one); below the large layout the total also stays in view at the bottom while typing (the totals column sits under the whole form there).
+// one); below the large layout the total also stays in view at the bottom while typing (the totals column sits under the whole form there),
+// and the dialog's scroll padding keeps a focused field clear of it (fix round 1, review M-6, WCAG 2.4.11).
 
 export type EditorInvoice = {
   id: number;
@@ -224,7 +225,7 @@ export function InvoiceEditor({ clientId, contactId, contactName, opportunityId,
       ref={dialog}
       aria-labelledby="invoice-editor-title"
       onClose={() => onClose()}
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[min(64rem,calc(100%-2rem))] max-w-none overflow-y-auto overscroll-contain rounded-xl border bg-card p-0 text-card-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)] max-sm:h-dvh max-sm:max-h-none max-sm:w-full max-sm:rounded-none max-sm:border-0"
+      className="m-auto max-h-[calc(100dvh-2rem)] w-[min(64rem,calc(100%-2rem))] max-w-none overflow-y-auto overscroll-contain max-lg:[scroll-padding-bottom:4.5rem] rounded-xl border bg-card p-0 text-card-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)] max-sm:h-dvh max-sm:max-h-none max-sm:w-full max-sm:rounded-none max-sm:border-0"
     >
       <form ref={formRef} method="post" onSubmit={onSubmit} noValidate>
         <div className="flex items-start justify-between gap-4 border-b px-5 py-4">
