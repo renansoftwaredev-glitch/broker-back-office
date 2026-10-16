@@ -1,6 +1,6 @@
 {
   "key": "membership",
-  "version": 11,
+  "version": 12,
   "name": "Membership business",
   "archetype": "membership",
   "pipelines": [
@@ -211,13 +211,13 @@
             ],
             "else": []
           },
-          {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
           {
             "id": "n_review01",
             "type": "action",
             "kind": "send_sms",
             "purpose": "marketing",
             "params": {
+              "tag_when_sent": "review_requested",
               "body": "Hi {{contact.first_name}}, thanks for choosing {{business.name}}! Would you share how it went? {{review.link}} Anything not right? Reply and we will call. Reply STOP to opt out.",
               "email_fallback": {
                 "subject": "How did we do, {{contact.first_name}}?",
@@ -369,13 +369,13 @@
             ],
             "else": []
           },
-          {"id": "n_wbtag001", "type": "action", "kind": "add_tag", "params": {"tag": "win_back_sent"}},
           {
             "id": "n_wbmail01",
             "type": "action",
             "kind": "send_email",
             "purpose": "marketing",
             "params": {
+              "tag_when_sent": "win_back_sent",
               "subject": "We miss you at {{business.name}}",
               "body": "Hi {{contact.first_name}},\n\nIt has been a while since your last visit to {{business.name}}, and we would love to see you again. If something got in the way, reply and tell us; we will help where we can.\n\nTo come back, reply to this email or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
             },

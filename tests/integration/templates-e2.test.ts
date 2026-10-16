@@ -579,6 +579,45 @@ test("review request (visit pack): a reply during the wait marks nothing, and th
   expect(await tagsOf()).toEqual(["review_requested"]);
 });
 
+// Task 92-8 (EN245 a, Task 100 re-review 3 R3-m1): the ask sets its tag only as it goes. Held for a closed day at the ask itself, a reply
+// ends the run with nothing sent and nothing marked, so the person can still be asked.
+test("review request (visit pack): a reply while the ask is held for a closed day marks nothing", async () => {
+  const c = await client("Held ask");
+  ok(await admin.from("locations").update({ address: "1 Main St, Chicago, IL 60601" }).eq("client_id", c).select("id"), "give the shop an address");
+  const ana = await contact(c);
+  ok(
+    await admin.from("consents").insert({ client_id: c, contact_id: ana, channel: "email", purpose: "marketing", status: "granted", source: "form", captured_at: iso(Date.now() - MINUTE) }).select("id"),
+    "record consent",
+  );
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("review_request", visit));
+  const email = fakeEmail();
+  const tagsOf = async () => ok(await admin.from("contacts").select("tags").eq("id", ana).single(), "read the tags").tags;
+  const ref = `in_${randomUUID().slice(0, 12)}`;
+  ok(await admin.from("invoices").insert({ client_id: c, contact_id: ana, provider: "stripe", provider_invoice_id: ref, kind: "invoice", status: "open", total_cents: 4_500, subtotal_cents: 4_500 }).select("id"), "an invoice");
+  ok(
+    await scopedDb(admin, c).rpc("payment_record", { p_event: { provider: "stripe", type: "succeeded", providerPaymentId: `pi_${randomUUID().slice(0, 12)}`, providerInvoiceId: ref, amountCents: 4_500, method: "card", occurredAt: new Date().toISOString() } }),
+    "pay it",
+  );
+  let at = minute(Date.now());
+  await tick({ now: () => at, providers: { email: email.sender } });
+  const run = await runOf(workflowId);
+  // the business is closed today: after the wait the ask is held at its own step, with no tag yet
+  const day = (offset: number) => new Date(Date.now() + offset * DAY).toISOString().slice(0, 10);
+  ok(await admin.from("client_closed_days").insert({ client_id: c, label: "Closed", starts_on: day(-1), ends_on: day(1) }).select("id"), "close the business");
+  await due(run.id);
+  at += 4 * DAY;
+  await tick({ now: () => at, providers: { email: email.sender } });
+  expect(await runOf(workflowId)).toMatchObject({ status: "active", node_id: "n_review01", error_code: "CLOSED_DAY" });
+  expect(await tagsOf()).toEqual([]);
+  // she answers while it is held: the run ends, nothing sent and nothing marked
+  expect((await owner.client.rpc("contact_mark_replied", { p_contact_id: ana })).error).toBeNull();
+  at += MINUTE;
+  await tick({ now: () => at, providers: { email: email.sender } });
+  expect(await runOf(workflowId)).toMatchObject({ status: "exited", error_code: "REPLIED" });
+  expect(await tagsOf()).toEqual([]);
+  expect(email.sent).toEqual([]);
+});
+
 // Fix round 3 (review R2-I1): a booking during the rebook wait is the goal: the run ends with no text and no tag, so a later visit can ask.
 test("book the next visit: a booking during the wait ends it with nothing sent and nothing marked", async () => {
   const c = await client("Rebooked visit");

@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(99);
+select plan(104);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -484,6 +484,24 @@ select lives_ok($$select engine_apply(e.client_id, e.id, pg_temp.lease(e.id), e.
   'the engine role applies a step');
 reset role;
 select is((select status from enrollments where id = (select r3 from fx)), 'completed', 'through the definer');
+
+-- ---------------------------------------------------------------- Task 92-8 (EN245 a): a message's tag goes on only as it goes
+
+reset role;
+alter table fx add column tg bigint;
+update fx set tg = pg_temp.run(pg_temp.wf('A', 'wtg'), k, 'contact', k, 'n_mail01');
+update messaging_settings set holds = '{}' where client_id = (select a from fx); -- the counsel hold set above
+-- a closed day holds the email: no tag
+insert into client_closed_days (client_id, label, starts_on, ends_on) select a, 'Closed', current_date - 1, current_date + 1 from fx;
+select is((engine_begin((select a from fx), (select tg from fx), pg_temp.lease((select tg from fx)), 'n_mail01', 1, 'gmail',
+          '{"channel":"email","purpose":"transactional","body":"Hi","tag":"asked_92"}') ->> 'reason'), 'CLOSED_DAY', 'a closed day holds the message');
+select is((select 'asked_92' = any (tags) from contacts where id = (select k from fx)), false, 'and adds no tag');
+select throws_ok($$select engine_begin((select a from fx), (select tg from fx), pg_temp.lease((select tg from fx)), 'n_mail01', 1, 'gmail',
+          '{"channel":"email","purpose":"transactional","body":"Hi","tag":"  "}')$$, '22023', null, 'a blank tag is refused');
+delete from client_closed_days where client_id = (select a from fx);
+select is((engine_begin((select a from fx), (select tg from fx), pg_temp.lease((select tg from fx)), 'n_mail01', 1, 'gmail',
+          '{"channel":"email","purpose":"transactional","body":"Hi","tag":"asked_92"}') ->> 'go'), 'true', 'open again, it goes');
+select is((select 'asked_92' = any (tags) from contacts where id = (select k from fx)), true, 'with the tag added as it goes');
 
 select * from finish();
 rollback;

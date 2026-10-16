@@ -3,7 +3,7 @@
 import { z } from "zod";
 import { DND_CHANNEL_WORDS, DND_CHANNELS } from "@/lib/contacts/dnd";
 import { CALC_OPS, CALC_TYPES, calcSentence } from "./calc";
-import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type DescribeNames, OPTION_WORDS, type TriggerSpec } from "./registry";
+import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type DescribeNames, OPTION_WORDS, type ParamField, type TriggerSpec } from "./registry";
 import { googleActions, googleCard, googleTriggers } from "@/lib/connectors/google/spec";
 import { ghlTextingCard } from "@/lib/connectors/ghl-sms/spec";
 import { resendCard } from "@/lib/connectors/resend/spec";
@@ -35,6 +35,15 @@ const text = (what: string, max: number) => filled(what, "Enter").max(max, `Use 
 // match: it is refused, not trimmed (EN20, EN21).
 const exact = (what: string, verb: "Enter" | "Choose") => filled(what, verb).refine((value) => value === value.trim(), `Remove the spaces around ${what.replace(/^an? /, "the ")}`);
 const tag = () => exact("a tag", "Enter").max(50, "Use 50 characters or fewer");
+// Task 92-8 (EN245 a): a message step can tag its contact when the message goes, never while it waits for quiet hours or a closed day
+// (engine_begin adds it as the gate lets the message go). The ask templates mark "asked" this way.
+const TAG_WHEN_SENT: ParamField = {
+  key: "tag_when_sent",
+  label: "Tag the contact when it goes (optional)",
+  input: "tag",
+  help: "Added only when the message goes out: a reply while it waits for quiet hours or a closed day leaves no tag.",
+};
+const taggedWhenSent = (tag: string | undefined) => (tag ? `, and tag the contact "${tag}" when it goes` : "");
 const key = (what: string) => exact(what, "Choose");
 const userId = z.guid("Choose a person"); // guid, not uuid: a fixture user like 1111…1111 is a real member id
 const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a time like 07:00");
@@ -124,7 +133,7 @@ const coreActions: ActionSpec[] = [
     connector: "core",
     group: "Messages",
     label: "Send email",
-    params: z.strictObject({ subject: text("a subject", 200), body: text("the message", 10_000), from_name: FROM_NAME.optional(), reply_to: REPLY_TO.optional() }),
+    params: z.strictObject({ subject: text("a subject", 200), body: text("the message", 10_000), from_name: FROM_NAME.optional(), reply_to: REPLY_TO.optional(), tag_when_sent: tag().optional() }),
     delivery: "at_most_once",
     sends: "email",
     needs: "email_provider",
@@ -141,8 +150,9 @@ const coreActions: ActionSpec[] = [
       },
       { key: "from_name", label: "From name", input: "text", help: "Leave it empty to use the workflow's from name." },
       { key: "reply_to", label: "Replies go to", input: "text", help: "Leave it empty to use the workflow's address for replies." },
+      TAG_WHEN_SENT,
     ],
-    describe: ({ subject }) => `Send the email "${clip(subject)}"`,
+    describe: ({ subject, tag_when_sent }) => `Send the email "${clip(subject)}"${taggedWhenSent(tag_when_sent)}`,
   }),
   defineAction({
     kind: "send_sms",
@@ -154,6 +164,7 @@ const coreActions: ActionSpec[] = [
     params: z.strictObject({
       body: text("the message", 1_600),
       email_fallback: z.strictObject({ subject: text("the email's subject", 200), body: text("the email's message", 10_000) }, "Enter the email's subject and message").optional(),
+      tag_when_sent: tag().optional(),
     }),
     delivery: "at_most_once",
     sends: "sms",
@@ -164,8 +175,10 @@ const coreActions: ActionSpec[] = [
       { key: "body", label: "Message", input: "textarea", help: placeholders },
       { key: "email_fallback.subject", label: "Email subject, when a text cannot go (optional)", input: "text", help: "Fill both email boxes to send an email when a text is not allowed, for example before texting is approved." },
       { key: "email_fallback.body", label: "Email message, when a text cannot go (optional)", input: "textarea", help: placeholders },
+      TAG_WHEN_SENT,
     ],
-    describe: ({ body, email_fallback }) => `Send the text "${clip(body)}"${email_fallback ? `, or the email "${clip(email_fallback.subject)}" when a text cannot go` : ""}`,
+    describe: ({ body, email_fallback, tag_when_sent }) =>
+      `Send the text "${clip(body)}"${email_fallback ? `, or the email "${clip(email_fallback.subject)}" when a text cannot go` : ""}${taggedWhenSent(tag_when_sent)}`,
   }),
   defineAction({
     kind: "internal_notice",

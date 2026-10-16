@@ -1,6 +1,6 @@
 {
   "key": "job-estimate",
-  "version": 12,
+  "version": 13,
   "name": "Job / estimate business",
   "archetype": "job-estimate",
   "pipelines": [
@@ -359,13 +359,13 @@
             ],
             "else": []
           },
-          {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
           {
             "id": "n_review01",
             "type": "action",
             "kind": "send_sms",
             "purpose": "marketing",
             "params": {
+              "tag_when_sent": "review_requested",
               "body": "Hi {{contact.first_name}}, thanks for choosing {{business.name}}! Would you share how it went? {{review.link}} Anything not right? Reply and we will call. Reply STOP to opt out.",
               "email_fallback": {
                 "subject": "How did we do, {{contact.first_name}}?",
@@ -423,13 +423,13 @@
             ],
             "else": []
           },
-          {"id": "n_reftag01", "type": "action", "kind": "add_tag", "params": {"tag": "referral_asked"}},
           {
             "id": "n_refer001",
             "type": "action",
             "kind": "send_sms",
             "purpose": "marketing",
             "params": {
+              "tag_when_sent": "referral_asked",
               "body": "Hi {{contact.first_name}}, thanks again for choosing {{business.name}}. If you know someone who needs work like yours, please pass along our number: {{business.phone}}. Reply STOP to opt out.",
               "email_fallback": {
                 "subject": "Know someone we could help?",
@@ -503,13 +503,13 @@
             ],
             "else": []
           },
-          {"id": "n_wbltag01", "type": "action", "kind": "add_tag", "params": {"tag": "win_back_asked"}},
           {
             "id": "n_wbl00001",
             "type": "action",
             "kind": "send_email",
             "purpose": "marketing",
             "params": {
+              "tag_when_sent": "win_back_asked",
               "subject": "Is your project still on your mind, {{contact.first_name}}?",
               "body": "Hi {{contact.first_name}},\n\nA while ago you looked at a project with {{business.name}} and decided not to go ahead then. If it is still on your mind, we would be glad to take another look with you; things may have changed since.\n\nReply to this email or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
             },

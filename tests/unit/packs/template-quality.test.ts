@@ -332,19 +332,23 @@ function problems(p: PackDefinition, key: string, raw: unknown, from: string): s
     const checked = nodes.flatMap((n) =>
       n.type === "if_else" ? n.branches.flatMap((b) => (b.nodes.some((x) => x.type === "exit") ? b.when.any.flatMap((s) => s.all).filter((c) => c.field === "contact.tags" && c.op === "contains").map((c) => String(c.value)) : [])) : [],
     );
-    const tagged = actions.filter((n) => n.kind === "add_tag").map((n) => textValue(n.params, "tag"));
+    // the tag an add_tag step sets, or the one a message sets when it goes (tag_when_sent, Task 92-8 EN245 a)
+    const setTag = (n: WorkflowNode) => (n.type !== "action" ? undefined : n.kind === "add_tag" ? textValue(n.params, "tag") : sends(n) ? textValue(n.params, "tag_when_sent") : undefined);
+    const tagged = actions.map(setTag);
     if (!checked.some((tag) => tagged.includes(tag))) add("Q15", "does not check and set a tag, so a person can be asked twice");
     // Fix round 3 (R2-I1), in this order: the asked check, "end their other runs" (a run per record), the waits and the checks after them,
-    // the tag, the message. The tag is set only as the message goes: set before a wait, a reply or a goal there would end the run with it
-    // set and nothing asked, and the person would never be asked. Two starts for one person are the "end their other runs" step's job.
-    const claim = nodes.findIndex((n) => n.type === "action" && n.kind === "add_tag" && checked.includes(textValue(n.params, "tag") ?? ""));
-    const claimTag = claim >= 0 ? (textValue((nodes[claim] as Action).params, "tag") ?? "") : "";
+    // the message that sets the tag as it goes. Task 92-8 (R3-m1): the first message sets it itself ("Tag the contact when it goes"), never
+    // a step of its own: a tag set before the message, even right before it, stays set when a reply or a goal ends the run while the message
+    // waits for a wait, quiet hours or a closed day, and the person is never asked. Two starts for one person are the "end their other
+    // runs" step's job.
+    const claim = nodes.findIndex((n) => checked.includes(setTag(n) ?? ""));
+    const claimTag = claim >= 0 ? (setTag(nodes[claim]!) ?? "") : "";
     const reads = (n: WorkflowNode) =>
       n.type === "if_else" && n.branches.some((b) => b.nodes.some((x) => x.type === "exit") && b.when.any.some((set) => set.all.some((c) => c.field === "contact.tags" && c.op === "contains" && c.value === claimTag)));
     const asked = nodes.findIndex(reads);
     const firstSend = nodes.findIndex((n) => n.type === "action" && sends(n));
-    if (claim >= 0 && !(asked >= 0 && asked < claim && claim < firstSend)) add("Q15", "does not check the asked tag first and set it before the message");
-    if (claim >= 0 && claim < firstSend && claim + 1 !== firstSend) add("Q15", "sets its asked tag before a wait or a check, so a reply or a goal there leaves it set with nothing asked");
+    if (claim >= 0 && !(asked >= 0 && asked < claim && claim <= firstSend)) add("Q15", "does not check the asked tag first and set it with the first message");
+    if (claim >= 0 && claim !== firstSend) add("Q15", "sets its asked tag in a step of its own, so a reply or a goal before the message goes leaves it set with nothing asked");
     // a run per record: two started together for one person both pass the check, so the first ends the other, after the check (ended first,
     // a second start would end the waiting run and stop at the check: nobody asked) and before any wait; after its wait it reads the tag
     // again (a run that started meanwhile may have asked)
@@ -409,28 +413,26 @@ function problems(p: PackDefinition, key: string, raw: unknown, from: string): s
   return out;
 }
 
-// Fix round 3 (R2-I1): Q15 fails the asked tag set before the wait, and set after the message, on the real review request.
-test("Q15 fails an asked tag set before the wait or after the message", () => {
+// Fix round 3 (R2-I1) and Task 92-8 (R3-m1): Q15 fails, on the real review request, the asked tag set by a step of its own (before the wait,
+// right before the message, or after it) instead of by the message as it goes.
+test("Q15 fails an asked tag set by a step of its own, before or after the message", () => {
   const p = packs.find((x) => x.key === "hvac")!;
   const raw = p.workflows!.review_request!.definition as WorkflowDefinition;
-  const moved = (to: (nodes: WorkflowNode[], tag: WorkflowNode) => WorkflowNode[]) => {
+  const sendAt = (nodes: WorkflowNode[]) => nodes.findIndex((n) => n.type === "action" && n.kind === "send_sms");
+  const ownStep = (place: (nodes: WorkflowNode[]) => number) => {
     const def = structuredClone(raw);
-    const at = def.nodes.findIndex((n) => n.type === "action" && n.kind === "add_tag");
-    const [tag] = def.nodes.splice(at, 1);
-    return { ...def, nodes: to(def.nodes, tag!) };
+    const send = def.nodes[sendAt(def.nodes)] as Action;
+    const tag = (send.params as { tag_when_sent?: string }).tag_when_sent!;
+    delete (send.params as { tag_when_sent?: string }).tag_when_sent;
+    def.nodes.splice(place(def.nodes), 0, { id: "n_tagged01", type: "action", kind: "add_tag", params: { tag } });
+    return def;
   };
   const q15 = (def: WorkflowDefinition) => problems(p, "review_request", def, "job-estimate").filter((line) => line.startsWith("Q15"));
   expect(q15(raw)).toEqual([]);
-  const beforeWait = moved((nodes, tag) => {
-    const split = nodes.findIndex((n) => n.type === "split");
-    return [...nodes.slice(0, split), tag, ...nodes.slice(split)];
-  });
-  expect(q15(beforeWait)).toContain("Q15: sets its asked tag before a wait or a check, so a reply or a goal there leaves it set with nothing asked");
-  const afterSend = moved((nodes, tag) => {
-    const send = nodes.findIndex((n) => n.type === "action" && n.kind === "send_sms");
-    return [...nodes.slice(0, send + 1), tag, ...nodes.slice(send + 1)];
-  });
-  expect(q15(afterSend)).toContain("Q15: does not check the asked tag first and set it before the message");
+  const OWN = "Q15: sets its asked tag in a step of its own, so a reply or a goal before the message goes leaves it set with nothing asked";
+  expect(q15(ownStep((nodes) => nodes.findIndex((n) => n.type === "split")))).toContain(OWN);
+  expect(q15(ownStep(sendAt))).toContain(OWN);
+  expect(q15(ownStep((nodes) => sendAt(nodes) + 1))).toContain("Q15: does not check the asked tag first and set it with the first message");
 });
 
 // Q21, across a pack: a pack that reminds before a renewal also gives annual plans a notice 30 or more days ahead

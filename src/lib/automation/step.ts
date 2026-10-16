@@ -1271,7 +1271,9 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   // where the sent text has the link; the text sent is still `out` (never messages.body)
   const payLink = ctx.statusOnly ? rendered.payLink?.trim() : null;
   const stored = (text: string | undefined) => (payLink && text ? text.replaceAll(payLink, "[payment link]") : text);
-  const send = { channel, purpose, content_class: node.content_class, send_anyway: node.send_anyway ?? false, subject: stored(out.subject), body: stored(out.body) };
+  // Task 92-8 (EN245 a): the step's "tag when it goes", which engine_begin adds only as the gate lets the message go (its email fallback too)
+  const tag = (node.params as { tag_when_sent?: unknown }).tag_when_sent;
+  const send = { channel, purpose, content_class: node.content_class, send_anyway: node.send_anyway ?? false, subject: stored(out.subject), body: stored(out.body), ...(typeof tag === "string" && { tag }) };
   const begun = await begin(ctx, node, spec, provider ?? "demo", send, channel);
   if (!begun) return;
   if ("existing" in begun) return resumeStep(ctx, node, spec, (await stepAt(ctx))!);
