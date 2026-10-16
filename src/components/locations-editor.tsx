@@ -8,9 +8,9 @@ import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { upsertLocation } from "@/lib/actions/settings";
-import { formatPhone } from "@/lib/contacts/phone";
 
-export type LocationRow = { id: number; name: string; address: string | null; phone: string | null; timezone: string | null };
+// `phone` comes formatted from the server page ("(212) 456-7890"): the phone library stays out of the browser's bundle (Task 99).
+export type LocationRow = { id: number; name: string; address: string | null; phone: string; timezone: string | null };
 type Zones = { clientTimeZone: string; timeZones: string[] };
 
 // Adds a location, or (with `location`) edits one. A location with no time zone of its own uses the client's.
@@ -51,7 +51,7 @@ function LocationForm({ clientId, clientTimeZone, timeZones, location }: Zones &
         id={id("phone")}
         type="tel"
         autoComplete="off"
-        defaultValue={location?.phone ? formatPhone(location.phone) : ""}
+        defaultValue={location?.phone ?? ""}
         error={fieldErrors.phone}
       />
       <SelectField label="Time zone" id={id("timezone")} defaultValue={location?.timezone ?? ""} error={fieldErrors.timezone}>
@@ -83,7 +83,7 @@ export function LocationsEditor({ clientId, locations, readOnly, ...zones }: Zon
               <Details
                 items={[
                   ["Address", location.address],
-                  ["Phone", formatPhone(location.phone)],
+                  ["Phone", location.phone],
                   ["Time zone", location.timezone ?? `${zones.clientTimeZone} (the client's)`],
                 ]}
               />

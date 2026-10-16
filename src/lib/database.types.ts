@@ -3155,6 +3155,9 @@ isOneToOne: false
 "client_restore":
 { Args: { "p_client_id": number }; Returns: undefined
                            },
+"clients_with_contacts":
+{ Args: { "p_client_ids": (number)[] }; Returns: number[]
+                           },
 "commission_clawback":
 { Args: { "p_cents": number,"p_commission_id": number,"p_on": string,"p_reason": string }; Returns: undefined
                            },

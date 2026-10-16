@@ -9,19 +9,18 @@ import { createServerSupabase } from "@/lib/supabase/server";
 type Supabase = Awaited<ReturnType<typeof createServerSupabase>>;
 
 // The Getting started facts of every client at once (Task 98-1 fix I-2, carry C33), through the member's row-level security: one query per
-// fact with .in("client_id", ids) (locations, sending settings, connections, switched-on workflows). "Has a contact" has no batched form
-// without SQL (PostgREST returns rows, not a count per client, and a contacts list would hit the 1,000-row cap), so it is one existence
-// probe per client (limit 1, run together). Null when any read fails: the header then leaves the count out rather than fail the page.
-// ponytail: one small query per client for contacts; a SQL count per client when an agency has hundreds of clients.
+// fact with .in("client_id", ids) (locations, sending settings, connections, switched-on workflows), and which clients have a contact in
+// one call (clients_with_contacts, Task 99: it was one probe per client). Null when any read fails: the header then leaves the count out
+// rather than fail the page.
 async function loadSetup(supabase: Supabase, ids: number[]): Promise<{ rows: SetupRows } | null> {
   if (ids.length === 0) return { rows: { locations: [], settings: [], connections: [], enabled: [], withContacts: new Set() } };
   try {
-    const [locations, settings, connections, enabled, ...contacts] = await Promise.all([
+    const [locations, settings, connections, enabled, contacts] = await Promise.all([
       supabase.from("locations").select("client_id, id, phone, address").in("client_id", ids),
       supabase.from("messaging_settings").select("client_id, email_provider, sms_provider").in("client_id", ids),
       supabase.from("connections").select("client_id, provider, status, scopes").in("client_id", ids),
       supabase.from("workflows").select("client_id").in("client_id", ids).eq("enabled", true).is("deleted_at", null),
-      ...ids.map((id) => supabase.from("contacts").select("id").eq("client_id", id).limit(1)),
+      supabase.rpc("clients_with_contacts", { p_client_ids: ids }),
     ]);
     return {
       rows: {
@@ -29,7 +28,7 @@ async function loadSetup(supabase: Supabase, ids: number[]): Promise<{ rows: Set
         settings: rows(settings, "load the sending settings"),
         connections: rows(connections, "load the connections"),
         enabled: rows(enabled, "load the switched-on workflows"),
-        withContacts: new Set(ids.filter((_, i) => rows(contacts[i]!, "look for a contact").length > 0)),
+        withContacts: new Set(rows(contacts, "look for contacts")),
       },
     };
   } catch (error) {

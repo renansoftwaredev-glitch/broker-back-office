@@ -1,4 +1,5 @@
 import { LocationsEditor } from "@/components/locations-editor";
+import { formatPhone } from "@/lib/contacts/phone";
 import { canManageBilling, getClient, getMemberRoles, parseId, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
 
@@ -19,7 +20,7 @@ export default async function LocationsSettingsPage({ params }: PageProps<"/clie
       clientId={clientId}
       clientTimeZone={client.timezone}
       timeZones={timeZones}
-      locations={rows(locations, "load the locations")}
+      locations={rows(locations, "load the locations").map((location) => ({ ...location, phone: formatPhone(location.phone) }))}
       readOnly={!canManageBilling(roles, client.agency_id)} // staff: the database refuses their settings writes
     />
   );

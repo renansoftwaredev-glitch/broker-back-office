@@ -335,20 +335,18 @@ export function builderAi(statusOnly: boolean, status: unknown): BuilderAi {
 // The builder: the draft as stored with the updated_at the next save must name, the versions, the step counts of the last 30 days, the
 // choices its fields offer, and for owners and admins how many live runs sit on an older version. A workflow of another client, one
 // in the trash or one that does not exist is a 404.
+// Task 99: everything that needs only the ids is read with the workflow itself (one round), then what needs the workflow (its live
+// version, the split counts and the runs on an older version) together.
 export async function loadWorkflow(clientId: number, workflowId: number) {
   const supabase = await createServerSupabase();
-  const workflow =
-    row(
-      await supabase
-        .from("workflows")
-        .select("id, name, draft, updated_at, enabled, current_version_id, trigger_kinds")
-        .eq("client_id", clientId)
-        .eq("id", workflowId)
-        .is("deleted_at", null)
-        .maybeSingle(),
-      "load the workflow",
-    ) ?? notFound();
-  const [client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team, workflowRows, listRows, templateRows, liveRow, agencyOwn, aiRow] = await Promise.all([
+  const [workflowRow, client, powers, versionRows, countRows, facts, pipelineRows, stageRows, fieldRows, team, workflowRows, listRows, templateRows, agencyOwn, aiRow] = await Promise.all([
+    supabase
+      .from("workflows")
+      .select("id, name, draft, updated_at, enabled, current_version_id, trigger_kinds")
+      .eq("client_id", clientId)
+      .eq("id", workflowId)
+      .is("deleted_at", null)
+      .maybeSingle(),
     getClient(clientId),
     getClientPowers(clientId),
     supabase.from("workflow_versions").select("id, version, published_at").eq("client_id", clientId).eq("workflow_id", workflowId).order("version", { ascending: false }),
@@ -361,23 +359,28 @@ export async function loadWorkflow(clientId: number, workflowId: number) {
     supabase.from("workflows").select("id, key, name, enabled, trigger_kinds").eq("client_id", clientId).is("deleted_at", null).neq("id", workflowId).order("name").order("id"),
     supabase.from("segments").select("id, name").eq("client_id", clientId).order("name").order("id"),
     supabase.from("signing_templates").select("id, name").eq("client_id", clientId).is("archived_at", null).order("name").order("id"),
-    // the live version's definition: the header says "with changes not published" while the draft differs from it (Task 95e)
-    workflow.current_version_id === null
-      ? null
-      : supabase.from("workflow_versions").select("definition").eq("client_id", clientId).eq("id", workflow.current_version_id).maybeSingle(),
     isAgencyOwnClient(supabase, clientId),
     supabase.rpc("ai_status", { p_client_id: clientId }),
   ]);
+  const workflow = row(workflowRow, "load the workflow") ?? notFound();
   const versions = rows(versionRows, "load the versions");
   const stages = rows(stageRows, "load the stages");
   // each split of the draft: the runs per path id (the card shows them beside the shares)
   const draft = draftOf(workflow.draft);
   const splitIds = draft ? walkNodes(draft).flatMap(({ node }) => (node.type === "split" ? [node.id] : [])) : [];
-  const splits = Object.fromEntries(await Promise.all(splitIds.map(async (id) => [id, await splitCounts(workflowId, id)] as const)));
   const current = versions.find((v) => v.id === workflow.current_version_id) ?? null;
-  // a preview count only (nothing moves); staff may not move runs, so they are not asked
-  const olderRuns =
-    powers.admin && current && versions.length > 1 ? (row(await supabase.rpc("workflow_move_runs", { p_workflow_id: workflowId, p_apply: false }), "count the running contacts") ?? 0) : 0;
+  const [liveRow, splitRows, olderRuns] = await Promise.all([
+    // the live version's definition: the header says "with changes not published" while the draft differs from it (Task 95e)
+    workflow.current_version_id === null
+      ? null
+      : supabase.from("workflow_versions").select("definition").eq("client_id", clientId).eq("id", workflow.current_version_id).maybeSingle(),
+    Promise.all(splitIds.map(async (id) => [id, await splitCounts(workflowId, id)] as const)),
+    // a preview count only (nothing moves); staff may not move runs, so they are not asked
+    powers.admin && current && versions.length > 1
+      ? supabase.rpc("workflow_move_runs", { p_workflow_id: workflowId, p_apply: false }).then((result) => row(result, "count the running contacts") ?? 0)
+      : 0,
+  ]);
+  const splits = Object.fromEntries(splitRows);
   const live = liveRow ? (row(liveRow, "load the live version")?.definition ?? null) : null;
   const options: BuilderOptions = {
     pipelines: rows(pipelineRows, "load the pipelines").map((p) => ({ key: p.key, name: p.name, stages: stages.filter((s) => s.pipeline_id === p.id).map(({ key, name }) => ({ key, name })) })),

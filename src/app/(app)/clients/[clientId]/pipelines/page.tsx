@@ -53,9 +53,13 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
   // Every tab link names its pipeline (?pipeline=<id>), so that board is read beside the pipeline list; it is used only when the id is one
   // of this client's pipelines, else the board is read after the list as before.
   const wanted = positiveInt(param(query.pipeline));
-  const [pipelineRows, early] = await Promise.all([
+  // The team (who owns each deal) and the deal fields need no pipeline: they are read with the list too.
+  const [pipelineRows, early, team, fieldRows] = await Promise.all([
     supabase.from("pipelines").select("id, name").eq("client_id", clientId).order("position").order("id"),
     wanted === null ? null : board(wanted),
+    getClientTeam(clientId),
+    // the deal fields New deal asks for (Task 98-2d)
+    supabase.from("field_definitions").select("key, label, type, options, required").match({ client_id: clientId, object: "opportunity" }).order("position"),
   ]);
   const pipelines = rows(pipelineRows, "load the pipelines");
   const pipeline = pipelines.find((p) => p.id === wanted) ?? pipelines[0];
@@ -68,12 +72,7 @@ export default async function PipelinesPage({ params, searchParams }: PageProps<
     );
   }
 
-  const [[stageRows, dealRows], team, fieldRows] = await Promise.all([
-    early && pipeline.id === wanted ? early : board(pipeline.id),
-    getClientTeam(clientId),
-    // the deal fields New deal asks for (Task 98-2d)
-    supabase.from("field_definitions").select("key, label, type, options, required").match({ client_id: clientId, object: "opportunity" }).order("position"),
-  ]);
+  const [stageRows, dealRows] = early && pipeline.id === wanted ? early : await board(pipeline.id);
   const stages = rows(stageRows, "load the stages");
   const found = rows(dealRows, "load the opportunities");
   // the owner by email from the client's team (Task 86); one who has left the client is named as such
