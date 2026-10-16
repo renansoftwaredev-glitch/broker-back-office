@@ -407,3 +407,25 @@ test("two coupons saved on one draft at once: the send keeps only the use of the
   expect(await send(saved.data.id)).toMatchObject({ ok: true });
   expect(ok(await admin.from("coupon_redemptions").select("coupon_id").eq("invoice_id", saved.data.id), "read the uses")).toEqual([{ coupon_id: one }]);
 });
+
+// Task 92-5 fix round 2 (re-review R-1): the claim is one send at a time. Another tab's send claims the draft (or marks it as sent) between
+// this send's read and its claim: this send changes nothing, sends nothing and says so.
+test("two sends of one draft at once: the second finds it claimed (or marked as sent) and sends nothing", async () => {
+  const c = await client("Two sends");
+  const ana = await contact(c);
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  const changed = { ok: false, error: "This invoice changed meanwhile. Reload the page and try again." };
+
+  const claimed = await draft(c, ana);
+  savedMeanwhile(() => void superuserQuery(`update public.invoices set provider_tried_at = now() where id = ${claimed} returning id`));
+  expect(await sendInvoice({ invoice_id: claimed, channel: "email", request_id: randomUUID() })).toEqual(changed);
+  expect(await row(claimed)).toMatchObject({ status: "draft", sent_at: null, provider_tried_at: expect.any(String) }); // the other send's
+
+  const marked = await draft(c, ana);
+  savedMeanwhile(() => void superuserQuery(`update public.invoices set status = 'open', sent_at = now() where id = ${marked} returning id`));
+  expect(await sendInvoice({ invoice_id: marked, channel: "email", request_id: randomUUID() })).toEqual(changed);
+  expect(await row(marked)).toMatchObject({ status: "open", provider_tried_at: null });
+
+  expect(email.sent).toEqual([]);
+});
