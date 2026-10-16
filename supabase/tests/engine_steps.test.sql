@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(113);
+select plan(114);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -488,13 +488,14 @@ select is((select status from enrollments where id = (select r3 from fx)), 'comp
 -- ---------------------------------------------------------------- Task 92-8 (EN245 a; fix round 1: I-1, M-1, M-5): a message's tag
 
 reset role;
-alter table fx add column tg bigint, add column tf bigint, add column t49 bigint, add column t50 bigint, add column k49 bigint, add column k50 bigint;
+alter table fx add column tg bigint, add column tf bigint, add column tu bigint, add column t49 bigint, add column t50 bigint, add column k49 bigint, add column k50 bigint;
 insert into contacts (client_id, first_name, email, tags)
   select f.a, v.n, v.n || '@example.test', array(select 'tag_' || i from generate_series(1, v.t) i) from fx f cross join (values ('k49', 49), ('k50', 50)) v (n, t);
 insert into consents (client_id, contact_id, channel, purpose, status)
   select client_id, id, 'email', 'transactional', 'granted' from contacts where first_name in ('k49', 'k50');
 update fx set k49 = (select id from contacts where first_name = 'k49'), k50 = (select id from contacts where first_name = 'k50');
 update fx set tg = pg_temp.run(pg_temp.wf('A', 'wtg'), k, 'contact', k, 'n_mail01'), tf = pg_temp.run(pg_temp.wf('A', 'wtf'), k, 'contact', k, 'n_mail01'),
+              tu = pg_temp.run(pg_temp.wf('A', 'wtu'), k, 'contact', k, 'n_mail01'),
               t49 = pg_temp.run(pg_temp.wf('A', 'wt49'), k49, 'contact', k49, 'n_mail01'), t50 = pg_temp.run(pg_temp.wf('A', 'wt50'), k50, 'contact', k50, 'n_mail01');
 update messaging_settings set holds = '{}' where client_id = (select a from fx); -- the counsel hold set above
 create function pg_temp.mail(p_run bigint, p_send text) returns jsonb language sql as $$
@@ -531,6 +532,11 @@ select pg_temp.keep('tf', pg_temp.mail((select tf from fx), '{"channel":"email",
 select engine_finish(e.client_id, e.id, e.locked_until, (pg_temp.kept('tf') ->> 'step_run_id')::bigint, 'failed', null, 'GMAIL_REFUSED', null)
   from enrollments e where e.id = (select tf from fx);
 select is(pg_temp.tagged((select k from fx), 'asked_fail'), false, 'a message the provider refused adds no tag (M-1)');
+-- a lost outcome may have gone, so it counts as asked (EN45b; R1-m1)
+select pg_temp.keep('tu', pg_temp.mail((select tu from fx), '{"channel":"email","purpose":"transactional","body":"Hi","tag":"asked_unknown"}'));
+select engine_finish(e.client_id, e.id, e.locked_until, (pg_temp.kept('tu') ->> 'step_run_id')::bigint, 'unknown', null, 'GMAIL_TIMEOUT', null)
+  from enrollments e where e.id = (select tu from fx);
+select is(pg_temp.tagged((select k from fx), 'asked_unknown'), true, 'a message whose outcome is unknown still adds its tag (R1-m1)');
 -- I-1: room for the tag. 49 tags: it goes and is tagged; 50 without it: held, nothing sent
 select pg_temp.keep('t49', pg_temp.mail((select t49 from fx), '{"channel":"email","purpose":"transactional","body":"Hi","tag":"asked_92"}'));
 select engine_finish(e.client_id, e.id, e.locked_until, (pg_temp.kept('t49') ->> 'step_run_id')::bigint, 'done', 'p-2', null, null)
