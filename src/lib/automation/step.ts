@@ -21,7 +21,7 @@ import { issueInvoiceLink } from "@/lib/payments/invoice-link";
 import { ESTIMATE_TEXTS, RETRY_TEXTS } from "@/lib/payments/spec";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, DAY_MS, localDate, wallClockToIso } from "@/lib/time";
-import { AiError, type AiFacts, type AiKind, aiBlocked, runAiStep } from "@/lib/ai/step";
+import { AiError, type AiFacts, type AiKind, aiBlocked, aiConfigured, runAiStep } from "@/lib/ai/step";
 import { actionSpec, type AiInputKey, aiLabels, aiTag } from "./catalog";
 import { appointmentOpen, invoiceOpen, loadAppointment, loadAppointmentById, loadFacts, loadInvoice, loadInvoiceById, matchesWhen, type RunAppointment } from "./conditions";
 import { clientCopyProblem, contentCheck } from "./content";
@@ -101,7 +101,7 @@ function sqlState(error: unknown): string | undefined {
 /** What goes in a log for a failure: a code, never a message (a message can quote a contact, a phone number or a token). */
 export function failureCode(error: unknown): string {
   if (error instanceof ProviderError) return error.code;
-  if (error instanceof DbError) return `DB_${error.code ?? "unknown"}`;
+  if (error instanceof DbError) return `DB_${error.code ?? "UNKNOWN"}`; // Task 92 C02: a code (^[A-Z0-9_]+$) even with none
   const database = error instanceof Error ? /\(database error (\w+)\)/.exec(error.message)?.[1] : undefined;
   return database ? `DB_${database}` : "UNEXPECTED";
 }
@@ -978,6 +978,8 @@ async function runAi(ctx: StepContext, node: ActionNode, spec: ActionSpec, param
   else {
     // EN217: a plan's AI tier counts each call against the plan's written replies, taken under a row lock before the call; at the limit
     // nothing is called. Stripe's add-on alone and the agency's own client are held by the dollar cap only (their plan has no count).
+    // Task 92 C84: with no key (and no client handed in) nothing can be called, so no written reply is taken for it.
+    if (!aiConfigured(ctx.providers.ai)) return fail(ctx, node, spec, "AI_NOT_CONFIGURED");
     if (facts!.plan_counts) {
       const taken = await ctx.db.rpc("usage_take", { p_metric: "ai_messages", p_qty: 1, p_always: false });
       if (taken.error) throw new DbError("count the written replies", taken.error.code);

@@ -38,6 +38,10 @@ export const EVENT_BATCH = 50;
 export const REMINDER_BATCH = 20; // signing reminders claimed per tick [A]
 export const CLIENT_MESSAGE_BATCH = 10; // funding and credit-repair client messages claimed per tick (Task 72)
 const CLIENT_MESSAGE_TRIES = 5; // [A] claims of one message that end with no outcome before it becomes the staff task
+const CLIENT_MESSAGE_MS = 1_000; // the budget one client message is given [A]: a tick claims no more than its time left allows (Task 92 C18)
+// Task 92 C18 (T72 review m6): the share of the budget the main loop leaves for the jobs after it (client messages, signing reminders, bulk
+// sends, repeating invoices), so a loop that always finds work never starves them; a loop that ends early leaves them all the rest [A]
+const AFTER_LOOP_SHARE = 0.25;
 const REMINDER_MS = 1_000; // the budget one reminder is given [A]: a tick claims no more than its time left allows
 export const BULK_BATCH = 20; // bulk-send items claimed per tick [A] (Task 87)
 const BULK_MS = 1_000; // the budget one bulk-send item is given [A]
@@ -181,7 +185,8 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     else if (done.data === false) log.error("engine: a poll's lease ran out", { code: "STALE", ...ids });
   }
 
-  while (Date.now() < deadline) {
+  const loopEnd = deadline - Math.floor(budgetMs * AFTER_LOOP_SHARE);
+  while (Date.now() < loopEnd) {
     const { data: round, error: matchError } = await admin.rpc("engine_match_round", { p_limit: EVENT_BATCH });
     if (matchError) throw dbError("match events", matchError);
     const { started: matched, read } = round as { started: number[]; read: number };
@@ -210,11 +215,14 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
   // Funding and credit-repair client messages (Task 72): the due ones claimed across clients (a 120 s lease each), then each sent through
   // its client's own scoped client (connectors/client-messages.ts). A send that stops before its outcome is recorded keeps its lease and is
   // tried again (message_begin answers a request already made, so nothing goes twice); after CLIENT_MESSAGE_TRIES it becomes the staff
-  // task. Logs are codes and ids.
+  // task. Only as many are claimed as the time left allows (Task 92 C18: a claim counts a try, so a row claimed and then skipped would give
+  // up early). Logs are codes and ids.
   async function clientMessages() {
+    const limit = Math.min(CLIENT_MESSAGE_BATCH, Math.floor((deadline - Date.now()) / CLIENT_MESSAGE_MS));
+    if (limit < 1) return;
     let due: Tables<"client_messages">[];
     try {
-      due = await rows(admin.rpc("engine_claim_client_messages", { p_limit: CLIENT_MESSAGE_BATCH }), "claim the client messages");
+      due = await rows(admin.rpc("engine_claim_client_messages", { p_limit: limit }), "claim the client messages");
     } catch (error) {
       return log.error("engine: client messages could not be claimed", { code: failureCode(error) });
     }

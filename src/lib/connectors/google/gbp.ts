@@ -60,7 +60,8 @@ export function gbpError(status: number, body: unknown): string | null {
   return null;
 }
 
-const codeOf = (error: unknown) => (error instanceof ProviderError ? error.code : error instanceof DbError ? `DB_${error.code ?? "unknown"}` : "UNEXPECTED");
+// Task 92 C02 (T31b M3): a database error with no code is DB_UNKNOWN, which passes the code check, never "Google did not answer"
+const codeOf = (error: unknown) => (error instanceof ProviderError ? error.code : error instanceof DbError ? `DB_${error.code ?? "UNKNOWN"}` : "UNEXPECTED");
 
 // The client's Google connection with the Business Profile permission, and an access token for it (both wait for the owner: 401).
 async function accessToken(db: ScopedDb): Promise<string> {

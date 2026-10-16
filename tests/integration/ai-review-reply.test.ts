@@ -215,6 +215,17 @@ test("written replies at the plan's limit stop the step into on_fail, with nothi
   expect(await usageOf(c)).toEqual([]);
 });
 
+// Task 92 C84 (T33 re-review m2): with no key and no client handed in, nothing can be called, so no written reply is taken for it
+test("with no AI key the step fails AI_NOT_CONFIGURED before a written reply is taken", async () => {
+  const c = await reviewsClient("No key");
+  await onStarter(c);
+  const { workflowId } = await publishWorkflow(fx, { id: c }, reviewReply());
+  await newReview(c, undefined as unknown as Anthropic);
+  expect(await failedLines(workflowId)).toEqual(["AI_NOT_CONFIGURED"]);
+  expect(await repliesUsed(c)).toBe(0);
+  expect(await usageOf(c)).toEqual([]);
+});
+
 test("a client without the AI add-on, and a funding client, call nothing", async () => {
   const plain = await reviewsClient("No add-on");
   const { workflowId } = await publishWorkflow(fx, { id: plain }, reviewReply());

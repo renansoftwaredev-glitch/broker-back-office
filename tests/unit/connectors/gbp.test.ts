@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { classify, ProviderError } from "@/lib/automation/errors";
-import { gbpError, mapReview, replyProblem } from "@/lib/connectors/google/gbp";
-import { locationNote, ratingWords } from "@/lib/connectors/google/spec";
+import { gbpError, mapReview, pollReviews, replyProblem } from "@/lib/connectors/google/gbp";
+import { GOOGLE_SCOPES, locationNote, ratingWords } from "@/lib/connectors/google/spec";
 
 // Google Business Profile reviews (engine Task 31): Google's review as a row (task-31-verify.md rows 15-18), its error shapes before
 // approval (rows 39-41, EN173) and the reply's length in bytes (row 20).
@@ -102,4 +102,27 @@ test("the words a member reads", () => {
   expect(locationNote("GBP_HTTP_500")).toBe("Google did not answer the last check. It tries again within 30 minutes.");
   expect(locationNote("DB_P0001")).toBe("The last check's reviews could not be saved. It tries again within 30 minutes."); // Task 31b
   expect(locationNote(null)).toBeNull();
+});
+
+// Task 92 C02 (T31b review M3): a database error with no code is the location's note DB_UNKNOWN, never "Google did not answer"
+// (UNEXPECTED), so locationNote words it as the database's
+test("a database error with no code is noted DB_UNKNOWN", async () => {
+  const saved: Record<string, unknown>[] = [];
+  const chain = (result: unknown) => {
+    const builder: Record<string, unknown> = {};
+    for (const method of ["eq", "lte", "order", "limit", "maybeSingle"]) builder[method] = () => builder;
+    builder.then = (resolve: (value: unknown) => unknown) => resolve(result);
+    return builder;
+  };
+  const db = {
+    select: (table: string) =>
+      chain(table === "review_locations" ? { data: [{ id: 5, location_ref: `${LOCATION}`, poll_cursor: null, full_read_at: null }], error: null } : { data: null, error: {} }),
+    update: (_table: string, row: Record<string, unknown>) => {
+      saved.push(row);
+      return chain({ error: null });
+    },
+  };
+  const connection = { id: 1, client_id: 7, scopes: [GOOGLE_SCOPES.gbp] };
+  await pollReviews({ db, connection, now: Date.now(), deadline: Date.now() + 10_000 } as unknown as Parameters<typeof pollReviews>[0]);
+  expect(saved).toEqual([expect.objectContaining({ note_code: "DB_UNKNOWN" })]);
 });

@@ -7,7 +7,7 @@ import type { Database, Tables } from "@/lib/database.types";
 vi.mock("@/lib/connectors/client-messages", () => ({ sendClientMessage: vi.fn() }));
 
 import { DbError } from "@/lib/automation/errors";
-import { runEngine } from "@/lib/automation/run";
+import { CLIENT_MESSAGE_BATCH, runEngine } from "@/lib/automation/run";
 
 const LOCK = "2026-10-14T06:00:00.123456+00:00";
 const row = (attempts: number): Tables<"client_messages"> => ({
@@ -43,6 +43,29 @@ test("a send that keeps stopping is tried again, and on its 5th claim becomes th
 
   const fifth = fakeAdmin(row(5));
   await runEngine({ admin: fifth.admin, log: quiet });
-  // DB_unknown would fail reason_code's check: UNEXPECTED instead
-  expect(done(fifth.rpcs)).toEqual([{ p_client_id: 7, p_id: 9, p_lock: LOCK, p_status: "task", p_message_id: null, p_reason: "UNEXPECTED" }]);
+  // a database error with no code is DB_UNKNOWN (Task 92 C02), which reason_code's check takes
+  expect(done(fifth.rpcs)).toEqual([{ p_client_id: 7, p_id: 9, p_lock: LOCK, p_status: "task", p_message_id: null, p_reason: "DB_UNKNOWN" }]);
+});
+
+// Task 92 C18 (T72 review m6): a main loop that always claims a run leaves a share of the budget, so the client messages still get their
+// turn, and only as many are claimed as the time left allows (a claim counts a try). The clock moves a second per round.
+test("a busy tick still claims client messages, no more than its time left allows", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const { admin, rpcs } = fakeAdmin(row(0));
+    const busy = admin.rpc.bind(admin);
+    (admin as unknown as { rpc: unknown }).rpc = async (name: string, args: Record<string, unknown>) => {
+      if (name !== "engine_claim") return busy(name as never, args as never);
+      rpcs.push({ name, args });
+      vi.setSystemTime(Date.now() + 1_000);
+      return { data: [{ id: 1, client_id: 7, version_id: 1 }], error: null };
+    };
+    await runEngine({ admin, log: quiet });
+    const claims = rpcs.filter((r) => r.name === "engine_claim_client_messages").map((r) => r.args.p_limit as number);
+    expect(claims).toHaveLength(1);
+    expect(claims[0]).toBeGreaterThan(0);
+    expect(claims[0]).toBeLessThan(CLIENT_MESSAGE_BATCH);
+  } finally {
+    vi.useRealTimers();
+  }
 });

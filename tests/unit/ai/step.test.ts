@@ -150,7 +150,8 @@ describe("fix round 1", () => {
   it("amounts in words and other currencies fail with AI_AMOUNT (M4); stars and hours do not", async () => {
     for (const text of ["It was 500 dollars well spent", "Only USD 500", "€500 off", "£20 refund", "about 40 bucks", "$ 15"])
       expect(await code(runAiStep({ kind: "draft", input: {}, guardrails: [], client: fake({ text: JSON.stringify({ text }) }).client })), text).toBe("AI_AMOUNT");
-    for (const text of ["Thanks for the 5 stars!", "We fixed it in 2 hours.", "A dollar sign alone: no amount"])
+    // Task 92 C85 (T33 re-review m3): "pounds" is a weight; "£" and "GBP" still catch the money
+    for (const text of ["Thanks for the 5 stars!", "We fixed it in 2 hours.", "A dollar sign alone: no amount", "She lost 10 pounds on the program", "A 40 pound bag of mulch"])
       expect((await runAiStep({ kind: "draft", input: {}, guardrails: [], client: fake({ text: JSON.stringify({ text }) }).client })).output, text).toBe(text);
   });
 
