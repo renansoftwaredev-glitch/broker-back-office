@@ -1148,7 +1148,8 @@ async function providerFailed(ctx: StepContext, node: ActionNode, spec: ActionSp
       return;
     case "auth": {
       // the connection needs the owner: it shows as invalid (or loses the one permission that failed, carry 8b), and the step waits up to
-      // 72 h for a reconnect (engine_connection_restored)
+      // 72 h for a reconnect (engine_connection_restored). The 72 h count from the step's first failure (first_failed_at), so a rate limit or
+      // a transient failure on this step before (Task 92 C114: a 429 starts it too) leaves less time to reconnect (review M-3).
       const { error: updateError } = await connectionFailed(ctx.db, provider, code);
       if (updateError) throw new DbError("mark the connection invalid", updateError.code);
       const deadline = (ms(run.first_failed_at) ?? ctx.now) + AUTH_WAIT_MS;
@@ -1271,7 +1272,8 @@ async function sendMessage(ctx: StepContext, node: ActionNode, spec: ActionSpec,
   // where the sent text has the link; the text sent is still `out` (never messages.body)
   const payLink = ctx.statusOnly ? rendered.payLink?.trim() : null;
   const stored = (text: string | undefined) => (payLink && text ? text.replaceAll(payLink, "[payment link]") : text);
-  // Task 92-8 (EN245 a): the step's "tag when it goes", which engine_begin adds only as the gate lets the message go (its email fallback too)
+  // Task 92-8 (EN245 a; fix round 1, M-1): the step's "tag when it goes": engine_begin holds the message when the contact has no room for it
+  // (TAGS_FULL) and keeps it on the step row; engine_finish adds it once the outcome is done or unknown (its email fallback too)
   const tag = (node.params as { tag_when_sent?: unknown }).tag_when_sent;
   const send = { channel, purpose, content_class: node.content_class, send_anyway: node.send_anyway ?? false, subject: stored(out.subject), body: stored(out.body), ...(typeof tag === "string" && { tag }) };
   const begun = await begin(ctx, node, spec, provider ?? "demo", send, channel);
@@ -1365,6 +1367,7 @@ async function gateDecision(ctx: StepContext, node: ActionNode, spec: ActionSpec
   if (decision.decision === "hold" && !(reason === "GATE_ERROR" && ctx.run.error_code === "GATE_ERROR")) {
     const waiting = await hold(ctx, decision.until ?? iso(ctx.now + GATE_ERROR_HOLD_MS), reason);
     if (waiting && reason === "ZONE_NEEDED") await zoneTask(ctx);
+    if (waiting && reason === "TAGS_FULL") await tagsTask(ctx);
     return;
   }
   // the line says what follows, so the run log reads "Blocked: no SMS consent → task created" (Task 14)
@@ -1374,6 +1377,20 @@ async function gateDecision(ctx: StepContext, node: ActionNode, spec: ActionSpec
   if (toEmail) return sendMessage(ctx, node, spec, "email", fallback, null);
   if (goesOn) return void (await apply(ctx, NONE, { node_id: nextNodeId(ctx.def, node.id) }));
   return fail(ctx, node, spec, reason, {}, { noted: true, channel });
+}
+
+// Task 92-8 fix round 1 (review I-1): one task per contact, however often its messages wait for room for their "tag when it goes".
+async function tagsTask(ctx: StepContext) {
+  const contactId = ctx.run.contact_id;
+  if (contactId === null) return;
+  const { data, error } = await ctx.db.select("contacts", "first_name, last_name").eq("id", contactId).maybeSingle();
+  if (error) throw new DbError("read the contact", error.code);
+  const row = data as { first_name: string | null; last_name: string | null } | null;
+  const name = [row?.first_name?.trim(), row?.last_name?.trim()].filter(Boolean).join(" ") || "This contact";
+  // masked and cut: tasks refuse a sensitive number (CR020), and a title is at most 200 characters
+  const title = stripSensitive(`${name} has 50 tags, the most a contact can hold. Remove one so this message can go.`).text.slice(0, 200);
+  const { error: taskError } = await ctx.db.upsert("tasks", { contact_id: contactId, title, due_at: iso(ctx.now), engine_key: `tags_full:${contactId}` }, { onConflict: "client_id,engine_key", ignoreDuplicates: true });
+  if (taskError) throw new DbError("make the tags task", taskError.code);
 }
 
 // One task per contact, however often its texts wait for a zone (Task 5: ZONE_NEEDED holds with a task).

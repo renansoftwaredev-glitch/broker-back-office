@@ -107,7 +107,11 @@ export function publishErrors(def: WorkflowDefinition, fields?: { object: string
     if (!GOAL_EVENTS.includes(goal.on)) add(null, "UNKNOWN_EVENT", `The goal "${goal.on}" waits for an event that does not exist.`);
     if ("go_to" in goal.then && !order.has(goal.then.go_to)) add(null, "GOTO_TARGET", `The goal "${goal.on}" goes to a step that does not exist.`);
     else if ("go_to" in goal.then && timeoutSteps && !inApprovalTimeout(def, goal.then.go_to))
-      add(null, "APPROVAL_TIMEOUT_JOINS", `The goal "${goal.on}" goes to a step a timed-out approval's steps cannot go back to: it could take a run there unapproved.`);
+      add(
+        null,
+        "APPROVAL_TIMEOUT_JOINS",
+        `The goal "${goal.on}" could take a run out of a timed-out approval's steps to steps it was to approve. Choose a step inside that approval's timeout steps, or end the run.`,
+      );
     else if ("go_to" in goal.then && replyIndex !== undefined && missedCallOnly && order.get(goal.then.go_to)! <= replyIndex) add(null, "CALL_TRIGGER_SMS", LOOPS_REPLY);
   }
 

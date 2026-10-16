@@ -2561,14 +2561,14 @@ isOneToOne: false
                   ]
                 },"step_runs": {
                   Row: {
-                    "attempt": number,"client_id": number,"created_at": string,"enrollment_id": number,"error_code": string | null,"id": number,"lease_until": string | null,"message_id": number | null,"node_id": string,"provider": string | null,"provider_ref": string | null,"status": string,"updated_at": string,"visit_no": number
+                    "attempt": number,"client_id": number,"created_at": string,"enrollment_id": number,"error_code": string | null,"id": number,"lease_until": string | null,"message_id": number | null,"node_id": string,"provider": string | null,"provider_ref": string | null,"status": string,"tag_when_sent": string | null,"updated_at": string,"visit_no": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "attempt"?: number,"client_id": number,"created_at"?: string,"enrollment_id": number,"error_code"?: string | null,"id"?: never,"lease_until"?: string | null,"message_id"?: number | null,"node_id": string,"provider"?: string | null,"provider_ref"?: string | null,"status": string,"updated_at"?: string,"visit_no": number
+                    "attempt"?: number,"client_id": number,"created_at"?: string,"enrollment_id": number,"error_code"?: string | null,"id"?: never,"lease_until"?: string | null,"message_id"?: number | null,"node_id": string,"provider"?: string | null,"provider_ref"?: string | null,"status": string,"tag_when_sent"?: string | null,"updated_at"?: string,"visit_no": number
                   }
                   Update: {
-                    "attempt"?: number,"client_id"?: number,"created_at"?: string,"enrollment_id"?: number,"error_code"?: string | null,"id"?: never,"lease_until"?: string | null,"message_id"?: number | null,"node_id"?: string,"provider"?: string | null,"provider_ref"?: string | null,"status"?: string,"updated_at"?: string,"visit_no"?: number
+                    "attempt"?: number,"client_id"?: number,"created_at"?: string,"enrollment_id"?: number,"error_code"?: string | null,"id"?: never,"lease_until"?: string | null,"message_id"?: number | null,"node_id"?: string,"provider"?: string | null,"provider_ref"?: string | null,"status"?: string,"tag_when_sent"?: string | null,"updated_at"?: string,"visit_no"?: number
                   }
                   Relationships: [
                     {

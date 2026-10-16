@@ -127,6 +127,7 @@ const once = <K, V>(cache: Map<K, Promise<V>>, key: K, load: () => Promise<V>): 
 export async function runEngine(deps: EngineDeps): Promise<{ events: number; started: number; steps: number; stalled: number }> {
   const { admin, now = Date.now, random = Math.random, budgetMs = ENGINE_BUDGET_MS, providers = {}, post = safePost, log = console, alertEmails } = deps;
   const deadline = Date.now() + budgetMs; // wall time, whatever `now` says
+  const loopEnd = deadline - Math.floor(budgetMs * AFTER_LOOP_SHARE); // where the main loop and its polls stop (Task 92 C18)
   const clients = new Map<number, Promise<ReadClient>>(); // read once per client per tick
   const versions = new Map<number, Promise<Version | null>>(); // parsed once per version per tick
   const totals = { events: 0, started: 0, steps: 0, stalled: 0 };
@@ -162,7 +163,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     try {
       // the client's name, read only by a poll that needs it (an inbound text's opt-out confirmation names the business, Task 70)
       const clientName = async () => (await once(clients, connection.client_id, () => readClient(admin, db, connection.client_id))).name;
-      if (spec) cursor = (await spec.run({ db, connection, now: now(), providers, deadline, clientName })).cursor;
+      if (spec) cursor = (await spec.run({ db, connection, now: now(), providers, deadline: loopEnd, clientName })).cursor;
     } catch (error) {
       const failed = failureCode(error);
       code = /^[A-Z0-9_]{1,64}$/.test(failed) ? failed : "UNEXPECTED";
@@ -185,14 +186,16 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
     else if (done.data === false) log.error("engine: a poll's lease ran out", { code: "STALE", ...ids });
   }
 
-  const loopEnd = deadline - Math.floor(budgetMs * AFTER_LOOP_SHARE);
+  // ponytail: the after-loop jobs that find nothing to do leave the rest of the tick idle (review M-2); going back to the loop would need
+  // its own share for the alerts and results emails after it
   while (Date.now() < loopEnd) {
     const { data: round, error: matchError } = await admin.rpc("engine_match_round", { p_limit: EVENT_BATCH });
     if (matchError) throw dbError("match events", matchError);
     const { started: matched, read } = round as { started: number[]; read: number };
     const fired = await rows(admin.rpc("engine_fire_schedules", { p_limit: 10 }), "fire schedules");
-    // due polls, while enough of the budget is left for one to finish (never in the kick's short budget)
-    const polled = deadline - Date.now() > POLL_MIN_BUDGET_MS ? await rows(admin.rpc("engine_claim_polls", { p_limit: POLL_BATCH }), "claim polls") : [];
+    // due polls, while enough of the loop's time is left for one to finish (never in the kick's short budget); a poll stops at the loop's
+    // end too, so it never takes the after-loop jobs' share (Task 92-8 fix round 1, review M-2)
+    const polled = loopEnd - Date.now() > POLL_MIN_BUDGET_MS ? await rows(admin.rpc("engine_claim_polls", { p_limit: POLL_BATCH }), "claim polls") : [];
     await Promise.all(polled.map(poll));
     const claimed = await rows(admin.rpc("engine_claim", { p_limit: CLAIM_BATCH }), "claim runs");
     totals.events += matched.length;

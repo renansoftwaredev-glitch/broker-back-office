@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(104);
+select plan(113);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -485,23 +485,63 @@ select lives_ok($$select engine_apply(e.client_id, e.id, pg_temp.lease(e.id), e.
 reset role;
 select is((select status from enrollments where id = (select r3 from fx)), 'completed', 'through the definer');
 
--- ---------------------------------------------------------------- Task 92-8 (EN245 a): a message's tag goes on only as it goes
+-- ---------------------------------------------------------------- Task 92-8 (EN245 a; fix round 1: I-1, M-1, M-5): a message's tag
 
 reset role;
-alter table fx add column tg bigint;
-update fx set tg = pg_temp.run(pg_temp.wf('A', 'wtg'), k, 'contact', k, 'n_mail01');
+alter table fx add column tg bigint, add column tf bigint, add column t49 bigint, add column t50 bigint, add column k49 bigint, add column k50 bigint;
+insert into contacts (client_id, first_name, email, tags)
+  select f.a, v.n, v.n || '@example.test', array(select 'tag_' || i from generate_series(1, v.t) i) from fx f cross join (values ('k49', 49), ('k50', 50)) v (n, t);
+insert into consents (client_id, contact_id, channel, purpose, status)
+  select client_id, id, 'email', 'transactional', 'granted' from contacts where first_name in ('k49', 'k50');
+update fx set k49 = (select id from contacts where first_name = 'k49'), k50 = (select id from contacts where first_name = 'k50');
+update fx set tg = pg_temp.run(pg_temp.wf('A', 'wtg'), k, 'contact', k, 'n_mail01'), tf = pg_temp.run(pg_temp.wf('A', 'wtf'), k, 'contact', k, 'n_mail01'),
+              t49 = pg_temp.run(pg_temp.wf('A', 'wt49'), k49, 'contact', k49, 'n_mail01'), t50 = pg_temp.run(pg_temp.wf('A', 'wt50'), k50, 'contact', k50, 'n_mail01');
 update messaging_settings set holds = '{}' where client_id = (select a from fx); -- the counsel hold set above
--- a closed day holds the email: no tag
+create function pg_temp.mail(p_run bigint, p_send text) returns jsonb language sql as $$
+  select engine_begin(e.client_id, e.id, pg_temp.lease(e.id), 'n_mail01', 1, 'gmail', p_send::jsonb) from enrollments e where e.id = p_run;
+$$;
+create function pg_temp.tagged(p_contact bigint, p_tag text) returns boolean language sql as $$
+  select p_tag = any (tags) from contacts where id = p_contact;
+$$;
+-- a hold (a closed day) and refusals: nothing tagged
 insert into client_closed_days (client_id, label, starts_on, ends_on) select a, 'Closed', current_date - 1, current_date + 1 from fx;
-select is((engine_begin((select a from fx), (select tg from fx), pg_temp.lease((select tg from fx)), 'n_mail01', 1, 'gmail',
-          '{"channel":"email","purpose":"transactional","body":"Hi","tag":"asked_92"}') ->> 'reason'), 'CLOSED_DAY', 'a closed day holds the message');
-select is((select 'asked_92' = any (tags) from contacts where id = (select k from fx)), false, 'and adds no tag');
-select throws_ok($$select engine_begin((select a from fx), (select tg from fx), pg_temp.lease((select tg from fx)), 'n_mail01', 1, 'gmail',
-          '{"channel":"email","purpose":"transactional","body":"Hi","tag":"  "}')$$, '22023', null, 'a blank tag is refused');
+select is(pg_temp.mail((select tg from fx), '{"channel":"email","purpose":"transactional","body":"Hi","tag":"asked_92"}') ->> 'reason', 'CLOSED_DAY',
+  'a closed day holds the message');
+select is(pg_temp.tagged((select k from fx), 'asked_92'), false, 'and adds no tag');
+select throws_ok($$select pg_temp.mail((select tg from fx), '{"channel":"email","purpose":"transactional","body":"Hi","tag":"  "}')$$, '22023', null,
+  'a blank tag is refused');
+select throws_ok($$select pg_temp.mail((select tg from fx), '{"channel":"email","purpose":"internal","body":"Hi","to_user_ids":["11111111-1111-1111-1111-111111111111"],"tag":"asked_92"}')$$,
+  '22023', null, 'a staff notice cannot tag (M-5)');
 delete from client_closed_days where client_id = (select a from fx);
-select is((engine_begin((select a from fx), (select tg from fx), pg_temp.lease((select tg from fx)), 'n_mail01', 1, 'gmail',
-          '{"channel":"email","purpose":"transactional","body":"Hi","tag":"asked_92"}') ->> 'go'), 'true', 'open again, it goes');
-select is((select 'asked_92' = any (tags) from contacts where id = (select k from fx)), true, 'with the tag added as it goes');
+select is(pg_temp.mail((select sn from fx), '{"channel":"email","purpose":"transactional","body":"Hi","tag":"asked_92"}') ->> 'reason', 'NO_EMAIL',
+  'a gate block sends nothing (M-5)');
+select is(pg_temp.tagged((select kn from fx), 'asked_92'), false, 'and tags nothing');
+-- it goes: the tag rides on the step row and is added when the outcome is recorded (M-1), with the run as the tag event's cause (M-5)
+select pg_temp.keep('tg', pg_temp.mail((select tg from fx), '{"channel":"email","purpose":"transactional","body":"Hi","tag":"asked_92"}'));
+select is((select row(x.tag_when_sent, pg_temp.tagged(f.k, 'asked_92'))::text from step_runs x, fx f where x.id = (pg_temp.kept('tg') ->> 'step_run_id')::bigint),
+  '(asked_92,f)', 'once the gate lets it go the step row keeps the tag, and the contact has none yet');
+select ok(engine_finish(e.client_id, e.id, e.locked_until, (pg_temp.kept('tg') ->> 'step_run_id')::bigint, 'done', 'p-1', null, null), 'the provider took it')
+  from enrollments e where e.id = (select tg from fx);
+select is(pg_temp.tagged((select k from fx), 'asked_92'), true, 'and the tag is added');
+select is((select array_agg(caused_by_enrollment_id) from private.automation_events
+           where kind = 'contact.tag_added' and contact_id = (select k from fx) and payload #>> '{match,tag}' = 'asked_92'), array[(select tg from fx)],
+  'its event names the run as its cause');
+-- a refused send adds none
+select pg_temp.keep('tf', pg_temp.mail((select tf from fx), '{"channel":"email","purpose":"transactional","body":"Hi","tag":"asked_fail"}'));
+select engine_finish(e.client_id, e.id, e.locked_until, (pg_temp.kept('tf') ->> 'step_run_id')::bigint, 'failed', null, 'GMAIL_REFUSED', null)
+  from enrollments e where e.id = (select tf from fx);
+select is(pg_temp.tagged((select k from fx), 'asked_fail'), false, 'a message the provider refused adds no tag (M-1)');
+-- I-1: room for the tag. 49 tags: it goes and is tagged; 50 without it: held, nothing sent
+select pg_temp.keep('t49', pg_temp.mail((select t49 from fx), '{"channel":"email","purpose":"transactional","body":"Hi","tag":"asked_92"}'));
+select engine_finish(e.client_id, e.id, e.locked_until, (pg_temp.kept('t49') ->> 'step_run_id')::bigint, 'done', 'p-2', null, null)
+  from enrollments e where e.id = (select t49 from fx);
+select is((select row(pg_temp.kept('t49') ->> 'go', pg_temp.tagged(k49, 'asked_92'), (select cardinality(tags) from contacts where id = k49))::text from fx),
+  '(true,t,50)', 'a contact with 49 tags gets the message and the tag');
+select is(pg_temp.mail((select t50 from fx), '{"channel":"email","purpose":"transactional","body":"Hi","tag":"asked_92"}') - 'until',
+  '{"go": false, "reason": "TAGS_FULL", "decision": "hold", "fallback": "task"}'::jsonb, 'a contact with 50 tags is held (TAGS_FULL, a task)');
+select is((select row((select count(*) from step_runs where enrollment_id = f.t50), (select count(*) from messages where contact_id = f.k50),
+                      pg_temp.tagged(f.k50, 'asked_92'))::text from fx f),
+  '(0,0,f)', 'and nothing is begun, sent or tagged');
 
 select * from finish();
 rollback;

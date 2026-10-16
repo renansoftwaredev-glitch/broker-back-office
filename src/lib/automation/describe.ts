@@ -37,6 +37,7 @@ export const REASON_TEXT: Record<string, string> = {
   CAP_SMS: "the daily limit of texts",
   CAP_CHASE: "one payment reminder a day",
   ZONE_NEEDED: "their time zone is unknown",
+  TAGS_FULL: "the contact has 50 tags, the most a contact can hold", // Task 92-8 fix round 1 (I-1): "tag when it goes" has no room
   COUNSEL_HOLD: "messages for this client are paused",
   TEXT_BACK_BLOCKED: "after a call, only the missed-call reply can text",
   SMS_PROVIDER_NOT_ALLOWED: "this client's texts go only through its GoHighLevel account",

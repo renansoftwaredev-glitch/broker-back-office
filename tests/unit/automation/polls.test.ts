@@ -152,3 +152,25 @@ test("the signing reminders claimed fit the tick's budget", async () => {
   expect(held).toBeLessThanOrEqual(3);
   expect(full.rpcs.find((r) => r.name === "signing_held_due")!.args.p_limit).toBe(20);
 });
+
+// Task 92-8 fix round 1 (review M-2): a poll stops where the main loop stops, so it never takes the after-loop jobs' share of the tick
+test("a poll is given the main loop's end, a quarter of the budget before the tick's", async () => {
+  let given = 0;
+  spec = { provider: "google", everyMs: 60_000, run: async ({ deadline, connection: c }) => ((given = deadline), { cursor: c.poll_cursor }) };
+  POLLS.push(spec);
+  const { admin } = fakeAdmin();
+  const start = Date.now();
+  await runEngine({ admin, budgetMs: 40_000, log: quiet });
+  expect(given).toBeGreaterThanOrEqual(start + 30_000);
+  expect(given).toBeLessThanOrEqual(Date.now() + 30_000);
+  expect(given).toBeLessThan(start + 40_000 - 9_000);
+});
+
+// and no poll is claimed that could not finish before the loop's end (12 s tick: 9 s of loop, less than POLL_MIN_BUDGET_MS)
+test("no poll is claimed when the loop's time left is under a poll's minimum", async () => {
+  spec = { provider: "google", everyMs: 60_000, run: async ({ connection: c }) => ({ cursor: c.poll_cursor }) };
+  POLLS.push(spec);
+  const { admin, rpcs } = fakeAdmin();
+  await runEngine({ admin, budgetMs: 12_000, log: quiet });
+  expect(rpcs.map((r) => r.name)).not.toContain("engine_claim_polls");
+});

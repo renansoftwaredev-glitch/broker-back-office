@@ -1546,3 +1546,21 @@ describe("email, links and staff notices (Task 21)", () => {
     }
   });
 });
+
+// Task 92-8 fix round 1 (review I-1): a message whose "tag when it goes" has no room (the contact has 50 tags) is held, and staff get one
+// task per contact saying so; the tag rides to engine_begin with the message
+test("a message held because the contact's tags are full holds TAGS_FULL and makes the tags task", async () => {
+  const db = stub({ engine_begin: () => ({ data: { go: false, decision: "hold", reason: "TAGS_FULL", until: "2026-10-13 15:00:00+00", fallback: "task", first_sms: false } }) });
+  const upserts: { table: string; row: Record<string, unknown> }[] = [];
+  (db.db as unknown as { upsert: unknown }).upsert = async (table: string, row: Record<string, unknown>) => {
+    upserts.push({ table, row });
+    return { error: null };
+  };
+  const ask: WorkflowNode = { id: "n_ask00001", type: "action", kind: "send_email", params: { subject: "Hi", body: "Thanks", tag_when_sent: "review_requested" }, purpose: "transactional" };
+  await runStep(context(db.db, [ask]));
+  expect(db.call("engine_begin")).toMatchObject({ p_send: { tag: "review_requested" } });
+  expect(db.call("engine_hold")).toMatchObject({ p_reason: "TAGS_FULL", p_until: "2026-10-13 15:00:00+00" });
+  expect(upserts).toEqual([
+    { table: "tasks", row: { contact_id: 21, title: "Ana has 50 tags, the most a contact can hold. Remove one so this message can go.", due_at: iso(NOW), engine_key: "tags_full:21" } },
+  ]);
+});
