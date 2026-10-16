@@ -1,6 +1,6 @@
 {
   "key": "b2b",
-  "version": 9,
+  "version": 10,
   "name": "B2B services and coaching",
   "archetype": "b2b",
   "pipelines": [
@@ -59,7 +59,7 @@
     { "object": "opportunity", "key": "monthly_recurring_revenue", "label": "Monthly recurring revenue", "type": "money", "required": false },
     { "object": "opportunity", "key": "deposit_paid", "label": "Deposit / setup fee paid", "type": "boolean", "required": false }
   ],
-  "tags": ["lead", "prospect", "client", "past_client", "referral_partner", "outbound_prospect", "webinar_attendee", "do_not_contact", "web_lead", "review_requested", "long_term_nurture"],
+  "tags": ["lead", "prospect", "client", "past_client", "referral_partner", "outbound_prospect", "webinar_attendee", "do_not_contact", "web_lead", "review_requested", "long_term_nurture", "review_sent"],
   "segments": [
     { "key": "new_leads_7d", "name": "New in the last 7 days", "filter": { "all": [{ "field": "created_at", "op": "newer_than_days", "value": 7 }] } },
     { "key": "referred_leads", "name": "Referred leads", "filter": { "all": [{ "field": "custom.referral_source", "op": "not_empty" }] } },
@@ -141,6 +141,8 @@
             ],
             "else": []
           },
+          {"id": "n_onerun01", "type": "action", "kind": "workflow.remove", "params": {"from": "other_runs"}},
+          {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
           {
             "id": "n_when0001",
             "type": "split",
@@ -159,7 +161,19 @@
               }
             ]
           },
-          {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
+          {
+            "id": "n_sent0001",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "Sent already",
+                "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "review_sent"}]}]},
+                "nodes": [{"id": "n_sent000x", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
+          {"id": "n_sent000t", "type": "action", "kind": "add_tag", "params": {"tag": "review_sent"}},
           {
             "id": "n_review01",
             "type": "action",
@@ -184,7 +198,7 @@
               "subject": "A quick review for {{business.name}}?",
               "body": "Hi {{contact.first_name}},\n\nIf you have not had a chance yet, a short review of {{business.name}} helps other people decide: {{review.link}}\n\nIf anything was not right, reply to this email and the owner will get back to you.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {"mode": "task"}
+            "on_fail": {"mode": "continue"}
           }
         ]
       }
@@ -204,9 +218,9 @@
             "purpose": "marketing",
             "params": {
               "subject": "Staying in touch, {{contact.first_name}}",
-              "body": "Hi {{contact.first_name}},\n\nThank you for your interest in {{business.name}}. The timing was not right yet, so we will check in about once a month with something useful. Reply any time if you would like to talk.\n\n{{business.name}}\n{{business.address}}"
+              "body": "Hi {{contact.first_name}},\n\nThank you for your interest in {{business.name}}. The timing was not right yet, so we will check in about once a month. Reply any time if you would like to talk.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {"mode": "task"}
+            "on_fail": {"mode": "continue"}
           },
           {"id": "n_nurw0030", "type": "wait", "wait": {"kind": "duration", "minutes": 43200}, "max_days": 30},
           {
@@ -218,7 +232,7 @@
               "subject": "A question worth asking",
               "body": "Hi {{contact.first_name}},\n\nA question worth a minute: what would make the next 90 days a success for you? If you have an answer, reply; we are glad to think it through with you.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {"mode": "task"}
+            "on_fail": {"mode": "continue"}
           },
           {"id": "n_nurw0060", "type": "wait", "wait": {"kind": "duration", "minutes": 43200}, "max_days": 30},
           {
@@ -230,7 +244,7 @@
               "subject": "Still on your list?",
               "body": "Hi {{contact.first_name}},\n\nIs this still on your list for this year? If your plans changed, reply \"not now\" and we will stop writing. If it is, a short call is the easiest way to see whether we fit.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {"mode": "task"}
+            "on_fail": {"mode": "continue"}
           },
           {"id": "n_nurw0090", "type": "wait", "wait": {"kind": "duration", "minutes": 43200}, "max_days": 30},
           {
@@ -242,11 +256,11 @@
               "subject": "Planning the next quarter?",
               "body": "Hi {{contact.first_name}},\n\nA quick note from {{business.name}}: if the next quarter is on your mind, we are glad to help you plan it. Reply with a good time to talk.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {"mode": "task"}
+            "on_fail": {"mode": "continue"}
           },
-          {"id": "n_nurw0150", "type": "wait", "wait": {"kind": "duration", "minutes": 86400}, "max_days": 60},
+          {"id": "n_nurw0120", "type": "wait", "wait": {"kind": "duration", "minutes": 43200}, "max_days": 30},
           {
-            "id": "n_nur00150",
+            "id": "n_nur00120",
             "type": "action",
             "kind": "send_email",
             "purpose": "marketing",
@@ -254,19 +268,19 @@
               "subject": "Checking in, {{contact.first_name}}",
               "body": "Hi {{contact.first_name}},\n\nChecking in to see how things are going. If anything has changed and you would like to talk, reply with a good time, or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {"mode": "task"}
+            "on_fail": {"mode": "continue"}
           },
-          {"id": "n_nurw0180", "type": "wait", "wait": {"kind": "duration", "minutes": 43200}, "max_days": 30},
+          {"id": "n_nurw0150", "type": "wait", "wait": {"kind": "duration", "minutes": 43200}, "max_days": 30},
           {
-            "id": "n_nur00180",
+            "id": "n_nur00150",
             "type": "action",
             "kind": "send_email",
             "purpose": "marketing",
             "params": {
-              "subject": "Should we keep in touch?",
-              "body": "Hi {{contact.first_name}},\n\nWe have been writing about once a month. If you would like to keep hearing from us, reply \"keep in touch\". If we do not hear from you, this is our last note for now.\n\n{{business.name}}\n{{business.address}}"
+              "subject": "Our last note for now",
+              "body": "Hi {{contact.first_name}},\n\nWe have been writing about once a month. If you would like to talk, or to hear from us again later, reply any time. If we do not hear from you, this is our last note for now.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {"mode": "task"}
+            "on_fail": {"mode": "continue"}
           },
           {
             "id": "n_nurend01",

@@ -91,12 +91,61 @@ test("a contact's run reads its most recently updated deal, open or closed", asy
   );
   const facts = (subject_type: "contact" | "opportunity", subject_id: number) => loadFacts(admin, { client_id: c.id, contact_id: ana, subject_type, subject_id, trigger_id: null }, Date.now(), "America/Chicago");
   // the lost deal was updated last
-  expect((await facts("contact", ana)).deal).toEqual({ pipeline_key: "sales", stage_key: "new", stage_kind: "open", status: "lost", value_cents: 1000, created_at: expect.any(String), custom: {} });
+  expect((await facts("contact", ana)).deal).toEqual({ pipeline_key: "sales", stage_key: "new", stage_kind: "open", first_stage: true, status: "lost", value_cents: 1000, created_at: expect.any(String), custom: {} });
   // a deal's own run reads that deal, whatever else its contact has
   expect((await facts("opportunity", older!.id)).deal).toMatchObject({ value_cents: 900000 });
   // a contact with no deal has none
   ok(await admin.from("opportunities").delete().eq("contact_id", ana).select("id"), "delete the deals");
   expect((await facts("contact", ana)).deal).toBeNull();
+});
+
+// Task 100 fix round 1 (I2): "Deal in its first stage" is whether the deal sits in its pipeline's first open stage (lowest position, then id),
+// where a new deal is placed; moved on, it no longer holds.
+test("a deal is in its first stage until it moves on", async () => {
+  const c = await client("First stages");
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c.id, key: "sales", name: "Sales" }).select("id").single(), "make a pipeline");
+  const stages = ok(
+    await admin
+      .from("pipeline_stages")
+      .insert([
+        { client_id: c.id, pipeline_id: pipeline.id, key: "lost", name: "Lost", position: 0, kind: "lost" },
+        { client_id: c.id, pipeline_id: pipeline.id, key: "contacted", name: "Contacted", position: 2, kind: "open" },
+        { client_id: c.id, pipeline_id: pipeline.id, key: "new_lead", name: "New lead", position: 1, kind: "open" },
+      ])
+      .select("id, key"),
+    "make the stages",
+  );
+  const stage = (key: string) => stages.find((s) => s.key === key)!.id;
+  const ana = await contact(c.id);
+  const deal = ok(await admin.from("opportunities").insert({ client_id: c.id, pipeline_id: pipeline.id, stage_id: stage("new_lead"), contact_id: ana, name: "Deal" }).select("id").single(), "make a deal");
+  const facts = () => loadFacts(admin, { client_id: c.id, contact_id: ana, subject_type: "contact", subject_id: ana, trigger_id: null }, Date.now(), "America/Chicago");
+  const moved: BranchWhen = { any: [{ all: [{ field: "deal.first_stage", op: "eq", value: "false" }] }] };
+  expect((await facts()).deal).toMatchObject({ stage_key: "new_lead", first_stage: true });
+  expect(matchesWhen(moved, await facts())).toBe(false);
+  ok(await admin.from("opportunities").update({ stage_id: stage("contacted") }).eq("id", deal.id).select("id"), "move the deal");
+  expect((await facts()).deal).toMatchObject({ stage_key: "contacted", first_stage: false });
+  expect(matchesWhen(moved, await facts())).toBe(true);
+});
+
+// Task 100 fix round 1 (I5): "Agreed to calls" is the contact's newest call (voice) consent, granted; Do not disturb on calls overrides it.
+test("a contact agreed to calls when their newest call consent is granted and calls are not on Do not disturb", async () => {
+  const c = await client("Call consent");
+  const ana = await contact(c.id);
+  const all = () => loadFacts(admin, { client_id: c.id, contact_id: ana, subject_type: "contact", subject_id: ana, trigger_id: null }, Date.now(), "America/Chicago");
+  const facts = async () => (await all()).contact;
+  const consent = (status: string, minutesAgo: number, channel = "voice") =>
+    ({ client_id: c.id, contact_id: ana, channel, purpose: "marketing", status, source: "form", captured_at: new Date(Date.now() - minutesAgo * 60_000).toISOString() });
+  expect(await facts()).toMatchObject({ call_consent: false }); // none recorded
+  ok(await admin.from("consents").insert([consent("granted", 30, "sms")]).select("id"), "record a text consent");
+  expect(await facts()).toMatchObject({ call_consent: false }); // a text consent is not a call consent
+  ok(await admin.from("consents").insert([consent("granted", 20)]).select("id"), "record a call consent");
+  expect(await facts()).toMatchObject({ call_consent: true });
+  expect(matchesWhen({ any: [{ all: [{ field: "contact.call_consent", op: "eq", value: "true" }] }] }, await all())).toBe(true);
+  ok(await admin.from("contact_dnd").insert({ client_id: c.id, contact_id: ana, channel: "voice", source: "manual" }).select("id"), "turn on Do not disturb for calls");
+  expect(await facts()).toMatchObject({ call_consent: false });
+  ok(await admin.from("contact_dnd").delete().eq("contact_id", ana).select("id"), "turn it off");
+  ok(await admin.from("consents").insert([consent("revoked", 10)]).select("id"), "revoke the call consent");
+  expect(await facts()).toMatchObject({ call_consent: false });
 });
 
 test("a branch on which trigger started the run", async () => {

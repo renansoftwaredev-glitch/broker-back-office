@@ -7,6 +7,7 @@ import { appUrl } from "@/lib/app-url";
 import { CONNECTOR_CARDS } from "@/lib/automation/catalog";
 import { isStatusOnly } from "@/lib/automation/content";
 import { ProviderError } from "@/lib/automation/errors";
+import { isYelpUrl } from "@/lib/automation/placeholders";
 import { mappingSchema, PRESETS } from "@/lib/automation/webhooks";
 import { countGhlRequests, type GhlTexting, ghlTexting, toProviderError } from "@/lib/connectors/ghl-sms/sms";
 import { CONNECT_GHL_FIRST } from "@/lib/connectors/ghl-sms/spec";
@@ -1749,7 +1750,12 @@ export async function setClientPause(input: { client_id: number; paused: boolean
   });
 }
 
-const linksSchema = z.object({ client_id: clientId, booking_url: messageLink, review_url: messageLink });
+// Task 100 fix round 1 (I6): Yelp asks businesses never to ask for reviews (S34), so a Yelp address is never the review link
+const linksSchema = z.object({
+  client_id: clientId,
+  booking_url: messageLink,
+  review_url: messageLink.refine((url) => !isYelpUrl(url), "Yelp asks businesses not to request reviews, so a Yelp link cannot be the review link. Use your Google review link."),
+});
 
 /** The links {{business.booking_link}} and {{business.review_link}} put into messages, exactly as saved. Blank clears one. */
 export async function saveMessageLinks(input: { client_id: number; booking_url: string; review_url: string }): Promise<ActionResult<{ id: number }>> {

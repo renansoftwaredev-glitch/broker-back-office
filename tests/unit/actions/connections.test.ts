@@ -297,6 +297,20 @@ test("booking and review links are https links with no spaces, at most 2,048 cha
   expect(writes()).toEqual([]);
 });
 
+// Task 100 fix round 1 (I6): Yelp asks businesses never to ask for reviews (S34), so a Yelp address is refused as the review link, with a
+// plain message; Yelp in the path of another address is fine
+test("a Yelp address is refused as the review link", async () => {
+  for (const yelp of ["https://www.yelp.com/biz/northside", "https://m.yelp.com/biz/northside", "https://yelp.ca/biz/x", "https://WWW.YELP.CO.UK/biz/x"]) {
+    expect(await saveMessageLinks({ client_id: 7, booking_url: "", review_url: yelp }), yelp).toMatchObject({
+      ok: false,
+      fieldErrors: { review_url: "Yelp asks businesses not to request reviews, so a Yelp link cannot be the review link. Use your Google review link." },
+    });
+  }
+  expect(writes()).toEqual([]);
+  fake.ok("clients.update", [{ id: 7 }]);
+  expect(await saveMessageLinks({ client_id: 7, booking_url: "", review_url: "https://g.page/r/northside/review?ref=yelp" })).toEqual({ ok: true, data: { id: 7 } });
+});
+
 test("a closed day ending before it starts is refused", async () => {
   fake.ok("client_closed_days.insert", [{ id: 5 }]);
   expect(await saveClosedDay({ client_id: 7, label: "Christmas", starts_on: "2026-12-25", ends_on: "2026-12-24", repeats_yearly: true })).toEqual({

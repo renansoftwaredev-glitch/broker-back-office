@@ -73,7 +73,7 @@ const centsText = (cents: number) => `${cents < 0 ? "-" : ""}${Math.floor(Math.a
 // The facts an effect needs, or the code it fails with (`workflow`: the name of a workflow that cannot be started, for the task title).
 export async function loadRecord(
   db: ScopedDb,
-  run: Pick<Tables<"enrollments">, "subject_type" | "subject_id" | "contact_id">,
+  run: Pick<Tables<"enrollments">, "subject_type" | "subject_id" | "contact_id" | "workflow_id">,
   kind: string,
   params: Record<string, unknown>,
   client: { timezone: string; packKey: string | null },
@@ -81,8 +81,10 @@ export async function loadRecord(
   const record: EffectRecord = { timezone: client.timezone };
 
   if (kind === "workflow.start" || kind === "workflow.remove") {
-    // this, all others and all name no workflow; one named is looked for in the run's client only (scopedDb), never another's
+    // this, all others and all name no workflow; one named is looked for in the run's client only (scopedDb), never another's. Their other
+    // runs of this workflow name the run's own (engine_effect leaves this run out).
     const ref = (kind === "workflow.start" ? params.workflow : params.from) as { key: string } | { id: number } | string;
+    if (kind === "workflow.remove" && ref === "other_runs") return { ok: true, record: { ...record, workflowId: run.workflow_id } };
     if (typeof ref !== "object") return { ok: true, record };
     const query = db.select("workflows", "id, name, enabled, deleted_at, trigger_kinds");
     const { data, error } = await ("key" in ref ? query.eq("key", ref.key) : query.eq("id", ref.id)).maybeSingle();

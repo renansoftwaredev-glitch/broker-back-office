@@ -209,6 +209,9 @@ const LAW_FACTS = words(["what happened", "details", "detail", "describe", "fact
 const SHORTENERS = /\b(bit\.ly|tinyurl\.com|goo\.gl|t\.co|ow\.ly|is\.gd|buff\.ly|rebrand\.ly|cutt\.ly|shorturl\.at|tiny\.cc)\b/i;
 const LINK_KEYS = ["review.link", "invoice.link", "estimate.link", "invoice.pay_link", "business.booking_link", "business.review_link"];
 
+// Q19: the stages that mean the work is done or paid, by pipeline (review I1, M1: a stage named by key is not enough, "won" is not done)
+const REVIEW_STAGES = new Set(["delivery/paid", "delivery/completed", "delivery/live", "onboarding_90/eight_visits_30_days", "past_client/review_requested", "business_funding/funded"]);
+
 // Q12: the steps that may send on a closed day
 const SEND_ANYWAY_OK = new Set(["missed_call_text_back:n_sorry001", "appointment_reminders:n_confirm1"]);
 
@@ -270,6 +273,12 @@ function problems(p: PackDefinition, key: string, raw: unknown, from: string): s
     else if (entry.sources.some((s) => !Object.hasOwn(sidecar.sources, s))) add("Q6", `${node.id} names a source the registry lacks`);
     else if (entry.sources.length === 0 && !(entry.assumption && entry.test)) add("Q6", `${node.id} has no source and no test for its assumption`);
   }
+  // a stale trigger's days are a wait too (review M3)
+  for (const trigger of def.triggers.filter((t) => t.kind === "opportunity.stale")) {
+    const entry = sidecar.waits[from]?.[key]?.[trigger.id];
+    if (!entry) add("Q6", `${trigger.id} has no reason in template-sources.json`);
+    else if (entry.sources.length === 0 && !(entry.assumption && entry.test)) add("Q6", `${trigger.id} has no source and no test for its assumption`);
+  }
   // Q7, Q8, Q9, Q10
   for (const node of messages) {
     const body = smsBody(node);
@@ -325,16 +334,28 @@ function problems(p: PackDefinition, key: string, raw: unknown, from: string): s
     );
     const tagged = actions.filter((n) => n.kind === "add_tag").map((n) => textValue(n.params, "tag"));
     if (!checked.some((tag) => tagged.includes(tag))) add("Q15", "does not check and set a tag, so a person can be asked twice");
+    // the tag is set before any wait or send (document order), so a second start inside the wait finds it (review I1)
+    const claim = nodes.findIndex((n) => n.type === "action" && n.kind === "add_tag" && checked.includes(textValue(n.params, "tag") ?? ""));
+    if (claim >= 0 && nodes.slice(0, claim).some((n) => n.type === "wait" || (n.type === "action" && sends(n)))) add("Q15", "sets its asked-once tag after a wait or a send, so two starts inside the wait both ask");
+    // runs per record: two started together for one person (two jobs paid at once) both pass the check, so the first ends the other
+    const firstWait = nodes.findIndex((n) => n.type === "wait");
+    const oneRun = nodes.findIndex((n) => n.type === "action" && n.kind === "workflow.remove" && (n.params as { from?: unknown }).from === "other_runs");
+    if (def.settings.subject !== "contact" && (oneRun < 0 || (firstWait >= 0 && oneRun > firstWait))) add("Q15", "runs per record and does not end the person's other runs before it waits");
+  }
+  // Q16, the part a check can make: a reminder never waits until after the visit (review M1)
+  if (type === "reminders") {
+    for (const node of nodes) if (node.type === "wait" && node.wait.kind === "record" && node.wait.offset_minutes > 0) add("Q16", `${node.id} waits until after the visit`);
   }
   // Q19
   if (type === "review") {
     if (actions.some((n) => n.kind === "ai_classify")) add("Q19", "sorts people before asking");
-    const otherConditions = nodes.some((n) => n.type === "if_else" && n.branches.some((b) => b.when.any.some((s) => s.all.some((c) => c.field !== "contact.tags"))));
-    if (otherConditions) add("Q19", "branches on something other than the already-asked tag");
+    // the asked-once tags, and whether the job is still open (a deposit paid in full is not the work done: review M11)
+    const otherConditions = nodes.some((n) => n.type === "if_else" && n.branches.some((b) => b.when.any.some((s) => s.all.some((c) => !["contact.tags", "deal.status"].includes(c.field)))));
+    if (otherConditions) add("Q19", "branches on something other than the already-asked tag or an open job");
     for (const path of paths) if (messagesOn(path).filter((h) => placeholderKeys(allText(h.node)).includes("review.link")).length > 2) add("Q19", "more than two asks");
     for (const trigger of def.triggers) {
-      const params = (trigger.params ?? {}) as { stage_key?: string; stage_kind?: string };
-      const ok = ["appointment.completed", "invoice.paid", "payment.received"].includes(trigger.kind) || (trigger.kind === "opportunity.stage_entered" && !!params.stage_key);
+      const params = (trigger.params ?? {}) as { pipeline_key?: string; stage_key?: string; stage_kind?: string };
+      const ok = ["appointment.completed", "invoice.paid", "payment.received"].includes(trigger.kind) || (trigger.kind === "opportunity.stage_entered" && REVIEW_STAGES.has(`${params.pipeline_key}/${params.stage_key}`));
       if (!ok) add("Q19", `starts on ${trigger.kind}${params.stage_kind ? ` (${params.stage_kind})` : ""}, not when the work is done or paid`);
     }
   }

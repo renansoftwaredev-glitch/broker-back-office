@@ -1,6 +1,6 @@
 {
   "key": "appointment",
-  "version": 9,
+  "version": 10,
   "name": "Appointment-based business",
   "archetype": "appointment",
   "pipelines": [
@@ -61,7 +61,7 @@
     { "object": "opportunity", "key": "financing", "label": "Financing", "type": "dropdown", "options": ["Not offered", "Applied", "Approved", "Declined", "Paid in full"], "required": false },
     { "object": "opportunity", "key": "lost_reason", "label": "Objection / lost reason", "type": "dropdown", "options": ["Price", "Timing", "Insurance", "Went elsewhere", "No response", "Other"], "required": false }
   ],
-  "tags": ["new_lead", "vip", "referral", "no_show_risk", "recall_due", "review_requested", "reviewed", "do_not_contact", "web_lead", "rebook_asked"],
+  "tags": ["new_lead", "vip", "referral", "no_show_risk", "recall_due", "review_requested", "reviewed", "do_not_contact", "web_lead", "rebook_asked", "review_sent", "rebook_sent"],
   "segments": [
     { "key": "new_leads_7d", "name": "New in the last 7 days", "filter": { "all": [{ "field": "created_at", "op": "newer_than_days", "value": 7 }] } },
     { "key": "overdue_6_months", "name": "Last visit 6+ months ago", "filter": { "all": [{ "field": "custom.last_visit_date", "op": "older_than_days", "value": 180 }] } },
@@ -142,6 +142,8 @@
             ],
             "else": []
           },
+          {"id": "n_onerun01", "type": "action", "kind": "workflow.remove", "params": {"from": "other_runs"}},
+          {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
           {
             "id": "n_when0001",
             "type": "split",
@@ -160,7 +162,19 @@
               }
             ]
           },
-          {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
+          {
+            "id": "n_sent0001",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "Sent already",
+                "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "review_sent"}]}]},
+                "nodes": [{"id": "n_sent000x", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
+          {"id": "n_sent000t", "type": "action", "kind": "add_tag", "params": {"tag": "review_sent"}},
           {
             "id": "n_review01",
             "type": "action",
@@ -185,7 +199,7 @@
               "subject": "A quick review for {{business.name}}?",
               "body": "Hi {{contact.first_name}},\n\nIf you have not had a chance yet, a short review of {{business.name}} helps other people decide: {{review.link}}\n\nIf anything was not right, reply to this email and the owner will get back to you.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {"mode": "task"}
+            "on_fail": {"mode": "continue"}
           }
         ]
       }
@@ -195,7 +209,7 @@
       "definition": {
         "schema": 1,
         "triggers": [{"id": "t_visitdn2", "kind": "appointment.completed", "params": {}}],
-        "settings": {"subject": "appointment", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false},
+        "settings": {"subject": "contact", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false},
         "goals": [{"on": "appointment.booked", "then": {"exit": true}}],
         "nodes": [
           {
@@ -210,8 +224,33 @@
             ],
             "else": []
           },
-          {"id": "n_rbwait01", "type": "wait", "wait": {"kind": "duration", "minutes": 2880}, "max_days": 2},
           {"id": "n_rbtag001", "type": "action", "kind": "add_tag", "params": {"tag": "rebook_asked"}},
+          {"id": "n_rbwait01", "type": "wait", "wait": {"kind": "duration", "minutes": 2880}, "max_days": 2},
+          {
+            "id": "n_rbbooked",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "A visit is booked",
+                "when": {"any": [{"all": [{"field": "appointment.status", "op": "not_empty"}]}]},
+                "nodes": [{"id": "n_rbbookedx", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
+          {
+            "id": "n_rbsent01",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "Sent already",
+                "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "rebook_sent"}]}]},
+                "nodes": [{"id": "n_rbsent0x", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
+          {"id": "n_rbsent0t", "type": "action", "kind": "add_tag", "params": {"tag": "rebook_sent"}},
           {
             "id": "n_rebook01",
             "type": "action",
@@ -227,6 +266,18 @@
             "on_fail": {"mode": "task"}
           },
           {"id": "n_rbwait02", "type": "wait", "wait": {"kind": "duration", "minutes": 4320}, "max_days": 3},
+          {
+            "id": "n_rbbook02",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "A visit is booked",
+                "when": {"any": [{"all": [{"field": "appointment.status", "op": "not_empty"}]}]},
+                "nodes": [{"id": "n_rbbook02x", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
           {
             "id": "n_rbcall01",
             "type": "action",

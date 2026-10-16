@@ -41,7 +41,8 @@ let owner: Member;
 let calendar: CalendarMock;
 
 const hvac = loadAllPacks().find((p) => p.key === "hvac")!;
-const template = (key: string) => hvac.workflows![key]!.definition as WorkflowDefinition;
+const template = (key: string, pack = hvac) => pack.workflows![key]!.definition as WorkflowDefinition;
+const roofing = loadAllPacks().find((p) => p.key === "roofing")!;
 
 type Sent = Parameters<EmailSender["send"]>[0];
 function fakeEmail(): { sender: EmailSender; sent: Sent[] } {
@@ -292,8 +293,8 @@ test("reminders: a move made in the calendar moves them too", async () => {
 });
 
 // Task 100c (research 4.3): the no-show is remembered (no_show_risk); a text after an hour (its email here: no texting), a call task on day
-// 1, an email on day 2, a text on day 4 and a last call task on day 7.
-test("no-show rebook: the risk tag, a message within an hour, calls on days 1 and 7, and two more messages between", async () => {
+// 1, an email on day 2, a second call task on day 3 and a last text on day 7 (fix round 1, review M4), then the end.
+test("no-show rebook: the risk tag, a message within an hour, calls on days 1 and 3, an email between and a last message on day 7", async () => {
   const c = await client("No-show");
   const ana = await contact(c);
   const { workflowId } = await publishWorkflow(fx, { id: c }, template("no_show_rebook"));
@@ -320,12 +321,13 @@ test("no-show rebook: the risk tag, a message within an hour, calls on days 1 an
   expect(await tasksOf(c)).toEqual(["Call Ana to rebook"]);
   await step(T0 + 2 * DAY);
   expect(email.sent).toHaveLength(2);
-  await step(T0 + 4 * DAY);
+  await step(T0 + 3 * DAY);
+  expect(await tasksOf(c)).toEqual(["Call Ana to rebook", "Call Ana once more to rebook"]);
+  await step(T0 + 7 * DAY);
   expect(email.sent).toHaveLength(3);
   expect(email.sent[2]!.body).toContain("https://book.example.test/northside");
-  await step(T0 + 7 * DAY);
   expect(await tasksOf(c)).toEqual(["Call Ana to rebook", "Call Ana once more to rebook"]);
-  expect(run.status).toBe("completed");
+  expect(run.status).toBe("exited");
 });
 
 // Fix round 1 (EN117): a customer who books again after the first rebook email is not asked again.
@@ -407,6 +409,76 @@ test("review request: once the job is paid, one ask per customer, and a click en
   expect(email.sent).toHaveLength(1);
 });
 
+// Fix round 1 (review I1): two paid jobs for one customer, together or the second inside the wait, ask once. The asked tag is set before the
+// wait, so a run that starts later stops at once; of two runs started together (both pass the check, as runs step one step at a time), the
+// first to its "end their other runs" step ends the other.
+test("review request: two paid jobs together, or the second inside the wait, ask once", async () => {
+  const c = await client("Two jobs");
+  ok(await admin.from("locations").update({ address: "1 Main St, Chicago, IL 60601" }).eq("client_id", c).select("id"), "give the office an address");
+  const [ana, bo] = [await contact(c), await contact(c, { first_name: "Bo", email: "bo@example.test" })];
+  for (const who of [ana, bo])
+    ok(await admin.from("consents").insert({ client_id: c, contact_id: who, channel: "email", purpose: "marketing", status: "granted", source: "form", captured_at: iso(Date.now() - MINUTE) }).select("id"), "record consent");
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c, key: "delivery", name: "Job delivery" }).select("id").single(), "add the delivery pipeline");
+  const paid = ok(await admin.from("pipeline_stages").insert({ client_id: c, pipeline_id: pipeline.id, key: "paid", name: "Paid", kind: "won" }).select("id").single(), "add its Paid stage");
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("review_request"));
+  const email = fakeEmail();
+  const T0 = minute(Date.now());
+  const job = (who: number, name: string) => ({ client_id: c, contact_id: who, pipeline_id: pipeline.id, stage_id: paid.id, name, value_cents: 120_000, status: "won", closed_at: iso(T0) });
+  // Ana: two jobs paid together; Bo: one job, then a second while the first waits
+  ok(await admin.from("opportunities").insert([job(ana, "Furnace"), job(ana, "Water heater"), job(bo, "Furnace")]).select("id"), "three paid jobs");
+  await tick({ now: () => T0, providers: { email: email.sender } });
+  ok(await admin.from("opportunities").insert(job(bo, "Water heater")).select("id"), "Bo's second paid job");
+  await tick({ now: () => T0 + MINUTE, providers: { email: email.sender } });
+
+  // every run to its end
+  let at = T0 + MINUTE;
+  for (let i = 0; i < 6; i++) {
+    const live = ok(await admin.from("enrollments").select("id").eq("workflow_id", workflowId).eq("status", "active"), "read the live runs");
+    if (!live.length) break;
+    for (const r of live) await due(r.id);
+    at += 4 * DAY;
+    await tick({ now: () => at, providers: { email: email.sender } });
+  }
+  const runs = ok(await admin.from("enrollments").select("status, contact_id").eq("workflow_id", workflowId).order("id"), "read the runs");
+  expect(runs).toHaveLength(4);
+  expect(runs.filter((r) => r.status === "active")).toEqual([]);
+  // each customer: one ask and its one reminder, from one run; the other run ended without a message
+  for (const who of [ana, bo]) expect(runs.filter((r) => r.contact_id === who).map((r) => r.status).sort(), String(who)).toEqual(["completed", "exited"]);
+  expect([email.sent.filter((s) => s.to === "ana@example.test").length, email.sent.filter((s) => s.to === "bo@example.test").length]).toEqual([2, 2]);
+  expect(ok(await admin.from("contacts").select("tags").in("id", [ana, bo]), "read the tags").map((r) => [...r.tags].sort())).toEqual([
+    ["review_requested", "review_sent"],
+    ["review_requested", "review_sent"],
+  ]);
+});
+
+// Fix round 1 (review I5): the storm check-in makes a call task only for a contact whose newest call consent is granted, never for the rest
+// of an imported storm list.
+test("storm check-in: a call task only for a contact who agreed to calls", async () => {
+  const c = await client("Storm");
+  ok(await admin.from("locations").update({ address: "1 Main St, Chicago, IL 60601" }).eq("client_id", c).select("id"), "give the office an address");
+  const [ana, bo] = [await contact(c), await contact(c, { first_name: "Bo", email: "bo@example.test" })];
+  ok(await admin.from("consents").insert({ client_id: c, contact_id: ana, channel: "voice", purpose: "marketing", status: "granted", source: "form", captured_at: iso(Date.now() - MINUTE) }).select("id"), "Ana agreed to calls");
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("storm_check_in", roofing));
+  const email = fakeEmail();
+  const T0 = minute(Date.now());
+  ok(await admin.from("contacts").update({ tags: ["storm_lead"] }).in("id", [ana, bo]).select("id"), "tag both as storm leads");
+  await tick({ now: () => T0, providers: { email: email.sender } });
+  let at = T0;
+  for (let i = 0; i < 6; i++) {
+    const live = ok(await admin.from("enrollments").select("id").eq("workflow_id", workflowId).eq("status", "active"), "read the live runs");
+    if (!live.length) break;
+    for (const r of live) await due(r.id);
+    at += 4 * DAY;
+    await tick({ now: () => at, providers: { email: email.sender } });
+  }
+  const runs = ok(await admin.from("enrollments").select("status, contact_id").eq("workflow_id", workflowId).order("id"), "read the runs");
+  expect(runs.map((r) => [r.contact_id, r.status])).toEqual([
+    [ana, "completed"],
+    [bo, "exited"],
+  ]);
+  expect((await tasksOf(c)).filter((t) => t.includes("roof check"))).toEqual(["Call Ana about a roof check after the storm: they agreed to calls; check the do-not-call list first"]);
+});
+
 test("the daily summary skips a day with nothing and sends the sentence otherwise", async () => {
   const c = await client("Summary");
   const ownerEmail = (await admin.auth.admin.getUserById(owner.id)).data.user!.email!;
@@ -465,6 +537,50 @@ test("the daily summary skips a day with nothing and sends the sentence otherwis
   expect(ok(await admin.from("messages").select("purpose, contact_id").eq("client_id", c), "read the messages")).toEqual([{ purpose: "internal", contact_id: null }]);
 });
 
+// Fix round 1 (review I2, research 4.1 item 4): a call that reached the lead moves the deal on; the next follow-up then ends the run, with no
+// task, text or email.
+test("a deal moved out of its first stage ends speed-to-lead's follow-ups", async () => {
+  const c = await client("Speed moved");
+  const pipeline = ok(await admin.from("pipelines").insert({ client_id: c, key: "sales", name: "Sales" }).select("id").single(), "add a pipeline");
+  const stages = ok(
+    await admin
+      .from("pipeline_stages")
+      .insert([
+        { client_id: c, pipeline_id: pipeline.id, key: "new_lead", name: "New lead", position: 0 },
+        { client_id: c, pipeline_id: pipeline.id, key: "contacted", name: "Contacted", position: 1 },
+      ])
+      .select("id, key"),
+    "add the stages",
+  );
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("speed_to_lead"));
+  const ana = await contact(c);
+  const email = fakeEmail();
+  const T0 = minute(Date.now());
+  ok(
+    await admin.rpc("engine_event_add", { p_client_id: c, p_kind: "lead.received", p_source: "test", p_external_id: randomUUID(), p_subject_type: "contact", p_subject_id: ana, p_contact_id: ana, p_payload: { match: {} } }),
+    "a lead comes in",
+  );
+  await tick({ now: () => T0, providers: { email: email.sender } });
+  let run = await runOf(workflowId);
+  expect([run.status, run.node_id]).toEqual(["active", "n_wait01"]);
+
+  // still new after 30 minutes: the second call task
+  await due(run.id);
+  await tick({ now: () => T0 + 30 * MINUTE, providers: { email: email.sender } });
+  expect(await tasksOf(c)).toHaveLength(2);
+  run = await runOf(workflowId);
+  expect([run.status, run.node_id]).toEqual(["active", "n_wait02"]);
+
+  // the team reached them by phone and moved the deal on: the next follow-up ends the run
+  ok(await admin.from("opportunities").update({ stage_id: stages.find((s) => s.key === "contacted")!.id }).eq("contact_id", ana).select("id"), "move the deal on");
+  await due(run.id);
+  await tick({ now: () => T0 + 2 * HOUR, providers: { email: email.sender } });
+  run = await runOf(workflowId);
+  expect([run.status, run.node_id]).toEqual(["exited", "n_still002x"]);
+  expect(await tasksOf(c)).toHaveLength(2);
+  expect(email.sent.filter((s) => s.to === "ana@example.test")).toHaveLength(1);
+});
+
 test("Mark replied stops speed-to-lead's follow-ups", async () => {
   const c = await client("Speed");
   const pipeline = ok(await admin.from("pipelines").insert({ client_id: c, key: "sales", name: "Sales" }).select("id").single(), "add a pipeline");
@@ -481,7 +597,7 @@ test("Mark replied stops speed-to-lead's follow-ups", async () => {
   // Task 100b: the email goes at once, the team gets a call task due now (and an alert), and the run waits for a reply
   const toAna = () => email.sent.filter((s) => s.to === "ana@example.test").map((s) => s.subject);
   expect(toAna()).toEqual([expect.stringMatching(/ got your request$/)]);
-  expect(await tasksOf(c)).toEqual(["Call Ana about their request"]);
+  expect(await tasksOf(c)).toEqual(["Call Ana about their request. Once you reach them, move the deal on and the follow-ups stop"]);
   let run = await runOf(workflowId);
   expect([run.status, run.node_id]).toEqual(["active", "n_wait01"]);
 
@@ -495,5 +611,5 @@ test("Mark replied stops speed-to-lead's follow-ups", async () => {
   // the 30 minutes pass: no second call task, no more email
   await tick({ now: () => T0 + 31 * MINUTE, providers: { email: email.sender } });
   expect(toAna()).toHaveLength(1);
-  expect(await tasksOf(c)).toEqual(["Call Ana about their request"]);
+  expect(await tasksOf(c)).toEqual(["Call Ana about their request. Once you reach them, move the deal on and the follow-ups stop"]);
 });

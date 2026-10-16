@@ -1226,6 +1226,15 @@ describe("other workflows and calculations", () => {
     expect(next.names()).not.toContain("engine_apply");
   });
 
+  // Task 100 fix round 1 (I1): of two runs started together for one person, the first here ends the other; this run goes on
+  test("ending their other runs of this workflow names this workflow and goes on to the next step", async () => {
+    const db = stub();
+    const ctx = context(db.db, [removeFrom("n_rem00001", "other_runs"), after]);
+    await runStep(ctx);
+    expect(db.names()).toEqual(["engine_apply"]);
+    expect(db.call("engine_apply")).toMatchObject({ p_effect: { kind: "runs_exit", workflow_ids: [ctx.run.workflow_id] }, p_next: { node_id: after.id } });
+  });
+
   test("a workflow switched off after it was read (EN003) fails into the task that names it", async () => {
     const db = stub({ engine_apply: (_args, n) => (n === 1 ? { error: { code: "EN003" } } : {}) }, null, null, reminders);
     await runStep(context(db.db, [startIn("n_add00001"), after]));

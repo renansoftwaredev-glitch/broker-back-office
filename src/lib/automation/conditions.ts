@@ -35,9 +35,13 @@ export const CONDITION_FIELDS: ConditionField[] = [
   { key: "contact.created_at", label: "Contact created", record: "contact", type: "date" },
   // Task 71: the contact's lead score (contact_scores; 0 without a row)
   { key: "contact.score", label: "Score", record: "contact", type: "number" },
+  // Task 100 fix round 1 (I5): the contact's newest call consent is granted (consents, channel voice); No without one, or with Do not disturb on calls
+  { key: "contact.call_consent", label: "Agreed to calls", record: "contact", type: "choice", options: ["true", "false"] },
   { key: "deal.pipeline_key", label: "Deal pipeline", record: "deal", type: "choice" },
   { key: "deal.stage_key", label: "Deal stage", record: "deal", type: "choice" },
   { key: "deal.stage_kind", label: "Deal stage type", record: "deal", type: "choice", options: ["open", "won", "lost"] },
+  // Task 100 fix round 1 (I2): whether the deal still sits in its pipeline's first open stage, where a new deal starts
+  { key: "deal.first_stage", label: "Deal in its first stage", record: "deal", type: "choice", options: ["true", "false"] },
   { key: "deal.status", label: "Deal status", record: "deal", type: "choice", options: ["open", "won", "lost"] },
   { key: "deal.value_cents", label: "Deal value", record: "deal", type: "money" },
   { key: "deal.created_at", label: "Deal created", record: "deal", type: "date" },
@@ -267,7 +271,7 @@ const first = (value: unknown): Row | null => {
 
 type Db = ScopedDb | SupabaseClient<Database>;
 // Rows of the run's client: through scopedDb, or a member's client (the test run) filtered to the client, under row-level security.
-const fromClient = (db: Db, clientId: number, table: "contacts" | "contact_scores" | "opportunities" | "appointments" | "invoices", columns: string): Query =>
+const fromClient = (db: Db, clientId: number, table: "contacts" | "contact_scores" | "consents" | "contact_dnd" | "opportunities" | "pipeline_stages" | "appointments" | "invoices", columns: string): Query =>
   ("from" in db ? db.from(table).select(columns).eq("client_id", clientId) : db.select(table, columns)) as unknown as Query;
 
 const APPOINTMENT_COLUMNS = "id, contact_id, title, starts_at, ends_at, status, source, external_id";
@@ -363,7 +367,7 @@ export async function loadInvoiceById(db: Db, clientId: number, id: number): Pro
  *  any status (EN71: so a contact workflow can wait until "the deal is won"), with its pipeline's and stage's keys and the stage's kind;
  *  the trigger that started the run. A member's client (the test run)
  *  reads only what row-level security lets that member read. The appointment is loadAppointment's (Task 22), the invoice loadInvoice's
- *  (Task 24); the contact's score is contact_scores' (Task 71). */
+ *  (Task 24); the contact's score is contact_scores' (Task 71); whether they agreed to calls is their newest voice consent's, and whether the deal is in its first stage is read from its pipeline (Task 100). */
 export async function loadFacts(
   db: Db,
   run: { client_id: number; contact_id: number | null; subject_type: SubjectType; subject_id: number; trigger_id: string | null },
@@ -380,8 +384,17 @@ export async function loadFacts(
   const found = run.contact_id === null ? null : await got(from("contacts", "email, phone, source, tags, created_at, custom").eq("id", run.contact_id).maybeSingle(), "read the contact");
   // Task 71: the contact's score (0 without a row)
   const scored = found && (await got(fromClient(db, run.client_id, "contact_scores", "score").eq("contact_id", run.contact_id).maybeSingle(), "read the score"));
-  const contact = found && { ...found, score: typeof scored?.score === "number" ? scored.score : 0 };
-  const columns = "status, value_cents, created_at, custom, pipelines(key), pipeline_stages(key, kind)";
+  // Task 100 fix round 1 (I5): the newest call (voice) consent decides, as the send gate reads a channel's newest row; Do not disturb on
+  // calls (Task 28b) overrides it
+  const called =
+    found &&
+    (await got(
+      fromClient(db, run.client_id, "consents", "status").eq("contact_id", run.contact_id).eq("channel", "voice").order("captured_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
+      "read the call consent",
+    ));
+  const quiet = called?.status === "granted" && (await got(fromClient(db, run.client_id, "contact_dnd", "id").eq("contact_id", run.contact_id).eq("channel", "voice").limit(1).maybeSingle(), "read Do not disturb"));
+  const contact = found && { ...found, score: typeof scored?.score === "number" ? scored.score : 0, call_consent: called?.status === "granted" && !quiet };
+  const columns = "pipeline_id, stage_id, status, value_cents, created_at, custom, pipelines(key), pipeline_stages(key, kind)";
   const row =
     run.subject_type === "opportunity"
       ? await got(from("opportunities", columns).eq("id", run.subject_id).maybeSingle(), "read the deal")
@@ -391,10 +404,18 @@ export async function loadFacts(
             from("opportunities", columns).eq("contact_id", run.contact_id).order("updated_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
             "read the deal",
           );
+  // the pipeline's first open stage, as a new deal is placed (deal_create: lowest position, then id)
+  const opening =
+    row &&
+    (await got(
+      fromClient(db, run.client_id, "pipeline_stages", "id").eq("pipeline_id", row.pipeline_id).eq("kind", "open").order("position", { ascending: true }).order("id", { ascending: true }).limit(1).maybeSingle(),
+      "read the pipeline's first stage",
+    ));
   const deal = row && {
     pipeline_key: first(row.pipelines)?.key ?? null,
     stage_key: first(row.pipeline_stages)?.key ?? null,
     stage_kind: first(row.pipeline_stages)?.kind ?? null,
+    first_stage: opening !== null && opening.id === row.stage_id,
     status: row.status,
     value_cents: row.value_cents,
     created_at: row.created_at,

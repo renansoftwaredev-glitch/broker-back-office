@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKeys, renderText, strayBraces } from "@/lib/automation/placeholders";
+import { isYelpUrl, PLACEHOLDERS, type PlaceholderContext, placeholderFamily, placeholderKeys, renderText, strayBraces } from "@/lib/automation/placeholders";
 
 // A full context for "Northside" in America/Chicago.
 const ctx = (): PlaceholderContext => ({
@@ -263,5 +263,13 @@ describe("the links of Task 21", () => {
     expect(render("{{review.link}} {{unsubscribe.link}}", { links: undefined })).toEqual({ ok: false, code: "MISSING_VALUE", key: "review.link" });
     expect(render("{{unsubscribe.link}}", { links: undefined })).toEqual({ ok: false, code: "MISSING_VALUE", key: "unsubscribe.link" });
     expect(render("{{invoice.link}}", { links: undefined })).toEqual({ ok: false, code: "MISSING_VALUE", key: "invoice.link" }); // Task 34b: no sent invoice
+  });
+  // Task 100 fix round 1 (I6): a Yelp review link saved before the guard is never used: the ask fails closed as with no link
+  test("a Yelp review link counts as no review link", () => {
+    for (const url of ["https://www.yelp.com/biz/northside", "https://m.yelp.com/x", "https://yelp.co.uk/x"]) expect(isYelpUrl(url), url).toBe(true);
+    for (const url of ["https://g.page/r/abc/review", "https://example.com/yelp", "https://notyelp.com/x", null, "", "not a url"]) expect(isYelpUrl(url), String(url)).toBe(false);
+    const yelp = { client: { ...ctx().client, review_url: "https://www.yelp.com/biz/northside" } };
+    expect(render("{{review.link}}", yelp)).toEqual({ ok: false, code: "MISSING_VALUE", key: "review.link" });
+    expect(render("{{business.review_link}}", yelp)).toEqual({ ok: false, code: "MISSING_VALUE", key: "business.review_link" });
   });
 });

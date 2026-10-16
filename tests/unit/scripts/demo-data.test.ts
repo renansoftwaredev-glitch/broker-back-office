@@ -464,12 +464,14 @@ describe("workflows", () => {
     expect(runs.map((run) => run.status)).toEqual(["active", "active", "active"]);
     expect(new Set(runs.map((run) => run.contact)).size).toBe(3);
     const first = ["n_deal01:deal", "n_tag001:tag", "n_alert01:notice", "n_call01:task"];
-    const hours = ["n_reply01:blocked", "n_wait01:wait", "n_wait01:timeout", "n_call02:task", "n_wait02:wait", "n_wait02:timeout", "n_call03:task", "n_wait03:wait"];
+    // fix round 1 (I2): each timeout first checks the deal is still in its first stage (it is: nobody moved it), then goes on
+    const hours = ["n_reply01:blocked", "n_wait01:wait", "n_wait01:timeout", "n_still001:branch", "n_call02:task", "n_wait02:wait", "n_wait02:timeout", "n_still002:branch", "n_call03:task", "n_wait03:wait"];
     expect(runs.map((run) => run.steps.map((s) => `${s.node}:${s.did}`))).toEqual([
-      [...first, "n_mail01:message", ...hours, "n_wait03:timeout", "n_nudge01:message", "n_call04:task", "n_wait04:wait", "n_wait04:timeout", "n_mail02:message", "n_call05:task", "n_wait05:wait"],
-      [...first, "n_mail01:blocked", ...hours, "n_wait03:timeout", "n_nudge01:blocked", "n_call04:task", "n_wait04:wait"],
+      [...first, "n_mail01:message", ...hours, "n_wait03:timeout", "n_still003:branch", "n_nudge01:message", "n_call04:task", "n_wait04:wait", "n_wait04:timeout", "n_still004:branch", "n_mail02:message", "n_call05:task", "n_wait05:wait"],
+      [...first, "n_mail01:blocked", ...hours, "n_wait03:timeout", "n_still003:branch", "n_nudge01:blocked", "n_call04:task", "n_wait04:wait"],
       [...first, "n_mail01:message", ...hours],
     ]);
+    for (const run of runs) for (const step of run.steps.filter((s) => s.did === "branch")) expect(step).toMatchObject({ branch: "else" });
     for (const run of runs) expect(run.steps.at(-1)).toMatchObject({ did: "wait", event: "message.replied" });
     const sent = runs.flatMap((run) => run.steps.flatMap((step) => (step.did === "message" ? [{ run, step }] : [])));
     const lead = (i: number) => northside.contacts[runs[i]!.contact]!.firstName;
@@ -500,7 +502,7 @@ describe("workflows", () => {
       expect(run.steps[0]).toMatchObject({ did: "deal", name: `${name} web lead`, pipeline: "sales", stage: "new_lead" });
       expect(run.steps[1]).toMatchObject({ did: "tag", tag: "web_lead" });
       expect(run.steps[2]).toMatchObject({ did: "notice", text: `New lead: ${name}. Call them within 5 minutes.` });
-      expect(run.steps[3]).toMatchObject({ did: "task", task: { title: `Call ${name} about their request` } });
+      expect(run.steps[3]).toMatchObject({ did: "task", task: { title: `Call ${name} about their request. Once you reach them, move the deal on and the follow-ups stop` } });
       expect(ms((run.steps[3] as { task: { dueAt: string } }).task.dueAt)).toBe(ms(run.steps[3]!.at)); // due now
     }
   });

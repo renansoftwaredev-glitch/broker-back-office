@@ -107,7 +107,7 @@ test.describe.serial("workflows", () => {
     await open(page, `/clients/${clientId}/workflows`);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workflows");
     const row = page.getByRole("row").filter({ has: page.getByRole("rowheader", { name: /^Speed to lead/ }) });
-    await expect(row.getByRole("rowheader")).toHaveText("Speed to leadWhen a new lead arrives · 18 steps");
+    await expect(row.getByRole("rowheader")).toHaveText("Speed to leadWhen a new lead arrives · 28 steps");
     await expect(row.getByRole("switch", { name: "Speed to lead is off" })).not.toBeChecked();
     await expect(row.getByRole("cell").nth(1)).toHaveText("OffVersion 1");
     // a new client has no email sender chosen yet (EN55), no texting (Task 100b: its first text follows its email and has no email of its
@@ -1095,7 +1095,8 @@ test.describe.serial("workflows", () => {
     const panel = page.getByRole("complementary", { name: "Step 1: Remove from a workflow" });
     const from = panel.getByLabel("Remove them from");
     const offered = await from.locator("option").allTextContents();
-    expect(offered.slice(0, 4)).toEqual(["Choose a workflow", "This workflow", "Every other workflow", "Every workflow, this one too"]);
+    // Task 100 fix round 1: "Their other runs of this workflow" (one ask when two runs start together)
+    expect(offered.slice(0, 5)).toEqual(["Choose a workflow", "This workflow", "Their other runs of this workflow", "Every other workflow", "Every workflow, this one too"]);
     expect(offered).toContain("Nurture");
     expect(offered).not.toContain("Booked lead"); // this one is "This workflow"
     await from.selectOption({ label: "Nurture" });
@@ -1749,7 +1750,7 @@ test.describe.serial("workflows", () => {
     const speed = goalCard(page, SPEED);
     // the "When …" part first, in bold; the template's name and size under it
     await expect(speed.locator("b")).toHaveText("When a new lead arrives");
-    await expect(speed.getByText("Speed to lead · 18 steps", { exact: true })).toBeVisible();
+    await expect(speed.getByText("Speed to lead · 28 steps", { exact: true })).toBeVisible();
     // what it needs before it can work for this client: no email sender, no webhook, no location phone, no pipeline for its deal
     await expect(speed.getByText("6 to set up", { exact: true })).toBeVisible();
     const steps = speed.getByRole("list", { name: `Steps of ${SPEED}` });

@@ -1,5 +1,5 @@
 // Task 100b: the most a home-improvement deposit may be, by state, in one place. "Create a payment link" with the amount "deposit" takes the
-// client's deposit percent (payment settings, 10% by default [A]) of the deal's value and never more than its state allows. With no state
+// client's deposit percent (payment settings, 10% by default [A]) of the deal's value and never more than the cap below for its state. With no state
 // set, the strictest cap below applies (California's). Not legal advice: each cap names its source, and counsel confirms them (lawyer packet).
 // No server imports: the builder reads this file too.
 
@@ -29,11 +29,12 @@ export const DEFAULT_DEPOSIT_BP = 1000;
 
 const STRICTEST: DepositCap = DEPOSIT_CAPS.CA!;
 
-/** The deposit in cents: `percentBp` of the deal's value (rounded half up to the cent), held under the state's cap; an unknown state (null)
- *  takes the strictest cap, a state with no cap here takes none. */
+/** The deposit in cents: `percentBp` of the deal's value, held under the state's cap; an unknown state (null) takes the strictest cap, a state
+ *  with no cap here takes none. Under a cap the cents are rounded down, so the deposit never passes the cap by a fraction of a cent (fix
+ *  round 1, M2: 10% of $9,999.95 is $999.99, not $1,000.00); with no cap they are rounded half up. */
 export function depositCents(dealCents: number, percentBp: number, state: string | null): number {
   const cap = state === null ? STRICTEST : DEPOSIT_CAPS[state];
-  const bp = Math.min(percentBp, cap?.maxBp ?? percentBp);
-  const cents = Math.floor((dealCents * bp + 5000) / 10_000);
-  return cap?.maxCents === undefined ? cents : Math.min(cents, cap.maxCents);
+  if (!cap) return Math.floor((dealCents * percentBp + 5000) / 10_000);
+  const cents = Math.floor((dealCents * Math.min(percentBp, cap.maxBp)) / 10_000);
+  return cap.maxCents === undefined ? cents : Math.min(cents, cap.maxCents);
 }

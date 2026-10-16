@@ -700,7 +700,7 @@ describe("other workflows and calculations (Task 76)", () => {
     expect(ok(start, { workflow: { key: "nurture" } })).toBe(true);
     expect(ok(start, { workflow: { id: 12 } })).toBe(true);
     for (const bad of [{}, { workflow: "this" }, { workflow: { id: 1.5 } }, { workflow: { key: "Nurture Flow" } }, { workflow: { key: "a", id: 1 } }]) expect(ok(start, bad), JSON.stringify(bad)).toBe(false);
-    for (const from of ["this", "all_others", "all", { key: "nurture" }, { id: 3 }]) expect(ok(remove, { from }), JSON.stringify(from)).toBe(true);
+    for (const from of ["this", "other_runs", "all_others", "all", { key: "nurture" }, { id: 3 }]) expect(ok(remove, { from }), JSON.stringify(from)).toBe(true);
     for (const from of ["others", { id: -1 }, null]) expect(ok(remove, { from }), JSON.stringify(from)).toBe(false);
     const first = (value: unknown) => {
       const result = start?.safeParse(value);
@@ -736,6 +736,7 @@ describe("other workflows and calculations (Task 76)", () => {
     expect(actionSpec("workflow.start")?.describe({ workflow: { id: 8 } })).toBe("Add them to another workflow");
     expect(actionSpec("workflow.remove")?.describe({ from: { key: "nurture" } }, names)).toBe('Remove them from the workflow "Nurture"');
     expect(actionSpec("workflow.remove")?.describe({ from: "this" })).toBe("Remove them from this workflow");
+    expect(actionSpec("workflow.remove")?.describe({ from: "other_runs" })).toBe("End their other runs of this workflow"); // Task 100 fix round 1
     expect(actionSpec("workflow.remove")?.describe({ from: "all_others" })).toBe("Remove them from every other workflow");
     expect(actionSpec("workflow.remove")?.describe({ from: "all" })).toBe("Remove them from every workflow, this one too");
     expect(actionSpec("calc")?.describe({ object: "contact", field: "next_service_date", op: "add_months", amount: 6 }, names)).toBe("Add 6 months to Next service date");

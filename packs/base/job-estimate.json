@@ -1,6 +1,6 @@
 {
   "key": "job-estimate",
-  "version": 10,
+  "version": 11,
   "name": "Job / estimate business",
   "archetype": "job-estimate",
   "pipelines": [
@@ -42,7 +42,7 @@
     { "object": "opportunity", "key": "estimate_sent_date", "label": "Estimate sent on", "type": "date", "required": false },
     { "object": "opportunity", "key": "lost_reason", "label": "Lost reason", "type": "dropdown", "options": ["Price", "Timing", "Went with competitor", "Financing declined", "No response"], "required": false }
   ],
-  "tags": ["new_lead", "estimate_sent", "repeat_customer", "referral", "review_requested", "reviewed", "do_not_contact", "web_lead", "referral_asked", "win_back_asked"],
+  "tags": ["new_lead", "estimate_sent", "repeat_customer", "referral", "review_requested", "reviewed", "do_not_contact", "web_lead", "referral_asked", "win_back_asked", "review_sent", "referral_sent"],
   "segments": [
     { "key": "new_leads_7d", "name": "New in the last 7 days", "filter": { "all": [{ "field": "created_at", "op": "newer_than_days", "value": 7 }] } },
     { "key": "past_customers_12_months", "name": "Past customers 12+ months", "filter": { "all": [{ "field": "custom.last_service_date", "op": "older_than_days", "value": 365 }] } },
@@ -328,6 +328,8 @@
             ],
             "else": []
           },
+          {"id": "n_onerun01", "type": "action", "kind": "workflow.remove", "params": {"from": "other_runs"}},
+          {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
           {
             "id": "n_when0001",
             "type": "split",
@@ -346,7 +348,19 @@
               }
             ]
           },
-          {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
+          {
+            "id": "n_sent0001",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "Sent already",
+                "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "review_sent"}]}]},
+                "nodes": [{"id": "n_sent000x", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
+          {"id": "n_sent000t", "type": "action", "kind": "add_tag", "params": {"tag": "review_sent"}},
           {
             "id": "n_review01",
             "type": "action",
@@ -371,7 +385,7 @@
               "subject": "A quick review for {{business.name}}?",
               "body": "Hi {{contact.first_name}},\n\nIf you have not had a chance yet, a short review of {{business.name}} helps other people decide: {{review.link}}\n\nIf anything was not right, reply to this email and the owner will get back to you.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {"mode": "task"}
+            "on_fail": {"mode": "continue"}
           }
         ]
       }
@@ -396,8 +410,22 @@
             ],
             "else": []
           },
-          {"id": "n_refwait1", "type": "wait", "wait": {"kind": "duration", "minutes": 20160}, "max_days": 14},
+          {"id": "n_onerun01", "type": "action", "kind": "workflow.remove", "params": {"from": "other_runs"}},
           {"id": "n_reftag01", "type": "action", "kind": "add_tag", "params": {"tag": "referral_asked"}},
+          {"id": "n_refwait1", "type": "wait", "wait": {"kind": "duration", "minutes": 20160}, "max_days": 14},
+          {
+            "id": "n_refsent1",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "Sent already",
+                "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "referral_sent"}]}]},
+                "nodes": [{"id": "n_refsentx", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
+          {"id": "n_refsentt", "type": "action", "kind": "add_tag", "params": {"tag": "referral_sent"}},
           {
             "id": "n_refer001",
             "type": "action",
@@ -422,7 +450,7 @@
               "subject": "If a friend ever asks",
               "body": "Hi {{contact.first_name}},\n\nIf a friend, neighbor or colleague ever needs help like yours, we would be glad to help them too. They can call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {"mode": "task"}
+            "on_fail": {"mode": "continue"}
           }
         ]
       }
@@ -433,7 +461,7 @@
         "schema": 1,
         "triggers": [{"id": "t_lost0001", "kind": "opportunity.stage_entered", "params": {"pipeline_key": "sales", "stage_kind": "lost"}}],
         "settings": {"subject": "opportunity", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false},
-        "goals": [{"on": "appointment.booked", "then": {"exit": true}}],
+        "goals": [{"on": "appointment.booked", "then": {"exit": true}}, {"on": "opportunity.stage_entered", "then": {"exit": true}}],
         "nodes": [
           {
             "id": "n_wbl0ask1",
@@ -447,6 +475,7 @@
             ],
             "else": []
           },
+          {"id": "n_onerun01", "type": "action", "kind": "workflow.remove", "params": {"from": "other_runs"}},
           {"id": "n_wbltag01", "type": "action", "kind": "add_tag", "params": {"tag": "win_back_asked"}},
           {
             "id": "n_wblwhy01",
@@ -474,7 +503,7 @@
               "subject": "Is your project still on your mind, {{contact.first_name}}?",
               "body": "Hi {{contact.first_name}},\n\nA while ago you looked at a project with {{business.name}} and decided not to go ahead then. If it is still on your mind, we would be glad to take another look with you; things may have changed since.\n\nReply to this email or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {"mode": "task"}
+            "on_fail": {"mode": "continue"}
           },
           {"id": "n_wblwait7", "type": "wait", "wait": {"kind": "duration", "minutes": 10080}, "max_days": 7},
           {

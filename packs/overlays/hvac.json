@@ -1,6 +1,6 @@
 {
   "key": "hvac",
-  "version": 10,
+  "version": 11,
   "name": "HVAC",
   "base": "job-estimate",
   "pipelines": [
@@ -149,6 +149,23 @@
             "on_fail": {"mode": "task"}
           },
           {"id": "n_tunewait", "type": "wait", "wait": {"kind": "duration", "minutes": 4320}, "max_days": 3},
+          {
+            "id": "n_tunedon1",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "The plan moved on",
+                "when": {"any": [{"all": [{"field": "deal.stage_key", "op": "neq", "value": "tune_up_1_done"}]}]},
+                "nodes": [{"id": "n_tunedonx", "type": "exit"}]
+              },
+              {
+                "label": "A visit is booked",
+                "when": {"any": [{"all": [{"field": "appointment.status", "op": "not_empty"}]}]},
+                "nodes": [{"id": "n_tunebkdx", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
           {
             "id": "n_tunecall",
             "type": "action",

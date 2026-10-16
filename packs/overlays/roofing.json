@@ -1,6 +1,6 @@
 {
   "key": "roofing",
-  "version": 10,
+  "version": 11,
   "name": "Roofing",
   "base": "job-estimate",
   "pipelines": [
@@ -311,7 +311,7 @@
       }
     },
     "estimate_follow_up": {
-      "name": "Estimate follow-up",
+      "name": "Estimate follow-up (2-day start)",
       "definition": {
         "schema": 1,
         "triggers": [{"id": "t_esent001", "kind": "estimate.sent", "params": {}}],
@@ -468,11 +468,26 @@
           },
           {"id": "n_stormw02", "type": "wait", "wait": {"kind": "duration", "minutes": 4320}, "max_days": 3},
           {
-            "id": "n_stormc01",
-            "type": "action",
-            "kind": "create_task",
-            "params": {"title": "Call {{contact.first_name}} about a roof check after the storm"},
-            "on_fail": {"mode": "task"}
+            "id": "n_stormok1",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "Agreed to calls",
+                "when": {"any": [{"all": [{"field": "contact.call_consent", "op": "eq", "value": "true"}]}]},
+                "nodes": [
+                  {
+                    "id": "n_stormc01",
+                    "type": "action",
+                    "kind": "create_task",
+                    "params": {
+                      "title": "Call {{contact.first_name}} about a roof check after the storm: they agreed to calls; check the do-not-call list first"
+                    },
+                    "on_fail": {"mode": "task"}
+                  }
+                ]
+              }
+            ],
+            "else": [{"id": "n_stormnox", "type": "exit"}]
           }
         ]
       }

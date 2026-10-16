@@ -55,7 +55,7 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Get paid",
     title: "Take a deposit when a job is won",
     when: "When a job is won in Sales",
-    rest: ", email a link for the deposit set in Payments settings (never more than the state allows), remind them after 1 and 3 days, and once it is paid, put the job on the Delivery board.",
+    rest: ", email a link for the deposit set in Payments settings (held under the California, Maryland and Pennsylvania limits), remind them after 1 and 3 days, and once it is paid, put the job on the Delivery board.",
   },
   estimate_follow_up: {
     goal: "Get paid",
@@ -165,13 +165,13 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Keep appointments",
     title: "Book every plan's next tune-up",
     when: "When a maintenance plan's first tune-up was 150 days ago",
-    rest: ", text the member to book the next one, and give your team a call task 3 days later.",
+    rest: ", text the member to book the next one, and give your team a call task 3 days later unless a visit is booked.",
   },
   storm_check_in: {
     goal: "Win new leads",
     title: "Check in after a storm",
     when: "When you tag a contact as a storm lead, or start it for them",
-    rest: ", email them an offer to look at their roof, text them 2 days later, and give your team a call task.",
+    rest: ", email them an offer to look at their roof, text them 2 days later, and give your team a call task for those who agreed to calls.",
   },
   conflict_check_notice: {
     goal: "Win new leads",
@@ -183,13 +183,13 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Keep appointments",
     title: "Book the next visit",
     when: "When a customer's first visit is completed",
-    rest: ", text them a booking link 2 days later, and give your team a call task 3 days after that.",
+    rest: ", text them a booking link 2 days later, and give your team a call task 3 days after that, unless they have a visit booked.",
   },
   member_welcome: {
     goal: "Keep appointments",
     title: "Welcome every new member",
     when: "When someone joins",
-    rest: ", email a welcome, text on day 2, email on day 7, and give your team a 30-day check-in call.",
+    rest: ", email a welcome, text on day 2, email on day 7, and give your team a 30-day check-in call; a cancellation or a freeze ends it.",
   },
   win_back_lapsed: {
     goal: "Win new leads",
@@ -201,7 +201,7 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Win new leads",
     title: "Stay in touch with leads who are not ready",
     when: "When a contact is tagged for long-term nurture",
-    rest: ", email them about once a month for 6 months until they reply or book.",
+    rest: ", email them once a month, 6 times, until they reply or book.",
   },
   referral_ask: {
     goal: "Win new leads",

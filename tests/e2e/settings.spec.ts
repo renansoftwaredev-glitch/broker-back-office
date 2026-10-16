@@ -299,7 +299,7 @@ test.describe.serial("client settings and packs", () => {
     await page.getByRole("searchbox", { name: "Search packs" }).fill("");
 
     await hvac.getByRole("link", { name: "HVAC", exact: true }).click();
-    await expect(page).toHaveURL(/\/packs\/hvac\/10$/); // Task 93 bumped every pack (EN64); Task 35 took hvac to v7, Task 36 to v8, Task 37 to v9, Task 100 to v10
+    await expect(page).toHaveURL(/\/packs\/hvac\/11$/); // Task 93 bumped every pack (EN64); Task 35 took hvac to v7, Task 36 to v8, Task 37 to v9, Task 100 to v10, its fix round 1 to v11
     await expect(page.getByRole("heading", { level: 1, name: "HVAC" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Back to Industry packs" })).toHaveAttribute("href", "/packs");
     await expect(page.getByText(/· Built on Job \/ estimate business/)).toBeVisible();
@@ -341,7 +341,7 @@ test.describe.serial("client settings and packs", () => {
     await expect(trifecta.getByRole("link", { name: /^Use/ })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Use for a new client: HVAC" })).toBeVisible();
 
-    await page.goto("/packs/funding/10"); // Task 93 bumped every pack (EN64); Task 94b took funding to v6, Task 35 to v7, Task 36 to v8, Task 37 to v9, Task 100 to v10
+    await page.goto("/packs/funding/11"); // Task 93 bumped every pack (EN64); Task 94b took funding to v6, Task 35 to v7, Task 36 to v8, Task 37 to v9, Task 100 to v10, its fix round 1 to v11
     await expect(page.getByRole("heading", { level: 1, name: "Funding brokerage" })).toBeVisible();
     await expect(page.getByText(INTERNAL_PACK_LABEL, { exact: true })).toBeVisible();
     await expect(page.getByText(`${PACK_HELP.page} ${PACK_HELP.internal}`, { exact: true })).toBeVisible();

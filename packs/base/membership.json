@@ -1,6 +1,6 @@
 {
   "key": "membership",
-  "version": 9,
+  "version": 10,
   "name": "Membership business",
   "archetype": "membership",
   "pipelines": [
@@ -88,7 +88,7 @@
     { "object": "opportunity", "key": "trial_start_date", "label": "Trial start", "type": "date", "required": false },
     { "object": "opportunity", "key": "lost_reason", "label": "Lost reason", "type": "dropdown", "options": ["No show", "Not interested", "Price", "Joined competitor", "Intro expired"], "required": false }
   ],
-  "tags": ["lead", "trial", "member", "frozen", "past_due", "cancel_requested", "lapsed", "referral", "do_not_contact", "web_lead", "review_requested", "win_back_sent"],
+  "tags": ["lead", "trial", "member", "frozen", "past_due", "cancel_requested", "lapsed", "referral", "do_not_contact", "web_lead", "review_requested", "win_back_sent", "review_sent"],
   "segments": [
     { "key": "new_leads_7d", "name": "New in the last 7 days", "filter": { "all": [{ "field": "created_at", "op": "newer_than_days", "value": 7 }] } },
     { "key": "active_no_visit_14_days", "name": "Active members, no visit in 14 days", "filter": { "all": [{ "field": "custom.membership_status", "op": "eq", "value": "Active" }, { "field": "custom.last_visit_date", "op": "older_than_days", "value": 14 }] } },
@@ -180,6 +180,8 @@
             ],
             "else": []
           },
+          {"id": "n_onerun01", "type": "action", "kind": "workflow.remove", "params": {"from": "other_runs"}},
+          {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
           {
             "id": "n_when0001",
             "type": "split",
@@ -198,7 +200,19 @@
               }
             ]
           },
-          {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
+          {
+            "id": "n_sent0001",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "Sent already",
+                "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "review_sent"}]}]},
+                "nodes": [{"id": "n_sent000x", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
+          {"id": "n_sent000t", "type": "action", "kind": "add_tag", "params": {"tag": "review_sent"}},
           {
             "id": "n_review01",
             "type": "action",
@@ -223,7 +237,7 @@
               "subject": "A quick review for {{business.name}}?",
               "body": "Hi {{contact.first_name}},\n\nIf you have not had a chance yet, a short review of {{business.name}} helps other people decide: {{review.link}}\n\nIf anything was not right, reply to this email and the owner will get back to you.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {"mode": "task"}
+            "on_fail": {"mode": "continue"}
           }
         ]
       }
@@ -249,6 +263,23 @@
           },
           {"id": "n_welwait2", "type": "wait", "wait": {"kind": "duration", "minutes": 2880}, "max_days": 2},
           {
+            "id": "n_welstop2",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "Cancelling or frozen",
+                "when": {
+                  "any": [
+                    {"all": [{"field": "contact.tags", "op": "contains", "value": "cancel_requested"}]},
+                    {"all": [{"field": "contact.tags", "op": "contains", "value": "frozen"}]}
+                  ]
+                },
+                "nodes": [{"id": "n_welstop2x", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
+          {
             "id": "n_welcome2",
             "type": "action",
             "kind": "send_sms",
@@ -264,6 +295,23 @@
           },
           {"id": "n_welwait7", "type": "wait", "wait": {"kind": "duration", "minutes": 7200}, "max_days": 5},
           {
+            "id": "n_welstop7",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "Cancelling or frozen",
+                "when": {
+                  "any": [
+                    {"all": [{"field": "contact.tags", "op": "contains", "value": "cancel_requested"}]},
+                    {"all": [{"field": "contact.tags", "op": "contains", "value": "frozen"}]}
+                  ]
+                },
+                "nodes": [{"id": "n_welstop7x", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
+          {
             "id": "n_welcome3",
             "type": "action",
             "kind": "send_email",
@@ -275,6 +323,23 @@
             "on_fail": {"mode": "task"}
           },
           {"id": "n_welwt30", "type": "wait", "wait": {"kind": "duration", "minutes": 33120}, "max_days": 23},
+          {
+            "id": "n_welstp30",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "Cancelling or frozen",
+                "when": {
+                  "any": [
+                    {"all": [{"field": "contact.tags", "op": "contains", "value": "cancel_requested"}]},
+                    {"all": [{"field": "contact.tags", "op": "contains", "value": "frozen"}]}
+                  ]
+                },
+                "nodes": [{"id": "n_welstp30x", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
           {
             "id": "n_welcall1",
             "type": "action",
@@ -315,7 +380,7 @@
               "subject": "We miss you at {{business.name}}",
               "body": "Hi {{contact.first_name}},\n\nIt has been a while since your last visit to {{business.name}}, and we would love to see you again. If something got in the way, reply and tell us; we will help where we can.\n\nTo come back, reply to this email or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {"mode": "task"}
+            "on_fail": {"mode": "continue"}
           },
           {"id": "n_wbwait01", "type": "wait", "wait": {"kind": "duration", "minutes": 10080}, "max_days": 7},
           {

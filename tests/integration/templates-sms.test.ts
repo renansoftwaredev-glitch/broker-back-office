@@ -146,14 +146,14 @@ test("speed-to-lead emails and texts at once when the gates pass; a text that ca
   expect(toContact(email.sent)).toEqual([`${ready.name} got your request`]);
   let run = await runOf(workflowId);
   expect([run.status, run.node_id]).toEqual(["active", "n_wait01"]);
-  expect(await tasksOf(ready.id)).toEqual(["Call Ana about their request"]);
+  expect(await tasksOf(ready.id)).toEqual(["Call Ana about their request. Once you reach them, move the deal on and the follow-ups stop"]);
 
   // no reply in 30 minutes: a second call task, no more messages
   await due(run.id);
   await tick({ now: () => T0 + 30 * MINUTE, providers: { sms: sms.sender, email: email.sender } });
   expect(sms.sent).toHaveLength(1);
   expect(toContact(email.sent)).toHaveLength(1);
-  expect(await tasksOf(ready.id)).toEqual(["Call Ana about their request", "Call 2 of 6: Ana has not replied yet"]);
+  expect(await tasksOf(ready.id)).toEqual(["Call Ana about their request. Once you reach them, move the deal on and the follow-ups stop", "Call 2 of 6: Ana has not replied yet"]);
 
   // before A2P approval: gate 5 refuses the text, which has no email of its own, so the run goes on; the email went already
   const waiting = await client("Speed email", { a2p_status: "submitted" });

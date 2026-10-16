@@ -37,6 +37,18 @@ function when(startsAt: string, timeZone: string): string | null {
   }
 }
 
+/** Task 100 fix round 1 (I6): a Yelp address (yelp.com, m.yelp.com, yelp.ca, yelp.co.uk, …). Yelp asks businesses never to ask for reviews
+ *  (S34), so no message asks for one: it is refused as the review link, and a review link saved before is never sent. */
+export function isYelpUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    return new URL(url.trim()).hostname.toLowerCase().split(".").includes("yelp");
+  } catch {
+    return false;
+  }
+}
+const reviewUrl = (ctx: PlaceholderContext) => (isYelpUrl(ctx.client.review_url) ? null : ctx.client.review_url);
+
 // The brand kit (1b) adds keys here and changes nothing else.
 export const PLACEHOLDERS: Record<string, Placeholder> = {
   "business.name": { label: "Business name", resolve: (ctx) => ctx.client.name },
@@ -44,7 +56,7 @@ export const PLACEHOLDERS: Record<string, Placeholder> = {
   "business.address": { label: "Business address", resolve: (ctx) => ctx.location?.address ?? null },
   "business.timezone": { label: "Business time zone", resolve: (ctx) => ctx.client.timezone },
   "business.booking_link": { label: "Booking link", resolve: (ctx) => ctx.client.booking_url },
-  "business.review_link": { label: "Review link", resolve: (ctx) => ctx.client.review_url },
+  "business.review_link": { label: "Review link", resolve: reviewUrl },
   "contact.first_name": { label: "Contact first name", resolve: (ctx) => ctx.contact?.first_name ?? null },
   // Task 85b (I19): the values a signing field can be filled with, usable in any text too
   "contact.last_name": { label: "Contact last name", resolve: (ctx) => ctx.contact?.last_name ?? null },
@@ -60,7 +72,7 @@ export const PLACEHOLDERS: Record<string, Placeholder> = {
   "estimate.number": { label: "Estimate number", resolve: (ctx) => ctx.estimate?.number ?? null },
   "estimate.link": { label: "Estimate page link", resolve: (ctx) => ctx.links?.estimate ?? null },
   // Task 21: the review link that counts the click (a "Leave a review" goal), then goes on to the client's review page; it needs that page
-  "review.link": { label: "Tracked review link", resolve: (ctx) => (ctx.client.review_url ? (ctx.links?.review ?? null) : null) },
+  "review.link": { label: "Tracked review link", resolve: (ctx) => (reviewUrl(ctx) ? (ctx.links?.review ?? null) : null) },
   "unsubscribe.link": { label: "Unsubscribe link", resolve: (ctx) => ctx.links?.unsubscribe ?? null },
 };
 

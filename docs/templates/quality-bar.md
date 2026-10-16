@@ -40,7 +40,9 @@ Each rule says what a template must do, how the test checks it, and why.
   No incentive in a review request (discount, free, gift card, reward: Google, S33). No legal threats in a payment reminder (lawsuit,
   collections, credit report). In roofing, nothing that suggests a deductible is waived or covered (Florida 489.147, S66; Texas, S70).
 - **Q10 Links (checked).** No public link shortener (bit.ly and the like) and no typed web address: only the app's own link values. A
-  text with a link names the business. Why: shared shorteners fail carrier vetting (S85, S86).
+  text with a link names the business. Why: shared shorteners fail carrier vetting (S85, S86). The review link is never a Yelp address:
+  the connections page refuses one, and a Yelp link saved before that counts as no link (the ask fails closed). Why: Yelp forbids asking
+  for reviews (S34).
 - **Q11 Marketing email (checked).** Every marketing email, a marketing text's email too, carries `{{business.address}}` and the business
   name, and its subject is honest (no "Re:" or "Fwd:", not all capitals). Why: CAN-SPAM needs a postal address in every commercial email,
   with fines per email (S89). The Workflows list says when a client has no address yet.
@@ -54,21 +56,26 @@ Each rule says what a template must do, how the test checks it, and why.
 - **Q2 Stop on a reply (checked).** Sales, rebooking, estimate, nurture, win-back, referral, chase and review sequences stop when the
   person replies (or end on a reply goal). Reminders that read C and R may keep going.
 - **Q5 How many messages (checked).** Each type has a limit on texts, emails and call tasks on its longest path (table below).
-- **Q6 Every wait has a reason (checked).** Each wait in a template has an entry in `packs/template-sources.json` naming its source, or
-  marked as our assumption with the test that will replace it.
+- **Q6 Every wait has a reason (checked).** Each wait in a template, and the days of a "deal has been in a stage" trigger, has an entry in
+  `packs/template-sources.json` naming its source, or marked as our assumption with the test that will replace it.
 - **Q13 Spacing (checked).** Two marketing texts are at least 24 hours apart, and a payment or estimate reminder goes at most once a day.
 - **Q14 A person at the end (checked).** A sales or payment sequence of two or more messages ends with a task, a team alert or an exit.
   No customer message stops the whole run when it fails.
-- **Q15 Once is enough (checked).** Invoice, estimate and failed-payment templates never start twice for one record. Review, referral and
-  win-back templates check a tag first and set it, so nobody is asked twice.
+- **Q15 Once is enough (checked).** Invoice, estimate and failed-payment templates never start twice for one record. Review, referral,
+  rebook and win-back templates check a tag first and set it before any wait or message, so a second start inside the wait stops at once.
+  One that runs per record (a job, an invoice, a visit) also ends the person's other runs of itself before it waits ("End their other
+  runs of this workflow"), because two runs started together both pass the check. The review, referral and rebook asks also read and set
+  a second tag just before the message (`review_sent`, `referral_sent`, `rebook_sent`).
 - **Q29 Speed (checked).** Speed to lead, missed calls and partner referrals tell the team by email and in the app and make a call task due
   now. Why: contact odds fall about 5 times between minute 5 and minute 10 (S1).
 
 ### By type
 
-- **Q19 Reviews (checked).** One message for everyone: no sorting by rating or mood before the review link, no incentive, at most two
-  asks, and the ask starts when the work is done or paid, never when a deal is won. Why: Google forbids selective asking and incentives
-  (S33, S35); the FTC reviews rule (S38).
+- **Q19 Reviews (checked).** One message for everyone: no sorting by rating or mood before the review link (a branch reads only the
+  asked tags, or whether the job is still open), no incentive, at most two asks, and the ask starts when the work is done or paid, never
+  when a deal is won: a visit completed, an invoice paid, or a deal entering one of the listed done-or-paid stages (Delivery's Paid,
+  Completed or Live, Onboarding's eight visits, Past client's review requested, Funded). Why: Google forbids selective asking and
+  incentives (S33, S35); the FTC reviews rule (S38).
 - **Q20 Payment and estimate reminders (checked).** They end on payment, dispute, reply or void (estimates: accepted, declined, expired),
   and every message carries the invoice's or estimate's link.
 - **Q21 Renewal notices (checked).** A pack that reminds before a renewal also has a notice 30 or more days before an annual plan
@@ -79,12 +86,14 @@ Each rule says what a template must do, how the test checks it, and why.
 - **Q23 Roofing (checked as part of Q9).** No deductible waiver, rebate or "covered" wording.
 - **Q24 Law firms (checked).** No text asks for the facts of a matter (ABA Formal Opinion 510, S71), and no law template starts without
   the person's own inquiry (Pennsylvania counts texts as solicitation, S73).
-- **F1 Funding (checked).** A funding client's offers, estimates, nurture and win-back never go by text, and funding is never offered to
-  consumers (the funding offer policy).
+- **F1 Funding (checked).** A funding client's offers, estimates, nurture and win-back never go by text.
+- **F1b Funding (by hand).** Funding is never offered to consumers (the funding offer policy). No check can tell a business from a
+  consumer in a template.
 
 ### By hand
 
-- **Q16** Waits in a sensible order; a sequence longer than 90 days ends in an exit.
+- **Q16** Waits in a sensible order; a sequence longer than 90 days ends in an exit. Checked: a reminder never waits until after the visit
+  (a positive offset on the visit's time).
 - **Q17** Appointment messages say when, where, who, and how to change it; reminders 3 days and 1 day before (S5).
 - **Q18** Healthcare clients: texts of 160 characters or fewer, no money words, one a day and three a week (S15). Packs have no healthcare
   flag yet, so this is checked by hand for dental, med spa and chiropractic clients.

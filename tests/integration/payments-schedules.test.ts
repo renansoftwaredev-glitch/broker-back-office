@@ -411,6 +411,6 @@ test("the deal's balance leaves out late fees", async () => {
     await admin.from("invoices").insert({ client_id: c, contact_id: ana, opportunity_id: job, provider: "manual", status: "paid", total_cents: 2_500, amount_paid_cents: 2_500, parent_invoice_id: deposit, late_fee_seq: 1 }).select("id"),
     "a paid late fee on it",
   );
-  const loaded = await loadRecord(scopedDb(admin, c), { subject_type: "opportunity", subject_id: job, contact_id: ana }, "create_deal", { value: "deal_balance" }, { timezone: ZONE, packKey: "hvac" });
+  const loaded = await loadRecord(scopedDb(admin, c), { subject_type: "opportunity", subject_id: job, contact_id: ana, workflow_id: 0 }, "create_deal", { value: "deal_balance" }, { timezone: ZONE, packKey: "hvac" });
   expect(loaded).toEqual({ ok: true, record: { timezone: ZONE, balance: 210_000 } });
 });

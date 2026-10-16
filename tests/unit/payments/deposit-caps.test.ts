@@ -15,6 +15,15 @@ test("Maryland and Pennsylvania: one third", () => {
   }
 });
 
+// Fix round 1 (M2): under a cap the cents round down, so the deposit never passes the cap by half a cent
+test("under a cap the deposit rounds down: 10% of $9,999.95 is $999.99", () => {
+  expect(depositCents(999_995, 1000, "CA")).toBe(99_999);
+  expect(depositCents(999_995, 3000, "CA")).toBe(99_999);
+  expect(depositCents(999_995, 1000, null)).toBe(99_999);
+  expect(depositCents(100_001, 5000, "MD")).toBe(33_330); // 33.33% of $1,000.01 is $333.3033…
+  expect(depositCents(999_995, 1000, "TX")).toBe(100_000); // no cap: half up
+});
+
 test("a state with no cap here takes the client's percent; no state takes the strictest cap", () => {
   expect(depositCents(2_000_000, 3000, "TX")).toBe(600_000);
   expect(depositCents(2_000_000, 3000, null)).toBe(100_000);

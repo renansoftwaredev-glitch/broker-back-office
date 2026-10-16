@@ -428,12 +428,15 @@ const coreActions: ActionSpec[] = [
     connector: "core",
     group: "Records",
     label: "Remove from a workflow",
-    params: z.strictObject({ from: z.union([z.enum(["this", "all_others", "all"]), workflowRef], "Choose a workflow") }),
+    // other_runs (Task 100 fix round 1): the contact's other runs of this same workflow end, and this one goes on, so of two runs started at
+    // once for one person (two jobs paid together) one asks
+    params: z.strictObject({ from: z.union([z.enum(["this", "other_runs", "all_others", "all"]), workflowRef], "Choose a workflow") }),
     delivery: "internal",
     defaultOnFail: "stop",
     fields: [{ key: "from", label: "Remove them from", input: "workflow" }],
     describe: ({ from }, names) =>
       from === "this" ? "Remove them from this workflow"
+      : from === "other_runs" ? "End their other runs of this workflow"
       : from === "all_others" ? "Remove them from every other workflow"
       : from === "all" ? "Remove them from every workflow, this one too"
       : `Remove them from ${workflowName(names?.workflow?.(from))}`,

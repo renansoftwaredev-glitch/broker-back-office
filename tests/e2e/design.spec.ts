@@ -500,7 +500,7 @@ test.describe.serial("design pass", () => {
     await page.goto(`/clients/${clientA}`);
     await hydrated(page);
     const trigger = page.getByRole("button", { name: /^Switch client\. Current client: E2E Design \d+ Smith/ });
-    await expect(trigger).toContainText("Chicago · HVAC pack v10"); // Task 35 bumped every pack, then the job-estimate packs again (fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality)
+    await expect(trigger).toContainText("Chicago · HVAC pack v11"); // Task 35 bumped every pack, then the job-estimate packs again (fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then its fix round 1
     await trigger.focus();
     await page.keyboard.press("Enter");
     const empty = page.getByRole("menuitem", { name: `E2E Design Empty ${stamp}` });

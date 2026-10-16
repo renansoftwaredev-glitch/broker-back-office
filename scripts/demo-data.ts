@@ -1334,6 +1334,7 @@ export type DemoRunStep = { node: string; at: string; textBlocked?: string } & (
   | { did: "blocked"; channel: "email"; reason: string; then: "stop" } // the send was blocked and the step's on_fail stops the run: failed here
   | { did: "blocked"; channel: "sms"; reason: string; then: "continue" } // a text with no email fallback was blocked; its on_fail goes on
   | { did: "notice"; text: string } // internal_notice: the in-app alert to the owners and admins (a new lead's deal has no owner yet)
+  | { did: "branch"; branch: number | "else" } // if_else: the path taken (fix round 1: Speed to lead goes on only while the deal is new)
   | { did: "wait"; until: string; event: string } // an event wait set, with the time it gives up and the event it waits for
   | { did: "timeout" } // that time ran out: its on_timeout steps
   | { did: "task"; task: DemoRunTask } // create_task
@@ -1431,6 +1432,16 @@ function leadRun(client: DemoClient, pack: PackDefinition, contact: number, outc
         at = until + TICK_MS;
         steps.push({ node: node.id, at: iso(at), did: "timeout" });
         walk(node.wait.on_timeout);
+        continue;
+      }
+      // Task 100 fix round 1 (I2): a branch on whether the deal is still in its first stage, as the engine reads it (the run's deal is the
+      // one it made, in the first stage, and nobody moved it)
+      if (node.type === "if_else") {
+        const stageIs = (c: { field: string; op: string; value?: unknown }) =>
+          c.field === "deal.first_stage" && c.op === "eq" ? String(c.value) === "true" : fail(`The demo's sample runs do not read the condition ${c.field} ${c.op}`);
+        const index = node.branches.findIndex((b) => b.when.any.some((set) => set.all.every(stageIs)));
+        steps.push({ node: node.id, at: iso(next()), did: "branch", branch: index >= 0 ? index : "else" });
+        walk(index >= 0 ? node.branches[index]!.nodes : node.else);
         continue;
       }
       if (node.type !== "action") return void fail(`The demo's sample runs do not walk a ${node.type} step`);

@@ -70,7 +70,7 @@ export function InvoiceSettingsForm({ clientId, settings, fallback }: { clientId
       <fieldset className="flex flex-col gap-4">
         <legend className="mb-2 font-medium">Deposits</legend>
         <TextField label="Deposit when a job is won (percent of its value)" id="deposit_percent_bp" type="number" inputMode="numeric" min={1} max={100} defaultValue={settings.deposit_percent}
-          hint="Used by the deposit workflow. It is never more than your state allows." error={fieldErrors.deposit_percent_bp}
+          hint="Used by the deposit workflow. It is held under the state limits we know: California, Maryland and Pennsylvania. Check your own state's rules." error={fieldErrors.deposit_percent_bp}
         />
         <TextField label="State your jobs are in (optional)" id="deposit_state" autoComplete="off" maxLength={2} defaultValue={settings.deposit_state ?? ""}
           hint="Two letters, like TX. California holds a deposit to $1,000 or 10%, whichever is less; Maryland and Pennsylvania to one third. Left blank, California's limit applies." error={fieldErrors.deposit_state}

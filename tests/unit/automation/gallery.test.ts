@@ -144,7 +144,7 @@ test("a template the checks refuse is left out and logged with a code and ids on
 // Cleanup round 1 (M3): the card's count says what its preview cannot show as lines of their own (a step inside a wait shares the wait's line)
 test("the step count says how many steps sit inside other steps", () => {
   const gallery = galleryFrom(filePacks());
-  expect(stepCountWords(gallery.find((t) => t.key === "speed_to_lead")!.definition)).toBe("18 steps, 7 of them inside 5 waits"); // Task 100b
+  expect(stepCountWords(gallery.find((t) => t.key === "speed_to_lead")!.definition)).toBe("28 steps, 17 of them inside 5 waits"); // Task 100b; fix round 1: a first-stage check in each wait
   expect(stepCountWords(gallery.find((t) => t.key === "agency_sales_checklists")!.definition)).toBe("1 step");
   const def = (nodes: unknown[]) => {
     const parsed = parseDefinition({ schema: 1, triggers: [{ id: "t_man00001", kind: "manual", params: {} }], nodes }, "draft");
@@ -238,11 +238,11 @@ test("describeDefinition reads triggers and steps as sentences with no codes", (
       'Create the task "Call [Contact first name] about their re…", due now',
       'Send the email "[Business name] got your request"',
       'Send the text "Hi [Contact first name], this is [Busine…"',
-      'Wait up to 30 minutes for a reply. If it does not come: create the task "Call 2 of 6: [Contact first name] has no…", due now',
-      'Wait up to 90 minutes for a reply. If it does not come: create the task "Call 3 of 6: [Contact first name] has no…", due now',
-      'Wait up to 22 hours for a reply. If it does not come: send the text "Hi [Contact first name], [Business name]…", or the email "Still want help with your request?" when a text cannot go, then create the task "Call 4 of 6: [Contact first name] has no…", due now',
-      'Wait up to 2 days for a reply. If it does not come: send the email "Still need help, [Contact first name]?", then create the task "Call 5 of 6: [Contact first name] has no…", due now',
-      'Wait up to 4 days for a reply. If it does not come: create the task "Call 6 of 6, the last: [Contact first na…", due now',
+      'Wait up to 30 minutes for a reply. If it does not come: if deal in its first stage is No: end the workflow, then otherwise: go on, then create the task "Call 2 of 6: [Contact first name] has no…", due now',
+      'Wait up to 90 minutes for a reply. If it does not come: if deal in its first stage is No: end the workflow, then otherwise: go on, then create the task "Call 3 of 6: [Contact first name] has no…", due now',
+      'Wait up to 22 hours for a reply. If it does not come: if deal in its first stage is No: end the workflow, then otherwise: go on, then send the text "Hi [Contact first name], [Business name]…", or the email "Still want help with your request?" when a text cannot go, then create the task "Call 4 of 6: [Contact first name] has no…", due now',
+      'Wait up to 2 days for a reply. If it does not come: if deal in its first stage is No: end the workflow, then otherwise: go on, then send the email "Still need help, [Contact first name]?", then create the task "Call 5 of 6: [Contact first name] has no…", due now',
+      'Wait up to 4 days for a reply. If it does not come: if deal in its first stage is No: end the workflow, then otherwise: go on, then create the task "Call 6 of 6, the last: [Contact first na…", due now',
     ],
   });
   expect({ triggers: speed.triggers, steps: speed.steps }).toEqual(describeDefinition(speed.definition));

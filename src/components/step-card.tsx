@@ -530,9 +530,10 @@ function ParamInput({ id, field, params, where, onChange }: { id: string; field:
 
 type Share = { user_id: string; weight: number };
 
-// "Remove from a workflow" beyond one workflow by name: GoHighLevel's current workflow, all others, and all
+// "Remove from a workflow" beyond one workflow by name: GoHighLevel's current workflow, their other runs of this one (Task 100), all others, and all
 const WORKFLOW_SCOPES = [
   ["this", "This workflow"],
+  ["other_runs", "Their other runs of this workflow"],
   ["all_others", "Every other workflow"],
   ["all", "Every workflow, this one too"],
 ] as const;

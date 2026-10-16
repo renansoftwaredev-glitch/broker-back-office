@@ -1,6 +1,6 @@
 {
   "key": "law-firm",
-  "version": 9,
+  "version": 10,
   "name": "Law firm",
   "base": "consult",
   "pipelines": [
@@ -121,7 +121,10 @@
             "id": "n_call01",
             "type": "action",
             "kind": "create_task",
-            "params": {"title": "Call {{contact.first_name}} about their inquiry", "due_in_hours": 0},
+            "params": {
+              "title": "Call {{contact.first_name}} about their inquiry. Once you reach them, move the inquiry on and the follow-ups stop",
+              "due_in_hours": 0
+            },
             "on_fail": {"mode": "task"}
           },
           {
@@ -154,6 +157,18 @@
               "timeout_minutes": 30,
               "on_timeout": [
                 {
+                  "id": "n_still001",
+                  "type": "if_else",
+                  "branches": [
+                    {
+                      "label": "The deal moved on",
+                      "when": {"any": [{"all": [{"field": "deal.first_stage", "op": "eq", "value": "false"}]}]},
+                      "nodes": [{"id": "n_still001x", "type": "exit"}]
+                    }
+                  ],
+                  "else": []
+                },
+                {
                   "id": "n_call02",
                   "type": "action",
                   "kind": "create_task",
@@ -173,6 +188,18 @@
               "timeout_minutes": 90,
               "on_timeout": [
                 {
+                  "id": "n_still002",
+                  "type": "if_else",
+                  "branches": [
+                    {
+                      "label": "The deal moved on",
+                      "when": {"any": [{"all": [{"field": "deal.first_stage", "op": "eq", "value": "false"}]}]},
+                      "nodes": [{"id": "n_still002x", "type": "exit"}]
+                    }
+                  ],
+                  "else": []
+                },
+                {
                   "id": "n_call03",
                   "type": "action",
                   "kind": "create_task",
@@ -191,6 +218,18 @@
               "event": "message.replied",
               "timeout_minutes": 1320,
               "on_timeout": [
+                {
+                  "id": "n_still003",
+                  "type": "if_else",
+                  "branches": [
+                    {
+                      "label": "The deal moved on",
+                      "when": {"any": [{"all": [{"field": "deal.first_stage", "op": "eq", "value": "false"}]}]},
+                      "nodes": [{"id": "n_still003x", "type": "exit"}]
+                    }
+                  ],
+                  "else": []
+                },
                 {
                   "id": "n_nudge01",
                   "type": "action",
@@ -225,6 +264,18 @@
               "timeout_minutes": 2880,
               "on_timeout": [
                 {
+                  "id": "n_still004",
+                  "type": "if_else",
+                  "branches": [
+                    {
+                      "label": "The deal moved on",
+                      "when": {"any": [{"all": [{"field": "deal.first_stage", "op": "eq", "value": "false"}]}]},
+                      "nodes": [{"id": "n_still004x", "type": "exit"}]
+                    }
+                  ],
+                  "else": []
+                },
+                {
                   "id": "n_mail02",
                   "type": "action",
                   "kind": "send_email",
@@ -254,6 +305,18 @@
               "event": "message.replied",
               "timeout_minutes": 5760,
               "on_timeout": [
+                {
+                  "id": "n_still005",
+                  "type": "if_else",
+                  "branches": [
+                    {
+                      "label": "The deal moved on",
+                      "when": {"any": [{"all": [{"field": "deal.first_stage", "op": "eq", "value": "false"}]}]},
+                      "nodes": [{"id": "n_still005x", "type": "exit"}]
+                    }
+                  ],
+                  "else": []
+                },
                 {
                   "id": "n_call06",
                   "type": "action",

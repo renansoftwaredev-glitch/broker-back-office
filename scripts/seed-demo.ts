@@ -937,6 +937,8 @@ async function seedWorkflows(db: Db, owner: DemoUser, plan: DemoClient, wf: Demo
       else if (step.did === "blocked" && step.then === "continue") out.push(line(node, at, "step_done", null, { kind: "none" }), line(node, then, "blocked", step.reason, { channel: step.channel, then: "continue" }));
       // a team notice told the owners and admins in the app (a new lead has no owner: ASSIGNED_NONE); the demo client has no email sender
       else if (step.did === "notice") out.push(line(node, at, "step_done", "ASSIGNED_NONE", { step_run_id: stepRun.get(step)! }));
+      // fix round 1 (I2): the path a branch took, as runBranch writes it
+      else if (step.did === "branch") out.push(line(node, at, "step_done", null, { kind: "none" }), line(node, then, "branch", null, { branch: step.branch }));
       // the step stopped the run: engine_stop's line, then the gate's (held until the stop succeeded)
       else if (step.did === "blocked") out.push(line(node, at, "failed", step.reason, {}), line(node, then, "blocked", step.reason, { channel: step.channel, then: "stop" }));
       else if (step.did === "wait") out.push(line(node, at, "step_done", null, { kind: "none" }), line(node, then, "waiting", null, { until: step.until }));

@@ -862,21 +862,23 @@ test("appointment reminders: a confirmation, reminders 3 days and a day before, 
 });
 
 // Task 100c (research 4.3): the no-show is remembered (no_show_risk, for the next reminders); a text an hour later, a call on day 1, an
-// email on day 2, a text on day 4 and a second call on day 7 (13% rebooked on the first call, 44% on the second, S30).
-test("no-show rebook: the risk tag, a text after an hour, calls on days 1 and 7, an email and a text between", () => {
+// email on day 2, a second call on day 3 (13% rebooked on the first call, 44% on the second, S30) and a last text on day 7, then the end.
+test("no-show rebook: the risk tag, a text after an hour, calls on days 1 and 3, an email between and a last text on day 7", () => {
   expect(pack("hvac").workflows!.no_show_rebook!.name).toBe("No-show rebook");
   const def = strict("no_show_rebook");
   expect(def.triggers.map((t) => [t.kind, t.params])).toEqual([["appointment.no_show", {}]]);
   expect(def.goals).toEqual([{ on: "appointment.booked", then: { exit: true } }]); // fix round 1 (EN117): booked again, it ends
   expect(def.settings).toMatchObject({ subject: "appointment", stop_on_reply: true });
-  expect(shape("no_show_rebook")).toEqual(["0:add_tag", "0:wait", "0:send_sms", "0:wait", "0:create_task", "0:wait", "0:send_email", "0:wait", "0:send_sms", "0:wait", "0:create_task"]);
+  expect(shape("no_show_rebook")).toEqual(["0:add_tag", "0:wait", "0:send_sms", "0:wait", "0:create_task", "0:wait", "0:send_email", "0:wait", "0:create_task", "0:wait", "0:send_sms", "0:exit"]);
   const [tag, hour, text] = def.nodes;
   expect(tag).toMatchObject({ params: { tag: "no_show_risk" } });
   expect(hour).toMatchObject({ wait: { kind: "duration", minutes: 60 } });
   expect(text).toMatchObject({ params: { body: expect.stringContaining("{{business.booking_link}}"), email_fallback: { body: expect.stringContaining("{{business.booking_link}}") } } });
+  expect(text).toMatchObject({ params: { body: expect.stringContaining("we missed you at your appointment") } }); // review M12: not "today"
+  expect(def.nodes.find((n) => n.type === "action" && n.kind === "send_email")).toMatchObject({ on_fail: { mode: "continue" } }); // review M6
   let at = 0;
   const when = def.nodes.flatMap((n) => (n.type === "wait" && n.wait.kind === "duration" ? ((at += n.wait.minutes), []) : n.type === "action" && n.kind !== "add_tag" ? [`${at / 60}h:${n.kind}`] : []));
-  expect(when).toEqual(["1h:send_sms", "24h:create_task", "48h:send_email", "96h:send_sms", "168h:create_task"]);
+  expect(when).toEqual(["1h:send_sms", "24h:create_task", "48h:send_email", "72h:create_task", "168h:send_sms"]);
 });
 
 // Task 83, Task 93 (EN179, EN197): a missed call tells the team and makes a call-back task at once, then sends one transactional text that
@@ -890,6 +892,7 @@ test("answer a missed call: one text back, an alert by email and in the app, a c
   const def = strict("missed_call_text_back");
   expect(def.triggers.map((x) => [x.kind, x.params])).toEqual([["call.missed", {}]]);
   expect(def.settings).toMatchObject({ subject: "contact", reentry: "after_end", stop_on_reply: true });
+  expect(def.goals).toEqual([{ on: "team.replied", then: { exit: true } }]); // review M5: a team message ends it before the email
   expect(shape("missed_call_text_back")).toEqual(["0:internal_notice", "0:create_task", "0:send_sms", "0:wait", "0:if_else", "1:send_email"]);
   const [alert, task, text, wait, hasEmail] = def.nodes;
   expect(text).toMatchObject({ purpose: "transactional", send_anyway: true, on_fail: { mode: "continue" } });
@@ -897,7 +900,7 @@ test("answer a missed call: one text back, an alert by email and in the app, a c
   expect(alert).toMatchObject({ params: { to: "assigned", channels: ["email", "in_app"], message: "Missed call from {{event.caller}}. Call back within 5 minutes." } });
   expect(task).toMatchObject({ params: { title: "Call back {{event.caller}}", due_in_hours: 0 } });
   expect(wait).toMatchObject({ wait: { kind: "duration", minutes: 20 } });
-  expect(hasEmail).toMatchObject({ type: "if_else", branches: [{ when: { any: [{ all: [{ field: "contact.email", op: "not_empty" }] }] }, nodes: [{ kind: "send_email", purpose: "transactional", on_fail: { mode: "continue" } }] }] });
+  expect(hasEmail).toMatchObject({ type: "if_else", branches: [{ when: { any: [{ all: [{ field: "contact.email", op: "not_empty" }] }] }, nodes: [{ kind: "send_email", purpose: "transactional", on_fail: { mode: "continue" }, params: { body: expect.stringContaining("If we have not reached you yet, we will call you back shortly.") } }] }] });
   expect(sendSteps(t.definition).map((n) => n.id)).toEqual(["n_sorry001", "n_sorrym01"]);
   expect(publishErrors(def)).toEqual([]); // an email after the wait is allowed; only texts are limited after a call
 });
@@ -905,22 +908,31 @@ test("answer a missed call: one text back, an alert by email and in the app, a c
 // Task 100b (research 4.4): a review is asked once the work is done or paid, never when a deal is won (that was every pipeline's won stage,
 // so a job could be asked before it began, and twice), once per contact (the review_requested tag), at a time the split tests (the next day
 // or 3 days later, BrightLocal), by text first, then once more by email 3 days later (text plus email asked best, GatherUp). One message for
-// everyone: no sorting by rating before the link (Google).
+// everyone: no sorting by rating before the link (Google). Fix round 1 (review I1): the asked tag is set at the start, before the wait, so a
+// second paid job inside the wait finds it; a second mark (review_sent), read and set just before the text, stops two runs that both
+// passed the start. The shared one (an invoice paid) skips a job still open, a deposit (review M11).
 test("review request: once the work is done or paid, once per contact, a text then one email, the timing split in two", () => {
   expect(pack("hvac").workflows!.review_request!.name).toBe("Review request");
   const def = strict("review_request");
   expect(def.triggers.map((t) => [t.kind, t.params])).toEqual([["opportunity.stage_entered", { pipeline_key: "delivery", stage_key: "paid" }]]);
   expect(def.settings).toMatchObject({ subject: "opportunity", stop_on_reply: true });
   expect(def.goals).toEqual([{ on: "link.clicked", then: { exit: true } }, { on: "review.received", then: { exit: true } }]);
-  expect(shape("review_request")).toEqual(["0:if_else", "1:exit", "0:split", "1:wait", "1:wait", "0:add_tag", "0:send_sms", "0:wait", "0:send_email"]);
-  const [asked, when, tag, ask, days, again] = def.nodes;
+  expect(shape("review_request")).toEqual(["0:if_else", "1:exit", "0:workflow.remove", "0:add_tag", "0:split", "1:wait", "1:wait", "0:if_else", "1:exit", "0:add_tag", "0:send_sms", "0:wait", "0:send_email"]);
+  const [asked, oneRun, tag, when, sentAlready, sent, ask, days, again] = def.nodes;
+  expect(oneRun).toMatchObject({ kind: "workflow.remove", params: { from: "other_runs" } }); // two jobs paid together: the first run ends the other
   expect(asked).toMatchObject({ branches: [{ when: { any: [{ all: [{ field: "contact.tags", op: "contains", value: "review_requested" }] }] }, nodes: [{ type: "exit" }] }], else: [] });
-  expect(when).toMatchObject({ type: "split", paths: [{ percent: 50, nodes: [{ wait: { minutes: 1440 } }] }, { percent: 50, nodes: [{ wait: { minutes: 4320 } }] }] });
   expect(tag).toMatchObject({ kind: "add_tag", params: { tag: "review_requested" } });
+  expect(when).toMatchObject({ type: "split", paths: [{ percent: 50, nodes: [{ wait: { minutes: 1440 } }] }, { percent: 50, nodes: [{ wait: { minutes: 4320 } }] }] });
+  expect(sentAlready).toMatchObject({ branches: [{ when: { any: [{ all: [{ field: "contact.tags", op: "contains", value: "review_sent" }] }] }, nodes: [{ type: "exit" }] }], else: [] });
+  expect(sent).toMatchObject({ kind: "add_tag", params: { tag: "review_sent" } });
   expect(days).toMatchObject({ wait: { kind: "duration", minutes: 4320 } });
   expect(ask).toMatchObject({ purpose: "marketing", params: { body: expect.stringContaining("{{review.link}}"), email_fallback: { body: expect.stringContaining("{{business.address}}") } } });
-  expect(again).toMatchObject({ kind: "send_email", purpose: "marketing", params: { body: expect.stringContaining("{{review.link}}") } });
+  expect(again).toMatchObject({ kind: "send_email", purpose: "marketing", on_fail: { mode: "continue" }, params: { body: expect.stringContaining("{{review.link}}") } });
   expect(JSON.stringify(def)).not.toMatch(/yelp|discount|gift|reward/i);
+  // the visit pack's (the shared one, on an invoice paid): a job still open is not done
+  const visit = parseDefinition(pack("visit").workflows!.review_request!.definition, "strict");
+  if (!visit.ok) throw new Error("visit review_request does not parse");
+  expect(visit.def.nodes[4]).toMatchObject({ type: "if_else", branches: [{ when: { any: [{ all: [{ field: "deal.status", op: "eq", value: "open" }] }] }, nodes: [{ type: "exit" }] }] });
   // the trigger each pack's own work ends on
   const trigger = (key: string) => (pack(key).workflows!.review_request!.definition as { triggers: { kind: string; params: unknown }[] }).triggers.map((t) => [t.kind, t.params]);
   expect(Object.fromEntries(packs.map((p) => [p.key, trigger(p.key)]))).toEqual({
@@ -938,7 +950,56 @@ test("review request: once the work is done or paid, once per contact, a text th
     plumbing: [["opportunity.stage_entered", { pipeline_key: "delivery", stage_key: "paid" }]],
     roofing: [["opportunity.stage_entered", { pipeline_key: "delivery", stage_key: "paid" }]],
   });
-  for (const p of packs) expect(p.tags, p.key).toContain("review_requested");
+  for (const p of packs) expect(p.tags, p.key).toEqual(expect.arrayContaining(["review_requested", "review_sent"]));
+});
+
+// Task 100 fix round 1: the 100c templates' exits and once-only marks, as the review asked (I1, I3, I5, M6, M12).
+test("the 100c templates ask once, skip people who already booked or cancelled, and call only with consent", () => {
+  const def = (key: string, name: string) => {
+    const parsed = parseDefinition(pack(key).workflows![name]!.definition, "strict");
+    if (!parsed.ok) throw new Error(`${key}/${name} does not parse`);
+    return parsed.def;
+  };
+  const kinds = (d: ReturnType<typeof def>) => walkNodes(d).map(({ node, depth }) => `${depth}:${node.type === "action" ? node.kind : node.type}`);
+  const tagOf = (n: unknown) => (n as { params?: { tag?: string } }).params?.tag;
+  const hasVisit = { any: [{ all: [{ field: "appointment.status", op: "not_empty" }] }] };
+  // second visit (I1, I3): per person, the asked tag before the wait, nobody with a visit booked, a sent mark before the text
+  const rebook = def("appointment", "second_visit_rebook");
+  expect(rebook.settings.subject).toBe("contact");
+  expect(kinds(rebook)).toEqual(["0:if_else", "1:exit", "0:add_tag", "0:wait", "0:if_else", "1:exit", "0:if_else", "1:exit", "0:add_tag", "0:send_sms", "0:wait", "0:if_else", "1:exit", "0:create_task"]);
+  expect([tagOf(rebook.nodes[1]), tagOf(rebook.nodes[5])]).toEqual(["rebook_asked", "rebook_sent"]);
+  expect(rebook.nodes[3]).toMatchObject({ branches: [{ when: hasVisit, nodes: [{ type: "exit" }] }] });
+  expect(rebook.nodes[8]).toMatchObject({ branches: [{ when: hasVisit, nodes: [{ type: "exit" }] }] });
+  expect(pack("appointment").tags).toEqual(expect.arrayContaining(["rebook_asked", "rebook_sent"]));
+  // referral (I1, M6): the asked tag before the 14-day wait, a sent mark before the text, the email may fail quietly
+  for (const key of ["hvac", "law-firm"]) {
+    const ref = def(key, "referral_ask");
+    expect(ref.nodes[1], key).toMatchObject({ kind: "workflow.remove", params: { from: "other_runs" } });
+    expect(tagOf(ref.nodes[2]), key).toBe("referral_asked");
+    expect(walkNodes(ref).map(({ node }) => tagOf(node)).filter(Boolean), key).toEqual(["referral_asked", "referral_sent"]);
+    expect(ref.nodes.at(-1), key).toMatchObject({ kind: "send_email", on_fail: { mode: "continue" } });
+  }
+  // storm check-in (I5): a call task only for a contact whose newest call consent is granted
+  const storm = def("roofing", "storm_check_in");
+  expect(storm.nodes.at(-1)).toMatchObject({
+    type: "if_else",
+    branches: [{ when: { any: [{ all: [{ field: "contact.call_consent", op: "eq", value: "true" }] }] }, nodes: [{ kind: "create_task" }] }],
+    else: [{ type: "exit" }],
+  });
+  // seasonal tune-up (M12): no call when the plan moved on or a visit is booked
+  const tune = def("hvac", "seasonal_tune_up");
+  expect(tune.nodes.at(-2)).toMatchObject({ branches: [{ when: { any: [{ all: [{ field: "deal.stage_key", op: "neq", value: "tune_up_1_done" }] }] } }, { when: hasVisit }] });
+  // member welcome (M12): a cancellation or a freeze ends it before each later step
+  const welcome = def("membership", "member_welcome");
+  expect(kinds(welcome).filter((k) => k === "0:if_else")).toHaveLength(3);
+  expect(JSON.stringify(welcome)).toContain("cancel_requested");
+  // lost-estimate win-back (M12): a new deal or a stage move ends it
+  expect(def("hvac", "win_back_lost").goals.map((g) => g.on)).toEqual(["appointment.booked", "opportunity.stage_entered"]);
+  // nurture (M3, M12): every 30 days for 5 months, and no reply instruction that the reply itself would end
+  const nurture = def("b2b", "lead_nurture");
+  expect(nurture.nodes.filter((n) => n.type === "wait").map((n) => (n.type === "wait" && n.wait.kind === "duration" ? n.wait.minutes / 1440 : 0))).toEqual([30, 30, 30, 30, 30]);
+  expect(JSON.stringify(nurture)).not.toMatch(/keep in touch\\"|something useful/);
+  for (const n of nurture.nodes) if (n.type === "action" && n.kind === "send_email") expect(n.on_fail).toEqual({ mode: "continue" });
 });
 
 test("daily summary: every day at 7:00, one summary to the owners and admins that skips a day with nothing", () => {
@@ -952,7 +1013,8 @@ test("daily summary: every day at 7:00, one summary to the owners and admins tha
 // Task 100b (research 4.1): the team hears at once (email and the app) and gets a call task due now (contact odds fall about 5 times between
 // minute 5 and 10, S1); the email goes at once (email has no quiet hours, so a lead at night hears back), then a text with no email in
 // its place (the email just went); with no reply, call tasks at 30 minutes and 2 hours, a text the next day, an email on day 3, up to 6
-// calls by day 7 (S11). A reply, a booking or a team reply ends it.
+// calls by day 7 (S11). A reply, a booking or a team reply ends it. Fix round 1 (review I2, research 4.1 item 4): each later touch goes
+// only while the deal is still in its pipeline's first stage; a call that reached them moves the deal, and that ends the follow-up.
 test("speed to lead: an alert and a call task now, an email and a text at once, then calls and follow-ups for 7 days", () => {
   const t = pack("hvac").workflows!.speed_to_lead!;
   expect(t.name).toBe("Speed to lead");
@@ -960,16 +1022,26 @@ test("speed to lead: an alert and a call task now, an email and a text at once, 
   expect(def.triggers).toEqual([{ id: "t_lead01", kind: "lead.received", params: {} }]);
   expect(def.settings).toEqual({ subject: "contact", reentry: "after_end", stop_on_reply: true, pause_on_closed_days: false, timezone: "contact" });
   expect(def.goals.map((g) => g.on)).toEqual(["appointment.booked", "team.replied"]);
+  const still = ["1:if_else", "2:exit"];
   expect(shape("speed_to_lead")).toEqual([
     "0:create_deal", "0:add_tag", "0:internal_notice", "0:create_task", "0:send_email", "0:send_sms",
-    "0:wait", "1:create_task", "0:wait", "1:create_task", "0:wait", "1:send_sms", "1:create_task", "0:wait", "1:send_email", "1:create_task", "0:wait", "1:create_task",
+    "0:wait", ...still, "1:create_task", "0:wait", ...still, "1:create_task", "0:wait", ...still, "1:send_sms", "1:create_task",
+    "0:wait", ...still, "1:send_email", "1:create_task", "0:wait", ...still, "1:create_task",
   ]);
+  // each later touch first checks the deal is still in its pipeline's first stage, in every pack (law firm's own copy too)
+  for (const p of packs) {
+    const nodes = (p.workflows!.speed_to_lead!.definition as { nodes: { type: string; wait?: { on_timeout: unknown[] } }[] }).nodes;
+    const heads = nodes.filter((n) => n.type === "wait").map((n) => n.wait!.on_timeout[0]);
+    expect(heads, p.key).toHaveLength(5);
+    for (const head of heads)
+      expect(head, p.key).toMatchObject({ type: "if_else", branches: [{ when: { any: [{ all: [{ field: "deal.first_stage", op: "eq", value: "false" }] }] }, nodes: [{ type: "exit" }] }], else: [] });
+  }
   const [deal, tag, alert, call, email, text] = def.nodes;
   expect(deal).toMatchObject({ params: { name: "{{contact.first_name}} web lead" } });
   expect(deal).not.toHaveProperty("params.pipeline_key"); // the client's first pipeline and its first stage
   expect(tag).toMatchObject({ params: { tag: "web_lead" } });
   expect(alert).toMatchObject({ kind: "internal_notice", params: { to: "assigned", channels: ["email", "in_app"] } });
-  expect(call).toMatchObject({ params: { title: "Call {{contact.first_name}} about their request", due_in_hours: 0 } });
+  expect(call).toMatchObject({ params: { title: "Call {{contact.first_name}} about their request. Once you reach them, move the deal on and the follow-ups stop", due_in_hours: 0 } });
   expect(email).toMatchObject({ purpose: "transactional", params: { subject: "{{business.name}} got your request" } });
   expect(text).toMatchObject({ purpose: "transactional", on_fail: { mode: "continue" }, params: { body: expect.stringContaining("Reply STOP to opt out.") } });
   expect(text).not.toHaveProperty("params.email_fallback"); // the email went just before it
@@ -1087,7 +1159,7 @@ test("no pack's never list asks the AI to take card numbers", () => {
 // version 6 (version 5 as it was at 27e7d3ff).
 test("every pack carries Task 30's templates as version 4 or later, and every pack has the web_lead tag Speed to lead adds", () => {
   for (const p of packs) {
-    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 12 : p.key === "funding" || JOB_ESTIMATE(p.key) ? 10 : 9); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality)
+    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 13 : p.key === "funding" || JOB_ESTIMATE(p.key) ? 11 : 10); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
     expect(p.tags, p.key).toContain("web_lead");
   }
 });
