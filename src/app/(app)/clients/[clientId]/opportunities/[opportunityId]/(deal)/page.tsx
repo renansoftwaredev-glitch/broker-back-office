@@ -565,6 +565,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             <InvoiceList
               clientId={clientId}
               contactId={deal.contact_id}
+              contactName={contact ? contactName(contact) : ""}
               opportunityId={id}
               timeZone={client.timezone}
               invoices={invoiceRows.invoices}

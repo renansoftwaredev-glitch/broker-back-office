@@ -83,6 +83,7 @@ export function NewInvoiceButton({ clientId, statusOnly }: { clientId: number; s
         <InvoiceEditor
           clientId={clientId}
           contactId={editing.id}
+          contactName={editing.name}
           opportunityId={null}
           hasPhone={editing.phone.trim() !== ""}
           statusOnly={statusOnly}

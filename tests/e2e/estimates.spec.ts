@@ -35,6 +35,7 @@ async function sendEstimate(page: Page, what: string, price: string, split: bool
   await invoices.getByRole("button", { name: "New estimate" }).click();
   const editor = page.getByRole("dialog", { name: "New estimate" });
   await expect(editor.getByRole("radio", { name: "Estimate" })).toBeChecked();
+  await expect(editor.getByRole("heading", { level: 2 })).toHaveText("New estimate for Ivy Estimate"); // Task 92-5 (C89)
   await editor.getByLabel("Line 1: what it is").fill(what);
   await editor.getByLabel("Line 1: price").fill(price);
   await expect(editor.getByRole("radio", { name: "Repeat" })).toHaveCount(0); // an estimate is never repeated

@@ -317,6 +317,14 @@ test.describe.serial("invoices", () => {
     await expect(totals).toContainText("Coupon SAVE5−$5.00");
     await expect(totals).toContainText("State tax 8.875%$23.55");
     await expect(totals).toContainText("Total$313.70"); // the totals changed while typing
+    // Task 92-5 (C89): the heading names the customer; on a phone the total stays in view at the bottom while the lines are typed
+    await expect(editor.getByRole("heading", { level: 2 })).toHaveText("New invoice for Ivy Invoice");
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await editor.getByLabel("Line 1: what it is").scrollIntoViewIfNeeded();
+    await expect(editor.locator("[data-pinned-total]")).toHaveText("Total$313.70");
+    await expect(editor.locator("[data-pinned-total]")).toBeInViewport();
+    await page.setViewportSize(size);
     await axe(page);
     await editor.getByRole("button", { name: "Save and send" }).click();
     const notice = invoicesOf(page).getByText(/^ACME-\d{4} was sent by email\.$/);

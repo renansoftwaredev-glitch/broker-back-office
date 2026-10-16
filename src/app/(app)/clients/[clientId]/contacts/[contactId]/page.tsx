@@ -383,6 +383,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
             <InvoiceList
               clientId={clientId}
               contactId={contactId}
+              contactName={name}
               opportunityId={null}
               timeZone={client.timezone}
               invoices={invoiceRows.invoices}

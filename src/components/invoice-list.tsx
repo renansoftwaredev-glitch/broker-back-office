@@ -111,6 +111,7 @@ const dueWords = (dueOn: string) => day.format(new Date(`${dueOn}T00:00:00Z`));
 export function InvoiceList(props: {
   clientId: number;
   contactId: number | null; // a deal with no contact: nobody to bill
+  contactName: string; // the contact's name, in the invoice editor's heading (Task 92-5)
   opportunityId: number | null;
   timeZone: string;
   invoices: InvoiceRecord[];
@@ -403,6 +404,7 @@ export function InvoiceList(props: {
         <InvoiceEditor
           clientId={props.clientId}
           contactId={props.contactId}
+          contactName={props.contactName}
           opportunityId={props.opportunityId}
           hasPhone={props.hasPhone}
           statusOnly={props.statusOnly}

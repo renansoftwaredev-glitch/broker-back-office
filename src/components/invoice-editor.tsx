@@ -22,6 +22,8 @@ import { addDays, localDate } from "@/lib/time";
 // Task 36: "Invoice" or "Estimate" (a new draft chooses; a saved one keeps its kind). An estimate has a valid-until day instead of a due
 // date, is paid in one payment or a split counted from the day it is accepted (never a repeat), and "Send as estimate" sends its link, where
 // the customer accepts or declines it. A funding client's estimate goes by email only.
+// Task 92-5 (C89, 34b review M-5): the heading names the customer (inside a modal over the contact page, the only check that it is the right
+// one); below the large layout the total also stays in view at the bottom while typing (the totals column sits under the whole form there).
 
 export type EditorInvoice = {
   id: number;
@@ -48,6 +50,7 @@ type Row = { key: number; description: string; quantity: string; price: string; 
 type Props = {
   clientId: number;
   contactId: number;
+  contactName: string; // the customer, named in the heading
   opportunityId: number | null;
   hasPhone: boolean;
   statusOnly: boolean;
@@ -67,7 +70,7 @@ const row = (line?: Partial<Line> & { description?: string }): Row => ({
 const cents = (typed: string) => toCents(typed.trim().replace(/^\$/, "").replaceAll(",", "")) ?? 0;
 const whole = (typed: string) => (/^\d{1,4}$/.test(typed.trim()) ? Number(typed) : 0);
 
-export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, statusOnly, invoice, startAs = "invoice", onClose }: Props) {
+export function InvoiceEditor({ clientId, contactId, contactName, opportunityId, hasPhone, statusOnly, invoice, startAs = "invoice", onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const first = useRef<HTMLInputElement>(null);
   const { formRef, busy, error, fieldErrors, offer, notice, status, send, submit } = useOneOff();
@@ -227,7 +230,7 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
         <div className="flex items-start justify-between gap-4 border-b px-5 py-4">
           <div className="min-w-0">
             <h2 id="invoice-editor-title" className="section-title">
-              {name ? `Change ${name}` : estimate ? "New estimate" : "New invoice"}
+              {name ? `Change ${name}` : estimate ? "New estimate" : "New invoice"} for {contactName}
             </h2>
             <p className="meta">Saved as a draft until you send it.</p>
             {!invoice && (
@@ -594,6 +597,11 @@ export function InvoiceEditor({ clientId, contactId, opportunityId, hasPhone, st
             </Button>
             <Outcome id="invoice-editor" error={formError} fieldErrors={fieldErrors} offer={offer} notice={notice} status={status} busy={busy} onEmail={() => (setChannel("email"), void sendAgainByEmail())} />
           </div>
+        </div>
+        {/* the total in view while typing; screen readers hear it from the totals above (announced there) */}
+        <div aria-hidden="true" data-pinned-total className="sticky bottom-0 flex items-baseline justify-between gap-3 border-t bg-card px-5 py-3 font-semibold lg:hidden">
+          <span>Total</span>
+          <span className="font-heading text-lg tabular-nums">{formatMoney(totals.total)}</span>
         </div>
       </form>
     </dialog>
