@@ -62,6 +62,11 @@ insert into partner_sessions (id_hash, client_id, partner_user_id, expires_at)
   select pg_temp.h(v.s), u.client_id, u.id, now() + interval '7 days' from partner_users u
   join (values ('dana@example.com', 's1'), ('priya@example.com', 's2')) v (e, s) on v.e = u.email;
 
+select ok((select ref_code ~ '^[a-z0-9]{16}$' from partners where code = 'P-0001') and (select count(distinct ref_code) from partners) = 3,
+  'every partner gets its own random 16-character referral code');
+-- digits only from here on: a random code is hex and can spell "fee", which the acceptance 9 check refuses (C95)
+update partners set ref_code = lpad(substr(code, 3), 16, '1');
+
 create temp table fx as
 select (select id from clients where name = 'A') as a, (select id from clients where name = 'C') as c,
        (select code from partner_programs p join clients c on c.id = p.client_id where c.name = 'A') as code,
@@ -77,8 +82,6 @@ create function pg_temp.k(ip text default '203.0.113.1') returns jsonb language 
   select jsonb_build_object('version', 'v2', 'sha256', repeat('a', 64), 'ip', ip, 'user_agent', 'Test browser') $$;
 grant execute on function pg_temp.r(text, text, text, text, text, text), pg_temp.k(text) to authenticated, service_role;
 
-select ok((select ref_code ~ '^[a-z0-9]{16}$' from partners where id = (select p1 from fx)) and (select count(distinct ref_code) from partners) = 3,
-  'every partner gets its own random 16-character referral code');
 select is((select pipeline_keys from partner_programs where client_id = (select a from fx)), '{business_funding}'::text[], 'a program''s deals live in business_funding by default');
 
 -- ---------------------------------------------------------------- the partner's form: a new contact
@@ -189,8 +192,9 @@ select is((select array_agg(x.outcome || ' ' || (x.opportunity_id is null)::text
   array['existing_contact true true', 'existing_contact true true'], 'by email, then by phone: claims with no deal and no confirmation link');
 select ok((select to_jsonb(k) = (select to_jsonb(b) from before_k b) from contacts k where id = (select contact from m)), 'the existing contact is not changed');
 select is((select count(*) from contacts where email in ('other@example.com', 'maria@example.com')), 1::bigint, 'and no contact is added');
-select is((select subject_type from private.automation_events where kind = 'referral.received' and subject_id = (select contact from m)), 'contact',
-  'a claim starts workflows on the contact');
+-- by type and id: a contact and the deal can share an id number (their sequences are separate)
+select is((select count(*) from private.automation_events where kind = 'referral.received' and subject_type = 'contact' and subject_id = (select contact from m)),
+  1::bigint, 'a claim starts workflows on the contact');
 
 -- ---------------------------------------------------------------- what the partner sees: words only, own referrals only
 
