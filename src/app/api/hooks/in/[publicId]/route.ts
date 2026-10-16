@@ -30,7 +30,8 @@ type Answer = { status: number; body: Record<string, unknown>; eventId?: number;
 const reply = ({ status, body }: Answer) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const TOO_LARGE: Answer = { status: 413, body: { error: "Too large" } };
 // One answer for an id of the wrong shape, an unknown id, a switched-off endpoint, one of a client in Deleted (webhook_endpoint_resolve) and
-// one whose secret is gone (Task 92), so none of them can be told apart.
+// one whose secret is gone (Task 92), so none of them can be told apart. Only the last kind is found, so its card records the delivery
+// (last_status 404), which no sender can see.
 const NOT_FOUND: Answer = { status: 404, body: { error: "Not found" } };
 const UNAUTHORIZED: Answer = { status: 401, body: { error: "Unauthorized" }, refused: true };
 const INVALID_JSON: Answer = { status: 400, body: { error: "Invalid JSON" } };
@@ -117,7 +118,7 @@ async function deliver(db: ScopedDb, endpoint: Endpoint, headers: Headers, raw: 
   // 1. the sender: the endpoint's secret, read for this call only and never logged
   const { data: secret, error: secretError } = await db.rpc("connection_secret_read", { p_name: `conn_hook_${endpoint.id}` });
   if (secretError) throw new DbError("read the endpoint's secret", secretError.code);
-  if (!secret) return NOT_FOUND; // Task 92: as an unknown address, never counted toward the lockout
+  if (!secret) return NOT_FOUND; // Task 92: answered as an unknown address, never counted toward the lockout (the card still shows 404)
   let body: unknown;
   let parsed = false;
   const parse = () => {

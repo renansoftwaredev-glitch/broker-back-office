@@ -319,8 +319,8 @@ test("a bad signature is refused", async () => {
   const c = await textingClient("Inbound bad signature");
   expect((await inbound(c, "STOP", { token: "0".repeat(32) })).status).toBe(403);
   expect((await inbound(c, "STOP", { token: null })).status).toBe(403);
-  // an AccountSid that is not the client's account
-  expect((await inbound(c, "STOP", { extra: { AccountSid: `AC${"1".repeat(32)}` } })).status).toBe(403);
+  // an AccountSid that is not the client's account: the answer of a service no client owns (Ruling EN236), nothing written
+  await expectTwiml(inbound(c, "STOP", { extra: { AccountSid: `AC${"1".repeat(32)}` } }));
   expect(await messages(c.clientId)).toEqual([]);
   expect(fx.suppressions(c.clientId, PHONE)).toEqual([]);
   expect(ok(await admin.from("contacts").select("id").eq("client_id", c.clientId), "read contacts")).toEqual([]);
@@ -332,7 +332,7 @@ test("a text signed with another client's token is refused", async () => {
   const c = await textingClient("Inbound victim");
   const other = await textingClient("Inbound other");
   expect((await inbound(c, "STOP", { token: other.account.token })).status).toBe(403);
-  expect((await inbound(c, "STOP", { token: other.account.token, extra: { AccountSid: other.account.sid } })).status).toBe(403);
+  await expectTwiml(inbound(c, "STOP", { token: other.account.token, extra: { AccountSid: other.account.sid } })); // EN236: as no client's
   expect(await messages(c.clientId)).toEqual([]);
   expect(fx.suppressions(c.clientId, PHONE)).toEqual([]);
 });
@@ -369,9 +369,10 @@ test("a client in Deleted records an opt-out and nothing else", async () => {
 
 // Task 92 (no oracle): a service whose client has no Twilio account or no saved token, and one of a client in Deleted, answer what a
 // service no client owns gets (an empty TwiML 200), whatever the post holds (no signature, a wrong one, another AccountSid), and count
-// nothing. A client in Deleted still records a signed opt-out (the test above). A token gone from Vault while the client still has its
-// Twilio account (no app path does that: Disconnect clears both) is found only when it is read, after the AccountSid check.
+// nothing, and the "app" streak is not cleared (R2-1). A client in Deleted still records a signed opt-out (the test above).
 test("one answer for a service with no Twilio account or token, or of a client in Deleted", async () => {
+  superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
+  superuserExec("insert into private.webhook_health (provider, account, failures_in_row) values ('twilio', 'app', 1)");
   const noAccount = await textingClient("Inbound one answer no account");
   ok(await admin.from("messaging_settings").update({ twilio_account_sid: null }).eq("client_id", noAccount.clientId).select("client_id"), "drop the account");
   const noToken = await textingClient("Inbound one answer no token");
@@ -381,7 +382,7 @@ test("one answer for a service with no Twilio account or token, or of a client i
   for (const c of [noAccount, noToken, gone]) {
     await expectTwiml(inbound(c, "STOP", { token: null }));
     await expectTwiml(inbound(c, "STOP", { token: "0".repeat(32) }));
-    if (c !== noToken) await expectTwiml(inbound(c, "STOP", { extra: { AccountSid: `AC${"1".repeat(32)}` } }));
+    await expectTwiml(inbound(c, "STOP", { extra: { AccountSid: `AC${"1".repeat(32)}` } }));
     expect(await webhookFailures("twilio", String(c.clientId))).toBe(0);
     expect(fx.suppressions(c.clientId, PHONE)).toEqual([]);
     expect(await messages(c.clientId)).toEqual([]);
@@ -390,6 +391,10 @@ test("one answer for a service with no Twilio account or token, or of a client i
   await expectTwiml(inbound(noToken, "STOP"));
   expect(fx.suppressions(noAccount.clientId, PHONE)).toEqual([]);
   expect(fx.suppressions(noToken.clientId, PHONE)).toEqual([]);
+  // review m5 (M19): none of these answers clears the "app" streak, the signed ones included
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(await webhookFailures("twilio", "app")).toBe(1);
+  superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
 });
 
 // Task 92 (C81): a text that fails the same way on every try (SQLSTATE class 22 or 23) answers the empty TwiML 200 with its code logged,

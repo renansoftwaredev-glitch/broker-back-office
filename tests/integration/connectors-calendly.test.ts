@@ -313,6 +313,17 @@ test("one answer for an unknown, pending, keyless or deleted connection's addres
   // never counted toward the address's lockout
   for (let i = 0; i < 125; i++) expect((await post(pendingKey, forged)).status).toBe(200);
   for (const c of [gone.c, pending, keyless]) expect(await appointmentsOf(c)).toEqual([]);
+
+  // review m5 (M13): a connection whose token is gone from Vault (its row still names it): a right-shaped signature reads Vault, finds
+  // nothing and gets the same answer, never a refusal counted toward the lockout
+  const vanished = await shop("Calendly one answer vanished");
+  superuserExec(`delete from vault.secrets where name = 'conn_calendly_${vanished.c}'`);
+  const shaped = calendly.deliver(vanished.account, "invitee.created", booking, { key: "not-ours" });
+  for (let i = 0; i < 125; i++) {
+    const answer = await post(vanished.hookKey, shaped);
+    expect([answer.status, await answer.text()]).toEqual([200, ""]);
+  }
+  expect(await appointmentsOf(vanished.c)).toEqual([]);
 });
 
 // Fix round 1, I1: the address cannot be guessed from the connection's number, and only posts to the real address count toward its lockout
@@ -434,6 +445,28 @@ test("a second connect while one is in progress is refused before it reaches Cal
   const account = calendly.addAccount();
   expect(await connect(c, account.token)).toMatchObject({ ok: true });
   expect((await admin.from("connections").select("poll_locked_until").eq("client_id", c).eq("provider", "calendly").single()).data!.poll_locked_until).toBeNull();
+});
+
+// Task 92-1 review m8: a Disconnect in another tab between the connect's lease and its first write deletes the row; the connect stops
+// with the busy words before anything reaches Calendly or Vault (the trigger below plays the Disconnect at that moment)
+test("a connect whose row is deleted after it took the lease stops before reaching Calendly", async () => {
+  const c = await client("Calendly disconnected meanwhile");
+  const account = calendly.addAccount();
+  const fn = `test_calendly_gone_${c}`;
+  superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin delete from public.connections where id = new.id; return null; end $f$`);
+  superuserExec(`create trigger ${fn} after update of poll_locked_until on public.connections for each row when (new.client_id = ${c} and new.poll_locked_until is not null) execute function public.${fn}()`);
+  try {
+    const asked = calendly.requests.length;
+    expect(await connect(c, account.token)).toEqual({ ok: false, error: "Calendly is being connected or checked right now. Try again in a minute." });
+    expect(calendly.requests.slice(asked).filter((r) => r.path.startsWith("/webhook_subscriptions"))).toEqual([]);
+    expect(account.webhooks).toEqual([]);
+    expect(await connectionOf(c)).toBeNull();
+    expect(await secretOf(c)).toBeNull();
+  } finally {
+    superuserExec(`drop trigger if exists ${fn} on public.connections`);
+    superuserExec(`drop function if exists public.${fn}()`);
+    superuserExec(`delete from vault.secrets where name = 'conn_calendly_${c}'`); // an unfixed connect leaves its token with no row
+  }
 });
 
 // Task 92 (C81, Task 48 review M4): a failure every retry repeats (SQLSTATE class 22 or 23) answers 200 with a logged code, so Calendly

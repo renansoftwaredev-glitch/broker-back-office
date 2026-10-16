@@ -7,7 +7,8 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 
 // Twilio's status callback for a text (engine Task 27): POST /api/hooks/twilio/status?m=<our message id>, form-encoded (task-27-verify.md
-// row 11). The message names its client; that client's own Twilio account must be the form's AccountSid (else 403, nothing written), and
+// row 11). The message names its client; that client's own Twilio account must be the form's AccountSid (else, Ruling EN236, the 200 of
+// an unknown message: our ids are sequential, so a refusal would tell outsiders which messages exist; nothing written), and
 // X-Twilio-Signature must be the HMAC of the address we gave Twilio and every field, under that client's own Auth Token (rows 1-7, 14;
 // else 403). Only then is the message moved forward, and only when MessageSid is the id Twilio gave us for it (a forged id changes
 // nothing). Callbacks come out of order and are retried at most once (EN115): anything stale, unknown, for a Deleted client (EN100),
@@ -51,7 +52,7 @@ async function receive(request: Request) {
     const account = (settings.data as { twilio_account_sid: string | null } | null)?.twilio_account_sid;
     const secretName = (connection.data as { vault_secret_name: string | null } | null)?.vault_secret_name;
     if (!account || !secretName) return ok(); // Task 92: no Twilio account or token, as an unknown message
-    if (account !== params.AccountSid) return refused();
+    if (account !== params.AccountSid) return ok(); // EN236: another account's callback, as an unknown message
     const secret = await db.rpc("connection_secret_read", { p_name: secretName });
     if (secret.error) throw new DbError("read the Twilio token", secret.error.code);
     if (!secret.data) return ok(); // Task 92: the token is gone from Vault, as above

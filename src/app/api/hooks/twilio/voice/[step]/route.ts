@@ -11,11 +11,13 @@ import { scopedDb } from "@/lib/sync/scoped-db";
 import { failureCode } from "@/lib/sync/worker";
 
 // A call to one of a client's numbers (engine Task 83): POST /api/hooks/twilio/voice/<step>, form-encoded, from the client's own Twilio
-// account (saveNumberCalls points the number here). The called number (To) names the client. Task 92 (no oracle): a number Trifecta does
-// not manage (or, for a new call, one with calls switched off), a call no step recorded, a client with no Twilio account or no saved token,
-// and a client in Deleted (EN100) all get one plain answer, whatever the request holds: "not taking calls" for a new call, an empty TwiML
-// for any other step, nothing written or counted. Otherwise the form's AccountSid must be that client's account and X-Twilio-Signature the
-// HMAC of this address and every field under that client's own Auth Token, else 403 and nothing written (task-83-verify.md row 61). Then:
+// account (saveNumberCalls points the number here). The called number (To) names the client. Task 92 (no oracle; Ruling EN236): a number
+// Trifecta does not manage (or, for a new call, one with calls switched off), a call no step recorded, a client with no Twilio account or
+// no saved token, a client in Deleted (EN100), and a form whose AccountSid is not the client's account all get one plain answer, whatever
+// the request holds: "not taking calls" for a new call, an empty TwiML for any other step, nothing written or counted. Phone numbers are
+// public, so any other answer would tell outsiders which numbers belong to Trifecta's clients. Only a request naming the client's own
+// AccountSid whose X-Twilio-Signature is not the HMAC of this address and every field under that client's own Auth Token is refused 403,
+// with nothing written (task-83-verify.md row 61). Then:
 //   in        the caller's contact is found or made (source "Phone call"; a withheld number makes none), the call row, and the answer:
 //             the forward numbers ring, or the voicemail at once
 //   after     the Dial ended: completed is answered (a forward phone's own voicemail too, row 10); else unanswered and the voicemail
@@ -105,7 +107,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
     for (const result of [settings, connection]) if (result.error) throw new DbError("read the Twilio account", result.error.code);
     const account = (settings.data as { twilio_account_sid: string | null } | null)?.twilio_account_sid;
     if (!account || !(connection.data as { vault_secret_name: string | null } | null)?.vault_secret_name) return plain(step);
-    if (account !== params.AccountSid) return refused();
+    if (account !== params.AccountSid) return plain(step); // EN236: another account's request, as an unknown number
     let token: string;
     try {
       token = (await twilioCredentials(db, { connected: false })).auth.authToken; // an invalid connection still takes its calls

@@ -308,6 +308,7 @@ test("an endpoint with no secret, or of a client in Deleted, answers 404 as an u
     expect(await contactsOf(h.clientId)).toEqual([]);
   }
   for (let i = 0; i < 125; i++) expect((await deliver(keyless.publicId, body)).status).toBe(404); // never locked out: nothing is refused
+  expect((await endpointRow(keyless.id)).last_status).toBe(404); // review m7: its own card records the delivery; no sender sees that
 });
 
 test("payload_key mode accepts the right key and refuses another", async () => {

@@ -30,7 +30,7 @@ import { loadAllPacks } from "@/lib/packs/load";
 import { stripeProvider } from "@/lib/payments/providers/stripe";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
-import { Fixture, localAdmin, type Member, ok, superuserQuery } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailures } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type GoogleMock, startGoogleMock } from "./mocks/google";
 import { startStripeMock, type StripeMock } from "./mocks/stripe";
@@ -290,6 +290,34 @@ test("a paid session whose re-fetch is refused for a permission answers 500 and 
   const again = paidSession(account, link.providerInvoiceId, 12_000);
   stripe.failNext.push({ status: 401, body: { error: { type: "invalid_request_error", message: "Invalid API Key" } } });
   expect((await deliver(again.event)).status).toBe(500);
+});
+
+// Task 92 (C81; review m5): a paid event that fails the same way on every retry (SQLSTATE class 22 or 23) answers 200 with its code
+// logged and still counts under "app"; contention still answers 500
+test("a paid event that fails the same way on every retry answers 200 with a logged code; contention answers 500", async () => {
+  const c = await client("Stripe settled failure");
+  const account = await connect(c);
+  const ana = await contact(c);
+  const link = await stripeProvider.createLink({ clientId: c, db: scopedDb(admin, c) }, { amountCents: 9_000, description: "Tune-up", contact: { email: null, name: null } }, "run:8:n_link:1");
+  await invoice(c, ana, { provider: "stripe", provider_invoice_id: link.providerInvoiceId, kind: "payment_link", total_cents: 9_000, hosted_url: link.url, due_on: null });
+  const fn = `test_connect_fail_${c}`;
+  const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
+  fail("40001");
+  superuserExec(`create trigger ${fn} before insert on public.payments for each row when (new.client_id = ${c}) execute function public.${fn}()`);
+  superuserExec("delete from private.webhook_health where provider = 'stripe' and account = 'app'");
+  try {
+    const paid = paidSession(account, link.providerInvoiceId, 9_000);
+    expect((await deliver(paid.event)).status).toBe(500);
+    fail("23514");
+    expect((await deliver(paid.event)).status).toBe(200);
+    expect(JSON.stringify(logged)).toContain("DB_23514");
+    expect(await webhookFailures("stripe", "app", 2)).toBe(2);
+    expect(ok(await admin.from("payments").select("id").eq("client_id", c), "read the payments")).toEqual([]);
+  } finally {
+    superuserExec(`drop trigger if exists ${fn} on public.payments`);
+    superuserExec(`drop function if exists public.${fn}()`);
+    superuserExec("delete from private.webhook_health where provider = 'stripe' and account = 'app'");
+  }
 });
 
 test("a refund event updates the payment and emits payment.refunded", async () => {

@@ -390,12 +390,17 @@ test("a callback signed with another client's token is refused", async () => {
   expect(await webhookFailures("twilio", String(first.clientId), 1)).toBe(1); // the first client's account, signed wrongly (Task 89)
 });
 
-test("a callback whose AccountSid is not the message's client's account is refused", async () => {
+// Ruling EN236: our message ids are sequential, so another AccountSid gets the 200 of an unknown message, not a refusal that says the
+// message exists; nothing is written or counted
+test("a callback whose AccountSid is not the message's client's account answers as for an unknown message", async () => {
   const first = await sentText("Twilio account mismatch");
   const other = twilio.addAccount();
   const fields = fieldsFor(first.account, first.message.provider_id!, "delivered", { AccountSid: other.sid });
-  expect((await callback(first.message.id, fields, other.token)).status).toBe(403);
-  expect((await callback(first.message.id, fields, first.account.token)).status).toBe(403);
+  for (const token of [other.token, first.account.token, null]) {
+    const live = await callback(first.message.id, fields, token);
+    const unknown = await callback(999_999_999, fields, token);
+    expect([live.status, [...live.headers.entries()].sort(), await live.text()]).toEqual([200, [...unknown.headers.entries()].sort(), await unknown.text()]);
+  }
   expect((await messageOf(first.clientId)).status).toBe("sent");
   expect(await webhookFailures("twilio", String(first.clientId))).toBe(0); // anyone can send another AccountSid: never counted (Task 89)
 });

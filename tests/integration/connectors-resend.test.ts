@@ -429,6 +429,32 @@ test("one answer for an unknown, switched-off, keyless or deleted endpoint's add
   expect((await messagesOf(live.clientId))[0]!.status).toBe("failed");
 });
 
+// Task 92 (C81; review m5): an event that fails the same way on every retry (SQLSTATE class 22 or 23) answers 200 with its code logged,
+// so Resend does not retry it and switch the webhook off, and still counts under "app"; contention still answers 500
+test("an event that fails the same way on every retry answers 200 with a logged code; contention answers 500", async () => {
+  const { clientId, account, message } = await sentEmail("Resend settled failure");
+  const publicId = (await endpointOf(clientId)).public_id!;
+  const fn = `test_resend_fail_${clientId}`;
+  const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
+  fail("40001");
+  superuserExec(`create trigger ${fn} before update on public.messages for each row when (new.client_id = ${clientId}) execute function public.${fn}()`);
+  superuserExec("delete from private.webhook_health where provider = 'resend' and account = 'app'");
+  try {
+    const bounce = event("email.bounced", message.provider_id!, { bounce: { type: "Permanent" } });
+    const id = `msg_${randomUUID().replace(/-/g, "")}`;
+    expect((await postEvent(publicId, secretOf(account), bounce, { id })).status).toBe(500);
+    fail("23514");
+    expect((await postEvent(publicId, secretOf(account), bounce, { id })).status).toBe(200);
+    expect(JSON.stringify(logged)).toContain("DB_23514");
+    expect(await webhookFailures("resend", "app", 2)).toBe(2);
+    expect((await messagesOf(clientId))[0]!.status).toBe("sent");
+  } finally {
+    superuserExec(`drop trigger if exists ${fn} on public.messages`);
+    superuserExec(`drop function if exists public.${fn}()`);
+    superuserExec("delete from private.webhook_health where provider = 'resend' and account = 'app'");
+  }
+});
+
 test("a send that may have gone is tried again with the same key, and Resend's daily limit holds it to the next day", async () => {
   const { clientId, account } = await resendClient("Resend retry");
   resend.failSend = [{ status: 500, body: { statusCode: 500, name: "internal_server_error", message: "boom" }, sent: true }];

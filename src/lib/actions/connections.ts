@@ -2009,8 +2009,10 @@ export async function connectCalendly(input: { client_id: number; token: string 
       // the address's random key (fix round 1, I1): made on the first connect and kept on every reconnect, so the address never changes
       const hookKey = was.hook_key ?? randomBytes(24).toString("base64url");
       const before = await calendlySecret(db, client);
-      const named = await db.update("connections", { vault_secret_name: secretName, hook_key: hookKey }).eq("provider", "calendly");
+      const named = await db.update("connections", { vault_secret_name: secretName, hook_key: hookKey }).eq("provider", "calendly").select("id");
       if (named.error) throw dbFailure(named.error, "connect Calendly");
+      // review m8: a Disconnect in another tab since the lease was taken deleted the row; stop before anything reaches Calendly or Vault
+      if (!named.data?.length) throw fail(CALENDLY_BUSY);
       const signingKey = randomBytes(32).toString("base64url");
       let webhook: string;
       try {

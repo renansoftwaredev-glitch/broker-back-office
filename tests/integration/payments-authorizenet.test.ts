@@ -408,7 +408,14 @@ test("one answer for an unknown, pending, keyless or deleted connection's addres
   const live = await shop("Anet one answer");
   const pending = await client("Anet one answer pending");
   const pendingKey = randomBytes(24).toString("base64url");
-  ok(await admin.from("connections").insert({ client_id: pending, provider: "authorize_net", status: "pending", vault_secret_name: `conn_authorize_net_${pending}`, hook_key: pendingKey }).select("id"), "add the pending connection");
+  // review m5 (M2): with its Login ID and secret name, so only the route's own pending check gives the one answer (else 401 unsigned)
+  ok(
+    await admin
+      .from("connections")
+      .insert({ client_id: pending, provider: "authorize_net", status: "pending", account_ref: "pending-login", vault_secret_name: `conn_authorize_net_${pending}`, hook_key: pendingKey })
+      .select("id"),
+    "add the pending connection",
+  );
   const keyless = await client("Anet one answer keyless");
   const keylessKey = randomBytes(24).toString("base64url");
   ok(await admin.from("connections").insert({ client_id: keyless, provider: "authorize_net", status: "connected", account_ref: "gone", hook_key: keylessKey }).select("id"), "add the keyless connection");

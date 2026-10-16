@@ -9,8 +9,8 @@ import { failureCode } from "@/lib/sync/worker";
 // A text to one of a client's numbers (engine Task 28): POST /api/hooks/twilio/inbound, form-encoded, from the client's own Messaging
 // Service (Task 27 points every service here). The service names the client (one service per client); a text for a service no client
 // owns, or with none, is someone else's (the client may run other apps on the same Twilio account): 200, nothing written. The form's
-// AccountSid must be that client's account and X-Twilio-Signature the HMAC under that client's own Auth Token, else 403 and nothing
-// written. Handled and ignored texts answer 200 text/xml <Response/> (task-28-verify.md rows 23, 24: TwiML that sends nothing; text/plain
+// AccountSid must be that client's account (else, Ruling EN236, the same 200 as a service no client owns) and X-Twilio-Signature the HMAC
+// under that client's own Auth Token, else 403 and nothing written. Handled and ignored texts answer 200 text/xml <Response/> (task-28-verify.md rows 23, 24: TwiML that sends nothing; text/plain
 // would be texted to the person), after the database work (a 5xx is not retried, row 25). Task 92 (no oracle): a service whose client
 // has no Twilio account or no saved token, and one of a client in Deleted, get what a service no client owns gets, whatever the post holds
 // (no signature, a wrong one, another AccountSid), and nothing is counted; a client in Deleted still records a signed opt-out (EN109).
@@ -43,7 +43,7 @@ async function receive(request: Request) {
     if (!found?.clients || !found.twilio_account_sid) return twiml(); // no client, or no Twilio account (Task 92: one answer)
     clientId = found.client_id;
     const deleted = found.clients.deleted_at != null;
-    if (found.twilio_account_sid !== params.AccountSid) return deleted ? twiml() : refused();
+    if (found.twilio_account_sid !== params.AccountSid) return twiml(); // EN236: another account's text, as a service no client owns
 
     const client = { id: found.client_id, name: found.clients.name, deleted };
     const outcome = await receiveTwilioText(scopedDb(admin, found.client_id), params, request.headers.get("x-twilio-signature"), client);

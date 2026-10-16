@@ -268,7 +268,12 @@ test("a recording request without To stores the RE id, and is refused when signe
   const recording = `RE${hex()}`;
   const other = twilio.addAccount();
   expect((await voice("recording", recordingFields(account, sid, recording, "30"), other.token)).status).toBe(403);
-  expect((await voice("recording", { ...recordingFields(account, sid, recording, "30"), AccountSid: other.sid }, account.token)).status).toBe(403);
+  // Ruling EN236: another account's request gets the one answer of an unknown call, never a refusal
+  expect(await voice("recording", { ...recordingFields(account, sid, recording, "30"), AccountSid: other.sid }, account.token)).toEqual({
+    status: 200,
+    type: "text/xml",
+    body: '<?xml version="1.0" encoding="UTF-8"?><Response></Response>',
+  });
   expect((await voice("recording", recordingFields(account, callSid(), recording, "30"), account.token)).status).toBe(200); // Task 92: as unknown
   expect((await callOf(sid))?.voicemail_ref).toBeNull();
   expect((await voice("recording", recordingFields(account, sid, recording, "30"), account.token)).status).toBe(200);
@@ -345,8 +350,9 @@ test("a voice webhook signed with another client's token is refused", async () =
   const sid = callSid();
   expect((await voice("in", callFields(account, number, sid), other.token)).status).toBe(403);
   expect((await voice("in", callFields(account, number, sid), null)).status).toBe(403);
-  // the right token over another account's AccountSid: refused before the signature is checked
-  expect((await voice("in", callFields(account, number, sid, { AccountSid: other.sid }), account.token)).status).toBe(403);
+  // Ruling EN236: another account's AccountSid gets the plain answer of an unknown number before the signature is checked (a 403 would
+  // tell anyone which public numbers are Trifecta clients); only the client's own AccountSid with a bad signature is refused
+  expect((await voice("in", callFields(account, number, sid, { AccountSid: other.sid }), account.token)).status).toBe(200);
   expect(await callOf(sid)).toBeNull();
   expect(ok(await admin.from("contacts").select("id").eq("client_id", clientId), "contacts")).toEqual([]);
   expect(await webhookFailures("twilio", String(clientId), 1)).toBe(1); // Task 89 (review I2): the signed refusal only
@@ -409,6 +415,31 @@ test("a call step that fails the same way every time answers the fallback's word
     superuserExec(`drop function if exists public.${fn}()`);
     superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
   }
+});
+
+// Ruling EN236 (Task 92-1 review I1): a live client's number asked with another AccountSid, and a number Trifecta does not manage, get
+// byte-identical answers (status, headers, body) on every step, signed or not, so a probe cannot tell which numbers are Trifecta clients
+test("a live client's number with another AccountSid answers exactly as an unknown number does", async () => {
+  const { clientId, account, number } = await callingClient("Probe");
+  const other = twilio.addAccount();
+  const raw = async (step: string, fields: Record<string, string>, token: string | null) => {
+    const url = `${APP}/api/hooks/twilio/voice/${step}`;
+    const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded" };
+    if (token) headers["x-twilio-signature"] = twilioSignature(token, url, fields);
+    const response = await voiceRoute(new Request(url, { method: "POST", headers, body: new URLSearchParams(fields).toString() }), { params: Promise.resolve({ step }) });
+    return { status: response.status, headers: [...response.headers.entries()].sort(), body: await response.text() };
+  };
+  for (const step of ["in", "status", "after"]) {
+    for (const token of [other.token, null]) {
+      const sid = callSid();
+      const live = await raw(step, callFields(account, number, sid, { AccountSid: other.sid, CallStatus: "completed" }), token);
+      const unknown = await raw(step, callFields(other, number, sid, { AccountSid: other.sid, To: "+13125559999", CallStatus: "completed" }), token);
+      expect(live, `${step} ${token ? "signed" : "unsigned"}`).toEqual(unknown);
+      expect(live.status).toBe(200);
+    }
+  }
+  expect(ok(await admin.from("calls").select("id").eq("client_id", clientId), "calls")).toEqual([]);
+  expect(await webhookFailures("twilio", String(clientId))).toBe(0);
 });
 
 test("a call to a Deleted client's number gets a plain answer and nothing is written", async () => {

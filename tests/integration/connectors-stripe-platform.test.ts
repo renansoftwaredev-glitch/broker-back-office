@@ -7,7 +7,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import Stripe from "stripe";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { Fixture, localAdmin, type Member, ok, webhookFailures } from "./db";
+import { Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type MockInvoice, startStripeMock, type StripeMock } from "./mocks/stripe";
 import { draft, offer } from "../fixtures/proposal";
@@ -155,6 +155,32 @@ test("a subscription event re-fetches the object and writes the billing status i
   expect((await deliver(event("customer.subscription.updated", { id: sub, object: "subscription" }))).status).toBe(200);
   expect(await billing(clientA)).toMatchObject({ billing_status: "active" });
   stripe.subscriptions.get(sub)!.status = "active";
+});
+
+// Task 92 (C81; review m5, M20): an event that fails the same way on every retry (SQLSTATE class 22 or 23) answers 200 with its code
+// logged, so Stripe does not retry it for days, and still counts under "app"; contention still answers 500
+test("an event that fails the same way on every retry answers 200 with a logged code; contention answers 500", async () => {
+  ok(await admin.from("client_billing").upsert({ client_id: clientA, stripe_customer_id: "cus_Apay", billing_contact_id: pat }, { onConflict: "client_id" }).select("client_id"), "link A");
+  const fn = `test_platform_fail_${clientA}`;
+  const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
+  fail("40001");
+  superuserExec(`create trigger ${fn} before insert or update on public.client_billing for each row when (new.client_id = ${clientA}) execute function public.${fn}()`);
+  superuserExec("delete from private.webhook_health where provider = 'stripe' and account = 'app'");
+  const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const sub = subscription("cus_Apay", "past_due");
+    const e = event("customer.subscription.updated", { id: sub, object: "subscription" });
+    expect((await deliver(e)).status).toBe(500); // contention: Stripe tries again
+    fail("23514");
+    expect((await deliver(e)).status).toBe(200);
+    expect(JSON.stringify(errors.mock.calls)).toContain("DB_23514");
+    expect(await webhookFailures("stripe", "app", 2)).toBe(2);
+  } finally {
+    errors.mockRestore();
+    superuserExec(`drop trigger if exists ${fn} on public.client_billing`);
+    superuserExec(`drop function if exists public.${fn}()`);
+    superuserExec("delete from private.webhook_health where provider = 'stripe' and account = 'app'");
+  }
 });
 
 test("a subscription with the AI add-on price sets ai_addon, and removing the item clears it", async () => {
