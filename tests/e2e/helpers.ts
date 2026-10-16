@@ -77,11 +77,15 @@ export async function savePassword(page: Page, password: string) {
 }
 
 // Password, then the TOTP code: ends on /hq with a full (aal2) session.
+// C86 (Task 92-12): a timeout is the cause here. Each step's wait is a sign-in, not a UI change: Auth's password hash check (or the code's
+// challenge and verify), then the next page, which `next dev` builds on its first visit and HQ reads in full. Under a full run's load
+// that went past the 5 s an assertion gets, so these two waits get a page load's time.
+const SIGN_IN_MS = 20_000;
 export async function loginWithMfa(page: Page, { email, password, totpSecret }: Credentials = owner()) {
   await signIn(page, email, password);
-  await expect(page).toHaveURL(/\/mfa$/);
+  await expect(page).toHaveURL(/\/mfa$/, { timeout: SIGN_IN_MS });
   await submitCode(page, totp(totpSecret).generate());
-  await expect(page).toHaveURL(/\/hq$/);
+  await expect(page).toHaveURL(/\/hq$/, { timeout: SIGN_IN_MS });
 }
 
 // The vault's step-up (Funding Task 8): in the open dialog, a fresh code from the authenticator. It waits for the next 30-second TOTP
