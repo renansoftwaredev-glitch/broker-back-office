@@ -11,7 +11,7 @@ const fakes = vi.hoisted(() => ({ email: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
 
-import { copyInvoice, createInvoice, editInvoice, invoiceFee, markInvoiceSent, recordPayment, removeDraftInvoice, saveInvoiceSettings, sendInvoice, voidInvoice } from "@/lib/actions/payments";
+import { copyInvoice, createInvoice, editInvoice, invoiceFee, markInvoiceSent, recordPayment, removeDraftInvoice, saveCoupon, saveInvoiceDraft, saveInvoiceSettings, sendInvoice, voidInvoice } from "@/lib/actions/payments";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { stripeProvider } from "@/lib/payments/providers/stripe";
 import { scopedDb } from "@/lib/sync/scoped-db";
@@ -336,4 +336,74 @@ test("a voided fee invoice is billed again and its payment marks the fee paid; d
   expect(await recordPayment({ invoice_id: again.data.id, amount: "500", method: "check" })).toMatchObject({ ok: true });
   expect(ok(await admin.from("deal_fees").select("status, paid_cents").eq("id", fee).single(), "read the fee")).toEqual({ status: "paid", paid_cents: 50_000 });
   expect(ok(await admin.from("invoices").select("status").eq("deal_fee_id", fee).order("id"), "read the fee's invoices").map((i) => i.status)).toEqual(["void", "paid"]);
+});
+
+// Task 92-5 fix round 1 (review M-5, Ruling EN250): a send claims the draft (still a draft, no provider try yet) and works from the row it
+// claimed. A save that lands between the send's first read and its claim is what goes out: Stripe's amount, the email and the row agree.
+// The owner's session runs `between` once, right after the send's first read of the invoice (its next read is the client's).
+function savedMeanwhile(between: () => void) {
+  const real = owner.client as unknown as { from: (table: string) => unknown };
+  let done = false;
+  session.client = new Proxy(real, {
+    get(target, key, receiver) {
+      if (key !== "from") return Reflect.get(target, key, receiver);
+      return (table: string) => {
+        if (table === "clients" && !done) {
+          done = true;
+          between();
+        }
+        return real.from(table);
+      };
+    },
+  });
+}
+const changeTotal = (id: number) => () => void superuserQuery(`update public.invoices set total_cents = 99900, description = 'Furnace repair and parts' where id = ${id} returning id`);
+
+test("a save between a Stripe send's read and its claim: Stripe's invoice, the email and the row carry the saved amount", async () => {
+  const shop = await stripeShop("Saved meanwhile");
+  const id = await draft(shop.c, await contact(shop.c));
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  savedMeanwhile(changeTotal(id));
+  expect(await sendInvoice({ invoice_id: id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
+  expect(shop.onStripe().map((i) => i.amount_due)).toEqual([99_900]);
+  expect(email.sent[0]!.body).toContain("Furnace repair and parts: $999.00");
+  expect(await row(id)).toMatchObject({ status: "open", total_cents: 99_900 });
+});
+
+test("a Manual send claims the draft too: a save between its read and its claim is what the email says; a refused send lets it go", async () => {
+  const c = await client("Manual saved meanwhile");
+  const id = await draft(c, await contact(c));
+  const email = fakeEmail();
+  fakes.email = email.sender;
+  savedMeanwhile(changeTotal(id));
+  expect(await sendInvoice({ invoice_id: id, channel: "email", request_id: randomUUID() })).toMatchObject({ ok: true });
+  expect(email.sent[0]!.body).toContain("Furnace repair and parts: $999.00");
+  expect(await row(id)).toMatchObject({ status: "open", provider: "manual", total_cents: 99_900 });
+
+  // refused (no email address): nothing reached a provider, so the claim is let go and the draft can still be changed
+  const nobody = ok(await admin.from("contacts").insert({ client_id: c, first_name: "Bo" }).select("id").single(), "a contact with no email").id;
+  const second = await draft(c, nobody);
+  expect(await send(second)).toMatchObject({ ok: false });
+  expect(await row(second)).toMatchObject({ status: "draft", provider_tried_at: null });
+  expect(await editInvoice({ invoice_id: second, description: "Furnace repair", amount: "1,300", due_on: "", title: "Invoice", terms: "" })).toMatchObject({ ok: true });
+});
+
+test("two coupons saved on one draft at once: the send keeps only the use of the coupon that goes out", async () => {
+  const c = await client("Two coupons");
+  const ana = await contact(c);
+  session.client = owner.client;
+  const coupon = async (code: string) => {
+    const made = await saveCoupon({ client_id: c, code, kind: "fixed", value: "5", max_redemptions: "", limit_per_contact: "", starts_on: "", ends_on: "" });
+    if (!made.ok) throw new Error(made.error);
+    return made.data.id;
+  };
+  const [one, two] = [await coupon("ONE5"), await coupon("TWO5")];
+  const saved = await saveInvoiceDraft({ client_id: c, contact_id: ana, lines: [{ description: "Furnace repair", quantity: "1", price: "300", taxable: false }], discount_kind: "none", discount_value: "", coupon_code: "ONE5", tax_labels: [], tax_inclusive: false, due_on: "", title: "Invoice" });
+  if (!saved.ok) throw new Error(saved.error);
+  // the other tab's save used TWO5 at the same time and lost the race for the row: both uses are recorded, ONE5 is on the invoice
+  superuserQuery(`insert into public.coupon_redemptions (client_id, coupon_id, contact_id, invoice_id) values (${c}, ${two}, ${ana}, ${saved.data.id}) returning id`);
+  fakes.email = fakeEmail().sender;
+  expect(await send(saved.data.id)).toMatchObject({ ok: true });
+  expect(ok(await admin.from("coupon_redemptions").select("coupon_id").eq("invoice_id", saved.data.id), "read the uses")).toEqual([{ coupon_id: one }]);
 });

@@ -12,7 +12,7 @@ const fakes = vi.hoisted(() => ({ email: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
 
-import { checkCoupon, editInvoice, removeDraftInvoice, saveCoupon, saveInvoiceDraft, saveInvoiceItem, saveLateFeePolicy, saveTaxRates, sendInvoice, setCouponActive } from "@/lib/actions/payments";
+import { checkCoupon, editInvoice, type InvoiceDraftInput, removeDraftInvoice, saveCoupon, saveInvoiceDraft, saveInvoiceItem, saveLateFeePolicy, saveTaxRates, sendInvoice, setCouponActive } from "@/lib/actions/payments";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { ProviderError } from "@/lib/automation/errors";
 import { stripeProvider } from "@/lib/payments/providers/stripe";
@@ -225,8 +225,18 @@ function redeemThen(after: (invoiceId: number) => typeof LOST | void, failUseRea
     },
   });
 }
-const oneLine = (c: number, ana: number, code: string) =>
-  ({ client_id: c, contact_id: ana, lines: twoLines.slice(0, 1), discount_kind: "none", discount_value: "", coupon_code: code, tax_labels: [], tax_inclusive: false, due_on: "", title: "Invoice" }) as const;
+const oneLine = (c: number, ana: number, code: string): InvoiceDraftInput => ({
+  client_id: c,
+  contact_id: ana,
+  lines: twoLines.slice(0, 1),
+  discount_kind: "none",
+  discount_value: "",
+  coupon_code: code,
+  tax_labels: [],
+  tax_inclusive: false,
+  due_on: "",
+  title: "Invoice",
+});
 async function couponOf(c: number, code: string) {
   const made = await saveCoupon({ client_id: c, code, kind: "fixed", value: "5", max_redemptions: "", limit_per_contact: "", starts_on: "", ends_on: "" });
   if (!made.ok) throw new Error(made.error);

@@ -61,14 +61,18 @@ export function invoiceItems(invoice: SendableInvoice): InvoiceItem[] | undefine
  * Stripe will repeat (N1) says so, and the owner removes the draft; anything else (a timeout, our own write after the provider finished)
  * keeps the draft, and sending again finishes it. Task 35: the lines, discount, coupon and taxes go as the hosted invoice's items.
  */
-export async function hostInvoice(db: ScopedDb, invoice: SendableInvoice, provider: PaymentProvider, person: { first_name: string | null; last_name: string | null; email: string | null }): Promise<string> {
+export async function hostInvoice(db: ScopedDb, read: SendableInvoice, provider: PaymentProvider, person: { first_name: string | null; last_name: string | null; email: string | null }): Promise<string> {
   const name = PROVIDER_NAMES[provider.key];
-  let triedAt = invoice.provider_tried_at;
+  let invoice = read;
+  let triedAt = read.provider_tried_at;
   if (!triedAt) {
     triedAt = new Date().toISOString();
-    const { data: marked, error } = await db.update("invoices", { provider_tried_at: triedAt }).eq("id", invoice.id).is("provider_tried_at", null).select("provider_tried_at");
+    const { data: marked, error } = await db.update("invoices", { provider_tried_at: triedAt }).eq("id", read.id).is("provider_tried_at", null).select(SEND_COLUMNS);
     if (error) throw dbFailure(error, "save the invoice");
     if (!marked?.length) throw fail("This invoice changed meanwhile. Reload the page and try again.");
+    // Task 92-5 fix round 1 (review M-5, Ruling EN250): the provider gets the row this claim took, never the caller's earlier read (a save
+    // may have landed between them; none lands after the claim). The provider stays the caller's (it may be moving the draft onto it).
+    invoice = { ...read, ...(marked[0] as unknown as SendableInvoice), provider: read.provider };
   }
   try {
     const contact = { email: person.email?.trim() || null, name: [person.first_name, person.last_name].filter(Boolean).join(" ").trim() || null };
