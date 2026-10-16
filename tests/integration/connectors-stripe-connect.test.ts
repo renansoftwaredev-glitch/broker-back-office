@@ -580,6 +580,26 @@ test("a refund in Stripe of an invoice payment recorded from its snapshot lands 
   expect(fx.automationEventRows({ id: c }).map((e) => e.kind)).toContain("payment.refunded");
 });
 
+// Fix round 1 (m6): a refund whose PaymentIntent also paid an invoice Trifecta does not keep (Stripe's own invoice after a link's payment)
+// is still ours when that PaymentIntent's payment was recorded here
+test("a refund naming an invoice Trifecta does not keep still lands on the payment it recorded", async () => {
+  const c = await client("Stripe refund other invoice");
+  const account = await connect(c);
+  const ana = await contact(c);
+  const link = await stripeProvider.createLink({ clientId: c, db: scopedDb(admin, c) }, { amountCents: 40_000, description: "Tune-up", contact: { email: null, name: null } }, `run:${randomUUID()}:n_link:1`);
+  await invoice(c, ana, { provider: "stripe", provider_invoice_id: link.providerInvoiceId, kind: "payment_link", total_cents: 40_000, hosted_url: link.url, due_on: null });
+  const paid = paidSession(account, link.providerInvoiceId, 40_000);
+  expect((await deliver(paid.event)).status).toBe(200);
+  const theirs = sid("in");
+  stripe.invoices.set(theirs, { id: theirs, object: "invoice", customer: sid("cus"), status: "paid", attempt_count: 0, hosted_invoice_url: null, parent: null, account, payments: { object: "list", data: [{ status: "paid", payment: { type: "payment_intent", payment_intent: paid.pi } }], has_more: false } });
+  const ch = sid("ch");
+  stripe.charges.set(ch, { id: ch, object: "charge", amount: 40_000, amount_refunded: 40_000, payment_intent: paid.pi, account });
+  expect((await deliver(event("charge.refunded", { id: ch, object: "charge" }, account))).status).toBe(200);
+  expect(ok(await admin.from("payments").select("provider_payment_id, refunded_cents, status").eq("client_id", c), "read the payments")).toEqual([
+    { provider_payment_id: paid.pi, refunded_cents: 40_000, status: "refunded" },
+  ]);
+});
+
 test("a deauthorized event marks the Stripe connection invalid and holds payment steps", async () => {
   const c = await client("Stripe deauth");
   const account = await connect(c);

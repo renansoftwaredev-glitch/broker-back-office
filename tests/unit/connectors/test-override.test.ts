@@ -84,6 +84,7 @@ describe("testBase", () => {
 describe("overrideProblems (logged once when the server starts)", () => {
   test("names every override set in production, never its value", () => {
     vi.stubEnv("NODE_ENV", "production");
+    for (const name of Object.keys(TEST_OVERRIDES)) vi.stubEnv(name, ""); // the unit config sets every one (Task 92-4 fix round 1, m10)
     vi.stubEnv("STRIPE_BASE_URL", MOCK);
     vi.stubEnv("A2P_SITE_BASE_URL", MOCK);
     vi.stubEnv("GHL_BASE_URL", "https://services.leadconnectorhq.com");

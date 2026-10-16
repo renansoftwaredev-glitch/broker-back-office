@@ -137,12 +137,13 @@ async function apply(db: ReturnType<typeof scopedDb>, clientId: number, stripe: 
     if (error) throw new DbError("keep the subscription's invoice", error.code);
   }
   for (const payment of effects.payments) {
-    // only what Trifecta made: the invoice or link it kept, or for a refund the payment it recorded
-    const ours = payment.providerInvoiceId
-      ? await db.select("invoices", "id").eq("provider", "stripe").eq("provider_invoice_id", payment.providerInvoiceId).maybeSingle()
-      : await db.select("payments", "id").eq("provider", "stripe").eq("provider_payment_id", payment.providerPaymentId).maybeSingle();
-    if (ours.error) throw new DbError("find what the payment is for", ours.error.code);
-    if (!ours.data) continue;
+    // only what Trifecta made: the invoice or link it kept, or for a refund the payment it recorded (Task 92-4 fix round 1, m6: a
+    // refund that names an invoice Trifecta does not keep is still ours when its PaymentIntent was recorded here)
+    let ours = payment.providerInvoiceId ? await db.select("invoices", "id").eq("provider", "stripe").eq("provider_invoice_id", payment.providerInvoiceId).maybeSingle() : null;
+    if (ours?.error) throw new DbError("find what the payment is for", ours.error.code);
+    if (!ours?.data && (!payment.providerInvoiceId || payment.type === "refunded")) ours = await db.select("payments", "id").eq("provider", "stripe").eq("provider_payment_id", payment.providerPaymentId).maybeSingle();
+    if (ours?.error) throw new DbError("find what the payment is for", ours.error.code);
+    if (!ours?.data) continue;
     await recordProviderPayment(db, clientId, { ...payment, provider: "stripe" }); // Task 34b: Stripe's overpaid and void-invoice alerts too
   }
   if (effects.disputed) {

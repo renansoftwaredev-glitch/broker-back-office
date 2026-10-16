@@ -18,7 +18,7 @@ import { invoiceFee, sendInvoice } from "@/lib/actions/payments";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { authorizeNetCard, ANET_EVENTS } from "@/lib/connectors/authorizenet/spec";
 import { loadAllPacks } from "@/lib/packs/load";
-import { anetRef, authorizeNetProvider } from "@/lib/payments/providers/authorizenet";
+import { anetPoll, anetRef, authorizeNetProvider } from "@/lib/payments/providers/authorizenet";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
 import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger, webhookFailureProblems, webhookFailures } from "./db";
@@ -107,6 +107,16 @@ async function dailyCheck(clientId: number) {
   ok(await admin.from("connections").update({ next_poll_at: new Date(Date.now() - 1_000).toISOString() }).eq("client_id", clientId).eq("provider", "authorize_net").select("id"), "make the check due");
   await tick({ log: quiet });
   return ok(await admin.from("connections").select("status, last_error_code, poll_cursor, next_poll_at").eq("client_id", clientId).eq("provider", "authorize_net").single(), "read the connection");
+}
+// Fix round 1: the check run directly under a lease, as engine_claim_polls gives one (no other client's check shares the mock's queues)
+async function runCheck(clientId: number, deadline = Date.now() + 20_000) {
+  const lease = new Date(Date.now() + 120_000).toISOString();
+  const row = ok(await admin.from("connections").update({ poll_locked_until: lease }).eq("client_id", clientId).eq("provider", "authorize_net").select("*").single(), "claim the check");
+  try {
+    return await anetPoll.run({ db: scopedDb(admin, clientId), connection: row, now: Date.now(), providers: {} as never, deadline, clientName: async () => "" });
+  } finally {
+    ok(await admin.from("connections").update({ poll_locked_until: null }).eq("id", row.id).select("id"), "end the claim");
+  }
 }
 
 beforeAll(async () => {
@@ -676,8 +686,10 @@ test("the daily check switches our webhook back on; one it cannot put right says
   const s = await shop("Anet webhook off");
   const url = `${APP}/api/hooks/authorizenet/${s.hookKey}`;
   s.account.webhooks[0]!.status = "inactive"; // Authorize.net switched it off after failed deliveries
-  expect(await dailyCheck(s.c)).toMatchObject({ status: "connected", last_error_code: null });
+  const first = await dailyCheck(s.c);
+  expect(first).toMatchObject({ status: "connected", last_error_code: null });
   expect(s.account.webhooks.map((w) => [w.url, w.status])).toEqual([[url, "active"]]);
+  expect(JSON.stringify(logged)).toContain(`"what":"switched_on","clientId":${s.c}`); // fix round 1 (m2): a change is logged
   // gone, and Authorize.net does not answer about webhooks; a payment comes in meanwhile
   s.account.webhooks.length = 0;
   const inv = await payable(s, 6_000);
@@ -686,10 +698,104 @@ test("the daily check switches our webhook back on; one it cannot put right says
   const off = await dailyCheck(s.c);
   expect(off).toMatchObject({ status: "connected", last_error_code: "ANET_WEBHOOK_INACTIVE" }); // the card says it; payment links still work
   expect(await invoiceRow(inv.id)).toEqual({ status: "paid", amount_paid_cents: 6_000 }); // the check recorded it all the same
+  expect(Date.parse(off.poll_cursor!)).toBeGreaterThan(Date.parse(first.poll_cursor!)); // fix round 1 (m4): a complete check keeps its cursor
   await expect(authorizeNetProvider.createLink(s.ctx, { amountCents: 1_000, description: "Tune-up", contact: { email: null, name: null } }, "run:9:n_link:1")).resolves.toMatchObject({ providerInvoiceId: expect.any(String) });
   // the next check makes it again, and the card is back to Connected
   expect(await dailyCheck(s.c)).toMatchObject({ status: "connected", last_error_code: null });
   expect(s.account.webhooks.map((w) => [w.url, w.status])).toEqual([[url, "active"]]);
+  expect(JSON.stringify(logged)).toContain(`"what":"made","clientId":${s.c}`);
+  // fix round 1 (m4): a check whose reading fails still puts the webhook right
+  s.account.webhooks[0]!.status = "inactive";
+  anet.failNext.push({ status: 503 }); // the settled batch list
+  await expect(runCheck(s.c)).rejects.toMatchObject({ code: "ANET_HTTP_503" });
+  expect(s.account.webhooks.map((w) => w.status)).toEqual(["active"]);
+});
+
+// Fix round 1 (I1): a payment held for review that the merchant voids at review was recorded as failed; a void must never turn it into a
+// refunded payment that was "received", by the webhook or by the daily check.
+test("the webhook's void of a held payment that failed at review changes nothing", async () => {
+  const s = await shop("Anet void held hook");
+  const link = await payable(s, 4_000);
+  const tx = anet.pay(s.account, link.providerInvoiceId, 4_000, { responseCode: 4, transactionStatus: "FDSPendingReview" });
+  tx.transactionStatus = "voided"; // voided at review
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}fraud.declined`, tx.transId))).status).toBe(200);
+  const failed = [{ provider_payment_id: tx.transId, amount_cents: 4_000, refunded_cents: 0, status: "failed", failure_code: "ANET_DECLINED" }];
+  expect(await paymentsOf(s.c)).toEqual(failed);
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}void.created`, tx.transId))).status).toBe(200);
+  expect(await paymentsOf(s.c)).toEqual(failed);
+  expect(await invoiceRow(link.id)).toEqual({ status: "open", amount_paid_cents: 0 });
+  expect(fx.automationEventRows({ id: s.c }).map((e) => e.kind)).not.toContain("payment.received");
+  expect(fx.automationEventRows({ id: s.c }).map((e) => e.kind)).not.toContain("payment.refunded");
+});
+
+test("the daily check's void of a held payment that failed at review changes nothing", async () => {
+  const s = await shop("Anet void held check");
+  const link = await payable(s, 4_000);
+  const tx = anet.pay(s.account, link.providerInvoiceId, 4_000, { responseCode: 4, transactionStatus: "FDSPendingReview" });
+  expect((await deliver(s.hookKey, anet.notify(s.account, `${P}fraud.declined`, tx.transId))).status).toBe(200);
+  tx.transactionStatus = "voided"; // the list reads voided; no void notification came
+  const failed = [{ provider_payment_id: tx.transId, amount_cents: 4_000, refunded_cents: 0, status: "failed", failure_code: "ANET_DECLINED" }];
+  expect(await dailyCheck(s.c)).toMatchObject({ status: "connected", last_error_code: null });
+  expect(await paymentsOf(s.c)).toEqual(failed);
+  expect(await invoiceRow(link.id)).toEqual({ status: "open", amount_paid_cents: 0 });
+  expect(fx.automationEventRows({ id: s.c }).map((e) => e.kind)).not.toContain("payment.received");
+  expect(fx.automationEventRows({ id: s.c }).map((e) => e.kind)).not.toContain("payment.refunded");
+});
+
+// Fix round 1 (m1): a check cut off by its deadline, or by a list longer than it reads, keeps the days it did not finish for the next one
+test("a check cut off by its deadline keeps its cursor, says so, and the next check applies what it did not reach", async () => {
+  const s = await shop("Anet cut off");
+  const before = new Date(Date.now() - 2 * 86_400_000).toISOString();
+  ok(await admin.from("connections").update({ poll_cursor: before }).eq("id", s.connectionId).select("id"), "set the cursor");
+  const inv = await payable(s, 3_000);
+  anet.pay(s.account, inv.providerInvoiceId, 3_000);
+  expect(await runCheck(s.c, Date.now() - 1)).toEqual({ cursor: before });
+  expect(await paymentsOf(s.c)).toEqual([]);
+  expect(JSON.stringify(logged)).toContain("ANET_CHECK_CUT_OFF");
+  const done = await dailyCheck(s.c);
+  expect(Date.parse(done.poll_cursor!)).toBeGreaterThan(Date.parse(before));
+  expect(await invoiceRow(inv.id)).toEqual({ status: "paid", amount_paid_cents: 3_000 });
+});
+
+test("a list longer than the check reads is not taken as read: the cursor stays and the check says so", async () => {
+  const s = await shop("Anet too many");
+  for (let i = 0; i < 20_000; i++) anet.pay(s.account, "GHL-0001", 100, { submitTimeUTC: new Date(Date.now() - 3_600_000).toISOString() }); // another tool's sales
+  const inv = await payable(s, 3_000);
+  anet.pay(s.account, inv.providerInvoiceId, 3_000); // the newest: past the 20th page
+  expect(await runCheck(s.c)).toEqual({ cursor: null });
+  expect(await paymentsOf(s.c)).toEqual([]);
+  expect(JSON.stringify(logged)).toContain("ANET_CHECK_TOO_MANY");
+  s.account.transactions.clear();
+}, 60_000);
+
+// Fix round 1 (m3): a connect (which clears the lease) or a Disconnect during a check wins: the check never puts our webhook back in an
+// account the client left
+test("a check whose lease was taken meanwhile leaves the webhook alone", async () => {
+  const s = await shop("Anet lease");
+  s.account.webhooks.length = 0; // the client connected another account, or disconnected, while the check ran
+  const row = ok(await admin.from("connections").select("*").eq("id", s.connectionId).single(), "read the connection");
+  const stale = { ...row, poll_locked_until: new Date(Date.now() + 60_000).toISOString() }; // the lease this check was claimed with
+  await anetPoll.run({ db: scopedDb(admin, s.c), connection: stale, now: Date.now(), providers: {} as never, deadline: Date.now() + 20_000, clientName: async () => "" });
+  expect(s.account.webhooks).toEqual([]);
+});
+
+// Fix round 1 (m7): a refund of our own payment that was never recorded here (older than the check's days) is not dropped without a word
+test("a refund of our own payment that was never recorded opens the Health problem", async () => {
+  const s = await shop("Anet refund unmatched");
+  clearWebhookFailures();
+  try {
+    const inv = await payable(s, 8_000);
+    const original = anet.pay(s.account, inv.providerInvoiceId, 8_000, { submitTimeUTC: new Date(Date.now() - 41 * 86_400_000).toISOString() });
+    anet.settle(s.account, new Date(Date.now() - 40 * 86_400_000)); // outside the 30 days the first check reads
+    const refund = anet.pay(s.account, "", 2_000, { invoiceNumber: undefined, refTransId: original.transId, transactionType: "refundTransaction", transactionStatus: "refundPendingSettlement" });
+    expect(await dailyCheck(s.c)).toMatchObject({ status: "connected", last_error_code: null });
+    expect(await paymentsOf(s.c)).toEqual([]);
+    const problems = await webhookFailureProblems(1);
+    expect(problems[0]!.words).toMatch(/^A payment notification from Authorize\.net for Anet refund unmatched .{6} could not be recorded \(code ANET_REFUND_UNMATCHED\)\.$/);
+    expect(problems[0]!.todo).toContain(`(notification transaction:${refund.transId})`);
+  } finally {
+    clearWebhookFailures();
+  }
 });
 
 test("a funding fee invoiced on Authorize.net is sent with its /i/ link, paid through the pay page's reference, and marks the fee paid", async () => {

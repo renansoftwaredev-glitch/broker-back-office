@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(66);
+select plan(70);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -207,6 +207,16 @@ select lives_ok($$select payment_record((select a from fx), '{"provider": "strip
 select is((select array_agg(row(provider_payment_id, status, refunded_cents)::text) from payments where client_id = (select a from fx) and provider_payment_id in ('in_snap:paid', 'pi_snap')),
   array['(pi_snap,partially_refunded,10000)'], 'the refund lands on the snapshot payment, now keyed on its PaymentIntent');
 select is((select amount_paid_cents from invoices where provider_invoice_id = 'in_snap'), 20000::bigint, 'the invoice counts the refund');
+-- Fix round 1 (m5): a PaymentIntent that already holds its own row is never given the '<invoice>:paid' row too (a unique-key failure)
+insert into invoices (client_id, provider, provider_invoice_id, status, total_cents, description) select a, 'stripe', 'in_both', 'open', 30000, 'Repair' from fx;
+select lives_ok($$select payment_record((select a from fx), '{"provider": "stripe", "type": "succeeded", "providerPaymentId": "in_both:paid", "providerInvoiceId": "in_both", "amountCents": 10000, "method": "other"}')$$,
+  'one payment of the invoice recorded from a snapshot');
+select lives_ok($$select payment_record((select a from fx), '{"provider": "stripe", "type": "succeeded", "providerPaymentId": "pi_both", "amountCents": 20000, "method": "other"}')$$,
+  'another recorded under its PaymentIntent');
+select lives_ok($$select payment_record((select a from fx), '{"provider": "stripe", "type": "refunded", "providerPaymentId": "pi_both", "providerInvoiceId": "in_both", "amountCents": 20000, "refundedCents": 5000, "method": "other"}')$$,
+  'a refund of the PaymentIntent that names the invoice');
+select is((select array_agg(row(provider_payment_id, status, refunded_cents)::text order by provider_payment_id) from payments where client_id = (select a from fx) and provider_payment_id in ('in_both:paid', 'pi_both')),
+  array['(in_both:paid,succeeded,0)', '(pi_both,partially_refunded,5000)'], 'it lands on the PaymentIntent''s own row; the snapshot row keeps its key');
 
 select * from finish();
 rollback;

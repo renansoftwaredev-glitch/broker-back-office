@@ -8,11 +8,12 @@
 import "server-only";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { appUrl } from "@/lib/app-url";
-import { DbError, ProviderError } from "@/lib/automation/errors";
+import { classify, DbError, ProviderError } from "@/lib/automation/errors";
 import type { PollSpec } from "@/lib/automation/polls";
 import { providerFetch } from "@/lib/connectors/http";
 import { ANET_EVENTS, ANET_WEBHOOK_INACTIVE } from "@/lib/connectors/authorizenet/spec";
 import { testBase } from "@/lib/connectors/test-override";
+import type { Tables } from "@/lib/database.types";
 import { recordWebhookFailure } from "@/lib/monitoring/record";
 import { retryRepeats } from "@/lib/monitoring/webhooks";
 import { isRecord } from "@/lib/record";
@@ -139,20 +140,24 @@ function parseKeys(secret: unknown): { transactionKey: string; signatureKey: str
 type Webhook = { webhookId?: unknown; url?: unknown; status?: unknown; eventTypes?: unknown };
 const WEBHOOK_NAME = "Trifecta payments";
 
-/** The webhook to `url` in the client's account: made, or switched back on with our events when it is there already (row 36). */
-export async function ensureAnetWebhook(creds: AnetCredentials, url: string): Promise<void> {
+/**
+ * The webhook to `url` in the client's account: made, or switched back on with our events when it is there already (row 36). What it
+ * did: "made", "switched_on" (or its events put back), or "ok" when nothing needed changing (Task 92-4 fix round 1, m2: the daily
+ * check logs a change).
+ */
+export async function ensureAnetWebhook(creds: AnetCredentials, url: string): Promise<"made" | "switched_on" | "ok"> {
   const list = (await restCall<Webhook[]>(creds, "GET", "/webhooks")) ?? [];
   const found = (Array.isArray(list) ? list : []).slice(0, 100).find((w) => w.url === url);
   const events = [...ANET_EVENTS];
   if (!found) {
     await restCall(creds, "POST", "/webhooks", { name: WEBHOOK_NAME, url, eventTypes: events, status: "active" });
-    return;
+    return "made";
   }
   const same = Array.isArray(found.eventTypes) && events.every((e) => (found.eventTypes as unknown[]).includes(e));
-  if (found.status !== "active" || !same) {
-    if (typeof found.webhookId !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(found.webhookId)) throw new ProviderError("ANET_ANSWER_INVALID", 200, true, null);
-    await restCall(creds, "PUT", `/webhooks/${found.webhookId}`, { url, eventTypes: events, status: "active" });
-  }
+  if (found.status === "active" && same) return "ok";
+  if (typeof found.webhookId !== "string" || !/^[A-Za-z0-9-]{1,64}$/.test(found.webhookId)) throw new ProviderError("ANET_ANSWER_INVALID", 200, true, null);
+  await restCall(creds, "PUT", `/webhooks/${found.webhookId}`, { url, eventTypes: events, status: "active" });
+  return "switched_on";
 }
 
 /** Disconnect: our webhooks to `url` removed from the client's account (best effort: the caller logs a failure). */
@@ -322,19 +327,29 @@ export function notificationEffect(eventType: string, tx: AnetTransaction): Anet
   return { kind: "none" };
 }
 
+// The statuses of a payment whose money was taken (Task 92-4 fix round 1, I1): only these can be voided.
+const TAKEN = new Set(["succeeded", "partially_refunded"]);
+type Recorded = { status: string; amount: number; refunded: number };
+const voidable = (paid: Recorded | null | undefined): boolean => !!paid && TAKEN.has(paid.status) && paid.refunded < paid.amount;
+
 /**
  * One effect applied for the client, the webhook's way (Task 41; Task 92-4 moved it here, so the daily check applies what the webhook
  * missed the same way): a payment through payment_record only for our own reference (an invoice or link Trifecta made, EN160a), with the
  * owners' alert for a payment on a void invoice or above the amount due; a refund counted once through payment_refund_once; a void as a
- * full refund. A refund or a void changes only a payment Trifecta recorded.
+ * full refund. A refund or a void changes only a payment Trifecta recorded, and a void only one whose money was taken (fix round 1,
+ * I1): a payment held for review and voided there was recorded as failed, so its void changes nothing, never "received" or "refunded".
+ * True when the effect is (or already was) applied; false when it matched nothing of this client's.
  */
-export async function applyAnetEffect(db: ScopedDb, clientId: number, effect: AnetEffect): Promise<void> {
+export async function applyAnetEffect(db: ScopedDb, clientId: number, effect: AnetEffect): Promise<boolean> {
   if (effect.kind === "payment") {
     const ours = await db.select("invoices", "id").eq("provider", "authorize_net").eq("provider_invoice_id", effect.event.providerInvoiceId!).maybeSingle();
     if (ours.error) throw new DbError("find what the payment is for", ours.error.code);
-    if (ours.data) await recordProviderPayment(db, clientId, { ...effect.event, provider: "authorize_net" });
-  } else if (effect.kind === "refund") {
-    const { error } = await db.rpc("payment_refund_once", {
+    if (!ours.data) return false;
+    await recordProviderPayment(db, clientId, { ...effect.event, provider: "authorize_net" });
+    return true;
+  }
+  if (effect.kind === "refund") {
+    const { data, error } = await db.rpc("payment_refund_once", {
       p_provider: "authorize_net",
       p_refund_id: effect.refundId,
       p_payment_ref: effect.paymentRef,
@@ -342,16 +357,19 @@ export async function applyAnetEffect(db: ScopedDb, clientId: number, effect: An
       p_at: effect.at ?? new Date().toISOString(),
     });
     if (error) throw new DbError("record the refund", error.code);
-  } else if (effect.kind === "void") {
-    const paid = await db.select("payments", "amount_cents").eq("provider", "authorize_net").eq("provider_payment_id", effect.paymentRef).maybeSingle();
-    if (paid.error) throw new DbError("find the voided payment", paid.error.code);
-    const amount = (paid.data as { amount_cents: number } | null)?.amount_cents;
-    if (amount) {
-      const voided = { type: "refunded", providerPaymentId: effect.paymentRef, providerInvoiceId: null, amountCents: amount, refundedCents: amount, method: "card", occurredAt: new Date().toISOString() };
-      const { error } = await db.rpc("payment_record", { p_event: { ...voided, provider: "authorize_net" } });
-      if (error) throw new DbError("record the void", error.code);
-    }
+    return data !== null;
   }
+  if (effect.kind === "void") {
+    const paid = await db.select("payments", "status, amount_cents, refunded_cents").eq("provider", "authorize_net").eq("provider_payment_id", effect.paymentRef).maybeSingle();
+    if (paid.error) throw new DbError("find the voided payment", paid.error.code);
+    const row = paid.data as { status: string; amount_cents: number; refunded_cents: number } | null;
+    if (!row || !voidable({ status: row.status, amount: row.amount_cents, refunded: row.refunded_cents })) return row !== null;
+    const voided = { type: "refunded", providerPaymentId: effect.paymentRef, providerInvoiceId: null, amountCents: row.amount_cents, refundedCents: row.amount_cents, method: "card", occurredAt: new Date().toISOString() };
+    const { error } = await db.rpc("payment_record", { p_event: { ...voided, provider: "authorize_net" } });
+    if (error) throw new DbError("record the void", error.code);
+    return true;
+  }
+  return false;
 }
 
 /** X-ANET-Signature: "sha512=" and the HMAC-SHA512 of the raw body with the Signature Key as a plain string, hex in either case (row 30). */
@@ -365,41 +383,48 @@ export function anetSignatureOk(raw: string, header: string | null, signatureKey
 // ---------------------------------------------------------------- the daily check: what the webhook missed (Task 92-4, C03)
 
 // The first check after a connect reads 30 days back (the settled batch list takes 31 at most); a later one from a day before the last
-// complete check, so a batch that settled between two checks is never skipped.
+// point it completed, so a batch that settled between two checks is never skipped.
 const LOOKBACK_MS = 30 * 86_400_000;
 const OVERLAP_MS = 86_400_000;
 const PAGE = 1000; // the most one transaction list answers at once
-const MAX_PAGES = 20; // ponytail: 20,000 transactions per list per check; a busier account needs a cursor per batch
+// ponytail: 20 pages of 1000 per list; a longer list (one day's batch over 20,000 transactions) is never complete, and the check stops
+// there each day with ANET_CHECK_TOO_MANY. A cursor per page would lift it.
+const MAX_PAGES = 20;
 const REFUNDED = /^refund(PendingSettlement|SettledSuccessfully)$/;
 const BATCH_ID = /^\d{1,30}$/;
 const anetDate = (at: Date) => `${at.toISOString().slice(0, 19)}Z`;
 
 type Listed = { transId: string; status: string; ref: string | null };
+// Why a check stopped before the end (fix round 1, m1): its deadline came, or a list was longer than it reads.
+type Stop = "ANET_CHECK_CUT_OFF" | "ANET_CHECK_TOO_MANY";
+type Check = { db: ScopedDb; clientId: number; creds: AnetCredentials; deadline: number };
 
-// One transaction list (the unsettled one, or a settled batch's), oldest first, page by page: only what the check reads. Null when the
-// deadline came first.
-async function listAll(creds: AnetCredentials, root: string, body: Record<string, unknown>, deadline: number): Promise<Listed[] | null> {
+// One transaction list (the unsettled one, or a settled batch's), oldest first, page by page: only what the check reads. A full last
+// page is not the end of the list (fix round 1, m1).
+async function listAll(creds: AnetCredentials, root: string, body: Record<string, unknown>, deadline: number): Promise<Listed[] | Stop> {
   const out: Listed[] = [];
   for (let offset = 1; offset <= MAX_PAGES; offset++) {
-    if (Date.now() > deadline) return null;
+    if (Date.now() > deadline) return "ANET_CHECK_CUT_OFF";
     const answer = await anetCall<{ transactions?: unknown }>(anetRequest(root, creds, { ...body, sorting: { orderBy: "submitTimeUTC", orderDescending: false }, paging: { limit: PAGE, offset } }));
     const rows = Array.isArray(answer.transactions) ? answer.transactions : [];
     for (const row of rows.filter(isRecord)) {
       const transId = str(row.transId, 30);
       if (transId && TRANS_ID.test(transId)) out.push({ transId, status: str(row.transactionStatus, 64) ?? "", ref: str(row.invoiceNumber, 20) });
     }
-    if (rows.length < PAGE) break;
+    if (rows.length < PAGE) return out;
   }
-  return out;
+  return "ANET_CHECK_TOO_MANY";
 }
 
-// The payments Trifecta recorded for these transactions: amount and refunds, by transaction id.
-async function recordedPayments(db: ScopedDb, ids: string[]): Promise<Map<string, { amount: number; refunded: number }>> {
-  const out = new Map<string, { amount: number; refunded: number }>();
+// The payments Trifecta recorded for these transactions: status, amount and refunds, by transaction id.
+async function recordedPayments(db: ScopedDb, ids: string[]): Promise<Map<string, Recorded>> {
+  const out = new Map<string, Recorded>();
   for (let i = 0; i < ids.length; i += 200) {
-    const { data, error } = await db.select("payments", "provider_payment_id, amount_cents, refunded_cents").eq("provider", "authorize_net").in("provider_payment_id", ids.slice(i, i + 200));
+    const { data, error } = await db.select("payments", "provider_payment_id, status, amount_cents, refunded_cents").eq("provider", "authorize_net").in("provider_payment_id", ids.slice(i, i + 200));
     if (error) throw new DbError("read the recorded payments", error.code);
-    for (const p of (data ?? []) as { provider_payment_id: string; amount_cents: number; refunded_cents: number }[]) out.set(p.provider_payment_id, { amount: p.amount_cents, refunded: p.refunded_cents });
+    for (const p of (data ?? []) as { provider_payment_id: string; status: string; amount_cents: number; refunded_cents: number }[]) {
+      out.set(p.provider_payment_id, { status: p.status, amount: p.amount_cents, refunded: p.refunded_cents });
+    }
   }
   return out;
 }
@@ -413,38 +438,30 @@ export function reconcileEffect(tx: AnetTransaction): AnetEffect {
   return paid.kind === "payment" && paid.event.type === "succeeded" ? paid : { kind: "none" };
 }
 
-/**
- * Task 92-4 (C03, T41 review C3): what the account holds since `since` that the webhook did not bring here (sent while the keys were
- * refused, while Authorize.net had the webhook off, or to an address that changed), applied as the webhook applies it (applyAnetEffect):
- * a captured payment on our reference not recorded yet, a void of a payment we recorded, a refund of one (counted once). It reads each
- * batch settled since then and the unsettled list, and asks for a transaction's details only when there may be something to apply. A
- * failure a retry would repeat (SQLSTATE class 22 or 23) opens the Health problem a webhook's does (EN240) and the check goes on; any
- * other failure throws, so the next check reads the same days again. False when the deadline came first.
- */
-export async function reconcileAnet(db: ScopedDb, clientId: number, creds: AnetCredentials, since: Date, now: Date, deadline: number): Promise<boolean> {
-  const found = new Map<string, Listed>();
-  const batches = await anetCall<{ batchList?: unknown }>(anetRequest("getSettledBatchListRequest", creds, { firstSettlementDate: anetDate(since), lastSettlementDate: anetDate(now) }));
-  for (const batch of (Array.isArray(batches.batchList) ? batches.batchList : []).filter(isRecord)) {
-    const batchId = str(batch.batchId, 30);
-    if (!batchId || !BATCH_ID.test(batchId)) continue;
-    const rows = await listAll(creds, "getTransactionListRequest", { batchId }, deadline);
-    if (!rows) return false;
-    for (const row of rows) found.set(row.transId, row);
-  }
-  const unsettled = await listAll(creds, "getUnsettledTransactionListRequest", {}, deadline);
-  if (!unsettled) return false;
-  for (const row of unsettled) found.set(row.transId, row);
+// Whether a transaction is a payment on our reference for one of this client's invoices (fix round 1, m7).
+async function ourOwnPayment(check: Check, transId: string): Promise<boolean> {
+  const original = await transactionDetails(check.creds, transId);
+  if (!original?.invoiceNumber || !REF.test(original.invoiceNumber)) return false;
+  const { data, error } = await check.db.select("invoices", "id").eq("provider", "authorize_net").eq("provider_invoice_id", original.invoiceNumber).maybeSingle();
+  if (error) throw new DbError("find what the payment was for", error.code);
+  return data !== null;
+}
 
-  // payments and voids on our reference first, so a refund of a payment recorded now finds it; refunds carry no reference
-  const ours = [...found.values()].filter((t) => t.ref !== null && REF.test(t.ref) && (CAPTURED.has(t.status) || t.status === "voided"));
-  const refunds = [...found.values()].filter((t) => REFUNDED.test(t.status));
+// One list's transactions that may need applying, applied the webhook's way: payments and voids on our reference first (a refund of a
+// payment recorded now then finds it), then refunds, which carry no reference. Details are read only when there may be something to
+// apply. A failure a retry would repeat (SQLSTATE class 22 or 23) opens the Health problem a webhook's does (EN240) and the rest goes on;
+// so does a refund of our own payment that was never recorded here (m7); any other failure throws.
+async function applyListed(check: Check, rows: Listed[]): Promise<Stop | null> {
+  const { db, clientId, creds, deadline } = check;
+  const ours = rows.filter((t) => t.ref !== null && REF.test(t.ref) && (CAPTURED.has(t.status) || t.status === "voided"));
+  const refunds = rows.filter((t) => REFUNDED.test(t.status));
   const recorded = await recordedPayments(db, ours.map((t) => t.transId));
   for (const t of [...ours, ...refunds]) {
-    if (Date.now() > deadline) return false;
+    if (Date.now() > deadline) return "ANET_CHECK_CUT_OFF";
     const paid = recorded.get(t.transId);
     let effect: AnetEffect;
     if (t.status === "voided") {
-      if (!paid || paid.refunded >= paid.amount) continue;
+      if (!voidable(paid)) continue; // I1: not ours, already given back, or its money never taken
       effect = { kind: "void", paymentRef: t.transId };
     } else {
       if (paid) continue;
@@ -457,24 +474,78 @@ export async function reconcileAnet(db: ScopedDb, clientId: number, creds: AnetC
       effect = tx ? reconcileEffect(tx) : { kind: "none" };
     }
     if (effect.kind === "none") continue;
+    let code: string | null = null;
     try {
-      await applyAnetEffect(db, clientId, effect);
+      if (!(await applyAnetEffect(db, clientId, effect)) && effect.kind === "refund" && (await ourOwnPayment(check, effect.paymentRef))) code = "ANET_REFUND_UNMATCHED";
     } catch (error) {
-      const code = failureCode(error);
+      code = failureCode(error);
       if (!retryRepeats(code)) throw error;
+    }
+    if (code) {
       console.error("authorize.net: a missed transaction was not recorded", { code, clientId });
       await recordWebhookFailure("authorize_net", clientId, `transaction:${t.transId}`, code, "payment");
     }
   }
-  return true;
+  return null;
+}
+
+/**
+ * Task 92-4 (C03, T41 review C3): what the account holds since `since` that the webhook did not bring here (sent while the keys were
+ * refused, while Authorize.net had the webhook off, or to an address that changed), applied as the webhook applies it (applyAnetEffect):
+ * a captured payment on our reference not recorded yet, a void of a payment we recorded, a refund of one (counted once). Fix round 1
+ * (m1): the batches settled since then are applied one by one, oldest first, then the unsettled list; `progress.at` moves to each
+ * batch's settlement time once it is applied, and to `now` at the end. A check cut off by its deadline, or by a list longer than it
+ * reads, keeps what it did, says so by a code, and the next check goes on from there. Any failure but those in applyListed throws.
+ */
+export async function reconcileAnet(db: ScopedDb, clientId: number, creds: AnetCredentials, since: Date, now: Date, deadline: number, progress: { at: Date | null }): Promise<void> {
+  const check: Check = { db, clientId, creds, deadline };
+  const answer = await anetCall<{ batchList?: unknown }>(anetRequest("getSettledBatchListRequest", creds, { firstSettlementDate: anetDate(since), lastSettlementDate: anetDate(now) }));
+  const batches = (Array.isArray(answer.batchList) ? answer.batchList : [])
+    .filter(isRecord)
+    .map((b) => ({ id: str(b.batchId, 30), at: Date.parse(String(b.settlementTimeUTC)) }))
+    .flatMap((b) => (b.id && BATCH_ID.test(b.id) ? [{ id: b.id, at: Number.isNaN(b.at) ? since.getTime() : b.at }] : []))
+    .sort((a, b) => a.at - b.at);
+  const stopped = (code: Stop) => console.error("authorize.net: the daily check stopped before the end", { code, clientId });
+  for (const batch of batches) {
+    const rows = await listAll(creds, "getTransactionListRequest", { batchId: batch.id }, deadline);
+    const stop = typeof rows === "string" ? rows : await applyListed(check, rows);
+    if (stop) return stopped(stop);
+    progress.at = new Date(batch.at);
+  }
+  const unsettled = await listAll(creds, "getUnsettledTransactionListRequest", {}, deadline);
+  const stop = typeof unsettled === "string" ? unsettled : await applyListed(check, unsettled);
+  if (stop) return stopped(stop);
+  progress.at = now;
+}
+
+// Fix round 1 (m3): our webhook is put right only while this check still holds its lease on the same connected account: a connect
+// (which clears the lease) or a Disconnect meanwhile wins, so the webhook never goes back into an account the client left. m2: a change
+// is logged. True when the webhook could not be put right.
+async function putWebhookRight(db: ScopedDb, connection: Tables<"connections">, creds: AnetCredentials): Promise<boolean> {
+  const { data, error } = await db.select("connections", "status, account_ref, poll_locked_until").eq("id", connection.id).maybeSingle();
+  if (error) throw new DbError("read the Authorize.net connection", error.code);
+  const row = data as { status: string; account_ref: string | null; poll_locked_until: string | null } | null;
+  if (!row || row.status !== "connected" || row.account_ref !== creds.loginId || row.poll_locked_until !== connection.poll_locked_until) {
+    console.error("authorize.net: webhook left alone, the connection changed during the check", { clientId: connection.client_id });
+    return false;
+  }
+  try {
+    const what = await ensureAnetWebhook(creds, anetHookUrlOf(connection));
+    if (what !== "ok") console.error("authorize.net: the daily check put the webhook right", { what, clientId: connection.client_id });
+    return false;
+  } catch (failure) {
+    console.error("authorize.net: webhook not put right", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: connection.client_id });
+    return true;
+  }
 }
 
 /**
  * Task 92-4 (C03): the daily check of a connected Authorize.net account (the engine's poll seam; a connect asks for one at once, with no
  * cursor): what the webhook missed is applied (reconcileAnet), then our webhook is switched back on or made again when Authorize.net has
- * it off or gone (ensureAnetWebhook). Keys Authorize.net refuses are auth (the connection is marked, as a payment step would mark it). A
- * webhook that cannot be put right is ANET_WEBHOOK_INACTIVE (409, not auth): the connection stays connected and its card says so; the
- * cursor then stays, so the next check reads the same days again. The cursor is when the last complete check started.
+ * it off or gone (putWebhookRight), whatever the reading did (fix round 1, m4). Keys Authorize.net refuses are auth: the connection is
+ * marked, as a payment step would mark it, and nothing more is asked with them. A webhook that cannot be put right is
+ * ANET_WEBHOOK_INACTIVE (409, not auth): the connection stays connected and its card says so. The cursor is the last point the check
+ * completed; an error keeps engine_poll_done's old one, so this check's own progress is saved first, under its lease (m4).
  */
 export const anetPoll: PollSpec = {
   provider: "authorize_net",
@@ -484,15 +555,24 @@ export const anetPoll: PollSpec = {
     const creds = await anetCredentials(db);
     const last = connection.poll_cursor ? Date.parse(connection.poll_cursor) : Number.NaN;
     const since = Math.min(now, Math.max(now - LOOKBACK_MS, Number.isNaN(last) ? 0 : last - OVERLAP_MS));
-    const complete = await reconcileAnet(db, connection.client_id, creds, new Date(since), new Date(now), deadline);
-    const url = anetHookUrlOf(connection);
+    const progress: { at: Date | null } = { at: null };
+    let failure: unknown = null;
     try {
-      await ensureAnetWebhook(creds, url);
+      await reconcileAnet(db, connection.client_id, creds, new Date(since), new Date(now), deadline, progress);
     } catch (error) {
-      console.error("authorize.net: webhook not put right", { code: error instanceof ProviderError ? error.code : "UNEXPECTED", clientId: connection.client_id });
-      throw new ProviderError(ANET_WEBHOOK_INACTIVE, 409, true, null);
+      if (classify(error, "idempotent_key") === "auth") throw error;
+      failure = error;
     }
-    return { cursor: complete ? new Date(now).toISOString() : connection.poll_cursor };
+    const cursor = progress.at && (Number.isNaN(last) || progress.at.getTime() > last) ? progress.at.toISOString() : connection.poll_cursor;
+    const inactive = await putWebhookRight(db, connection, creds);
+    if (failure === null && !inactive) return { cursor };
+    if (cursor !== connection.poll_cursor) {
+      const kept = await db.update("connections", { poll_cursor: cursor }).eq("id", connection.id).eq("poll_locked_until", connection.poll_locked_until!);
+      if (kept.error) console.error("authorize.net: the check's progress not kept", { code: `DB_${kept.error.code}`, clientId: connection.client_id });
+    }
+    if (!inactive) throw failure;
+    if (failure !== null) console.error("authorize.net: the daily check failed", { code: failure instanceof ProviderError ? failure.code : failureCode(failure), clientId: connection.client_id });
+    throw new ProviderError(ANET_WEBHOOK_INACTIVE, 409, true, null);
   },
 };
 

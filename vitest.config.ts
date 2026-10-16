@@ -12,5 +12,17 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/unit/**/*.test.ts"],
+    // Task 92-4 fix round 1 (m10): no unit test reaches a real provider; a test that wants an address stubs its own
+    // (tests/unit/test-config-overrides.test.ts checks every override is here)
+    env: {
+      GHL_BASE_URL: "http://127.0.0.1:9",
+      GOOGLE_BASE_URL: "http://127.0.0.1:9",
+      TWILIO_BASE_URL: "http://127.0.0.1:9",
+      RESEND_BASE_URL: "http://127.0.0.1:9",
+      STRIPE_BASE_URL: "http://127.0.0.1:9",
+      AUTHORIZENET_BASE_URL: "http://127.0.0.1:9",
+      CALENDLY_BASE_URL: "http://127.0.0.1:9",
+      A2P_SITE_BASE_URL: "http://127.0.0.1:9",
+    },
   },
 });
