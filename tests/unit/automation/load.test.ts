@@ -36,12 +36,16 @@ beforeEach(() => {
     { id: 11, version: 1, definition: live },
   ]);
   fake.ok("rpc.workflow_run_counts", []);
-  fake.ok("clients.select", { name: "Acme Heating", timezone: "America/Chicago", booking_url: null, review_url: null });
-  fake.ok("locations.select", null);
-  fake.ok("messaging_settings.select", { email_provider: "microsoft", sms_provider: "telnyx", a2p_status: "submitted" });
-  fake.ok("connections.select", []);
-  fake.ok("webhook_endpoints.select", []);
+  facts({ messaging_settings: { email_provider: "microsoft", sms_provider: "telnyx", a2p_status: "submitted" } });
 });
+
+// The client's sending facts: one read of the client with its settings embedded (clientFacts, Task 99).
+function facts(embedded: { messaging_settings?: unknown; connections?: unknown[] }) {
+  fake.ok("clients.select", {
+    name: "Acme Heating", timezone: "America/Chicago", booking_url: null, review_url: null,
+    locations: [], messaging_settings: null, connections: [], webhook_endpoints: [], payment_settings: null, ...embedded,
+  });
+}
 
 test("a published workflow is described by its live version, and a changed draft is marked (EN54)", async () => {
   const [changed, draftOnly, same] = await loadWorkflows(7);
@@ -65,18 +69,18 @@ test("a draft that only differs in shape (defaults left out, keys in another ord
 });
 
 test("a client with Google connected and Gmail chosen is Ready for email (Task 21 built the Gmail sender)", async () => {
-  fake.ok("messaging_settings.select", { email_provider: "gmail", sms_provider: "telnyx", a2p_status: "submitted" });
-  fake.ok("connections.select", [{ provider: "google", status: "connected", scopes: ["https://www.googleapis.com/auth/gmail.send"] }]);
+  const gmail = { email_provider: "gmail", sms_provider: "telnyx", a2p_status: "submitted" };
+  facts({ messaging_settings: gmail, connections: [{ provider: "google", status: "connected", scopes: ["https://www.googleapis.com/auth/gmail.send"] }] });
   const [changed] = await loadWorkflows(7);
   expect(changed!.needs).toEqual([]);
   // Task 22 review M2: Gmail's permission taken away (carry 8b) leaves the connection on, but email is not ready
-  fake.ok("connections.select", [{ provider: "google", status: "connected", scopes: ["https://www.googleapis.com/auth/calendar.events"] }]);
+  facts({ messaging_settings: gmail, connections: [{ provider: "google", status: "connected", scopes: ["https://www.googleapis.com/auth/calendar.events"] }] });
   const [noGmail] = await loadWorkflows(7);
   expect(noGmail!.needs).toEqual(["Connect Google to send email"]);
 });
 
 test("with no sending settings, email asks for a sender to be chosen and texts default to Twilio (EN55)", async () => {
-  fake.ok("messaging_settings.select", null);
+  facts({ messaging_settings: null });
   const [, draftOnly] = await loadWorkflows(7);
   expect(draftOnly!.needs).toEqual(["Choose an email sender in the sending settings", "Connect Twilio to send texts", "Texts wait for A2P approval"]);
 });

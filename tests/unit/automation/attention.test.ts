@@ -39,12 +39,11 @@ beforeEach(() => {
     { id: 13, version: 1, definition: ready },
   ]);
   fake.ok("rpc.workflow_run_counts", [{ workflow_id: 1, active: 0, waiting: 0, failed: 2, last_run_at: null }]);
-  fake.ok("clients.select", { name: "Acme Heating", timezone: "America/Chicago", booking_url: null, review_url: null, pack_key: "hvac", agencies: { is_demo: false } });
-  fake.ok("locations.select", null);
-  fake.ok("messaging_settings.select", null);
-  fake.ok("connections.select", []);
-  fake.ok("webhook_endpoints.select", []);
-  fake.ok("payment_settings.select", null);
+  // the client's sending facts: one read with its settings embedded (clientFacts, Task 99)
+  fake.ok("clients.select", {
+    name: "Acme Heating", timezone: "America/Chicago", booking_url: null, review_url: null, pack_key: "hvac", agencies: { is_demo: false },
+    locations: [], messaging_settings: null, connections: [], webhook_endpoints: [], payment_settings: null,
+  });
 });
 
 test("the count equals the rows of the list's Needs attention tab: one failing and one missing setup", async () => {
@@ -59,9 +58,12 @@ test("with nothing on that needs setup and no failed runs, both are zero; sendin
   fake.ok("rpc.workflow_run_counts", []);
   fake.ok("workflows.select", [{ id: 4, name: "Off draft", enabled: false, draft: sends, current_version_id: null }]);
   expect(filterWorkflows(await loadWorkflows(7), { status: "attention" })).toHaveLength(0);
-  const before = fake.all("messaging_settings.select").length;
+  // clientFacts' one read (the client with its first location embedded)
+  const factsReads = () => fake.all("clients.select").filter((call) => JSON.stringify(call.filters).includes('"referencedTable":"locations"')).length;
+  const before = factsReads();
+  expect(before).toBeGreaterThan(0); // the list reads them
   expect(await countNeedsAttention(7)).toBe(0);
-  expect(fake.all("messaging_settings.select")).toHaveLength(before); // nothing on: no sending facts read
+  expect(factsReads()).toBe(before); // nothing on: no sending facts read
 });
 
 test("a switched-on draft that was never published is judged by its draft, as the list does", async () => {

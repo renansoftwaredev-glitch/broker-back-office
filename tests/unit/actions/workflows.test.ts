@@ -258,11 +258,12 @@ function testRunReads(draft: unknown, { demo = true }: { demo?: boolean } = {}) 
   fake.ok("workflows.select", [{ id: 5, key: null, name: "Lead follow-up" }, { id: 9, key: "nurture", name: "Nurture" }]); // the names a sentence uses (Task 76)
   fake.ok("field_definitions.select", [{ object: "contact", key: "balance", label: "Balance", type: "money" }]);
   fake.ok("contacts.select", { id: 31, first_name: " Wendy ", email: "wendy@example.test", timezone: "America/Chicago" });
-  fake.ok("clients.select", { name: "Acme Heating", timezone: "America/Chicago", booking_url: null, review_url: null, agencies: { is_demo: demo } });
-  fake.ok("locations.select", null);
-  fake.ok("messaging_settings.select", { email_provider: "gmail", sms_provider: "twilio", a2p_status: "approved" });
-  fake.ok("connections.select", [{ provider: "google", status: "connected", scopes: ["https://www.googleapis.com/auth/gmail.send"] }]);
-  fake.ok("webhook_endpoints.select", []);
+  // the client's sending facts: one read with its settings embedded (clientFacts, Task 99)
+  fake.ok("clients.select", {
+    name: "Acme Heating", timezone: "America/Chicago", booking_url: null, review_url: null, agencies: { is_demo: demo },
+    locations: [], messaging_settings: { email_provider: "gmail", sms_provider: "twilio", a2p_status: "approved" },
+    connections: [{ provider: "google", status: "connected", scopes: ["https://www.googleapis.com/auth/gmail.send"] }], webhook_endpoints: [], payment_settings: null,
+  });
   fake.ok("rpc.send_gate_preview", { decision: "send", first_sms: false });
   fake.ok("rpc.workflow_test_log", 99);
 }
