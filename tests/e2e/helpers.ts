@@ -10,6 +10,11 @@ export type Credentials = { email: string; password: string; totpSecret: string 
 
 export const owner = () => JSON.parse(readFileSync("tests/e2e/.auth/totp.json", "utf8")) as Credentials;
 
+// Task 92-12: the time a wait for a page to arrive gets, where a timeout is the cause. `next dev` renders a page unoptimized, and under a
+// full run's load (CPU at 100%) a page's data after a click, a sign-in, or a page made by a heavy server step went past the 5 s an
+// assertion gets. Only for a wait on a page load, never on a UI change.
+export const PAGE_LOAD_MS = 20_000;
+
 // Runs one of the real admin scripts against the local database.
 export const script = (name: string, ...args: string[]) =>
   execFileSync(process.execPath, ["--import", "tsx", `scripts/${name}.ts`, ...args], { encoding: "utf8" });
@@ -39,7 +44,9 @@ export async function fillNewClient(page: Page, name: string, { zone = "America/
 // fillNewClient, then waits for the client's contacts page and returns its address, "/clients/<id>/contacts".
 export async function createClientInUi(page: Page, name: string, options?: { zone?: string; pack?: string }): Promise<string> {
   await fillNewClient(page, name, options);
-  await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/);
+  // a page load (Task 92-12): the client is made with its pack installed (its pipelines, workflows and templates), then the contacts page
+  // loads; at 100% CPU that passed 5 s
+  await expect(page).toHaveURL(/\/clients\/\d+\/contacts$/, { timeout: PAGE_LOAD_MS });
   return new URL(page.url()).pathname;
 }
 
@@ -75,11 +82,6 @@ export async function savePassword(page: Page, password: string) {
   await page.getByLabel("New password").fill(password);
   await page.getByRole("button", { name: "Save password" }).click();
 }
-
-// Task 92-12: the time a wait for a page to arrive gets, where a timeout is the cause. `next dev` renders a page unoptimized (and builds
-// it on its first visit), and under a full run's load (CPU at 100%) a page's data after a click, or a sign-in, went past the 5 s an
-// assertion gets. Only for a wait on a page load, never on a UI change.
-export const PAGE_LOAD_MS = 20_000;
 
 // Password, then the TOTP code: ends on /hq with a full (aal2) session.
 // C86: each step's wait is a sign-in, not a UI change: Auth's password hash check (or the code's challenge and verify), then the next
