@@ -752,9 +752,17 @@ test("a check cut off by its deadline keeps its cursor, says so, and the next ch
   expect(await runCheck(s.c, Date.now() - 1)).toEqual({ cursor: before });
   expect(await paymentsOf(s.c)).toEqual([]);
   expect(JSON.stringify(logged)).toContain("ANET_CHECK_CUT_OFF");
-  const done = await dailyCheck(s.c);
-  expect(Date.parse(done.poll_cursor!)).toBeGreaterThan(Date.parse(before));
+  // fix round 2 (re-review r1): cut off after one settled batch, the check keeps that batch's settlement time as its point
+  const batch = anet.settle(s.account, new Date(Date.now() - 3_600_000)); // the first payment settles
+  const later = await payable(s, 4_000);
+  anet.pay(s.account, later.providerInvoiceId, 4_000); // unsettled
+  anet.delays.push({ root: "getTransactionDetailsRequest", ms: 1_500 }); // the deadline passes while the batch is applied
+  expect(await runCheck(s.c, Date.now() + 1_000)).toEqual({ cursor: batch.settlementTimeUTC });
   expect(await invoiceRow(inv.id)).toEqual({ status: "paid", amount_paid_cents: 3_000 });
+  expect(await invoiceRow(later.id)).toEqual({ status: "open", amount_paid_cents: 0 });
+  const done = await dailyCheck(s.c);
+  expect(Date.parse(done.poll_cursor!)).toBeGreaterThan(Date.parse(batch.settlementTimeUTC));
+  expect(await invoiceRow(later.id)).toEqual({ status: "paid", amount_paid_cents: 4_000 });
 });
 
 test("a list longer than the check reads is not taken as read: the cursor stays and the check says so", async () => {

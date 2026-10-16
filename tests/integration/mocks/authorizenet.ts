@@ -47,6 +47,8 @@ export type AnetMock = {
   addAccount(options?: Partial<Pick<MockAnetAccount, "details">>): MockAnetAccount;
   /** The next API answers instead of the real one, in order: an HTTP status (and body), "lose" (do it, then answer 500) or "pass". */
   failNext: ({ status: number; body?: unknown } | "lose" | "pass")[];
+  /** Task 92-4 fix round 2: the next API request with this root element is answered `ms` late (once each). */
+  delays: { root: string; ms: number }[];
   /** The next REST answers instead of the real one, in order. */
   failRest: { status: number; body?: unknown }[];
   requests: MockRequest[];
@@ -107,6 +109,7 @@ export async function startAnetMock({ port = 0 }: { port?: number } = {}): Promi
       return account;
     },
     failNext: [],
+    delays: [],
     failRest: [],
     requests: [],
     tokens: new Map(),
@@ -299,6 +302,8 @@ export async function startAnetMock({ port = 0 }: { port?: number } = {}): Promi
     if (path === "/xml/v1/request.api" && method === "POST") {
       const [root, inner] = Object.entries(record(body))[0] ?? [null, null];
       mock.requests.push({ method, path, root, loginId: (record(record(inner).merchantAuthentication).name as string) ?? null, body });
+      const late = mock.delays.findIndex((d) => d.root === root);
+      if (late >= 0) await new Promise((resolve) => setTimeout(resolve, mock.delays.splice(late, 1)[0]!.ms));
       const fail = mock.failNext.shift();
       if (fail && fail !== "lose" && fail !== "pass") return send(response, fail.status, fail.body);
       const answer = api(body);
