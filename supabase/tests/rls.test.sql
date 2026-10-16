@@ -135,6 +135,11 @@ insert into messaging_settings (client_id) select id from clients;
 insert into phone_numbers (client_id, provider, e164, provider_ref) select id, 'twilio', '+1312555' || lpad((id % 10000)::text, 4, '0'), 'PN' || md5(id::text) from clients;
 -- calls (Task 83; written by call_record only): one per client, on its number
 insert into calls (client_id, phone_number_id, provider, provider_call_id, direction) select client_id, id, 'twilio', 'CA' || md5(id::text), 'in' from phone_numbers;
+-- conversations (Task R4a-1; written by the messages and calls triggers only): the message above made one per contact; each client's owner
+-- (M on A, M2 on C) stars it. A star has no client_id: its isolation is the conversation's (supabase/tests/conversations.test.sql)
+insert into conversation_stars (user_id, conversation_id)
+  select case c.name when 'A' then '11111111-1111-1111-1111-111111111111'::uuid else '22222222-2222-2222-2222-222222222222'::uuid end, v.id
+  from conversations v join clients c on c.id = v.client_id;
 -- Business Profile reviews (Task 31; written by the poll and the app's server code, the switch by review_auto_reply_set): a location, a
 -- review and the switch per client
 insert into review_locations (client_id, location_ref, title) select id, 'accounts/1/locations/' || id, 'Main St' from clients;
@@ -307,7 +312,7 @@ select is(
   pg_temp.rows_of_client((select a from fx)),
   (select string_agg(tablename, ',' order by tablename) from pg_tables
    where schemaname = 'public' and tablename not in ('agencies', 'agency_members', 'packs', 'agency_offer', 'state_rules', 'security_incidents', 'app_errors', 'health_problems',
-                                                     'partner_login_links', 'partner_sessions', 'partner_sign_in_tries')),
+                                                     'partner_login_links', 'partner_sessions', 'partner_sign_in_tries', 'conversation_stars')),
   'the same check finds the member''s own client in every client table');
 
 -- cross-tenant writes
@@ -517,13 +522,13 @@ select is(
                                  'signing_requests', 'signing_signers', 'signing_events', 'invoices', 'payments', 'review_locations', 'reviews',
                                  'review_settings', 'ai_usage', 'client_messages', 'app_errors', 'health_problems', 'partner_programs', 'partners',
                                  'partner_users', 'referrals', 'commission_rules', 'commission_lines', 'payouts', 'signing_bulk_sends', 'signing_bulk_items',
-                                 'contact_scores', 'score_events', 'connect_invites', 'coupon_redemptions', 'recurring_invoices', 'subscriptions') then 'SELECT'
+                                 'contact_scores', 'score_events', 'connect_invites', 'coupon_redemptions', 'recurring_invoices', 'subscriptions', 'conversations') then 'SELECT'
               when c.relname in ('partner_login_links', 'partner_sessions', 'partner_sign_in_tries') then ''
               when c.relname in ('sync_jobs', 'proposal_versions', 'authorization_texts', 'consents', 'signing_written_files') then 'INSERT,SELECT'
               when c.relname in ('client_billing', 'agency_offer', 'proposals', 'document_links', 'document_requests', 'offers', 'workflows', 'workflow_folders',
                                  'messaging_settings', 'clients', 'a2p_registrations', 'payment_settings', 'coupons')
                 then 'INSERT,SELECT,UPDATE'
-              when c.relname = 'tradeline_reports' then 'DELETE,INSERT,SELECT'
+              when c.relname in ('tradeline_reports', 'conversation_stars') then 'DELETE,INSERT,SELECT'
               when c.relname = 'webhook_endpoints' then 'DELETE,SELECT,UPDATE'
               when c.relname = 'notifications' then 'SELECT,UPDATE'
               else 'DELETE,INSERT,SELECT,UPDATE'
