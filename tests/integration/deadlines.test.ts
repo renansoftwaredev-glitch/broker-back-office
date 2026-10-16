@@ -1,7 +1,10 @@
 // State deadlines (engine Task 90) against the local Supabase: the database's deadlines are the ones in state-rules.json, and with a fixed
 // clock the job alerts each owner 60, 30 and 7 days before Texas's registration date, once per mark, makes one task for the first owner,
-// and stops once an owner records the registration.
+// and stops once an owner records the registration. Task 92-9 fix round 1 (M-1): a skip or a mark made while the hourly job runs waits for
+// the job's lock and then closes the task the job made.
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { promisify } from "node:util";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { STATE_DEADLINES } from "@/lib/funding/deadlines";
 import { stateName } from "@/lib/funding/rules";
@@ -64,4 +67,48 @@ test("alerts at 60, 30 and 7 days with a fixed clock, one task, and none once ma
   expect(run("2026-12-30")).toBe(0);
   const done = ok(await admin.from("registrations").select("updated_by").eq("client_id", clientId).eq("state", "TX").single(), "read the record");
   expect(done.updated_by).toBe(second.id);
+});
+
+// The hourly job for one client and day as one long statement: it makes the task, then holds its transaction open for 3 seconds, as a job
+// that still has other clients to work through. Run as the superuser through the CLI, in the background.
+const slowJob = (client: number, today: string, marker: string) =>
+  promisify(execFile)(process.execPath, [
+    "node_modules/supabase/dist/supabase.js", "db", "query", "--local", "--agent", "no", "--output-format", "json",
+    `do $$ begin perform private.state_deadline_alerts('${today}', ${Number(client)}); perform pg_sleep(3); end $$ /* ${marker} */`,
+  ]);
+
+// Waits until the job is asleep inside its transaction (its task is made but not committed).
+async function jobAsleep(marker: string) {
+  for (let i = 0; i < 100; i++) {
+    const [row] = superuserQuery(`select count(*)::int as n from pg_stat_activity where wait_event = 'PgSleep' and query like '%${marker}%' and query not like '%pg_stat_activity%'`) as { n: number }[];
+    if (row!.n > 0) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("the job never started");
+}
+
+const openTasks = (client: number, prefix: string) =>
+  superuserQuery(`select engine_key from public.tasks where client_id = ${Number(client)} and engine_key like '${prefix}%' and done_at is null`);
+
+test("a skip or a mark made while the hourly job runs closes the task the job made (fix round 1, M-1)", async () => {
+  const racing = ok(
+    await admin.from("clients").insert({ agency_id: fx.agencyId, name: `Deadlines race ${stamp}`, pack_key: "funding", timezone: "America/Chicago" }).select("id").single(),
+    "make a funding client",
+  ).id;
+
+  // Texas, 60 days out: the job makes its task; the owner says Texas does not apply while the job is still open
+  let job = slowJob(racing, "2026-11-01", `race-skip-${stamp}`);
+  await jobAsleep(`race-skip-${stamp}`);
+  const skipped = ok(await first.client.rpc("state_deadline_skip", { p_client_id: racing, p_state: "TX", p_kind: "sales_based_broker", p_skip: true }), "skip Texas");
+  await job;
+  expect(skipped).toBe(true);
+  expect(openTasks(racing, "deadline:TX:")).toEqual([]);
+
+  // California, 60 days out: the same with Mark as done
+  job = slowJob(racing, "2027-01-14", `race-done-${stamp}`);
+  await jobAsleep(`race-done-${stamp}`);
+  const done = ok(await first.client.rpc("state_deadline_done", { p_client_id: racing, p_state: "CA", p_kind: "annual_report" }), "mark California done");
+  await job;
+  expect(done).toBe(true);
+  expect(openTasks(racing, "deadline:CA:")).toEqual([]);
 });

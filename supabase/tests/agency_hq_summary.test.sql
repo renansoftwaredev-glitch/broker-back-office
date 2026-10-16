@@ -155,7 +155,8 @@ insert into client_plans (client_id, internal) select id, true from clients wher
 -- Workflows (engine Task 16). a-on is on and its live version 2 needs twilio (version 1 needed resend); a-off and b-off are off and need
 -- google and twilio; t-on is on. C: c-sched is on with a schedule that stopped (no next fire), c-trash is the same in the trash (its
 -- version needs twilio, it also starts by hand), c-off the same switched off, c-live a schedule with its next fire set, c-lead (off) starts
--- on a new contact or by hand. X (archived, not assigned to staff S): x-on starts on a new contact.
+-- on a new contact or by hand. X (archived, not assigned to staff S): x-on starts on a new contact. B's b-trash is on but in the trash
+-- (Task 92-9 fix round 1, M-4: it must not count as a workflow switched on).
 insert into workflows (client_id, name, draft, enabled, trigger_kinds, next_fire_at, deleted_at)
   select c.id, v.n, '{}', v.enabled, v.kinds, v.next_fire, v.deleted
   from clients c
@@ -163,6 +164,7 @@ insert into workflows (client_id, name, draft, enabled, trigger_kinds, next_fire
     ('A', 'a-on', true, '{contact.created}'::text[], null::timestamptz, null::timestamptz),
     ('A', 'a-off', false, '{contact.created}', null, null),
     ('B', 'b-off', false, '{contact.created}', null, null),
+    ('B', 'b-trash', true, '{contact.created}', null, now()),
     ('T', 't-on', true, '{contact.created}', null, null),
     ('C', 'c-sched', true, '{schedule}', null, null),
     ('C', 'c-trash', true, '{schedule,manual}', null, now()),
@@ -173,7 +175,7 @@ insert into workflows (client_id, name, draft, enabled, trigger_kinds, next_fire
 insert into workflow_versions (client_id, workflow_id, version, definition, needs)
   select w.client_id, w.id, v.version, '{}', v.needs
   from workflows w
-  join (values ('a-on', 1, '{resend}'::text[]), ('a-on', 2, '{twilio}'), ('a-off', 1, '{google}'), ('b-off', 1, '{twilio}'), ('t-on', 1, '{}'),
+  join (values ('a-on', 1, '{resend}'::text[]), ('a-on', 2, '{twilio}'), ('a-off', 1, '{google}'), ('b-off', 1, '{twilio}'), ('b-trash', 1, '{}'), ('t-on', 1, '{}'),
                ('c-sched', 1, '{}'), ('c-trash', 1, '{twilio}'), ('c-off', 1, '{}'), ('c-live', 1, '{}'), ('c-lead', 1, '{}'),
                ('x-on', 1, '{}')) v (n, version, needs) on v.n = w.name;
 update workflows w set current_version_id = (select v.id from workflow_versions v where v.workflow_id = w.id order by v.version desc limit 1);
@@ -300,7 +302,7 @@ select is(pg_temp.reasons('C'), '{}'::text[], 'workflow_problems gives nothing o
 select is(pg_temp.disagree(), 0::bigint, 'every HQ count is the sum of the reasons the workflow list names (owner M)');
 select is((select array_agg(name || ':' || has_contact || ':' || workflow_on order by name) from agency_hq_summary()),
   array['A:true:true', 'B:true:false', 'T:true:true'],
-  'Getting started (C126): whether each client has a contact, and a workflow switched on and not in Deleted (B''s only one is off)');
+  'Getting started (C126): whether each client has a contact, and a workflow switched on and not in Deleted (B''s are off or in the trash)');
 select is((select location_phone || ' | ' || location_address from agency_hq_summary() where name = 'A'), '+13125550100 | 1 Main St, Chicago, IL 60601',
   'the first location''s phone and address');
 select is((select row(location_phone, location_address, email_provider, sms_provider)::text from agency_hq_summary() where name = 'B'), '(,,,)',
