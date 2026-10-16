@@ -13,7 +13,7 @@ const noteSchema = z
   })
   .check((ctx) => {
     if (!ctx.value.contact_id && !ctx.value.opportunity_id) {
-      ctx.issues.push({ code: "custom", message: "Choose a contact or opportunity", input: ctx.value, path: ["contact_id"] });
+      ctx.issues.push({ code: "custom", message: "Choose a contact or deal", input: ctx.value, path: ["contact_id"] });
     }
   });
 

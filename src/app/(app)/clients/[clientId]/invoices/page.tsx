@@ -23,6 +23,10 @@ import { localDate } from "@/lib/time";
 
 export const metadata = { title: "Payments" };
 
+// what is still owed on an invoice (nothing on a void or closed one)
+const dueCents = (i: { status: string; total_cents: number; amount_paid_cents: number }) =>
+  ["void", "uncollectible"].includes(i.status) ? 0 : Math.max(i.total_cents - i.amount_paid_cents, 0);
+
 const INTRO = "Invoices you sent, what is owed and what came in.";
 
 const PAGE_SIZE = 100;
@@ -124,7 +128,20 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
       </section>
 
       {/* Task 98-2e (S6): the filters apply as they are chosen; the dates, status and number are not personal data, so they stay in the address */}
-      <FilterForm label="Filter invoices" action={base} filtered={filtered}>
+      <FilterForm
+        label="Filter invoices"
+        action={base}
+        filtered={filtered}
+        quiet={list.rows.length === 0}
+        // 98-2 review I-2: the result in words, for a screen reader (the list itself changes without a page load)
+        result={
+          !filtered
+            ? ""
+            : list.rows.length === 0
+              ? "No invoices match these filters."
+              : `${list.more ? "More than " : ""}${page * PAGE_SIZE + list.rows.length} ${list.rows.length === 1 && !list.more && page === 0 ? "invoice matches" : "invoices match"} these filters.`
+        }
+      >
         <TextField label="Made from" id="from" type="date" defaultValue={filters.from ?? ""} />
         <TextField label="Made to" id="to" type="date" defaultValue={filters.to ?? ""} />
         <SelectField label="Status" id="status" defaultValue={filters.status ?? ""}>
@@ -178,8 +195,9 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
                 header: "Amount due",
                 phone: "meta",
                 num: true,
-                unit: "due",
-                cell: (i) => formatMoney(["void", "uncollectible"].includes(i.status) ? 0 : Math.max(i.total_cents - i.amount_paid_cents, 0)),
+                // on a phone the amount due shows only when something is due (no "$0.00 due" on a paid row: 98-2 review M-8)
+                unit: (i) => (dueCents(i) > 0 ? "due" : ""),
+                cell: (i) => (dueCents(i) > 0 ? formatMoney(dueCents(i)) : <span className="max-md:hidden">{formatMoney(0)}</span>),
               },
               {
                 header: "Status",

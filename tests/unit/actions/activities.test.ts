@@ -42,7 +42,7 @@ test("a note belongs to a contact or an opportunity, and has text", async () => 
   expect(await addNote({ client_id: 7, body: " " })).toEqual({
     ok: false,
     error: "Check the highlighted fields.",
-    fieldErrors: { body: "Enter a note", contact_id: "Choose a contact or opportunity" },
+    fieldErrors: { body: "Enter a note", contact_id: "Choose a contact or deal" },
   });
   expect(await addNote({ client_id: 7, contact_id: 5, body: " " })).toMatchObject({ ok: false, fieldErrors: { body: "Enter a note" } });
   expect(await addNote({ client_id: 7, body: "x" })).toMatchObject({ ok: false, fieldErrors: { contact_id: expect.any(String) } });

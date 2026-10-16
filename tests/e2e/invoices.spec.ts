@@ -125,7 +125,7 @@ test.describe.serial("invoices", () => {
     await row.getByRole("button", { name: `Send ${number}`, exact: true }).click();
     await row.getByRole("button", { name: "Send", exact: true }).click();
     await expect(invoices.getByText(`${number} was sent by email.`)).toBeFocused();
-    await expectInvoiceRow(row, "Open", "$480.00");
+    await expectInvoiceRow(row, "Due", "$480.00");
     await row.getByRole("button", { name: `Actions for ${number}` }).click();
     await expect(page.getByRole("menuitem", { name: `Change ${number}` })).toHaveCount(0); // sent: no longer changed
     await page.keyboard.press("Escape");
@@ -180,7 +180,10 @@ test.describe.serial("invoices", () => {
     await expect(filter.getByRole("button", { name: "Apply" })).toHaveCount(0);
     await filter.getByLabel("Status").focus();
     await filter.getByLabel("Status").selectOption({ label: "Overdue" });
-    await expect(page.getByText("No invoices match these filters")).toBeVisible();
+    await expect(page.getByText("No invoices match these filters", { exact: true })).toBeVisible();
+    // 98-2 review I-2: the result is said in a status line the server fills, so a screen reader hears it
+    await expect(page.locator('[data-slot="filter-result"]')).toHaveText("No invoices match these filters.");
+    await expect(page.locator('[data-slot="filter-result"]')).toHaveAttribute("role", "status");
     await expect(filter.getByLabel("Status")).toBeFocused(); // the form is not drawn again, so focus stays in the field
     await filter.getByRole("button", { name: "Clear filters" }).click();
     await expect(page).not.toHaveURL(/status=overdue/);
@@ -188,6 +191,7 @@ test.describe.serial("invoices", () => {
     await filter.getByLabel("Number or what it is for").fill("Boiler");
     await expect(page).toHaveURL(/[?&]q=Boiler/);
     await expect(list.getByRole("row").filter({ hasText: number })).toBeVisible();
+    await expect(page.locator('[data-slot="filter-result"]')).toHaveText("1 invoice matches these filters.");
 
     const download = page.waitForEvent("download");
     await page.getByRole("link", { name: "Export CSV" }).click();
@@ -212,7 +216,7 @@ test.describe.serial("invoices", () => {
     await menuAction(page, `Actions for ${copy}`, `Mark as sent: ${copy}`);
     await expect(invoices.getByText(`${copy} is marked as sent. No message went to the customer.`)).toBeFocused();
     const row = invoices.getByRole("listitem").filter({ hasText: copy }).first();
-    await expectInvoiceRow(row, "Open", "$480.00");
+    await expectInvoiceRow(row, "Due", "$480.00");
     expect(account.emails).toHaveLength(sent);
     await menuAction(page, `Actions for ${copy}`, `Copy link to ${copy}`);
     await expect(invoices.getByText(`${copy}: the customer's link is copied.`)).toBeVisible();
@@ -321,7 +325,7 @@ test.describe.serial("invoices", () => {
     const sent = (await notice.textContent())!.match(/ACME-\d{4}/)![0];
     const row = invoicesOf(page).getByRole("listitem").filter({ hasText: sent }).first();
     await expect(row).toContainText("Air filter and 1 more");
-    await expectInvoiceRow(row, "Open", "$313.70");
+    await expectInvoiceRow(row, "Due", "$313.70");
 
     const link = /https?:\/\/\S+\/i\/[A-Za-z0-9_-]{43}/.exec(account.emails.at(-1)!.text)![0];
     const fresh = await browser.newContext();
@@ -369,10 +373,10 @@ test.describe.serial("invoices", () => {
     await expect(notice).toBeFocused();
     const sent = (await notice.textContent())!.match(/ACME-\d{4}/)![0];
     const row = invoicesOf(page).getByRole("listitem").filter({ hasText: `${sent} · Kitchen remodel` }).first();
-    await expectInvoiceRow(row, "Open", "$3,000.00 · in 3 payments");
+    await expectInvoiceRow(row, "Due", "$3,000.00 · in 3 payments");
     const payments = row.getByRole("list", { name: `The payments of ${sent}` });
     await expect(payments.getByRole("listitem")).toHaveCount(3);
-    await expect(payments.getByRole("listitem").first()).toContainText("Open · $900.00");
+    await expect(payments.getByRole("listitem").first()).toContainText("Due · $900.00"); // one word per state, as Payments says it (98-2 review I-4)
     expect(account.emails.at(-1)!.text).toContain("$3,000.00 in 3 payments; the first, $900.00, is due");
 
     const link = /https?:\/\/\S+\/i\/[A-Za-z0-9_-]{43}/.exec(account.emails.at(-1)!.text)![0];

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useEffect, useEffectEvent, useRef, useState } from "react";
 import { FormError, SelectField } from "@/components/text-field";
 import { useSubmit } from "@/components/use-submit";
 import { updateContact } from "@/lib/actions/contacts";
@@ -15,29 +15,43 @@ type Props = { clientId: number; record: { contactId: number } | { dealId: numbe
 // Task 86: who owns a contact or a deal. The choices are the people who reach the client, and No owner. An owner who has since left the
 // client is shown as such until someone else is chosen (saving them again would be refused).
 // Task 98-2b/c: it saves when a choice is made, with no Save button; a short pause first, so arrowing through the list with the keyboard
-// saves only where it stops. What was saved is said in the status line.
+// saves only where it stops. What was saved is said in the status line. A choice still waiting is saved at once when the list loses focus or
+// the page is left, and only the newest answer is shown (98-2 review M-3).
 const PAUSE_MS = 600;
+const NONE = Symbol("nothing waiting");
 export function OwnerForm({ clientId, record, owner, team }: Props) {
   const router = useRouter();
   const { formRef, error, fieldErrors, submit } = useSubmit();
   const [status, setStatus] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const saved = useRef(owner);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  const waiting = useRef<string | null | typeof NONE>(NONE);
+  const latest = useRef(0);
+
   const left = owner !== null && !team.some((m) => m.userId === owner);
 
   async function save(chosen: string | null) {
+    waiting.current = NONE;
     if (chosen === saved.current) return;
+    const ticket = ++latest.current;
     const change = { client_id: clientId, owner_user_id: chosen };
     const done = await submit(() =>
       "contactId" in record ? updateContact({ ...change, id: record.contactId }) : updateOpportunity({ ...change, id: record.dealId }),
     );
-    if (done) {
+    if (done && ticket === latest.current) {
       saved.current = chosen;
       setStatus(chosen ? `Owner saved: ${team.find((m) => m.userId === chosen)?.email ?? ""}` : "Owner removed.");
       router.refresh();
     }
   }
+
+  const flush = () => {
+    clearTimeout(timer.current);
+    if (waiting.current !== NONE) void save(waiting.current);
+  };
+  // the page is left with a choice still waiting: save it now (the request finishes on its own)
+  const leave = useEffectEvent(flush);
+  useEffect(() => () => leave(), []);
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); // Enter in the list saves at once
@@ -56,8 +70,10 @@ export function OwnerForm({ clientId, record, owner, team }: Props) {
           const chosen = event.target.value || null;
           setStatus("");
           clearTimeout(timer.current);
-          timer.current = setTimeout(() => void save(chosen), PAUSE_MS);
+          waiting.current = chosen;
+          timer.current = setTimeout(flush, PAUSE_MS);
         }}
+        onBlur={flush}
       >
         <option value="">No owner</option>
         {left && <option value={owner}>Someone no longer on this client</option>}

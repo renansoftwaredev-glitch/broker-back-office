@@ -3,15 +3,14 @@
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { FileText, Plus } from "lucide-react";
-import { InvoiceActions } from "@/components/invoice-actions";
+import { InvoiceActions, SendInvoiceForm } from "@/components/invoice-actions";
 import { type EditorInvoice, InvoiceEditor } from "@/components/invoice-editor";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { stateTone } from "@/lib/payments/invoice-list";
+import { invoiceStateWords, stateTone } from "@/lib/payments/invoice-list";
 import { useSubmit } from "@/components/use-submit";
 import { recordPayment, type RepeatPlanRow, type SplitPlanRow, stopRepeating, voidManualPayment } from "@/lib/actions/payments";
-import { INVOICE_WORDS } from "@/lib/automation/conditions";
 import { dollarsText, formatMoney, toCents } from "@/lib/money";
 import { localDate } from "@/lib/time";
 import { isPaymentProvider, PROVIDER_NAMES, providerActions } from "@/lib/payments/capabilities";
@@ -127,6 +126,8 @@ export function InvoiceList(props: {
   const { busy, error, submit } = useSubmit();
   const [notice, setNotice] = useState("");
   const [paying, setPaying] = useState<number | null>(null);
+  // the invoice whose send form is open, and the control that opened it (focus goes back there on Cancel)
+  const [sending, setSending] = useState<{ id: number; opener: HTMLElement } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   // the invoice editor: open for a new invoice (no invoice) or a draft's Change; focus goes back to what opened it
   const [editing, setEditing] = useState<{ invoice?: InvoiceRecord; startAs?: "invoice" | "estimate"; opener: HTMLElement | null } | null>(null);
@@ -141,6 +142,7 @@ export function InvoiceList(props: {
     refocus.current = null;
     (target === "notice" ? noticeRef.current : buttons.current.get(target))?.focus();
   });
+  const today = localDate(new Date(), timeZone);
   const paidOn = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric", year: "numeric" }).format(new Date(iso));
 
   if (!props.canSee)
@@ -192,8 +194,11 @@ export function InvoiceList(props: {
             const isEstimate = invoice.kind === "estimate";
             const made = isEstimate ? invoices.find((x) => x.estimate_id === invoice.id) : undefined;
             // an open estimate past its valid-until day (the client's today) has expired, though the hourly sweep may not have marked it yet
-            const status = isEstimate && invoice.status === "open" && invoice.expires_on && invoice.expires_on < localDate(new Date(), timeZone) ? "expired" : invoice.status;
-            const words = isEstimate ? (ESTIMATE_WORDS[status] ?? status) : (INVOICE_WORDS[status] ?? status);
+            const status = isEstimate && invoice.status === "open" && invoice.expires_on && invoice.expires_on < today ? "expired" : invoice.status;
+            // one word per state, the same as Payments says it ("Due", "Overdue", "Partly paid"; 98-2 review I-4)
+            // a manual payment recorded by mistake is removed from the invoice's ⋮ (owners and admins)
+            const removable = props.admin ? counted.filter((p) => p.provider === "manual" && p.status === "succeeded") : [];
+            const words = isEstimate ? (ESTIMATE_WORDS[status] ?? status) : invoiceStateWords(invoice, today);
             return (
               <li key={invoice.id} className="flex flex-col gap-1 py-2 [overflow-wrap:anywhere]">
                 {isEstimate && (
@@ -202,13 +207,38 @@ export function InvoiceList(props: {
                     Estimate
                   </span>
                 )}
-                <span className="flex items-start justify-between gap-2">
-                  <span className="font-medium">
+                <span className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+                  <span className="min-w-0 pt-0.5 font-medium">
                     {name}
                     {invoice.description ? ` · ${invoice.description}` : ""}
                   </span>
-                  {/* Task 98-2b (S4): the state as a coloured chip with its words */}
-                  <Chip dot tone={stateTone(words)}>{words}</Chip>
+                  {/* Task 98-2b (S4): the state as a coloured chip with its words; then its one action and ⋮, on this line (98-2 review M-7) */}
+                  <span className="flex shrink-0 items-center gap-1.5">
+                    <Chip dot tone={stateTone(words)}>{words}</Chip>
+                    <InvoiceActions
+                      record={
+                        !isEstimate && OPEN.has(invoice.status) && parts.length === 0 && !invoice.split_plan && providerActions(invoice.provider).includes("record") && paying !== invoice.id
+                          ? {
+                              open: () => (setNotice(""), setPaying(invoice.id)),
+                              register: (element) => void (element ? buttons.current.set(invoice.id, element) : buttons.current.delete(invoice.id)),
+                            }
+                          : null
+                      }
+                      invoice={{ ...invoice, number: name, status }}
+                      sending={sending?.id === invoice.id}
+                      onSend={(opener) => (setNotice(""), setSending({ id: invoice.id, opener }))}
+                      removals={removable.map((p) => ({ id: p.id, label: `Remove the ${formatMoney(p.amount_cents)} payment`, name: `Remove the ${formatMoney(p.amount_cents)} payment on ${name}` }))}
+                      onRemove={(id) => {
+                        const payment = invoice.payments.find((p) => p.id === id);
+                        if (payment) void remove(invoice, payment);
+                      }}
+                      onChange={(opener) => (setNotice(""), setEditing({ invoice, opener }))}
+                      admin={props.admin}
+                      busy={busy}
+                      onDone={said}
+                      onError={(words) => (setNotice(""), setActionError(words))}
+                    />
+                  </span>
                 </span>
                 {isEstimate ? (
                   <>
@@ -261,7 +291,7 @@ export function InvoiceList(props: {
                             {label} · {partName}
                           </span>
                           <span className="meta">
-                            {INVOICE_WORDS[part.status] ?? part.status} · {formatMoney(part.total_cents)}
+                            {invoiceStateWords(part, today)} · {formatMoney(part.total_cents)}
                             {part.due_on ? ` · due ${dueWords(part.due_on)}` : ""} · paid {formatMoney(part.amount_paid_cents)}
                           </span>
                           {part.hosted_url?.startsWith("https://") && OPEN.has(part.status) && part.status !== "draft" && (
@@ -311,33 +341,23 @@ export function InvoiceList(props: {
                           {payment.paid_at ? ` on ${paidOn(payment.paid_at)}` : ""}
                           {payment.refunded_cents > 0 ? `, ${formatMoney(payment.refunded_cents)} refunded` : ""}
                         </span>
-                        {props.admin && payment.provider === "manual" && payment.status === "succeeded" && (
-                          <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Remove the ${formatMoney(payment.amount_cents)} payment on ${name}`} onClick={() => remove(invoice, payment)}>
-                            Remove
-                          </Button>
-                        )}
                       </li>
                     ))}
                   </ul>
                 )}
-                <InvoiceActions
-                  record={
-                    !isEstimate && OPEN.has(invoice.status) && parts.length === 0 && !invoice.split_plan && providerActions(invoice.provider).includes("record") && paying !== invoice.id
-                      ? {
-                          open: () => (setNotice(""), setPaying(invoice.id)),
-                          register: (element) => void (element ? buttons.current.set(invoice.id, element) : buttons.current.delete(invoice.id)),
-                        }
-                      : null
-                  }
-                  invoice={{ ...invoice, number: name, status }}
-                  onChange={(opener) => (setNotice(""), setEditing({ invoice, opener }))}
-                  admin={props.admin}
-                  hasPhone={props.hasPhone}
-                  statusOnly={props.statusOnly}
-                  busy={busy}
-                  onDone={said}
-                  onError={(words) => (setNotice(""), setActionError(words))}
-                />
+                {sending?.id === invoice.id && (
+                  <SendInvoiceForm
+                    invoice={{ ...invoice, number: name, status }}
+                    hasPhone={props.hasPhone}
+                    statusOnly={props.statusOnly}
+                    onCancel={() => {
+                      const opener = sending.opener;
+                      setSending(null);
+                      queueMicrotask(() => opener.focus());
+                    }}
+                    onSent={(words) => (setSending(null), said(words, "notice"))}
+                  />
+                )}
                 {paying === invoice.id && (
                   <PaymentForm
                     invoice={invoice}

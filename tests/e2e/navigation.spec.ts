@@ -349,9 +349,15 @@ test.describe.serial("find your way", () => {
     await page.getByRole("button", { name: "New deal" }).click();
     const dialog = page.getByRole("dialog", { name: "New deal" });
     await expect(dialog.getByLabel("Find a contact")).toBeFocused();
+    await expect(dialog.getByRole("status").filter({ hasText: /shown\.$/ })).toBeVisible(); // the first contacts are in
+    await expect(dialog.getByRole("radio").nth(1)).toHaveAccessibleName("A new contact"); // beside No contact, at the top (98-2 review M-2)
     await dialog.getByRole("radio", { name: "A new contact" }).check();
     await dialog.getByLabel("First name").fill("Nadia");
     await dialog.getByLabel("Last name").fill("Board");
+    // 98-2 review M-1: with no deal name, nothing is saved, not even the new contact
+    await dialog.getByRole("button", { name: "Add deal" }).click();
+    await expect(dialog.getByLabel("Deal name")).toHaveAttribute("aria-invalid", "true");
+    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.contacts where client_id = ${clientId} and first_name = 'Nadia'`)[0]!.n).toBe(0);
     await dialog.getByLabel("Deal name").fill("Board-made deal");
     await axe(page);
     await dialog.getByRole("button", { name: "Add deal" }).click();

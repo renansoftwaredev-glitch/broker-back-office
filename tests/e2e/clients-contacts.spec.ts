@@ -117,9 +117,14 @@ test.describe.serial("clients and contacts", () => {
     await open(page, contactsUrl);
     await hydrated(page);
     await expect(page.getByLabel("Tag", { exact: true }).locator("option", { hasText: "Maintenance member" })).toHaveCount(1); // a tag shows as words (S7)
+    await page.getByLabel("Tag", { exact: true }).focus();
     await page.getByLabel("Tag", { exact: true }).selectOption("maintenance_member"); // applies at once (S6): no Apply button
     await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
     await expect(row).toBeVisible();
+    // 98-2 review I-2: the result is said in a status line the server fills; focus stays in the select
+    await expect(page.locator('[data-slot="filter-result"]')).toHaveText("1 contact matches: tag Maintenance member.");
+    await expect(page.locator('[data-slot="filter-result"]')).toHaveAttribute("role", "status");
+    await expect(page.getByLabel("Tag", { exact: true })).toBeFocused();
     await expect(page).toHaveURL(/[?&]tag=maintenance_member/);
     // a search inside the tag filter
     await hydrated(page);

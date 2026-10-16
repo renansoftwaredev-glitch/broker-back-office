@@ -25,7 +25,7 @@ const hasOptions = (type: string) => type === "dropdown" || type === "multi-sele
 const fieldSchema = z
   .object({
     client_id: recordId(),
-    object: z.enum(["contact", "company", "opportunity"], { error: "Choose contact, company or opportunity" }),
+    object: z.enum(["contact", "company", "opportunity"], { error: "Choose contact, company or deal" }),
     key,
     label: requiredText("Enter a label"),
     type: z.enum(["text", "number", "money", "date", "boolean", "dropdown", "multi-select", "phone", "email", "url"], {

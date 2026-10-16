@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { APP_URL } from "./app-url";
 import { expectColor } from "./helpers/color";
-import { createClientInUi, type Credentials, hydrated, loginWithMfa, script, signIn } from "./helpers";
+import { createClientInUi, type Credentials, hydrated, localQuery, loginWithMfa, script, signIn } from "./helpers";
 import {
   createClientAsAdmin, createMember, createMemberInEmptyAgency, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDesignData,
   seedImportedContact, seedLongContact, signedUp,
@@ -754,7 +754,7 @@ test.describe.serial("design pass", () => {
     await seedLongContact(clientA, email, source);
     await page.setViewportSize({ width: 1024, height: 900 }); // the narrowest width at which the card clips instead of scrolling
     await page.goto(`/clients/${clientA}/contacts`);
-    await expect(page.getByRole("cell", { name: email })).toBeVisible();
+    await expect(page.getByRole("cell").filter({ hasText: email })).toBeVisible(); // its two parts, before and from the "@" (98-2 review I-1)
     await expect(page.getByRole("cell", { name: source })).toBeVisible();
     const fit = await page.getByRole("table", { name: "Contacts" }).evaluate((table) => {
       const card = table.closest(".card")!;
@@ -764,6 +764,28 @@ test.describe.serial("design pass", () => {
     });
     expect(fit.table).toBeLessThanOrEqual(fit.card);
     expect(fit.lastRight).toBeLessThanOrEqual(fit.inner);
+
+    // 98-2 review I-1: at 1440 an address of up to 32 characters is never split inside a word (at most at its "@"), and "No owner" is
+    // one line
+    await seedLongContact(clientA, "hannah.nakamura.long@example.com", "Google Business Profile");
+    // many tags, as the demo's contacts have, so the Tags column wants the spare width
+    localQuery(`update public.contacts set tags = '{replacement_candidate,review_requested,repeat_customer,maintenance_member,financing_applicant}' where client_id = ${clientA} and email = 'hannah.nakamura.long@example.com' returning 1 as done`);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/clients/${clientA}/contacts`);
+    const split = await page.getByRole("table", { name: "Contacts" }).evaluate((table) => {
+      const bad: string[] = [];
+      if (table.querySelectorAll('[data-slot="email-part"]').length === 0) bad.push("no email parts drawn");
+      for (const part of table.querySelectorAll<HTMLElement>('[data-slot="email-part"]')) {
+        const cell = part.closest("td")!;
+        if ((cell.textContent ?? "").length <= 32 && part.getClientRects().length !== 1) bad.push(cell.textContent ?? "");
+        const lines = Math.round(part.getBoundingClientRect().height / parseFloat(getComputedStyle(part).lineHeight));
+        if ((cell.textContent ?? "").length <= 32 && lines > 1) bad.push(cell.textContent ?? "");
+      }
+      for (const owner of table.querySelectorAll<HTMLElement>('[data-slot="no-owner"]'))
+        if (Math.round(owner.getBoundingClientRect().height / parseFloat(getComputedStyle(owner).lineHeight)) > 1) bad.push("No owner");
+      return bad;
+    });
+    expect(split).toEqual([]);
   });
 });
 

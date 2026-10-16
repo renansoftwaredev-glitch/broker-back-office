@@ -6,7 +6,7 @@ import { startGoogleMock } from "../integration/mocks/google";
 import { type MockResendAccount, startResendMock } from "../integration/mocks/resend";
 import { startStripeMock, type StripeMock } from "../integration/mocks/stripe";
 import { ANET_MOCK_PORT, GOOGLE_MOCK_PORT, GOOGLE_TEST_CLIENT, RESEND_MOCK_PORT, STRIPE_MOCK_PORT, STRIPE_TEST } from "./app-url";
-import { type Credentials, expectInvoiceRow, headerPanel, hydrated, loginWithMfa } from "./helpers";
+import { type Credentials, expectInvoiceRow, headerPanel, hydrated, loginWithMfa, menuAction } from "./helpers";
 import {
   addContact, connectGoogleWithToken, connectionOf, connectStripeAccount, createMember, createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, enrollTotp, paymentDefault,
   seedInvoicedDeals, seedProviderInvoice, seedSigningSender, seedSubscription,
@@ -67,7 +67,7 @@ test.describe.serial("payments", () => {
     const invoices = page.getByRole("region", { name: "Invoices" });
     const [number] = seeded.numbers;
     await expect(invoices).toContainText(`${number} · Furnace repair`);
-    await expectInvoiceRow(invoices.getByRole("listitem").filter({ hasText: number }).first(), "Open", "$1,250.00 · paid $0.00");
+    await expectInvoiceRow(invoices.getByRole("listitem").filter({ hasText: number }).first(), "Due", "$1,250.00 · paid $0.00"); // as Payments says it (98-2 review I-4)
     const record = invoices.getByRole("button", { name: `Record a payment on ${number}` });
     const amount = invoices.getByLabel("Amount paid", { exact: true });
     // the form opens on the amount, and Cancel gives focus back to the button (WCAG 2.4.3)
@@ -129,9 +129,10 @@ test.describe.serial("payments", () => {
     // an owner can remove the cash payment recorded by mistake
     await open(page, `/clients/${clientId}/opportunities/${seeded.deals[0]}`);
     page.once("dialog", (dialog) => void dialog.accept());
-    await page.getByRole("button", { name: `Remove the $1,250.00 payment on ${first}` }).click();
+    await expect(page.getByRole("button", { name: `Remove the $1,250.00 payment on ${first}` })).toHaveCount(0); // in the invoice's ⋮ (98-2 review M-7)
+    await menuAction(page, `Actions for ${first}`, `Remove the $1,250.00 payment on ${first}`);
     await expect(page.getByText(`${first}: the $1,250.00 payment was removed.`)).toBeFocused(); // the button is gone (Task 24 review, EN160c)
-    await expectInvoiceRow(page.getByRole("region", { name: "Invoices" }).getByRole("listitem").filter({ hasText: first }).first(), "Open", "$1,250.00 · paid $0.00");
+    await expectInvoiceRow(page.getByRole("region", { name: "Invoices" }).getByRole("listitem").filter({ hasText: first }).first(), "Due", "$1,250.00 · paid $0.00");
     await expect(page.getByRole("region", { name: "History" })).toContainText("Payment removed: $1,250.00 (Manual), recorded by mistake");
   });
 

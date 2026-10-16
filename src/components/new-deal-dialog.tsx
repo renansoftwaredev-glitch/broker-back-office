@@ -19,6 +19,7 @@ export function NewDealDialog({ clientId, pipeline, fields }: { clientId: number
   const [picked, setPicked] = useState<PickedContact | null>({ kind: "none" });
   const [pickError, setPickError] = useState<string | null>(null);
   const [done, setDone] = useState("");
+  const [made, setMade] = useState<string | null>(null); // the new contact saved, when the deal itself then failed
 
   async function contact(data: FormData): Promise<ActionResult<{ id: number | null }>> {
     const now = picked;
@@ -35,17 +36,18 @@ export function NewDealDialog({ clientId, pipeline, fields }: { clientId: number
       setPickError("Enter the new contact's name, phone or email.");
       return { ok: false, error: "Enter the new contact's name, phone or email." };
     }
-    const made = await createContact({ client_id: clientId, ...typed });
-    if (!made.ok) {
+    const saved = await createContact({ client_id: clientId, ...typed });
+    if (!saved.ok) {
       // the contact's own field messages, in words, under the picker (the deal form has no fields of those names)
-      const words = Object.values(made.fieldErrors ?? {}).join(" ") || made.error;
+      const words = Object.values(saved.fieldErrors ?? {}).join(" ") || saved.error;
       setPickError(`The new contact was not saved. ${words}`);
       return { ok: false, error: `The new contact was not saved. ${words}` };
     }
     // made: if the deal itself fails, a second press uses this contact instead of making another one
     const name = [typed.first_name, typed.last_name].filter(Boolean).join(" ") || typed.email || typed.phone;
-    setPicked({ kind: "contact", row: { id: made.data.id, name, email: typed.email || null, phone: typed.phone, source: null, tags: [], ownerId: null } });
-    return { ok: true, data: { id: made.data.id } };
+    setPicked({ kind: "contact", row: { id: saved.data.id, name, email: typed.email || null, phone: typed.phone, source: null, tags: [], ownerId: null } });
+    setMade(name); // shown, and locked, in the picker until the dialog closes (98-2 review M-1)
+    return { ok: true, data: { id: saved.data.id } };
   }
 
   const close = () => {
@@ -65,6 +67,7 @@ export function NewDealDialog({ clientId, pipeline, fields }: { clientId: number
             setDone("");
             setPicked({ kind: "none" });
             setPickError(null);
+            setMade(null);
             setOpen(true);
             queueMicrotask(() => {
               dialog.current?.showModal();
@@ -100,7 +103,7 @@ export function NewDealDialog({ clientId, pipeline, fields }: { clientId: number
               create={{
                 contactId: null,
                 groups: [pipeline],
-                picker: <ContactPicker clientId={clientId} none create error={pickError} onPick={(p) => (setPicked(p), setPickError(null))} />,
+                picker: <ContactPicker clientId={clientId} none create made={made} error={pickError} onPick={(p) => (setPicked(p), setPickError(null))} />,
                 contact,
                 onCreated: (name) => {
                   close();

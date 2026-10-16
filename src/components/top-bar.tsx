@@ -28,7 +28,7 @@ export function TopBar({ email, clients, offer, owner, tasks }: { email: string;
   return (
     <header className="flex min-h-16 shrink-0 items-center gap-2 border-b bg-card px-4 py-2 text-card-foreground md:h-16 md:gap-3 md:px-8 md:py-0">
       <MobileNav clients={clients} offer={offer} owner={owner} tasks={tasks} email={email} wide={wide} />
-      <BarTitle pathname={pathname} client={currentClient(pathname, clients)?.name} />
+      <BarTitle pathname={pathname} client={currentClient(pathname, clients)?.name} wide={wide} />
       <CommandPalette clients={clients} offer={offer} owner={owner} />
       <div className="flex shrink-0 items-center gap-1 md:ml-auto md:gap-2">
         {demo && <StatusBadge status="Demo data" />}
@@ -49,10 +49,11 @@ export function TopBar({ email, clients, offer, owner, tasks }: { email: string;
 // so a phone says both where you are and which client the page acts on. On a client's Home (its h1 is a greeting) and on agency pages the
 // client line alone shows, as before. The title is read from the page after each navigation and kept in step when the page changes it
 // (a renamed deal); it is hidden from screen readers, which reach the h1 itself.
-function BarTitle({ pathname, client }: { pathname: string; client: string | undefined }) {
+function BarTitle({ pathname, client, wide }: { pathname: string; client: string | undefined; wide: boolean }) {
   const [title, setTitle] = useState<string | null>(null);
   const home = /^\/clients\/\d+\/?$/.test(pathname);
   useEffect(() => {
+    if (wide) return; // the line shows on a phone only, so a wide screen does not watch the page (98-2 review M-9)
     const main = document.querySelector("main");
     const read = () => setTitle(home ? null : (document.querySelector('[data-slot="page-header"] h1')?.textContent?.trim() || null));
     read();
@@ -60,7 +61,7 @@ function BarTitle({ pathname, client }: { pathname: string; client: string | und
     const watch = new MutationObserver(read);
     watch.observe(main, { childList: true, subtree: true, characterData: true });
     return () => watch.disconnect();
-  }, [pathname, home]);
+  }, [pathname, home, wide]);
   const shown = title && title !== client ? title : null;
   return (
     <span className="flex min-w-0 flex-1 flex-col md:hidden">

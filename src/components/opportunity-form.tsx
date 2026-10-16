@@ -63,6 +63,8 @@ export function OpportunityForm({ clientId, fields, create, edit }: Props) {
       const stageId = Number(text("opp-stage"));
       const group = create?.groups.find((g) => g.stages.some((s) => s.id === stageId));
       if (!create || !group) return { ok: false, error: "Check the highlighted fields.", fieldErrors: { stage_id: "Choose a stage" } };
+      // the deal's own required words are checked before a new contact is made, so a slip never leaves a contact behind (98-2 review M-1)
+      if (create.contact && !name.trim()) return { ok: false, error: "Check the highlighted fields.", fieldErrors: { name: "Enter a name" } };
       const chosen = create.contact ? await create.contact(data) : ({ ok: true, data: { id: create.contactId } } as const);
       if (!chosen.ok) return chosen;
       return createOpportunity({

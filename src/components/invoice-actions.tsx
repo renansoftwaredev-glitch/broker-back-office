@@ -41,9 +41,13 @@ export type ActionInvoice = {
 type Props = {
   invoice: ActionInvoice;
   admin: boolean;
-  hasPhone: boolean;
-  statusOnly: boolean;
   busy: boolean;
+  // 98-2 review M-7: the send form is drawn by the list under the invoice (these buttons sit on its name line): Send opens it there
+  sending: boolean;
+  onSend: (opener: HTMLElement) => void;
+  // a recorded payment's Remove (owners and admins, manual payments), in this ⋮ with its confirm, not a button on the payment's line
+  removals?: { id: number; label: string; name: string }[];
+  onRemove?: (paymentId: number) => void;
   onDone: (words: string, focus?: "notice") => void;
   onError: (words: string) => void;
   onChange: (opener: HTMLButtonElement) => void; // Task 34b: Change opens the invoice editor
@@ -53,11 +57,9 @@ type Props = {
 
 const OPEN = new Set(["open", "partially_paid"]);
 
-export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onDone, onError, onChange, record }: Props) {
+export function InvoiceActions({ invoice, admin, busy, sending, onSend, removals = [], onRemove, onDone, onError, onChange, record }: Props) {
   const router = useRouter();
-  const [panel, setPanel] = useState<"send" | null>(null);
   const [working, setWorking] = useState(false);
-  const opener = useRef<HTMLElement | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const handoff = useRef(false);
   const name = invoice.number;
@@ -99,21 +101,13 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
   }
 
   const disabled = busy || working;
-  const open = (which: "send", button: HTMLElement) => {
-    opener.current = button;
-    setPanel(which);
-  };
-  const close = () => {
-    setPanel(null);
-    queueMicrotask(() => opener.current?.focus());
-  };
 
   // Task 98-2b (audit S5): one action shows, the one this invoice needs next (Send a draft, Record a payment on an open invoice, else Send
   // again); every other action waits in the invoice's ⋮ menu. Each keeps its own words and its name with the invoice's number.
   type Key = "send" | "record" | "change" | "copy-link" | "mark-sent" | "copy" | "withdraw" | "void" | "remove";
   type Act = { key: Key; label: string; name: string; destructive?: boolean };
   const acts: Act[] = [];
-  const sendable = (isInvoice || (isEstimate && invoice.status !== "partially_paid")) && !part && (draft || OPEN.has(invoice.status)) && panel !== "send";
+  const sendable = (isInvoice || (isEstimate && invoice.status !== "partially_paid")) && !part && (draft || OPEN.has(invoice.status)) && !sending;
   if (sendable) acts.push({ key: "send", label: draft ? "Send" : "Send again", name: `${draft ? "Send" : "Send again"} ${name}` });
   if (record) acts.push({ key: "record", label: "Record a payment", name: `Record a payment on ${name}` });
   if (editable) acts.push({ key: "change", label: "Change", name: `Change ${name}` });
@@ -127,7 +121,7 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
 
   // what each action does; `from` is the control it was chosen with (the button, or ⋮), where its form gives focus back
   function run(key: Key, from: HTMLElement) {
-    if (key === "send") open("send", from);
+    if (key === "send") onSend(from);
     else if (key === "record") record?.open(from);
     else if (key === "change") onChange(from as HTMLButtonElement);
     else if (key === "copy-link") void copyLink();
@@ -146,11 +140,17 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
     if (!opens) trigger.current?.focus();
     if (trigger.current) run(key, trigger.current);
   }
+  // a payment's Remove: focus waits on ⋮ through its confirm, then goes to the list's notice
+  function pickRemoval(id: number) {
+    handoff.current = true;
+    trigger.current?.focus();
+    onRemove?.(id);
+  }
   const first = acts.find((a) => a.key === (draft ? "send" : "record")) ?? acts.find((a) => a.key === "send");
   const rest = acts.filter((a) => a !== first);
+  const destructive = rest.some((a) => a.destructive) || removals.length > 0;
 
   return (
-    <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-1.5">
         {first && (
           <Button
@@ -165,7 +165,7 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
             {first.label}
           </Button>
         )}
-        {rest.length > 0 && (
+        {(rest.length > 0 || removals.length > 0) && (
           <DropdownMenu>
             <DropdownMenuTrigger
               ref={(el: HTMLButtonElement | null) => {
@@ -195,23 +195,27 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
                   </DropdownMenuItem>
                 ))}
               </DropdownMenuGroup>
-              {rest.some((a) => a.destructive) && rest.some((a) => !a.destructive) && <DropdownMenuSeparator />}
+              {destructive && rest.some((a) => !a.destructive) && <DropdownMenuSeparator />}
               {rest.filter((a) => a.destructive).map((a) => (
                 <DropdownMenuItem key={a.key} variant="destructive" aria-label={a.name} onClick={() => pick(a.key)}>
                   {a.label}
+                </DropdownMenuItem>
+              ))}
+              {removals.map((r) => (
+                <DropdownMenuItem key={`payment-${r.id}`} variant="destructive" aria-label={r.name} onClick={() => pickRemoval(r.id)}>
+                  {r.label}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
           </DropdownMenu>
         )}
       </div>
-      {panel === "send" && <SendInvoiceForm invoice={invoice} hasPhone={hasPhone} statusOnly={statusOnly} onCancel={close} onSent={(words) => (setPanel(null), onDone(words, "notice"))} />}
-    </div>
   );
 }
 
-// Email by default (a text only when the contact has a phone); a text the rules refuse offers the email in one click.
-function SendInvoiceForm({ invoice, hasPhone, statusOnly, onCancel, onSent }: { invoice: ActionInvoice; hasPhone: boolean; statusOnly: boolean; onCancel: () => void; onSent: (words: string) => void }) {
+// Email by default (a text only when the contact has a phone); a text the rules refuse offers the email in one click. Drawn by the list under
+// its invoice (98-2 review M-7).
+export function SendInvoiceForm({ invoice, hasPhone, statusOnly, onCancel, onSent }: { invoice: ActionInvoice; hasPhone: boolean; statusOnly: boolean; onCancel: () => void; onSent: (words: string) => void }) {
   const { formRef, busy, error, fieldErrors, offer, notice, status, send } = useOneOff();
   const [channel, setChannel] = useState<"sms" | "email">("email");
   const p = `send-${invoice.id}`;

@@ -10,9 +10,25 @@ import { ownerInitials } from "@/lib/pipelines/board";
 // 768 px each contact is one stacked row (name and owner, then phone and tags). The whole row opens the contact (the name is the link).
 // It sits straight in ContactList's card (`bare`). Tags show as words ("do_not_contact" is "Do not contact", S7).
 const WRAP = "[overflow-wrap:anywhere]";
+// An address breaks only at its "@" (98-2 review I-1): the part before and the part from "@" are each kept whole (an inline block), and only
+// a part wider than the whole column, which no real address is, breaks inside itself so the table never leaves its card.
+const PART = "inline-block max-w-full [overflow-wrap:anywhere]";
+function email(address: string | null) {
+  if (!address) return null;
+  const at = address.lastIndexOf("@");
+  if (at <= 0) return <span data-slot="email-part" className={PART}>{address}</span>;
+  return (
+    <>
+      <span data-slot="email-part" className={PART}>{address.slice(0, at)}</span>
+      <wbr />
+      <span data-slot="email-part" className={PART}>{address.slice(at)}</span>
+    </>
+  );
+}
+
 export function ContactTable({ base, contacts, owners }: { base: string; contacts: ContactListRow[]; owners: Record<string, string> }) {
   const owner = (c: ContactListRow) => {
-    if (!c.ownerId) return <span className="meta max-md:sr-only">No owner</span>; // on a phone only an owner shows (the row stays short)
+    if (!c.ownerId) return <span data-slot="no-owner" className="meta whitespace-nowrap max-md:sr-only">No owner</span>; // on a phone only an owner shows (the row stays short)
     const email = owners[c.ownerId];
     // the initials, with the owner's email as their words for a screen reader and on hover
     return (
@@ -39,9 +55,9 @@ export function ContactTable({ base, contacts, owners }: { base: string; contact
             </Link>
           ),
         },
-        { header: "Email", phone: "hide", className: `${WRAP} md:min-w-56`, cell: (c) => c.email },
+        { header: "Email", phone: "hide", className: "md:min-w-56", cell: (c) => email(c.email) },
         { header: "Phone", phone: "meta", className: "whitespace-nowrap tabular-nums max-md:!font-normal", cell: (c) => c.phone },
-        { header: "Source", phone: "hide", className: WRAP, cell: (c) => c.source },
+        { header: "Source", phone: "hide", className: `${WRAP} md:min-w-36`, cell: (c) => c.source },
         {
           header: "Tags",
           phone: "meta",

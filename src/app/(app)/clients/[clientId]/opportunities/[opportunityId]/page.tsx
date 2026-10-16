@@ -296,10 +296,13 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
     custom: Object.fromEntries(fieldDefs.map((def) => [def.key, customFormValue(def.type, custom[def.key])])),
   };
 
-  // Task 98-2c: the next stage the primary button moves the deal to: the first one after its stage that is not a lost stage (losing is a
-  // choice in the menu, never "next"), and on a funding pipeline not a won stage either (Mark funded is the only way there, CR024).
+  // Task 98-2c: the next stage the primary button moves the deal to in one press: the stage right after its own, and only when that is an
+  // open stage (98-2 review I-3). Winning or losing a deal closes it and starts its workflows (a review request goes out), so it is always
+  // a choice under ⋮ "Move to another stage", never one press of the pinned button; on a funding pipeline Mark funded stays the way to
+  // Funded (CR024).
   const at = stages.findIndex((s) => s.id === deal.stage_id);
-  const next = stage?.kind === "open" ? (stages.slice(at + 1).find((s) => s.kind !== "lost" && !(lenderDeal && s.kind === "won")) ?? null) : null;
+  const after = stages[at + 1];
+  const next = stage?.kind === "open" && after?.kind === "open" ? after : null;
   const inStage = Math.max(0, Math.floor((now.getTime() - Date.parse(deal.stage_entered_at)) / 86_400_000));
 
   // One column, two from 1280 px wide: the deal and its fields on the left, its tasks and history on the right. Above them, the header (the

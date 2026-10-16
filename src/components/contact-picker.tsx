@@ -13,10 +13,12 @@ export type PickedContact = { kind: "contact"; row: ContactListRow } | { kind: "
 // Choose a contact inside a dialog (Task 98-2d New deal, 98-2e New invoice): a search box that searches as you type (the same POST search
 // as Contacts: the words never go into an address, R48), then the first matches as radio buttons. `none` adds "No contact" (a deal may
 // have none); `create` adds "A new contact", whose name, phone and email fields are named nc-* so the surrounding form reads them.
-export function ContactPicker({ clientId, none = false, create = false, error, onPick }: {
+// `made`: the new contact was saved but the deal was not; the picker then says so and keeps that contact, with nothing left to change.
+export function ContactPicker({ clientId, none = false, create = false, made = null, error, onPick }: {
   clientId: number;
   none?: boolean;
   create?: boolean;
+  made?: string | null;
   error?: string | null;
   onPick: (picked: PickedContact | null) => void;
 }) {
@@ -67,6 +69,13 @@ export function ContactPicker({ clientId, none = false, create = false, error, o
     </label>
   );
 
+  if (made)
+    return (
+      <div className="flex flex-col gap-1">
+        <p className="text-sm font-medium">Contact</p>
+        <p role="status" className="rounded-md bg-brand-soft px-3 py-2 text-sm">Saved {made} as a new contact. This deal will use them.</p>
+      </div>
+    );
   return (
     <fieldset className="flex min-w-0 flex-col gap-2" aria-describedby={error ? "picker-error" : undefined}>
       <legend className="mb-1.5 text-sm font-medium">Contact</legend>
@@ -90,11 +99,14 @@ export function ContactPicker({ clientId, none = false, create = false, error, o
         {found === null ? "Loading contacts…" : found.length === 0 ? "No contact matches." : `${found.length === SHOWN ? `The first ${SHOWN}` : found.length} ${found.length === 1 ? "contact" : "contacts"} shown.`}
       </p>
       {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
-      <div className="flex max-h-72 flex-col gap-0.5 overflow-y-auto">
-        {none && radio("none", "No contact")}
-        {(found ?? []).map((c) => radio(String(c.id), c.name, [c.phone, c.email].filter(Boolean).join(" · ")))}
-        {create && radio("new", "A new contact")}
-      </div>
+      {/* "No contact" and "A new contact" first, always in view; the matches scroll under them (98-2 review M-2) */}
+      {(none || create) && (
+        <div className="flex flex-col gap-0.5">
+          {none && radio("none", "No contact")}
+          {create && radio("new", "A new contact")}
+        </div>
+      )}
+      <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto">{(found ?? []).map((c) => radio(String(c.id), c.name, [c.phone, c.email].filter(Boolean).join(" · ")))}</div>
       {create && chosen === "new" && (
         <div className="grid gap-3 rounded-md border p-3 sm:grid-cols-2">
           <TextField label="First name" id="nc-first_name" autoComplete="off" />

@@ -13,10 +13,15 @@ type Field = HTMLInputElement | HTMLSelectElement;
 // still sends it; once the page runs, that button goes. Only filters that are not personal data may live here (contact search stays a
 // POST, R48). The form stays as it is while the page is read again, so focus stays in the field that applied it.
 // `filtered`: a filter applies, so "Clear filters" shows; it empties every field and applies (hidden fields, such as a carried month, stay).
-export function FilterForm({ action, label, filtered = false, children, className = "" }: {
+// `result`: what the filters found, in words, from the server (98-2 review I-2). It sits in a status line that stays on the page (only its
+// text changes, as the form is never drawn anew), so a screen reader hears each new result; empty, it is kept for assistive tech only.
+// `quiet`: the page shows the same news itself (an empty state when nothing matches), so the line is for assistive tech only.
+export function FilterForm({ action, label, filtered = false, result = "", quiet = false, children, className = "" }: {
   action: string;
   label: string;
   filtered?: boolean;
+  result?: string;
+  quiet?: boolean;
   children: ReactNode;
   className?: string;
 }) {
@@ -37,7 +42,8 @@ export function FilterForm({ action, label, filtered = false, children, classNam
       onChange={(event) => {
         clearTimeout(timer.current);
         const target = event.target as unknown as HTMLInputElement; // the field that changed (the event bubbles up from it)
-        if (target.type === "text" || target.type === "search") timer.current = setTimeout(send, TYPING_MS);
+        // typed text, and a date being typed (each digit of a year can make a valid date: 98-2 review M-4), wait for a short pause
+        if (target.type === "text" || target.type === "search" || target.type === "date") timer.current = setTimeout(send, TYPING_MS);
         else send();
       }}
     >
@@ -62,6 +68,7 @@ export function FilterForm({ action, label, filtered = false, children, classNam
           Clear filters
         </Button>
       )}
+      <p data-slot="filter-result" role="status" className={`meta basis-full empty:sr-only ${quiet ? "sr-only" : ""}`}>{result}</p>
     </Form>
   );
 }

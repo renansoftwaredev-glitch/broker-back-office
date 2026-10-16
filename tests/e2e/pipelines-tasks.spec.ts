@@ -1,5 +1,5 @@
 import { expect, type Locator, test, type Page } from "@playwright/test";
-import { createClientInUi, type Credentials, headerPanel, hydrated, loginWithMfa, menuAction, script } from "./helpers";
+import { createClientInUi, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openMoveForm, script } from "./helpers";
 import { createMember, deleteClientsNamed, deleteOpportunitiesNamed, deleteUserByEmail, signedUp } from "./users";
 
 const memberEmail = "e2e-pipelines@example.com"; // this spec's own member, with its own TOTP factor
@@ -98,6 +98,15 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await expect(listed).toContainText("$4,500.00");
     // a won stage is not offered for a new deal
     await expect(page.getByLabel("Pipeline and stage").locator("option", { hasText: /^Sold$/ })).toHaveCount(0);
+    // 98-2 review I-3: from the last open stage the deal page offers no one-press "Move to Sold"; winning is a choice in ⋮
+    await listed.getByRole("link", { name: wonDeal }).click();
+    await expect(page.getByRole("heading", { level: 1, name: wonDeal })).toBeVisible();
+    await hydrated(page);
+    await expect(page.getByRole("button", { name: /^Move to Sold/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Move to / })).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Where this deal is" })).toContainText("Now: Financing Pending");
+    const offered = await (await openMoveForm(page)).getByLabel("Move to stage").locator("option").allTextContents();
+    expect(offered).toContain("Sold");
   });
 
   test("drags a deal to a won stage, and moves another with the keyboard", async ({ page }) => {
@@ -271,7 +280,12 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await expect(details.getByLabel("Owner", { exact: true })).toHaveValue(""); // No owner
     await details.getByLabel("Owner", { exact: true }).selectOption({ label: memberEmail }); // saves when chosen (Task 98-2b): no Save button
     await expect(details.getByRole("button", { name: "Save owner" })).toHaveCount(0);
-    await expect(details.getByRole("status")).toHaveText(`Owner saved: ${memberEmail}`);
+    // 98-2 review M-3: leaving at once still saves it (the page's own back link, a client-side move)
+    await page.getByRole("link", { name: "Back to Contacts" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Contacts" })).toBeVisible();
+    await expect.poll(() => localQuery<{ n: number }>(`select count(*)::int as n from public.contacts c join auth.users u on u.id = c.owner_user_id where u.email = '${memberEmail}' and c.first_name = 'Pat'`)[0]!.n).toBe(1);
+    await open(page, contactUrl);
+    await expect(details.getByLabel("Owner", { exact: true }).locator("option:checked")).toHaveText(memberEmail);
     const timeline = page.getByRole("region", { name: "Activity" });
     await expect(timeline).toContainText(`Owner changed to ${memberEmail}`);
 
@@ -282,7 +296,7 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await hydrated(page);
     await page.getByLabel("Owner", { exact: true }).selectOption({ label: "No owner" }); // applies when chosen (Task 98-2a)
     await expect(page).toHaveURL(/[?&]owner=none/);
-    await expect(page.getByText("No contacts match these filters")).toBeVisible();
+    await expect(page.getByText("No contacts match these filters", { exact: true })).toBeVisible();
     await page.getByLabel("Owner", { exact: true }).selectOption({ label: "Mine" });
     await expect(page).toHaveURL(/[?&]owner=mine/);
     await expect(page.getByRole("row", { name: /Pat/ })).toBeVisible();

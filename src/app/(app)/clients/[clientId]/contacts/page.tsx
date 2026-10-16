@@ -85,8 +85,23 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
 
   // Tag and segment are not personal data, so they live in the URL: the filtered list can be bookmarked and paged. They apply as they are
   // chosen (Task 98-2a, S6). A tag shows as words ("Do not contact"); its stored key is the value.
+  // 98-2 review I-2: what the filters found, in words, in a status line the server fills. The page is read again, not drawn anew, when a
+  // filter changes, so a screen reader hears the new text. Empty while nothing is filtered.
+  const applied = segmentId
+    ? [`segment ${segments.find((s) => s.id === segmentId)?.name ?? "chosen"}`]
+    : [
+        ...(tag ? [`tag ${humanize(tag)}`] : []),
+        ...(ownerParam ? [ownerParam === "mine" ? "owner you" : ownerParam === NO_OWNER ? "no owner" : `owner ${owners[ownerParam] ?? "someone no longer on this client"}`] : []),
+      ];
+  const shownCount = `${hasMore ? "More than " : ""}${page * 50 + contacts.length}`;
+  const result =
+    applied.length === 0 || problem
+      ? ""
+      : contacts.length === 0 && page === 0
+        ? "No contacts match these filters."
+        : `${shownCount} ${shownCount === "1" ? "contact matches" : "contacts match"}: ${applied.join(", ")}.`;
   const filterForm = (
-    <FilterForm label="Filter contacts" action={base} filtered={Boolean(tag || segmentId || ownerParam)}>
+    <FilterForm label="Filter contacts" action={base} filtered={Boolean(tag || segmentId || ownerParam)} result={result} quiet={contacts.length === 0}>
       {leadsMonth && <input type="hidden" name="leads" value={leadsMonth} />}
       {leads?.sourceKey && <input type="hidden" name="source" value={leads.sourceKey} />}
       {leads?.noSource && <input type="hidden" name="nosource" value="1" />}
