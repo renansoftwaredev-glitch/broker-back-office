@@ -34,6 +34,10 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
   const base = `/clients/${clientId}/contacts`;
   // The owner filter (Task 86): "mine", "none" or a person's user id in the URL; "mine" is the signed-in member's own id here.
   const ownerParam = param(query.owner);
+  // The team (owner names) and the saved segments need none of the filters: they start now (Task 99).
+  const supabase = await createServerSupabase();
+  const sideReads = Promise.all([getClientTeam(clientId), supabase.from("segments").select("id, name").eq("client_id", clientId).order("name")]);
+  sideReads.catch(() => {}); // awaited below
   const owner = ownerParam === "mine" ? await getUserId() : ownerParam;
   // The leads of a month (engine Task 91, from the Results page): `leads` is the month, `source` a source's key (never its words) or
   // `nosource=1`. A segment carries its own filter, so the leads filter does not apply with one.
@@ -59,13 +63,7 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
     return { ...result.data, problem: null };
   }
 
-  const supabase = await createServerSupabase();
-  const [client, team, segmentRows, { contacts, hasMore, problem }] = await Promise.all([
-    getClient(clientId),
-    getClientTeam(clientId),
-    supabase.from("segments").select("id, name").eq("client_id", clientId).order("name"),
-    loadContacts(),
-  ]);
+  const [client, [team, segmentRows], { contacts, hasMore, problem }] = await Promise.all([getClient(clientId), sideReads, loadContacts()]);
   const segments = rows(segmentRows, "load the segments");
   const owners = Object.fromEntries(team.map((m) => [m.userId, m.email]));
   const filtered = Boolean(tag || segmentId || ownerParam || leads);

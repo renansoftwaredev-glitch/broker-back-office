@@ -4,22 +4,22 @@ import { requireAgencyAdmin } from "@/lib/actions/common";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { emailsById, ROLES, type Role, type TeamMember, usersById } from "@/lib/team/users";
-import { getClient, getUserId, rows } from "./load";
+import { getUserId, rows } from "./load";
 
 const byRoleThenEmail = (a: { role: Role; email: string }, b: { role: Role; email: string }) =>
   ROLES.indexOf(a.role) - ROLES.indexOf(b.role) || a.email.localeCompare(b.email);
 
 // The people who can own or be assigned a record of the client (spec §7.9): the owners and admins of its agency and the staff assigned
-// to it, strongest role first, then by email. Members, each with their assignment to this client, are read in one query (Task 99) through
-// row-level security, so the caller sees only a team they belong to; the emails, which only the service role can read, are fetched after
-// that read succeeded and only for those ids. The client comes from getClient, which the page has already read this render (a client the
-// caller cannot see is a 404 there first). One call per client and render.
+// to it, strongest role first, then by email. One query (Task 99), through row-level security, so the caller sees only a team they belong
+// to: the members of the client's agency, found through the agency itself (so it waits for no read of the client), each with their
+// assignment to this client. A client the caller cannot see has no team here (its page is a 404 through getClient). The emails, which
+// only the service role can read, are fetched after that read succeeded and only for those ids. One call per client and render.
 export const getClientTeam = cache(async (clientId: number): Promise<TeamMember[]> => {
-  const [supabase, client] = await Promise.all([createServerSupabase(), getClient(clientId)]);
+  const supabase = await createServerSupabase();
   const members = await supabase
     .from("agency_members")
-    .select("user_id, role, client_assignments(client_id)")
-    .eq("agency_id", client.agency_id)
+    .select("user_id, role, client_assignments(client_id), agencies!inner(clients!clients_agency_id_fkey!inner(id))")
+    .eq("agencies.clients.id", clientId) // the agency of this client
     .eq("client_assignments.client_id", clientId); // filters the embedded assignments, not the members
   const team = rows(members, "load the team").flatMap((m) => {
     const role = ROLES.find((r) => r === m.role);

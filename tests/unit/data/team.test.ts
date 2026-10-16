@@ -42,17 +42,18 @@ test("getClientTeam lists owners, admins and assigned staff only", async () => {
     { userId: ADMIN, email: "person1@example.com", role: "admin" },
     { userId: ASSIGNED, email: "person2@example.com", role: "staff" },
   ]);
-  // read through row-level security in one query, scoped to the client's agency, with the assignments to this client only
-  expect(fake.one("clients.select").filters).toContainEqual(["eq", "id", 7]);
-  expect(fake.one("agency_members.select").filters).toContainEqual(["eq", "agency_id", 3]);
+  // read through row-level security in one query: the members of the client's agency (through the agency, no client read first), with
+  // the assignments to this client only
+  expect(fake.one("agency_members.select").filters).toContainEqual(["eq", "agencies.clients.id", 7]);
   expect(fake.one("agency_members.select").filters).toContainEqual(["eq", "client_assignments.client_id", 7]);
+  expect(fake.all("clients.select")).toHaveLength(0);
   expect(fake.all("client_assignments.select")).toHaveLength(0);
 });
 
-// The client is getClient's (one read per render, shared with the page), so a client the caller cannot see is its 404, as on the page.
-test("a client the caller cannot see is a 404, and no email is read", async () => {
-  fake.ok("clients.select", null);
-  await expect(getClientTeam(7)).rejects.toMatchObject({ digest: expect.stringContaining("404") });
+// A client the caller cannot see has no team (its page is a 404 through getClient), and no email is read.
+test("a client the caller cannot see has no team, and no email is read", async () => {
+  fake.ok("agency_members.select", []);
+  expect(await getClientTeam(7)).toEqual([]);
   expect(admin.calls).toHaveLength(0);
 });
 
