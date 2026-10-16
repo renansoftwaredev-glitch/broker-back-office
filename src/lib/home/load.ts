@@ -16,12 +16,15 @@ const LEAD_WORKFLOW = "speed_to_lead";
 export async function loadHome(clientId: number, packKey: string | null) {
   const supabase = await createServerSupabase();
   const userId = await getUserId();
-  const [facts, contacts, workflowRows, mine, jar] = await Promise.all([
-    clientFacts(supabase, clientId),
+  const factsRead = clientFacts(supabase, clientId);
+  // the list's "Needs attention" count starts with the reads below, on the sending facts read here (EN205)
+  const [facts, contacts, workflowRows, mine, jar, attention] = await Promise.all([
+    factsRead,
     supabase.from("contacts").select("id", { count: "exact", head: true }).eq("client_id", clientId),
     supabase.from("workflows").select("id, key, name, enabled").eq("client_id", clientId).is("deleted_at", null).order("id"),
     supabase.from("opportunities").select("id", { count: "exact", head: true }).match({ client_id: clientId, owner_user_id: userId, status: "open" }),
     cookies(),
+    countNeedsAttention(clientId, { supabase, facts: factsRead }),
   ]);
   const workflows = rows(workflowRows, "load the workflows");
   const lead = workflows.find((w) => w.key === LEAD_WORKFLOW);
@@ -38,21 +41,22 @@ export async function loadHome(clientId: number, packKey: string | null) {
     checklist: clientChecklist(clientId, checklistFacts),
     hidden: isHidden(jar.get(gettingStartedCookie(clientId))?.value, userId),
     dealsMine: row({ data: mine.count, error: mine.error }, "count your deals") ?? 0,
-    // the list's "Needs attention" count, with the sending facts read above (EN205)
-    attention: await countNeedsAttention(clientId, { supabase, facts }),
+    attention,
   };
 }
 
 // HQ's "Get the agency ready" (Task 96d), for owners and admins (the agency they own, else the one they administer): the plans and prices
-// saved, a second member, a first client, and a client chosen to send the agency's alert emails. null for anyone else.
-export async function loadAgencyChecklist(roles: MemberRole[], clients: { client_id: number }[]) {
+// saved, a second member, a first client, and a client chosen to send the agency's alert emails. null for anyone else. `clients` may still
+// be loading (HQ's list): the three reads here start without waiting for it.
+export async function loadAgencyChecklist(roles: MemberRole[], clientList: { client_id: number }[] | Promise<{ client_id: number }[]>) {
   const mine = roles.find((m) => m.role === "owner") ?? roles.find((m) => m.role === "admin");
   if (!mine) return null;
   const supabase = await createServerSupabase();
-  const [offer, team, agency] = await Promise.all([
+  const [offer, team, agency, clients] = await Promise.all([
     supabase.from("agency_offer").select("agency_id").eq("agency_id", mine.agency_id).maybeSingle(),
     supabase.from("agency_members").select("user_id", { count: "exact", head: true }).eq("agency_id", mine.agency_id),
     supabase.from("agencies").select("alert_client_id").eq("id", mine.agency_id).maybeSingle(),
+    clientList,
   ]);
   return agencyChecklist({
     offer: row(offer, "load the plans and prices") !== null,

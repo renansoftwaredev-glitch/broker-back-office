@@ -28,21 +28,29 @@ const SHOWING = { attention: "clients that need attention", renewals: "renewals 
 // the client's Funding HQ, where its official source is.
 export default async function HqPage({ searchParams }: PageProps<"/hq">) {
   const supabase = await createServerSupabase();
-  const [{ clients, tiles, money, stuck, setUp }, roles, deadlineRows] = await Promise.all([loadHq(), getMemberRoles(), supabase.rpc("state_deadlines_due")]);
+  // Each read starts as soon as what it needs is known (Task 99): Health and Errors (Task 89) are for agency owners, and the database shows
+  // them to nobody else; the agency's own Getting started (Task 96d) is for owners and admins, until its four steps are done.
+  const hq = loadHq();
+  const hqClients = hq.then((read) => read.clients);
+  hqClients.catch(() => {}); // unread for staff (no checklist): hq's own failure surfaces through the Promise.all below
+  const rolesRead = getMemberRoles();
+  const [{ clients, tiles, money, stuck, setUp }, roles, deadlineRows, health, ready] = await Promise.all([
+    hq,
+    rolesRead,
+    supabase.rpc("state_deadlines_due"),
+    rolesRead.then((all) => (all.some((member) => member.role === "owner") ? loadHealth() : null)),
+    rolesRead.then((all) => loadAgencyChecklist(all, hqClients)),
+  ]);
   const now = new Date();
   const zones = new Map(clients.map((c) => [c.client_id, c.timezone]));
   const deadlines = rows(deadlineRows, "load the state deadlines").map((r) =>
     deadlineLine(r, { today: localDate(now, zones.get(r.client_id) ?? "UTC"), canMark: canManageBilling(roles, r.agency_id), named: true }),
   );
-  // Health and Errors (Task 89) are for agency owners; the database shows them to nobody else
-  const health = roles.some((member) => member.role === "owner") ? await loadHealth() : null;
   const requested = parseShow((await searchParams).show);
   // Staff have no billing data, so the money filters mean nothing to them: the page shows everyone and does not say it is filtered.
   const show = !money && (requested === "renewals" || requested === "billed") ? null : requested;
   const shown = filterHq(clients, show, money);
   const count = clients.length;
-  // owners and admins: the agency's own Getting started, until its four steps are done (Task 96d); one line once a step is done
-  const ready = await loadAgencyChecklist(roles, clients);
   const items = needsYou(clients, deadlines, stuck);
   return (
     <div className="flex flex-col gap-7">

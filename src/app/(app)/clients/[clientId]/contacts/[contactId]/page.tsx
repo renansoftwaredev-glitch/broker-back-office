@@ -74,7 +74,7 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   );
 
   // One round trip's worth of independent queries; row-level security limits all of them to this agency's clients.
-  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions] = await Promise.all([
+  const [client, userId, contactResult, defs, activities, tasks, opportunities, consents, pipelineRows, stageRows, opportunityDefs, vaultDocs, vaultValues, automations, vaultPart, appointments, dndRead, stoppedRead, signings, clientPowers, invoices, scoreRead, scoreEvents, scoringOn, subscriptions, signTeam, templates, contracts] = await Promise.all([
     getClient(clientId),
     getUserId(),
     contactRead,
@@ -103,11 +103,13 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
     supabase.from("scoring_rules").select("id").match({ ...mine, enabled: true }).limit(1),
     // Task 37: their subscriptions at the payment provider (money data, the same rule)
     supabase.from("subscriptions").select(SUBSCRIPTION_VIEW_COLUMNS).match({ ...mine, contact_id: contactId }).order("id", { ascending: false }),
+    getClientTeam(clientId), // who may countersign (Task 85a), own the contact or take a task (Task 86)
+    signingTemplates(supabase, clientId), // the saved templates (Task 85b)
+    // the saved contracts the send form offers, by the vault power
+    Promise.all([getClientPowers(clientId), getUserId()]).then(([powers, user]) => signingContracts(supabase, clientId, powers.vault, user)),
   ]);
   const subscriptionRows = rows(subscriptions, "load the subscriptions") as SubscriptionView[];
   const contact = row(contactResult, "load the contact") ?? notFound();
-  // Task 35: the installments and repeating invoices behind the listed invoices
-  const invoiceRows = await withPlanRows(supabase, rows(invoices, "load the invoices") as InvoiceRecord[] /* lines, discount and taxes: jsonb the database checks (invoices_money_guard) */);
   const vault = isFundingPack(client.pack_key);
   const [powers, team, authorizations, readinessCard] = vaultPart ?? [null, [], null, null];
   const emails = new Map(team.map((m) => [m.userId, m.email]));
@@ -123,13 +125,13 @@ export default async function ContactPage({ params }: PageProps<"/clients/[clien
   const dnd = dndSwitches(dndRows, onDay, (id) => dndTeam.get(id) || undefined);
   const stopNotes = textsNotes(rows(stoppedRead, "load the STOP in force"), onDay);
   const timeline = rows(activities, "load the timeline");
-  const [sentMessages, callRows, signingTitles, contracts, signTeam, templates] = await Promise.all([
+  const invoiceList = rows(invoices, "load the invoices") as InvoiceRecord[]; // lines, discount and taxes: jsonb the database checks (invoices_money_guard)
+  const [sentMessages, callRows, signingTitles, invoiceRows] = await Promise.all([
     timelineMessages(supabase, timeline), // the engine's texts and emails on it (EF20)
     timelineCalls(supabase, clientId, timeline), // its calls (Task 83)
     timelineSignings(supabase, clientId, timeline), // its documents sent for signature (Task 84b)
-    signingContracts(supabase, clientId, clientPowers.vault, userId),
-    getClientTeam(clientId), // who may countersign (Task 85a), own the contact or take a task (Task 86)
-    signingTemplates(supabase, clientId), // the saved templates (Task 85b)
+    // Task 35: the installments and repeating invoices behind the listed invoices
+    withPlanRows(supabase, invoiceList),
   ]);
   const teamOptions = signTeam.map((m) => ({ userId: m.userId, email: m.email }));
   const fieldDefs = toFieldDefs(rows(defs, "load the custom fields"));

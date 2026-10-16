@@ -1,5 +1,5 @@
 import "server-only";
-import { canManageBilling, getMemberRoles, getPackNames, rows } from "@/lib/data/load";
+import { canManageBilling, getClients, getMemberRoles, getPackNames, rows } from "@/lib/data/load";
 import type { FundingFile } from "@/lib/funding/hq";
 import { type StuckFile, stuckFiles } from "@/lib/hq/attention";
 import { cityFromAddress, type SetupRows, setUpClients } from "@/lib/hq/setup";
@@ -58,7 +58,7 @@ export async function loadHq(): Promise<{ clients: HqListClient[]; tiles: HqTile
     supabase.rpc("funding_files").eq("stage_kind", "open").order("opportunity_id"), // a fixed order, so the 1,000-row cap drops the same rows each load
     getMemberRoles(),
     getPackNames(),
-    supabase.from("clients").select("id, agency_id"),
+    getClients(), // the app shell's list when the layout read it (Task 99)
   ]);
   const money = canManageBilling(roles);
   // The generated type marks every column of agency_hq_summary non-null. They are null for staff and for a client without a billing

@@ -15,9 +15,9 @@ type Facts = Awaited<ReturnType<typeof clientFacts>>;
  * workflow_run_counts and its needs from needs.ts's `workflowNeeds` on the definition the list describes (the live version, else the draft),
  * exactly as loadWorkflows builds a row. Cheaper than the list: no names, no draft of a published workflow, no versions or sending facts
  * unless a workflow that is on and has no failed runs needs them (the rule reads needs only for a workflow that is on). `facts`: the
- * client's sending facts when the caller has read them already (Home).
+ * client's sending facts when the caller reads them too (Home passes its read, still running, so the two start together).
  */
-export async function countNeedsAttention(clientId: number, { supabase, facts }: { supabase?: Supabase; facts?: Facts } = {}): Promise<number> {
+export async function countNeedsAttention(clientId: number, { supabase, facts }: { supabase?: Supabase; facts?: Facts | Promise<Facts> } = {}): Promise<number> {
   const db = supabase ?? (await createServerSupabase());
   const [workflowRows, countRows] = await Promise.all([
     db.from("workflows").select("id, enabled, current_version_id").eq("client_id", clientId).is("deleted_at", null),
