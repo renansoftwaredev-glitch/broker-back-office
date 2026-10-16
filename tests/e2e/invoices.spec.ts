@@ -420,6 +420,9 @@ test.describe.serial("invoices", () => {
     await open(page, `/clients/${clientId}/contacts/${contactId}`);
     await invoicesOf(page).getByRole("button", { name: "New invoice" }).click();
     const editor = page.getByRole("dialog", { name: "New invoice" });
+    // C99 (Task 92-5 fix round 1): the editor's options first (the Title field comes with them); under load, Repeat chosen before they
+    // arrived did not take, and the test timed out on "First due date"
+    await expect(editor.getByLabel("Title", { exact: true })).toBeVisible();
     await editor.getByLabel("Line 1: what it is").fill("Maintenance plan");
     await editor.getByLabel("Line 1: price").fill("49");
     await editor.getByRole("checkbox", { name: "Line 1: taxed" }).uncheck();
