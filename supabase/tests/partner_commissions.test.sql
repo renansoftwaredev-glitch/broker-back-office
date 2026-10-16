@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(135);
+select plan(139);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -550,6 +550,20 @@ reset role;
 select is((select count(*) from payouts y where y.voided_at is null
            and y.total_cents <> (select coalesce(sum(l.amount_cents), 0) from commission_lines l where l.payout_id = y.id)), 0::bigint,
   'every payout not voided still equals its lines');
+
+-- ---------------------------------------------------------------- Task 92 (C57, T94d re-review 2 o1): a chained void
+
+-- Deal 7 now: its earned line approved again (+$300.00, given back by P's void) and its reversal paid in the later payout (Check 2002,
+-- with the +$400.00 adjustment). That payout is voided too: the reversal comes back while its earned line is open on a voided fee, so
+-- the two cancel each other and are both cancelled; only the adjustment stays owed.
+select pg_temp.as((select g from fx));
+select lives_ok($$select public.payout_void((select a from fx), (select payout_id from commission_lines where id = pg_temp.line('Deal 7', 'reversal')), 'That check bounced too')$$,
+  'the later payout is voided too');
+reset role;
+select is((select array_agg(l.kind || ':' || l.status || ':' || coalesce(l.void_reason, '') order by l.kind) from commission_lines l join opportunities o on o.id = l.opportunity_id where o.name = 'Deal 7'),
+  array['earned:void:The fee was voided.', 'reversal:void:The fee was voided.'], 'a reversal back from a voided payout cancels with its open earned line on a voided fee');
+select is(pg_temp.open_cents('Deal 7'), 0::bigint, 'nothing is owed on Deal 7 and no two lines cancel out on it');
+select is((select status from commission_lines where id = (select id from adj)), 'approved', 'the adjustment from that payout stays owed');
 
 -- ---------------------------------------------------------------- after a change of person
 
