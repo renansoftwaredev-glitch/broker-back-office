@@ -138,6 +138,9 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await trigger.focus();
     await page.keyboard.press("Enter");
     const menu = page.getByRole("menu");
+    // Task 92-12, as C76: a menu opened by keyboard takes focus a moment after it shows; keys pressed before that miss it, and the check
+    // below passed on no menu at all
+    await expect(menu.locator(":focus")).toHaveCount(1);
     await expect(menu.getByRole("menuitem", { name: "New Lead", exact: true })).toHaveCount(0); // its own stage is not offered
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowDown");

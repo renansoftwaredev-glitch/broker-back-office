@@ -86,8 +86,9 @@ test.describe.serial("estimates", () => {
     await expect(row.getByRole("button", { name: `Record a payment on ${number}` })).toHaveCount(0); // an estimate takes no payment
     // Task 98-2b: Withdraw waits in the estimate's ⋮ menu
     await row.getByRole("button", { name: `Actions for ${number}` }).click();
-    await expect(page.getByRole("menuitem", { name: `Record a payment on ${number}` })).toHaveCount(0);
+    // the menu first (Task 92-12, as C139): it opens a moment after the click, and the check that an item is missing passed on no menu at all
     await expect(page.getByRole("menuitem", { name: `Withdraw ${number}` })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: `Record a payment on ${number}` })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu")).toHaveCount(0); // closed (the page behind an open menu is hidden from assistive tech)
     await axe(page);
