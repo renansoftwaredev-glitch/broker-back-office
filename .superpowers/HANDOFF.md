@@ -1,98 +1,54 @@
-# Handoff — Trifecta CRM build (updated 2026-10-12, for a new Claude account's cloud session)
+# Handoff — Trifecta CRM build (updated 2026-10-15 late evening, for a new Claude account on Renan's PC)
 
-Read this first, then the engine ledger. Renan, the owner, is moving the build to a new Claude account. Everything lives on GitHub (`renansoftwaredev-glitch/trifecta-crm`): the code, the git history, the ledger and these notes. Only the old conversation stays behind.
+Read this first, then the last ~60 lines of the ledger: `.superpowers/sdd/2026-10-09-automation-engine/progress.md`. Everything is on GitHub (`renansoftwaredev-glitch/trifecta-crm`) and in the PC folders below. Only the old conversation stays behind; the ledger has every ruling (EN1–EN233) and every task line.
 
-## Where everything is
-- **GitHub branches:**
-  - `main`: live on staging (Vercel production https://trifecta-crm.vercel.app) at **30ab6cc** = the engine's E1 release (9184fbb) + Renan's deploy commit.
-  - `feat/automation-engine`: the engine build. Work here. It also carries `.superpowers/` (ledger, memory, these notes) and `.claude/skills/subagent-driven-development` — both are dropped from every release to main.
-  - `release/engine-e1`: the E1 release branch (already on main).
-  - `feat/delete-client`: the Delete client side feature (see its section below).
-  - Docs branches from earlier: `docs/ghl-research`, `docs/pipelines-upgrade-spec`, `docs/audit-tool-plan`, `docs/plans-entitlements`, `docs/industry-research-upgrade`.
-- **Staging Supabase:** project ref `uclvrurgjogbrqejpbxr` (us-west-2). Linked ONLY from Renan's PC folder `C:\Users\Renan\Desktop\AI CRM Platform Staging`. Never link anything else; never use `--linked`/`--db-url` from a cloud session.
-- **Renan's PC folders:** `C:\Users\Renan\Desktop\AI CRM Platform` (main checkout), `...\AI CRM Platform Automations` (engine worktree), `...\AI CRM Platform Staging` (linked to staging), backups in `...\AI CRM Platform Backups`.
-- **Ledger (source of truth):** `.superpowers/sdd/2026-10-09-automation-engine/progress.md` — every task's status and commits, rulings EN1–EN100. Shared rules: `dispatch-common.md`, `review-common.md`, `cloud-context.md` in that folder. Per task: `task-N-brief.md`, `task-N-carries.md`, `task-N-verify.md` (connector tasks), `task-N-report.md`, reviews.
-- **Plan:** `docs/superpowers/plans/2026-10-09-automation-engine.md` (82 tasks). Method: `.claude/skills/subagent-driven-development/SKILL.md`.
-- **Memory:** `.superpowers/memory/*.md` (index `MEMORY.md`).
-- **First message for the new session:** `.superpowers/NEW-SESSION-PROMPT.md`.
+## Where everything is (Renan's PC, Windows)
+- **Lane 1 (main build):** `C:\Users\Renan\Desktop\AI CRM Platform Automations`, branch `feat/automation-engine`. Local stack `AI_CRM_Platform_Engine` on 553xx, app 3100, mocks 4695–4699, Authorize.net 4694, Calendly 4693. Agent context file: ledger `pc-context.md`.
+- **Lane 2 (second build lane):** `C:\Users\Renan\Desktop\AI CRM Platform Worktrees\lane2`, branch `feat/lane2g` (= feat + Task 92-2/92-3 cherry-picked; pushed). Stack `AI_CRM_Platform_Lane2` on 563xx, app 3200, mocks 4795–4799, 4794, 4793. Skip-worktree local edits on `supabase/config.toml` and `tests/unit/scripts/demo-safety.test.ts`: never stage them. Agent context file: `pc-context-lane2.md`.
+- **Release worktree:** `...\Worktrees\release-1`, branch `release/r3` (NOT pushed yet). Stack `AI_CRM_Platform_Release` on 573xx, app 3300 (stopped). Holds `.design-scratch/`: never delete it.
+- **Staging folder:** `C:\Users\Renan\Desktop\AI CRM Platform Staging`, the ONLY folder linked to staging Supabase (ref `uclvrurgjogbrqejpbxr`). Renan runs backups, `db push`, `seed:packs` and his deploy commits there.
+- **Backups:** `C:\Users\Renan\Desktop\AI CRM Platform Backups\staging-db\<stamp>` (latest `20261015-1004`, taken before Release 2).
+- **Ledger folder (LEDGER):** `.superpowers/sdd/2026-10-09-automation-engine/`: progress.md, per-task brief / report / review / re-review / fix files, `design/` (audit, mocks, built screenshots), `task-92-plan.md` (pre-production fix list), `release-N-brief.md` / `release-N-report.md`.
+- **Memory:** `C:\Users\Renan\.claude\projects\C--Users-Renan-Desktop-AI-CRM-Platform\memory\` (index MEMORY.md).
 
-## Status on 2026-10-12
-- **Released to staging (E1):** the engine core — workflows, builder, templates and gallery, branches/waits/splits, round-robin, bulk add, webhooks in/out, HQ "Workflow failing", "Deal has not moved", Connect Google (Task 20; Gmail sending not yet). Renan ran go-live §9 steps 1–7 (Vercel env, db push, cron check, engine_url, pack v2 seeded). Steps 8–11 (vault-delete re-check, client time zones, tick checks, next-day checks) may still be open — ask him.
-- **Engine branch:** Tasks 1–20 and 67, 68, 73–80 complete (each reviewed). Final whole-branch review of E1 done (final-e1/). Re-stamp EN13 done for the E1 migrations.
-- **Next: Task 21** (Gmail sending, unsubscribe, review links, alerts). Its `task-21-brief.md`, `task-21-verify.md` (Google's facts) and `task-21-carries.md` (items 1–20, rulings EN95–EN97) are ready. Its first implementer was stopped before committing anything — dispatch a fresh one.
-- **Order after 21 (Ruling EN99, Renan 2026-10-12):** 22, 81, 23 → texting 27, 28, 29, 70, 82, 58, 30 → calls 83 → payments 24, 25, 26, 69 → 31–33, 71, 34–38, 72, 39–57, 59–66. Task 27 builds the generic Disconnect (Task 26's interface).
-- **Delete client (side feature, Ruling EN100):** see the section below.
-- **Funding:** live on staging since earlier; Funding HQ appears inside a client on the Funding pack (Renan creates "Trifecta Funding" as a client). Dave's training video on the lending flow was made from the local demo (14:52; the recording script is not in the repo).
+## Staging now (live test site https://trifecta-crm.vercel.app)
+- **Release 2 shipped 2026-10-15.** main = `94db6b2e` (Renan's "deploy release 2" on `2dad609c`). 25 migrations pushed (last `20261015010912`), 18 cron jobs, packs seeded (ai-agency 8, funding 6, the rest 5). Backup `staging-db\20261015-1004`.
+- Vercel Production: LINK_TOKEN_SECRET (never change it), AUTHORIZENET_SANDBOX=true. ANTHROPIC_API_KEY: ask Renan whether he added it; AI steps need it plus one deploy after it, then the AI check in release-2-report.md Step 10.
+- On 2026-10-15 Renan pasted the staging service_role key in chat and decided NOT to rotate it now. Rule: production gets its own new key; rotate the staging key before real client data lands on staging.
 
-## Waiting on Renan
-1. Go-live §9 steps 8–11 for E1, if not done.
-2. Delete client release (below).
-3. E-signature: build our own "Documents & Contracts" (basic ~2–3 days, full ~1–2 weeks, estimates) in place of the BoldSign task (52)? Suggested timing: after texting and calls.
-4. Audit tool: approved (all 5 choices) — timing per roadmap unless he moves it.
-5. "For Renan" lists in the plans: Google Cloud production project + verification (when the live domain exists), `LINK_TOKEN_SECRET` in Vercel (Task 21), Twilio/A2P per client (texting), lawyer packet at the end.
-6. Vercel Hobby deploys only Renan's own commits: every release to main ends with his empty "deploy" commit (or move to Vercel Pro).
+## In flight at the handoff (check these FIRST)
+1. **Release 3: prepared, waiting for Renan's "yes".** `release/r3` head `dfb95281` (not pushed). Full gate green (the two signing specs re-ran 6/6 on a quiet machine). Renan's steps: LEDGER `release-3-report.md`, Step 0 onward. Same flow as Release 2 (see "Releases to staging" below). New this time:
+   - before the db push, `select count(*) from payment_settings where invoice_prefix = 'EST-';` must return 0;
+   - 31 migrations; 23 cron jobs after the push;
+   - no e-signing between the db push and his deploy commit;
+   - `npm ci` before `seed:packs`;
+   - vendor settings: the five `customer.subscription.*` events on the Stripe Connect webhook, the Google and Stripe `/c/callback` redirect URLs, Vercel Firewall rules.
+   On his yes: `git -C "<release-1>" push -u origin release/r3`; walk him through backup, Staging folder on `origin/release/r3`, the EST- check, migration list and dry run, db push, cron check; his OK; `git push origin dfb952817875a7999c119c2c57f9f3b9e6cef04c:refs/heads/main`; his deploy commit; `npm ci` + seed:packs; checks. Feat has moved past dfb95281 (Task 98 batch 2 and more): Release 3 ships dfb95281 as prepared; the rest goes in Release 4.
+   - Give Renan ONE step at a time and wait. Long multi-part instructions confuse him.
+2. **Lane 1: Task 98 batch 2 fix round 1.** An implementer was mid-work in the main checkout. Commit `e5806364` (the fix round) is in; re-shot screenshots and `src/components/contact-table.tsx` were still uncommitted at the handoff. New session: run `git status` there. If `task-98-2-fix-1-report.md` exists and its gate passed, commit the leftover files by path; otherwise dispatch an implementer with LEDGER `task-98-2-review.md` ("Fix-round list") to finish and gate it. Then a scoped re-review.
+3. **Lane 2: Task 92 part 92-1 (webhook hardening).** An implementer was mid-work on `feat/lane2g`, uncommitted: the Authorize.net hook route renamed to `[hookKey]`, edits in `connections.ts`, the Calendly webhook, monitoring and the Authorize.net provider. New session: `git -C "<lane2>" status`; dispatch an implementer for 92-1 (LEDGER `task-92-plan.md`, rows marked 92-1) told to review and continue that uncommitted work (or set it aside with `git stash push -u -m 92-1-leftover` and redo), full gate, report `task-92-1-report.md`; then review.
+4. **Merges pending onto feat:** lane2g's 92-2/92-3 commits (`b65c86e7`, `27dfe101`, `a6ade600`; migrations `20261015204456`, `20261015224907` — check they still sort after feat's newest) and 92-1 when done. Pattern (see merge-37-report.md): cherry-pick only those commits in the main checkout when it is free; re-stamp with `git mv` if a migration sorts before feat's newest; full gate; a merge report; byte-compare re-stamped migrations.
 
-## Hard rules (Renan's)
-- Never read `.env.local` or `.demo/login.md`. Keys only in Vercel or a terminal, typed by Renan.
-- Ask before: pushing to main, any staging db push, any merge, anything irreversible or account-related. Pushing `feat/automation-engine` as steps finish is fine.
-- Never `--linked`/`--db-url` against hosted; never `supabase config push`.
-- Never `git add -A`; stage by path. Never stage `docs/design/slogan-options.png`, `docs/screenshots/`, `scripts/walkthrough/`.
-- Migrations only via `npx supabase migration new`; never edit a committed migration; re-create functions from their NEWEST bodies with grants restated.
-- No AI or tool names in client-facing funding/credit text; never copy GHL branding or wording; numbers are facts or labelled estimates.
-- Credit repair on hold; demo is funding-only. No reports to other sessions.
-- Keep going without check-ins; log decisions as "Ruling: <what> — <why> — <cost>". Plain, short words; step by step for clicks. `npm run demo:reset` after matcher/e2e tests. Push the engine branch after each completed task.
+## Next work queue (after the in-flight items)
+- **Task 98, design polish (EN225):** batch 3 funding staff screens (keep "Mark funded" as the funding deal's primary; partner lists to DataList), batch 4 agency admin and settings depth (include C01, C124), batch 5 polish (include 98-2 review M-6, demo seed with invoices and partners). Source: `design/audit-2026-10-15/audit.md` section 3. Lane 1.
+- **Task 92, pre-production fixes:** `task-92-plan.md`. Done: 92-2, 92-3, 92-6, 92-7. Next: 92-1 (in flight), 92-4 money matching, 92-5 invoices and estimates, 92-8 engine (the only part touching step.ts / run.ts), 92-9 funding deadlines (after 98 batch 3), 92-12 flaky tests (what-if.test, workflows.spec 1882 / 1454 / 375 px, invoices.spec 375 / 386, partner_referrals #56), 92-10a/b, 92-11, 92-13 docs (go-live.md cron table and header checks), plus added rows C126, C127. The plan lists pairs that must not run at the same time.
+- **Then:** R4 Conversations (needs a spec first: unified inbox, AI receptionist, suggest-mode AI agent, call summaries); R5 (Tasks 49–51, booking pages, forms and chat widget); production go-live (domain, Google production app, Supabase Pro, Vercel Pro, live Stripe and Twilio; Renan's accounts).
+- **Go-live checklist items:** `task-92-plan.md` section 4, plus each release report's "still waiting" list (Stripe sandbox subscription checks; Make, n8n, Google Ads, Calendly click-throughs; firewall rules; redirect URLs).
+- **Lawyer packet items** are listed in the ledger ("Lawyer packet" lines); never block on them.
 
-## Cloud setup for the new account (Renan clicks)
-1. claude.ai → connect GitHub (account `renansoftwaredev-glitch`) so the session can open `trifecta-crm`.
-2. Create the cloud environment: Network access **Custom**, tick "include the default list" (package managers), and add these Allowed domains: `developers.google.com`, `support.google.com`, `cloud.google.com`, `cdn.playwright.dev`, `mirror.gcr.io`, `storage.googleapis.com`. Leave Network secrets and Environment variables empty.
-3. Start a session on repo `trifecta-crm`, then paste the message from `.superpowers/NEW-SESSION-PROMPT.md`.
-
-The session then: starts Docker (if Docker Hub answers 429, pulls the image from `mirror.gcr.io/<path>` and tags it), `npm ci`, `npx supabase start`, writes a LOCAL-only `.env.local` from `npx supabase status`, `npx playwright install chromium`.
-
-## Delete client (side feature, Rulings EN100–EN102) — CURRENT STEP at the move (2026-10-12 ~20:30 UTC)
-- Branch `feat/delete-client` on GitHub (from live main 30ab6cc). Built + pre-review fix (EN101 no member hard-delete, EN102 no late messages after Restore). Review: 1 Critical + 1 Important → **fix round 1 was running when the account ran out.**
-- Fix round 1 scope (ledger, last lines): C1 re-create `private.money_client_ids()` and `private.vault_client_ids()` from their newest bodies so a grant holder cannot reach a client in Deleted (+ pgTAP before/after Restore); I1 at Restore set aside already-stale deals' stale events; M1 42501 for non-members; M2 `vault_legal_hold_set` refuses a Deleted client's item; M4 Restore message mentions stopped bulk-add batches; M5 FULL gate (whole test:int + whole e2e + `npm run build`).
-- New session: `git fetch origin feat/delete-client`, make a separate worktree for it (e.g. `git worktree add ../delete-client origin/feat/delete-client -b feat/delete-client`), revert nothing (it is cut from main: main's 543xx ports), start ITS stack there, check `git log` for "fix round 1" commits; if missing, dispatch a fresh implementer with the scope above + delete-client-brief.md, delete-client-report.md, delete-client-review.md; then a scoped re-review.
-- Release (ask Renan first): push the branch; Renan runs `db push` from his Staging folder at `origin/feat/delete-client`; fast-forward main to it; Renan pushes his empty deploy commit (Vercel Hobby); check the `client-purge` cron (go-live note).
-- Deferred: M3 (purge leaves unreadable vault files in Storage). Carry → engine: later engine migrations copy client_ids_of / money_client_ids / vault_client_ids / engine functions from the delete-client migrations' bodies.
-
-## Update Renan's PC (one PowerShell block)
-Open **PowerShell**, paste the whole block, press Enter. It only pulls from GitHub and copies notes; it never deletes your files, and it stops if a folder has unsaved changes.
-
-```powershell
-$main = "C:\Users\Renan\Desktop\AI CRM Platform"
-$eng  = "C:\Users\Renan\Desktop\AI CRM Platform Automations"
-$mems = @("C:\Users\Renan\.claude\projects\C--Users-Renan-Desktop-AI-CRM-Platform\memory",
-          "C:\Users\Renan\.claude\projects\C--Users-Renan-Desktop-AI-CRM-Platform-Automations\memory")
-
-# 1. Engine folder: latest feat/automation-engine
-Set-Location $eng
-if (git status --porcelain --untracked-files=no) { Write-Host "STOP: the Automations folder has unsaved changes. Tell Claude." ; return }
-git fetch origin
-git checkout feat/automation-engine
-git pull --ff-only origin feat/automation-engine
-if ($LASTEXITCODE -ne 0) { Write-Host "STOP: the engine pull failed. Copy the message above to Claude." ; return }
-
-# 2. Main folder: latest main, only if it is on main and clean
-Set-Location $main
-$branch = git branch --show-current
-if ($branch -eq "main" -and -not (git status --porcelain --untracked-files=no)) { git pull --ff-only origin main }
-else { Write-Host "Skipped the main folder pull (it is on '$branch' or has unsaved changes)." }
-
-# 3. Build notes into the main folder (adds and updates, never deletes)
-robocopy "$eng\.superpowers" "$main\.superpowers" /E /XO /NFL /NDL /NJH /NJS | Out-Null
-
-# 4. Claude memory notes on this PC (adds and updates, never deletes)
-foreach ($m in $mems) { if (Test-Path (Split-Path $m)) { New-Item -ItemType Directory -Force $m | Out-Null; Copy-Item "$eng\.superpowers\memory\*.md" $m -Force } }
-
-# 5. Local test database in the engine folder (migration files were renamed; your computer only, never staging)
-Set-Location $eng
-docker info *> $null
-if ($LASTEXITCODE -eq 0) { npx supabase db reset; npm run demo:seed }
-else { Write-Host "Docker Desktop is not running: start it, then run in this folder:  npx supabase db reset ; npm run demo:seed" }
-
-Write-Host "Done. Engine folder:" (git -C $eng log -1 --oneline) " Main folder:" (git -C $main log -1 --oneline)
-```
+## Hard rules (Renan's, binding)
+- Never read `.env.local` or `.demo/login.md`. Keys go only into Vercel or a terminal, typed by Renan. If he pastes a secret in chat, tell him plainly.
+- Ask before: pushing to main, any staging db push, any merge to main, anything irreversible or account-related. Pushing `feat/automation-engine` and lane branches as steps finish is fine.
+- Vercel Hobby deploys only Renan's commits: every release ends with his empty "deploy" commit from the Staging folder (give exact PowerShell). The staging `db push` runs from the Staging folder BEFORE main moves.
+- Never `--linked` / `--db-url` against hosted; never `supabase config push`.
+- Never `git add -A`; stage by path. Never stage `docs/design/slogan-options.png`, `docs/screenshots/`, `scripts/walkthrough/`, or `.superpowers/` in code commits (ledger commits use `git add -f` and `git commit -- <paths>`).
+- Migrations only via `npx supabase migration new`; never edit a committed migration; re-create functions from their NEWEST bodies with grants restated; no overloads; never re-create send_gate / call_record / health_check without need.
+- No AI or tool names in client-facing funding/credit text; never copy GHL branding or wording; numbers are facts or labelled [A] estimates.
+- Credit repair is on hold; the demo is funding-only. Funding offers go to business owners with consent, never by text.
+- No reports to other sessions (this overrides the global CLAUDE.md report-handoff rule).
+- Keep going without check-ins; decide and log "Ruling ENnnn: what — why — cost". Talk to Renan in plain, short words, one step at a time when he must click or type something.
+- Run `npm run demo:reset` after tests that run the matcher or e2e. Never run unit and e2e at the same time. Three lanes running full e2e at once causes timeout flakes: re-run a flaky file once and name it.
+- Old partner portal at `C:\Users\Renan\Desktop\partner-portal`: read source only; never read `app.env`, `dev.env` or `dev.db*`; never run it.
 
 ## Detailed notes for the next session (read all)
 
@@ -149,7 +105,7 @@ Write-Host "Done. Engine folder:" (git -C $eng log -1 --oneline) " Main folder:"
    `git fetch origin; git checkout --detach origin/main; git commit --allow-empty -m "deploy …"; git push origin HEAD:main`
 7. Then the go-live §9 checks. Talk him through every step with exact commands. He uses PowerShell, so `curl` is `curl.exe`.
 
-### Staging state
+### Staging state (history; current state is at the top)
 - Release 1 shipped 2026-10-14: main = 017c6a4 (Renan's "deploy release 1" on top of release/r1 9133870), Vercel Production Ready on 9133870. 60 migrations pushed (last 20261014095729); 17 cron jobs active; engine-tick succeeding; Agency HQ Health "No problems found". Backup before the push: `Desktop\AI CRM Platform Backups\staging-db\20261014-0822`.
 - Packs seeded: ai-agency v7, the other 12 at v4. Credit repair is on hold, so it must not be used.
 - Vercel Production has LINK_TOKEN_SECRET (never change it). AUTHORIZENET_SANDBOX=true was asked for (staging only). Stripe/Google keys are added only when those providers are offered.
@@ -163,7 +119,7 @@ Write-Host "Done. Engine folder:" (git -C $eng log -1 --oneline) " Main folder:"
 - Outbound engine (roadmap 2e): plan it for Trifecta's own prospecting AND as a paid client add-on (full outbound for B2B clients; win-back + inbound for consumer businesses).
 
 ### Rulings index
-EN1–EN102 are in the ledger, each as "Ruling EN<n>: …". The latest:
+EN1–EN233 are in the ledger, each as "Ruling EN<n>: …". Recent: EN178 roadmap; EN198–EN200 design track; EN207 platform sender later; EN210–EN212b partner consent and "Earns commission" (default No); EN213 newest Claude models; EN217–EN218 AI plan tier; EN224–EN228 monthly results honesty; EN225–EN226 design audit and Task 98; EN230 never charge a card twice; EN233 pay-link masking. Older:
 - EN83/EN84: stale-deal catch-up and its help words.
 - EN85–EN91: the demo.
 - EN92/EN93/EN98: release mechanics.
