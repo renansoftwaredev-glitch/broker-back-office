@@ -48,14 +48,15 @@ export function ContactTable({ base, contacts, owners }: { base: string; contact
         {
           header: "Name",
           phone: "title",
-          className: WRAP,
+          className: `${WRAP} xl:min-w-44`,
           cell: (c) => (
             <Link href={`${base}/${c.id}`} className="row-link">
               {c.name}
             </Link>
           ),
         },
-        { header: "Email", phone: "hide", className: "md:min-w-56", cell: (c) => email(c.email) },
+        // widths that keep an address up to about 32 characters on one line beside long tag lists (xl: the 1024 px card must still fit)
+        { header: "Email", phone: "hide", className: "md:min-w-56 xl:min-w-64", cell: (c) => email(c.email) },
         { header: "Phone", phone: "meta", className: "whitespace-nowrap tabular-nums max-md:!font-normal", cell: (c) => c.phone },
         { header: "Source", phone: "hide", className: `${WRAP} md:min-w-36`, cell: (c) => c.source },
         {
