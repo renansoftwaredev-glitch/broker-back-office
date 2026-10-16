@@ -2,7 +2,7 @@
 // (the server action: the app's Origin and the session's CSRF token), the partner's "Referral received" email and the owner's confirmation
 // email (through the Resend mock), the owner's button that records their own email and voice consent, the referral link, and the list a
 // partner reads. Acceptance (1), (2), (4) and (8) on the app side; the database's own checks are in partner_referrals.test.sql.
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 import { type MockResendAccount, type ResendMock, startResendMock } from "./mocks/resend";
@@ -36,7 +36,8 @@ import { partnerReferrals } from "@/lib/partners/referrals";
 import { newLinkToken } from "@/lib/proposals/token";
 
 const admin = localAdmin();
-const stamp = randomUUID().slice(0, 8);
+// digits only (C129): a hex stamp can spell "fee", and the business name that carries it must hold no fee, rate or amount word
+const stamp = String(randomInt(10_000_000, 100_000_000));
 const DOMAIN = `referrals-${stamp}.example.test`;
 const ORIGIN = new URL(process.env.APP_URL!).origin;
 let fx: Fixture;
