@@ -225,7 +225,9 @@ export function InvoiceEditor({ clientId, contactId, contactName, opportunityId,
       ref={dialog}
       aria-labelledby="invoice-editor-title"
       onClose={() => onClose()}
-      className="m-auto max-h-[calc(100dvh-2rem)] w-[min(64rem,calc(100%-2rem))] max-w-none overflow-y-auto overscroll-contain max-lg:[scroll-padding-bottom:4.5rem] rounded-xl border bg-card p-0 text-card-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)] max-sm:h-dvh max-sm:max-h-none max-sm:w-full max-sm:rounded-none max-sm:border-0"
+      // its top stays put (Task 92-12, C99): centred, the editor moved up by half of what the options added below (the Title, the terms,
+      // the due date's hint), and a click on "How it is paid" while they arrived could land on something else
+      className="mx-auto mt-[5dvh] mb-auto max-h-[90dvh] w-[min(64rem,calc(100%-2rem))] max-w-none overflow-y-auto overscroll-contain max-lg:[scroll-padding-bottom:4.5rem] rounded-xl border bg-card p-0 text-card-foreground shadow-md backdrop:bg-[oklch(0.205_0.035_263/0.5)] max-sm:mt-0 max-sm:h-dvh max-sm:max-h-none max-sm:w-full max-sm:rounded-none max-sm:border-0"
     >
       <form ref={formRef} method="post" onSubmit={onSubmit} noValidate>
         <div className="flex items-start justify-between gap-4 border-b px-5 py-4">
@@ -354,8 +356,10 @@ export function InvoiceEditor({ clientId, contactId, contactName, opportunityId,
                   <label className="relative inline-flex items-center">
                     <span className="sr-only">Add a saved item</span>
                     <Package aria-hidden="true" className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground" />
+                    {/* a set width (C99): the widest saved item's name would size the box, and a box that wraps to its own line when the
+                        options arrive moves everything below it */}
                     <select
-                      className="h-8 rounded-md border border-input bg-card pr-2 pl-8 text-sm"
+                      className="h-8 w-48 rounded-md border border-input bg-card pr-2 pl-8 text-sm"
                       value=""
                       onChange={(e) => {
                         const item = options!.items.find((it) => String(it.id) === e.target.value);
@@ -452,8 +456,10 @@ export function InvoiceEditor({ clientId, contactId, contactName, opportunityId,
             ) : (
             <fieldset className="flex min-w-0 flex-col gap-1.5">
               <legend className="mb-1.5 text-sm font-medium">Tax</legend>
-              {options && options.taxRates.length === 0 && <p className="meta">No tax rates yet. Owners and admins add them in Settings → Payments.</p>}
-              <div className="flex flex-wrap gap-x-5 gap-y-1">
+              {/* its line is there before the editor's options arrive (Task 92-12, C99): the rates or the "no rates" words fill it, so
+                  "How it is paid" below never moves under a click */}
+              <div className="flex min-h-6 flex-wrap items-center gap-x-5 gap-y-1">
+                {options && options.taxRates.length === 0 && <p className="meta">No tax rates yet. Owners and admins add them in Settings → Payments.</p>}
                 {options?.taxRates.map((rate) => (
                   <label key={rate.label} className="flex min-h-6 items-center gap-2 text-sm">
                     <input
