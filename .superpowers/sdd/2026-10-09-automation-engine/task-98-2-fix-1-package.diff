@@ -1,0 +1,972 @@
+diff --git a/src/app/(app)/clients/[clientId]/contacts/page.tsx b/src/app/(app)/clients/[clientId]/contacts/page.tsx
+index 7fbed38d..6986f240 100644
+--- a/src/app/(app)/clients/[clientId]/contacts/page.tsx
++++ b/src/app/(app)/clients/[clientId]/contacts/page.tsx
+@@ -85,8 +85,23 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
+ 
+   // Tag and segment are not personal data, so they live in the URL: the filtered list can be bookmarked and paged. They apply as they are
+   // chosen (Task 98-2a, S6). A tag shows as words ("Do not contact"); its stored key is the value.
++  // 98-2 review I-2: what the filters found, in words, in a status line the server fills. The page is read again, not drawn anew, when a
++  // filter changes, so a screen reader hears the new text. Empty while nothing is filtered.
++  const applied = segmentId
++    ? [`segment ${segments.find((s) => s.id === segmentId)?.name ?? "chosen"}`]
++    : [
++        ...(tag ? [`tag ${humanize(tag)}`] : []),
++        ...(ownerParam ? [ownerParam === "mine" ? "owner you" : ownerParam === NO_OWNER ? "no owner" : `owner ${owners[ownerParam] ?? "someone no longer on this client"}`] : []),
++      ];
++  const shownCount = `${hasMore ? "More than " : ""}${page * 50 + contacts.length}`;
++  const result =
++    applied.length === 0 || problem
++      ? ""
++      : contacts.length === 0 && page === 0
++        ? "No contacts match these filters."
++        : `${shownCount} ${shownCount === "1" ? "contact matches" : "contacts match"}: ${applied.join(", ")}.`;
+   const filterForm = (
+-    <FilterForm label="Filter contacts" action={base} filtered={Boolean(tag || segmentId || ownerParam)}>
++    <FilterForm label="Filter contacts" action={base} filtered={Boolean(tag || segmentId || ownerParam)} result={result} quiet={contacts.length === 0}>
+       {leadsMonth && <input type="hidden" name="leads" value={leadsMonth} />}
+       {leads?.sourceKey && <input type="hidden" name="source" value={leads.sourceKey} />}
+       {leads?.noSource && <input type="hidden" name="nosource" value="1" />}
+diff --git a/src/app/(app)/clients/[clientId]/invoices/page.tsx b/src/app/(app)/clients/[clientId]/invoices/page.tsx
+index 4fa191c7..f27d99f4 100644
+--- a/src/app/(app)/clients/[clientId]/invoices/page.tsx
++++ b/src/app/(app)/clients/[clientId]/invoices/page.tsx
+@@ -23,6 +23,10 @@ import { localDate } from "@/lib/time";
+ 
+ export const metadata = { title: "Payments" };
+ 
++// what is still owed on an invoice (nothing on a void or closed one)
++const dueCents = (i: { status: string; total_cents: number; amount_paid_cents: number }) =>
++  ["void", "uncollectible"].includes(i.status) ? 0 : Math.max(i.total_cents - i.amount_paid_cents, 0);
++
+ const INTRO = "Invoices you sent, what is owed and what came in.";
+ 
+ const PAGE_SIZE = 100;
+@@ -124,7 +128,20 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
+       </section>
+ 
+       {/* Task 98-2e (S6): the filters apply as they are chosen; the dates, status and number are not personal data, so they stay in the address */}
+-      <FilterForm label="Filter invoices" action={base} filtered={filtered}>
++      <FilterForm
++        label="Filter invoices"
++        action={base}
++        filtered={filtered}
++        quiet={list.rows.length === 0}
++        // 98-2 review I-2: the result in words, for a screen reader (the list itself changes without a page load)
++        result={
++          !filtered
++            ? ""
++            : list.rows.length === 0
++              ? "No invoices match these filters."
++              : `${list.more ? "More than " : ""}${page * PAGE_SIZE + list.rows.length} ${list.rows.length === 1 && !list.more && page === 0 ? "invoice matches" : "invoices match"} these filters.`
++        }
++      >
+         <TextField label="Made from" id="from" type="date" defaultValue={filters.from ?? ""} />
+         <TextField label="Made to" id="to" type="date" defaultValue={filters.to ?? ""} />
+         <SelectField label="Status" id="status" defaultValue={filters.status ?? ""}>
+@@ -178,8 +195,9 @@ export default async function InvoicesPage({ params, searchParams }: PageProps<"
+                 header: "Amount due",
+                 phone: "meta",
+                 num: true,
+-                unit: "due",
+-                cell: (i) => formatMoney(["void", "uncollectible"].includes(i.status) ? 0 : Math.max(i.total_cents - i.amount_paid_cents, 0)),
++                // on a phone the amount due shows only when something is due (no "$0.00 due" on a paid row: 98-2 review M-8)
++                unit: (i) => (dueCents(i) > 0 ? "due" : ""),
++                cell: (i) => (dueCents(i) > 0 ? formatMoney(dueCents(i)) : <span className="max-md:hidden">{formatMoney(0)}</span>),
+               },
+               {
+                 header: "Status",
+diff --git a/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx b/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx
+index 7d1785a4..72381e0b 100644
+--- a/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx
++++ b/src/app/(app)/clients/[clientId]/opportunities/[opportunityId]/page.tsx
+@@ -296,10 +296,13 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
+     custom: Object.fromEntries(fieldDefs.map((def) => [def.key, customFormValue(def.type, custom[def.key])])),
+   };
+ 
+-  // Task 98-2c: the next stage the primary button moves the deal to: the first one after its stage that is not a lost stage (losing is a
+-  // choice in the menu, never "next"), and on a funding pipeline not a won stage either (Mark funded is the only way there, CR024).
++  // Task 98-2c: the next stage the primary button moves the deal to in one press: the stage right after its own, and only when that is an
++  // open stage (98-2 review I-3). Winning or losing a deal closes it and starts its workflows (a review request goes out), so it is always
++  // a choice under ⋮ "Move to another stage", never one press of the pinned button; on a funding pipeline Mark funded stays the way to
++  // Funded (CR024).
+   const at = stages.findIndex((s) => s.id === deal.stage_id);
+-  const next = stage?.kind === "open" ? (stages.slice(at + 1).find((s) => s.kind !== "lost" && !(lenderDeal && s.kind === "won")) ?? null) : null;
++  const after = stages[at + 1];
++  const next = stage?.kind === "open" && after?.kind === "open" ? after : null;
+   const inStage = Math.max(0, Math.floor((now.getTime() - Date.parse(deal.stage_entered_at)) / 86_400_000));
+ 
+   // One column, two from 1280 px wide: the deal and its fields on the left, its tasks and history on the right. Above them, the header (the
+diff --git a/src/components/contact-picker.tsx b/src/components/contact-picker.tsx
+index 3c2b1114..a87cb4a1 100644
+--- a/src/components/contact-picker.tsx
++++ b/src/components/contact-picker.tsx
+@@ -13,10 +13,12 @@ export type PickedContact = { kind: "contact"; row: ContactListRow } | { kind: "
+ // Choose a contact inside a dialog (Task 98-2d New deal, 98-2e New invoice): a search box that searches as you type (the same POST search
+ // as Contacts: the words never go into an address, R48), then the first matches as radio buttons. `none` adds "No contact" (a deal may
+ // have none); `create` adds "A new contact", whose name, phone and email fields are named nc-* so the surrounding form reads them.
+-export function ContactPicker({ clientId, none = false, create = false, error, onPick }: {
++// `made`: the new contact was saved but the deal was not; the picker then says so and keeps that contact, with nothing left to change.
++export function ContactPicker({ clientId, none = false, create = false, made = null, error, onPick }: {
+   clientId: number;
+   none?: boolean;
+   create?: boolean;
++  made?: string | null;
+   error?: string | null;
+   onPick: (picked: PickedContact | null) => void;
+ }) {
+@@ -67,6 +69,13 @@ export function ContactPicker({ clientId, none = false, create = false, error, o
+     </label>
+   );
+ 
++  if (made)
++    return (
++      <div className="flex flex-col gap-1">
++        <p className="text-sm font-medium">Contact</p>
++        <p role="status" className="rounded-md bg-brand-soft px-3 py-2 text-sm">Saved {made} as a new contact. This deal will use them.</p>
++      </div>
++    );
+   return (
+     <fieldset className="flex min-w-0 flex-col gap-2" aria-describedby={error ? "picker-error" : undefined}>
+       <legend className="mb-1.5 text-sm font-medium">Contact</legend>
+@@ -90,11 +99,14 @@ export function ContactPicker({ clientId, none = false, create = false, error, o
+         {found === null ? "Loading contacts…" : found.length === 0 ? "No contact matches." : `${found.length === SHOWN ? `The first ${SHOWN}` : found.length} ${found.length === 1 ? "contact" : "contacts"} shown.`}
+       </p>
+       {problem && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+-      <div className="flex max-h-72 flex-col gap-0.5 overflow-y-auto">
+-        {none && radio("none", "No contact")}
+-        {(found ?? []).map((c) => radio(String(c.id), c.name, [c.phone, c.email].filter(Boolean).join(" · ")))}
+-        {create && radio("new", "A new contact")}
+-      </div>
++      {/* "No contact" and "A new contact" first, always in view; the matches scroll under them (98-2 review M-2) */}
++      {(none || create) && (
++        <div className="flex flex-col gap-0.5">
++          {none && radio("none", "No contact")}
++          {create && radio("new", "A new contact")}
++        </div>
++      )}
++      <div className="flex max-h-60 flex-col gap-0.5 overflow-y-auto">{(found ?? []).map((c) => radio(String(c.id), c.name, [c.phone, c.email].filter(Boolean).join(" · ")))}</div>
+       {create && chosen === "new" && (
+         <div className="grid gap-3 rounded-md border p-3 sm:grid-cols-2">
+           <TextField label="First name" id="nc-first_name" autoComplete="off" />
+diff --git a/src/components/contact-table.tsx b/src/components/contact-table.tsx
+index 2ce00694..ba264b4b 100644
+--- a/src/components/contact-table.tsx
++++ b/src/components/contact-table.tsx
+@@ -10,9 +10,25 @@ import { ownerInitials } from "@/lib/pipelines/board";
+ // 768 px each contact is one stacked row (name and owner, then phone and tags). The whole row opens the contact (the name is the link).
+ // It sits straight in ContactList's card (`bare`). Tags show as words ("do_not_contact" is "Do not contact", S7).
+ const WRAP = "[overflow-wrap:anywhere]";
++// An address breaks only at its "@" (98-2 review I-1): the part before and the part from "@" are each kept whole (an inline block), and only
++// a part wider than the whole column, which no real address is, breaks inside itself so the table never leaves its card.
++const PART = "inline-block max-w-full [overflow-wrap:anywhere]";
++function email(address: string | null) {
++  if (!address) return null;
++  const at = address.lastIndexOf("@");
++  if (at <= 0) return <span data-slot="email-part" className={PART}>{address}</span>;
++  return (
++    <>
++      <span data-slot="email-part" className={PART}>{address.slice(0, at)}</span>
++      <wbr />
++      <span data-slot="email-part" className={PART}>{address.slice(at)}</span>
++    </>
++  );
++}
++
+ export function ContactTable({ base, contacts, owners }: { base: string; contacts: ContactListRow[]; owners: Record<string, string> }) {
+   const owner = (c: ContactListRow) => {
+-    if (!c.ownerId) return <span className="meta max-md:sr-only">No owner</span>; // on a phone only an owner shows (the row stays short)
++    if (!c.ownerId) return <span data-slot="no-owner" className="meta whitespace-nowrap max-md:sr-only">No owner</span>; // on a phone only an owner shows (the row stays short)
+     const email = owners[c.ownerId];
+     // the initials, with the owner's email as their words for a screen reader and on hover
+     return (
+@@ -32,16 +48,17 @@ export function ContactTable({ base, contacts, owners }: { base: string; contact
+         {
+           header: "Name",
+           phone: "title",
+-          className: WRAP,
++          className: `${WRAP} xl:min-w-44`,
+           cell: (c) => (
+             <Link href={`${base}/${c.id}`} className="row-link">
+               {c.name}
+             </Link>
+           ),
+         },
+-        { header: "Email", phone: "hide", className: `${WRAP} md:min-w-56`, cell: (c) => c.email },
++        // widths that keep an address up to about 32 characters on one line beside long tag lists (xl: the 1024 px card must still fit)
++        { header: "Email", phone: "hide", className: "md:min-w-56 xl:min-w-64", cell: (c) => email(c.email) },
+         { header: "Phone", phone: "meta", className: "whitespace-nowrap tabular-nums max-md:!font-normal", cell: (c) => c.phone },
+-        { header: "Source", phone: "hide", className: WRAP, cell: (c) => c.source },
++        { header: "Source", phone: "hide", className: `${WRAP} md:min-w-36`, cell: (c) => c.source },
+         {
+           header: "Tags",
+           phone: "meta",
+diff --git a/src/components/filter-form.tsx b/src/components/filter-form.tsx
+index 4dd0089d..ef4593f9 100644
+--- a/src/components/filter-form.tsx
++++ b/src/components/filter-form.tsx
+@@ -13,10 +13,15 @@ type Field = HTMLInputElement | HTMLSelectElement;
+ // still sends it; once the page runs, that button goes. Only filters that are not personal data may live here (contact search stays a
+ // POST, R48). The form stays as it is while the page is read again, so focus stays in the field that applied it.
+ // `filtered`: a filter applies, so "Clear filters" shows; it empties every field and applies (hidden fields, such as a carried month, stay).
+-export function FilterForm({ action, label, filtered = false, children, className = "" }: {
++// `result`: what the filters found, in words, from the server (98-2 review I-2). It sits in a status line that stays on the page (only its
++// text changes, as the form is never drawn anew), so a screen reader hears each new result; empty, it is kept for assistive tech only.
++// `quiet`: the page shows the same news itself (an empty state when nothing matches), so the line is for assistive tech only.
++export function FilterForm({ action, label, filtered = false, result = "", quiet = false, children, className = "" }: {
+   action: string;
+   label: string;
+   filtered?: boolean;
++  result?: string;
++  quiet?: boolean;
+   children: ReactNode;
+   className?: string;
+ }) {
+@@ -37,7 +42,8 @@ export function FilterForm({ action, label, filtered = false, children, classNam
+       onChange={(event) => {
+         clearTimeout(timer.current);
+         const target = event.target as unknown as HTMLInputElement; // the field that changed (the event bubbles up from it)
+-        if (target.type === "text" || target.type === "search") timer.current = setTimeout(send, TYPING_MS);
++        // typed text, and a date being typed (each digit of a year can make a valid date: 98-2 review M-4), wait for a short pause
++        if (target.type === "text" || target.type === "search" || target.type === "date") timer.current = setTimeout(send, TYPING_MS);
+         else send();
+       }}
+     >
+@@ -62,6 +68,7 @@ export function FilterForm({ action, label, filtered = false, children, classNam
+           Clear filters
+         </Button>
+       )}
++      <p data-slot="filter-result" role="status" className={`meta basis-full empty:sr-only ${quiet ? "sr-only" : ""}`}>{result}</p>
+     </Form>
+   );
+ }
+diff --git a/src/components/invoice-actions.tsx b/src/components/invoice-actions.tsx
+index ee9eb6f1..a8ab9591 100644
+--- a/src/components/invoice-actions.tsx
++++ b/src/components/invoice-actions.tsx
+@@ -41,9 +41,13 @@ export type ActionInvoice = {
+ type Props = {
+   invoice: ActionInvoice;
+   admin: boolean;
+-  hasPhone: boolean;
+-  statusOnly: boolean;
+   busy: boolean;
++  // 98-2 review M-7: the send form is drawn by the list under the invoice (these buttons sit on its name line): Send opens it there
++  sending: boolean;
++  onSend: (opener: HTMLElement) => void;
++  // a recorded payment's Remove (owners and admins, manual payments), in this ⋮ with its confirm, not a button on the payment's line
++  removals?: { id: number; label: string; name: string }[];
++  onRemove?: (paymentId: number) => void;
+   onDone: (words: string, focus?: "notice") => void;
+   onError: (words: string) => void;
+   onChange: (opener: HTMLButtonElement) => void; // Task 34b: Change opens the invoice editor
+@@ -53,11 +57,9 @@ type Props = {
+ 
+ const OPEN = new Set(["open", "partially_paid"]);
+ 
+-export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onDone, onError, onChange, record }: Props) {
++export function InvoiceActions({ invoice, admin, busy, sending, onSend, removals = [], onRemove, onDone, onError, onChange, record }: Props) {
+   const router = useRouter();
+-  const [panel, setPanel] = useState<"send" | null>(null);
+   const [working, setWorking] = useState(false);
+-  const opener = useRef<HTMLElement | null>(null);
+   const trigger = useRef<HTMLButtonElement>(null);
+   const handoff = useRef(false);
+   const name = invoice.number;
+@@ -99,21 +101,13 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
+   }
+ 
+   const disabled = busy || working;
+-  const open = (which: "send", button: HTMLElement) => {
+-    opener.current = button;
+-    setPanel(which);
+-  };
+-  const close = () => {
+-    setPanel(null);
+-    queueMicrotask(() => opener.current?.focus());
+-  };
+ 
+   // Task 98-2b (audit S5): one action shows, the one this invoice needs next (Send a draft, Record a payment on an open invoice, else Send
+   // again); every other action waits in the invoice's ⋮ menu. Each keeps its own words and its name with the invoice's number.
+   type Key = "send" | "record" | "change" | "copy-link" | "mark-sent" | "copy" | "withdraw" | "void" | "remove";
+   type Act = { key: Key; label: string; name: string; destructive?: boolean };
+   const acts: Act[] = [];
+-  const sendable = (isInvoice || (isEstimate && invoice.status !== "partially_paid")) && !part && (draft || OPEN.has(invoice.status)) && panel !== "send";
++  const sendable = (isInvoice || (isEstimate && invoice.status !== "partially_paid")) && !part && (draft || OPEN.has(invoice.status)) && !sending;
+   if (sendable) acts.push({ key: "send", label: draft ? "Send" : "Send again", name: `${draft ? "Send" : "Send again"} ${name}` });
+   if (record) acts.push({ key: "record", label: "Record a payment", name: `Record a payment on ${name}` });
+   if (editable) acts.push({ key: "change", label: "Change", name: `Change ${name}` });
+@@ -127,7 +121,7 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
+ 
+   // what each action does; `from` is the control it was chosen with (the button, or ⋮), where its form gives focus back
+   function run(key: Key, from: HTMLElement) {
+-    if (key === "send") open("send", from);
++    if (key === "send") onSend(from);
+     else if (key === "record") record?.open(from);
+     else if (key === "change") onChange(from as HTMLButtonElement);
+     else if (key === "copy-link") void copyLink();
+@@ -146,11 +140,17 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
+     if (!opens) trigger.current?.focus();
+     if (trigger.current) run(key, trigger.current);
+   }
++  // a payment's Remove: focus waits on ⋮ through its confirm, then goes to the list's notice
++  function pickRemoval(id: number) {
++    handoff.current = true;
++    trigger.current?.focus();
++    onRemove?.(id);
++  }
+   const first = acts.find((a) => a.key === (draft ? "send" : "record")) ?? acts.find((a) => a.key === "send");
+   const rest = acts.filter((a) => a !== first);
++  const destructive = rest.some((a) => a.destructive) || removals.length > 0;
+ 
+   return (
+-    <div className="flex flex-col gap-2">
+       <div className="flex flex-wrap items-center gap-1.5">
+         {first && (
+           <Button
+@@ -165,7 +165,7 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
+             {first.label}
+           </Button>
+         )}
+-        {rest.length > 0 && (
++        {(rest.length > 0 || removals.length > 0) && (
+           <DropdownMenu>
+             <DropdownMenuTrigger
+               ref={(el: HTMLButtonElement | null) => {
+@@ -195,23 +195,27 @@ export function InvoiceActions({ invoice, admin, hasPhone, statusOnly, busy, onD
+                   </DropdownMenuItem>
+                 ))}
+               </DropdownMenuGroup>
+-              {rest.some((a) => a.destructive) && rest.some((a) => !a.destructive) && <DropdownMenuSeparator />}
++              {destructive && rest.some((a) => !a.destructive) && <DropdownMenuSeparator />}
+               {rest.filter((a) => a.destructive).map((a) => (
+                 <DropdownMenuItem key={a.key} variant="destructive" aria-label={a.name} onClick={() => pick(a.key)}>
+                   {a.label}
+                 </DropdownMenuItem>
+               ))}
++              {removals.map((r) => (
++                <DropdownMenuItem key={`payment-${r.id}`} variant="destructive" aria-label={r.name} onClick={() => pickRemoval(r.id)}>
++                  {r.label}
++                </DropdownMenuItem>
++              ))}
+             </DropdownMenuContent>
+           </DropdownMenu>
+         )}
+       </div>
+-      {panel === "send" && <SendInvoiceForm invoice={invoice} hasPhone={hasPhone} statusOnly={statusOnly} onCancel={close} onSent={(words) => (setPanel(null), onDone(words, "notice"))} />}
+-    </div>
+   );
+ }
+ 
+-// Email by default (a text only when the contact has a phone); a text the rules refuse offers the email in one click.
+-function SendInvoiceForm({ invoice, hasPhone, statusOnly, onCancel, onSent }: { invoice: ActionInvoice; hasPhone: boolean; statusOnly: boolean; onCancel: () => void; onSent: (words: string) => void }) {
++// Email by default (a text only when the contact has a phone); a text the rules refuse offers the email in one click. Drawn by the list under
++// its invoice (98-2 review M-7).
++export function SendInvoiceForm({ invoice, hasPhone, statusOnly, onCancel, onSent }: { invoice: ActionInvoice; hasPhone: boolean; statusOnly: boolean; onCancel: () => void; onSent: (words: string) => void }) {
+   const { formRef, busy, error, fieldErrors, offer, notice, status, send } = useOneOff();
+   const [channel, setChannel] = useState<"sms" | "email">("email");
+   const p = `send-${invoice.id}`;
+diff --git a/src/components/invoice-list.tsx b/src/components/invoice-list.tsx
+index 509a6151..8edb94dd 100644
+--- a/src/components/invoice-list.tsx
++++ b/src/components/invoice-list.tsx
+@@ -3,15 +3,14 @@
+ import { useRouter } from "next/navigation";
+ import { type FormEvent, useEffect, useRef, useState } from "react";
+ import { FileText, Plus } from "lucide-react";
+-import { InvoiceActions } from "@/components/invoice-actions";
++import { InvoiceActions, SendInvoiceForm } from "@/components/invoice-actions";
+ import { type EditorInvoice, InvoiceEditor } from "@/components/invoice-editor";
+ import { FormError, SelectField, TextField } from "@/components/text-field";
+ import { Button } from "@/components/ui/button";
+ import { Chip } from "@/components/ui/chip";
+-import { stateTone } from "@/lib/payments/invoice-list";
++import { invoiceStateWords, stateTone } from "@/lib/payments/invoice-list";
+ import { useSubmit } from "@/components/use-submit";
+ import { recordPayment, type RepeatPlanRow, type SplitPlanRow, stopRepeating, voidManualPayment } from "@/lib/actions/payments";
+-import { INVOICE_WORDS } from "@/lib/automation/conditions";
+ import { dollarsText, formatMoney, toCents } from "@/lib/money";
+ import { localDate } from "@/lib/time";
+ import { isPaymentProvider, PROVIDER_NAMES, providerActions } from "@/lib/payments/capabilities";
+@@ -127,6 +126,8 @@ export function InvoiceList(props: {
+   const { busy, error, submit } = useSubmit();
+   const [notice, setNotice] = useState("");
+   const [paying, setPaying] = useState<number | null>(null);
++  // the invoice whose send form is open, and the control that opened it (focus goes back there on Cancel)
++  const [sending, setSending] = useState<{ id: number; opener: HTMLElement } | null>(null);
+   const [actionError, setActionError] = useState<string | null>(null);
+   // the invoice editor: open for a new invoice (no invoice) or a draft's Change; focus goes back to what opened it
+   const [editing, setEditing] = useState<{ invoice?: InvoiceRecord; startAs?: "invoice" | "estimate"; opener: HTMLElement | null } | null>(null);
+@@ -141,6 +142,7 @@ export function InvoiceList(props: {
+     refocus.current = null;
+     (target === "notice" ? noticeRef.current : buttons.current.get(target))?.focus();
+   });
++  const today = localDate(new Date(), timeZone);
+   const paidOn = (iso: string) => new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric", year: "numeric" }).format(new Date(iso));
+ 
+   if (!props.canSee)
+@@ -192,8 +194,11 @@ export function InvoiceList(props: {
+             const isEstimate = invoice.kind === "estimate";
+             const made = isEstimate ? invoices.find((x) => x.estimate_id === invoice.id) : undefined;
+             // an open estimate past its valid-until day (the client's today) has expired, though the hourly sweep may not have marked it yet
+-            const status = isEstimate && invoice.status === "open" && invoice.expires_on && invoice.expires_on < localDate(new Date(), timeZone) ? "expired" : invoice.status;
+-            const words = isEstimate ? (ESTIMATE_WORDS[status] ?? status) : (INVOICE_WORDS[status] ?? status);
++            const status = isEstimate && invoice.status === "open" && invoice.expires_on && invoice.expires_on < today ? "expired" : invoice.status;
++            // one word per state, the same as Payments says it ("Due", "Overdue", "Partly paid"; 98-2 review I-4)
++            // a manual payment recorded by mistake is removed from the invoice's ⋮ (owners and admins)
++            const removable = props.admin ? counted.filter((p) => p.provider === "manual" && p.status === "succeeded") : [];
++            const words = isEstimate ? (ESTIMATE_WORDS[status] ?? status) : invoiceStateWords(invoice, today);
+             return (
+               <li key={invoice.id} className="flex flex-col gap-1 py-2 [overflow-wrap:anywhere]">
+                 {isEstimate && (
+@@ -202,13 +207,38 @@ export function InvoiceList(props: {
+                     Estimate
+                   </span>
+                 )}
+-                <span className="flex items-start justify-between gap-2">
+-                  <span className="font-medium">
++                <span className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
++                  <span className="min-w-0 pt-0.5 font-medium">
+                     {name}
+                     {invoice.description ? ` · ${invoice.description}` : ""}
+                   </span>
+-                  {/* Task 98-2b (S4): the state as a coloured chip with its words */}
+-                  <Chip dot tone={stateTone(words)}>{words}</Chip>
++                  {/* Task 98-2b (S4): the state as a coloured chip with its words; then its one action and ⋮, on this line (98-2 review M-7) */}
++                  <span className="flex shrink-0 items-center gap-1.5">
++                    <Chip dot tone={stateTone(words)}>{words}</Chip>
++                    <InvoiceActions
++                      record={
++                        !isEstimate && OPEN.has(invoice.status) && parts.length === 0 && !invoice.split_plan && providerActions(invoice.provider).includes("record") && paying !== invoice.id
++                          ? {
++                              open: () => (setNotice(""), setPaying(invoice.id)),
++                              register: (element) => void (element ? buttons.current.set(invoice.id, element) : buttons.current.delete(invoice.id)),
++                            }
++                          : null
++                      }
++                      invoice={{ ...invoice, number: name, status }}
++                      sending={sending?.id === invoice.id}
++                      onSend={(opener) => (setNotice(""), setSending({ id: invoice.id, opener }))}
++                      removals={removable.map((p) => ({ id: p.id, label: `Remove the ${formatMoney(p.amount_cents)} payment`, name: `Remove the ${formatMoney(p.amount_cents)} payment on ${name}` }))}
++                      onRemove={(id) => {
++                        const payment = invoice.payments.find((p) => p.id === id);
++                        if (payment) void remove(invoice, payment);
++                      }}
++                      onChange={(opener) => (setNotice(""), setEditing({ invoice, opener }))}
++                      admin={props.admin}
++                      busy={busy}
++                      onDone={said}
++                      onError={(words) => (setNotice(""), setActionError(words))}
++                    />
++                  </span>
+                 </span>
+                 {isEstimate ? (
+                   <>
+@@ -261,7 +291,7 @@ export function InvoiceList(props: {
+                             {label} · {partName}
+                           </span>
+                           <span className="meta">
+-                            {INVOICE_WORDS[part.status] ?? part.status} · {formatMoney(part.total_cents)}
++                            {invoiceStateWords(part, today)} · {formatMoney(part.total_cents)}
+                             {part.due_on ? ` · due ${dueWords(part.due_on)}` : ""} · paid {formatMoney(part.amount_paid_cents)}
+                           </span>
+                           {part.hosted_url?.startsWith("https://") && OPEN.has(part.status) && part.status !== "draft" && (
+@@ -311,33 +341,23 @@ export function InvoiceList(props: {
+                           {payment.paid_at ? ` on ${paidOn(payment.paid_at)}` : ""}
+                           {payment.refunded_cents > 0 ? `, ${formatMoney(payment.refunded_cents)} refunded` : ""}
+                         </span>
+-                        {props.admin && payment.provider === "manual" && payment.status === "succeeded" && (
+-                          <Button type="button" variant="outline" size="sm" disabled={busy} aria-label={`Remove the ${formatMoney(payment.amount_cents)} payment on ${name}`} onClick={() => remove(invoice, payment)}>
+-                            Remove
+-                          </Button>
+-                        )}
+                       </li>
+                     ))}
+                   </ul>
+                 )}
+-                <InvoiceActions
+-                  record={
+-                    !isEstimate && OPEN.has(invoice.status) && parts.length === 0 && !invoice.split_plan && providerActions(invoice.provider).includes("record") && paying !== invoice.id
+-                      ? {
+-                          open: () => (setNotice(""), setPaying(invoice.id)),
+-                          register: (element) => void (element ? buttons.current.set(invoice.id, element) : buttons.current.delete(invoice.id)),
+-                        }
+-                      : null
+-                  }
+-                  invoice={{ ...invoice, number: name, status }}
+-                  onChange={(opener) => (setNotice(""), setEditing({ invoice, opener }))}
+-                  admin={props.admin}
+-                  hasPhone={props.hasPhone}
+-                  statusOnly={props.statusOnly}
+-                  busy={busy}
+-                  onDone={said}
+-                  onError={(words) => (setNotice(""), setActionError(words))}
+-                />
++                {sending?.id === invoice.id && (
++                  <SendInvoiceForm
++                    invoice={{ ...invoice, number: name, status }}
++                    hasPhone={props.hasPhone}
++                    statusOnly={props.statusOnly}
++                    onCancel={() => {
++                      const opener = sending.opener;
++                      setSending(null);
++                      queueMicrotask(() => opener.focus());
++                    }}
++                    onSent={(words) => (setSending(null), said(words, "notice"))}
++                  />
++                )}
+                 {paying === invoice.id && (
+                   <PaymentForm
+                     invoice={invoice}
+diff --git a/src/components/new-deal-dialog.tsx b/src/components/new-deal-dialog.tsx
+index 8523fca5..1742debc 100644
+--- a/src/components/new-deal-dialog.tsx
++++ b/src/components/new-deal-dialog.tsx
+@@ -19,6 +19,7 @@ export function NewDealDialog({ clientId, pipeline, fields }: { clientId: number
+   const [picked, setPicked] = useState<PickedContact | null>({ kind: "none" });
+   const [pickError, setPickError] = useState<string | null>(null);
+   const [done, setDone] = useState("");
++  const [made, setMade] = useState<string | null>(null); // the new contact saved, when the deal itself then failed
+ 
+   async function contact(data: FormData): Promise<ActionResult<{ id: number | null }>> {
+     const now = picked;
+@@ -35,17 +36,18 @@ export function NewDealDialog({ clientId, pipeline, fields }: { clientId: number
+       setPickError("Enter the new contact's name, phone or email.");
+       return { ok: false, error: "Enter the new contact's name, phone or email." };
+     }
+-    const made = await createContact({ client_id: clientId, ...typed });
+-    if (!made.ok) {
++    const saved = await createContact({ client_id: clientId, ...typed });
++    if (!saved.ok) {
+       // the contact's own field messages, in words, under the picker (the deal form has no fields of those names)
+-      const words = Object.values(made.fieldErrors ?? {}).join(" ") || made.error;
++      const words = Object.values(saved.fieldErrors ?? {}).join(" ") || saved.error;
+       setPickError(`The new contact was not saved. ${words}`);
+       return { ok: false, error: `The new contact was not saved. ${words}` };
+     }
+     // made: if the deal itself fails, a second press uses this contact instead of making another one
+     const name = [typed.first_name, typed.last_name].filter(Boolean).join(" ") || typed.email || typed.phone;
+-    setPicked({ kind: "contact", row: { id: made.data.id, name, email: typed.email || null, phone: typed.phone, source: null, tags: [], ownerId: null } });
+-    return { ok: true, data: { id: made.data.id } };
++    setPicked({ kind: "contact", row: { id: saved.data.id, name, email: typed.email || null, phone: typed.phone, source: null, tags: [], ownerId: null } });
++    setMade(name); // shown, and locked, in the picker until the dialog closes (98-2 review M-1)
++    return { ok: true, data: { id: saved.data.id } };
+   }
+ 
+   const close = () => {
+@@ -65,6 +67,7 @@ export function NewDealDialog({ clientId, pipeline, fields }: { clientId: number
+             setDone("");
+             setPicked({ kind: "none" });
+             setPickError(null);
++            setMade(null);
+             setOpen(true);
+             queueMicrotask(() => {
+               dialog.current?.showModal();
+@@ -100,7 +103,7 @@ export function NewDealDialog({ clientId, pipeline, fields }: { clientId: number
+               create={{
+                 contactId: null,
+                 groups: [pipeline],
+-                picker: <ContactPicker clientId={clientId} none create error={pickError} onPick={(p) => (setPicked(p), setPickError(null))} />,
++                picker: <ContactPicker clientId={clientId} none create made={made} error={pickError} onPick={(p) => (setPicked(p), setPickError(null))} />,
+                 contact,
+                 onCreated: (name) => {
+                   close();
+diff --git a/src/components/opportunity-form.tsx b/src/components/opportunity-form.tsx
+index fd69ca47..f08166fe 100644
+--- a/src/components/opportunity-form.tsx
++++ b/src/components/opportunity-form.tsx
+@@ -63,6 +63,8 @@ export function OpportunityForm({ clientId, fields, create, edit }: Props) {
+       const stageId = Number(text("opp-stage"));
+       const group = create?.groups.find((g) => g.stages.some((s) => s.id === stageId));
+       if (!create || !group) return { ok: false, error: "Check the highlighted fields.", fieldErrors: { stage_id: "Choose a stage" } };
++      // the deal's own required words are checked before a new contact is made, so a slip never leaves a contact behind (98-2 review M-1)
++      if (create.contact && !name.trim()) return { ok: false, error: "Check the highlighted fields.", fieldErrors: { name: "Enter a name" } };
+       const chosen = create.contact ? await create.contact(data) : ({ ok: true, data: { id: create.contactId } } as const);
+       if (!chosen.ok) return chosen;
+       return createOpportunity({
+diff --git a/src/components/owner-form.tsx b/src/components/owner-form.tsx
+index 3e3bb58b..0468ce8b 100644
+--- a/src/components/owner-form.tsx
++++ b/src/components/owner-form.tsx
+@@ -1,7 +1,7 @@
+ "use client";
+ 
+ import { useRouter } from "next/navigation";
+-import { type FormEvent, useEffect, useRef, useState } from "react";
++import { type FormEvent, useEffect, useEffectEvent, useRef, useState } from "react";
+ import { FormError, SelectField } from "@/components/text-field";
+ import { useSubmit } from "@/components/use-submit";
+ import { updateContact } from "@/lib/actions/contacts";
+@@ -15,30 +15,44 @@ type Props = { clientId: number; record: { contactId: number } | { dealId: numbe
+ // Task 86: who owns a contact or a deal. The choices are the people who reach the client, and No owner. An owner who has since left the
+ // client is shown as such until someone else is chosen (saving them again would be refused).
+ // Task 98-2b/c: it saves when a choice is made, with no Save button; a short pause first, so arrowing through the list with the keyboard
+-// saves only where it stops. What was saved is said in the status line.
++// saves only where it stops. What was saved is said in the status line. A choice still waiting is saved at once when the list loses focus or
++// the page is left, and only the newest answer is shown (98-2 review M-3).
+ const PAUSE_MS = 600;
++const NONE = Symbol("nothing waiting");
+ export function OwnerForm({ clientId, record, owner, team }: Props) {
+   const router = useRouter();
+   const { formRef, error, fieldErrors, submit } = useSubmit();
+   const [status, setStatus] = useState("");
+   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+   const saved = useRef(owner);
+-  useEffect(() => () => clearTimeout(timer.current), []);
++  const waiting = useRef<string | null | typeof NONE>(NONE);
++  const latest = useRef(0);
++
+   const left = owner !== null && !team.some((m) => m.userId === owner);
+ 
+   async function save(chosen: string | null) {
++    waiting.current = NONE;
+     if (chosen === saved.current) return;
++    const ticket = ++latest.current;
+     const change = { client_id: clientId, owner_user_id: chosen };
+     const done = await submit(() =>
+       "contactId" in record ? updateContact({ ...change, id: record.contactId }) : updateOpportunity({ ...change, id: record.dealId }),
+     );
+-    if (done) {
++    if (done && ticket === latest.current) {
+       saved.current = chosen;
+       setStatus(chosen ? `Owner saved: ${team.find((m) => m.userId === chosen)?.email ?? ""}` : "Owner removed.");
+       router.refresh();
+     }
+   }
+ 
++  const flush = () => {
++    clearTimeout(timer.current);
++    if (waiting.current !== NONE) void save(waiting.current);
++  };
++  // the page is left with a choice still waiting: save it now (the request finishes on its own)
++  const leave = useEffectEvent(flush);
++  useEffect(() => () => leave(), []);
++
+   function onSubmit(event: FormEvent<HTMLFormElement>) {
+     event.preventDefault(); // Enter in the list saves at once
+     clearTimeout(timer.current);
+@@ -56,8 +70,10 @@ export function OwnerForm({ clientId, record, owner, team }: Props) {
+           const chosen = event.target.value || null;
+           setStatus("");
+           clearTimeout(timer.current);
+-          timer.current = setTimeout(() => void save(chosen), PAUSE_MS);
++          waiting.current = chosen;
++          timer.current = setTimeout(flush, PAUSE_MS);
+         }}
++        onBlur={flush}
+       >
+         <option value="">No owner</option>
+         {left && <option value={owner}>Someone no longer on this client</option>}
+diff --git a/src/components/top-bar.tsx b/src/components/top-bar.tsx
+index d18bbfc0..ff4e0cef 100644
+--- a/src/components/top-bar.tsx
++++ b/src/components/top-bar.tsx
+@@ -28,7 +28,7 @@ export function TopBar({ email, clients, offer, owner, tasks }: { email: string;
+   return (
+     <header className="flex min-h-16 shrink-0 items-center gap-2 border-b bg-card px-4 py-2 text-card-foreground md:h-16 md:gap-3 md:px-8 md:py-0">
+       <MobileNav clients={clients} offer={offer} owner={owner} tasks={tasks} email={email} wide={wide} />
+-      <BarTitle pathname={pathname} client={currentClient(pathname, clients)?.name} />
++      <BarTitle pathname={pathname} client={currentClient(pathname, clients)?.name} wide={wide} />
+       <CommandPalette clients={clients} offer={offer} owner={owner} />
+       <div className="flex shrink-0 items-center gap-1 md:ml-auto md:gap-2">
+         {demo && <StatusBadge status="Demo data" />}
+@@ -49,10 +49,11 @@ export function TopBar({ email, clients, offer, owner, tasks }: { email: string;
+ // so a phone says both where you are and which client the page acts on. On a client's Home (its h1 is a greeting) and on agency pages the
+ // client line alone shows, as before. The title is read from the page after each navigation and kept in step when the page changes it
+ // (a renamed deal); it is hidden from screen readers, which reach the h1 itself.
+-function BarTitle({ pathname, client }: { pathname: string; client: string | undefined }) {
++function BarTitle({ pathname, client, wide }: { pathname: string; client: string | undefined; wide: boolean }) {
+   const [title, setTitle] = useState<string | null>(null);
+   const home = /^\/clients\/\d+\/?$/.test(pathname);
+   useEffect(() => {
++    if (wide) return; // the line shows on a phone only, so a wide screen does not watch the page (98-2 review M-9)
+     const main = document.querySelector("main");
+     const read = () => setTitle(home ? null : (document.querySelector('[data-slot="page-header"] h1')?.textContent?.trim() || null));
+     read();
+@@ -60,7 +61,7 @@ function BarTitle({ pathname, client }: { pathname: string; client: string | und
+     const watch = new MutationObserver(read);
+     watch.observe(main, { childList: true, subtree: true, characterData: true });
+     return () => watch.disconnect();
+-  }, [pathname, home]);
++  }, [pathname, home, wide]);
+   const shown = title && title !== client ? title : null;
+   return (
+     <span className="flex min-w-0 flex-1 flex-col md:hidden">
+diff --git a/src/lib/actions/activities.ts b/src/lib/actions/activities.ts
+index ec7cab90..7c6d6029 100644
+--- a/src/lib/actions/activities.ts
++++ b/src/lib/actions/activities.ts
+@@ -13,7 +13,7 @@ const noteSchema = z
+   })
+   .check((ctx) => {
+     if (!ctx.value.contact_id && !ctx.value.opportunity_id) {
+-      ctx.issues.push({ code: "custom", message: "Choose a contact or opportunity", input: ctx.value, path: ["contact_id"] });
++      ctx.issues.push({ code: "custom", message: "Choose a contact or deal", input: ctx.value, path: ["contact_id"] });
+     }
+   });
+ 
+diff --git a/src/lib/actions/settings.ts b/src/lib/actions/settings.ts
+index e3e347ec..89966e3c 100644
+--- a/src/lib/actions/settings.ts
++++ b/src/lib/actions/settings.ts
+@@ -25,7 +25,7 @@ const hasOptions = (type: string) => type === "dropdown" || type === "multi-sele
+ const fieldSchema = z
+   .object({
+     client_id: recordId(),
+-    object: z.enum(["contact", "company", "opportunity"], { error: "Choose contact, company or opportunity" }),
++    object: z.enum(["contact", "company", "opportunity"], { error: "Choose contact, company or deal" }),
+     key,
+     label: requiredText("Enter a label"),
+     type: z.enum(["text", "number", "money", "date", "boolean", "dropdown", "multi-select", "phone", "email", "url"], {
+diff --git a/tests/e2e/clients-contacts.spec.ts b/tests/e2e/clients-contacts.spec.ts
+index d87dcff6..ad4c0392 100644
+--- a/tests/e2e/clients-contacts.spec.ts
++++ b/tests/e2e/clients-contacts.spec.ts
+@@ -117,9 +117,14 @@ test.describe.serial("clients and contacts", () => {
+     await open(page, contactsUrl);
+     await hydrated(page);
+     await expect(page.getByLabel("Tag", { exact: true }).locator("option", { hasText: "Maintenance member" })).toHaveCount(1); // a tag shows as words (S7)
++    await page.getByLabel("Tag", { exact: true }).focus();
+     await page.getByLabel("Tag", { exact: true }).selectOption("maintenance_member"); // applies at once (S6): no Apply button
+     await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
+     await expect(row).toBeVisible();
++    // 98-2 review I-2: the result is said in a status line the server fills; focus stays in the select
++    await expect(page.locator('[data-slot="filter-result"]')).toHaveText("1 contact matches: tag Maintenance member.");
++    await expect(page.locator('[data-slot="filter-result"]')).toHaveAttribute("role", "status");
++    await expect(page.getByLabel("Tag", { exact: true })).toBeFocused();
+     await expect(page).toHaveURL(/[?&]tag=maintenance_member/);
+     // a search inside the tag filter
+     await hydrated(page);
+diff --git a/tests/e2e/design.spec.ts b/tests/e2e/design.spec.ts
+index 74e3ec91..00f2d44d 100644
+--- a/tests/e2e/design.spec.ts
++++ b/tests/e2e/design.spec.ts
+@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, statSync } from "node:fs";
+ import { expect, test, type Locator, type Page } from "@playwright/test";
+ import { APP_URL } from "./app-url";
+ import { expectColor } from "./helpers/color";
+-import { createClientInUi, type Credentials, hydrated, loginWithMfa, script, signIn } from "./helpers";
++import { createClientInUi, type Credentials, hydrated, localQuery, loginWithMfa, script, signIn } from "./helpers";
+ import {
+   createClientAsAdmin, createMember, createMemberInEmptyAgency, deleteAgency, deleteClientsNamed, deleteUserByEmail, enrollTotp, seedDesignData,
+   seedImportedContact, seedLongContact, signedUp,
+@@ -754,7 +754,7 @@ test.describe.serial("design pass", () => {
+     await seedLongContact(clientA, email, source);
+     await page.setViewportSize({ width: 1024, height: 900 }); // the narrowest width at which the card clips instead of scrolling
+     await page.goto(`/clients/${clientA}/contacts`);
+-    await expect(page.getByRole("cell", { name: email })).toBeVisible();
++    await expect(page.getByRole("cell").filter({ hasText: email })).toBeVisible(); // its two parts, before and from the "@" (98-2 review I-1)
+     await expect(page.getByRole("cell", { name: source })).toBeVisible();
+     const fit = await page.getByRole("table", { name: "Contacts" }).evaluate((table) => {
+       const card = table.closest(".card")!;
+@@ -764,6 +764,28 @@ test.describe.serial("design pass", () => {
+     });
+     expect(fit.table).toBeLessThanOrEqual(fit.card);
+     expect(fit.lastRight).toBeLessThanOrEqual(fit.inner);
++
++    // 98-2 review I-1: at 1440 an address of up to 32 characters is never split inside a word (at most at its "@"), and "No owner" is
++    // one line
++    await seedLongContact(clientA, "hannah.nakamura.long@example.com", "Google Business Profile");
++    // many tags, as the demo's contacts have, so the Tags column wants the spare width
++    localQuery(`update public.contacts set tags = '{replacement_candidate,review_requested,repeat_customer,maintenance_member,financing_applicant}' where client_id = ${clientA} and email = 'hannah.nakamura.long@example.com' returning 1 as done`);
++    await page.setViewportSize({ width: 1440, height: 900 });
++    await page.goto(`/clients/${clientA}/contacts`);
++    const split = await page.getByRole("table", { name: "Contacts" }).evaluate((table) => {
++      const bad: string[] = [];
++      if (table.querySelectorAll('[data-slot="email-part"]').length === 0) bad.push("no email parts drawn");
++      for (const part of table.querySelectorAll<HTMLElement>('[data-slot="email-part"]')) {
++        const cell = part.closest("td")!;
++        if ((cell.textContent ?? "").length <= 32 && part.getClientRects().length !== 1) bad.push(cell.textContent ?? "");
++        const lines = Math.round(part.getBoundingClientRect().height / parseFloat(getComputedStyle(part).lineHeight));
++        if ((cell.textContent ?? "").length <= 32 && lines > 1) bad.push(cell.textContent ?? "");
++      }
++      for (const owner of table.querySelectorAll<HTMLElement>('[data-slot="no-owner"]'))
++        if (Math.round(owner.getBoundingClientRect().height / parseFloat(getComputedStyle(owner).lineHeight)) > 1) bad.push("No owner");
++      return bad;
++    });
++    expect(split).toEqual([]);
+   });
+ });
+ 
+diff --git a/tests/e2e/invoices.spec.ts b/tests/e2e/invoices.spec.ts
+index e4338921..42308eae 100644
+--- a/tests/e2e/invoices.spec.ts
++++ b/tests/e2e/invoices.spec.ts
+@@ -125,7 +125,7 @@ test.describe.serial("invoices", () => {
+     await row.getByRole("button", { name: `Send ${number}`, exact: true }).click();
+     await row.getByRole("button", { name: "Send", exact: true }).click();
+     await expect(invoices.getByText(`${number} was sent by email.`)).toBeFocused();
+-    await expectInvoiceRow(row, "Open", "$480.00");
++    await expectInvoiceRow(row, "Due", "$480.00");
+     await row.getByRole("button", { name: `Actions for ${number}` }).click();
+     await expect(page.getByRole("menuitem", { name: `Change ${number}` })).toHaveCount(0); // sent: no longer changed
+     await page.keyboard.press("Escape");
+@@ -180,7 +180,10 @@ test.describe.serial("invoices", () => {
+     await expect(filter.getByRole("button", { name: "Apply" })).toHaveCount(0);
+     await filter.getByLabel("Status").focus();
+     await filter.getByLabel("Status").selectOption({ label: "Overdue" });
+-    await expect(page.getByText("No invoices match these filters")).toBeVisible();
++    await expect(page.getByText("No invoices match these filters", { exact: true })).toBeVisible();
++    // 98-2 review I-2: the result is said in a status line the server fills, so a screen reader hears it
++    await expect(page.locator('[data-slot="filter-result"]')).toHaveText("No invoices match these filters.");
++    await expect(page.locator('[data-slot="filter-result"]')).toHaveAttribute("role", "status");
+     await expect(filter.getByLabel("Status")).toBeFocused(); // the form is not drawn again, so focus stays in the field
+     await filter.getByRole("button", { name: "Clear filters" }).click();
+     await expect(page).not.toHaveURL(/status=overdue/);
+@@ -188,6 +191,7 @@ test.describe.serial("invoices", () => {
+     await filter.getByLabel("Number or what it is for").fill("Boiler");
+     await expect(page).toHaveURL(/[?&]q=Boiler/);
+     await expect(list.getByRole("row").filter({ hasText: number })).toBeVisible();
++    await expect(page.locator('[data-slot="filter-result"]')).toHaveText("1 invoice matches these filters.");
+ 
+     const download = page.waitForEvent("download");
+     await page.getByRole("link", { name: "Export CSV" }).click();
+@@ -212,7 +216,7 @@ test.describe.serial("invoices", () => {
+     await menuAction(page, `Actions for ${copy}`, `Mark as sent: ${copy}`);
+     await expect(invoices.getByText(`${copy} is marked as sent. No message went to the customer.`)).toBeFocused();
+     const row = invoices.getByRole("listitem").filter({ hasText: copy }).first();
+-    await expectInvoiceRow(row, "Open", "$480.00");
++    await expectInvoiceRow(row, "Due", "$480.00");
+     expect(account.emails).toHaveLength(sent);
+     await menuAction(page, `Actions for ${copy}`, `Copy link to ${copy}`);
+     await expect(invoices.getByText(`${copy}: the customer's link is copied.`)).toBeVisible();
+@@ -321,7 +325,7 @@ test.describe.serial("invoices", () => {
+     const sent = (await notice.textContent())!.match(/ACME-\d{4}/)![0];
+     const row = invoicesOf(page).getByRole("listitem").filter({ hasText: sent }).first();
+     await expect(row).toContainText("Air filter and 1 more");
+-    await expectInvoiceRow(row, "Open", "$313.70");
++    await expectInvoiceRow(row, "Due", "$313.70");
+ 
+     const link = /https?:\/\/\S+\/i\/[A-Za-z0-9_-]{43}/.exec(account.emails.at(-1)!.text)![0];
+     const fresh = await browser.newContext();
+@@ -369,10 +373,10 @@ test.describe.serial("invoices", () => {
+     await expect(notice).toBeFocused();
+     const sent = (await notice.textContent())!.match(/ACME-\d{4}/)![0];
+     const row = invoicesOf(page).getByRole("listitem").filter({ hasText: `${sent} · Kitchen remodel` }).first();
+-    await expectInvoiceRow(row, "Open", "$3,000.00 · in 3 payments");
++    await expectInvoiceRow(row, "Due", "$3,000.00 · in 3 payments");
+     const payments = row.getByRole("list", { name: `The payments of ${sent}` });
+     await expect(payments.getByRole("listitem")).toHaveCount(3);
+-    await expect(payments.getByRole("listitem").first()).toContainText("Open · $900.00");
++    await expect(payments.getByRole("listitem").first()).toContainText("Due · $900.00"); // one word per state, as Payments says it (98-2 review I-4)
+     expect(account.emails.at(-1)!.text).toContain("$3,000.00 in 3 payments; the first, $900.00, is due");
+ 
+     const link = /https?:\/\/\S+\/i\/[A-Za-z0-9_-]{43}/.exec(account.emails.at(-1)!.text)![0];
+diff --git a/tests/e2e/navigation.spec.ts b/tests/e2e/navigation.spec.ts
+index a7eb2fa8..dbc1ffa8 100644
+--- a/tests/e2e/navigation.spec.ts
++++ b/tests/e2e/navigation.spec.ts
+@@ -349,9 +349,15 @@ test.describe.serial("find your way", () => {
+     await page.getByRole("button", { name: "New deal" }).click();
+     const dialog = page.getByRole("dialog", { name: "New deal" });
+     await expect(dialog.getByLabel("Find a contact")).toBeFocused();
++    await expect(dialog.getByRole("status").filter({ hasText: /shown\.$/ })).toBeVisible(); // the first contacts are in
++    await expect(dialog.getByRole("radio").nth(1)).toHaveAccessibleName("A new contact"); // beside No contact, at the top (98-2 review M-2)
+     await dialog.getByRole("radio", { name: "A new contact" }).check();
+     await dialog.getByLabel("First name").fill("Nadia");
+     await dialog.getByLabel("Last name").fill("Board");
++    // 98-2 review M-1: with no deal name, nothing is saved, not even the new contact
++    await dialog.getByRole("button", { name: "Add deal" }).click();
++    await expect(dialog.getByLabel("Deal name")).toHaveAttribute("aria-invalid", "true");
++    expect(localQuery<{ n: number }>(`select count(*)::int as n from public.contacts where client_id = ${clientId} and first_name = 'Nadia'`)[0]!.n).toBe(0);
+     await dialog.getByLabel("Deal name").fill("Board-made deal");
+     await axe(page);
+     await dialog.getByRole("button", { name: "Add deal" }).click();
+diff --git a/tests/e2e/payments.spec.ts b/tests/e2e/payments.spec.ts
+index a677a238..ed84be91 100644
+--- a/tests/e2e/payments.spec.ts
++++ b/tests/e2e/payments.spec.ts
+@@ -6,7 +6,7 @@ import { startGoogleMock } from "../integration/mocks/google";
+ import { type MockResendAccount, startResendMock } from "../integration/mocks/resend";
+ import { startStripeMock, type StripeMock } from "../integration/mocks/stripe";
+ import { ANET_MOCK_PORT, GOOGLE_MOCK_PORT, GOOGLE_TEST_CLIENT, RESEND_MOCK_PORT, STRIPE_MOCK_PORT, STRIPE_TEST } from "./app-url";
+-import { type Credentials, expectInvoiceRow, headerPanel, hydrated, loginWithMfa } from "./helpers";
++import { type Credentials, expectInvoiceRow, headerPanel, hydrated, loginWithMfa, menuAction } from "./helpers";
+ import {
+   addContact, connectGoogleWithToken, connectionOf, connectStripeAccount, createMember, createPackClient, dealStage, deleteClientsNamed, deleteUserByEmail, enrollTotp, paymentDefault,
+   seedInvoicedDeals, seedProviderInvoice, seedSigningSender, seedSubscription,
+@@ -67,7 +67,7 @@ test.describe.serial("payments", () => {
+     const invoices = page.getByRole("region", { name: "Invoices" });
+     const [number] = seeded.numbers;
+     await expect(invoices).toContainText(`${number} · Furnace repair`);
+-    await expectInvoiceRow(invoices.getByRole("listitem").filter({ hasText: number }).first(), "Open", "$1,250.00 · paid $0.00");
++    await expectInvoiceRow(invoices.getByRole("listitem").filter({ hasText: number }).first(), "Due", "$1,250.00 · paid $0.00"); // as Payments says it (98-2 review I-4)
+     const record = invoices.getByRole("button", { name: `Record a payment on ${number}` });
+     const amount = invoices.getByLabel("Amount paid", { exact: true });
+     // the form opens on the amount, and Cancel gives focus back to the button (WCAG 2.4.3)
+@@ -129,9 +129,10 @@ test.describe.serial("payments", () => {
+     // an owner can remove the cash payment recorded by mistake
+     await open(page, `/clients/${clientId}/opportunities/${seeded.deals[0]}`);
+     page.once("dialog", (dialog) => void dialog.accept());
+-    await page.getByRole("button", { name: `Remove the $1,250.00 payment on ${first}` }).click();
++    await expect(page.getByRole("button", { name: `Remove the $1,250.00 payment on ${first}` })).toHaveCount(0); // in the invoice's ⋮ (98-2 review M-7)
++    await menuAction(page, `Actions for ${first}`, `Remove the $1,250.00 payment on ${first}`);
+     await expect(page.getByText(`${first}: the $1,250.00 payment was removed.`)).toBeFocused(); // the button is gone (Task 24 review, EN160c)
+-    await expectInvoiceRow(page.getByRole("region", { name: "Invoices" }).getByRole("listitem").filter({ hasText: first }).first(), "Open", "$1,250.00 · paid $0.00");
++    await expectInvoiceRow(page.getByRole("region", { name: "Invoices" }).getByRole("listitem").filter({ hasText: first }).first(), "Due", "$1,250.00 · paid $0.00");
+     await expect(page.getByRole("region", { name: "History" })).toContainText("Payment removed: $1,250.00 (Manual), recorded by mistake");
+   });
+ 
+diff --git a/tests/e2e/pipelines-tasks.spec.ts b/tests/e2e/pipelines-tasks.spec.ts
+index 42e998c3..f4e36dc2 100644
+--- a/tests/e2e/pipelines-tasks.spec.ts
++++ b/tests/e2e/pipelines-tasks.spec.ts
+@@ -1,5 +1,5 @@
+ import { expect, type Locator, test, type Page } from "@playwright/test";
+-import { createClientInUi, type Credentials, headerPanel, hydrated, loginWithMfa, menuAction, script } from "./helpers";
++import { createClientInUi, type Credentials, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openMoveForm, script } from "./helpers";
+ import { createMember, deleteClientsNamed, deleteOpportunitiesNamed, deleteUserByEmail, signedUp } from "./users";
+ 
+ const memberEmail = "e2e-pipelines@example.com"; // this spec's own member, with its own TOTP factor
+@@ -98,6 +98,15 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
+     await expect(listed).toContainText("$4,500.00");
+     // a won stage is not offered for a new deal
+     await expect(page.getByLabel("Pipeline and stage").locator("option", { hasText: /^Sold$/ })).toHaveCount(0);
++    // 98-2 review I-3: from the last open stage the deal page offers no one-press "Move to Sold"; winning is a choice in ⋮
++    await listed.getByRole("link", { name: wonDeal }).click();
++    await expect(page.getByRole("heading", { level: 1, name: wonDeal })).toBeVisible();
++    await hydrated(page);
++    await expect(page.getByRole("button", { name: /^Move to Sold/ })).toHaveCount(0);
++    await expect(page.getByRole("button", { name: /^Move to / })).toHaveCount(0);
++    await expect(page.getByRole("region", { name: "Where this deal is" })).toContainText("Now: Financing Pending");
++    const offered = await (await openMoveForm(page)).getByLabel("Move to stage").locator("option").allTextContents();
++    expect(offered).toContain("Sold");
+   });
+ 
+   test("drags a deal to a won stage, and moves another with the keyboard", async ({ page }) => {
+@@ -271,7 +280,12 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
+     await expect(details.getByLabel("Owner", { exact: true })).toHaveValue(""); // No owner
+     await details.getByLabel("Owner", { exact: true }).selectOption({ label: memberEmail }); // saves when chosen (Task 98-2b): no Save button
+     await expect(details.getByRole("button", { name: "Save owner" })).toHaveCount(0);
+-    await expect(details.getByRole("status")).toHaveText(`Owner saved: ${memberEmail}`);
++    // 98-2 review M-3: leaving at once still saves it (the page's own back link, a client-side move)
++    await page.getByRole("link", { name: "Back to Contacts" }).click();
++    await expect(page.getByRole("heading", { level: 1, name: "Contacts" })).toBeVisible();
++    await expect.poll(() => localQuery<{ n: number }>(`select count(*)::int as n from public.contacts c join auth.users u on u.id = c.owner_user_id where u.email = '${memberEmail}' and c.first_name = 'Pat'`)[0]!.n).toBe(1);
++    await open(page, contactUrl);
++    await expect(details.getByLabel("Owner", { exact: true }).locator("option:checked")).toHaveText(memberEmail);
+     const timeline = page.getByRole("region", { name: "Activity" });
+     await expect(timeline).toContainText(`Owner changed to ${memberEmail}`);
+ 
+@@ -282,7 +296,7 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
+     await hydrated(page);
+     await page.getByLabel("Owner", { exact: true }).selectOption({ label: "No owner" }); // applies when chosen (Task 98-2a)
+     await expect(page).toHaveURL(/[?&]owner=none/);
+-    await expect(page.getByText("No contacts match these filters")).toBeVisible();
++    await expect(page.getByText("No contacts match these filters", { exact: true })).toBeVisible();
+     await page.getByLabel("Owner", { exact: true }).selectOption({ label: "Mine" });
+     await expect(page).toHaveURL(/[?&]owner=mine/);
+     await expect(page.getByRole("row", { name: /Pat/ })).toBeVisible();
+diff --git a/tests/unit/actions/activities.test.ts b/tests/unit/actions/activities.test.ts
+index 55d33b58..88bf9cb0 100644
+--- a/tests/unit/actions/activities.test.ts
++++ b/tests/unit/actions/activities.test.ts
+@@ -42,7 +42,7 @@ test("a note belongs to a contact or an opportunity, and has text", async () =>
+   expect(await addNote({ client_id: 7, body: " " })).toEqual({
+     ok: false,
+     error: "Check the highlighted fields.",
+-    fieldErrors: { body: "Enter a note", contact_id: "Choose a contact or opportunity" },
++    fieldErrors: { body: "Enter a note", contact_id: "Choose a contact or deal" },
+   });
+   expect(await addNote({ client_id: 7, contact_id: 5, body: " " })).toMatchObject({ ok: false, fieldErrors: { body: "Enter a note" } });
+   expect(await addNote({ client_id: 7, body: "x" })).toMatchObject({ ok: false, fieldErrors: { contact_id: expect.any(String) } });
