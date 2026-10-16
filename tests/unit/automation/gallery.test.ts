@@ -291,7 +291,7 @@ test("describeDefinition reads triggers and steps as sentences with no codes", (
     "A (50% of contacts): wait 1 day",
     "B (50% of contacts): go on",
     "Wait until the next Tuesday or Thursday at 9:00 AM (contact's time zone)",
-    "Wait until tags include paid, for up to 2 days",
+    'Wait until tags include "paid", for up to 2 days',
     "Go back to step 1 (Move the deal to a stage), at most 2 times",
     "End the workflow",
   ]);

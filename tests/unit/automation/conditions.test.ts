@@ -171,7 +171,7 @@ test("tags, lists and yes or no fields", () => {
   expect(matchesWhen(one({ field: "contact.tags", op: "neq", value: "vip" }), facts())).toBe(false);
   expect(matchesWhen(one({ field: "contact.tags", op: "neq", value: "hot" }), facts())).toBe(true);
   expect(matchesWhen(one({ field: "contact.tags", op: "neq", value: "hot" }), facts({ contact: { tags: [] } }))).toBe(true);
-  expect(describeWhen(one({ field: "contact.tags", op: "neq", value: "hot" }), label)).toBe("Tags do not include hot");
+  expect(describeWhen(one({ field: "contact.tags", op: "neq", value: "hot" }), label)).toBe('Tags do not include "hot"');
   // a list field holds the option (as the contact list reads it: one that lacks it, even an empty list, "is not" it)
   const colours = (value: unknown) => facts({ contact: { custom: { colours: value } } });
   expect(matchesWhen(one({ field: "contact.custom.colours", op: "eq", value: "red" }), colours(["red", "blue"]))).toBe(true);
@@ -187,7 +187,7 @@ test("tags, lists and yes or no fields", () => {
 });
 
 test("describeWhen reads the conditions as one sentence with no codes", () =>
-  expect(describeWhen(bigDealOrVip, label)).toBe("Deal value is at least $5,000.00, or tags include vip"));
+  expect(describeWhen(bigDealOrVip, label)).toBe('Deal value is at least $5,000.00, or tags include "vip"')); // Task 100c: a tag in quotes
 
 test("describeWhen words every operator, and names choices the way the owner sees them", () => {
   const words = (field: string, value: string) => (field === "run.trigger" && value === "t_form01" ? "New lead" : undefined);

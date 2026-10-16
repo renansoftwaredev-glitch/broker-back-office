@@ -733,7 +733,7 @@ test.describe.serial("workflows", () => {
     await expect(second.getByLabel("Compare condition 1").locator("option:checked")).toHaveText("includes");
     await expect(second.getByLabel("Compare condition 1").locator("option")).toHaveText(["includes", "does not include", "is empty", "is not empty"]);
     await second.getByLabel("Value of condition 1").fill("vip");
-    await expect(panel.getByText("Takes this path when: Deal value is at least $5,000.00, or tags include vip", { exact: true })).toBeVisible();
+    await expect(panel.getByText('Takes this path when: Deal value is at least $5,000.00, or tags include "vip"', { exact: true })).toBeVisible();
     // each path is a labelled lane on the flow, with the fixed path for every other run last (Task 95f)
     await expect(page.getByRole("group", { name: "Path 1, 0 steps" }).getByRole("list", { name: "Steps of Path 1" })).toBeVisible();
     await expect(page.getByRole("group", { name: "Everyone else, 0 steps" }).getByRole("list", { name: "Steps of Everyone else" })).toBeVisible();
@@ -743,7 +743,7 @@ test.describe.serial("workflows", () => {
     await page.reload();
     await hydrated(page);
     const again = await openCard(page, "Step 1: If/else");
-    await expect(again.getByText("Takes this path when: Deal value is at least $5,000.00, or tags include vip", { exact: true })).toBeVisible();
+    await expect(again.getByText('Takes this path when: Deal value is at least $5,000.00, or tags include "vip"', { exact: true })).toBeVisible();
     await expect(again.getByRole("group", { name: "Or all of these are true (set 2)" }).getByLabel("Value of condition 1")).toHaveValue("vip");
     const text = `${await card(page, "Step 1: If/else").innerText()} ${await again.innerText()}`.replace(/\{\{[^}]*\}\}/g, "");
     expect(text).not.toMatch(/[a-z]+_[a-z_]+|[a-z]+\.[a-z_]+|[A-Z]{2,}_[A-Z_]+/);
@@ -2105,7 +2105,7 @@ test.describe.serial("workflows", () => {
     await axe(page);
     // every preview open
     for (const preview of await page.getByRole("button", { name: /^Preview: / }).all()) await preview.click();
-    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(21); // a client on no pack: every pack's templates but the agency's billing one (95-3 review m7); Task 33 added the review reply; Task 35 the invoice reminders and the deposit; Task 36 the estimate follow-up; Task 37 the four subscription and failed-payment templates
+    await expect(page.getByRole("list", { name: /^Steps of / })).toHaveCount(32); // a client on no pack: every pack's templates but the agency's billing one (95-3 review m7); Task 33 added the review reply; Task 35 the invoice reminders and the deposit; Task 36 the estimate follow-up; Task 37 the four subscription and failed-payment templates; Task 100 the yearly renewal notice, the reply alert and the nine section-5 templates
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await axe(page);
     codeFree(await page.locator("main").innerText());

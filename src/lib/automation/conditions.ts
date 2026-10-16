@@ -474,12 +474,14 @@ function sentence(c: Condition, label: (field: string) => string, words?: (field
       return `${name} within the last ${days}`;
     default: {
       const verb = many ? { eq: "include", contains: "include", neq: "do not include", gte: "include", lte: "include" }[c.op] : opWords(c.op, field?.type);
-      return `${name} ${verb} ${valueWords(c, field?.type, words)}`;
+      // a tag in quotes, as typed (Task 100c), as "Add the tag" and the tag triggers say it
+      const value = valueWords(c, field?.type, words);
+      return `${name} ${verb} ${many ? `"${value}"` : value}`;
     }
   }
 }
 
-/** The conditions as one sentence: sets joined by ", or ", conditions by " and " ("Deal value is at least $5,000.00, or tags include vip").
+/** The conditions as one sentence: sets joined by ", or ", conditions by " and " ("Deal value is at least $5,000.00, or tags include "vip"").
  *  `label` names a field; `words`, when it knows one, names a value (a stage, a trigger, a custom field's money or yes/no). */
 export function describeWhen(when: BranchWhen, label: (field: string) => string, words?: (field: string, value: string) => string | undefined): string {
   const sets = when.any.map((set) => (set.all.length ? set.all.map((c) => sentence(c, label, words)).join(" and ") : "always"));

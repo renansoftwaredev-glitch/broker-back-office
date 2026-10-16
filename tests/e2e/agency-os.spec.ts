@@ -65,7 +65,9 @@ test.describe.serial("agency os", () => {
       await expect(rowOf(name).getByRole("cell").nth(1)).toHaveText("OffVersion 1");
     }
     // the setup column (Task 95b: status, runs, setup, switch, menu)
-    for (const name of ["Sales stage checklists", "Onboarding stage checklists", "Contract signed: deal won"]) await expect(rowOf(name).getByRole("cell").nth(3)).toHaveText("Ready");
+    for (const name of ["Sales stage checklists", "Onboarding stage checklists"]) await expect(rowOf(name).getByRole("cell").nth(3)).toHaveText("Ready");
+    // Task 100c: a signed contract also emails the client a welcome with the kickoff booking link, so it needs an email sender and that link
+    await expect(rowOf("Contract signed: deal won").getByRole("cell").nth(3)).toHaveText("2 to set up for Contract signed: deal won");
   });
 
   test("the checklist button adds the stage's tasks once", async ({ page }) => {
