@@ -1126,7 +1126,9 @@ test.describe.serial("workflows", () => {
     await open(page, `/clients/${clientId}/workflows`);
     await newWorkflow(page, "Phone welcome");
     await page.setViewportSize({ width: 375, height: 812 });
-    // the step picker that opened beside the flow is a sheet now; Escape closes it
+    // the step picker that opened beside the flow is a sheet now; Escape closes it. C96: the sheet opens a moment after the resize (the
+    // width's change event, then an effect); Escape pressed before that was lost, and the sheet then stayed open.
+    await expect(page.getByRole("dialog", { name: "Add a step" })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toHaveCount(0);
     // loaded on a phone, the empty workflow never opens the picker's sheet by itself (95-3 review m5)
@@ -1500,7 +1502,8 @@ test.describe.serial("workflows", () => {
     await expect(page.getByRole("heading", { name: "All workflows", level: 2 })).toBeVisible();
     await page.getByRole("button", { name: "Actions for Review ask" }).focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("menuitem", { name: "Move to…" })).toBeVisible();
+    // C76: a menu opened by keyboard moves focus to its first item a moment after it shows; End pressed before that went to the ⋮ button
+    await expect(page.getByRole("menuitem", { name: "Run log" })).toBeFocused();
     await page.keyboard.press("End"); // Move to… is the last item: Review ask is on, so it has no Delete
     await expect(page.getByRole("menuitem", { name: "Move to…" })).toBeFocused();
     await page.keyboard.press("Enter");
