@@ -342,6 +342,9 @@ test.describe.serial("invoices", () => {
     } finally {
       await fresh.close();
     }
+    // Task 92-5 (C92): Settings counts the coupon's use in the database (coupon_uses)
+    await open(page, `/clients/${clientId}/settings/payments`);
+    await expect(page.getByRole("region", { name: "Coupons" }).getByRole("listitem").filter({ hasText: "SAVE5" })).toContainText("Used 1");
   });
 
   // Task 35, the usability acceptance: one form splits the invoice into a 30% deposit and two payments, and shows the three amounts and

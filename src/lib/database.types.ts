@@ -3274,6 +3274,11 @@ isOneToOne: false
 "coupon_redeem":
 { Args: { "p_contact_id": number,"p_coupon_id": number,"p_invoice_id": number }; Returns: boolean
                            },
+"coupon_uses":
+{ Args: { "p_client_id": number }; Returns: {
+              "coupon_id": number,"used": number
+            }[]
+                           },
 "create_client_with_pack":
 { Args: { "p_agency_id": number,"p_location": Json,"p_name": string,"p_pack_key": string,"p_pack_version": number,"p_timezone": string }; Returns: number
                            },

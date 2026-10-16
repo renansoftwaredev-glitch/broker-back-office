@@ -20,7 +20,7 @@ export default async function PaymentSettingsPage({ params }: PageProps<"/client
   const [client, powers] = await Promise.all([getClient(clientId), getClientPowers(clientId)]);
   if (!powers.admin) notFound();
   const supabase = await createServerSupabase();
-  const [settings, live, location, coupons, items] = await Promise.all([
+  const [settings, live, location, coupons, uses, items] = await Promise.all([
     supabase
       .from("payment_settings")
       .select("default_provider, invoice_prefix, invoice_due_days, invoice_title, invoice_terms, business_name, business_address, business_phone, logo_url, tax_rates, late_fee, estimate_prefix, estimate_expiry_days, deposit_percent_bp, deposit_state")
@@ -30,15 +30,17 @@ export default async function PaymentSettingsPage({ params }: PageProps<"/client
     supabase.from("locations").select("address, phone").eq("client_id", clientId).order("id").limit(1).maybeSingle(),
     supabase
       .from("coupons")
-      .select("id, code, kind, value, active, max_redemptions, limit_per_contact, starts_on, ends_on, duration, duration_months, coupon_redemptions(invoices(status))")
+      .select("id, code, kind, value, active, max_redemptions, limit_per_contact, starts_on, ends_on, duration, duration_months")
       .eq("client_id", clientId)
       .order("active", { ascending: false })
       .order("code"),
+    supabase.rpc("coupon_uses", { p_client_id: clientId }), // Task 92-5 (C92): counted in the database, as the limit counts them
     supabase.from("invoice_items").select("id, name, unit_cents, taxable").eq("client_id", clientId).order("name"),
   ]);
   const stored = row(settings, "load the payment settings");
   const saved = stored?.default_provider ?? "manual";
   const first = row(location, "load the location");
+  const used = new Map(rows(uses, "load the coupon uses").map((u) => [u.coupon_id, u.used]));
   const options = paymentProvidersFor(client.pack_key, rows(live, "load the connections").map((c) => c.provider));
   return (
     <div className="flex flex-col gap-6">
@@ -71,11 +73,11 @@ export default async function PaymentSettingsPage({ params }: PageProps<"/client
         <LateFeeCard clientId={clientId} policy={(stored?.late_fee ?? null) as LateFeePolicy | null} />
         <CouponsCard
           clientId={clientId}
-          coupons={rows(coupons, "load the coupons").map(({ coupon_redemptions, kind, duration, ...c }) => ({
+          coupons={rows(coupons, "load the coupons").map(({ kind, duration, ...c }) => ({
             ...c,
             kind: kind as "percent" | "fixed",
             duration: duration as "once" | "forever" | "months",
-            used: coupon_redemptions.filter((use) => !["void", "declined", "expired"].includes(use.invoices?.status ?? "")).length, // as the limit counts (review M-2; Task 36 review I-3)
+            used: used.get(c.id) ?? 0,
           }))}
         />
         <SavedItemsCard clientId={clientId} items={rows(items, "load the saved items")} />
