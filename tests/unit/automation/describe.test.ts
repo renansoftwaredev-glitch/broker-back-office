@@ -100,6 +100,8 @@ const NOT_REASONS: Record<string, string> = {
   // Task 48 fix round 1 (I2): the daily check's connection codes; the Calendly card words them (CALENDLY_INVALID_WORDS) and no step waits on Calendly
   CALENDLY_WEBHOOK_DISABLED: "connections.last_error_code from calendlyWebhookPoll; never a run's reason",
   CALENDLY_TOKEN_REVOKED: "as above",
+  // Task 92-4 (C03): Authorize.net's daily check, on a connection that stays connected; its card words it (ANET_WEBHOOK_INACTIVE_WORDS)
+  ANET_WEBHOOK_INACTIVE: "connections.last_error_code from anetPoll; never a run's reason",
   // Task 69: the invite callback's log codes (src/lib/connectors/invites.ts); the client sees "could not be connected", never a run's reason
   GOOGLE_SCOPES_REFUSED: "the invite callback's log code",
   GOOGLE_NOT_SAVED: "as above",
