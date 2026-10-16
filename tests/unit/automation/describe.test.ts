@@ -106,6 +106,8 @@ const NOT_REASONS: Record<string, string> = {
   GOOGLE_SCOPES_REFUSED: "the invite callback's log code",
   GOOGLE_NOT_SAVED: "as above",
   STRIPE_NOT_ALLOWED: "as above",
+  // Task 92 C02: the end of DB_UNKNOWN, a database error with no code; reasonText words it "something went wrong"
+  UNKNOWN: "the end of DB_UNKNOWN (failureCode, gbp's location note)",
   // Task 47: Google Ads' column ids in the preset's sample lead (user_column_data); never a run's reason
   FULL_NAME: "a Google Ads column id",
   EMAIL: "as above",

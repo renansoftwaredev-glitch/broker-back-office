@@ -118,6 +118,7 @@ test("a poll saves its outcome through the scoped client of its connection's cli
   // the repeating invoices', Task 35)
   expect([...new Set(rpcs.map((r) => r.name))].sort()).toEqual([
     "engine_claim", "engine_claim_client_messages", "engine_claim_polls", "engine_fire_schedules", "engine_match_round", "engine_poll_done", "invoice_send_claim", "signing_bulk_claim", "signing_due_reminders",
+    "signing_held_due",
   ]);
 });
 
@@ -145,4 +146,9 @@ test("the signing reminders claimed fit the tick's budget", async () => {
   const full = fakeAdmin();
   await runEngine({ admin: full.admin, budgetMs: 35_000, log: quiet });
   expect(full.rpcs.find((r) => r.name === "signing_due_reminders")!.args.p_limit).toBe(20);
+  // Task 92 C118: the held signed-copy and cancelled emails too
+  const held = short.rpcs.find((r) => r.name === "signing_held_due")!.args.p_limit as number;
+  expect(held).toBeGreaterThan(0);
+  expect(held).toBeLessThanOrEqual(3);
+  expect(full.rpcs.find((r) => r.name === "signing_held_due")!.args.p_limit).toBe(20);
 });
