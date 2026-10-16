@@ -237,8 +237,8 @@ const oneLine = (c: number, ana: number, code: string): InvoiceDraftInput => ({
   due_on: "",
   title: "Invoice",
 });
-async function couponOf(c: number, code: string) {
-  const made = await saveCoupon({ client_id: c, code, kind: "fixed", value: "5", max_redemptions: "", limit_per_contact: "", starts_on: "", ends_on: "" });
+async function couponOf(c: number, code: string, max = "") {
+  const made = await saveCoupon({ client_id: c, code, kind: "fixed", value: "5", max_redemptions: max, limit_per_contact: "", starts_on: "", ends_on: "" });
   if (!made.ok) throw new Error(made.error);
   return made.data.id;
 }
@@ -274,19 +274,21 @@ test("a draft another tab started at the provider while its coupon is being used
   expect(await usesOf(tried)).toEqual([]);
 });
 
-// review M-4: the answer is lost and the check for the use fails too: said in words, never dropped silently; saving again puts it on
-test("a lost answer whose check also fails is said in words; saving again puts the coupon on, used once", async () => {
+// review M-4, fix round 2 (re-review R-4): the answer is lost and the check for the use fails too. The coupon is left off and the draft's id
+// comes back (couponDropped), so the editor's next Save changes that same draft: no second draft holds the coupon's only use
+test("a lost answer whose check also fails leaves the coupon off on the same draft; saving it again puts the coupon on, used once", async () => {
   const c = await client("Coupon unchecked");
   const ana = await contact(c);
   as(owner);
-  const once = await couponOf(c, "CHECK5");
+  const once = await couponOf(c, "CHECK5", "1");
   redeemThen(() => LOST, true);
-  expect(await saveInvoiceDraft(oneLine(c, ana, "CHECK5"))).toEqual({ ok: false, error: "Could not put the coupon on the invoice. Please try again." });
-  const draft = ok(await admin.from("invoices").select("id, coupon_id").eq("client_id", c).single(), "read the draft");
-  expect(draft.coupon_id).toBeNull();
+  const first = await saveInvoiceDraft(oneLine(c, ana, "CHECK5"));
+  expect(first).toMatchObject({ ok: true, data: { total_cents: 30_000, couponDropped: true } });
+  if (!first.ok) return;
   as(owner);
-  expect(await saveInvoiceDraft({ ...oneLine(c, ana, "CHECK5"), invoice_id: draft.id })).toMatchObject({ ok: true, data: { total_cents: 29_500, couponDropped: false } });
-  expect(await usesOf(once)).toEqual([{ invoice_id: draft.id }]);
+  expect(await saveInvoiceDraft({ ...oneLine(c, ana, "CHECK5"), invoice_id: first.data.id })).toMatchObject({ ok: true, data: { id: first.data.id, total_cents: 29_500, couponDropped: false } });
+  expect(ok(await admin.from("invoices").select("id, coupon_id").eq("client_id", c), "read the invoices")).toEqual([{ id: first.data.id, coupon_id: once }]);
+  expect(await usesOf(once)).toEqual([{ invoice_id: first.data.id }]);
 });
 
 test("a coupon taken off a draft frees its use; off, a coupon is refused; staff cannot make one; an unknown tax rate is refused", async () => {

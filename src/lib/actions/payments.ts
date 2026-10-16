@@ -573,12 +573,13 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
       } catch {
         console.error("invoice: coupon not used", { code: "UNREACHABLE", clientId: data.client_id });
       }
-      // Task 92-5 (C91): an answer lost after the use was recorded: the use is found, so the coupon goes on. Fix round 1 (M-4): a failed
-      // check is said in words, never a silent drop (saving again finds the use and keeps it)
+      // Task 92-5 (C91): an answer lost after the use was recorded: the use is found, so the coupon goes on. Fix round 2 (re-review R-4): a
+      // failed check leaves the coupon off (couponDropped, which the editor says) and returns the draft's id, so the next Save changes this
+      // same draft and finds the use; a send frees a use the draft does not carry (claimDraft)
       if (!used) {
         const { data: use, error } = await supabase.from("coupon_redemptions").select("id").eq("invoice_id", id).eq("coupon_id", coupon.id).maybeSingle();
-        if (error) throw dbFailure(error, "put the coupon on the invoice");
-        used = !!use;
+        if (error) console.error("invoice: coupon use not checked", { code: error.code, clientId: data.client_id });
+        used = !error && !!use;
       }
       if (used) {
         money = moneyColumns(lines, data.discount, coupon, rates, data.tax_inclusive);
