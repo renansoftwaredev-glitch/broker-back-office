@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { expectColor } from "./helpers/color";
 import { createClientInUi, type Credentials, headerPanel, hydrated, loginWithMfa, menuAction, script } from "./helpers";
-import { deleteClientsNamed, deleteUserByEmail, signedUp } from "./users";
+import { deleteClientsNamed, deleteUserByEmail, seedInboundText, signedUp } from "./users";
 
 const memberEmail = "e2e-clients@example.com"; // this spec's own member, with its own TOTP factor
 const clientName = `E2E HVAC ${Date.now()}`;
@@ -186,6 +186,22 @@ test.describe.serial("clients and contacts", () => {
     await page.getByLabel("Status", { exact: true }).selectOption("granted");
     await page.getByRole("button", { name: "Record consent" }).click();
     await expect(page.getByRole("list", { name: "Consent in force" })).toContainText("Granted"); // Task 98-2b: in the Contact rules card
+  });
+
+  // Task 102: a customer's text, stored as the inbound route stores it, is on the timeline as received; a STOP shows as it came
+  test("a customer's text reply shows on the timeline as received", async ({ page }) => {
+    await open(page, contactsUrl);
+    await page.getByRole("link", { name: contactName }).click();
+    await expect(page.getByRole("heading", { name: contactName })).toBeVisible();
+    const [, clientId, contactId] = /\/clients\/(\d+)\/contacts\/(\d+)/.exec(page.url())!;
+    await seedInboundText(Number(clientId), Number(contactId), "Yes, Tuesday works");
+    await seedInboundText(Number(clientId), Number(contactId), "STOP");
+    await page.reload();
+    const timeline = page.getByRole("region", { name: "Activity" });
+    const reply = timeline.getByRole("listitem").filter({ hasText: "Yes, Tuesday works · Received" });
+    await expect(reply).toContainText("Text message, ");
+    await expect(reply.locator("time")).toBeVisible();
+    await expect(timeline.getByRole("listitem").filter({ hasText: "STOP · Received" })).toHaveCount(1);
   });
 
   test("deleting a contact asks first, then removes it", async ({ page }) => {

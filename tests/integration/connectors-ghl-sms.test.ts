@@ -273,6 +273,11 @@ test("an inbound STOP read by the GHL poll suppresses the number and blocks the 
   await pollNow(c.id);
   await tick();
   expect((await messagesOf(c.id)).filter((m) => m.direction === "in")).toHaveLength(1);
+  // Task 102: the STOP is one line on the contact's timeline, as an outbound text's ({"message_id": n}); the second read adds none
+  const [stop] = ok(await admin.from("messages").select("id").eq("client_id", c.id).eq("direction", "in"), "read the text");
+  expect(ok(await admin.from("activities").select("contact_id, type, body").eq("client_id", c.id), "read the timeline")).toEqual([
+    { contact_id: contactId, type: "sms", body: { message_id: stop!.id } },
+  ]);
 });
 
 test("a reply read by the GHL poll ends a run set to stop on reply", async () => {

@@ -1443,6 +1443,14 @@ export async function seedVoicemail(clientId: number, recordingSid: string, seco
   return { contactId: contact.id, callId };
 }
 
+// ---- texts (Task 102)
+
+// A customer's text to the client, stored as the inbound route stores it (service role); the database writes its timeline line.
+export async function seedInboundText(clientId: number, contactId: number, body: string): Promise<void> {
+  const text = { client_id: clientId, contact_id: contactId, channel: "sms", direction: "in", status: "received", provider: "twilio", provider_id: `SM${randomBytes(16).toString("hex")}`, body };
+  must(await adminClient().from("messages").insert(text).select("id"), "store the text");
+}
+
 // ---- payments (engine Task 24)
 
 // One contact with two deals in the client's first pipeline (its first stage), and one open manual invoice on each deal, made as server

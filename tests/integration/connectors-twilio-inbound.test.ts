@@ -82,6 +82,13 @@ const due = async (workflowId: number) =>
   ok(await admin.from("enrollments").update({ next_run_at: new Date(Date.now() - 1_000).toISOString() }).eq("workflow_id", workflowId).select("id"), "make the run due");
 const messages = async (clientId: number) =>
   ok(await admin.from("messages").select("contact_id, direction, status, provider, provider_id, purpose, body").eq("client_id", clientId).order("id"), "read messages");
+// Task 102: each inbound text's one line on the contact's timeline, as an outbound one is written ({"message_id": n})
+async function expectTimelineLines(clientId: number, count: number) {
+  const texts = ok(await admin.from("messages").select("id, contact_id").eq("client_id", clientId).eq("direction", "in").order("id"), "read the texts");
+  const lines = ok(await admin.from("activities").select("contact_id, body").eq("client_id", clientId).eq("type", "sms").order("id"), "read the timeline");
+  expect(texts).toHaveLength(count);
+  expect(lines).toEqual(texts.map((t) => ({ contact_id: t.contact_id, body: { message_id: t.id } })));
+}
 const consents = async (contactId: number) =>
   ok(await admin.from("consents").select("purpose, status, source, evidence").eq("contact_id", contactId).order("id"), "read consents");
 
@@ -176,6 +183,7 @@ test("STOP blocks a queued SMS", async () => {
   expect(c.account.messages).toEqual([]); // nothing sent, no confirmation either (Twilio answered STOP)
   // the STOP itself is on the contact's timeline, with no event for workflows
   expect(await messages(c.clientId)).toEqual([{ contact_id: contactId, direction: "in", status: "received", provider: "twilio", provider_id: expect.stringMatching(/^SM/), purpose: null, body: "STOP" }]);
+  await expectTimelineLines(c.clientId, 1); // staff see the opt-out as it came (Task 102)
   expect(fx.automationEvents({ id: c.clientId }, "message.replied")).toBe(0);
 });
 
@@ -247,6 +255,7 @@ test("a text from an unknown number creates a contact and a reply event", async 
   expect(fx.automationEventRows({ id: c.clientId }).filter((e) => e.kind === "message.replied")).toEqual([
     { kind: "message.replied", source: "twilio", external_id: messageSid, payload: { match: { channel: "sms" } } },
   ]);
+  await expectTimelineLines(c.clientId, 1); // the reply is on the new lead's timeline (Task 102)
   expect(await consents(made[0]!.id)).toEqual([]); // texting a business grants nothing
   expect(c.account.messages).toEqual([]);
 });
@@ -312,6 +321,7 @@ test("the same inbound message twice is handled once", async () => {
   await expectTwiml(inbound(c, "please stop texting", { messageSid: optOut }));
   await expectTwiml(inbound(c, "please stop texting", { messageSid: optOut }));
   expect((await messages(c.clientId)).map((m) => m.direction)).toEqual(["in", "in", "out"]);
+  await expectTimelineLines(c.clientId, 2); // one line a text, none for a repeat or the confirmation (Task 102)
   expect(fx.automationEvents({ id: c.clientId }, "message.replied")).toBe(1);
   expect(c.account.messages).toHaveLength(1); // one confirmation
 });
