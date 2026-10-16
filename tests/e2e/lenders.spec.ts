@@ -51,16 +51,38 @@ test.describe.serial("lender screens", () => {
 
     const table = page.getByRole("table", { name: "Lenders" });
     const cells = (name: string) => table.getByRole("row").filter({ has: page.getByRole("rowheader", { name }) }).getByRole("cell");
+    // Task 98-3b: tabs by status, each with its count; Working with (active and applying) opens first
+    const views = page.getByRole("navigation", { name: "Lender views" });
+    await expect(views.getByRole("link")).toHaveText(["Working with 1", "Not applied 0", "Paused 1"]);
+    await expect(views.getByRole("link", { name: /^Working with/ })).toHaveAttribute("aria-current", "page");
     await expect(cells("Example Capital (Demo)")).toHaveText(["Merchant cash advance providers", "Active", "Lender portal", "24 hours", "Yes"]);
-    await expect(cells("Sample Funding (Demo)")).toHaveText(["Term loan lenders", "Paused: left out of matching; open files continue", "not stated", "not stated", "No"]);
+    await expect(table.getByRole("rowheader", { name: "Sample Funding (Demo)" })).toHaveCount(0);
     await axe(page);
+    await views.getByRole("link", { name: /^Paused/ }).click();
+    await expect(cells("Sample Funding (Demo)")).toHaveText(["Term loan lenders", "Paused: left out of matching; open files continue", "not stated", "not stated", "No"]);
+    await hydrated(page);
 
-    await page.getByRole("button", { name: "Load the programs from the research" }).click();
+    await page.getByRole("button", { name: "Load the programs from the research" }).click(); // a secondary action in the header
     await expect(page.getByRole("status").filter({ hasText: "19 added; 0 already loaded, left as they are." })).toBeVisible();
+    await expect(views.getByRole("link")).toHaveText(["Working with 1", "Not applied 17", "Paused 1"]);
+    await views.getByRole("link", { name: /^Not applied/ }).click();
     await expect(cells("Fora Financial")).toHaveText(["Merchant cash advance providers", "Not applied yet — see how to join", "not stated", "not stated", "No"]);
     await expect(cells("Lendflow").first()).toHaveText("Lending marketplaces (they pass your file to many lenders)");
+    await hydrated(page);
     await page.getByRole("button", { name: "Load the programs from the research" }).click();
     await expect(page.getByRole("status").filter({ hasText: "0 added; 19 already loaded, left as they are." })).toBeVisible();
+    // the search applies as you type; the tabs count the matches
+    await page.getByLabel("Search lenders by name").fill("fora");
+    await expect(table.getByRole("rowheader")).toHaveText(["Fora Financial"]);
+    await expect(views.getByRole("link")).toHaveText(["Working with 0", "Not applied 1", "Paused 0"]);
+    await expect(page.getByLabel("Search lenders by name")).toBeFocused();
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await expect(table.getByRole("rowheader")).toHaveCount(17); // 19 programs from 17 lenders
+    // Add a lender opens its form under the header, never always open
+    await expect(page.getByLabel("Lender name")).toHaveCount(0);
+    await page.getByRole("button", { name: "Add a lender" }).click();
+    await expect(page.getByRole("region", { name: "Add a lender" }).getByLabel("Lender name")).toBeFocused();
+    await axe(page);
     // words, never codes
     const text = await table.innerText();
     for (const code of ["mca", "revenue_based", "bank_sba", "card_issuer", "prospect", "offboarded", "online_application"]) expect(text).not.toContain(code);
@@ -193,9 +215,13 @@ test.describe.serial("lender screens", () => {
 
     await page.context().clearCookies();
     await loginWithMfa(page, owner);
-    await open(page, `/clients/${clientId}/funding/lenders`);
+    await open(page, `/clients/${clientId}/funding/lenders?show=paused`);
     const row = page.getByRole("table", { name: "Lenders" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Example Capital (Demo)" }) });
     await expect(row.getByRole("cell").nth(1)).toHaveText("Paused: left out of matching; open files continue");
+    // an offboarded lender is out of the tabs, under ⋮ Show offboarded (Task 98-3b, carry 3)
+    await page.getByRole("button", { name: "More lender views" }).click();
+    await page.getByRole("menuitem", { name: "Show offboarded (1)" }).click();
+    await expect(page).toHaveURL(/show=offboarded/);
     const sample = page.getByRole("table", { name: "Lenders" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Sample Funding (Demo)" }) });
     await expect(sample.getByRole("cell").nth(1)).toHaveText("Offboarded: records kept");
     await open(page, `/agency/audit?client=${clientId}`);
@@ -256,7 +282,7 @@ test.describe.serial("lender screens", () => {
     await expect(gaps).toHaveText(["needs $500,000 a month; you funded $120,000 in the last 30 days"]);
 
     // carry 12: "see how to join" leads to the lender's program card on the hub
-    await open(page, `/clients/${clientId}/funding/lenders`);
+    await open(page, `/clients/${clientId}/funding/lenders?show=not-applied`);
     const row = page.getByRole("table", { name: "Lenders" }).getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Kapitus" }) });
     await expect(row.getByRole("link", { name: "see how to join" })).toHaveAttribute("href", `/clients/${clientId}/funding/programs#program-kapitus_referral_partner`);
 

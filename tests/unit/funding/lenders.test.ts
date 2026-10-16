@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { LENDER_CLASS_LABELS, LENDER_CLASS_WORDS } from "@/lib/funding/authorizations";
+import { LENDER_TABS, lenderStatusWords, lenderTab } from "@/lib/funding/lenders";
 
 // FR36, FR37: lenders.class (Task 18's migration) holds codes; staff and clients only ever read their labels, the lender words of the
 // document link.
@@ -35,4 +36,16 @@ test("the database says each lender class in LENDER_CLASS_LABELS's words, for al
   const pairs = Object.fromEntries([...classWords.matchAll(/when '([a-z_]+)' then '((?:[^']|'')*)'/g)].map((m) => [m[1], (m[2] ?? "").replace(/''/g, "'")]));
   expect(pairs).toEqual(LENDER_CLASS_LABELS);
   expect(Object.keys(pairs)).toHaveLength(8);
+});
+
+// Task 98-3b (carry 3): the Lenders tabs group the status words: Working with is active and applying, Not applied is prospect, Paused is
+// paused; offboarded lenders are kept out of the tabs (under ⋮ Show offboarded). The status words themselves do not change.
+test("lenderTab puts each status in its tab, and the tabs keep their words", () => {
+  expect(LENDER_TABS.map((t) => t.words)).toEqual(["Working with", "Not applied", "Paused"]);
+  expect((["active", "applying", "prospect", "paused", "offboarded"] as const).map(lenderTab)).toEqual(["working", "working", "not-applied", "paused", "offboarded"]);
+  expect([lenderStatusWords("prospect", false), lenderStatusWords("paused", true), lenderStatusWords("offboarded", true)]).toEqual([
+    "Not applied yet — see how to join",
+    "Paused: left out of matching; open files continue",
+    "Offboarded: records kept",
+  ]);
 });

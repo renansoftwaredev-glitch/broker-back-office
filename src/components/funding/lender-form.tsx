@@ -1,11 +1,14 @@
 "use client";
 
-import { Archive, CircleCheck, CircleDashed, CirclePause, Hourglass, type LucideIcon } from "lucide-react";
+import { Archive, CircleCheck, CircleDashed, CirclePause, Download, Hourglass, type LucideIcon, Plus } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
+import { RecordHeader } from "@/components/record-header";
 import { FormError, SelectField, TextAreaField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
+import { DataList } from "@/components/ui/data-list";
 import { useSubmit } from "@/components/use-submit";
 import { type LenderInput, loadLenderDirectory, saveLender, setLenderStatus } from "@/lib/actions/lenders";
 import { LENDER_CLASS_LABELS } from "@/lib/funding/authorizations";
@@ -33,7 +36,8 @@ export function LenderStatusText({ status, hasActiveAgreement, joinHref }: { sta
       {joinHref && words.endsWith(JOIN) ? (
         <span>
           {words.slice(0, -JOIN.length)}
-          <AppLink href={joinHref}>{JOIN}</AppLink>
+          {/* above a list row's stretched name link (Task 98-3b), so it stays its own link */}
+          <AppLink href={joinHref} className="relative">{JOIN}</AppLink>
         </span>
       ) : (
         words
@@ -42,48 +46,66 @@ export function LenderStatusText({ status, hasActiveAgreement, joinHref }: { sta
   );
 }
 
-// The client's lenders: name, kind, status, channel, turn time and whether an agreement is active.
+// The client's lenders (Task 98-3b, audit S1): a data list, a table on a wide screen and stacked rows on a phone (the name, the kind, then the
+// status). The whole row opens the lender; "see how to join" stays its own link.
 export function LendersTable({ clientId, lenders }: { clientId: number; lenders: LenderListRow[] }) {
-  if (lenders.length === 0) return <p className="meta">No lenders yet.</p>;
   return (
-    <div className="-mx-2 overflow-x-auto [&_.data-table_:is(th,td)]:px-2">
-      <table className="data-table">
-        <caption className="sr-only">Lenders</caption>
-        <thead>
-          <tr>
-            {["Lender", "Kind of lender", "Status", "Channel", "Turn time", "Active agreement"].map((heading) => (
-              <th key={heading} scope="col">
-                {heading}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {lenders.map((l) => {
-            const words = lenderListWords(l);
-            return (
-              <tr key={l.id}>
-                <th scope="row" className="font-normal [overflow-wrap:anywhere]">
-                  <AppLink href={`/clients/${clientId}/funding/lenders/${l.id}`}>{l.name}</AppLink>
-                </th>
-                <td>{words.kind}</td>
-                <td>
-                  <LenderStatusText status={l.status} hasActiveAgreement={l.hasActiveAgreement} joinHref={l.programKey ? programHref(clientId, l.programKey) : null} />
-                </td>
-                <td>{words.channel}</td>
-                <td>{words.turnTime}</td>
-                <td>{words.agreement}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+    <DataList
+      caption="Lenders"
+      rows={lenders}
+      rowKey={(l) => l.id}
+      columns={[
+        {
+          header: "Lender",
+          phone: "title",
+          className: "md:min-w-44",
+          cell: (l) => (
+            <Link href={`/clients/${clientId}/funding/lenders/${l.id}`} className="row-link [overflow-wrap:anywhere]">
+              {l.name}
+            </Link>
+          ),
+        },
+        { header: "Kind of lender", phone: "meta", cell: (l) => lenderListWords(l).kind },
+        {
+          header: "Status",
+          phone: "below",
+          cell: (l) => <LenderStatusText status={l.status} hasActiveAgreement={l.hasActiveAgreement} joinHref={l.programKey ? programHref(clientId, l.programKey) : null} />,
+        },
+        { header: "Channel", phone: "hide", cell: (l) => lenderListWords(l).channel },
+        { header: "Turn time", phone: "hide", className: "whitespace-nowrap", cell: (l) => lenderListWords(l).turnTime },
+        { header: "Active agreement", phone: "hide", cell: (l) => lenderListWords(l).agreement },
+      ]}
+    />
   );
 }
 
-// Loads the program directory into the client (owners and admins). Only what is missing is added.
-export function LoadLenderDirectory({ clientId }: { clientId: number }) {
+// The Lenders page's header (Task 98-3b): Add a lender (the primary; its form opens under the header), Load the programs from the research
+// (owners and admins), and ⋮ "Show offboarded" (offboarded lenders are kept, out of the tabs).
+export function LendersHeader({ clientId, meta, canLoad, addForm, offboarded }: {
+  clientId: number;
+  meta?: ReactNode;
+  canLoad: boolean;
+  addForm: ReactNode;
+  offboarded: { href: string; count: number } | null;
+}) {
+  const router = useRouter();
+  return (
+    <RecordHeader
+      title="Lenders"
+      meta={meta}
+      intro="The lenders you send files to, and the programs from the research you can still apply to."
+      extra={canLoad && <LoadLenderDirectory clientId={clientId} compact />}
+      primary="add"
+      panels={[{ key: "add", label: "Add a lender", title: "Add a lender", icon: <Plus aria-hidden="true" />, content: addForm }]}
+      menuLabel="More lender views"
+      menu={offboarded ? [{ label: `Show offboarded (${offboarded.count})`, run: () => router.push(offboarded.href) }] : []}
+    />
+  );
+}
+
+// Loads the program directory into the client (owners and admins). Only what is missing is added. `compact` (a page header's secondary
+// action, Task 98-3b): the button alone, its hint as its description, and the result under it.
+export function LoadLenderDirectory({ clientId, compact = false }: { clientId: number; compact?: boolean }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   const [status, setStatus] = useState("");
@@ -97,9 +119,22 @@ export function LoadLenderDirectory({ clientId }: { clientId: number }) {
     router.refresh();
   }
 
+  const hint = "Adds each program of the lender research as a lender you have not applied to yet, with the criteria the research states and their sources.";
+  if (compact)
+    return (
+      <form method="post" onSubmit={onSubmit} className="flex flex-col items-end gap-1 max-md:items-start">
+        <Button type="submit" variant="outline" disabled={busy} aria-describedby="load-lenders-hint">
+          <Download aria-hidden="true" />
+          Load the programs from the research
+        </Button>
+        <span id="load-lenders-hint" className="sr-only">{hint}</span>
+        <FormError id="load-lenders-error" message={error} />
+        <p role="status" className="text-sm empty:sr-only">{status}</p>
+      </form>
+    );
   return (
     <form method="post" onSubmit={onSubmit} className="flex flex-col gap-2">
-      <p className="meta max-w-prose">Adds each program of the lender research as a lender you have not applied to yet, with the criteria the research states and their sources.</p>
+      <p className="meta max-w-prose">{hint}</p>
       <div>
         <Button type="submit" variant="outline" disabled={busy}>
           Load the programs from the research

@@ -20,6 +20,7 @@ export type HeaderMenuItem = { label: string; panel?: string; run?: () => void; 
 export function RecordHeader({
   title,
   back,
+  intro,
   meta,
   primary,
   buttons = [],
@@ -29,7 +30,8 @@ export function RecordHeader({
   extra,
 }: {
   title: string;
-  back: { href: string; label: string };
+  back?: { href: string; label: string }; // a list page (Lenders, Partners: Task 98-3) has none
+  intro?: ReactNode;
   meta?: ReactNode;
   primary?: string; // the panel key of the primary button
   buttons?: string[]; // the panel keys of the outline buttons after it
@@ -91,6 +93,7 @@ export function RecordHeader({
       <PageHeader
         back={back}
         title={title}
+        intro={intro}
         meta={meta}
         actions={
           <>

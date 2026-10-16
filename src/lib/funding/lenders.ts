@@ -37,6 +37,17 @@ export const STATUS_BUTTONS: Record<LenderStatus, { button: string; effect: stri
   offboarded: { button: "Offboard", effect: "Leaves matching and keeps every record." },
 };
 
+// The Lenders page's tabs (Task 98-3b): Working with is active and applying, Not applied is prospect, Paused is paused; an offboarded
+// lender is kept out of the tabs (⋮ Show offboarded). The status words above stay as they are.
+export type LenderTab = "working" | "not-applied" | "paused" | "offboarded";
+export const LENDER_TABS: { key: Exclude<LenderTab, "offboarded">; words: string }[] = [
+  { key: "working", words: "Working with" },
+  { key: "not-applied", words: "Not applied" },
+  { key: "paused", words: "Paused" },
+];
+export const lenderTab = (status: LenderStatus): LenderTab =>
+  status === "active" || status === "applying" ? "working" : status === "prospect" ? "not-applied" : status;
+
 export const CHANNELS = ["portal", "email", "api", "online_application"] as const;
 export type Channel = (typeof CHANNELS)[number];
 export const CHANNEL_LABELS: Record<Channel, string> = { portal: "Lender portal", email: "Email", api: "API", online_application: "Online application" };
