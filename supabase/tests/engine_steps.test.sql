@@ -375,7 +375,7 @@ select is((select row((select count(*) from tasks where engine_key = 'fail:re'),
 -- ---------------------------------------------------------------- holds and stops
 select is((engine_hold((select a from fx), (select s2 from fx), pg_temp.lease((select s2 from fx)), now() + interval '1 minute', 'RATE_LIMIT', '{}', 2) and (select attempt from enrollments where id = (select s2 from fx)) = 2), true, 'a rate-limit hold keeps the attempt the caller passes');
 select is((select row(attempt, next_run_at = now() + interval '1 minute', error_code, locked_until is null, first_failed_at is null)::text from enrollments where id = (select s2 from fx)),
-  '(2,t,RATE_LIMIT,t,t)', 'it waits until the given time, unleased, and a rate limit is not a failure');
+  '(2,t,RATE_LIMIT,t,f)', 'it waits until the given time, unleased, and a rate limit starts the 72-hour total (Task 92 C114)');
 select engine_hold((select a from fx), (select s3 from fx), pg_temp.lease((select s3 from fx)), now() + interval '1 hour', 'CONDITION_WAIT', '{}', 0, true);
 select is((select count(*) from enrollment_events where enrollment_id = (select s3 from fx) and kind = 'held'), 0::bigint, 'a quiet hold writes no history row');
 select is((select next_run_at = now() + interval '1 hour' from enrollments where id = (select s3 from fx)), true, 'and still holds the run');
