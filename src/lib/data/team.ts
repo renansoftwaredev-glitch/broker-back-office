@@ -10,20 +10,20 @@ const byRoleThenEmail = (a: { role: Role; email: string }, b: { role: Role; emai
   ROLES.indexOf(a.role) - ROLES.indexOf(b.role) || a.email.localeCompare(b.email);
 
 // The people who can own or be assigned a record of the client (spec §7.9): the owners and admins of its agency and the staff assigned
-// to it, strongest role first, then by email. Members and assignments are read through row-level security, so the caller sees only a
-// team they belong to; the emails, which only the service role can read, are fetched after that read succeeded and only for those ids.
-// The client comes from getClient, which the page has already read this render (a client the caller cannot see is a 404 there first).
-// One call per client and render.
+// to it, strongest role first, then by email. Members, each with their assignment to this client, are read in one query (Task 99) through
+// row-level security, so the caller sees only a team they belong to; the emails, which only the service role can read, are fetched after
+// that read succeeded and only for those ids. The client comes from getClient, which the page has already read this render (a client the
+// caller cannot see is a 404 there first). One call per client and render.
 export const getClientTeam = cache(async (clientId: number): Promise<TeamMember[]> => {
   const [supabase, client] = await Promise.all([createServerSupabase(), getClient(clientId)]);
-  const [members, assigned] = await Promise.all([
-    supabase.from("agency_members").select("user_id, role").eq("agency_id", client.agency_id),
-    supabase.from("client_assignments").select("user_id").eq("client_id", clientId),
-  ]);
-  const assignedIds = new Set(rows(assigned, "load the client's assignments").map((a) => a.user_id));
+  const members = await supabase
+    .from("agency_members")
+    .select("user_id, role, client_assignments(client_id)")
+    .eq("agency_id", client.agency_id)
+    .eq("client_assignments.client_id", clientId); // filters the embedded assignments, not the members
   const team = rows(members, "load the team").flatMap((m) => {
     const role = ROLES.find((r) => r === m.role);
-    return role && (role !== "staff" || assignedIds.has(m.user_id)) ? [{ userId: m.user_id, role }] : [];
+    return role && (role !== "staff" || m.client_assignments.length > 0) ? [{ userId: m.user_id, role }] : [];
   });
   const emails = await emailsById(createAdminSupabase(), team.map((m) => m.userId));
   return team.map((m) => ({ ...m, email: emails.get(m.userId) ?? "" })).sort(byRoleThenEmail);

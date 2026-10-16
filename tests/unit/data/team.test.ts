@@ -27,13 +27,13 @@ beforeEach(() => {
   );
   service.admin = admin.client;
   fake.ok("clients.select", { agency_id: 3 });
+  // each member with their assignment to the client (an embed filtered to it, Task 99)
   fake.ok("agency_members.select", [
-    { user_id: OWNER, role: "owner" },
-    { user_id: ADMIN, role: "admin" },
-    { user_id: ASSIGNED, role: "staff" },
-    { user_id: UNASSIGNED, role: "staff" },
+    { user_id: OWNER, role: "owner", client_assignments: [] },
+    { user_id: ADMIN, role: "admin", client_assignments: [] },
+    { user_id: ASSIGNED, role: "staff", client_assignments: [{ client_id: 7 }] },
+    { user_id: UNASSIGNED, role: "staff", client_assignments: [] },
   ]);
-  fake.ok("client_assignments.select", [{ user_id: ASSIGNED }]);
 });
 
 test("getClientTeam lists owners, admins and assigned staff only", async () => {
@@ -42,10 +42,11 @@ test("getClientTeam lists owners, admins and assigned staff only", async () => {
     { userId: ADMIN, email: "person1@example.com", role: "admin" },
     { userId: ASSIGNED, email: "person2@example.com", role: "staff" },
   ]);
-  // read through row-level security, scoped to the client and its agency
+  // read through row-level security in one query, scoped to the client's agency, with the assignments to this client only
   expect(fake.one("clients.select").filters).toContainEqual(["eq", "id", 7]);
   expect(fake.one("agency_members.select").filters).toContainEqual(["eq", "agency_id", 3]);
-  expect(fake.one("client_assignments.select").filters).toContainEqual(["eq", "client_id", 7]);
+  expect(fake.one("agency_members.select").filters).toContainEqual(["eq", "client_assignments.client_id", 7]);
+  expect(fake.all("client_assignments.select")).toHaveLength(0);
 });
 
 // The client is getClient's (one read per render, shared with the page), so a client the caller cannot see is its 404, as on the page.
