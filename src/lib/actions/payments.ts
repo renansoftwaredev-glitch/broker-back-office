@@ -30,6 +30,7 @@ const NO_MONEY = "Only owners, admins and staff with the money permission can se
 const NOT_CONNECTED = "The default payment provider is not connected. Choose one in Settings → Payments.";
 const NO_LINKS = "Connect a payment provider to send a payment link."; // EF35: Manual makes no link
 const NOT_FOUND = "Invoice not found.";
+const CHANGED_MEANWHILE = "This invoice changed meanwhile. Reload the page and try again.";
 const PART_OF_PLAN = "This is one payment of an invoice paid in parts. Change, send or void that invoice instead."; // Task 35
 // re-review N-2: a repeat draft sent after its first due date would bill the periods gone by (the sweep counts from that date)
 const FIRST_DUE_PASSED = "The first due date has passed. Change it, then send.";
@@ -221,7 +222,7 @@ export async function editInvoice(input: { invoice_id: number; description: stri
       .is("provider_tried_at", null)
       .select("id");
     if (error) throw dbFailure(error, "save the invoice");
-    if (!rows?.length) throw fail("This invoice changed meanwhile. Reload the page and try again.");
+    if (!rows?.length) throw fail(CHANGED_MEANWHILE);
     return { ok: true, data: { id: invoice.id } };
   });
 }
@@ -520,7 +521,7 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
         .is("provider_tried_at", null)
         .select("id, number");
       if (error) throw dbFailure(error, "save the invoice");
-      if (!rows?.length) throw fail("This invoice changed meanwhile. Reload the page and try again.");
+      if (!rows?.length) throw fail(CHANGED_MEANWHILE);
       ({ id, number } = rows[0] as { id: number; number: string });
       // a coupon taken off or changed frees its use on this invoice
       const freed = held.filter((couponId) => couponId !== kept?.id);
@@ -564,10 +565,11 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
       } catch {
         console.error("invoice: coupon not used", { code: "UNREACHABLE", clientId: data.client_id });
       }
-      // Task 92-5 (C91): an answer lost after the use was recorded: the use is found, so the coupon goes on (a failed read leaves it off;
-      // saving again finds it then)
+      // Task 92-5 (C91): an answer lost after the use was recorded: the use is found, so the coupon goes on. Fix round 1 (M-4): a failed
+      // check is said in words, never a silent drop (saving again finds the use and keeps it)
       if (!used) {
-        const { data: use } = await db.select("coupon_redemptions", "id").eq("invoice_id", id).eq("coupon_id", coupon.id).maybeSingle();
+        const { data: use, error } = await supabase.from("coupon_redemptions").select("id").eq("invoice_id", id).eq("coupon_id", coupon.id).maybeSingle();
+        if (error) throw dbFailure(error, "put the coupon on the invoice");
         used = !!use;
       }
       if (used) {
@@ -575,10 +577,16 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
         const { data: rows, error } = await db.update("invoices", money.columns).eq("id", id).eq("status", "draft").is("provider_tried_at", null).select("id");
         if (error) throw dbFailure(error, "put the coupon on the invoice");
         if (!rows?.length) {
-          // sent (or started at the provider) meanwhile from another tab, at the total without the coupon: its use is freed
-          const { error: freeError } = await db.delete("coupon_redemptions").eq("invoice_id", id).eq("coupon_id", coupon.id);
-          if (freeError) throw dbFailure(freeError, "take off the coupon");
-          throw fail("This invoice changed meanwhile. Reload the page and try again.");
+          // sent (or started at the provider) meanwhile from another tab. Fix round 1 (I-1): the use is freed only when the invoice went
+          // without this coupon; another save of the same draft may have put it on (coupon_redeem answers true for a use already recorded),
+          // and then the use is that invoice's. The coupon on it no longer changes: only a draft not yet tried at a provider is saved.
+          const { data: went, error: readError } = await db.select("invoices", "coupon_id").eq("id", id).maybeSingle();
+          if (readError) throw dbFailure(readError, "take off the coupon");
+          if ((went as { coupon_id: number | null } | null)?.coupon_id !== coupon.id) {
+            const { error: freeError } = await db.delete("coupon_redemptions").eq("invoice_id", id).eq("coupon_id", coupon.id);
+            if (freeError) throw dbFailure(freeError, "take off the coupon");
+          }
+          throw fail(CHANGED_MEANWHILE);
         }
       } else couponDropped = true;
     }
@@ -998,7 +1006,7 @@ export async function markInvoiceSent(input: { invoice_id: number }): Promise<Ac
       .eq("status", "draft")
       .select("id");
     if (error) throw dbFailure(error, "mark the invoice as sent");
-    if (!rows?.length) throw fail("This invoice changed meanwhile. Reload the page and try again.");
+    if (!rows?.length) throw fail(CHANGED_MEANWHILE);
     if (invoice.repeat_plan) await startRepeat(db, invoice.id);
     return { ok: true, data: { id: invoice.id } };
   });
