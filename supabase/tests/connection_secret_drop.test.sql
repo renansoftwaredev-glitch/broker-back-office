@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(6);
+select plan(9);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -29,6 +29,20 @@ select connection_secret_store((select a from fx), 'conn_calendly_' || (select a
 select is(connection_secret_drop((select a from fx), 'conn_calendly_' || (select a from fx)), false, 'a secret a connection names is kept');
 select throws_ok($$select connection_secret_drop((select a from fx), 'conn_calendly_' || (select b from fx))$$, '22023', null,
   'another client''s secret is refused');
+reset role;
+
+-- Fix round 4 (re-review 2 R2-m1): only a Calendly token's name is taken; a live "Webhooks in" endpoint's secret (conn_hook_<id>), which no
+-- connection row ever names, is refused and kept, and so is any other provider's
+insert into webhook_endpoints (client_id, direction, name, public_id) select a, 'in', 'Site form', rpad('dropcheck', 24, 'x') from fx;
+create temp table hook as select id from webhook_endpoints where public_id = rpad('dropcheck', 24, 'x');
+grant select on hook to service_role, authenticated;
+set local role service_role;
+select connection_secret_store((select a from fx), 'conn_hook_' || (select id from hook), 'endpoint-secret');
+select throws_ok($$select connection_secret_drop((select a from fx), 'conn_hook_' || (select id from hook))$$, '22023', null,
+  'a webhook endpoint''s secret is refused');
+select is(connection_secret_read((select a from fx), 'conn_hook_' || (select id from hook)), 'endpoint-secret', '... and survives');
+select throws_ok($$select connection_secret_drop((select a from fx), 'conn_twilio_' || (select a from fx))$$, '22023', null,
+  'so is another provider''s secret');
 reset role;
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","aal":"aal2"}';
 set local role authenticated;
