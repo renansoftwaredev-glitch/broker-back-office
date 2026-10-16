@@ -70,7 +70,8 @@ test("version 2 applied to a client on version 1 adds only the templates and the
   expect(all.map((w) => [w.key, w.enabled])).toEqual(
     [
       "appointment_reminders", "daily_digest", "deposit_on_won", "estimate_follow_up", "failed_payment", "invoice_chaser", "invoice_reminders", "missed_call_text_back", "no_show_rebook",
-      "payment_link_on_complete", "payment_receipt", "payment_recovered", "plan_change", "renewal_notice_annual", "review_reply", "review_request", "speed_to_lead", "subscription_reminder",
+      "payment_link_on_complete", "payment_receipt", "payment_recovered", "plan_change", "referral_ask", "renewal_notice_annual", "reply_alert", "review_reply", "review_request",
+      "seasonal_tune_up", "speed_to_lead", "subscription_reminder", "win_back_lost",
     ].map((key) => [key, false]),
   );
   const speed = all.find((w) => w.key === "speed_to_lead");

@@ -1741,7 +1741,11 @@ test.describe.serial("workflows", () => {
     await expect(goals.getByRole("button")).toHaveText(["All", "Win new leads", "Keep appointments", "Get paid", "Get reviews", "Keep the team on track"]);
     await goals.getByRole("button", { name: "Win new leads" }).click();
     await expect(goals.getByRole("button", { name: "Win new leads" })).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByRole("region", { name: `Ready-made for ${GALLERY_CLIENT}` }).getByRole("heading", { level: 3 })).toHaveText(["Never lose a missed call", SPEED]);
+    // Task 100c: the packs' new win-backs, nurture, referral asks, the storm check-in and the law intake's conflict notice win leads too
+    await expect(page.getByRole("region", { name: `Ready-made for ${GALLERY_CLIENT}` }).getByRole("heading", { level: 3 })).toHaveText([
+      "Never lose a missed call", SPEED, "Stay in touch with leads who are not ready", "Ask happy customers for referrals", "Win back lost estimates",
+      "Tell new inquiries about the conflict check", "Win back lapsed members", "Check in after a storm",
+    ]);
     const speed = goalCard(page, SPEED);
     // the "When …" part first, in bold; the template's name and size under it
     await expect(speed.locator("b")).toHaveText("When a new lead arrives");

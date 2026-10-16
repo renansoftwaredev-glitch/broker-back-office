@@ -23,33 +23,33 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
   },
   partner_referral_received: {
     goal: "Win new leads",
-    title: "Call every partner referral within the hour",
+    title: "Call every partner referral right away",
     when: "When a partner sends a referral",
-    rest: ", alert your team in the app and give them a call task due in an hour.",
+    rest: ", alert your team by email and in the app and give them a call task due now.",
   },
   appointment_reminders: {
     goal: "Keep appointments",
     title: "Cut no-shows",
     when: "When an appointment is booked or moved",
-    rest: ", confirm it, then remind them the day before and 2 hours before.",
+    rest: ", confirm it, then remind them 3 days before, the day before and 2 hours before, with a call task when they do not answer.",
   },
   no_show_rebook: {
     goal: "Keep appointments",
     title: "Win back a no-show",
     when: "When someone does not show up",
-    rest: ", email them to choose a new time and give your team a call task.",
+    rest: ", text them a link to choose a new time, follow up by email and text, and give your team call tasks on days 1 and 7.",
   },
   invoice_chaser: {
     goal: "Get paid",
     title: "Get paid faster",
     when: "When an invoice is past due",
-    rest: ", send a reminder at once, after 6 days and after 13 days, then give your team a call task.",
+    rest: ", send a reminder at once, after 6 days and after 13 days (offering a plan), then give your team a call task and an alert; an invoice of $500 or more alerts the team at once.",
   },
   invoice_reminders: {
     goal: "Get paid",
     title: "Remind before the due date",
     when: "When an invoice is sent",
-    rest: ", email the customer 3 days before it is due, with its page to pay it.",
+    rest: ", email the customer 3 days before it is due and on the due day, with its page to pay it.",
   },
   deposit_on_won: {
     goal: "Get paid",
@@ -67,13 +67,13 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Get paid",
     title: "Thank every payment",
     when: "When a payment comes in",
-    rest: ", email the customer a receipt.",
+    rest: ", email the customer a receipt with a link to the invoice.",
   },
   payment_link_on_complete: {
     goal: "Get paid",
     title: "Send the bill when the job is done",
     when: "When a job moves to Completed",
-    rest: ", email a payment link for the deal's value and move the deal to Invoiced.",
+    rest: ", email a payment link for the deal's value, move the deal to Invoiced, and remind them after 1 and 3 days.",
   },
   // Task 37: subscriptions at the payment provider
   failed_payment: {
@@ -86,7 +86,7 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Get paid",
     title: "Clear the past-due tag when they pay",
     when: "When a payment comes in",
-    rest: ", remove the contact's past due tag.",
+    rest: ", note the recovery when the contact was past due, and remove the past due tag.",
   },
   subscription_reminder: {
     goal: "Get paid",
@@ -110,7 +110,7 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Get paid",
     title: "Recover a client's failed payment",
     when: "When a client's payment to you fails",
-    rest: ", email them a pay link, and if it fails again, give your team a call task.",
+    rest: ", email them a pay link, and if it fails again, give your team a call task; after 10 days without a second failure, ask your team to check it was paid.",
   },
   review_request: {
     goal: "Get reviews",
@@ -122,7 +122,7 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Get reviews",
     title: "Answer every new review",
     when: "When a new Google review comes in",
-    rest: ", draft a reply, wait for an owner or admin to approve or edit it, then post it under the review.",
+    rest: ", draft a reply, wait for an owner or admin to approve or edit it, then post it under the review; with no approval in 3 days, a task.",
   },
   daily_digest: {
     goal: "Keep the team on track",
@@ -134,7 +134,7 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Keep the team on track",
     title: "Close the deal when the contract is signed",
     when: "When a document is signed",
-    rest: ", move the deal to Won in the Sales pipeline.",
+    rest: ", move the deal to Won in the Sales pipeline and email the client a welcome with a link to book the kickoff call.",
   },
   agency_sales_checklists: {
     goal: "Keep the team on track",
@@ -152,7 +152,68 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Keep the team on track",
     title: "Track the texting registration",
     when: "When the texting registration changes",
-    rest: ", note it on the onboarding deal and create a task.",
+    rest: ", note it on the onboarding deal, create a task due now and email the client the new status.",
+  },
+  // Task 100c: the templates the packs were missing (template research, section 5)
+  reply_alert: {
+    goal: "Keep the team on track",
+    title: "Know when someone replies",
+    when: "When a contact replies",
+    rest: ", tell the person assigned to them by email and in the app.",
+  },
+  seasonal_tune_up: {
+    goal: "Keep appointments",
+    title: "Book every plan's next tune-up",
+    when: "When a maintenance plan's first tune-up was 150 days ago",
+    rest: ", text the member to book the next one, and give your team a call task 3 days later.",
+  },
+  storm_check_in: {
+    goal: "Win new leads",
+    title: "Check in after a storm",
+    when: "When you tag a contact as a storm lead, or start it for them",
+    rest: ", email them an offer to look at their roof, text them 2 days later, and give your team a call task.",
+  },
+  conflict_check_notice: {
+    goal: "Win new leads",
+    title: "Tell new inquiries about the conflict check",
+    when: "When an inquiry reaches the conflict check",
+    rest: ", email them that the firm is checking for conflicts and to hold the details for now.",
+  },
+  second_visit_rebook: {
+    goal: "Keep appointments",
+    title: "Book the next visit",
+    when: "When a customer's first visit is completed",
+    rest: ", text them a booking link 2 days later, and give your team a call task 3 days after that.",
+  },
+  member_welcome: {
+    goal: "Keep appointments",
+    title: "Welcome every new member",
+    when: "When someone joins",
+    rest: ", email a welcome, text on day 2, email on day 7, and give your team a 30-day check-in call.",
+  },
+  win_back_lapsed: {
+    goal: "Win new leads",
+    title: "Win back lapsed members",
+    when: "When a member is tagged lapsed",
+    rest: ", email them, text a week later, and give your team a call task a week after that.",
+  },
+  lead_nurture: {
+    goal: "Win new leads",
+    title: "Stay in touch with leads who are not ready",
+    when: "When a contact is tagged for long-term nurture",
+    rest: ", email them about once a month for 6 months until they reply or book.",
+  },
+  referral_ask: {
+    goal: "Win new leads",
+    title: "Ask happy customers for referrals",
+    when: "When a job is paid, or a past client is ready for a referral ask",
+    rest: ", ask once by text for a referral, and once more by email 14 days later.",
+  },
+  win_back_lost: {
+    goal: "Win new leads",
+    title: "Win back lost estimates",
+    when: "When a deal is lost in Sales",
+    rest: ", wait 30 to 90 days by the reason it was lost, then email, text a week later, and give your team a call task.",
   },
 };
 

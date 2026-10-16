@@ -177,15 +177,9 @@
     "name": "Appointment reminders",
     "definition": {
       "schema": 1,
-      "triggers": [
-        { "id": "t_booked01", "kind": "appointment.booked", "params": {} },
-        { "id": "t_moved001", "kind": "appointment.changed", "params": {} }
-      ],
-      "settings": { "subject": "appointment", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false },
-      "goals": [
-        { "on": "appointment.cancelled", "then": { "exit": true } },
-        { "on": "appointment.reschedule_requested", "then": { "exit": true } }
-      ],
+      "triggers": [{"id": "t_booked01", "kind": "appointment.booked", "params": {}}, {"id": "t_moved001", "kind": "appointment.changed", "params": {}}],
+      "settings": {"subject": "appointment", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false},
+      "goals": [{"on": "appointment.cancelled", "then": {"exit": true}}, {"on": "appointment.reschedule_requested", "then": {"exit": true}}],
       "nodes": [
         {
           "id": "n_ahead001",
@@ -195,14 +189,21 @@
               "label": "Booked and ahead",
               "when": {
                 "any": [
-                  { "all": [{ "field": "appointment.status", "op": "eq", "value": "booked" }, { "field": "appointment.starts_at", "op": "gte", "value": "now" }] },
-                  { "all": [{ "field": "appointment.status", "op": "eq", "value": "confirmed" }, { "field": "appointment.starts_at", "op": "gte", "value": "now" }] }
+                  {
+                    "all": [{"field": "appointment.status", "op": "eq", "value": "booked"}, {"field": "appointment.starts_at", "op": "gte", "value": "now"}]
+                  },
+                  {
+                    "all": [
+                      {"field": "appointment.status", "op": "eq", "value": "confirmed"},
+                      {"field": "appointment.starts_at", "op": "gte", "value": "now"}
+                    ]
+                  }
                 ]
               },
               "nodes": []
             }
           ],
-          "else": [{ "id": "n_ended001", "type": "exit" }]
+          "else": [{"id": "n_ended001", "type": "exit"}]
         },
         {
           "id": "n_confirm1",
@@ -211,18 +212,40 @@
           "purpose": "transactional",
           "content_class": "appointment",
           "params": {
-            "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}.",
+            "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. To change it, call {{business.phone}}. Reply STOP to opt out.",
             "email_fallback": {
               "subject": "Your appointment with {{business.name}}",
               "body": "Hi {{contact.first_name}}, your appointment with {{business.name}} is booked for {{appointment.when}}. If you need to change it, call us at {{business.phone}}."
             }
           },
-          "on_fail": { "mode": "task" }
+          "on_fail": {"mode": "task"}
+        },
+        {
+          "id": "n_wait72h1",
+          "type": "wait",
+          "wait": {"kind": "record", "field": "appointment.starts_at", "offset_minutes": -4320},
+          "max_days": 365,
+          "if_passed": "skip"
+        },
+        {
+          "id": "n_remind72",
+          "type": "action",
+          "kind": "send_sms",
+          "purpose": "transactional",
+          "content_class": "appointment",
+          "params": {
+            "body": "Hi {{contact.first_name}}, a reminder from {{business.name}}: your appointment is on {{appointment.when}}. Your time is held for you; if you cannot make it, call {{business.phone}} early so someone else can have it.",
+            "email_fallback": {
+              "subject": "Your appointment with {{business.name}} is in 3 days",
+              "body": "Hi {{contact.first_name}}, a reminder that your appointment with {{business.name}} is on {{appointment.when}}. Your time is held for you. If you cannot make it, call us at {{business.phone}} early so someone else can have it."
+            }
+          },
+          "on_fail": {"mode": "task"}
         },
         {
           "id": "n_wait24h1",
           "type": "wait",
-          "wait": { "kind": "record", "field": "appointment.starts_at", "offset_minutes": -1440 },
+          "wait": {"kind": "record", "field": "appointment.starts_at", "offset_minutes": -1440},
           "max_days": 365,
           "if_passed": "skip"
         },
@@ -239,32 +262,53 @@
               "body": "Hi {{contact.first_name}}, this is a reminder of your appointment with {{business.name}} on {{appointment.when}}. Reply to this email to confirm, or call us at {{business.phone}} if you need to change it."
             }
           },
-          "on_fail": { "mode": "task" }
+          "on_fail": {"mode": "task"}
         },
         {
-          "id": "n_reply001",
-          "type": "wait",
-          "wait": {
-            "kind": "event",
-            "event": "message.replied",
-            "timeout_minutes": 1200,
-            "ends_by": { "field": "appointment.starts_at", "offset_minutes": -120 },
-            "on_timeout": [
-              {
-                "id": "n_call0001",
-                "type": "action",
-                "kind": "create_task",
-                "params": { "title": "Call {{contact.first_name}} to confirm" },
-                "on_fail": { "mode": "task" }
-              }
-            ]
-          },
-          "max_days": 1
+          "id": "n_risk0001",
+          "type": "if_else",
+          "branches": [
+            {
+              "label": "Missed a visit before",
+              "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "no_show_risk"}]}]},
+              "nodes": [
+                {
+                  "id": "n_call0002",
+                  "type": "action",
+                  "kind": "create_task",
+                  "params": {"title": "Call {{contact.first_name}} to confirm: they missed a visit before", "due_in_hours": 0},
+                  "on_fail": {"mode": "task"}
+                }
+              ]
+            }
+          ],
+          "else": [
+            {
+              "id": "n_reply001",
+              "type": "wait",
+              "wait": {
+                "kind": "event",
+                "event": "message.replied",
+                "timeout_minutes": 300,
+                "ends_by": {"field": "appointment.starts_at", "offset_minutes": -120},
+                "on_timeout": [
+                  {
+                    "id": "n_call0001",
+                    "type": "action",
+                    "kind": "create_task",
+                    "params": {"title": "Call {{contact.first_name}} to confirm"},
+                    "on_fail": {"mode": "task"}
+                  }
+                ]
+              },
+              "max_days": 1
+            }
+          ]
         },
         {
           "id": "n_wait2h01",
           "type": "wait",
-          "wait": { "kind": "record", "field": "appointment.starts_at", "offset_minutes": -120 },
+          "wait": {"kind": "record", "field": "appointment.starts_at", "offset_minutes": -120},
           "max_days": 365,
           "if_passed": "skip"
         },
@@ -281,7 +325,7 @@
               "body": "Hi {{contact.first_name}}, see you soon: your appointment with {{business.name}} is on {{appointment.when}}. If anything changes, call us at {{business.phone}}."
             }
           },
-          "on_fail": { "mode": "task" }
+          "on_fail": {"mode": "task"}
         }
       ]
     }
@@ -290,24 +334,36 @@
     "name": "No-show rebook",
     "definition": {
       "schema": 1,
-      "triggers": [{ "id": "t_noshow01", "kind": "appointment.no_show", "params": {} }],
-      "settings": { "subject": "appointment", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false },
-      "goals": [{ "on": "appointment.booked", "then": { "exit": true } }],
+      "triggers": [{"id": "t_noshow01", "kind": "appointment.no_show", "params": {}}],
+      "settings": {"subject": "appointment", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false},
+      "goals": [{"on": "appointment.booked", "then": {"exit": true}}],
       "nodes": [
-        { "id": "n_hour0001", "type": "wait", "wait": { "kind": "duration", "minutes": 60 }, "max_days": 1 },
+        {"id": "n_risktag1", "type": "action", "kind": "add_tag", "params": {"tag": "no_show_risk"}},
+        {"id": "n_hour0001", "type": "wait", "wait": {"kind": "duration", "minutes": 60}, "max_days": 1},
         {
-          "id": "n_rebook01",
+          "id": "n_rebook00",
           "type": "action",
-          "kind": "send_email",
+          "kind": "send_sms",
           "purpose": "transactional",
           "content_class": "appointment",
           "params": {
-            "subject": "Sorry we missed you",
-            "body": "Hi {{contact.first_name}}, we missed you at your appointment with {{business.name}}. You can choose a new time here: {{business.booking_link}}\n\nOr call us at {{business.phone}}."
+            "body": "Hi {{contact.first_name}}, we missed you today at {{business.name}}. No problem: pick a new time here {{business.booking_link}} or call {{business.phone}}. Reply STOP to opt out.",
+            "email_fallback": {
+              "subject": "Sorry we missed you",
+              "body": "Hi {{contact.first_name}}, we missed you at your appointment with {{business.name}}. You can choose a new time here: {{business.booking_link}}\n\nOr call us at {{business.phone}}."
+            }
           },
-          "on_fail": { "mode": "task" }
+          "on_fail": {"mode": "task"}
         },
-        { "id": "n_days0001", "type": "wait", "wait": { "kind": "duration", "minutes": 2880 }, "max_days": 3 },
+        {"id": "n_day00002", "type": "wait", "wait": {"kind": "duration", "minutes": 1380}, "max_days": 1},
+        {
+          "id": "n_call0003",
+          "type": "action",
+          "kind": "create_task",
+          "params": {"title": "Call {{contact.first_name}} to rebook", "due_in_hours": 0},
+          "on_fail": {"mode": "task"}
+        },
+        {"id": "n_days0001", "type": "wait", "wait": {"kind": "duration", "minutes": 1440}, "max_days": 1},
         {
           "id": "n_rebook02",
           "type": "action",
@@ -318,9 +374,32 @@
             "subject": "Choose a new time with {{business.name}}",
             "body": "Hi {{contact.first_name}}, we would still be glad to see you. You can choose a time that suits you here: {{business.booking_link}}\n\nOr call us at {{business.phone}}."
           },
-          "on_fail": { "mode": "task" }
+          "on_fail": {"mode": "task"}
         },
-        { "id": "n_call0002", "type": "action", "kind": "create_task", "params": { "title": "Call to rebook" }, "on_fail": { "mode": "task" } }
+        {"id": "n_days0004", "type": "wait", "wait": {"kind": "duration", "minutes": 2880}, "max_days": 2},
+        {
+          "id": "n_rebook03",
+          "type": "action",
+          "kind": "send_sms",
+          "purpose": "transactional",
+          "content_class": "appointment",
+          "params": {
+            "body": "Hi {{contact.first_name}}, {{business.name}} here. Would you like a new time? {{business.booking_link}}",
+            "email_fallback": {
+              "subject": "Would you like a new time?",
+              "body": "Hi {{contact.first_name}}, would you like a new time with {{business.name}}? You can choose one here: {{business.booking_link}}\n\nOr call us at {{business.phone}}."
+            }
+          },
+          "on_fail": {"mode": "task"}
+        },
+        {"id": "n_days0007", "type": "wait", "wait": {"kind": "duration", "minutes": 4320}, "max_days": 3},
+        {
+          "id": "n_call0002",
+          "type": "action",
+          "kind": "create_task",
+          "params": {"title": "Call {{contact.first_name}} once more to rebook", "due_in_hours": 0},
+          "on_fail": {"mode": "task"}
+        }
       ]
     }
   },
@@ -465,44 +544,16 @@
     "name": "Invoice reminders",
     "definition": {
       "schema": 1,
-      "triggers": [
-        {
-          "id": "t_isent001",
-          "kind": "invoice.sent",
-          "params": {}
-        }
-      ],
-      "settings": {
-        "subject": "invoice",
-        "reentry": "never",
-        "stop_on_reply": false,
-        "pause_on_closed_days": false
-      },
-      "goals": [
-        {
-          "on": "payment.received",
-          "then": {
-            "exit": true
-          }
-        },
-        {
-          "on": "invoice.voided",
-          "then": {
-            "exit": true
-          }
-        }
-      ],
+      "triggers": [{"id": "t_isent001", "kind": "invoice.sent", "params": {}}],
+      "settings": {"subject": "invoice", "reentry": "never", "stop_on_reply": false, "pause_on_closed_days": false},
+      "goals": [{"on": "payment.received", "then": {"exit": true}}, {"on": "invoice.voided", "then": {"exit": true}}],
       "nodes": [
         {
           "id": "n_rwait001",
           "type": "wait",
-          "wait": {
-            "kind": "record",
-            "field": "invoice.due_on",
-            "offset_minutes": -4320
-          },
+          "wait": {"kind": "record", "field": "invoice.due_on", "offset_minutes": -4320},
           "max_days": 365,
-          "if_passed": "exit"
+          "if_passed": "skip"
         },
         {
           "id": "n_remind01",
@@ -513,9 +564,25 @@
             "subject": "Invoice {{invoice.number}} is due soon",
             "body": "Hi {{contact.first_name}}, a reminder that invoice {{invoice.number}} from {{business.name}} is due in 3 days. You can see and pay it here: {{invoice.link}}\n\nIf you already paid, thank you. If you have a question, reply to this email."
           },
-          "on_fail": {
-            "mode": "task"
-          }
+          "on_fail": {"mode": "task"}
+        },
+        {
+          "id": "n_rwait000",
+          "type": "wait",
+          "wait": {"kind": "record", "field": "invoice.due_on", "offset_minutes": 0},
+          "max_days": 365,
+          "if_passed": "skip"
+        },
+        {
+          "id": "n_remind00",
+          "type": "action",
+          "kind": "send_email",
+          "purpose": "transactional",
+          "params": {
+            "subject": "Invoice {{invoice.number}} is due today",
+            "body": "Hi {{contact.first_name}}, invoice {{invoice.number}} from {{business.name}} is due today. You can see and pay it here: {{invoice.link}}\n\nIf you already paid, thank you. If you have a question, reply to this email."
+          },
+          "on_fail": {"mode": "task"}
         }
       ]
     }
@@ -524,131 +591,101 @@
     "name": "Invoice chaser",
     "definition": {
       "schema": 1,
-      "triggers": [
-        {
-          "id": "t_overdue1",
-          "kind": "invoice.overdue",
-          "params": {}
-        }
-      ],
-      "settings": {
-        "subject": "invoice",
-        "reentry": "never",
-        "stop_on_reply": false,
-        "pause_on_closed_days": false
-      },
+      "triggers": [{"id": "t_overdue1", "kind": "invoice.overdue", "params": {}}],
+      "settings": {"subject": "invoice", "reentry": "never", "stop_on_reply": false, "pause_on_closed_days": false},
       "goals": [
-        {
-          "on": "payment.received",
-          "then": {
-            "exit": true
-          }
-        },
-        {
-          "on": "payment.disputed",
-          "then": {
-            "exit": true
-          }
-        },
-        {
-          "on": "message.replied",
-          "then": {
-            "exit": true
-          }
-        },
-        {
-          "on": "invoice.voided",
-          "then": {
-            "exit": true
-          }
-        }
+        {"on": "payment.received", "then": {"exit": true}},
+        {"on": "payment.disputed", "then": {"exit": true}},
+        {"on": "message.replied", "then": {"exit": true}},
+        {"on": "invoice.voided", "then": {"exit": true}}
       ],
       "nodes": [
+        {
+          "id": "n_large001",
+          "type": "if_else",
+          "branches": [
+            {
+              "label": "$500 or more",
+              "when": {"any": [{"all": [{"field": "invoice.total_cents", "op": "gte", "value": 50000}]}]},
+              "nodes": [
+                {
+                  "id": "n_largent1",
+                  "type": "action",
+                  "kind": "internal_notice",
+                  "params": {
+                    "to": "owners_and_admins",
+                    "channels": ["email", "in_app"],
+                    "message": "A large invoice is past due: {{invoice.number}} for {{contact.first_name}} {{contact.last_name}}."
+                  },
+                  "on_fail": {"mode": "continue"}
+                }
+              ]
+            }
+          ],
+          "else": []
+        },
         {
           "id": "n_chase001",
           "type": "action",
           "kind": "send_sms",
           "purpose": "transactional",
           "params": {
-            "body": "Hi {{contact.first_name}}, invoice {{invoice.number}} from {{business.name}} is past due. You can see and pay it here: {{invoice.link}}",
+            "body": "Hi {{contact.first_name}}, invoice {{invoice.number}} from {{business.name}} is past due. You can see and pay it here: {{invoice.link}} Reply STOP to opt out.",
             "email_fallback": {
               "subject": "Invoice {{invoice.number}} is past due",
               "body": "Hi {{contact.first_name}}, invoice {{invoice.number}} from {{business.name}} is past due. You can see and pay it here: {{invoice.link}}\n\nIf you already paid, reply to this email and we will check."
             }
           },
-          "on_fail": {
-            "mode": "task"
-          }
+          "on_fail": {"mode": "task"}
         },
-        {
-          "id": "n_wait0006",
-          "type": "wait",
-          "wait": {
-            "kind": "duration",
-            "minutes": 8640
-          },
-          "max_days": 7
-        },
+        {"id": "n_wait0006", "type": "wait", "wait": {"kind": "duration", "minutes": 8640}, "max_days": 6},
         {
           "id": "n_chase007",
           "type": "action",
           "kind": "send_sms",
           "purpose": "transactional",
           "params": {
-            "body": "Hi {{contact.first_name}}, a reminder that invoice {{invoice.number}} from {{business.name}} is still open. You can see and pay it here: {{invoice.link}}",
+            "body": "Hi {{contact.first_name}}, invoice {{invoice.number}} from {{business.name}} is still open a week later. Please pay it here: {{invoice.link}}",
             "email_fallback": {
-              "subject": "Reminder: invoice {{invoice.number}} is still open",
-              "body": "Hi {{contact.first_name}}, a reminder that invoice {{invoice.number}} from {{business.name}} is still open. You can see and pay it here: {{invoice.link}}\n\nIf you have a question about it, reply to this email."
+              "subject": "Invoice {{invoice.number}} is still open",
+              "body": "Hi {{contact.first_name}}, invoice {{invoice.number}} from {{business.name}} is still open a week after its due date. Please pay it here: {{invoice.link}}\n\nIf you have a question about it, reply to this email."
             }
           },
-          "on_fail": {
-            "mode": "task"
-          }
+          "on_fail": {"mode": "task"}
         },
-        {
-          "id": "n_wait0007",
-          "type": "wait",
-          "wait": {
-            "kind": "duration",
-            "minutes": 10080
-          },
-          "max_days": 8
-        },
+        {"id": "n_wait0007", "type": "wait", "wait": {"kind": "duration", "minutes": 10080}, "max_days": 7},
         {
           "id": "n_chase014",
           "type": "action",
           "kind": "send_sms",
           "purpose": "transactional",
           "params": {
-            "body": "Hi {{contact.first_name}}, invoice {{invoice.number}} from {{business.name}} is still unpaid. You can see and pay it here: {{invoice.link}} or call us at {{business.phone}}.",
+            "body": "Hi {{contact.first_name}}, invoice {{invoice.number}} from {{business.name}} is still unpaid. Pay here {{invoice.link}} or reply to set up a plan that works for you.",
             "email_fallback": {
               "subject": "Invoice {{invoice.number}} is still unpaid",
-              "body": "Hi {{contact.first_name}}, invoice {{invoice.number}} from {{business.name}} is still unpaid. You can see and pay it here: {{invoice.link}}\n\nOr call us at {{business.phone}}."
+              "body": "Hi {{contact.first_name}}, invoice {{invoice.number}} from {{business.name}} is still unpaid. You can pay it here: {{invoice.link}}\n\nIf paying it all at once is hard, reply to this email or call us at {{business.phone}}, and we will work out a plan with you."
             }
           },
-          "on_fail": {
-            "mode": "task"
-          }
+          "on_fail": {"mode": "task"}
         },
-        {
-          "id": "n_wait0016",
-          "type": "wait",
-          "wait": {
-            "kind": "duration",
-            "minutes": 23040
-          },
-          "max_days": 17
-        },
+        {"id": "n_wait0016", "type": "wait", "wait": {"kind": "duration", "minutes": 23040}, "max_days": 16},
         {
           "id": "n_call0030",
           "type": "action",
           "kind": "create_task",
+          "params": {"title": "Call about invoice {{invoice.number}}"},
+          "on_fail": {"mode": "task"}
+        },
+        {
+          "id": "n_late0030",
+          "type": "action",
+          "kind": "internal_notice",
           "params": {
-            "title": "Call about invoice {{invoice.number}}"
+            "to": "owners_and_admins",
+            "channels": ["email", "in_app"],
+            "message": "Invoice {{invoice.number}} for {{contact.first_name}} {{contact.last_name}} is 30 days past due. A call task was added."
           },
-          "on_fail": {
-            "mode": "task"
-          }
+          "on_fail": {"mode": "continue"}
         }
       ]
     }
@@ -657,19 +694,8 @@
     "name": "Payment receipt",
     "definition": {
       "schema": 1,
-      "triggers": [
-        {
-          "id": "t_paid0001",
-          "kind": "payment.received",
-          "params": {}
-        }
-      ],
-      "settings": {
-        "subject": "invoice",
-        "reentry": "after_end",
-        "stop_on_reply": false,
-        "pause_on_closed_days": false
-      },
+      "triggers": [{"id": "t_paid0001", "kind": "payment.received", "params": {}}],
+      "settings": {"subject": "invoice", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false},
       "goals": [],
       "nodes": [
         {
@@ -679,11 +705,9 @@
           "purpose": "transactional",
           "params": {
             "subject": "Payment received for invoice {{invoice.number}}",
-            "body": "Hi {{contact.first_name}}, we received your payment for invoice {{invoice.number}}. Thank you.\n\n{{business.name}}"
+            "body": "Hi {{contact.first_name}}, we received your payment for invoice {{invoice.number}}. Thank you.\n\nYou can see the invoice here: {{invoice.link}}\n\n{{business.name}}"
           },
-          "on_fail": {
-            "mode": "task"
-          }
+          "on_fail": {"mode": "task"}
         }
       ]
     }
@@ -692,8 +716,8 @@
     "name": "Reply to new reviews",
     "definition": {
       "schema": 1,
-      "triggers": [{ "id": "t_review01", "kind": "review.received", "params": {} }],
-      "settings": { "subject": "review", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false },
+      "triggers": [{"id": "t_review01", "kind": "review.received", "params": {}}],
+      "settings": {"subject": "review", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false},
       "goals": [],
       "nodes": [
         {
@@ -702,20 +726,39 @@
           "kind": "ai_draft",
           "params": {
             "name": "reply",
-            "instructions": "Thank the reviewer in two or three warm sentences. If the review is unhappy, apologize and invite them to call the business so it can make things right.",
+            "instructions": "Thank the reviewer in two or three short, warm sentences, by first name only if the review shows it, in fresh words each time. Never say or hint that they are a customer or patient, and never mention a service, price, date or offer. If the review is unhappy, apologize in general terms and invite them to call or email the business. Never argue and never mention legal action.",
             "inputs": ["review.comment", "review.rating", "business.name"],
             "model": "default"
           },
           "on_fail": {
             "mode": "path",
             "nodes": [
-              { "id": "n_task0001", "type": "action", "kind": "create_task", "params": { "title": "Reply to the new review yourself: no draft could be written" } },
-              { "id": "n_exit0001", "type": "exit" }
+              {
+                "id": "n_task0001",
+                "type": "action",
+                "kind": "create_task",
+                "params": {"title": "Reply to the new review yourself: no draft could be written"}
+              },
+              {"id": "n_exit0001", "type": "exit"}
             ]
           }
         },
-        { "id": "n_appr0001", "type": "approval", "approver": { "role": "owner_or_admin" }, "reviews": ["reply"], "timeout_hours": 72, "on_timeout": [] },
-        { "id": "n_reply001", "type": "action", "kind": "gbp.reply", "params": { "text": "{{draft.reply}}" } }
+        {
+          "id": "n_appr0001",
+          "type": "approval",
+          "approver": {"role": "owner_or_admin"},
+          "reviews": ["reply"],
+          "timeout_hours": 72,
+          "on_timeout": [
+            {
+              "id": "n_task0002",
+              "type": "action",
+              "kind": "create_task",
+              "params": {"title": "Reply to the new review: its draft was not approved in 3 days"}
+            }
+          ]
+        },
+        {"id": "n_reply001", "type": "action", "kind": "gbp.reply", "params": {"text": "{{draft.reply}}"}}
       ]
     }
   },
@@ -975,10 +1018,31 @@
     "name": "Payment recovered",
     "definition": {
       "schema": 1,
-      "triggers": [{ "id": "t_payrec01", "kind": "payment.received", "params": {} }],
-      "settings": { "subject": "invoice", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false },
+      "triggers": [{"id": "t_payrec01", "kind": "payment.received", "params": {}}],
+      "settings": {"subject": "invoice", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false},
       "goals": [],
-      "nodes": [{ "id": "n_prtag001", "type": "action", "kind": "remove_tag", "params": { "tag": "past_due" } }]
+      "nodes": [
+        {
+          "id": "n_wasdue01",
+          "type": "if_else",
+          "branches": [
+            {
+              "label": "Was past due",
+              "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "past_due"}]}]},
+              "nodes": [
+                {
+                  "id": "n_prnote01",
+                  "type": "action",
+                  "kind": "add_note",
+                  "params": {"text": "Recovered: the payment for invoice {{invoice.number}} came in after a failed payment."}
+                }
+              ]
+            }
+          ],
+          "else": []
+        },
+        {"id": "n_prtag001", "type": "action", "kind": "remove_tag", "params": {"tag": "past_due"}}
+      ]
     }
   },
   "plan_change": {
@@ -1017,6 +1081,24 @@
             "body": "Hi {{contact.first_name}},\n\nYour plan with {{business.name}} renews on {{event.renews_on}}.\n\nAmount: {{event.amount}}\nHow often: {{event.frequency}}\n\nTo cancel or change your plan before then, reply to this email or call us at {{business.phone}}. To keep it, you need to do nothing.\n\n{{business.name}}"
           },
           "on_fail": {"mode": "task"}
+        }
+      ]
+    }
+  },
+  "reply_alert": {
+    "name": "Tell the team about a reply",
+    "definition": {
+      "schema": 1,
+      "triggers": [{"id": "t_replied1", "kind": "message.replied", "params": {}}],
+      "settings": {"subject": "contact", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false},
+      "goals": [],
+      "nodes": [
+        {
+          "id": "n_replyal1",
+          "type": "action",
+          "kind": "internal_notice",
+          "params": {"to": "assigned", "channels": ["email", "in_app"], "message": "{{contact.first_name}} replied. Answer them soon."},
+          "on_fail": {"mode": "continue"}
         }
       ]
     }

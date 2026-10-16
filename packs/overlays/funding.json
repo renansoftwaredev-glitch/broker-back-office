@@ -261,19 +261,8 @@
       "name": "Partner referral received",
       "definition": {
         "schema": 1,
-        "triggers": [
-          {
-            "id": "t_refer001",
-            "kind": "referral.received",
-            "params": {}
-          }
-        ],
-        "settings": {
-          "subject": "contact",
-          "reentry": "after_end",
-          "stop_on_reply": false,
-          "pause_on_closed_days": false
-        },
+        "triggers": [{"id": "t_refer001", "kind": "referral.received", "params": {}}],
+        "settings": {"subject": "contact", "reentry": "after_end", "stop_on_reply": false, "pause_on_closed_days": false},
         "goals": [],
         "nodes": [
           {
@@ -282,21 +271,17 @@
             "kind": "internal_notice",
             "params": {
               "to": "assigned",
-              "channels": ["in_app"],
-              "message": "{{event.partner}} sent a new referral. Call the business owner within an hour."
-            }
+              "channels": ["email", "in_app"],
+              "message": "{{event.partner}} sent a new referral. Call the business owner now: the first minutes matter most."
+            },
+            "on_fail": {"mode": "continue"}
           },
           {
             "id": "n_refcall1",
             "type": "action",
             "kind": "create_task",
-            "params": {
-              "title": "Call the business owner {{event.partner}} referred",
-              "due_in_hours": 1
-            },
-            "on_fail": {
-              "mode": "task"
-            }
+            "params": {"title": "Call the business owner {{event.partner}} referred", "due_in_hours": 0},
+            "on_fail": {"mode": "task"}
           }
         ]
       }

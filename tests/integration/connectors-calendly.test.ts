@@ -144,7 +144,7 @@ test("a signed invitee.created makes a contact and an appointment and starts the
   const { workflowId } = await publishWorkflow(fx, { id: s.c }, reminders);
   const email = fakeEmail();
   const T0 = minute(Date.now());
-  const start = T0 + 3 * DAY;
+  const start = T0 + 3 * DAY - HOUR; // Task 100c: inside the 3-day reminder's time
   const uri = inviteeUri();
   const d = calendly.deliver(s.account, "invitee.created", { uri, name: "Ana Lopez", email: "Ana@Example.test", text_reminder_number: "+1 312-555-0142", start: iso(start), end: iso(start + HOUR), event_name: "Estimate 123-45-6789" });
   const response = await post(s.hookKey, d);
@@ -177,7 +177,7 @@ test("a cancel cancels the appointment and ends its reminders", async () => {
   const s = await shop("Calendly cancel");
   const { workflowId } = await publishWorkflow(fx, { id: s.c }, reminders);
   const email = fakeEmail();
-  const start = minute(Date.now()) + 3 * DAY;
+  const start = minute(Date.now()) + 3 * DAY - HOUR; // Task 100c: inside the 3-day reminder's time
   const uri = inviteeUri();
   expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.created", { uri, start: iso(start), end: iso(start + HOUR) }))).status).toBe(200);
   await tick({ providers: { email: email.sender } });
@@ -198,7 +198,7 @@ test("a reschedule moves the appointment and its reminders", async () => {
   const { workflowId } = await publishWorkflow(fx, { id: s.c }, reminders);
   const email = fakeEmail();
   const T0 = minute(Date.now());
-  const start = T0 + 3 * DAY;
+  const start = T0 + 3 * DAY - HOUR; // Task 100c: inside the 3-day reminder's time
   const oldUri = inviteeUri();
   expect((await post(s.hookKey, calendly.deliver(s.account, "invitee.created", { uri: oldUri, start: iso(start), end: iso(start + HOUR) }))).status).toBe(200);
   await tick({ now: () => T0, providers: { email: email.sender } });

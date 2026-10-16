@@ -124,5 +124,40 @@
       { "key": "membership_renewals", "section": "money", "period": "month", "module": "campaigns", "need": "Maintenance-plan renewals lapse", "why": "A vendor puts plan retention at roughly 65% to 75%", "why_source": "Vendor quoted in Contracting Business, Sept 2026 (vendor-biased)", "why_url": "https://www.contractingbusiness.com/contracting-business-success/article/55397404/beyond-the-tune-up-rethinking-the-hvac-maintenance-agreement", "why_basis": "V", "why_research_basis": "V", "formula": "maintenance_members * extra_annual_renewal_rate / 12 * annual_plan_value" },
       { "key": "staff_hours_saved", "section": "time", "period": "month", "module": "ai_agents", "need": "Office hours on phones, reminders and follow-up", "why": "Hours saved are an assumption until your team logs them", "why_source": "Assumption", "why_basis": "assumption", "formula": "office_hours_saved_per_month" }
     ]
+  },
+  "workflows": {
+    "seasonal_tune_up": {
+      "name": "Seasonal tune-up reminder",
+      "definition": {
+        "schema": 1,
+        "triggers": [{"id": "t_tuneup01", "kind": "opportunity.stale", "params": {"days": 150, "pipeline_key": "memberships", "stage_key": "tune_up_1_done"}}],
+        "settings": {"subject": "opportunity", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false},
+        "goals": [{"on": "appointment.booked", "then": {"exit": true}}],
+        "nodes": [
+          {
+            "id": "n_tune0001",
+            "type": "action",
+            "kind": "send_sms",
+            "purpose": "transactional",
+            "params": {
+              "body": "Hi {{contact.first_name}}, {{business.name}} here. Your maintenance plan's next tune-up is due. Reply with a day that suits you, or call {{business.phone}}. Reply STOP to opt out.",
+              "email_fallback": {
+                "subject": "Time to book your next tune-up",
+                "body": "Hi {{contact.first_name}},\n\nYour maintenance plan with {{business.name}} includes another tune-up, and it is due now. Reply with a day that suits you, or call us at {{business.phone}}, and we will put it on the schedule.\n\n{{business.name}}"
+              }
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_tunewait", "type": "wait", "wait": {"kind": "duration", "minutes": 4320}, "max_days": 3},
+          {
+            "id": "n_tunecall",
+            "type": "action",
+            "kind": "create_task",
+            "params": {"title": "Call {{contact.first_name}} to book their plan's next tune-up"},
+            "on_fail": {"mode": "task"}
+          }
+        ]
+      }
+    }
   }
 }

@@ -1,7 +1,6 @@
 // Task 100a: the template quality bar (docs/templates/quality-bar.md), checked on every workflow template of every pack, shared and per
 // pack. Each rule id (Q1 …) is the bar's. A template is named by the file that defines it ("shared", or the pack key) and its key, so a
-// shared template is reported once whichever packs carry it. KNOWN lists what still fails; it must match exactly, so a fix that lands
-// takes its line out and a new failure fails the test.
+// shared template is reported once whichever packs carry it.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -410,22 +409,10 @@ const found = (() => {
   };
 })();
 
-// What still fails, by template, and why (100a's run on the templates as they were; 100b and 100c fix them).
-const KNOWN: Record<string, string[]> = {
-  "shared:appointment_reminders": ["Q4", "Q6"],
-  "shared:no_show_rebook": ["Q6"],
-  "shared:invoice_reminders": ["Q6"],
-  "shared:invoice_chaser": ["Q4", "Q6"],
-  "job-estimate:payment_link_on_complete": ["Q6"],
-  "ai-agency:agency_dunning": ["Q6"],
-  "funding:partner_referral_received": ["Q29"],
-  "roofing:estimate_follow_up": ["Q11", "Q14", "Q6"],
-  "roofing:payment_link_on_complete": ["Q6"],
-};
 
-test("every template meets the quality bar, except what KNOWN still lists", () => {
-  if (process.env.PRINT_KNOWN) console.log(JSON.stringify(found.codes));
-  expect(found.codes, JSON.stringify(found.detail, null, 1)).toEqual(KNOWN);
+// 100a recorded what the templates failed then (task-100-report.md); 100b and 100c fixed every one.
+test("every template meets the quality bar", () => {
+  expect(found.codes, JSON.stringify(found.detail, null, 1)).toEqual({});
 });
 
 test("the lint's own rules: segments, GSM-7 and the path walk", () => {

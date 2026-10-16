@@ -229,7 +229,7 @@ test("C confirms the appointment and R makes a reschedule task", async () => {
   const ana = await contact(c.id);
   const sms = fakeSms();
   const T0 = minute(Date.now());
-  const start = T0 + 3 * DAY;
+  const start = T0 + 3 * DAY - HOUR; // Task 100c: inside the 3-day reminder's time
   const visit = await appointment(c.id, ana, start);
 
   // booked: the confirmation is a text; a day before, the reminder asks for C or R
@@ -291,7 +291,7 @@ test("moving a cancelled, completed or past visit sends nothing", async () => {
   const T0 = minute(Date.now());
 
   // booked ahead: the confirmation; then cancelled (its goal ends the run); then moved: nothing more
-  const cancelled = await appointment(c.id, ana, T0 + 3 * DAY);
+  const cancelled = await appointment(c.id, ana, T0 + 3 * DAY - HOUR); // Task 100c: inside the 3-day reminder's time
   await tick({ now: () => T0, providers });
   expect(sms.sent).toHaveLength(1);
   ok(await admin.from("appointments").update({ status: "cancelled" }).eq("id", cancelled).select("id"), "cancel it");

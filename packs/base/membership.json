@@ -88,7 +88,7 @@
     { "object": "opportunity", "key": "trial_start_date", "label": "Trial start", "type": "date", "required": false },
     { "object": "opportunity", "key": "lost_reason", "label": "Lost reason", "type": "dropdown", "options": ["No show", "Not interested", "Price", "Joined competitor", "Intro expired"], "required": false }
   ],
-  "tags": ["lead", "trial", "member", "frozen", "past_due", "cancel_requested", "lapsed", "referral", "do_not_contact", "web_lead", "review_requested"],
+  "tags": ["lead", "trial", "member", "frozen", "past_due", "cancel_requested", "lapsed", "referral", "do_not_contact", "web_lead", "review_requested", "win_back_sent"],
   "segments": [
     { "key": "new_leads_7d", "name": "New in the last 7 days", "filter": { "all": [{ "field": "created_at", "op": "newer_than_days", "value": 7 }] } },
     { "key": "active_no_visit_14_days", "name": "Active members, no visit in 14 days", "filter": { "all": [{ "field": "custom.membership_status", "op": "eq", "value": "Active" }, { "field": "custom.last_visit_date", "op": "older_than_days", "value": 14 }] } },
@@ -223,6 +223,121 @@
               "subject": "A quick review for {{business.name}}?",
               "body": "Hi {{contact.first_name}},\n\nIf you have not had a chance yet, a short review of {{business.name}} helps other people decide: {{review.link}}\n\nIf anything was not right, reply to this email and the owner will get back to you.\n\n{{business.name}}\n{{business.address}}"
             },
+            "on_fail": {"mode": "task"}
+          }
+        ]
+      }
+    },
+    "member_welcome": {
+      "name": "New member welcome",
+      "definition": {
+        "schema": 1,
+        "triggers": [{"id": "t_joined01", "kind": "opportunity.stage_entered", "params": {"pipeline_key": "acquisition", "stage_key": "joined"}}],
+        "settings": {"subject": "opportunity", "reentry": "never", "stop_on_reply": true, "pause_on_closed_days": false},
+        "goals": [],
+        "nodes": [
+          {
+            "id": "n_welcome1",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "transactional",
+            "params": {
+              "subject": "Welcome to {{business.name}}, {{contact.first_name}}!",
+              "body": "Hi {{contact.first_name}},\n\nWelcome to {{business.name}}! The best next step is your first visit: come in this week, and we will help you find your way around.\n\nIf you have a question, reply to this email or call us at {{business.phone}}.\n\n{{business.name}}"
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_welwait2", "type": "wait", "wait": {"kind": "duration", "minutes": 2880}, "max_days": 2},
+          {
+            "id": "n_welcome2",
+            "type": "action",
+            "kind": "send_sms",
+            "purpose": "transactional",
+            "params": {
+              "body": "Hi {{contact.first_name}}, {{business.name}} here. How is your first week going? Anything we can help with? Reply STOP to opt out.",
+              "email_fallback": {
+                "subject": "How is your first week going?",
+                "body": "Hi {{contact.first_name}},\n\nHow is your first week at {{business.name}} going? If there is anything we can help with, reply to this email.\n\n{{business.name}}"
+              }
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_welwait7", "type": "wait", "wait": {"kind": "duration", "minutes": 7200}, "max_days": 5},
+          {
+            "id": "n_welcome3",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "transactional",
+            "params": {
+              "subject": "Your first week at {{business.name}}",
+              "body": "Hi {{contact.first_name}},\n\nYou have been a member for a week. If you would like help planning your visits for the rest of the month, reply to this email or call us at {{business.phone}}.\n\n{{business.name}}"
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_welwt30", "type": "wait", "wait": {"kind": "duration", "minutes": 33120}, "max_days": 23},
+          {
+            "id": "n_welcall1",
+            "type": "action",
+            "kind": "create_task",
+            "params": {"title": "30-day check-in: call {{contact.first_name}} to see how membership is going"},
+            "on_fail": {"mode": "task"}
+          }
+        ]
+      }
+    },
+    "win_back_lapsed": {
+      "name": "Win back a lapsed member",
+      "definition": {
+        "schema": 1,
+        "triggers": [{"id": "t_lapsed01", "kind": "contact.tag_added", "params": {"tag": "lapsed"}}],
+        "settings": {"subject": "contact", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false},
+        "goals": [{"on": "appointment.booked", "then": {"exit": true}}],
+        "nodes": [
+          {
+            "id": "n_wbasked1",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "Already asked",
+                "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "win_back_sent"}]}]},
+                "nodes": [{"id": "n_wbaskedx", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
+          {"id": "n_wbtag001", "type": "action", "kind": "add_tag", "params": {"tag": "win_back_sent"}},
+          {
+            "id": "n_wbmail01",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "marketing",
+            "params": {
+              "subject": "We miss you at {{business.name}}",
+              "body": "Hi {{contact.first_name}},\n\nIt has been a while since your last visit to {{business.name}}, and we would love to see you again. If something got in the way, reply and tell us; we will help where we can.\n\nTo come back, reply to this email or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_wbwait01", "type": "wait", "wait": {"kind": "duration", "minutes": 10080}, "max_days": 7},
+          {
+            "id": "n_wbtext01",
+            "type": "action",
+            "kind": "send_sms",
+            "purpose": "marketing",
+            "params": {
+              "body": "Hi {{contact.first_name}}, {{business.name}} here. We would love to have you back. Want to come in this week? Reply or call {{business.phone}}. Reply STOP to opt out.",
+              "email_fallback": {
+                "subject": "Want to come back this week?",
+                "body": "Hi {{contact.first_name}},\n\nWe would love to have you back at {{business.name}}. Want to come in this week? Reply to this email or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
+              }
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_wbwait02", "type": "wait", "wait": {"kind": "duration", "minutes": 10080}, "max_days": 7},
+          {
+            "id": "n_wbcall01",
+            "type": "action",
+            "kind": "create_task",
+            "params": {"title": "Call {{contact.first_name}} about coming back"},
             "on_fail": {"mode": "task"}
           }
         ]

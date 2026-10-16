@@ -111,35 +111,16 @@
       "name": "Payment link when a job is done",
       "definition": {
         "schema": 1,
-        "triggers": [
-          {
-            "id": "t_done0001",
-            "kind": "opportunity.stage_entered",
-            "params": {
-              "pipeline_key": "delivery",
-              "stage_key": "final_inspection"
-            }
-          }
-        ],
-        "settings": {
-          "subject": "opportunity",
-          "reentry": "never",
-          "stop_on_reply": false,
-          "pause_on_closed_days": false
-        },
+        "triggers": [{"id": "t_done0001", "kind": "opportunity.stage_entered", "params": {"pipeline_key": "delivery", "stage_key": "final_inspection"}}],
+        "settings": {"subject": "opportunity", "reentry": "never", "stop_on_reply": false, "pause_on_closed_days": false},
         "goals": [],
         "nodes": [
           {
             "id": "n_paylink1",
             "type": "action",
             "kind": "payment.create_link",
-            "params": {
-              "amount": "deal_value",
-              "description": "Payment for the completed job"
-            },
-            "on_fail": {
-              "mode": "task"
-            }
+            "params": {"amount": "deal_value", "description": "Payment for the completed job"},
+            "on_fail": {"mode": "task"}
           },
           {
             "id": "n_paymail1",
@@ -150,41 +131,76 @@
               "subject": "Your job with {{business.name}} is done",
               "body": "Hi {{contact.first_name}}, thank you for choosing {{business.name}}. Your job is done. You can pay here: {{invoice.pay_link}}\n\nIf you have a question, reply to this email or call us at {{business.phone}}."
             },
-            "on_fail": {
-              "mode": "task"
-            }
+            "on_fail": {"mode": "task"}
           },
-          {
-            "id": "n_invoiced",
-            "type": "action",
-            "kind": "move_stage",
-            "params": {
-              "pipeline_key": "delivery",
-              "stage_key": "invoiced"
-            }
-          },
+          {"id": "n_invoiced", "type": "action", "kind": "move_stage", "params": {"pipeline_key": "delivery", "stage_key": "invoiced"}},
           {
             "id": "n_waitpay1",
             "type": "wait",
             "wait": {
               "kind": "event",
               "event": "payment.received",
-              "timeout_minutes": 10080,
+              "timeout_minutes": 1440,
               "on_timeout": [
                 {
-                  "id": "n_paytask1",
+                  "id": "n_paytext1",
                   "type": "action",
-                  "kind": "create_task",
+                  "kind": "send_sms",
+                  "purpose": "transactional",
                   "params": {
-                    "title": "Follow up on the payment for {{opportunity.name}}"
+                    "body": "Hi {{contact.first_name}}, {{business.name}} here. Thanks again! You can pay for your job here: {{invoice.pay_link}} Reply STOP to opt out.",
+                    "email_fallback": {
+                      "subject": "Paying for your job with {{business.name}}",
+                      "body": "Hi {{contact.first_name}}, thanks again for choosing {{business.name}}. You can pay for your job here: {{invoice.pay_link}}\n\nIf you have a question, reply to this email."
+                    }
                   },
-                  "on_fail": {
-                    "mode": "task"
-                  }
+                  "on_fail": {"mode": "task"}
+                },
+                {
+                  "id": "n_waitpay2",
+                  "type": "wait",
+                  "wait": {
+                    "kind": "event",
+                    "event": "payment.received",
+                    "timeout_minutes": 2880,
+                    "on_timeout": [
+                      {
+                        "id": "n_paymail3",
+                        "type": "action",
+                        "kind": "send_email",
+                        "purpose": "transactional",
+                        "params": {
+                          "subject": "A reminder to pay for your job",
+                          "body": "Hi {{contact.first_name}}, a reminder that the payment for your job with {{business.name}} is still open: {{invoice.pay_link}}\n\nIf you already paid, thank you. If you have a question, reply to this email or call us at {{business.phone}}."
+                        },
+                        "on_fail": {"mode": "task"}
+                      },
+                      {
+                        "id": "n_waitpay3",
+                        "type": "wait",
+                        "wait": {
+                          "kind": "event",
+                          "event": "payment.received",
+                          "timeout_minutes": 5760,
+                          "on_timeout": [
+                            {
+                              "id": "n_paytask1",
+                              "type": "action",
+                              "kind": "create_task",
+                              "params": {"title": "Follow up on the payment for {{opportunity.name}}"},
+                              "on_fail": {"mode": "task"}
+                            }
+                          ]
+                        },
+                        "max_days": 5
+                      }
+                    ]
+                  },
+                  "max_days": 3
                 }
               ]
             },
-            "max_days": 8
+            "max_days": 2
           }
         ]
       }
@@ -298,194 +314,165 @@
       "name": "Estimate follow-up",
       "definition": {
         "schema": 1,
-        "triggers": [
-          {
-            "id": "t_esent001",
-            "kind": "estimate.sent",
-            "params": {}
-          }
-        ],
-        "settings": {
-          "subject": "invoice",
-          "reentry": "never",
-          "stop_on_reply": false,
-          "pause_on_closed_days": false
-        },
+        "triggers": [{"id": "t_esent001", "kind": "estimate.sent", "params": {}}],
+        "settings": {"subject": "invoice", "reentry": "never", "stop_on_reply": true, "pause_on_closed_days": false},
         "goals": [
-          {
-            "on": "estimate.accepted",
-            "then": {
-              "exit": true
-            }
-          },
-          {
-            "on": "estimate.declined",
-            "then": {
-              "exit": true
-            }
-          },
-          {
-            "on": "estimate.expired",
-            "then": {
-              "exit": true
-            }
-          },
-          {
-            "on": "message.replied",
-            "then": {
-              "exit": true
-            }
-          },
-          {
-            "on": "invoice.voided",
-            "then": {
-              "exit": true
-            }
-          }
+          {"on": "estimate.accepted", "then": {"exit": true}},
+          {"on": "estimate.declined", "then": {"exit": true}},
+          {"on": "estimate.expired", "then": {"exit": true}},
+          {"on": "invoice.voided", "then": {"exit": true}},
+          {"on": "team.replied", "then": {"exit": true}}
         ],
         "nodes": [
-          {
-            "id": "n_ewait001",
-            "type": "wait",
-            "wait": {
-              "kind": "duration",
-              "minutes": 2880
-            },
-            "max_days": 3
-          },
-          {
-            "id": "n_efoll001",
-            "type": "action",
-            "kind": "send_email",
-            "purpose": "marketing",
-            "params": {
-              "subject": "Your estimate {{estimate.number}} from {{business.name}}",
-              "body": "Hi {{contact.first_name}}, here again is estimate {{estimate.number}} from {{business.name}}. You can see it, and accept or decline it, here: {{estimate.link}}\n\nIf you have a question, reply to this email."
-            },
-            "on_fail": {
-              "mode": "task"
-            }
-          },
-          {
-            "id": "n_ewait002",
-            "type": "wait",
-            "wait": {
-              "kind": "duration",
-              "minutes": 4320
-            },
-            "max_days": 4
-          },
+          {"id": "n_ewait002", "type": "wait", "wait": {"kind": "duration", "minutes": 2880}, "max_days": 2},
           {
             "id": "n_efoll002",
             "type": "action",
             "kind": "send_email",
             "purpose": "marketing",
             "params": {
-              "subject": "Any questions about estimate {{estimate.number}}?",
-              "body": "Hi {{contact.first_name}}, did you get a chance to look at estimate {{estimate.number}}? If anything is unclear, reply to this email. You can accept or decline it here: {{estimate.link}}"
+              "subject": "Your roof estimate {{estimate.number}} from {{business.name}}",
+              "body": "Hi {{contact.first_name}},\n\nHere again is estimate {{estimate.number}} from {{business.name}}. You can see it, and accept or decline it, here: {{estimate.link}}\n\nQuestions? Reply to this email or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {
-              "mode": "task"
-            }
+            "on_fail": {"mode": "task"}
           },
+          {"id": "n_ewait003", "type": "wait", "wait": {"kind": "duration", "minutes": 1440}, "max_days": 1},
           {
-            "id": "n_ewait003",
-            "type": "wait",
-            "wait": {
-              "kind": "duration",
-              "minutes": 12960
+            "id": "n_etext003",
+            "type": "action",
+            "kind": "send_sms",
+            "purpose": "marketing",
+            "params": {
+              "body": "Hi {{contact.first_name}}, {{business.name}} here. Any questions about your roof estimate {{estimate.number}}? See it here: {{estimate.link}} Reply STOP to opt out.",
+              "email_fallback": {
+                "subject": "Any questions about estimate {{estimate.number}}?",
+                "body": "Hi {{contact.first_name}},\n\nDid you get a chance to look at estimate {{estimate.number}} from {{business.name}}? If anything is unclear, reply to this email. You can accept or decline it here: {{estimate.link}}\n\n{{business.name}}\n{{business.address}}"
+              }
             },
-            "max_days": 10
+            "on_fail": {"mode": "task"}
           },
+          {"id": "n_ewait005", "type": "wait", "wait": {"kind": "duration", "minutes": 2880}, "max_days": 2},
           {
-            "id": "n_efoll003",
+            "id": "n_ecall005",
+            "type": "action",
+            "kind": "create_task",
+            "params": {"title": "Call {{contact.first_name}} about roof estimate {{estimate.number}}"},
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_ewait007", "type": "wait", "wait": {"kind": "duration", "minutes": 2880}, "max_days": 2},
+          {
+            "id": "n_efoll007",
             "type": "action",
             "kind": "send_email",
             "purpose": "marketing",
             "params": {
-              "subject": "Estimate {{estimate.number}} is waiting for you",
-              "body": "Hi {{contact.first_name}}, estimate {{estimate.number}} from {{business.name}} is still open. You can accept or decline it here: {{estimate.link}}\n\nIf you would rather talk it over, reply to this email or call us at {{business.phone}}."
+              "subject": "What happens next with estimate {{estimate.number}}",
+              "body": "Hi {{contact.first_name}},\n\nIf you go ahead with estimate {{estimate.number}}, here is what happens next: we confirm the details and materials with you, agree on a start date, handle the permit, and keep you posted until the final inspection.\n\nYou can accept it, or decline it, here: {{estimate.link}}\n\nQuestions? Reply to this email or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {
-              "mode": "task"
-            }
+            "on_fail": {"mode": "task"}
           },
+          {"id": "n_ewait014", "type": "wait", "wait": {"kind": "duration", "minutes": 10080}, "max_days": 7},
           {
-            "id": "n_ecall001",
+            "id": "n_etext014",
+            "type": "action",
+            "kind": "send_sms",
+            "purpose": "marketing",
+            "params": {
+              "body": "Hi {{contact.first_name}}, checking in on roof estimate {{estimate.number}} from {{business.name}}. Want to go ahead, or have a question? {{estimate.link}}",
+              "email_fallback": {
+                "subject": "Checking in about estimate {{estimate.number}}",
+                "body": "Hi {{contact.first_name}},\n\nWe are checking in about estimate {{estimate.number}} from {{business.name}}. Want to go ahead, or have a question? You can see it here: {{estimate.link}}\n\n{{business.name}}\n{{business.address}}"
+              }
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_ewait015", "type": "wait", "wait": {"kind": "duration", "minutes": 1440}, "max_days": 1},
+          {
+            "id": "n_ecall015",
             "type": "action",
             "kind": "create_task",
-            "params": {
-              "title": "Call {{contact.first_name}} about estimate {{estimate.number}}"
-            },
-            "on_fail": {
-              "mode": "task"
-            }
+            "params": {"title": "Call {{contact.first_name}} again about roof estimate {{estimate.number}}"},
+            "on_fail": {"mode": "task"}
           },
+          {"id": "n_ewait030", "type": "wait", "wait": {"kind": "duration", "minutes": 21600}, "max_days": 15},
           {
-            "id": "n_ewait004",
-            "type": "wait",
-            "wait": {
-              "kind": "duration",
-              "minutes": 23040
-            },
-            "max_days": 17
-          },
-          {
-            "id": "n_efoll004",
+            "id": "n_efoll030",
             "type": "action",
             "kind": "send_email",
             "purpose": "marketing",
             "params": {
               "subject": "Still thinking about estimate {{estimate.number}}?",
-              "body": "Hi {{contact.first_name}}, estimate {{estimate.number}} is here when you are ready: {{estimate.link}}\n\nIf your plans changed, you can decline it on the same page and we will stop writing about it."
+              "body": "Hi {{contact.first_name}},\n\nEstimate {{estimate.number}} from {{business.name}} is here when you are ready: {{estimate.link}}\n\nIf your plans changed, you can decline it on the same page and we will stop writing about it.\n\nQuestions? Reply to this email or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {
-              "mode": "task"
-            }
+            "on_fail": {"mode": "task"}
           },
+          {"id": "n_ewait090", "type": "wait", "wait": {"kind": "duration", "minutes": 86400}, "max_days": 60},
           {
-            "id": "n_ewait005",
-            "type": "wait",
-            "wait": {
-              "kind": "duration",
-              "minutes": 43200
-            },
-            "max_days": 31
-          },
-          {
-            "id": "n_efoll005",
-            "type": "action",
-            "kind": "send_email",
-            "purpose": "marketing",
-            "params": {
-              "subject": "Checking in about estimate {{estimate.number}}",
-              "body": "Hi {{contact.first_name}}, we are checking in about estimate {{estimate.number}} from {{business.name}}. You can see it, and accept or decline it, here: {{estimate.link}}"
-            },
-            "on_fail": {
-              "mode": "task"
-            }
-          },
-          {
-            "id": "n_ewait006",
-            "type": "wait",
-            "wait": {
-              "kind": "duration",
-              "minutes": 43200
-            },
-            "max_days": 31
-          },
-          {
-            "id": "n_efoll006",
+            "id": "n_efoll090",
             "type": "action",
             "kind": "send_email",
             "purpose": "marketing",
             "params": {
               "subject": "A last note about estimate {{estimate.number}}",
-              "body": "Hi {{contact.first_name}}, this is our last note about estimate {{estimate.number}}. It stays here if you want it: {{estimate.link}}\n\nThank you for considering {{business.name}}."
+              "body": "Hi {{contact.first_name}},\n\nThis is our last note about estimate {{estimate.number}}. It stays here if you want it: {{estimate.link}}\n\nThank you for considering {{business.name}}.\n\nQuestions? Reply to this email or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
             },
-            "on_fail": {
-              "mode": "task"
-            }
+            "on_fail": {"mode": "task"}
+          },
+          {
+            "id": "n_eclose01",
+            "type": "action",
+            "kind": "internal_notice",
+            "params": {
+              "to": "assigned",
+              "channels": ["task"],
+              "message": "No answer to estimate {{estimate.number}} after 90 days. Call {{contact.first_name}} once more or mark the deal lost."
+            },
+            "on_fail": {"mode": "continue"}
+          }
+        ]
+      }
+    },
+    "storm_check_in": {
+      "name": "Storm check-in",
+      "definition": {
+        "schema": 1,
+        "triggers": [{"id": "t_stormtg1", "kind": "contact.tag_added", "params": {"tag": "storm_lead"}}, {"id": "t_stormman", "kind": "manual", "params": {}}],
+        "settings": {"subject": "contact", "reentry": "never", "stop_on_reply": true, "pause_on_closed_days": false},
+        "goals": [{"on": "appointment.booked", "then": {"exit": true}}],
+        "nodes": [
+          {
+            "id": "n_storm001",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "marketing",
+            "params": {
+              "subject": "After the storm: is your roof OK, {{contact.first_name}}?",
+              "body": "Hi {{contact.first_name}},\n\nA storm came through your area. If you have noticed missing shingles, leaks or dents, we can look at your roof and tell you plainly what we find.\n\nReply to this email or call us at {{business.phone}} to set a time.\n\n{{business.name}}\n{{business.address}}"
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_stormw01", "type": "wait", "wait": {"kind": "duration", "minutes": 2880}, "max_days": 2},
+          {
+            "id": "n_storm002",
+            "type": "action",
+            "kind": "send_sms",
+            "purpose": "marketing",
+            "params": {
+              "body": "Hi {{contact.first_name}}, {{business.name}} here. After the storm, want us to look at your roof? Reply with a good time or call {{business.phone}}. Reply STOP to opt out.",
+              "email_fallback": {
+                "subject": "Want us to look at your roof?",
+                "body": "Hi {{contact.first_name}},\n\nAfter the storm, would you like us to look at your roof? Reply with a good time, or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
+              }
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_stormw02", "type": "wait", "wait": {"kind": "duration", "minutes": 4320}, "max_days": 3},
+          {
+            "id": "n_stormc01",
+            "type": "action",
+            "kind": "create_task",
+            "params": {"title": "Call {{contact.first_name}} about a roof check after the storm"},
+            "on_fail": {"mode": "task"}
           }
         ]
       }

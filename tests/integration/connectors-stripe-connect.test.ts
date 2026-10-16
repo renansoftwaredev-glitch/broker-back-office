@@ -428,7 +428,7 @@ test("the invoice chaser sends days 1, 7 and 14, one chase per day, a day-30 tas
   expect(await runOf(workflowId)).toHaveLength(1);
   expect(mine()).toHaveLength(1);
   // day 7, day 14
-  for (const subject of [`Reminder: invoice ${inv.number} is still open`, `Invoice ${inv.number} is still unpaid`]) {
+  for (const subject of [`Invoice ${inv.number} is still open`, `Invoice ${inv.number} is still unpaid`]) { // Task 100c: firmer words
     await due(run!.id);
     await ticks(email);
     expect(mine().at(-1)!.subject).toBe(subject);

@@ -42,7 +42,7 @@
     { "object": "opportunity", "key": "estimate_sent_date", "label": "Estimate sent on", "type": "date", "required": false },
     { "object": "opportunity", "key": "lost_reason", "label": "Lost reason", "type": "dropdown", "options": ["Price", "Timing", "Went with competitor", "Financing declined", "No response"], "required": false }
   ],
-  "tags": ["new_lead", "estimate_sent", "repeat_customer", "referral", "review_requested", "reviewed", "do_not_contact", "web_lead"],
+  "tags": ["new_lead", "estimate_sent", "repeat_customer", "referral", "review_requested", "reviewed", "do_not_contact", "web_lead", "referral_asked", "win_back_asked"],
   "segments": [
     { "key": "new_leads_7d", "name": "New in the last 7 days", "filter": { "all": [{ "field": "created_at", "op": "newer_than_days", "value": 7 }] } },
     { "key": "past_customers_12_months", "name": "Past customers 12+ months", "filter": { "all": [{ "field": "custom.last_service_date", "op": "older_than_days", "value": 365 }] } },
@@ -109,35 +109,16 @@
       "name": "Payment link when a job is done",
       "definition": {
         "schema": 1,
-        "triggers": [
-          {
-            "id": "t_done0001",
-            "kind": "opportunity.stage_entered",
-            "params": {
-              "pipeline_key": "delivery",
-              "stage_key": "completed"
-            }
-          }
-        ],
-        "settings": {
-          "subject": "opportunity",
-          "reentry": "never",
-          "stop_on_reply": false,
-          "pause_on_closed_days": false
-        },
+        "triggers": [{"id": "t_done0001", "kind": "opportunity.stage_entered", "params": {"pipeline_key": "delivery", "stage_key": "completed"}}],
+        "settings": {"subject": "opportunity", "reentry": "never", "stop_on_reply": false, "pause_on_closed_days": false},
         "goals": [],
         "nodes": [
           {
             "id": "n_paylink1",
             "type": "action",
             "kind": "payment.create_link",
-            "params": {
-              "amount": "deal_value",
-              "description": "Payment for the completed job"
-            },
-            "on_fail": {
-              "mode": "task"
-            }
+            "params": {"amount": "deal_value", "description": "Payment for the completed job"},
+            "on_fail": {"mode": "task"}
           },
           {
             "id": "n_paymail1",
@@ -148,41 +129,76 @@
               "subject": "Your job with {{business.name}} is done",
               "body": "Hi {{contact.first_name}}, thank you for choosing {{business.name}}. Your job is done. You can pay here: {{invoice.pay_link}}\n\nIf you have a question, reply to this email or call us at {{business.phone}}."
             },
-            "on_fail": {
-              "mode": "task"
-            }
+            "on_fail": {"mode": "task"}
           },
-          {
-            "id": "n_invoiced",
-            "type": "action",
-            "kind": "move_stage",
-            "params": {
-              "pipeline_key": "delivery",
-              "stage_key": "invoiced"
-            }
-          },
+          {"id": "n_invoiced", "type": "action", "kind": "move_stage", "params": {"pipeline_key": "delivery", "stage_key": "invoiced"}},
           {
             "id": "n_waitpay1",
             "type": "wait",
             "wait": {
               "kind": "event",
               "event": "payment.received",
-              "timeout_minutes": 10080,
+              "timeout_minutes": 1440,
               "on_timeout": [
                 {
-                  "id": "n_paytask1",
+                  "id": "n_paytext1",
                   "type": "action",
-                  "kind": "create_task",
+                  "kind": "send_sms",
+                  "purpose": "transactional",
                   "params": {
-                    "title": "Follow up on the payment for {{opportunity.name}}"
+                    "body": "Hi {{contact.first_name}}, {{business.name}} here. Thanks again! You can pay for your job here: {{invoice.pay_link}} Reply STOP to opt out.",
+                    "email_fallback": {
+                      "subject": "Paying for your job with {{business.name}}",
+                      "body": "Hi {{contact.first_name}}, thanks again for choosing {{business.name}}. You can pay for your job here: {{invoice.pay_link}}\n\nIf you have a question, reply to this email."
+                    }
                   },
-                  "on_fail": {
-                    "mode": "task"
-                  }
+                  "on_fail": {"mode": "task"}
+                },
+                {
+                  "id": "n_waitpay2",
+                  "type": "wait",
+                  "wait": {
+                    "kind": "event",
+                    "event": "payment.received",
+                    "timeout_minutes": 2880,
+                    "on_timeout": [
+                      {
+                        "id": "n_paymail3",
+                        "type": "action",
+                        "kind": "send_email",
+                        "purpose": "transactional",
+                        "params": {
+                          "subject": "A reminder to pay for your job",
+                          "body": "Hi {{contact.first_name}}, a reminder that the payment for your job with {{business.name}} is still open: {{invoice.pay_link}}\n\nIf you already paid, thank you. If you have a question, reply to this email or call us at {{business.phone}}."
+                        },
+                        "on_fail": {"mode": "task"}
+                      },
+                      {
+                        "id": "n_waitpay3",
+                        "type": "wait",
+                        "wait": {
+                          "kind": "event",
+                          "event": "payment.received",
+                          "timeout_minutes": 5760,
+                          "on_timeout": [
+                            {
+                              "id": "n_paytask1",
+                              "type": "action",
+                              "kind": "create_task",
+                              "params": {"title": "Follow up on the payment for {{opportunity.name}}"},
+                              "on_fail": {"mode": "task"}
+                            }
+                          ]
+                        },
+                        "max_days": 5
+                      }
+                    ]
+                  },
+                  "max_days": 3
                 }
               ]
             },
-            "max_days": 8
+            "max_days": 2
           }
         ]
       }
@@ -355,6 +371,132 @@
               "subject": "A quick review for {{business.name}}?",
               "body": "Hi {{contact.first_name}},\n\nIf you have not had a chance yet, a short review of {{business.name}} helps other people decide: {{review.link}}\n\nIf anything was not right, reply to this email and the owner will get back to you.\n\n{{business.name}}\n{{business.address}}"
             },
+            "on_fail": {"mode": "task"}
+          }
+        ]
+      }
+    },
+    "referral_ask": {
+      "name": "Referral ask",
+      "definition": {
+        "schema": 1,
+        "triggers": [{"id": "t_refpaid1", "kind": "opportunity.stage_entered", "params": {"pipeline_key": "delivery", "stage_key": "paid"}}],
+        "settings": {"subject": "opportunity", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false},
+        "goals": [],
+        "nodes": [
+          {
+            "id": "n_refasked",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "Already asked",
+                "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "referral_asked"}]}]},
+                "nodes": [{"id": "n_refaskex", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
+          {"id": "n_refwait1", "type": "wait", "wait": {"kind": "duration", "minutes": 20160}, "max_days": 14},
+          {"id": "n_reftag01", "type": "action", "kind": "add_tag", "params": {"tag": "referral_asked"}},
+          {
+            "id": "n_refer001",
+            "type": "action",
+            "kind": "send_sms",
+            "purpose": "marketing",
+            "params": {
+              "body": "Hi {{contact.first_name}}, thanks again for choosing {{business.name}}. If you know someone who needs work like yours, please pass along our number: {{business.phone}}. Reply STOP to opt out.",
+              "email_fallback": {
+                "subject": "Know someone we could help?",
+                "body": "Hi {{contact.first_name}},\n\nThank you again for choosing {{business.name}}. If you know someone who needs work like yours, please pass along our number: {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
+              }
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_refwait2", "type": "wait", "wait": {"kind": "duration", "minutes": 20160}, "max_days": 14},
+          {
+            "id": "n_refer002",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "marketing",
+            "params": {
+              "subject": "If a friend ever asks",
+              "body": "Hi {{contact.first_name}},\n\nIf a friend, neighbor or colleague ever needs help like yours, we would be glad to help them too. They can call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
+            },
+            "on_fail": {"mode": "task"}
+          }
+        ]
+      }
+    },
+    "win_back_lost": {
+      "name": "Lost estimate win-back",
+      "definition": {
+        "schema": 1,
+        "triggers": [{"id": "t_lost0001", "kind": "opportunity.stage_entered", "params": {"pipeline_key": "sales", "stage_kind": "lost"}}],
+        "settings": {"subject": "opportunity", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false},
+        "goals": [{"on": "appointment.booked", "then": {"exit": true}}],
+        "nodes": [
+          {
+            "id": "n_wbl0ask1",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "Already asked",
+                "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "win_back_asked"}]}]},
+                "nodes": [{"id": "n_wbl0askx", "type": "exit"}]
+              }
+            ],
+            "else": []
+          },
+          {"id": "n_wbltag01", "type": "action", "kind": "add_tag", "params": {"tag": "win_back_asked"}},
+          {
+            "id": "n_wblwhy01",
+            "type": "if_else",
+            "branches": [
+              {
+                "label": "Went with a competitor",
+                "when": {"any": [{"all": [{"field": "deal.custom.lost_reason", "op": "eq", "value": "Went with competitor"}]}]},
+                "nodes": [{"id": "n_wblwait9", "type": "wait", "wait": {"kind": "duration", "minutes": 129600}, "max_days": 90}]
+              },
+              {
+                "label": "Price",
+                "when": {"any": [{"all": [{"field": "deal.custom.lost_reason", "op": "eq", "value": "Price"}]}]},
+                "nodes": [{"id": "n_wblwait6", "type": "wait", "wait": {"kind": "duration", "minutes": 86400}, "max_days": 60}]
+              }
+            ],
+            "else": [{"id": "n_wblwait3", "type": "wait", "wait": {"kind": "duration", "minutes": 43200}, "max_days": 30}]
+          },
+          {
+            "id": "n_wbl00001",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "marketing",
+            "params": {
+              "subject": "Is your project still on your mind, {{contact.first_name}}?",
+              "body": "Hi {{contact.first_name}},\n\nA while ago you looked at a project with {{business.name}} and decided not to go ahead then. If it is still on your mind, we would be glad to take another look with you; things may have changed since.\n\nReply to this email or call us at {{business.phone}}.\n\n{{business.name}}\n{{business.address}}"
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_wblwait7", "type": "wait", "wait": {"kind": "duration", "minutes": 10080}, "max_days": 7},
+          {
+            "id": "n_wbl00002",
+            "type": "action",
+            "kind": "send_sms",
+            "purpose": "marketing",
+            "params": {
+              "body": "Hi {{contact.first_name}}, {{business.name}} here. Is your project still on your mind? Reply or call {{business.phone}} if you would like another look. Reply STOP to opt out.",
+              "email_fallback": {
+                "subject": "Still thinking about your project?",
+                "body": "Hi {{contact.first_name}},\n\nIs your project still on your mind? Reply to this email or call us at {{business.phone}} if you would like another look.\n\n{{business.name}}\n{{business.address}}"
+              }
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_wblwt14", "type": "wait", "wait": {"kind": "duration", "minutes": 10080}, "max_days": 7},
+          {
+            "id": "n_wbl00003",
+            "type": "action",
+            "kind": "create_task",
+            "params": {"title": "Call {{contact.first_name}} about their lost estimate"},
             "on_fail": {"mode": "task"}
           }
         ]

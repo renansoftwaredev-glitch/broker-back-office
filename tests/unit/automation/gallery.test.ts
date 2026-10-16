@@ -66,15 +66,25 @@ test("a shared template appears once, under For every business", () => {
     [EVERY_BUSINESS, "Review request"],
     [EVERY_BUSINESS, "Speed to lead"],
     [EVERY_BUSINESS, "Subscription renewal reminder"],
+    [EVERY_BUSINESS, "Tell the team about a reply"], // Task 100c
     [EVERY_BUSINESS, "Yearly plan renewal notice"], // Task 100b
     ["AI agency", "A2P status on the onboarding deal"],
     ["AI agency", "Client payment failed: pay link, then a call"],
     ["AI agency", "Contract signed: deal won"],
     ["AI agency", "Onboarding stage checklists"],
     ["AI agency", "Sales stage checklists"],
+    ["Appointment-based business", "Book the next visit"], // Task 100c: the templates each pack was missing
+    ["B2B services and coaching", "Long-term nurture"],
     ["Funding brokerage", "Partner referral received"], // Task 94b
+    ["High-ticket consult business", "Referral ask"], // the consult base's (the job-estimate base has its own)
+    ["HVAC", "Seasonal tune-up reminder"],
     ["Job / estimate business", "Deposit when a job is won"],
+    ["Job / estimate business", "Lost estimate win-back"],
     ["Job / estimate business", "Payment link when a job is done"],
+    ["Law firm", "Conflict check notice"],
+    ["Membership business", "New member welcome"],
+    ["Membership business", "Win back a lapsed member"],
+    ["Roofing", "Storm check-in"],
   ]);
 });
 
@@ -309,8 +319,9 @@ test("the funding and credit repair templates show only for clients on that pack
   for (const other of ["hvac", "ai-agency", null]) {
     expect(keys(other)).toEqual([
       "missed_call_text_back", "appointment_reminders", "daily_digest", "estimate_follow_up", "failed_payment", "invoice_chaser", "invoice_reminders", "no_show_rebook", "payment_receipt",
-      "payment_recovered", "plan_change", "review_reply", "review_request", "speed_to_lead", "subscription_reminder", "renewal_notice_annual", "agency_a2p_status",
-      "agency_dunning", "agency_contract_signed", "agency_onboarding_checklists", "agency_sales_checklists", "deposit_on_won", "payment_link_on_complete",
+      "payment_recovered", "plan_change", "review_reply", "review_request", "speed_to_lead", "subscription_reminder", "reply_alert", "renewal_notice_annual", "agency_a2p_status",
+      "agency_dunning", "agency_contract_signed", "agency_onboarding_checklists", "agency_sales_checklists", "second_visit_rebook", "lead_nurture", "referral_ask",
+      "seasonal_tune_up", "deposit_on_won", "win_back_lost", "payment_link_on_complete", "conflict_check_notice", "member_welcome", "win_back_lapsed", "storm_check_in",
     ]);
   }
   expect(galleryFor(packs, "funding").find((t) => t.key === "funding_status_check")?.category).toBe("Funding brokerage");

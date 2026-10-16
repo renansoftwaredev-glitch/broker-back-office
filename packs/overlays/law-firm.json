@@ -92,5 +92,203 @@
       { "key": "faster_form_and_chat_response", "section": "money", "period": "month", "module": "inbox", "need": "Web forms and chats answered slowly or never", "why": "Median first reply 13 minutes; 26% never replied in 7 days", "why_source": "Hennessey 2025 (agency)", "why_url": "https://www.hennessey.com/2025-lead-form-response-time-study/", "why_basis": "V", "why_research_basis": "V", "formula": "extra_retained_clients_per_month * fee_per_retained_client" },
       { "key": "intake_hours_saved", "section": "time", "period": "month", "module": "ai_agents", "need": "Admin and intake time", "why": "59.86% of the Colorado solo lawyers surveyed name admin among their biggest challenges", "why_source": "2024 State of the Solo Survey, Law Week Colorado (independent)", "why_url": "https://www.lawweekcolorado.com/article/2024-state-of-the-solo-survey-findings/", "why_basis": "V", "why_research_basis": "V", "formula": "intake_hours_saved_per_month" }
     ]
+  },
+  "workflows": {
+    "speed_to_lead": {
+      "name": "Speed to lead (law intake)",
+      "definition": {
+        "schema": 1,
+        "triggers": [{"id": "t_lead01", "kind": "lead.received", "params": {}}],
+        "settings": {"subject": "contact", "reentry": "after_end", "stop_on_reply": true, "pause_on_closed_days": false},
+        "goals": [{"on": "appointment.booked", "then": {"exit": true}}, {"on": "team.replied", "then": {"exit": true}}],
+        "nodes": [
+          {
+            "id": "n_deal01",
+            "type": "action",
+            "kind": "create_deal",
+            "params": {"name": "{{contact.first_name}} inquiry"},
+            "on_fail": {"mode": "task"}
+          },
+          {"id": "n_tag001", "type": "action", "kind": "add_tag", "params": {"tag": "web_lead"}},
+          {
+            "id": "n_alert01",
+            "type": "action",
+            "kind": "internal_notice",
+            "params": {"to": "assigned", "channels": ["email", "in_app"], "message": "New inquiry: {{contact.first_name}}. Call them within 5 minutes."},
+            "on_fail": {"mode": "continue"}
+          },
+          {
+            "id": "n_call01",
+            "type": "action",
+            "kind": "create_task",
+            "params": {"title": "Call {{contact.first_name}} about their inquiry", "due_in_hours": 0},
+            "on_fail": {"mode": "task"}
+          },
+          {
+            "id": "n_mail01",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "transactional",
+            "params": {
+              "subject": "{{business.name}} got your message",
+              "body": "Hi {{contact.first_name}},\n\nThank you for contacting {{business.name}}. Before we talk about your matter, we check for conflicts of interest. Please reply with only:\n\n1. Your full name\n2. The names of any other people or companies involved\n3. The kind of legal matter, in a few words (for example, a contract or a family matter)\n\nPlease do not send details of what happened yet. Contacting us does not make us your lawyers; that happens only once we both sign an engagement letter.\n\nWe will call you shortly. If it is urgent, call us at {{business.phone}}.\n\n{{business.name}}"
+            },
+            "on_fail": {"mode": "task"}
+          },
+          {
+            "id": "n_reply01",
+            "type": "action",
+            "kind": "send_sms",
+            "purpose": "transactional",
+            "params": {
+              "body": "Hi {{contact.first_name}}, this is {{business.name}}. Thanks for reaching out. What is a good time to call you today? Reply STOP to opt out."
+            },
+            "on_fail": {"mode": "continue"}
+          },
+          {
+            "id": "n_wait01",
+            "type": "wait",
+            "wait": {
+              "kind": "event",
+              "event": "message.replied",
+              "timeout_minutes": 30,
+              "on_timeout": [
+                {
+                  "id": "n_call02",
+                  "type": "action",
+                  "kind": "create_task",
+                  "params": {"title": "Call 2 of 6: {{contact.first_name}} has not replied yet", "due_in_hours": 0},
+                  "on_fail": {"mode": "task"}
+                }
+              ]
+            },
+            "max_days": 1
+          },
+          {
+            "id": "n_wait02",
+            "type": "wait",
+            "wait": {
+              "kind": "event",
+              "event": "message.replied",
+              "timeout_minutes": 90,
+              "on_timeout": [
+                {
+                  "id": "n_call03",
+                  "type": "action",
+                  "kind": "create_task",
+                  "params": {"title": "Call 3 of 6: {{contact.first_name}} has not replied yet", "due_in_hours": 0},
+                  "on_fail": {"mode": "task"}
+                }
+              ]
+            },
+            "max_days": 1
+          },
+          {
+            "id": "n_wait03",
+            "type": "wait",
+            "wait": {
+              "kind": "event",
+              "event": "message.replied",
+              "timeout_minutes": 1320,
+              "on_timeout": [
+                {
+                  "id": "n_nudge01",
+                  "type": "action",
+                  "kind": "send_sms",
+                  "purpose": "transactional",
+                  "params": {
+                    "body": "Hi {{contact.first_name}}, {{business.name}} here. Is now a good time to call you back? Or call us at {{business.phone}}.",
+                    "email_fallback": {
+                      "subject": "Still want to talk with us?",
+                      "body": "Hi {{contact.first_name}},\n\nWe tried to reach you about your message to {{business.name}}. Reply with a good time to talk, or call us at {{business.phone}}.\n\n{{business.name}}"
+                    }
+                  },
+                  "on_fail": {"mode": "task"}
+                },
+                {
+                  "id": "n_call04",
+                  "type": "action",
+                  "kind": "create_task",
+                  "params": {"title": "Call 4 of 6: {{contact.first_name}} has not replied yet", "due_in_hours": 0},
+                  "on_fail": {"mode": "task"}
+                }
+              ]
+            },
+            "max_days": 1
+          },
+          {
+            "id": "n_wait04",
+            "type": "wait",
+            "wait": {
+              "kind": "event",
+              "event": "message.replied",
+              "timeout_minutes": 2880,
+              "on_timeout": [
+                {
+                  "id": "n_mail02",
+                  "type": "action",
+                  "kind": "send_email",
+                  "purpose": "transactional",
+                  "params": {
+                    "subject": "Still want to talk, {{contact.first_name}}?",
+                    "body": "Hi {{contact.first_name}},\n\nWe have tried to reach you about your message to {{business.name}}. If you still want to talk, reply with a good time to call, or call us at {{business.phone}}.\n\nContacting us does not make us your lawyers until an engagement letter is signed.\n\n{{business.name}}"
+                  },
+                  "on_fail": {"mode": "task"}
+                },
+                {
+                  "id": "n_call05",
+                  "type": "action",
+                  "kind": "create_task",
+                  "params": {"title": "Call 5 of 6: {{contact.first_name}} has not replied yet", "due_in_hours": 0},
+                  "on_fail": {"mode": "task"}
+                }
+              ]
+            },
+            "max_days": 2
+          },
+          {
+            "id": "n_wait05",
+            "type": "wait",
+            "wait": {
+              "kind": "event",
+              "event": "message.replied",
+              "timeout_minutes": 5760,
+              "on_timeout": [
+                {
+                  "id": "n_call06",
+                  "type": "action",
+                  "kind": "create_task",
+                  "params": {"title": "Call 6 of 6, the last: {{contact.first_name}}. Then mark the inquiry lost or keep in touch", "due_in_hours": 0},
+                  "on_fail": {"mode": "task"}
+                }
+              ]
+            },
+            "max_days": 4
+          }
+        ]
+      }
+    },
+    "conflict_check_notice": {
+      "name": "Conflict check notice",
+      "definition": {
+        "schema": 1,
+        "triggers": [{"id": "t_conflct1", "kind": "opportunity.stage_entered", "params": {"pipeline_key": "intake", "stage_key": "conflict_check"}}],
+        "settings": {"subject": "opportunity", "reentry": "never", "stop_on_reply": false, "pause_on_closed_days": false},
+        "goals": [],
+        "nodes": [
+          {
+            "id": "n_conflct1",
+            "type": "action",
+            "kind": "send_email",
+            "purpose": "transactional",
+            "params": {
+              "subject": "We are checking for conflicts",
+              "body": "Hi {{contact.first_name}},\n\nThank you. Before we can discuss your matter, {{business.name}} is checking that we have no conflict of interest. We will contact you as soon as that is done.\n\nUntil then, please do not send us details of your matter. Contacting us does not make us your lawyers.\n\n{{business.name}}"
+            },
+            "on_fail": {"mode": "task"}
+          }
+        ]
+      }
+    }
   }
 }

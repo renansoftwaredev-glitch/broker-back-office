@@ -68,6 +68,28 @@
         "n_fpwait04": {"why": "day 4: a person calls", "sources": [], "assumption": true, "test": "compare recovery with and without the call"},
         "n_fpwait07": {"why": "second retry on day 7 (a custom schedule allows up to 3 retries)", "sources": ["stripe_retries"], "assumption": false},
         "n_fpwait10": {"why": "day 10 final notice: 90% of recovered payments are recovered within 10 days", "sources": ["recurly"], "assumption": false}
+      },
+      "appointment_reminders": {
+        "n_wait72h1": {"why": "3 days before: with the 1-day reminder, the best arm of the largest trial (4.4% missed vs 5.3% and 5.8%)", "sources": ["ajmc"], "assumption": false},
+        "n_wait24h1": {"why": "1 day before, asking C or R", "sources": ["ajmc"], "assumption": false},
+        "n_reply001": {"why": "5 hours for a reply, then a call while the slot can still be refilled", "sources": [], "assumption": true, "test": "compare refills with a 4-hour and a 6-hour wait"},
+        "n_wait2h01": {"why": "2 hours before, for short-notice services", "sources": [], "assumption": true, "test": "compare missed visits with and without it; drop it for healthcare clients"}
+      },
+      "no_show_rebook": {
+        "n_hour0001": {"why": "first message an hour after the no-show is marked", "sources": [], "assumption": true, "test": "compare rebooking with a 1-hour and a next-morning first message"},
+        "n_day00002": {"why": "day 1: a person calls", "sources": ["retina"], "assumption": false},
+        "n_days0001": {"why": "day 2: the email with the booking link", "sources": [], "assumption": true, "test": "measure rebooking by channel"},
+        "n_days0004": {"why": "day 4: a second text", "sources": [], "assumption": true, "test": "compare rebooking with and without it"},
+        "n_days0007": {"why": "day 7: the second call (13% rebooked on the first call, 44% on the second)", "sources": ["retina"], "assumption": false}
+      },
+      "invoice_reminders": {
+        "n_rwait001": {"why": "3 days before the due date (3 to 7 days); a reminder whose time passed is skipped, not the next one", "sources": ["stripe_guide"], "assumption": false},
+        "n_rwait000": {"why": "on the due date", "sources": ["stripe_guide"], "assumption": false}
+      },
+      "invoice_chaser": {
+        "n_wait0006": {"why": "day 7: the second notice, firmer (first overdue notice 1 to 7 days after, second 7 to 14)", "sources": ["stripe_guide"], "assumption": false},
+        "n_wait0007": {"why": "day 14: a clear next step and an offer of a plan", "sources": ["stripe_guide"], "assumption": false},
+        "n_wait0016": {"why": "day 30: a person calls (final notice 30+ days after)", "sources": ["stripe_guide"], "assumption": false}
       }
     },
     "job-estimate": {
@@ -80,6 +102,22 @@
         "n_depwait1": {"why": "day 1 text if the deposit is not paid", "sources": [], "assumption": true, "test": "compare deposit rates with a day-1 and a day-2 reminder"},
         "n_depwait2": {"why": "day 3 email reminder", "sources": [], "assumption": true, "test": "compare deposit rates with and without it"},
         "n_depwait3": {"why": "day 7: a person follows up (kept from the first version)", "sources": [], "assumption": true, "test": "measure deposits paid by day 7"}
+      },
+      "payment_link_on_complete": {
+        "n_waitpay1": {"why": "day 1 text while unpaid", "sources": ["stripe_guide"], "assumption": true, "test": "measure payments by day 3 with and without it"},
+        "n_waitpay2": {"why": "day 3 email", "sources": ["stripe_guide"], "assumption": false},
+        "n_waitpay3": {"why": "day 7: a person follows up (kept from the first version)", "sources": ["stripe_guide"], "assumption": false}
+      },
+      "referral_ask": {
+        "n_refwait1": {"why": "14 days after the job is paid, once the review ask is done", "sources": [], "assumption": true, "test": "compare referrals at 14 and 30 days"},
+        "n_refwait2": {"why": "one light reminder 14 days later", "sources": [], "assumption": true, "test": "measure referrals with and without it"}
+      },
+      "win_back_lost": {
+        "n_wblwait9": {"why": "went with a competitor: 90 days, a how-is-it-going check", "sources": [], "assumption": true, "test": "measure revivals by lost reason"},
+        "n_wblwait6": {"why": "price: 60 days", "sources": [], "assumption": true, "test": "measure revivals by lost reason"},
+        "n_wblwait3": {"why": "timing or no response: 30 days", "sources": [], "assumption": true, "test": "measure revivals by lost reason"},
+        "n_wblwait7": {"why": "a week later, a text", "sources": [], "assumption": true, "test": "compare replies with and without it"},
+        "n_wblwt14": {"why": "a week later a person calls, then it stops (3 touches at most)", "sources": [], "assumption": true, "test": "measure revivals per touch"}
       }
     },
     "appointment": {
@@ -87,6 +125,10 @@
         "n_day00001": {"why": "ask the day after the work is done or paid (one arm of the timing test)", "sources": ["brightlocal"], "assumption": true, "test": "the split: next day against 3 days later"},
         "n_days0002": {"why": "ask 3 days after (trades and healthcare customers expect 3 days to a week)", "sources": ["brightlocal"], "assumption": true, "test": "the split: next day against 3 days later"},
         "n_days0003": {"why": "one reminder, by email, 3 days after the text: text plus email gave the most reviews per request", "sources": ["gatherup", "brightlocal"], "assumption": false}
+      },
+      "second_visit_rebook": {
+        "n_rbwait01": {"why": "24 to 48 hours after the first completed visit", "sources": ["zenoti"], "assumption": true, "test": "compare second visits booked with a 1-day and a 2-day ask"},
+        "n_rbwait02": {"why": "3 days later a person calls", "sources": [], "assumption": true, "test": "measure bookings with and without the call"}
       }
     },
     "membership": {
@@ -94,6 +136,15 @@
         "n_day00001": {"why": "ask the day after the work is done or paid (one arm of the timing test)", "sources": ["brightlocal"], "assumption": true, "test": "the split: next day against 3 days later"},
         "n_days0002": {"why": "ask 3 days after (trades and healthcare customers expect 3 days to a week)", "sources": ["brightlocal"], "assumption": true, "test": "the split: next day against 3 days later"},
         "n_days0003": {"why": "one reminder, by email, 3 days after the text: text plus email gave the most reviews per request", "sources": ["gatherup", "brightlocal"], "assumption": false}
+      },
+      "member_welcome": {
+        "n_welwait2": {"why": "day 2 check-in", "sources": [], "assumption": true, "test": "measure first-month visits with and without it"},
+        "n_welwait7": {"why": "day 7: the first month matters most (peak cancellations in months 2 to 4, a target of 8 visits in 30 days)", "sources": [], "assumption": true, "test": "measure 30-day visits against members who joined before it"},
+        "n_welwt30": {"why": "day 30: a person checks in", "sources": [], "assumption": true, "test": "measure 90-day retention with and without the call"}
+      },
+      "win_back_lapsed": {
+        "n_wbwait01": {"why": "touches about a week apart", "sources": ["eightx"], "assumption": true, "test": "measure rejoins per touch; the vendor's rates are not a benchmark"},
+        "n_wbwait02": {"why": "a week later a person calls, then it stops", "sources": [], "assumption": true, "test": "measure rejoins with and without the call"}
       }
     },
     "b2b": {
@@ -101,6 +152,13 @@
         "n_day00001": {"why": "ask the day after the work is done or paid (one arm of the timing test)", "sources": ["brightlocal"], "assumption": true, "test": "the split: next day against 3 days later"},
         "n_days0002": {"why": "ask 3 days after (trades and healthcare customers expect 3 days to a week)", "sources": ["brightlocal"], "assumption": true, "test": "the split: next day against 3 days later"},
         "n_days0003": {"why": "one reminder, by email, 3 days after the text: text plus email gave the most reviews per request", "sources": ["gatherup", "brightlocal"], "assumption": false}
+      },
+      "lead_nurture": {
+        "n_nurw0030": {"why": "month 1: one value email every 2 to 4 weeks; more than 5 emails before contact lowered conversion", "sources": ["velocify"], "assumption": true, "test": "measure replies per email and opt-outs"},
+        "n_nurw0060": {"why": "month 2, a still-interested check: one value email every 2 to 4 weeks; more than 5 emails before contact lowered conversion", "sources": ["velocify"], "assumption": true, "test": "measure replies per email and opt-outs"},
+        "n_nurw0090": {"why": "month 3: one value email every 2 to 4 weeks; more than 5 emails before contact lowered conversion", "sources": ["velocify"], "assumption": true, "test": "measure replies per email and opt-outs"},
+        "n_nurw0150": {"why": "month 5: one value email every 2 to 4 weeks; more than 5 emails before contact lowered conversion", "sources": ["velocify"], "assumption": true, "test": "measure replies per email and opt-outs"},
+        "n_nurw0180": {"why": "month 6, the last: one value email every 2 to 4 weeks; more than 5 emails before contact lowered conversion", "sources": ["velocify"], "assumption": true, "test": "measure replies per email and opt-outs"}
       }
     },
     "consult": {
@@ -108,6 +166,9 @@
         "n_day00001": {"why": "ask the day after the work is done or paid (one arm of the timing test)", "sources": ["brightlocal"], "assumption": true, "test": "the split: next day against 3 days later"},
         "n_days0002": {"why": "ask 3 days after (trades and healthcare customers expect 3 days to a week)", "sources": ["brightlocal"], "assumption": true, "test": "the split: next day against 3 days later"},
         "n_days0003": {"why": "one reminder, by email, 3 days after the text: text plus email gave the most reviews per request", "sources": ["gatherup", "brightlocal"], "assumption": false}
+      },
+      "referral_ask": {
+        "n_refwait2": {"why": "one light reminder 14 days later", "sources": [], "assumption": true, "test": "measure referrals with and without it"}
       }
     },
     "ai-agency": {
@@ -115,6 +176,9 @@
         "n_day00001": {"why": "ask the day after the work is done or paid (one arm of the timing test)", "sources": ["brightlocal"], "assumption": true, "test": "the split: next day against 3 days later"},
         "n_days0002": {"why": "ask 3 days after (trades and healthcare customers expect 3 days to a week)", "sources": ["brightlocal"], "assumption": true, "test": "the split: next day against 3 days later"},
         "n_days0003": {"why": "one reminder, by email, 3 days after the text: text plus email gave the most reviews per request", "sources": ["gatherup", "brightlocal"], "assumption": false}
+      },
+      "agency_dunning": {
+        "n_dunwait01": {"why": "10 days for a second failure (90% of recovered payments are recovered within 10 days)", "sources": ["recurly"], "assumption": false}
       }
     },
     "funding": {
@@ -137,6 +201,39 @@
         "n_depwait1": {"why": "day 1 text if the deposit is not paid", "sources": [], "assumption": true, "test": "compare deposit rates with a day-1 and a day-2 reminder"},
         "n_depwait2": {"why": "day 3 email reminder", "sources": [], "assumption": true, "test": "compare deposit rates with and without it"},
         "n_depwait3": {"why": "day 7: a person follows up (kept from the first version)", "sources": [], "assumption": true, "test": "measure deposits paid by day 7"}
+      },
+      "payment_link_on_complete": {
+        "n_waitpay1": {"why": "day 1 text while unpaid", "sources": ["stripe_guide"], "assumption": true, "test": "measure payments by day 3 with and without it"},
+        "n_waitpay2": {"why": "day 3 email", "sources": ["stripe_guide"], "assumption": false},
+        "n_waitpay3": {"why": "day 7: a person follows up (kept from the first version)", "sources": ["stripe_guide"], "assumption": false}
+      },
+      "estimate_follow_up": {
+        "n_ewait002": {"why": "day 2: a slower start, as a roof waits on financing or an adjuster", "sources": [], "assumption": true, "test": "split test the 2-day start against the shared 1-day start for a quarter"},
+        "n_ewait003": {"why": "day 3: a change of channel, by text", "sources": ["robotham"], "assumption": true, "test": "split test the 2-day start against the shared 1-day start for a quarter"},
+        "n_ewait005": {"why": "day 5: a person calls", "sources": ["robotham", "retina"], "assumption": true, "test": "split test the 2-day start against the shared 1-day start for a quarter"},
+        "n_ewait007": {"why": "day 7: a different angle by email", "sources": ["belkins"], "assumption": true, "test": "split test the 2-day start against the shared 1-day start for a quarter"},
+        "n_ewait014": {"why": "day 14: second text", "sources": ["belkins"], "assumption": true, "test": "split test the 2-day start against the shared 1-day start for a quarter"},
+        "n_ewait015": {"why": "day 15: second call", "sources": ["retina"], "assumption": true, "test": "split test the 2-day start against the shared 1-day start for a quarter"},
+        "n_ewait030": {"why": "day 30: slow touch; at most 5 emails in the first month", "sources": ["velocify"], "assumption": true, "test": "split test the 2-day start against the shared 1-day start for a quarter"},
+        "n_ewait090": {"why": "day 90: last note, then a person decides", "sources": [], "assumption": true, "test": "split test the 2-day start against the shared 1-day start for a quarter"}
+      },
+      "storm_check_in": {
+        "n_stormw01": {"why": "2 days after the email, a text", "sources": [], "assumption": true, "test": "compare replies with a same-day and a 2-day text"},
+        "n_stormw02": {"why": "3 days later a person calls (consented contacts only)", "sources": [], "assumption": true, "test": "measure inspections booked per touch"}
+      }
+    },
+    "hvac": {
+      "seasonal_tune_up": {
+        "n_tunewait": {"why": "3 days for a reply before a person calls", "sources": [], "assumption": true, "test": "compare bookings with a 3-day and a 7-day wait"}
+      }
+    },
+    "law-firm": {
+      "speed_to_lead": {
+        "n_wait01": {"why": "second call 30 to 60 minutes after the inquiry", "sources": ["velocify"], "assumption": false},
+        "n_wait02": {"why": "third call 2 hours after", "sources": ["velocify"], "assumption": false},
+        "n_wait03": {"why": "next day", "sources": ["velocify"], "assumption": false},
+        "n_wait04": {"why": "day 3: second email and fifth call", "sources": ["velocify"], "assumption": false},
+        "n_wait05": {"why": "day 7: sixth and last call", "sources": ["velocify"], "assumption": false}
       }
     }
   }

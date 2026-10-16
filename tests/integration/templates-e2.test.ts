@@ -127,52 +127,83 @@ afterAll(async () => {
   vi.unstubAllEnvs();
 });
 
-test("reminders: confirmation now, 24 h and 2 h before, and a moved appointment moves them", async () => {
+// Task 100c (research 4.2): a reminder 3 days before as well as the day before (S5), and a call task 5 hours after the day-before reminder
+// when there is no reply.
+test("reminders: confirmation now, 3 days, 24 h and 2 h before, and a moved appointment moves them", async () => {
   const c = await client("Reminders");
   const ana = await contact(c);
   const { workflowId } = await publishWorkflow(fx, { id: c }, template("appointment_reminders"));
   const email = fakeEmail();
   const T0 = minute(Date.now());
-  const start = T0 + 3 * DAY;
+  const start = T0 + 4 * DAY;
   const id = await appointment(c, ana, start);
 
-  // booked: the confirmation goes at once, then the run waits for a day before the visit
+  // booked: the confirmation goes at once, then the run waits for 3 days before the visit
   await tick({ now: () => T0, providers: { email: email.sender } });
   expect(email.sent.map((s) => [s.to, s.subject])).toEqual([["ana@example.test", expect.stringContaining("appointment")]]);
   expect(email.sent[0]!.body).toContain(when(start));
   let run = await runOf(workflowId);
-  expect([run.status, run.node_id, Date.parse(run.next_run_at!)]).toEqual(["active", "n_wait24h1", start - DAY]);
+  expect([run.status, run.node_id, Date.parse(run.next_run_at!)]).toEqual(["active", "n_wait72h1", start - 3 * DAY]);
 
   // moved a day later through a real update: the reminders move with it, and nothing goes out
   const later = start + DAY;
   ok(await admin.from("appointments").update({ starts_at: iso(later), ends_at: iso(later + HOUR) }).eq("id", id).select("id"), "move the appointment");
   await tick({ now: () => T0 + MINUTE, providers: { email: email.sender } });
   run = await runOf(workflowId);
-  expect([run.status, run.node_id, Date.parse(run.next_run_at!)]).toEqual(["active", "n_wait24h1", later - DAY]);
+  expect([run.status, run.node_id, Date.parse(run.next_run_at!)]).toEqual(["active", "n_wait72h1", later - 3 * DAY]);
   expect(email.sent).toHaveLength(1);
 
-  // 24 hours before: the reminder, with the new time; then it waits up to 20 hours for a reply
+  // 3 days before: the reminder that the time is held, with the new time
   await due(run.id);
-  await tick({ now: () => later - DAY, providers: { email: email.sender } });
+  await tick({ now: () => later - 3 * DAY, providers: { email: email.sender } });
   expect(email.sent).toHaveLength(2);
   expect(email.sent[1]!.body).toContain(when(later));
+  expect(email.sent[1]!.body).toContain("someone else can have it");
   run = await runOf(workflowId);
-  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_reply001", later - 4 * HOUR]);
+  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_wait24h1", later - DAY]);
 
-  // no reply in 20 hours: a task to call, then the wait for 2 hours before
+  // 24 hours before: the reminder; then it waits up to 5 hours for a reply
   await due(run.id);
-  await tick({ now: () => later - 4 * HOUR, providers: { email: email.sender } });
+  await tick({ now: () => later - DAY, providers: { email: email.sender } });
+  expect(email.sent).toHaveLength(3);
+  expect(email.sent[2]!.body).toContain(when(later));
+  run = await runOf(workflowId);
+  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_reply001", later - DAY + 5 * HOUR]);
+
+  // no reply in 5 hours: a task to call while the slot can still be filled, then the wait for 2 hours before
+  await due(run.id);
+  await tick({ now: () => later - DAY + 5 * HOUR, providers: { email: email.sender } });
   expect(await tasksOf(c)).toEqual(["Call Ana to confirm"]);
   run = await runOf(workflowId);
   expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_wait2h01", later - 2 * HOUR]);
-  expect(email.sent).toHaveLength(2);
+  expect(email.sent).toHaveLength(3);
 
   // 2 hours before: the last reminder, and the run is done
   await due(run.id);
   await tick({ now: () => later - 2 * HOUR, providers: { email: email.sender } });
-  expect(email.sent).toHaveLength(3);
-  expect(email.sent[2]!.body).toContain(when(later));
+  expect(email.sent).toHaveLength(4);
+  expect(email.sent[3]!.body).toContain(when(later));
   expect((await runOf(workflowId)).status).toBe("completed");
+});
+
+// Task 100c: a customer who missed a visit before (no_show_risk) gets a call task with the day-before reminder, not after a wait.
+test("reminders: a customer who missed a visit before gets a call task with the day-before reminder", async () => {
+  const c = await client("Risky");
+  const ana = await contact(c, { tags: ["no_show_risk"] });
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("appointment_reminders"));
+  const email = fakeEmail();
+  const T0 = minute(Date.now());
+  const start = T0 + 2 * DAY;
+  await appointment(c, ana, start);
+  await tick({ now: () => T0, providers: { email: email.sender } });
+  let run = await runOf(workflowId);
+  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_wait24h1", start - DAY]); // the 3-day reminder's time had passed
+  await due(run.id);
+  await tick({ now: () => start - DAY, providers: { email: email.sender } });
+  expect(await tasksOf(c)).toEqual(["Call Ana to confirm: they missed a visit before"]);
+  run = await runOf(workflowId);
+  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_wait2h01", start - 2 * HOUR]);
+  expect(email.sent).toHaveLength(2);
 });
 
 // Fix round 1 (EN116): booked 6 hours ahead, the day-before reminder has passed and the wait for a reply ends 2 hours before the visit, so
@@ -208,7 +239,7 @@ test("reminders: a cancelled appointment ends them", async () => {
   const ana = await contact(c);
   const { workflowId } = await publishWorkflow(fx, { id: c }, template("appointment_reminders"));
   const email = fakeEmail();
-  const id = await appointment(c, ana, minute(Date.now()) + 3 * DAY);
+  const id = await appointment(c, ana, minute(Date.now()) + 3 * DAY - HOUR); // Task 100c: inside the 3-day reminder's time
   await tick({ providers: { email: email.sender } });
   expect(email.sent).toHaveLength(1);
   ok(await admin.from("appointments").update({ status: "cancelled" }).eq("id", id).select("id"), "cancel the appointment");
@@ -247,7 +278,7 @@ test("reminders: a move made in the calendar moves them too", async () => {
   });
   calendar.events.clear();
   await poll(); // the first poll reads the calendar quietly
-  const start = minute(Date.now()) + 3 * DAY;
+  const start = minute(Date.now()) + 3 * DAY - HOUR; // Task 100c: inside the 3-day reminder's time
   calendar.put(booking(start));
   await poll();
   expect(email.sent).toHaveLength(1); // the confirmation
@@ -260,7 +291,9 @@ test("reminders: a move made in the calendar moves them too", async () => {
   expect(email.sent).toHaveLength(1);
 });
 
-test("no-show rebook sends within an hour, again after 2 days, then a task", async () => {
+// Task 100c (research 4.3): the no-show is remembered (no_show_risk); a text after an hour (its email here: no texting), a call task on day
+// 1, an email on day 2, a text on day 4 and a last call task on day 7.
+test("no-show rebook: the risk tag, a message within an hour, calls on days 1 and 7, and two more messages between", async () => {
   const c = await client("No-show");
   const ana = await contact(c);
   const { workflowId } = await publishWorkflow(fx, { id: c }, template("no_show_rebook"));
@@ -273,20 +306,26 @@ test("no-show rebook sends within an hour, again after 2 days, then a task", asy
   let run = await runOf(workflowId);
   expect([run.status, run.node_id, Date.parse(run.next_run_at!)]).toEqual(["active", "n_hour0001", T0 + HOUR]);
   expect(email.sent).toEqual([]);
+  expect(ok(await admin.from("contacts").select("tags").eq("id", ana).single(), "read the tags").tags).toContain("no_show_risk");
 
-  await due(run.id);
-  await tick({ now: () => T0 + HOUR, providers: { email: email.sender } });
+  const step = async (at: number) => {
+    await due(run.id);
+    await tick({ now: () => at, providers: { email: email.sender } });
+    run = await runOf(workflowId);
+  };
+  await step(T0 + HOUR);
   expect(email.sent).toHaveLength(1);
   expect(email.sent[0]!.body).toContain("https://book.example.test/northside");
-  run = await runOf(workflowId);
-  expect([run.node_id, Date.parse(run.next_run_at!)]).toEqual(["n_days0001", T0 + HOUR + 2 * DAY]);
-
-  await due(run.id);
-  await tick({ now: () => T0 + HOUR + 2 * DAY, providers: { email: email.sender } });
+  await step(T0 + DAY);
+  expect(await tasksOf(c)).toEqual(["Call Ana to rebook"]);
+  await step(T0 + 2 * DAY);
   expect(email.sent).toHaveLength(2);
-  expect(email.sent[1]!.body).toContain("https://book.example.test/northside");
-  expect(await tasksOf(c)).toEqual(["Call to rebook"]);
-  expect((await runOf(workflowId)).status).toBe("completed");
+  await step(T0 + 4 * DAY);
+  expect(email.sent).toHaveLength(3);
+  expect(email.sent[2]!.body).toContain("https://book.example.test/northside");
+  await step(T0 + 7 * DAY);
+  expect(await tasksOf(c)).toEqual(["Call Ana to rebook", "Call Ana once more to rebook"]);
+  expect(run.status).toBe("completed");
 });
 
 // Fix round 1 (EN117): a customer who books again after the first rebook email is not asked again.
