@@ -16,7 +16,7 @@ import { attachTwilioNumbers, connectTwilio, disconnectProvider, saveNumberCalls
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
 import { loadAllPacks } from "@/lib/packs/load";
-import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
+import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, trackTestTrigger, webhookFailures } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockAccount, type MockNumber, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -114,6 +114,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
 });
 afterEach(async () => {
+  dropTestTriggers(); // fix round 3 (R1-m3): even after a test that timed out
   vi.restoreAllMocks();
   // no log line holds an Auth Token, a caller's number or a recording address (carry 4): codes and ids only
   const text = JSON.stringify(logged);
@@ -400,6 +401,7 @@ test("a call step that fails the same way every time answers the fallback's word
   const { clientId, account, number } = await callingClient("Settled failure");
   superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
   const fn = `test_voice_fail_${clientId}`;
+  trackTestTrigger(fn, "calls");
   superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '22001'; end $f$`);
   superuserExec(`create trigger ${fn} before insert on public.calls for each row when (new.client_id = ${clientId}) execute function public.${fn}()`);
   try {
@@ -441,6 +443,36 @@ test("a live client's number with another AccountSid answers exactly as an unkno
   }
   expect(ok(await admin.from("calls").select("id").eq("client_id", clientId), "calls")).toEqual([]);
   expect(await webhookFailures("twilio", String(clientId))).toBe(0);
+});
+
+// Fix round 3 (re-review R1-I1): the database requests (PostgREST, /rest/v1/) a step makes while `run` runs, counted at the fetch seam:
+// supabase-js calls the global fetch for each request, so two paths that make the same number take the same work, whatever the clock says
+async function restCalls(run: () => Promise<unknown>): Promise<number> {
+  const spy = vi.spyOn(globalThis, "fetch");
+  try {
+    await run();
+    return spy.mock.calls.filter(([input]) => String(input instanceof Request ? input.url : input).includes("/rest/v1/")).length;
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+// Fix round 3 (re-review R1-I1): a live client's number asked with another AccountSid is answered after the same one lookup as a number
+// Trifecta does not manage, on every step, so the time an answer takes cannot tell them apart either
+test("a live number with another AccountSid makes the same one database request as an unknown number", async () => {
+  const { account, number } = await callingClient("Probe requests");
+  const other = twilio.addAccount();
+  const sid = callSid();
+  expect((await voice("in", callFields(account, number, sid), account.token)).status).toBe(200); // a call `in` recorded, for the by-call steps
+  await new Promise((resolve) => setTimeout(resolve, 500)); // its health write (after the answer) is not counted below
+  for (const step of ["in", "status", "after"]) {
+    const live = await restCalls(() => voice(step, callFields(account, number, callSid(), { AccountSid: other.sid, CallStatus: "completed" }), null));
+    const unknown = await restCalls(() => voice(step, callFields(other, number, callSid(), { AccountSid: other.sid, To: "+13125559999", CallStatus: "completed" }), null));
+    expect([step, live, unknown]).toEqual([step, 1, 1]);
+  }
+  const liveCall = await restCalls(() => voice("recording", { ...recordingFields(account, sid, `RE${hex()}`, "30"), AccountSid: other.sid }, null));
+  const unknownCall = await restCalls(() => voice("recording", { ...recordingFields(account, callSid(), `RE${hex()}`, "30"), AccountSid: other.sid }, null));
+  expect([liveCall, unknownCall]).toEqual([1, 1]);
 });
 
 test("a call to a Deleted client's number gets a plain answer and nothing is written", async () => {

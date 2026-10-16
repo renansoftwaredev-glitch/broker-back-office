@@ -3,7 +3,7 @@ import { DbError } from "@/lib/automation/errors";
 import { stripeClient, stripePathKeyMatches } from "@/lib/connectors/stripe/client";
 import { STRIPE_ACCOUNT } from "@/lib/connectors/stripe/connect";
 import { readEvent } from "@/lib/connectors/resend/webhook";
-import { failedInside, noteWebhook, watched } from "@/lib/monitoring/webhooks";
+import { failedInside, noteWebhook, stripeNoticeKind, watched } from "@/lib/monitoring/webhooks";
 import { connectEffects, PAID_EVENTS, snapshotPayments } from "@/lib/payments/providers/stripe";
 import { recordProviderPayment } from "@/lib/payments/record";
 import { keepSubscription } from "@/lib/payments/subscriptions";
@@ -44,6 +44,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/strip
   if (!secret || !key || ours === null) return reply(503); // not set up: Stripe tries again later
   if (!ours) return reply(404);
   let eventId: string | undefined;
+  let eventType: string | undefined; // what the event is about, for the words of a lasting failure (fix round 3)
   let clientId: number | undefined; // the client being written for, once known (fix round 2: the Health problem names it)
   try {
     const raw = await readEvent(request, MAX_EVENT_BYTES);
@@ -60,6 +61,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/strip
     }
     noteWebhook("stripe", "connect", false);
     eventId = event.id;
+    eventType = event.type;
     if (!/^evt_[A-Za-z0-9]{1,250}$/.test(event.id)) return reply(400);
     if (event.livemode !== liveKey(key)) return reply(200);
     const account = event.account;
@@ -100,7 +102,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/strip
   } catch (error) {
     const code = failureCode(error);
     console.error("stripe connect event failed", { code, eventId });
-    return failedInside(code, reply, { provider: "stripe", clientId, event: eventId });
+    return failedInside(code, reply, { provider: "stripe", clientId, event: eventId, kind: stripeNoticeKind(eventType) });
   }
 }
 

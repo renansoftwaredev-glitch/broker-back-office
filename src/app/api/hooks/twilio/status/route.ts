@@ -37,22 +37,25 @@ async function receive(request: Request) {
     const params = Object.fromEntries(new URLSearchParams(raw));
 
     const admin = createAdminSupabase();
-    // the one cross-client lookup (ruling 53): the message's client, by our own message id; everything after it is that client's only
-    const { data: found, error } = await admin.from("messages").select("client_id, clients(deleted_at)").eq("id", messageId).maybeSingle();
+    // the one cross-client lookup (ruling 53): the message's client, by our own message id, with that client's Twilio account; everything
+    // after it is that client's only. An unknown message, a client in Deleted, no AccountSid, no Twilio account or another account's
+    // callback (EN236) is answered right after it, so neither the answer nor the time taken tells which messages exist (fix round 3, R1-m1)
+    const { data: found, error } = await admin
+      .from("messages")
+      .select("client_id, clients(deleted_at, messaging_settings(twilio_account_sid))")
+      .eq("id", messageId)
+      .maybeSingle();
     if (error) throw new DbError("find the message", error.code);
-    if (!found || found.clients?.deleted_at != null || !params.AccountSid) return ok();
+    const account = found?.clients?.messaging_settings?.twilio_account_sid;
+    if (!found || found.clients?.deleted_at != null || !params.AccountSid || !account || account !== params.AccountSid) return ok();
     clientId = found.client_id;
     const db = scopedDb(admin, found.client_id);
 
-    const [settings, connection] = await Promise.all([
-      db.select("messaging_settings", "twilio_account_sid").maybeSingle(),
-      db.select("connections", "vault_secret_name").eq("provider", "twilio").maybeSingle(),
-    ]);
-    for (const result of [settings, connection]) if (result.error) throw new DbError("read the Twilio account", result.error.code);
-    const account = (settings.data as { twilio_account_sid: string | null } | null)?.twilio_account_sid;
+    // only a callback naming the client's own AccountSid gets this far
+    const connection = await db.select("connections", "vault_secret_name").eq("provider", "twilio").maybeSingle();
+    if (connection.error) throw new DbError("read the Twilio account", connection.error.code);
     const secretName = (connection.data as { vault_secret_name: string | null } | null)?.vault_secret_name;
-    if (!account || !secretName) return ok(); // Task 92: no Twilio account or token, as an unknown message
-    if (account !== params.AccountSid) return ok(); // EN236: another account's callback, as an unknown message
+    if (!secretName) return ok(); // Task 92: no saved token, as an unknown message
     const secret = await db.rpc("connection_secret_read", { p_name: secretName });
     if (secret.error) throw new DbError("read the Twilio token", secret.error.code);
     if (!secret.data) return ok(); // Task 92: the token is gone from Vault, as above

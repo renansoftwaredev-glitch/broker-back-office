@@ -15,7 +15,9 @@ import { failureCode } from "@/lib/sync/worker";
 // Trifecta does not manage (or, for a new call, one with calls switched off), a call no step recorded, a client with no Twilio account or
 // no saved token, a client in Deleted (EN100), and a form whose AccountSid is not the client's account all get one plain answer, whatever
 // the request holds: "not taking calls" for a new call, an empty TwiML for any other step, nothing written or counted. Phone numbers are
-// public, so any other answer would tell outsiders which numbers belong to Trifecta's clients. Only a request naming the client's own
+// public, so any other answer would tell outsiders which numbers belong to Trifecta's clients; and (fix round 3, re-review R1-I1) each of
+// them is answered after the one lookup below, which reads the client's AccountSid with the number, so the time taken tells nothing
+// either. Only a request naming the client's own
 // AccountSid whose X-Twilio-Signature is not the HMAC of this address and every field under that client's own Auth Token is refused 403,
 // with nothing written (task-83-verify.md row 61). Then:
 //   in        the caller's contact is found or made (source "Phone call"; a withheld number makes none), the call row, and the answer:
@@ -49,7 +51,8 @@ const seconds = (value: string | undefined) => (value !== undefined && /^[0-9]{1
 // The steps whose request does not name the called number, and the parameter that names the call `in` recorded
 const BY_CALL: Partial<Record<VoiceStep, "CallSid" | "ParentCallSid">> = { recording: "CallSid", leg: "ParentCallSid" };
 
-type Owner = { client_id: number; clients: { name: string; deleted_at: string | null } | null };
+type Client = { name: string; deleted_at: string | null; messaging_settings: { twilio_account_sid: string | null } | null };
+type Owner = { client_id: number; clients: Client | null };
 type NumberRow = {
   id: number;
   client_id: number;
@@ -59,7 +62,7 @@ type NumberRow = {
   voicemail_greeting: string | null;
   record_calls: boolean;
   record_notice: string;
-  clients: { name: string; deleted_at: string | null } | null };
+  clients: Client | null };
 
 async function receive(request: Request, context: RouteContext<"/api/hooks/twilio/voice/[step]">) {
   const { step: raw } = await context.params;
@@ -76,18 +79,23 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
     if (byCall ? !CALL.test(callSid) : !E164.test(params.To ?? "")) return refused();
 
     const admin = createAdminSupabase();
-    // the one cross-client lookup (ruling 53): the client that owns the called number, or (recording, leg) the call `in` recorded;
-    // everything after it is that client's only
+    // the one cross-client lookup (ruling 53): the client that owns the called number, or (recording, leg) the call `in` recorded, with
+    // that client's Twilio account; everything after it is that client's only
     let number: NumberRow | null = null;
     let owner: Owner | null;
     if (byCall) {
-      const { data: found, error } = await admin.from("calls").select("client_id, clients(name, deleted_at)").eq("provider", "twilio").eq("provider_call_id", callSid).limit(2);
+      const { data: found, error } = await admin
+        .from("calls")
+        .select("client_id, clients(name, deleted_at, messaging_settings(twilio_account_sid))")
+        .eq("provider", "twilio")
+        .eq("provider_call_id", callSid)
+        .limit(2);
       if (error) throw new DbError("find the call", error.code);
       owner = (found as Owner[] | null)?.length === 1 ? (found as Owner[])[0]! : null;
     } else {
       const { data: found, error } = await admin
         .from("phone_numbers")
-        .select("id, client_id, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice, clients(name, deleted_at)")
+        .select("id, client_id, voice_on, forward_to, ring_seconds, voicemail_greeting, record_calls, record_notice, clients(name, deleted_at, messaging_settings(twilio_account_sid))")
         .eq("provider", "twilio")
         .eq("e164", params.To!)
         .limit(2);
@@ -95,19 +103,18 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/twili
       owner = number = (found as NumberRow[] | null)?.length === 1 ? (found as NumberRow[])[0]! : null;
       if (step === "in" && !number?.voice_on) return plain(step);
     }
-    if (!owner?.clients || owner.clients.deleted_at !== null) return plain(step); // EN100: nothing written for a client in Deleted
+    // no client, one in Deleted (EN100: nothing written), no Twilio account, or another account's request (EN236): all answered here,
+    // after the same one lookup (R1-I1)
+    const account = owner?.clients?.messaging_settings?.twilio_account_sid;
+    if (!owner?.clients || owner.clients.deleted_at !== null || !account || account !== params.AccountSid) return plain(step);
     const business = owner.clients.name;
     clientId = owner.client_id;
     const db = scopedDb(admin, owner.client_id);
 
-    const [settings, connection] = await Promise.all([
-      db.select("messaging_settings", "twilio_account_sid").maybeSingle(),
-      db.select("connections", "vault_secret_name").eq("provider", "twilio").maybeSingle(),
-    ]);
-    for (const result of [settings, connection]) if (result.error) throw new DbError("read the Twilio account", result.error.code);
-    const account = (settings.data as { twilio_account_sid: string | null } | null)?.twilio_account_sid;
-    if (!account || !(connection.data as { vault_secret_name: string | null } | null)?.vault_secret_name) return plain(step);
-    if (account !== params.AccountSid) return plain(step); // EN236: another account's request, as an unknown number
+    // only a request naming the client's own AccountSid gets this far
+    const connection = await db.select("connections", "vault_secret_name").eq("provider", "twilio").maybeSingle();
+    if (connection.error) throw new DbError("read the Twilio account", connection.error.code);
+    if (!(connection.data as { vault_secret_name: string | null } | null)?.vault_secret_name) return plain(step);
     let token: string;
     try {
       token = (await twilioCredentials(db, { connected: false })).auth.authToken; // an invalid connection still takes its calls

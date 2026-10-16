@@ -8,7 +8,7 @@ import { POST } from "@/app/api/hooks/in/[publicId]/route";
 import { kickEngine } from "@/lib/automation/kick";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import type { Json, TablesUpdate } from "@/lib/database.types";
-import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, type TestClient, webhookFailureProblems } from "./db";
+import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, type TestClient, trackTestTrigger, webhookFailureProblems } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 
 const admin = localAdmin();
@@ -90,6 +90,7 @@ beforeEach(() => {
   for (const level of ["error", "warn", "log", "info"] as const) vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void logged.push(args));
 });
 afterEach(async () => {
+  dropTestTriggers(); // fix round 3 (R1-m3): even after a test that timed out
   // carry 3: logs carry codes and ids only, never a body, an email, a phone or a secret
   expect(JSON.stringify(logged)).not.toMatch(/@example\.com|555-0123|5550123|whsec_|123-45-6789|4111/);
   vi.restoreAllMocks();
@@ -413,6 +414,7 @@ test("a failure answers 500 and logs a code only", async () => {
 test("a delivery that fails the same way on every retry answers 200 and shows as failed; contention answers 500", async () => {
   const h = await hook("Settled failure");
   const fn = `test_hook_fail_${h.clientId}`;
+  trackTestTrigger(fn, "contacts");
   const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
   fail("40001");
   superuserExec(`create trigger ${fn} before insert on public.contacts for each row when (new.client_id = ${h.clientId}) execute function public.${fn}()`);

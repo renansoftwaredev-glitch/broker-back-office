@@ -12,7 +12,7 @@
 // Written after the answer (after()), so the provider never waits; outside a request (a test calling the route directly) straight away.
 import "server-only";
 import { after } from "next/server";
-import { type FailureProvider, recordWebhookFailure, recordWebhookOutcome, type WebhookProvider } from "./record";
+import { type FailureProvider, type NoticeKind, recordWebhookFailure, recordWebhookOutcome, type WebhookProvider } from "./record";
 
 /** `account`: the client's id for Twilio, Resend and Authorize.net, "platform" or "connect" for Stripe's two endpoints. */
 export function noteWebhook(provider: WebhookProvider, account: string, refused: boolean): void {
@@ -37,8 +37,18 @@ const failed = new WeakSet<Response>();
 /** Whether a failure code (failureCode in sync/worker.ts) fails the same way on a retry. */
 export const retryRepeats = (code: string): boolean => REPEATS.test(code);
 
-/** Where a delivery failed: its provider, the client when the route knows it, and the provider's own event id (never the body). */
-export type FailedAt = { provider: FailureProvider; clientId?: number; event?: string };
+/** Where a delivery failed: its provider, the client when the route knows it, the provider's own event id (never the body) and, for
+ *  money, what the notice was about (fix round 3, R1-m4). */
+export type FailedAt = { provider: FailureProvider; clientId?: number; event?: string; kind?: NoticeKind };
+
+/** What a Stripe event is about, for the words of its Health problem (fix round 3, R1-m4). */
+export function stripeNoticeKind(type: string | undefined): NoticeKind {
+  if (type === "account.application.deauthorized") return "deauthorize";
+  if (type?.startsWith("charge.dispute.")) return "dispute";
+  if (type?.startsWith("customer.subscription.")) return "subscription";
+  if (type && /^(checkout\.session\.|payment_intent\.|invoice\.(paid|payment_succeeded|payment_failed)$|charge\.refund(ed$|\.))/.test(type)) return "payment";
+  return "other";
+}
 
 /** The answer to a delivery that failed inside the app: `reply(500)`, or `reply(200)` when a retry repeats it (then recorded for Health,
  *  noteFailure); watched() counts both. */
@@ -53,7 +63,7 @@ export function failedInside(code: string, reply: (status: number) => Response, 
 /** A failure that a retry would repeat, recorded after the answer (as noteWebhook); an event id of another shape is left out. */
 export function noteFailure(at: FailedAt, code: string): void {
   const event = at.event !== undefined && EVENT.test(at.event) ? at.event : null;
-  const write = () => recordWebhookFailure(at.provider, at.clientId ?? null, event, code); // never rejects
+  const write = () => recordWebhookFailure(at.provider, at.clientId ?? null, event, code, at.kind ?? null); // never rejects
   try {
     after(write);
   } catch {

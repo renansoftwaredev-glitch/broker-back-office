@@ -3210,6 +3210,9 @@ isOneToOne: false
 "connection_disconnect":
 { Args: { "p_client_id": number,"p_provider": string }; Returns: boolean
                            },
+"connection_secret_drop":
+{ Args: { "p_client_id": number,"p_name": string }; Returns: boolean
+                           },
 "connection_secret_read":
 { Args: { "p_client_id": number,"p_name": string }; Returns: string
                            },
@@ -4071,7 +4074,7 @@ isOneToOne: false
             }[]
                            },
 "webhook_failure_record":
-{ Args: { "p_client_id": number,"p_code": string,"p_event": string,"p_provider": string }; Returns: undefined
+{ Args: { "p_client_id": number,"p_code": string,"p_event": string,"p_kind": string,"p_provider": string }; Returns: undefined
                            },
 "webhook_outcome":
 { Args: { "p_account": string,"p_provider": string,"p_refused": boolean }; Returns: undefined

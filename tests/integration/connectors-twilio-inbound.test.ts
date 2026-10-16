@@ -11,7 +11,7 @@ import { POST as inboundRoute } from "@/app/api/hooks/twilio/inbound/route";
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
-import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
+import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, trackTestTrigger, webhookFailures } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -136,6 +136,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
 });
 afterEach(async () => {
+  dropTestTriggers(); // fix round 3 (R1-m3): even after a test that timed out
   vi.restoreAllMocks();
   // no log line holds an Auth Token, a phone number or a text (carry 4, secrets and privacy)
   const lines = JSON.stringify(logged);
@@ -403,6 +404,7 @@ test("a text that fails the same way every time answers the empty TwiML with a l
   const c = await textingClient("Inbound settled failure");
   superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
   const fn = `test_inbound_fail_${c.clientId}`;
+  trackTestTrigger(fn, "messages");
   superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '23514'; end $f$`);
   superuserExec(`create trigger ${fn} before insert on public.messages for each row when (new.client_id = ${c.clientId}) execute function public.${fn}()`);
   try {

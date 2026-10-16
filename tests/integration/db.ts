@@ -47,12 +47,28 @@ export async function webhookFailureProblems(want?: number): Promise<FailureProb
     superuserQuery(
       "select id, key, words, todo from public.health_problems where resolved_at is null and split_part(key, ':', 1) in ('payment_unrecorded', 'webhook_repeat') order by id",
     ) as FailureProblem[];
+  const deadline = Date.now() + POLL_MS;
   let rows = read();
-  for (let i = 0; i < 50 && want !== undefined && rows.length !== want; i++) {
+  while (want !== undefined && rows.length !== want && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 100));
     rows = read();
   }
   return rows;
+}
+
+// Task 92-1 fix round 3 (re-review R1-m3): the triggers some tests add to fail one client's writes (public.test_<...>). Each test registers
+// its own before making it; afterEach (dropTestTriggers) drops them even when the test timed out before its own `finally` ran.
+const testTriggers = new Set<string>();
+export function trackTestTrigger(fn: string, table: string): void {
+  testTriggers.add(`${fn}|${table}`);
+}
+export function dropTestTriggers(): void {
+  for (const entry of testTriggers) {
+    const [fn, table] = entry.split("|");
+    superuserExec(`drop trigger if exists ${fn} on public.${table}`);
+    superuserExec(`drop function if exists public.${fn}()`);
+  }
+  testTriggers.clear();
 }
 // ... and their removal with their Errors tally, so no test leaves a problem on System health (tests/e2e/hq.spec.ts counts them)
 export function clearWebhookFailures(): void {
@@ -60,13 +76,18 @@ export function clearWebhookFailures(): void {
   superuserExec("delete from public.app_errors where kind = 'webhook' and name = 'WebhookNotRecorded'");
 }
 
+// The polls below wait at most this long by the clock (fix round 3, R1-m3: each read is a CLI process of about half a second, so a count
+// of tries ran far past a test's timeout)
+const POLL_MS = 5_000;
+
 // Task 89 (review I2): a provider account's run of refused webhook deliveries (private.webhook_health). The routes write it after their
 // answer, so this waits (at most 5 seconds) for `want` when it is given. Provider and account are the test's own literals.
 export async function webhookFailures(provider: string, account: string, want?: number): Promise<number> {
   const read = () =>
     (superuserQuery(`select coalesce((select failures_in_row from private.webhook_health where provider = '${provider}' and account = '${account}'), 0) as n`)[0] as { n: number }).n;
+  const deadline = Date.now() + POLL_MS;
   let n = read();
-  for (let i = 0; i < 50 && want !== undefined && n !== want; i++) {
+  while (want !== undefined && n !== want && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 100));
     n = read();
   }

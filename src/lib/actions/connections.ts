@@ -1314,10 +1314,19 @@ export async function disconnectProvider(input: { client_id: number; provider: s
     await requireClientAdmin(supabase, userId, data.client_id);
     const card = CONNECTOR_CARDS.find((c) => c.key === data.provider)!;
     const calls = data.provider === "twilio" ? await callsToRestore(data.client_id) : null; // Task 83
-    await tellProvider(data.client_id, data.provider);
-    const { data: deleted, error } = await supabase.rpc("connection_disconnect", { p_client_id: data.client_id, p_provider: data.provider });
-    if (error) throw dbFailure(error, `disconnect ${card.label}`);
-    if (!deleted) throw fail(`${card.label} is not connected.`);
+    // Task 92-1 fix round 3 (re-review R1-m2): Calendly's Disconnect takes the lease a connect (or the daily check) holds, so it never
+    // deletes the row while a connect is between Calendly and Vault; it is refused with the busy words until the lease is free
+    const held = data.provider === "calendly" ? await calendlyLease(clientDb(data.client_id)) : null;
+    if (held === "busy") throw fail(CALENDLY_BUSY);
+    try {
+      await tellProvider(data.client_id, data.provider);
+      const { data: deleted, error } = await supabase.rpc("connection_disconnect", { p_client_id: data.client_id, p_provider: data.provider });
+      if (error) throw dbFailure(error, `disconnect ${card.label}`);
+      if (!deleted) throw fail(`${card.label} is not connected.`);
+    } finally {
+      // a Disconnect that did not delete the row lets its lease go (its own only); after a delete there is nothing to let go
+      if (held && held !== "none") await clientDb(data.client_id).update("connections", { poll_locked_until: null }).eq("provider", "calendly").eq("poll_locked_until", held.lease);
+    }
     await restoreCalls(data.client_id, calls);
     return { ok: true, data: { message: card.afterDisconnect! } };
   });
@@ -1936,11 +1945,31 @@ export async function connectAuthorizeNet(input: { client_id: number; api_login_
 
 // ---------------------------------------------------------------- the client's own Calendly account (Task 48)
 
+/**
+ * Task 92 (C79; fix round 3, R1-m2): the Calendly connection's lease (poll_locked_until, the daily check's own) for 120 s, taken only when
+ * free or run out, in one statement. "busy" when another connect, a Disconnect or the daily check holds it; "none" when there is no row.
+ */
+async function calendlyLease(db: ScopedDb): Promise<{ lease: string; status: string; hook_key: string | null } | "busy" | "none"> {
+  const lease = new Date(Date.now() + 120_000).toISOString();
+  const taken = await db
+    .update("connections", { poll_locked_until: lease })
+    .eq("provider", "calendly")
+    .or(`poll_locked_until.is.null,poll_locked_until.lte.${new Date().toISOString()}`)
+    .select("status, hook_key");
+  if (taken.error) throw dbFailure(taken.error, "take the Calendly lease");
+  const row = taken.data?.[0] as { status: string; hook_key: string | null } | undefined;
+  if (row) return { lease, ...row };
+  const there = await db.select("connections", "id").eq("provider", "calendly").maybeSingle();
+  if (there.error) throw dbFailure(there.error, "take the Calendly lease");
+  return there.data ? "busy" : "none";
+}
+
 const CALENDLY_BAD_TOKEN = "Calendly did not accept this token. Make a new personal access token in Calendly and paste it again.";
 const CALENDLY_NO_ANSWER = "Calendly did not answer. Try again in a minute.";
 const CALENDLY_NO_APP_URL = "This app's web address is not set up yet, so Calendly cannot be connected. Ask whoever runs the app.";
 const CALENDLY_CONNECTED = "Calendly connected. New bookings come in within a minute.";
 const CALENDLY_BUSY = "Calendly is being connected or checked right now. Try again in a minute.";
+const CALENDLY_DISCONNECTED = "Calendly was disconnected while it was being connected. Press Connect again.";
 // the card's own words for it, without "so no bookings come in" (nothing came in yet)
 const CALENDLY_NO_WEBHOOK = "Calendly would not add the webhook. Webhooks need a paid Calendly plan: check it, then connect again.";
 const CALENDLY_NO_WEBHOOK_KEPT = "Calendly would not add the webhook for this token, so nothing changed: bookings keep coming in as before. Webhooks need a paid Calendly plan.";
@@ -1996,15 +2025,9 @@ export async function connectCalendly(input: { client_id: number; token: string 
       .upsert("connections", { provider: "calendly", vault_secret_name: secretName }, { onConflict: "client_id,provider", ignoreDuplicates: true })
       .select("id");
     if (made.error) throw dbFailure(made.error, "connect Calendly");
-    const lease = new Date(Date.now() + 120_000).toISOString();
-    const taken = await db
-      .update("connections", { poll_locked_until: lease })
-      .eq("provider", "calendly")
-      .or(`poll_locked_until.is.null,poll_locked_until.lte.${new Date().toISOString()}`)
-      .select("status, hook_key");
-    if (taken.error) throw dbFailure(taken.error, "connect Calendly");
-    const was = taken.data?.[0] as { status: string; hook_key: string | null } | undefined;
-    if (!was) throw fail(CALENDLY_BUSY);
+    const was = await calendlyLease(db);
+    if (was === "busy" || was === "none") throw fail(CALENDLY_BUSY); // "none": a Disconnect deleted the row made just above
+    const lease = was.lease;
     try {
       // the address's random key (fix round 1, I1): made on the first connect and kept on every reconnect, so the address never changes
       const hookKey = was.hook_key ?? randomBytes(24).toString("base64url");
@@ -2034,8 +2057,21 @@ export async function connectCalendly(input: { client_id: number; token: string 
       if (stored.error) throw dbFailure(stored.error, "connect Calendly");
       const connected = await db
         .update("connections", { status: "connected", account_ref: me.user, last_error_code: null, connected_by: userId, next_poll_at: new Date(Date.now() + calendlyWebhookPoll.everyMs).toISOString() })
-        .eq("provider", "calendly");
+        .eq("provider", "calendly")
+        .select("id");
       if (connected.error) throw dbFailure(connected.error, "connect Calendly");
+      // fix round 3 (R1-m2): the row went while Calendly answered (a Disconnect that found the lease run out): the token just stored has
+      // no connection behind it, so it goes, and so does the new webhook (best effort); the owner is told to connect again
+      if (!connected.data?.length) {
+        const dropped = await db.rpc("connection_secret_drop", { p_name: secretName });
+        if (dropped.error) console.error("calendly: orphan token not deleted", { code: `DB_${dropped.error.code}`, clientId: client });
+        try {
+          await removeCalendlyWebhook(data.token, webhook);
+        } catch (failure) {
+          console.error("calendly: new webhook not removed", { code: failure instanceof ProviderError ? failure.code : "UNEXPECTED", clientId: client });
+        }
+        throw fail(CALENDLY_DISCONNECTED);
+      }
       // M1: the webhook made before goes only now, when the new one is made and saved (best effort; for the same account and address
       // Calendly's 409 path above has replaced it already, and this answers 404, which is nothing to do)
       if (before?.webhook && before.webhook !== webhook) {

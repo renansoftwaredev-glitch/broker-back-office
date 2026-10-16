@@ -133,7 +133,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/autho
   } catch (error) {
     const code = failureCode(error);
     console.error("authorize.net event failed", { code, clientId });
-    return failedInside(code, reply, { provider: "authorize_net", clientId, event });
+    return failedInside(code, reply, { provider: "authorize_net", clientId, event, kind: "payment" }); // net.authorize.payment.* only
   }
 }
 

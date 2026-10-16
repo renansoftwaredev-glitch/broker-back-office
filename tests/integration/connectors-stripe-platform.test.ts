@@ -6,8 +6,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import Stripe from "stripe";
-import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, webhookFailureProblems, webhookFailures } from "./db";
+import { afterAll, afterEach, beforeAll, expect, test, vi } from "vitest";
+import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, trackTestTrigger, webhookFailureProblems, webhookFailures } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type MockInvoice, startStripeMock, type StripeMock } from "./mocks/stripe";
 import { draft, offer } from "../fixtures/proposal";
@@ -97,6 +97,8 @@ afterAll(async () => {
   await stripe?.close();
 });
 
+afterEach(() => dropTestTriggers()); // fix round 3 (R1-m3): even after a test that timed out
+
 test("a bad signature is refused with 400 and nothing written", async () => {
   ok(await admin.from("client_billing").insert({ client_id: clientB, stripe_customer_id: "cus_Bsig" }).select("client_id"), "link B's customer");
   const sub = subscription("cus_Bsig", "past_due");
@@ -162,6 +164,7 @@ test("a subscription event re-fetches the object and writes the billing status i
 test("an event that fails the same way on every retry answers 200 with a logged code; contention answers 500", async () => {
   ok(await admin.from("client_billing").upsert({ client_id: clientA, stripe_customer_id: "cus_Apay", billing_contact_id: pat }, { onConflict: "client_id" }).select("client_id"), "link A");
   const fn = `test_platform_fail_${clientA}`;
+  trackTestTrigger(fn, "client_billing");
   const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
   fail("40001");
   superuserExec(`create trigger ${fn} before insert or update on public.client_billing for each row when (new.client_id = ${clientA}) execute function public.${fn}()`);
@@ -176,9 +179,9 @@ test("an event that fails the same way on every retry answers 200 with a logged 
     expect((await deliver(e)).status).toBe(200);
     expect(JSON.stringify(errors.mock.calls)).toContain("DB_23514");
     expect(await webhookFailures("stripe", "app", 2)).toBe(2);
-    // fix round 2 (EN240): one lasting Health problem, for Trifecta's own account (no client)
+    // fix round 2 (EN240): one lasting Health problem, for Trifecta's own account (no client), in the words of its kind (fix round 3, R1-m4)
     const problems = await webhookFailureProblems(1);
-    expect(problems.map((p) => p.words)).toEqual(["A payment notification from Stripe for Trifecta's own account could not be recorded (code 23514)."]);
+    expect(problems.map((p) => p.words)).toEqual(["A subscription update from Stripe for Trifecta's own account could not be recorded (code 23514)."]);
     expect(problems[0]!.todo).toContain(`open ${e.id} and check the subscription or payment it names`);
   } finally {
     clearWebhookFailures();

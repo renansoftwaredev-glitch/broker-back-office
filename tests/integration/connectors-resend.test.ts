@@ -14,7 +14,7 @@ import { checkResendDomain, connectResend, disconnectProvider, setEmailProvider 
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { signStandardWebhook } from "@/lib/automation/webhooks";
 import type { TablesInsert } from "@/lib/database.types";
-import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, webhookFailures } from "./db";
+import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, trackTestTrigger, webhookFailures } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockResendAccount, type ResendMock, startResendMock } from "./mocks/resend";
 
@@ -155,6 +155,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
 });
 afterEach(async () => {
+  dropTestTriggers(); // fix round 3 (R1-m3): even after a test that timed out
   vi.restoreAllMocks();
   // no log line holds a key or a signing secret (carry 3): codes and ids only
   const text = JSON.stringify(logged);
@@ -435,6 +436,7 @@ test("an event that fails the same way on every retry answers 200 with a logged 
   const { clientId, account, message } = await sentEmail("Resend settled failure");
   const publicId = (await endpointOf(clientId)).public_id!;
   const fn = `test_resend_fail_${clientId}`;
+  trackTestTrigger(fn, "messages");
   const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
   fail("40001");
   superuserExec(`create trigger ${fn} before update on public.messages for each row when (new.client_id = ${clientId}) execute function public.${fn}()`);

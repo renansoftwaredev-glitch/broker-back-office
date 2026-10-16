@@ -16,7 +16,7 @@ import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { kickEngine } from "@/lib/automation/kick";
 import { CALENDLY_EVENTS, CALENDLY_INVALID_WORDS, calendlyCard } from "@/lib/connectors/calendly/spec";
 import { loadAllPacks } from "@/lib/packs/load";
-import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec } from "./db";
+import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, trackTestTrigger } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type CalendlyMock, inviteeUri, startCalendlyMock } from "./mocks/calendly";
 
@@ -78,6 +78,7 @@ beforeEach(() => {
   vi.mocked(kickEngine).mockClear();
 });
 afterEach(async () => {
+  dropTestTriggers(); // fix round 3 (R1-m3): even after a test that timed out
   vi.restoreAllMocks();
   const text = JSON.stringify(logged);
   for (const account of calendly.accounts.values()) {
@@ -453,6 +454,7 @@ test("a connect whose row is deleted after it took the lease stops before reachi
   const c = await client("Calendly disconnected meanwhile");
   const account = calendly.addAccount();
   const fn = `test_calendly_gone_${c}`;
+  trackTestTrigger(fn, "connections");
   superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin delete from public.connections where id = new.id; return null; end $f$`);
   superuserExec(`create trigger ${fn} after update of poll_locked_until on public.connections for each row when (new.client_id = ${c} and new.poll_locked_until is not null) execute function public.${fn}()`);
   try {
@@ -469,11 +471,51 @@ test("a connect whose row is deleted after it took the lease stops before reachi
   }
 });
 
+// Fix round 3 (re-review R1-m2): Disconnect takes the same lease as Connect, so it is refused with the busy words while a connect (or the
+// daily check) holds it, and goes through once the lease is free; nothing changes at Calendly while refused
+test("Disconnect is refused while a connect holds the lease, and goes through once it is free", async () => {
+  const s = await shop("Calendly disconnect busy");
+  const held = new Date(Date.now() + 60_000).toISOString();
+  ok(await admin.from("connections").update({ poll_locked_until: held }).eq("client_id", s.c).eq("provider", "calendly").select("id"), "hold the lease");
+  session.client = owner.client;
+  expect(await disconnectProvider({ client_id: s.c, provider: "calendly" })).toEqual({ ok: false, error: "Calendly is being connected or checked right now. Try again in a minute." });
+  expect(await connectionOf(s.c)).not.toBeNull();
+  expect(await secretOf(s.c)).not.toBeNull();
+  expect(s.account.webhooks).toHaveLength(1);
+  ok(await admin.from("connections").update({ poll_locked_until: null }).eq("client_id", s.c).eq("provider", "calendly").select("id"), "let the lease go");
+  expect(await disconnectProvider({ client_id: s.c, provider: "calendly" })).toEqual({ ok: true, data: { message: calendlyCard.afterDisconnect } });
+  expect(await connectionOf(s.c)).toBeNull();
+});
+
+// Fix round 3 (re-review R1-m2): the row goes while Calendly answers (a Disconnect that found the lease run out; the trigger below plays it
+// right after the connect names the row's key): the connect stores nothing that stays, removes the webhook it made, and says to connect again
+test("a connect whose row was disconnected while Calendly answered leaves no token and says to connect again", async () => {
+  const c = await client("Calendly disconnected mid-connect");
+  const account = calendly.addAccount();
+  const fn = `test_calendly_race_${c}`;
+  trackTestTrigger(fn, "connections");
+  superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin delete from public.connections where id = new.id; return null; end $f$`);
+  superuserExec(`create trigger ${fn} after update of hook_key on public.connections for each row when (new.client_id = ${c} and new.hook_key is not null) execute function public.${fn}()`);
+  try {
+    expect(await connect(c, account.token)).toEqual({ ok: false, error: "Calendly was disconnected while it was being connected. Press Connect again." });
+    expect(await connectionOf(c)).toBeNull();
+    expect(await secretOf(c)).toBeNull(); // the token it stored is gone
+    expect(account.webhooks).toEqual([]); // and so is the webhook it made
+  } finally {
+    superuserExec(`drop trigger if exists ${fn} on public.connections`);
+    superuserExec(`drop function if exists public.${fn}()`);
+    superuserExec(`delete from vault.secrets where name = 'conn_calendly_${c}'`);
+  }
+  // the next connect works
+  expect(await connect(c, account.token)).toEqual({ ok: true, data: { message: "Calendly connected. New bookings come in within a minute." } });
+});
+
 // Task 92 (C81, Task 48 review M4): a failure every retry repeats (SQLSTATE class 22 or 23) answers 200 with a logged code, so Calendly
 // does not retry it for 24 hours and then disable the webhook; contention still answers 500 and Calendly tries again.
 test("a delivery that fails the same way on every retry answers 200 with a logged code; contention answers 500", async () => {
   const s = await shop("Calendly settled failure");
   const fn = `test_calendly_fail_${s.c}`;
+  trackTestTrigger(fn, "appointments");
   const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
   fail("40001");
   superuserExec(`create trigger ${fn} before insert on public.appointments for each row when (new.client_id = ${s.c}) execute function public.${fn}()`);

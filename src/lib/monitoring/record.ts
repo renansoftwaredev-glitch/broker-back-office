@@ -15,6 +15,8 @@ const failureCode = (error: unknown): string => {
 export type WebhookProvider = "stripe" | "twilio" | "resend" | "authorize_net";
 /** Every webhook route's provider, for webhook_failure_record: the four above, Calendly, and "Webhooks in" (/api/hooks/in). */
 export type FailureProvider = WebhookProvider | "calendly" | "hooks_in";
+/** What a money notification was about (fix round 3, R1-m4): the Health problem's words follow it. */
+export type NoticeKind = "payment" | "subscription" | "dispute" | "deauthorize" | "other";
 
 export async function recordAppError(report: ErrorReport): Promise<void> {
   try {
@@ -34,10 +36,16 @@ export async function recordAppError(report: ErrorReport): Promise<void> {
   }
 }
 
-export async function recordWebhookFailure(provider: FailureProvider, clientId: number | null, event: string | null, code: string): Promise<void> {
+export async function recordWebhookFailure(provider: FailureProvider, clientId: number | null, event: string | null, code: string, kind: NoticeKind | null): Promise<void> {
   try {
     // the generated types mark every argument as required; the function reads null as "none"
-    const { error } = await createAdminSupabase().rpc("webhook_failure_record", { p_provider: provider, p_client_id: clientId as number, p_event: event as string, p_code: code });
+    const { error } = await createAdminSupabase().rpc("webhook_failure_record", {
+      p_provider: provider,
+      p_client_id: clientId as number,
+      p_event: event as string,
+      p_code: code,
+      p_kind: kind as string,
+    });
     if (error) console.error("webhook failure not recorded", { provider, code: error.code });
   } catch (error) {
     console.error("webhook failure not recorded", { provider, code: failureCode(error) });

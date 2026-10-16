@@ -2,7 +2,7 @@ import { DbError } from "@/lib/automation/errors";
 import { stripeClient, stripePathKeyMatches } from "@/lib/connectors/stripe/client";
 import { applyPlatformEvent } from "@/lib/connectors/stripe/platform";
 import { readEvent } from "@/lib/connectors/resend/webhook";
-import { failedInside, noteWebhook, watched } from "@/lib/monitoring/webhooks";
+import { failedInside, noteWebhook, stripeNoticeKind, watched } from "@/lib/monitoring/webhooks";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { failureCode } from "@/lib/sync/worker";
 
@@ -26,6 +26,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/strip
   if (!secret || !process.env.STRIPE_SECRET_KEY || ours === null) return reply(503); // not set up: Stripe tries again later
   if (!ours) return reply(404);
   let eventId: string | undefined;
+  let eventType: string | undefined; // what the event is about, for the words of a lasting failure (fix round 3)
   try {
     const raw = await readEvent(request, MAX_EVENT_BYTES);
     if (raw === null) return reply(413);
@@ -41,6 +42,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/strip
     }
     noteWebhook("stripe", "platform", false);
     eventId = event.id;
+    eventType = event.type;
     if (!/^evt_[A-Za-z0-9]{1,250}$/.test(event.id)) return reply(400);
     const admin = createAdminSupabase();
     const { data: seen, error } = await admin.rpc("stripe_event_seen", { p_event_id: event.id });
@@ -53,7 +55,7 @@ async function receive(request: Request, context: RouteContext<"/api/hooks/strip
   } catch (error) {
     const code = failureCode(error);
     console.error("stripe platform event failed", { code, eventId });
-    return failedInside(code, reply, { provider: "stripe", event: eventId }); // Trifecta's own account: no client
+    return failedInside(code, reply, { provider: "stripe", event: eventId, kind: stripeNoticeKind(eventType) }); // Trifecta's own account
   }
 }
 

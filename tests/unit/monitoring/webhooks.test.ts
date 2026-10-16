@@ -4,17 +4,18 @@
 import { afterEach, expect, test, vi } from "vitest";
 
 const outcomes = vi.hoisted(() => [] as [string, string, boolean][]);
-const failures = vi.hoisted(() => [] as [string, number | null, string | null, string][]);
+const failures = vi.hoisted(() => [] as [string, number | null, string | null, string, string | null][]);
 vi.mock("next/server", () => ({ after: (write: () => unknown) => void write() }));
 vi.mock("@/lib/monitoring/record", () => ({
   recordWebhookOutcome: async (provider: string, account: string, refused: boolean) => void outcomes.push([provider, account, refused]),
-  recordWebhookFailure: async (provider: string, clientId: number | null, event: string | null, code: string) => void failures.push([provider, clientId, event, code]),
+  recordWebhookFailure: async (provider: string, clientId: number | null, event: string | null, code: string, kind: string | null) =>
+    void failures.push([provider, clientId, event, code, kind]),
 }));
 
-import { failedInside, retryRepeats, watched } from "@/lib/monitoring/webhooks";
+import { failedInside, retryRepeats, stripeNoticeKind, watched } from "@/lib/monitoring/webhooks";
 
 const reply = (status: number) => new Response(null, { status });
-const at = { provider: "stripe" as const, clientId: 7, event: "evt_1" };
+const at = { provider: "stripe" as const, clientId: 7, event: "evt_1", kind: "payment" as const };
 afterEach(() => {
   outcomes.splice(0);
   failures.splice(0);
@@ -51,8 +52,19 @@ test("only a failure that a retry repeats is recorded for Health, and an event i
   failedInside("DB_22001", reply, { provider: "calendly" });
   failedInside("DB_23514", reply, { provider: "stripe", event: "evt 1; drop" });
   expect(failures).toEqual([
-    ["stripe", 7, "evt_1", "DB_23505"],
-    ["calendly", null, null, "DB_22001"],
-    ["stripe", null, null, "DB_23514"],
+    ["stripe", 7, "evt_1", "DB_23505", "payment"],
+    ["calendly", null, null, "DB_22001", null],
+    ["stripe", null, null, "DB_23514", null],
   ]);
+});
+
+// Fix round 3 (re-review R1-m4): a Stripe event's kind decides the words of its Health problem
+test("a Stripe event is a payment, subscription, dispute or disconnect notice, or another notification", () => {
+  for (const type of ["checkout.session.completed", "checkout.session.async_payment_succeeded", "payment_intent.payment_failed", "invoice.paid", "invoice.payment_failed", "invoice.payment_succeeded", "charge.refunded", "charge.refund.updated"]) {
+    expect(stripeNoticeKind(type), type).toBe("payment");
+  }
+  for (const type of ["customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted"]) expect(stripeNoticeKind(type), type).toBe("subscription");
+  for (const type of ["charge.dispute.created", "charge.dispute.closed"]) expect(stripeNoticeKind(type), type).toBe("dispute");
+  expect(stripeNoticeKind("account.application.deauthorized")).toBe("deauthorize");
+  for (const type of ["invoice.voided", "invoice.marked_uncollectible", "invoice.paidx.y", undefined]) expect(stripeNoticeKind(type), String(type)).toBe("other");
 });

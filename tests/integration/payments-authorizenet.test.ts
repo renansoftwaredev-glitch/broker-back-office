@@ -21,7 +21,7 @@ import { loadAllPacks } from "@/lib/packs/load";
 import { anetRef, authorizeNetProvider } from "@/lib/payments/providers/authorizenet";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
-import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailureProblems, webhookFailures } from "./db";
+import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger, webhookFailureProblems, webhookFailures } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type AnetMock, type MockAnetAccount, startAnetMock } from "./mocks/authorizenet";
 
@@ -116,6 +116,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
 });
 afterEach(() => {
+  dropTestTriggers(); // fix round 3 (R1-m3): even after a test that timed out
   vi.restoreAllMocks();
   fakes.email = null;
   // logs carry codes and ids: never a key, a form token, a pay token or a card number
@@ -466,6 +467,7 @@ test("a delivery that fails the same way on every retry answers 200 with a logge
   superuserExec("delete from private.webhook_health where provider = 'authorize_net'");
   clearWebhookFailures();
   const fn = `test_anet_fail_${s.c}`;
+  trackTestTrigger(fn, "payments");
   // one statement per call (superuserExec); the trigger fails this client's payment writes with `state`
   const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
   fail("40001");

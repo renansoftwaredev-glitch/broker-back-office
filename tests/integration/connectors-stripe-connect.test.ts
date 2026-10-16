@@ -32,7 +32,7 @@ import { loadAllPacks } from "@/lib/packs/load";
 import { stripeProvider } from "@/lib/payments/providers/stripe";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate } from "@/lib/time";
-import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailureProblems, webhookFailures } from "./db";
+import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger, webhookFailureProblems, webhookFailures } from "./db";
 import { fakeEmail, publishWorkflow, tick } from "./engine-fixture";
 import { type GoogleMock, startGoogleMock } from "./mocks/google";
 import { startStripeMock, type StripeMock } from "./mocks/stripe";
@@ -163,6 +163,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
 });
 afterEach(() => {
+  dropTestTriggers(); // fix round 3 (R1-m3): even after a test that timed out
   vi.restoreAllMocks();
   // logs carry codes and ids: never an OAuth code, a token or the webhook secret
   const text = JSON.stringify(logged);
@@ -305,6 +306,7 @@ test("a paid event that fails the same way on every retry answers 200 with a log
   const link = await stripeProvider.createLink({ clientId: c, db: scopedDb(admin, c) }, { amountCents: 9_000, description: "Tune-up", contact: { email: null, name: null } }, "run:8:n_link:1");
   await invoice(c, ana, { provider: "stripe", provider_invoice_id: link.providerInvoiceId, kind: "payment_link", total_cents: 9_000, hosted_url: link.url, due_on: null });
   const fn = `test_connect_fail_${c}`;
+  trackTestTrigger(fn, "payments");
   const fail = (state: string) => superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '${state}'; end $f$`);
   fail("40001");
   superuserExec(`create trigger ${fn} before insert on public.payments for each row when (new.client_id = ${c}) execute function public.${fn}()`);
@@ -346,6 +348,30 @@ test("a paid event that fails the same way on every retry answers 200 with a log
     superuserExec(`drop trigger if exists ${fn} on public.payments`);
     superuserExec(`drop function if exists public.${fn}()`);
     superuserExec("delete from private.webhook_health where provider = 'stripe' and account = 'app'");
+    clearWebhookFailures();
+  }
+});
+
+// Fix round 3 (re-review R1-m4): the lasting problem says what kind of notice could not be recorded: here Stripe's disconnect notice,
+// with what to check (the Stripe card), not "check the payment"
+test("a deauthorization that fails the same way every time leaves a Stripe disconnect notice problem", async () => {
+  const c = await client("Stripe deauth failure");
+  const account = await connect(c);
+  const name = ok(await admin.from("clients").select("name").eq("id", c).single(), "read the client").name;
+  const fn = `test_deauth_fail_${c}`;
+  trackTestTrigger(fn, "connections");
+  superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '23514'; end $f$`);
+  superuserExec(`create trigger ${fn} before update on public.connections for each row when (new.client_id = ${c} and new.last_error_code = 'STRIPE_DEAUTHORIZED') execute function public.${fn}()`);
+  clearWebhookFailures();
+  try {
+    stripe.connected.delete(account);
+    expect((await deliver(event("account.application.deauthorized", { id: "ca_x", object: "application" }, account))).status).toBe(200);
+    const problems = await webhookFailureProblems(1);
+    expect(problems.map((p) => p.words)).toEqual([`A Stripe disconnect notice for ${name} could not be recorded (code 23514).`]);
+    expect(problems[0]!.todo).toMatch(new RegExp(`^Open ${name}, Settings, Connections: if the Stripe card still says Connected`));
+  } finally {
+    superuserExec(`drop trigger if exists ${fn} on public.connections`);
+    superuserExec(`drop function if exists public.${fn}()`);
     clearWebhookFailures();
   }
 });

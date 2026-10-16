@@ -34,7 +34,7 @@ import {
 import type { WorkflowDefinition, WorkflowNode } from "@/lib/automation/definition";
 import { twilioSignature } from "@/lib/connectors/twilio/signature";
 import type { TablesInsert } from "@/lib/database.types";
-import { clearWebhookFailures, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, webhookFailures } from "./db";
+import { clearWebhookFailures, dropTestTriggers, Fixture, localAdmin, type Member, ok, superuserExec, superuserQuery, trackTestTrigger, webhookFailures } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type MockAccount, startTwilioMock, type TwilioMock } from "./mocks/twilio";
 
@@ -169,6 +169,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void logged.push(args));
 });
 afterEach(async () => {
+  dropTestTriggers(); // fix round 3 (R1-m3): even after a test that timed out
   vi.restoreAllMocks();
   // no log line holds an Auth Token (carry 5): codes and ids only
   const text = JSON.stringify(logged);
@@ -498,6 +499,7 @@ test("a status callback that fails the same way on every retry answers 200 with 
   const { clientId, account, message } = await sentText("Twilio settled failure");
   superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
   const fn = `test_twilio_fail_${clientId}`;
+  trackTestTrigger(fn, "messages");
   superuserExec(`create or replace function public.${fn}() returns trigger language plpgsql as $f$ begin raise exception 'test' using errcode = '23514'; end $f$`);
   superuserExec(`create trigger ${fn} before update on public.messages for each row when (new.client_id = ${clientId}) execute function public.${fn}()`);
   try {
@@ -511,6 +513,30 @@ test("a status callback that fails the same way on every retry answers 200 with 
     superuserExec(`drop function if exists public.${fn}()`);
     superuserExec("delete from private.webhook_health where provider = 'twilio' and account = 'app'");
   }
+});
+
+// Fix round 3 (re-review R1-I1): the database requests (PostgREST, /rest/v1/) a step makes while `run` runs, counted at the fetch seam:
+// supabase-js calls the global fetch for each request, so two paths that make the same number take the same work, whatever the clock says
+async function restCalls(run: () => Promise<unknown>): Promise<number> {
+  const spy = vi.spyOn(globalThis, "fetch");
+  try {
+    await run();
+    return spy.mock.calls.filter(([input]) => String(input instanceof Request ? input.url : input).includes("/rest/v1/")).length;
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+// Fix round 3 (re-review R1-m1): a callback naming a live client's message with another AccountSid is answered after the same one lookup
+// as a callback for a message that does not exist, so neither the answer nor the time it takes says which message ids exist
+test("a callback with another AccountSid makes the same one database request as one for an unknown message", async () => {
+  const { clientId, account, message } = await sentText("Twilio probe requests");
+  const other = twilio.addAccount();
+  const fields = fieldsFor(account, message.provider_id!, "delivered", { AccountSid: other.sid });
+  const live = await restCalls(() => callback(message.id, fields, null));
+  const unknown = await restCalls(() => callback(999_999_999, fields, null));
+  expect([live, unknown]).toEqual([1, 1]);
+  expect((await messageOf(clientId)).status).toBe("sent");
 });
 
 test("a lost send outcome is unknown and never re-sent", async () => {
