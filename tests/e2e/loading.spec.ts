@@ -19,6 +19,7 @@ const menu = (name: string) => (page: Page) => nav(page).getByRole("link", { nam
 const link = (name: string) => (page: Page) => page.getByRole("main").getByRole("link", { name, exact: true }).first();
 const home = () => `/clients/${clientId}`;
 const funding = () => `/clients/${fundingId}`;
+const hq = () => `${funding()}/funding`;
 
 const CASES: Case[] = [
   { from: home, click: menu("Contacts"), title: "Contacts" },
@@ -41,12 +42,13 @@ const CASES: Case[] = [
   { from: home, click: menu("Agency HQ"), title: "Agency HQ" },
   { from: () => "/hq", click: menu("Clients"), title: "Clients" },
   { from: () => "/hq", click: (page) => page.getByRole("link", { name: /^My tasks/ }).first(), title: "My tasks" },
-  { from: funding, click: menu("Funding HQ"), title: "Funding HQ" },
-  { from: funding, click: menu("Lenders"), title: "Lenders" },
+  // inside the Funding pages, whose layout (the funding pack's 404 check) stays; entering them, a prefetched link shows the same state
+  { from: () => `${funding()}/funding/lenders`, click: menu("Funding HQ"), title: "Funding HQ" },
+  { from: hq, click: menu("Lenders"), title: "Lenders" },
   { from: () => `${funding()}/funding/lenders`, click: link("Example Capital (Demo)"), title: "Lender" },
-  { from: funding, click: menu("Programs"), title: "Programs" },
-  { from: funding, click: menu("Broker profile"), title: "Broker profile" },
-  { from: funding, click: menu("Partners"), title: "Partners" },
+  { from: hq, click: menu("Programs"), title: "Programs" },
+  { from: hq, click: menu("Broker profile"), title: "Broker profile" },
+  { from: hq, click: menu("Partners"), title: "Partners" },
   { from: () => `${funding()}/funding/partners`, click: link("Pat Loader"), title: "Partner" },
   { from: () => `${funding()}/funding/partners`, click: link("Commissions"), title: "Commissions" },
 ];

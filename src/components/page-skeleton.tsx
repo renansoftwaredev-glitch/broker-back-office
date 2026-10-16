@@ -55,6 +55,16 @@ export function PartSkeleton({ label, children }: { label: string; children: Rea
   );
 }
 
+/** A Settings tab's loading state (each tab's loading.tsx): two cards under the Settings header and menu, which stay. */
+export function SettingsTabLoading() {
+  return (
+    <PartSkeleton label="settings">
+      <Block lines={4} />
+      <Block lines={3} />
+    </PartSkeleton>
+  );
+}
+
 /** A static placeholder: a line of text, a control or a figure. */
 export function Bar({ className }: { className?: string }) {
   return <span aria-hidden="true" className={cn("block rounded-md bg-muted", className)} />;
