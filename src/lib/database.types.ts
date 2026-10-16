@@ -3901,6 +3901,11 @@ isOneToOne: false
 "signing_hand_off":
 { Args: { "p_client_id": number,"p_email": string,"p_held_hash": string,"p_ip": string,"p_name": string,"p_reason": string,"p_signer_id": number,"p_token_hash": string,"p_user_agent": string }; Returns: string
                            },
+"signing_held_due":
+{ Args: { "p_limit": number }; Returns: {
+              "client_id": number,"kind": string,"signer_id": number
+            }[]
+                           },
 "signing_in_person_cancel":
 { Args: { "p_actor": string,"p_client_id": number,"p_signer_id": number }; Returns: undefined
                            },

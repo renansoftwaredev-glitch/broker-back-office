@@ -28,7 +28,7 @@ import { GET as signedRoute } from "@/app/(app)/clients/[clientId]/documents/[re
 import { POST as consentRoute } from "@/app/(public)/s/[token]/consent/route";
 import { POST as signRoute } from "@/app/(public)/s/[token]/sign/route";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
-import { sendForSignature } from "@/lib/actions/signing";
+import { sendForSignature, voidSigning } from "@/lib/actions/signing";
 import { beginVaultUpload, finishVaultUpload } from "@/lib/actions/vault";
 import { signingContracts, signingReminderCount, signingRows } from "@/lib/data/load";
 import { resolveSigningLink } from "@/lib/signing/link";
@@ -191,6 +191,84 @@ test("a held request email is retried on the next tick", async () => {
   expect(await resolveSigningLink(admin, tokenOf(mail.sent.at(-1)!.body))).not.toBeNull();
   expect(await kinds(held.signerId)).toEqual(["sent", "email_blocked", "email_blocked", "email_sent"]);
   expect(fx.automationEvents({ id: clientId }, "document.sent")).toBeGreaterThan(0);
+});
+
+// Task 92 C118 (Task 85a review M9): a signed-copy or cancelled email the gate held is sent again by the tick, as a held request email is
+const closedToday = async () => {
+  const day = (offset: number) => new Date(Date.now() + offset * DAY).toISOString().slice(0, 10);
+  ok(await admin.from("client_closed_days").insert({ client_id: clientId, label: "Closed", starts_on: day(-1), ends_on: day(1) }).select("id"), "close the business");
+};
+const reopen = async () => ok(await admin.from("client_closed_days").delete().eq("client_id", clientId).select("id"), "open the business");
+const emailsSince = (signerId: number, kind: string) => kinds(signerId).then((all) => all.slice(all.lastIndexOf(kind)));
+
+test("a held signed-copy email is sent again by the tick, with a fresh link to the copy", async () => {
+  const { requestId, signerId } = await send();
+  const token = tokenOf(mail.sent.at(-1)!.body);
+  await closedToday();
+  try {
+    await signNow(token);
+    expect(await emailsSince(signerId, "signed")).toEqual(["signed", "email_blocked"]);
+    await tick({ log: quiet });
+    expect(await emailsSince(signerId, "signed")).toEqual(["signed", "email_blocked", "email_blocked"]); // still closed: held again
+  } finally {
+    await reopen();
+  }
+  await age(requestId, signerId, 0, 2 / 24); // two hours later
+  const before = mail.sent.length;
+  await tick({ log: quiet });
+  expect(mail.sent.length).toBe(before + 1);
+  const copy = mail.sent.at(-1)!;
+  expect(copy.subject).toBe("Signed: Service agreement");
+  expect(copy.body).toContain("This link replaces the one we sent before.");
+  const request = ok(await admin.from("signing_requests").select("signed_sha256").eq("id", requestId).single(), "read the request");
+  expect(copy.body).toContain(`fingerprint is ${request.signed_sha256!.slice(2)}`); // "\x" and the hex
+  expect(await resolveSigningLink(admin, tokenOf(copy.body))).not.toBeNull();
+  expect(await emailsSince(signerId, "signed")).toEqual(["signed", "email_blocked", "email_blocked", "email_sent"]);
+  await age(requestId, signerId, 0, 2);
+  await tick({ log: quiet });
+  expect(mail.sent.length).toBe(before + 1); // sent: never again
+});
+
+test("a held cancelled email is sent again by the tick", async () => {
+  const { requestId, signerId } = await send();
+  await closedToday();
+  try {
+    session.client = owner.client;
+    expect(await voidSigning({ client_id: clientId, request_id: requestId, reason: "" })).toEqual({ ok: true, data: { told: 0 } });
+    expect((await emailsSince(signerId, "voided")).at(-1)).toBe("email_blocked");
+  } finally {
+    await reopen();
+  }
+  const before = mail.sent.length;
+  await tick({ log: quiet });
+  expect(mail.sent.length).toBe(before + 1);
+  expect(mail.sent.at(-1)!.subject).toBe("Cancelled: Service agreement");
+  expect(mail.sent.at(-1)!.body).toContain("The request was cancelled.");
+  expect((await emailsSince(signerId, "voided")).at(-1)).toBe("email_sent");
+});
+
+test("a blocked cancelled email, or one held for more than a week, is not tried again", async () => {
+  const blocked = await send();
+  const old = await send();
+  ok(await admin.from("contact_dnd").insert({ client_id: clientId, contact_id: contactId, channel: "email", source: "manual" }).select("id"), "turn email DND on");
+  try {
+    session.client = owner.client;
+    expect((await voidSigning({ client_id: clientId, request_id: blocked.requestId, reason: "" })).ok).toBe(true);
+  } finally {
+    ok(await admin.from("contact_dnd").delete().eq("client_id", clientId).eq("contact_id", contactId).select("id"), "turn email DND off");
+  }
+  await closedToday();
+  try {
+    expect((await voidSigning({ client_id: clientId, request_id: old.requestId, reason: "" })).ok).toBe(true);
+  } finally {
+    await reopen();
+  }
+  superuserExec(`update public.signing_events set at = at - interval '8 days' where signer_id = ${Number(old.signerId)}`); // stopped 8 days ago
+  const before = mail.sent.length;
+  await tick({ log: quiet });
+  expect(mail.sent.length).toBe(before);
+  expect((await emailsSince(blocked.signerId, "voided")).filter((k) => k === "email_blocked")).toHaveLength(1);
+  expect((await emailsSince(old.signerId, "voided")).filter((k) => k === "email_blocked")).toHaveLength(1);
 });
 
 test("the staff download re-hashes and refuses a tampered copy (409, audited)", async () => {

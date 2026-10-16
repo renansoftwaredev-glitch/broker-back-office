@@ -4,7 +4,7 @@
 // a step, and no step function stays open across a provider call. A round that claims, starts and polls nothing ends the tick.
 // Not "server-only": the route and the integration tests import it. Service-role access is through scopedDb, one per run's or polled
 // connection's client, except the cross-client claim functions (ruling 53: engine_match_round, engine_fire_schedules, engine_claim_polls,
-// engine_claim, engine_due_alerts, signing_due_reminders, engine_claim_client_messages, signing_bulk_claim, invoice_send_claim, results_email_claim) and the read of the run's
+// engine_claim, engine_due_alerts, signing_due_reminders, signing_held_due, engine_claim_client_messages, signing_bulk_claim, invoice_send_claim, results_email_claim) and the read of the run's
 // client's own row by its id
 // (tests/unit/admin-client-guard.test.ts pins this list).
 import type Anthropic from "@anthropic-ai/sdk";
@@ -20,7 +20,7 @@ import { parseDefinition, type WorkflowDefinition } from "./definition";
 import { classify, DbError } from "./errors";
 import { appUrl } from "@/lib/app-url";
 import { emailSenderFor } from "@/lib/connectors/email";
-import { remindSigner, sendBulkItem } from "@/lib/signing/mail";
+import { remindSigner, resendHeld, sendBulkItem } from "@/lib/signing/mail";
 import { sendClientMessage } from "@/lib/connectors/client-messages";
 import { sendIssuedInvoice } from "@/lib/payments/send";
 import { outcomeCode, sendResultsEmail } from "@/lib/results/email";
@@ -206,6 +206,7 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
   }
   if (Date.now() < deadline) await clientMessages();
   if (Date.now() < deadline) await reminders();
+  if (Date.now() < deadline) await heldSigningEmails();
   if (Date.now() < deadline) await bulkSends();
   if (Date.now() < deadline) await invoiceSends();
   if (alertEmails) await alerts(alertEmails);
@@ -267,6 +268,32 @@ export async function runEngine(deps: EngineDeps): Promise<{ events: number; sta
         if (!mail.sent) log.error("engine: a signing reminder did not go", { code: mail.code, clientId: row.client_id, signerId: row.signer_id });
       } catch (error) {
         log.error("engine: a signing reminder failed", { code: failureCode(error), clientId: row.client_id, signerId: row.signer_id });
+      }
+    }
+  }
+
+  // Task 92 C118 (Task 85a review M9): the signed-copy and cancelled emails the gate held, claimed once a slot across clients
+  // (signing_held_due) in the time left, then each sent again through its client's own scoped client, as the reminders are.
+  async function heldSigningEmails() {
+    const limit = Math.min(REMINDER_BATCH, Math.floor((deadline - Date.now()) / REMINDER_MS));
+    if (limit < 1) return;
+    let due: { client_id: number; signer_id: number; kind: string }[];
+    try {
+      due = await rows(admin.rpc("signing_held_due", { p_limit: limit }), "claim the held signing emails");
+    } catch (error) {
+      return log.error("engine: held signing emails could not be claimed", { code: failureCode(error) });
+    }
+    for (const row of due) {
+      if (Date.now() >= deadline) break; // the slot stays claimed; the next slot comes as usual
+      const db = scopedDb(admin, row.client_id);
+      const ids = { clientId: row.client_id, signerId: row.signer_id };
+      try {
+        const client = await once(clients, row.client_id, () => readClient(admin, db, row.client_id));
+        if (client.demo) continue;
+        const mail = await resendHeld(db, row.signer_id, row.kind === "signing_done" ? "signing_done" : "signing_cancelled", { id: row.client_id, name: client.name }, providers.email);
+        if (!mail.sent) log.error("engine: a held signing email did not go", { code: mail.code, ...ids });
+      } catch (error) {
+        log.error("engine: a held signing email failed", { code: failureCode(error), ...ids });
       }
     }
   }

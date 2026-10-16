@@ -229,6 +229,31 @@ export async function remindSigner(db: ScopedDb, signerId: number, client: { id:
 }
 
 /**
+ * A signed-copy or cancelled email the gate held, sent again by the tick (Task 92 C118; signing_held_due claimed it): the signed copy with a
+ * fresh link to it (EN152: it replaces the one before, issued only once the gate lets the email go), or the cancelled email saying why the
+ * request stopped.
+ */
+export async function resendHeld(db: ScopedDb, signerId: number, kind: "signing_done" | "signing_cancelled", client: { id: number; name: string }, sender?: EmailSender): Promise<SigningMail> {
+  const { data, error } = await db.select("signing_signers", "name, signing_requests!inner(title, status, signed_sha256)").eq("id", signerId).maybeSingle();
+  if (error || !data) throw failure("read the signer", error?.code ?? "NOT_FOUND");
+  const row = data as unknown as { name: string | null; signing_requests: { title: string; status: string; signed_sha256: string | null } };
+  const common = { clientId: client.id, signerId, title: row.signing_requests.title, business: client.name, name: row.name };
+  if (kind === "signing_cancelled") {
+    const why = row.signing_requests.status as Stopped;
+    if (!Object.hasOwn(WHY, why)) return { sent: false, code: "NOT_STOPPED" };
+    return sendSigningCancelled(db, { ...common, why }, sender);
+  }
+  const sha = row.signing_requests.signed_sha256?.replace(/^\\x/, "");
+  if (!sha) return { sent: false, code: "NOT_SIGNED" };
+  const { token, hash } = newLinkToken();
+  const issue = async () => {
+    const issued = await db.rpc("signing_issue_copy_token", { p_signer_id: signerId, p_token_hash: hash });
+    if (issued.error) throw failure("issue a link to the signed copy", issued.error.code);
+  };
+  return sendSigningDone(db, { ...common, token, signedSha256: sha, replaces: true, issue }, sender);
+}
+
+/**
  * One bulk-send item the tick holds the lease of (Task 87): signing_bulk_send makes its request with the server's first link, or holds,
  * skips or fails it with a reason (null then: nothing to email). A made request's first signer gets the request email, through the send
  * gate as every signing email; a held one is tried again by the reminders sweep.

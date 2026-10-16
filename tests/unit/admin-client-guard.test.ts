@@ -240,6 +240,7 @@ const ENGINE_DIRECT_CALLS = [
   "src/lib/automation/run.ts: rpc results_email_claim", // the monthly results emails queued across clients (Task 91; the CTE claim, a lease each)
   "src/lib/automation/run.ts: rpc signing_bulk_claim", // the bulk sends' items due across clients (Task 87; the CTE claim, a lease each)
   "src/lib/automation/run.ts: rpc signing_due_reminders", // the signing reminders due across clients (Task 84b; claimed once each)
+  "src/lib/automation/run.ts: rpc signing_held_due", // the held signed-copy and cancelled emails across clients (Task 92 C118; claimed once a slot)
   "src/lib/connectors/stripe/platform.ts: from proposals", // the proposal by the id on Trifecta's own payment link (Task 25)
   "src/lib/connectors/stripe/platform.ts: handed to applySubscription", // a subscription event (Task 25)
   "src/lib/connectors/stripe/platform.ts: handed to applySubscription", // an invoice event, by the invoice's subscription (Task 25)
