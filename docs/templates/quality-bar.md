@@ -62,13 +62,11 @@ Each rule says what a template must do, how the test checks it, and why.
 - **Q14 A person at the end (checked).** A sales or payment sequence of two or more messages ends with a task, a team alert or an exit.
   No customer message stops the whole run when it fails.
 - **Q15 Once is enough (checked).** Invoice, estimate and failed-payment templates never start twice for one record. Review, referral,
-  rebook and win-back templates check a tag first and set it before any wait or message, so a second start inside the wait stops at once.
-  One that runs per record (a job, an invoice, a visit) also ends the person's other runs of itself before it waits ("End their other
-  runs of this workflow"), because two runs started together both pass the check. The order is checked: the asked check, then "End their
-  other runs", then the tag (ended first, a second start would end the waiting run and stop at the check, and nobody would be asked). A
-  check that ends the run after the tag, before the message, takes the tag back first, so a person a run did not ask can be asked later.
-  The review, referral and rebook asks also read and set a second tag just before the message (`review_sent`, `referral_sent`,
-  `rebook_sent`).
+  rebook and win-back templates keep an "asked" tag, in this order: check the tag first; end the person's other runs of this workflow
+  when it runs per record (a job, an invoice, a visit), because two runs started together both pass the check; then the waits and the
+  checks after them, with the tag read again after the wait (a run started meanwhile may have asked); then set the tag, just before the
+  message. A tag set before a wait would stay set when a reply or a goal ends the run there, and that person would never be asked; a run
+  that starts inside the wait ends the waiting one and asks once, a little later.
 - **Q29 Speed (checked).** Speed to lead, missed calls and partner referrals tell the team by email and in the app and make a call task due
   now. Why: contact odds fall about 5 times between minute 5 and minute 10 (S1).
 

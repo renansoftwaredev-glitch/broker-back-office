@@ -1,6 +1,6 @@
 {
   "key": "consult",
-  "version": 10,
+  "version": 11,
   "name": "High-ticket consult business",
   "archetype": "consult",
   "pipelines": [
@@ -62,7 +62,7 @@
     { "object": "opportunity", "key": "referral_partner", "label": "Referral partner", "type": "text", "required": false },
     { "object": "opportunity", "key": "lost_reason", "label": "Lost reason", "type": "dropdown", "options": ["Not a fit", "No response", "Chose another provider", "Price", "Not ready", "Declined by us", "Referred out"], "required": false }
   ],
-  "tags": ["new_lead", "qualified", "long_term_nurture", "past_client", "referral_partner", "review_requested", "do_not_contact", "web_lead", "referral_asked", "review_sent", "referral_sent"],
+  "tags": ["new_lead", "qualified", "long_term_nurture", "past_client", "referral_partner", "review_requested", "do_not_contact", "web_lead", "referral_asked"],
   "segments": [
     { "key": "new_leads_7d", "name": "New in the last 7 days", "filter": { "all": [{ "field": "created_at", "op": "newer_than_days", "value": 7 }] } },
     { "key": "disqualified", "name": "Disqualified", "filter": { "all": [{ "field": "custom.disqualification_reason", "op": "not_empty" }] } },
@@ -138,7 +138,6 @@
             "else": []
           },
           {"id": "n_onerun01", "type": "action", "kind": "workflow.remove", "params": {"from": "other_runs"}},
-          {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
           {
             "id": "n_when0001",
             "type": "split",
@@ -158,18 +157,18 @@
             ]
           },
           {
-            "id": "n_sent0001",
+            "id": "n_askagn01",
             "type": "if_else",
             "branches": [
               {
-                "label": "Sent already",
-                "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "review_sent"}]}]},
-                "nodes": [{"id": "n_sent000x", "type": "exit"}]
+                "label": "Asked meanwhile",
+                "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "review_requested"}]}]},
+                "nodes": [{"id": "n_askagn0x", "type": "exit"}]
               }
             ],
             "else": []
           },
-          {"id": "n_sent000t", "type": "action", "kind": "add_tag", "params": {"tag": "review_sent"}},
+          {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
           {
             "id": "n_review01",
             "type": "action",
@@ -221,19 +220,6 @@
           },
           {"id": "n_onerun01", "type": "action", "kind": "workflow.remove", "params": {"from": "other_runs"}},
           {"id": "n_reftag01", "type": "action", "kind": "add_tag", "params": {"tag": "referral_asked"}},
-          {
-            "id": "n_refsent1",
-            "type": "if_else",
-            "branches": [
-              {
-                "label": "Sent already",
-                "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "referral_sent"}]}]},
-                "nodes": [{"id": "n_refsentx", "type": "exit"}]
-              }
-            ],
-            "else": []
-          },
-          {"id": "n_refsentt", "type": "action", "kind": "add_tag", "params": {"tag": "referral_sent"}},
           {
             "id": "n_refer001",
             "type": "action",

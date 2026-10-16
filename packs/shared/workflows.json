@@ -500,7 +500,6 @@
           "else": []
         },
         {"id": "n_onerun01", "type": "action", "kind": "workflow.remove", "params": {"from": "other_runs"}},
-        {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
         {
           "id": "n_when0001",
           "type": "split",
@@ -520,18 +519,18 @@
           ]
         },
         {
-          "id": "n_sent0001",
+          "id": "n_askagn01",
           "type": "if_else",
           "branches": [
             {
-              "label": "Sent already",
-              "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "review_sent"}]}]},
-              "nodes": [{"id": "n_sent000x", "type": "exit"}]
+              "label": "Asked meanwhile",
+              "when": {"any": [{"all": [{"field": "contact.tags", "op": "contains", "value": "review_requested"}]}]},
+              "nodes": [{"id": "n_askagn0x", "type": "exit"}]
             }
           ],
           "else": []
         },
-        {"id": "n_sent000t", "type": "action", "kind": "add_tag", "params": {"tag": "review_sent"}},
+        {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
         {
           "id": "n_review01",
           "type": "action",

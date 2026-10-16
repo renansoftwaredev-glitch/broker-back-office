@@ -45,6 +45,7 @@ const hvac = loadAllPacks().find((p) => p.key === "hvac")!;
 const template = (key: string, pack = hvac) => pack.workflows![key]!.definition as WorkflowDefinition;
 const roofing = loadAllPacks().find((p) => p.key === "roofing")!;
 const visit = loadAllPacks().find((p) => p.key === "visit")!;
+const appointmentPack = loadAllPacks().find((p) => p.key === "appointment")!;
 
 type Sent = Parameters<EmailSender["send"]>[0];
 function fakeEmail(): { sender: EmailSender; sent: Sent[] } {
@@ -447,10 +448,7 @@ test("review request: two paid jobs together, or the second inside the wait, ask
   // each customer: one ask and its one reminder, from one run; the other run ended without a message
   for (const who of [ana, bo]) expect(runs.filter((r) => r.contact_id === who).map((r) => r.status).sort(), String(who)).toEqual(["completed", "exited"]);
   expect([email.sent.filter((s) => s.to === "ana@example.test").length, email.sent.filter((s) => s.to === "bo@example.test").length]).toEqual([2, 2]);
-  expect(ok(await admin.from("contacts").select("tags").in("id", [ana, bo]), "read the tags").map((r) => [...r.tags].sort())).toEqual([
-    ["review_requested", "review_sent"],
-    ["review_requested", "review_sent"],
-  ]);
+  expect(ok(await admin.from("contacts").select("tags").in("id", [ana, bo]), "read the tags").map((r) => r.tags)).toEqual([["review_requested"], ["review_requested"]]);
 });
 
 // Fix round 2 (review R1-I1): the visit pack asks when an invoice is paid. A deposit (a part payment of a split invoice) is not the work
@@ -513,7 +511,7 @@ test("review request (visit pack): a deposit asks nothing and marks nothing, the
   await finish();
   expect((await runs()).map((r) => r.status).sort()).toEqual(["completed", "exited", "exited"]);
   expect(email.sent.map((s) => s.to)).toEqual(["ana@example.test", "ana@example.test"]);
-  expect([...(await tagsOf())].sort()).toEqual(["review_requested", "review_sent"]);
+  expect(await tagsOf()).toEqual(["review_requested"]);
 
   // a later visit, paid in one invoice: she was asked already
   const later = ok(
@@ -526,6 +524,82 @@ test("review request (visit pack): a deposit asks nothing and marks nothing, the
   await finish();
   expect((await runs()).at(-1)).toMatchObject({ status: "exited", node_id: "n_asked0x" });
   expect(email.sent).toHaveLength(2);
+});
+
+// Fix round 3 (review R2-I1): the asked tag is set only as the ask goes. A reply during the wait ends the run with nothing marked, so the next
+// paid invoice asks.
+test("review request (visit pack): a reply during the wait marks nothing, and the next paid invoice asks", async () => {
+  const c = await client("Replied");
+  ok(await admin.from("locations").update({ address: "1 Main St, Chicago, IL 60601" }).eq("client_id", c).select("id"), "give the shop an address");
+  const ana = await contact(c);
+  ok(
+    await admin.from("consents").insert({ client_id: c, contact_id: ana, channel: "email", purpose: "marketing", status: "granted", source: "form", captured_at: iso(Date.now() - MINUTE) }).select("id"),
+    "record consent",
+  );
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("review_request", visit));
+  const email = fakeEmail();
+  const tagsOf = async () => ok(await admin.from("contacts").select("tags").eq("id", ana).single(), "read the tags").tags;
+  const runs = async () => ok(await admin.from("enrollments").select("id, status, error_code").eq("workflow_id", workflowId).order("id"), "read the runs");
+  const paid = async () => {
+    const ref = `in_${randomUUID().slice(0, 12)}`;
+    ok(await admin.from("invoices").insert({ client_id: c, contact_id: ana, provider: "stripe", provider_invoice_id: ref, kind: "invoice", status: "open", total_cents: 4_500, subtotal_cents: 4_500 }).select("id"), "an invoice");
+    ok(
+      await scopedDb(admin, c).rpc("payment_record", { p_event: { provider: "stripe", type: "succeeded", providerPaymentId: `pi_${randomUUID().slice(0, 12)}`, providerInvoiceId: ref, amountCents: 4_500, method: "card", occurredAt: new Date().toISOString() } }),
+      "pay it",
+    );
+  };
+  let at = minute(Date.now());
+
+  // paid: the run waits, with nothing marked yet
+  await paid();
+  await tick({ now: () => at, providers: { email: email.sender } });
+  expect((await runs()).map((r) => r.status)).toEqual(["active"]);
+  expect(await tagsOf()).toEqual([]);
+  // she answers (a "C" to a reminder counts): the run ends, nothing asked and nothing marked
+  expect((await owner.client.rpc("contact_mark_replied", { p_contact_id: ana })).error).toBeNull();
+  at += MINUTE;
+  await tick({ now: () => at, providers: { email: email.sender } });
+  expect((await runs()).map((r) => [r.status, r.error_code])).toEqual([["exited", "REPLIED"]]);
+  expect(await tagsOf()).toEqual([]);
+  expect(email.sent).toEqual([]);
+
+  // the next paid invoice asks, once, and reminds once
+  await paid();
+  at += MINUTE;
+  await tick({ now: () => at, providers: { email: email.sender } });
+  for (let i = 0; i < 6; i++) {
+    const live = (await runs()).filter((r) => r.status === "active");
+    if (!live.length) break;
+    for (const r of live) await due(r.id);
+    at += 4 * DAY;
+    await tick({ now: () => at, providers: { email: email.sender } });
+  }
+  expect((await runs()).map((r) => r.status)).toEqual(["exited", "completed"]);
+  expect(email.sent.map((m) => m.to)).toEqual(["ana@example.test", "ana@example.test"]);
+  expect(await tagsOf()).toEqual(["review_requested"]);
+});
+
+// Fix round 3 (review R2-I1): a booking during the rebook wait is the goal: the run ends with no text and no tag, so a later visit can ask.
+test("book the next visit: a booking during the wait ends it with nothing sent and nothing marked", async () => {
+  const c = await client("Rebooked visit");
+  const ana = await contact(c);
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("second_visit_rebook", appointmentPack));
+  const email = fakeEmail();
+  const T0 = minute(Date.now());
+  const visitId = await appointment(c, ana, T0 - 2 * HOUR);
+  ok(await admin.from("appointments").update({ status: "completed" }).eq("id", visitId).select("id"), "the visit is completed");
+  await tick({ now: () => T0, providers: { email: email.sender } });
+  let run = await runOf(workflowId);
+  expect([run.status, run.node_id]).toEqual(["active", "n_rbwait01"]);
+  expect(ok(await admin.from("contacts").select("tags").eq("id", ana).single(), "read the tags").tags).toEqual([]);
+
+  // she books her next visit herself
+  await appointment(c, ana, T0 + 7 * DAY);
+  await tick({ now: () => T0 + MINUTE, providers: { email: email.sender } });
+  run = await runOf(workflowId);
+  expect([run.status, run.error_code]).toEqual(["exited", "GOAL"]);
+  expect(ok(await admin.from("contacts").select("tags").eq("id", ana).single(), "read the tags").tags).toEqual([]);
+  expect(email.sent).toEqual([]);
 });
 
 // Fix round 1 (review I5): the storm check-in makes a call task only for a contact whose newest call consent is granted, never for the rest
@@ -549,11 +623,10 @@ test("storm check-in: a call task only for a contact who agreed to calls", async
     at += 4 * DAY;
     await tick({ now: () => at, providers: { email: email.sender } });
   }
-  const runs = ok(await admin.from("enrollments").select("status, contact_id").eq("workflow_id", workflowId).order("id"), "read the runs");
-  expect(runs.map((r) => [r.contact_id, r.status])).toEqual([
-    [ana, "completed"],
-    [bo, "exited"],
-  ]);
+  // fix round 3 (R2-m1): both are tagged in one statement, so their runs start in either order; each contact's outcome is what counts
+  const runs = ok(await admin.from("enrollments").select("status, contact_id").eq("workflow_id", workflowId), "read the runs");
+  expect(runs).toHaveLength(2);
+  expect(Object.fromEntries(runs.map((r) => [r.contact_id, r.status]))).toEqual({ [ana]: "completed", [bo]: "exited" });
   expect((await tasksOf(c)).filter((t) => t.includes("roof check"))).toEqual(["Call Ana about a roof check after the storm: they agreed to marketing calls; check the do-not-call list first"]);
 });
 
