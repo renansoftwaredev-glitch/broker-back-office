@@ -16,7 +16,8 @@ type Props = { clientId: number; record: { contactId: number } | { dealId: numbe
 // client is shown as such until someone else is chosen (saving them again would be refused).
 // Task 98-2b/c: it saves when a choice is made, with no Save button; a short pause first, so arrowing through the list with the keyboard
 // saves only where it stops. What was saved is said in the status line. A choice still waiting is saved at once when the list loses focus or
-// the page is left, and only the newest answer is shown (98-2 review M-3).
+// the page is left, and only the newest answer is shown (98-2 review M-3). A choice is skipped only when it is the one last sent, so going
+// back to the saved owner while another save is in flight is sent too, and its answer wins (re-review N-2); Next sends them in order.
 const PAUSE_MS = 600;
 const NONE = Symbol("nothing waiting");
 export function OwnerForm({ clientId, record, owner, team }: Props) {
@@ -24,7 +25,7 @@ export function OwnerForm({ clientId, record, owner, team }: Props) {
   const { formRef, error, fieldErrors, submit } = useSubmit();
   const [status, setStatus] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const saved = useRef(owner);
+  const sent = useRef<string | null | typeof NONE>(owner); // NONE after a failure: the next choice is always sent
   const waiting = useRef<string | null | typeof NONE>(NONE);
   const latest = useRef(0);
 
@@ -32,17 +33,20 @@ export function OwnerForm({ clientId, record, owner, team }: Props) {
 
   async function save(chosen: string | null) {
     waiting.current = NONE;
-    if (chosen === saved.current) return;
+    if (chosen === sent.current) return;
+    sent.current = chosen;
     const ticket = ++latest.current;
     const change = { client_id: clientId, owner_user_id: chosen };
     const done = await submit(() =>
       "contactId" in record ? updateContact({ ...change, id: record.contactId }) : updateOpportunity({ ...change, id: record.dealId }),
     );
-    if (done && ticket === latest.current) {
-      saved.current = chosen;
-      setStatus(chosen ? `Owner saved: ${team.find((m) => m.userId === chosen)?.email ?? ""}` : "Owner removed.");
-      router.refresh();
+    if (ticket !== latest.current) return; // a newer choice was sent: its answer is the one shown
+    if (!done) {
+      sent.current = NONE;
+      return;
     }
+    setStatus(chosen ? `Owner saved: ${team.find((m) => m.userId === chosen)?.email ?? ""}` : "Owner removed.");
+    router.refresh();
   }
 
   const flush = () => {

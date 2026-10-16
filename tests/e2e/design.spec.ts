@@ -748,6 +748,50 @@ test.describe.serial("design pass", () => {
 
   // The top bar's "Search contacts" link became Find anything (Task 96c): tests/e2e/navigation.spec.ts covers it.
 
+  // 98-2 review I-1: an address of up to 32 characters is never split inside a word (at most at its "@"), and "No owner" is one line, at
+  // 1440 px and at 1280 px (the narrowest xl width). It measures where each line of the cell's text starts, whatever the markup. It runs
+  // before the long unbroken address below is seeded, whose width would widen the Email column and hide a narrow one (re-review N-1).
+  test("an address of up to 32 characters breaks only at its @, and No owner is one line, at 1440 and 1280 px", async ({ page }) => {
+    await seedLongContact(clientA, "hannah.nakamura.long@example.com", "Google Business Profile");
+    // many tags, as the demo's contacts have, so the Tags column wants the spare width
+    localQuery(`update public.contacts set tags = '{replacement_candidate,review_requested,repeat_customer,maintenance_member,financing_applicant}' where client_id = ${clientA} and email = 'hannah.nakamura.long@example.com' returning 1 as done`);
+    for (const width of [1440, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`/clients/${clientA}/contacts`);
+      const split = await page.getByRole("table", { name: "Contacts" }).evaluate((table) => {
+        // the letters of a cell that start a new line
+        const breaks = (cell: Element) => {
+          const text = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+          const tops: number[] = [];
+          for (let node = text.nextNode() as Text | null; node; node = text.nextNode() as Text | null)
+            for (let i = 0; i < node.length; i++) {
+              const letter = document.createRange();
+              letter.setStart(node, i);
+              letter.setEnd(node, i + 1);
+              tops.push(letter.getBoundingClientRect().top);
+            }
+          return (cell.textContent ?? "").split("").filter((_, i) => i > 0 && tops[i]! > tops[i - 1]! + 1);
+        };
+        const column = (name: string) => [...table.querySelectorAll("thead th")].findIndex((th) => th.textContent === name);
+        const [email, owner] = [column("Email"), column("Owner")];
+        const bad: string[] = [];
+        let measured = 0;
+        for (const row of table.querySelectorAll("tbody tr")) {
+          const address = row.children[email]!.textContent ?? "";
+          if (address.length > 32) bad.push(`a longer address widens the column: ${address}`);
+          else if (address) {
+            measured++;
+            if (breaks(row.children[email]!).some((letter) => letter !== "@")) bad.push(address);
+          }
+          if (row.children[owner]!.textContent === "No owner" && breaks(row.children[owner]!).length > 0) bad.push("No owner");
+        }
+        if (measured === 0) bad.push("no address measured");
+        return bad;
+      });
+      expect(split, `at ${width} px`).toEqual([]);
+    }
+  });
+
   test("a long unbroken email and source never clip a column of the contacts table", async ({ page }) => {
     const email = `${"a".repeat(60)}@${"b".repeat(60)}.example.com`; // no place to wrap
     const source = "Source".repeat(14); // 84 characters
@@ -764,28 +808,6 @@ test.describe.serial("design pass", () => {
     });
     expect(fit.table).toBeLessThanOrEqual(fit.card);
     expect(fit.lastRight).toBeLessThanOrEqual(fit.inner);
-
-    // 98-2 review I-1: at 1440 an address of up to 32 characters is never split inside a word (at most at its "@"), and "No owner" is
-    // one line
-    await seedLongContact(clientA, "hannah.nakamura.long@example.com", "Google Business Profile");
-    // many tags, as the demo's contacts have, so the Tags column wants the spare width
-    localQuery(`update public.contacts set tags = '{replacement_candidate,review_requested,repeat_customer,maintenance_member,financing_applicant}' where client_id = ${clientA} and email = 'hannah.nakamura.long@example.com' returning 1 as done`);
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(`/clients/${clientA}/contacts`);
-    const split = await page.getByRole("table", { name: "Contacts" }).evaluate((table) => {
-      const bad: string[] = [];
-      if (table.querySelectorAll('[data-slot="email-part"]').length === 0) bad.push("no email parts drawn");
-      for (const part of table.querySelectorAll<HTMLElement>('[data-slot="email-part"]')) {
-        const cell = part.closest("td")!;
-        if ((cell.textContent ?? "").length <= 32 && part.getClientRects().length !== 1) bad.push(cell.textContent ?? "");
-        const lines = Math.round(part.getBoundingClientRect().height / parseFloat(getComputedStyle(part).lineHeight));
-        if ((cell.textContent ?? "").length <= 32 && lines > 1) bad.push(cell.textContent ?? "");
-      }
-      for (const owner of table.querySelectorAll<HTMLElement>('[data-slot="no-owner"]'))
-        if (Math.round(owner.getBoundingClientRect().height / parseFloat(getComputedStyle(owner).lineHeight)) > 1) bad.push("No owner");
-      return bad;
-    });
-    expect(split).toEqual([]);
   });
 });
 

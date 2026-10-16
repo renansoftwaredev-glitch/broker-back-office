@@ -308,6 +308,38 @@ test.describe.serial("pipelines, opportunities and tasks", () => {
     await expect(timeline).toContainText("Owner removed");
   });
 
+  // re-review N-2: going back to the saved owner while another save is in flight is sent too, so its answer is the last; the list, the
+  // status line and the database agree
+  test("going back to the saved owner while another owner is being saved keeps the saved owner", async ({ page }) => {
+    await open(page, contactUrl);
+    const details = page.getByRole("region", { name: "Details" });
+    const select = details.getByLabel("Owner", { exact: true });
+    await expect(select).toHaveValue(""); // No owner, saved by the test above
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let sent = 0;
+    await page.route("**/*", async (route) => {
+      if (!route.request().headers()["next-action"]) return route.continue();
+      sent++;
+      await held;
+      await route.continue();
+    });
+    await select.focus();
+    await select.selectOption({ label: memberEmail });
+    await select.blur(); // sent at once, and held
+    await expect.poll(() => sent).toBe(1);
+    await select.focus();
+    await select.selectOption({ label: "No owner" });
+    await select.blur(); // back to the saved owner while the first save is still in flight
+    release();
+    await expect(details.getByRole("status")).toHaveText("Owner removed.");
+    expect(sent).toBe(2);
+    await expect(select).toHaveValue("");
+    const contactId = Number(contactUrl.split("/").pop());
+    expect(localQuery<{ owner: string | null }>(`select owner_user_id as owner from public.contacts where id = ${contactId}`)[0]!.owner).toBeNull();
+    await page.unroute("**/*");
+  });
+
   test("sets a deal's owner and shows it on the board card", async ({ page }) => {
     await page.goto(`${pipelinesUrl}?view=list`);
     await page.getByRole("table", { name: /^Deals in / }).getByRole("link", { name: keyboardDeal }).click();
