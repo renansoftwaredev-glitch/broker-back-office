@@ -313,11 +313,18 @@ export function SendAllLinks({ clientId, active }: { clientId: number; active: n
   const { busy, error, submit } = useSubmit();
   const [asking, setAsking] = useState(false);
   const [status, setStatus] = useState("");
-  const openRef = useRef<HTMLButtonElement>(null);
-  const confirmRef = useRef<HTMLButtonElement>(null);
+  // set before the other button mounts; its ref takes focus once (Task 92-12, C94 and C128: a requestAnimationFrame could run before React
+  // had put that button on the page, above all after the send's await, and focus fell to the page)
+  const wantFocus = useRef(false);
+  const takeFocus = (button: HTMLButtonElement | null) => {
+    if (button && wantFocus.current) {
+      wantFocus.current = false;
+      button.focus();
+    }
+  };
   const close = () => {
+    wantFocus.current = true;
     setAsking(false);
-    requestAnimationFrame(() => openRef.current?.focus());
   };
   async function send() {
     setStatus("");
@@ -339,7 +346,7 @@ export function SendAllLinks({ clientId, active }: { clientId: number; active: n
         >
           <p id="send-all-question" className="text-sm font-medium">{`Email a sign-in link to all ${plural(active, "active partner")}? Each link works once, for 15 minutes.`}</p>
           <div className="flex flex-wrap gap-2">
-            <Button ref={confirmRef} type="button" disabled={busy} onClick={send}>
+            <Button ref={takeFocus} type="button" disabled={busy} onClick={send}>
               Send the links
             </Button>
             <Button type="button" variant="outline" disabled={busy} onClick={close}>
@@ -350,13 +357,13 @@ export function SendAllLinks({ clientId, active }: { clientId: number; active: n
       ) : (
         <div>
           <Button
-            ref={openRef}
+            ref={takeFocus}
             type="button"
             variant="outline"
             onClick={() => {
               setStatus("");
+              wantFocus.current = true;
               setAsking(true);
-              requestAnimationFrame(() => confirmRef.current?.focus());
             }}
           >
             <Send aria-hidden="true" />
