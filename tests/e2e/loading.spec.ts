@@ -3,8 +3,8 @@ import { hydrated, localQuery, loginWithMfa, owner } from "./helpers";
 import { createPackClient, deleteClientsNamed, seedFundingLenders } from "./users";
 
 // Task 99: every loading state shows its page's title the moment a link is clicked. The page's data is held back with the test-only header
-// (x-test-slow-render; `next dev` honours it, a production build refuses it), so what shows within 300 ms can only be the loading state:
-// the busy region with the page's title. One HVAC client (a contact, a deal and a workflow) and one funding client (two lenders, a partner).
+// (x-test-slow-render; `next dev` honours it, a production build refuses it), so what shows long before the data can only be the loading
+// state: the busy region with the page's title. One HVAC client (a contact, a deal and a workflow) and one funding client (two lenders, a partner).
 const CLIENT = "E2E Loading States";
 const FUNDING = "E2E Loading States Funding";
 const SLOW = { "x-test-slow-render": "2000" };
@@ -93,32 +93,35 @@ test.describe.serial("loading states", () => {
     for (const name of [CLIENT, FUNDING]) await deleteClientsNamed(name);
   });
 
-  test("each page's loading state shows its title within 300 ms of a click", async ({ page }) => {
+  // C133 (Task 92-12): timed against the page's own data, not the clock. The data is held 2 s; the loading state must be up for at least
+  // 1 s of that before the page replaces it, which it can only be if it did not wait for the data. A fixed 300 ms from the click failed
+  // with the CPU at 100% (a `next dev` round trip slows with it); a busy machine slows both moments here alike.
+  test("each page's loading state shows its title the moment a link is clicked, well before its data", async ({ page }) => {
     test.setTimeout(300_000);
     await loginWithMfa(page);
     for (const { from, click, title, inside } of CASES) {
-      // `next dev` builds a route on its first visit: follow the link once at full speed, so the timed click below meets the loading state only
+      // `next dev` builds a route on its first visit: follow the link once at full speed, so the timed click below meets the loading state
+      // only (a first build takes seconds under load: these waits get a build's time)
       await page.setExtraHTTPHeaders({});
       await page.goto(from());
       await hydrated(page);
       const start = page.url();
       await click(page).click();
-      await expect(page).not.toHaveURL(start);
-      await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+      await expect(page).not.toHaveURL(start, { timeout: 15_000 });
+      await expect(page.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 15_000 });
       await hydrated(page);
       await page.goto(from());
       await hydrated(page);
       await page.setExtraHTTPHeaders(SLOW);
       await click(page).click();
       const busy = page.locator('[aria-busy="true"]');
-      if (inside) {
-        await expect(busy.getByRole("status")).toHaveText(`Loading ${inside}`, { timeout: 300 });
-        await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
-      } else {
-        await expect(busy.getByRole("heading", { level: 1, name: title, exact: true }), `${title}'s loading state`).toBeVisible({ timeout: 300 });
-      }
+      // waitFor watches the page itself (each frame), so `shown` is when the loading state appeared, not when a poll noticed it
+      await (inside ? busy.getByRole("status").filter({ hasText: `Loading ${inside}` }) : busy.getByRole("heading", { level: 1, name: title, exact: true })).waitFor({ timeout: 15_000 });
+      const shown = Date.now();
+      if (inside) await expect(page.getByRole("heading", { level: 1, name: title, exact: true })).toBeVisible();
       // then the page takes its place
-      await expect(busy).toHaveCount(0, { timeout: 15_000 });
+      await busy.first().waitFor({ state: "detached", timeout: 15_000 });
+      expect(Date.now() - shown, `${title}'s loading state was up before its data`).toBeGreaterThan(1_000);
     }
     await page.setExtraHTTPHeaders({});
   });
