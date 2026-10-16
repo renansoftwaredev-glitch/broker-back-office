@@ -1,0 +1,197 @@
+import { MessageSquareText } from "lucide-react";
+import Link from "next/link";
+import { cn } from "cn";
+import { AppLink } from "@/components/app-link";
+import { DetailsPane, InboxDetails } from "@/components/conversations/details";
+import { InboxList } from "@/components/conversations/inbox-list";
+import { ConversationThread } from "@/components/conversations/thread";
+import { NotInPlan } from "@/components/not-in-plan";
+import { OwnerForm } from "@/components/owner-form";
+import { PageHeader } from "@/components/page-header";
+import { Chip } from "@/components/ui/chip";
+import { isStatusOnly } from "@/lib/automation/content";
+import { sendingReady } from "@/lib/automation/needs";
+import { contactName, formatPhone } from "@/lib/contacts/phone";
+import { readCounts, readInbox, readThread, type Thread } from "@/lib/conversations/inbox";
+import { EMPTY_WORDS, inboxHref, INTRO, readFilters } from "@/lib/conversations/words";
+import { canManageBilling, getClient, getMemberRoles, getUserId, one, param, parseId, row } from "@/lib/data/load";
+import { getClientTeam } from "@/lib/data/team";
+import { formatDateTime, humanize } from "@/lib/format";
+import { positiveInt } from "@/lib/ids";
+import { moduleOn } from "@/lib/plans/entitlements";
+import { createServerSupabase } from "@/lib/supabase/server";
+
+export const metadata = { title: "Conversations" };
+
+// The Conversations inbox (Task R4a-1, r4-conversations-spec.md "R4a"; GHL-PARITY §E): one thread per contact across texts, emails and
+// calls. From 1280 px three panes (the list, the thread, the contact); from 768 px the list and the thread, the contact behind Details; on
+// a phone the list fills the screen and a conversation opens on its own with a back link. The open conversation is the address (?c=<id>),
+// so a link opens it; the tabs and chips are in the address too, never the search text. Every read is the member's own (row-level security
+// and invoker functions). The inbox module is in every plan; a plan without it gets the locked page.
+export default async function ConversationsPage({ params, searchParams }: PageProps<"/clients/[clientId]/conversations">) {
+  const client = await getClient(parseId((await params).clientId));
+  if (!(await moduleOn(client.id, "inbox"))) return <NotInPlan clientId={client.id} canChange={canManageBilling(await getMemberRoles(), client.agency_id)} />;
+  const query = await searchParams;
+  const filters = readFilters(query);
+  const selected = positiveInt(param(query.c));
+  const base = `/clients/${client.id}/conversations`;
+  const supabase = await createServerSupabase();
+  const now = new Date();
+  const [list, counts, thread, team, roles, sending, userId] = await Promise.all([
+    readInbox(supabase, client.id, filters, { timeZone: client.timezone, now }),
+    readCounts(supabase, client.id),
+    selected ? readThread(supabase, client.id, selected) : null,
+    getClientTeam(client.id),
+    getMemberRoles(),
+    supabase.from("clients").select("messaging_settings(email_provider, sms_provider), connections(provider, status, scopes)").eq("id", client.id).single(),
+    getUserId(),
+  ]);
+  // texting set up and connected, as the Workflows list reads it (sendingReady): otherwise the inbox says so, with the way to connect it
+  const setup = row(sending, "load the texting setup");
+  const settings = one(setup?.messaging_settings);
+  const texting = sendingReady(settings ? { email_provider: settings.email_provider, sms_provider: settings.sms_provider } : null, setup?.connections ?? []).sms;
+  const admin = canManageBilling(roles, client.agency_id);
+  const teamOptions = team.map((m) => ({ userId: m.userId, email: m.email }));
+  const listHref = inboxHref(base, filters, {});
+
+  return (
+    <div className="flex min-w-0 flex-col gap-6">
+      {/* on a phone an open conversation has the screen to itself: its own back link says where it sits */}
+      <PageHeader title="Conversations" intro={INTRO} className={cn(selected && "max-md:hidden")} />
+      {!texting && (
+        <p data-slot="texting-notice" className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 text-sm", selected && "max-md:hidden")}>
+          <span className="font-medium">{EMPTY_WORDS.texting.title}.</span>
+          <span className="text-muted-foreground">{EMPTY_WORDS.texting.text}</span>
+          {admin ? <AppLink href={`/clients/${client.id}/settings/connections`}>Open Settings, Connections</AppLink> : <span className="text-muted-foreground">An owner or admin can connect it.</span>}
+        </p>
+      )}
+      <InboxDetails>
+        <div
+          className={cn(
+            "card relative grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-hidden",
+            "md:h-[calc(100dvh-15rem)] md:min-h-[32rem] md:grid-cols-[18rem_minmax(0,1fr)] lg:grid-cols-[21rem_minmax(0,1fr)] xl:grid-cols-[22rem_minmax(0,1fr)_19rem]",
+          )}
+        >
+          <section aria-label="Conversations list" className={cn("flex min-h-0 min-w-0 flex-col", selected && "max-md:hidden")}>
+            <InboxList
+              key={listHref}
+              clientId={client.id}
+              base={base}
+              filters={filters}
+              rows={list.rows}
+              more={list.more}
+              counts={counts}
+              selected={selected}
+              tags={client.tag_options}
+            />
+          </section>
+          <section aria-labelledby={thread ? "thread-name" : undefined} aria-label={thread ? undefined : "Conversation"} className={cn("flex min-h-0 min-w-0 flex-col md:border-l", !selected && "max-md:hidden")}>
+            {thread ? (
+              <ConversationThread
+                clientId={client.id}
+                userId={userId}
+                timeZone={client.timezone}
+                now={now}
+                thread={thread}
+                team={teamOptions}
+                listHref={listHref}
+                statusOnly={isStatusOnly(client.pack_key)}
+              />
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
+                {selected && (
+                  <Link href={listHref} className="inline-flex min-h-6 items-center text-sm text-muted-foreground underline underline-offset-4 md:hidden">
+                    Back to Conversations
+                  </Link>
+                )}
+                <span aria-hidden="true" className="flex size-9 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                  <MessageSquareText className="size-5" />
+                </span>
+                <p className="font-medium">{selected ? "This conversation was not found" : "Choose a conversation"}</p>
+                <p className="meta max-w-xs">{selected ? "It may have been removed with its contact. Choose another from the list." : "Its texts, emails and calls show here, with a reply box under them."}</p>
+              </div>
+            )}
+          </section>
+          {thread && (
+            <DetailsPane label={`About ${contactName(thread.contact)}`}>
+              <ContactPane clientId={client.id} thread={thread} team={teamOptions} timeZone={client.timezone} now={now} />
+            </DetailsPane>
+          )}
+        </div>
+      </InboxDetails>
+    </div>
+  );
+}
+
+// The contact (GHL's right pane): phone, email, tags, the owner (the contact page's OwnerForm, which is how a conversation is assigned), the
+// open deals with their stages, the open tasks, and the way to the contact page.
+function ContactPane({ clientId, thread, team, timeZone, now }: { clientId: number; thread: Thread; team: { userId: string; email: string }[]; timeZone: string; now: Date }) {
+  const { contact } = thread;
+  const contactHref = `/clients/${clientId}/contacts/${contact.id}`;
+  return (
+    <div className="flex flex-col gap-5 p-5">
+      <div>
+        <h2 className="font-heading text-lg font-semibold [overflow-wrap:anywhere]">{contactName(contact)}</h2>
+        {contact.source && <p className="meta">From {contact.source}</p>}
+      </div>
+      <dl className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
+        <dt className="text-muted-foreground">Phone</dt>
+        <dd>{formatPhone(contact.phone) || "No phone"}</dd>
+        <dt className="text-muted-foreground">Email</dt>
+        <dd className="[overflow-wrap:anywhere]">{contact.email || "No email"}</dd>
+        <dt className="text-muted-foreground">Tags</dt>
+        <dd>
+          {contact.tags.length === 0 ? (
+            "No tags"
+          ) : (
+            <span className="flex flex-wrap gap-1">
+              {contact.tags.map((tag) => (
+                <Chip key={tag}>{humanize(tag)}</Chip>
+              ))}
+            </span>
+          )}
+        </dd>
+      </dl>
+      <OwnerForm clientId={clientId} record={{ contactId: contact.id }} owner={contact.owner_user_id} team={team} />
+      <section aria-labelledby="pane-deals" className="flex flex-col gap-2">
+        <h3 id="pane-deals" className="text-xs font-semibold text-muted-foreground">
+          {thread.deals.length > 1 ? "Open deals" : "Open deal"}
+        </h3>
+        {thread.deals.length === 0 ? (
+          <p className="meta">No open deal.</p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {thread.deals.map((d) => (
+              <li key={d.id} className="flex flex-col gap-0.5 rounded-md border px-3 py-2">
+                <AppLink href={`/clients/${clientId}/opportunities/${d.id}`} className="font-semibold [overflow-wrap:anywhere]">
+                  {d.name}
+                </AppLink>
+                <span className="meta">{[one(d.pipelines)?.name, one(d.pipeline_stages)?.name].filter(Boolean).join(" · ")}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <section aria-labelledby="pane-tasks" className="flex flex-col gap-2">
+        <h3 id="pane-tasks" className="text-xs font-semibold text-muted-foreground">
+          Open tasks
+        </h3>
+        {thread.tasks.length === 0 ? (
+          <p className="meta">No open tasks.</p>
+        ) : (
+          <ul className="flex flex-col gap-1.5 text-sm">
+            {thread.tasks.map((t) => (
+              <li key={t.id} className="flex flex-col">
+                <span className="[overflow-wrap:anywhere]">{t.title}</span>
+                {t.due_at && <span className={cn("meta", new Date(t.due_at) < now && "text-destructive")}>Due {formatDateTime(t.due_at, timeZone)}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+      <AppLink href={contactHref} className="w-fit text-sm font-medium">
+        Open the contact page
+      </AppLink>
+    </div>
+  );
+}

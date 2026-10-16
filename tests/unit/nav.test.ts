@@ -9,7 +9,7 @@ describe("clientMenu", () => {
   it("holds only the client's jobs, grouped by job, in the order of the day", () => {
     const groups = clientMenu(7, { funding: false });
     expect(groups.map((g) => g.label)).toEqual([null, "Customers", "Automate", "Get paid"]);
-    expect(labels(groups)).toEqual(["Home", "Results", "Contacts", "Deals", "Reviews", "Workflows", "Approvals", "Payments", "Documents"]);
+    expect(labels(groups)).toEqual(["Home", "Results", "Contacts", "Deals", "Conversations", "Reviews", "Workflows", "Approvals", "Payments", "Documents"]);
     expect(clientFooter(7).map((i) => i.label)).toEqual(["Settings", "Agency HQ"]);
   });
   it("adds the funding group on a funding client, its hub items gated by the plan", () => {
@@ -26,6 +26,10 @@ describe("clientMenu", () => {
   it("never carries an agency admin item", () => {
     const all = [...labels(clientMenu(7, { funding: true })), ...clientFooter(7).map((i) => i.label)];
     for (const admin of ["Plans and prices", "Team", "Audit log", "State rules", "Incidents", "Industry packs", "HQ"]) expect(all).not.toContain(admin);
+  });
+  it("shows Conversations under Customers with its unread count, on the inbox module (Task R4a-1)", () => {
+    const conversations = clientMenu(7, { funding: false })[1]!.items.find((i) => i.label === "Conversations");
+    expect(conversations).toMatchObject({ href: "/clients/7/conversations", count: "unread", module: "inbox" });
   });
   it("keeps Workflows and its count on the same route", () => {
     const workflows = clientMenu(7, { funding: false })[2]!.items[0]!;

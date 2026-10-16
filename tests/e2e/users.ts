@@ -1742,3 +1742,34 @@ export async function seedSubscription(clientId: number, email: string, provider
   if (error) throw error;
   return data as number;
 }
+
+// Task R4a-1: a client's conversations as the app stores them (the service role, as handleInboundSms and call_record write): Rosa (owned by
+// `ownerEmail`) texted and waits unread; Theo (no owner, tagged new_lead) called and was missed, unread; Uma (no owner, with an email) got
+// a team member's email and has nothing unread. The conversations triggers make the three conversations. Removed with the client.
+export async function seedConversations(clientId: number, ownerEmail: string): Promise<{ rosa: number; theo: number; uma: number }> {
+  const admin = adminClient();
+  const owner = await findUserByEmail(admin, ownerEmail);
+  if (!owner) throw new Error(`No user ${ownerEmail}`);
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const person = async (first: string, last: string, fields: { phone?: string; email?: string; owner_user_id?: string; tags?: string[] }) =>
+    must(await admin.from("contacts").insert({ client_id: clientId, first_name: first, last_name: last, ...fields }).select("id").single(), `add ${first}`).id;
+  const uma = await person("Uma", "Emailed", { email: "uma.e2e@example.test" });
+  const theo = await person("Theo", "Missed", { phone: "+13125550162", tags: ["new_lead"] });
+  const rosa = await person("Rosa", "Inbound", { phone: "+13125550161", owner_user_id: owner.id });
+  must(
+    await admin
+      .from("messages")
+      .insert({ client_id: clientId, contact_id: uma, channel: "email", direction: "out", purpose: "transactional", status: "sent", provider: "resend", subject: "Your estimate", body: "Here is the estimate we talked about.", sent_by: owner.id, sent_at: ago(90), created_at: ago(90) })
+      .select("id"),
+    "email Uma",
+  );
+  must(
+    await admin.from("calls").insert({ client_id: clientId, contact_id: theo, provider: "twilio", provider_call_id: `CAe2e${clientId}`, direction: "in", answered: false, started_at: ago(30), created_at: ago(30) }).select("id"),
+    "record Theo's missed call",
+  );
+  must(
+    await admin.from("messages").insert({ client_id: clientId, contact_id: rosa, channel: "sms", direction: "in", status: "received", provider: "twilio", provider_id: `SMe2e${clientId}`, body: "Can you come Thursday morning?", created_at: ago(10) }).select("id"),
+    "text from Rosa",
+  );
+  return { rosa, theo, uma };
+}

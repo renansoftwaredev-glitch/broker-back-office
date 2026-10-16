@@ -139,6 +139,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   PL001: "Not in your plan. This feature is off for this account.",
   PL002: "This month's allowance is used up. More come on the 1st, or sooner if the plan changes.",
   PL003: "Only an owner can mark an account as Trifecta's own.",
+  // the Conversations inbox (Task R4a-1): a conversation of a client the member does not reach, or one that does not exist (no oracle)
+  CV001: "This conversation was not found. Open the inbox again.",
 };
 
 // Plain messages only: the database error text is never passed on to the user.

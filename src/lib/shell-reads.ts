@@ -6,7 +6,7 @@ import { contactName, formatPhone } from "@/lib/contacts/phone";
 import { formatMoney } from "@/lib/format";
 import type { PaletteEntry } from "@/lib/palette";
 
-// The app shell's reads (Task 96): the sidebar's count on Workflows, and the find-anything palette's workflows and search. They are served by
+// The app shell's reads (Task 96): the sidebar's counts on Workflows and Conversations (Task R4a-1), and the find-anything palette's workflows and search. They are served by
 // POST /api/shell (a Route Handler), not by server actions: the browser sends server actions one at a time, and a background read must never
 // hold up a save or a page change behind it. POST keeps the palette's search text in the request body, never in an address or a log
 // (ruling 48). Every read goes through the member's row-level security.
@@ -14,6 +14,7 @@ import type { PaletteEntry } from "@/lib/palette";
 // What the shell asks for. `clientId` null: every client the member reaches (the palette's "/" search, or the agency level).
 export const shellRequest = z.discriminatedUnion("what", [
   z.object({ what: z.literal("attention"), clientId: recordId() }),
+  z.object({ what: z.literal("unread"), clientId: recordId() }),
   z.object({ what: z.literal("workflows"), clientId: recordId() }),
   z.object({ what: z.literal("search"), clientId: recordId().nullable(), q: z.string().trim().min(2).max(100) }),
 ]);
@@ -23,6 +24,14 @@ export type ShellRequest = z.input<typeof shellRequest>;
 async function attention(clientId: number): Promise<number> {
   const { supabase } = await begin(z.object({}), {});
   return countNeedsAttention(clientId, { supabase });
+}
+
+/** How many of the client's conversations are unread (archived ones left out): the inbox's All tab count (conversation_counts, Task R4a-1). */
+async function unread(clientId: number): Promise<number> {
+  const { supabase } = await begin(z.object({}), {});
+  const { data, error } = await supabase.rpc("conversation_counts", { p_client: clientId });
+  if (error) throw dbFailure({ code: error.code }, "count the unread conversations");
+  return Number((data as { all?: number } | null)?.all ?? 0);
 }
 
 /** The client's workflows not in the trash, by name: the palette matches them in the browser. */
@@ -66,6 +75,7 @@ async function search(clientId: number | null, q: string): Promise<PaletteEntry[
 
 export async function readShell(request: z.output<typeof shellRequest>) {
   if (request.what === "attention") return { count: await attention(request.clientId) };
+  if (request.what === "unread") return { count: await unread(request.clientId) };
   if (request.what === "workflows") return { workflows: await workflows(request.clientId) };
   return { entries: await search(request.clientId, request.q) };
 }

@@ -1,5 +1,5 @@
 import {
-  BadgeCheck, Building2, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, Landmark, ListChecks, type LucideIcon, Package, Receipt, ScrollText,
+  BadgeCheck, Building2, ChartNoAxesColumn, ChartNoAxesCombined, CircleCheck, Compass, FilePenLine, Gauge, HandCoins, Handshake, House, Landmark, ListChecks, type LucideIcon, MessageSquareText, Package, Receipt, ScrollText,
   Settings, ShieldAlert, SquareKanban, Star, Tags, UserCog, Users, Workflow,
 } from "lucide-react";
 import type { ModuleKey } from "@/lib/proposals/modules";
@@ -18,7 +18,7 @@ export type NavItem = {
   below?: boolean;
   also?: string[];
   module?: ModuleKey;
-  count?: "approvals" | "attention";
+  count?: "approvals" | "attention" | "unread";
 };
 export type NavGroup = { label: string | null; items: NavItem[] };
 
@@ -56,8 +56,9 @@ export function clientMenu(clientId: number, { funding }: { funding: boolean }):
         { href: `${base}/contacts`, label: "Contacts", icon: Users, below: true },
         // "Deals" on screen; the board and its tables keep "pipelines" and "opportunities" (direction §3.1)
         { href: `${base}/pipelines`, label: "Deals", icon: SquareKanban, below: true, also: [`${base}/opportunities`] },
+        // the inbox (Task R4a-1): its count is the client's unread conversations; on every plan (the inbox module)
+        { href: `${base}/conversations`, label: "Conversations", icon: MessageSquareText, module: "inbox", count: "unread" },
         { href: `${base}/reviews`, label: "Reviews", icon: Star, below: true },
-        // Conversations is reserved here and shows once roadmap #3 ships (decision 5: hidden until then)
       ],
     },
     {
