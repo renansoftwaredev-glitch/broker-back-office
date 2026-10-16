@@ -305,6 +305,9 @@ describe("ProgramRow", () => {
     expect(html).toContain('href="/clients/7/funding/profile"');
     expect(html).toContain(FUNDED_30D_LABEL);
     expect(html.match(/>Copy</g)?.length).toBe(6); // the six answers on file; none for the masked or missing ones
+    // fix round 1, M7 (restored in Task 98-3 fix round 2): on the row, "see how to join" leads to its own How to apply line, which its
+    // details hold (the link opens them in place)
+    expect(html).toMatch(/<a [^>]*href="#program-kapitus_sales_partner-apply"[^>]*>see how to join<\/a>/);
     // Task 98-3 review m2: a row; its name opens its details in place, where How to apply is (closed until then)
     expect(html).toContain('id="program-kapitus_sales_partner-apply"');
     expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*aria-controls="program-kapitus_sales_partner-details"/);

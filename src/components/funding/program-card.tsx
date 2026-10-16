@@ -2,7 +2,7 @@
 
 import { ChevronRight } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppLink } from "@/components/app-link";
 import { ApplicationPack } from "@/components/funding/application-pack";
 import { LenderStatusText } from "@/components/funding/lender-form";
@@ -40,7 +40,8 @@ const link = "underline underline-offset-4 hover:no-underline [overflow-wrap:any
 // its lender with the lender's status words, how many of its entry gates are met, the products the research lists for its lender (never
 // claimed for the program's own page, Task 19 M3) and its application (Start, then its tracker deal and Mark submitted). The details: what is
 // missing in words, its source and the day it was last verified, the stated reply time or "not stated", how to apply and the application
-// pack (the products are on the row). Its id is the anchor "see how to join" links to (with ?program=, which opens it). `open`: the details start open.
+// pack (the products are on the row). Its id is the anchor "see how to join" links to from other pages (with ?program=, which opens it);
+// on the row itself that link goes to its How to apply line. `open`: the details start open.
 export function ProgramRow({ clientId, timeZone, canOpen, kit, program: p, gates, open: initial = false }: {
   clientId: number;
   timeZone: string;
@@ -51,7 +52,15 @@ export function ProgramRow({ clientId, timeZone, canOpen, kit, program: p, gates
   open?: boolean;
 }) {
   const [open, setOpen] = useState(initial);
+  const joining = useRef(false); // "see how to join" was pressed: once the details are open, go to How to apply
   const id = `program-${p.key}`;
+  useEffect(() => {
+    if (!open || !joining.current) return;
+    joining.current = false;
+    const line = document.getElementById(`${id}-apply`);
+    line?.scrollIntoView({ block: "center" });
+    line?.focus({ preventScroll: true });
+  }, [open, id]);
   return (
     <li id={id} className="scroll-mt-20">
       <div className="grid gap-x-5 gap-y-1.5 px-4 py-3 md:grid-cols-[minmax(0,1.6fr)_8.5rem_minmax(0,1.2fr)_minmax(0,1.2fr)] md:items-start md:px-5">
@@ -68,8 +77,18 @@ export function ProgramRow({ clientId, timeZone, canOpen, kit, program: p, gates
               {p.name}
             </button>
           </h3>
-          <span className="meta pl-5">
-            {p.lender}: <LenderStatusText status={p.lenderStatus} hasActiveAgreement={p.hasActiveAgreement} />
+          {/* fix round 1, M7 (restored in Task 98-3 fix round 2): "see how to join" leads to this program's own How to apply line; the
+              details hold it, so the link opens them first, then brings the line into view and focus */}
+          <span
+            className="meta pl-5"
+            onClickCapture={(event) => {
+              if (!(event.target instanceof Element) || !event.target.closest(`a[href="#${id}-apply"]`)) return;
+              event.preventDefault();
+              joining.current = true;
+              setOpen(true);
+            }}
+          >
+            {p.lender}: <LenderStatusText status={p.lenderStatus} hasActiveAgreement={p.hasActiveAgreement} joinHref={`#${id}-apply`} />
           </span>
         </div>
         <span className="text-sm max-md:pl-5">{gates}</span>
@@ -120,7 +139,9 @@ export function ProgramRow({ clientId, timeZone, canOpen, kit, program: p, gates
                 </>
               )}
             </p>
-            <p id={`${id}-apply`} className="scroll-mt-4">How to apply: {p.method ?? NOT_STATED}</p>
+            <p id={`${id}-apply`} tabIndex={-1} className="scroll-mt-24 rounded-sm">
+              How to apply: {p.method ?? NOT_STATED}
+            </p>
           </div>
           {p.answers.length > 0 && <ApplicationPack clientId={clientId} programKey={p.key} answers={p.answers} kit={kit} canOpen={canOpen} />}
         </div>

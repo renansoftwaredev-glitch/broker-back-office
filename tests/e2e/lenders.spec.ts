@@ -260,7 +260,11 @@ test.describe.serial("lender screens", () => {
     const kapitus = page.locator("#program-kapitus_sales_partner");
     await expect(kapitus).toContainText(/\d+ of \d+ gates met/);
     await hydrated(page);
-    await kapitus.getByRole("button", { name: "Kapitus Sales Partner", exact: true }).click();
+    // Task 22 review M7 (restored in 98-3 fix round 2): the row's "see how to join" opens its details and goes to its How to apply line
+    await kapitus.getByRole("link", { name: "see how to join" }).click();
+    await expect(kapitus.getByRole("button", { name: "Kapitus Sales Partner", exact: true })).toHaveAttribute("aria-expanded", "true");
+    await expect(kapitus.getByText(/^How to apply: /)).toBeFocused();
+    await expect(kapitus.getByText(/^How to apply: /)).toBeInViewport();
     const gaps = kapitus.getByRole("list", { name: "What is missing" }).getByRole("listitem");
     await expect(gaps).toHaveText([
       "needs 12 months in business; the formation date is not on file",
