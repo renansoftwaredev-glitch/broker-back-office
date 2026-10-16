@@ -12,7 +12,7 @@ const fakes = vi.hoisted(() => ({ email: null as unknown }));
 vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => session.client }));
 vi.mock("@/lib/connectors/email", async (original) => ({ ...(await original<object>()), emailSenderFor: () => fakes.email }));
 
-import { checkCoupon, editInvoice, type InvoiceDraftInput, removeDraftInvoice, saveCoupon, saveInvoiceDraft, saveInvoiceItem, saveLateFeePolicy, saveTaxRates, sendInvoice, setCouponActive } from "@/lib/actions/payments";
+import { checkCoupon, createInvoice, editInvoice, type InvoiceDraftInput, removeDraftInvoice, saveCoupon, saveInvoiceDraft, saveInvoiceItem, saveLateFeePolicy, saveTaxRates, sendInvoice, setCouponActive } from "@/lib/actions/payments";
 import type { WorkflowDefinition } from "@/lib/automation/definition";
 import { ProviderError } from "@/lib/automation/errors";
 import { stripeProvider } from "@/lib/payments/providers/stripe";
@@ -362,8 +362,30 @@ test("a late fee drafted on a default provider that is not connected says why wh
   expect(fee).toMatchObject({ provider: "stripe", status: "draft" });
   expect(await sendInvoice({ invoice_id: fee.id, channel: "email", request_id: randomUUID() })).toEqual({
     ok: false,
-    error: "Stripe, this client's default payment provider, is not connected, so nothing can be made or sent through it. Connect it on the Connections page, or choose another default in Settings → Payments.",
+    error: "Stripe, this client's default payment provider, is not connected, so nothing can be made or sent through it. An owner or admin can connect it on the Connections page, or choose another default in Settings → Payments.",
   });
+});
+
+// Task 92-5 fix round 1 (review M-2): a funding client whose default is still Stripe (left from before its pack changed; connecting Stripe is
+// refused for it, PY001), and a default provider that is not built yet
+test("a funding client's Stripe default and a provider not built yet are each said in their own words", async () => {
+  const c = await client("Funding on Stripe");
+  const ana = await contact(c);
+  ok(await admin.from("payment_settings").upsert({ client_id: c, default_provider: "stripe" }, { onConflict: "client_id" }).select("client_id"), "Stripe was the default");
+  ok(await admin.from("clients").update({ pack_key: "funding" }).eq("id", c).select("id"), "the client moved to funding");
+  as(owner);
+  const invoice = { client_id: c, contact_id: ana, description: "Consulting", amount: "500", due_on: "" };
+  expect(await createInvoice(invoice)).toEqual({
+    ok: false,
+    error: "Stripe cannot be used for funding or credit repair clients. Use Authorize.net or NMI. An owner or admin can choose another default in Settings → Payments.",
+  });
+  const sq = await client("Square default");
+  ok(await admin.from("payment_settings").upsert({ client_id: sq, default_provider: "square" }, { onConflict: "client_id" }).select("client_id"), "a provider not built yet");
+  expect(await createInvoice({ ...invoice, client_id: sq, contact_id: await contact(sq) })).toEqual({
+    ok: false,
+    error: "Square cannot be used here yet. An owner or admin can choose another default in Settings → Payments.",
+  });
+  expect(ok(await admin.from("invoices").select("id").in("client_id", [c, sq]), "read the invoices")).toEqual([]);
 });
 
 test("{{invoice.link}} gives a Manual invoice's reminder the invoice's own page, and the stored copy masks it", async () => {

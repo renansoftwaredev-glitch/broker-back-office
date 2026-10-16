@@ -90,7 +90,7 @@ export async function hostInvoice(db: ScopedDb, read: SendableInvoice, provider:
     if (code === "CONNECTION_MISSING") {
       // nothing reached the provider: the draft can still be changed
       await db.update("invoices", { provider_tried_at: null }).eq("id", invoice.id).eq("provider_tried_at", triedAt).is("provider_invoice_id", null);
-      throw fail("The default payment provider is not connected. Choose one in Settings → Payments.");
+      throw fail("The default payment provider is not connected. An owner or admin can choose one in Settings → Payments.");
     }
     if (code === "STRIPE_DEAUTHORIZED" || code === "STRIPE_DISCONNECTING") throw fail(`${name} access was removed. Connect it again on the Connections page, then send the invoice again.`);
     if (failure instanceof ProviderError && classify(failure, "idempotent_key") === "permanent")

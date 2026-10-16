@@ -27,7 +27,7 @@ import type { ActionResult } from "./result";
 
 const CREDIT_REPAIR_HOLD = "Credit repair billing is not available yet."; // EN7
 const NO_MONEY = "Only owners, admins and staff with the money permission can see and change this client's invoices.";
-const NOT_CONNECTED = "The default payment provider is not connected. Choose one in Settings → Payments.";
+const NOT_CONNECTED = "The default payment provider is not connected. An owner or admin can choose one in Settings → Payments.";
 const NO_LINKS = "Connect a payment provider to send a payment link."; // EF35: Manual makes no link
 const NOT_FOUND = "Invoice not found.";
 const CHANGED_MEANWHILE = "This invoice changed meanwhile. Reload the page and try again.";
@@ -78,14 +78,15 @@ async function defaultProvider(db: Db, pack: string | null): Promise<Provider | 
 }
 
 // Why the client's default provider cannot be used, in words (Task 92-5, C88: the hourly job drafts a late fee on the default provider even
-// when it is not connected, so sending it names the provider and what to do).
+// when it is not connected, so sending it names the provider and what to do). Fix round 1 (M-3): the words say who can do it (Settings →
+// Payments and the Connections page are for owners and admins).
 async function notConnected(db: Db, pack: string | null): Promise<string> {
   const { data } = await db.select("payment_settings", "default_provider").maybeSingle();
   const key = (data as { default_provider: string } | null)?.default_provider ?? "manual";
   if (!isPaymentProvider(key) || key === "manual") return NOT_CONNECTED;
-  if (key === "stripe" && isStatusOnly(pack)) return `${CODE_MESSAGES.PY001} Choose another default in Settings → Payments.`;
-  if (!paymentProvider(key)) return `${PROVIDER_NAMES[key]} cannot be used here yet. Choose another default in Settings → Payments.`;
-  return `${PROVIDER_NAMES[key]}, this client's default payment provider, is not connected, so nothing can be made or sent through it. Connect it on the Connections page, or choose another default in Settings → Payments.`;
+  if (key === "stripe" && isStatusOnly(pack)) return `${CODE_MESSAGES.PY001} An owner or admin can choose another default in Settings → Payments.`;
+  if (!paymentProvider(key)) return `${PROVIDER_NAMES[key]} cannot be used here yet. An owner or admin can choose another default in Settings → Payments.`;
+  return `${PROVIDER_NAMES[key]}, this client's default payment provider, is not connected, so nothing can be made or sent through it. An owner or admin can connect it on the Connections page, or choose another default in Settings → Payments.`;
 }
 
 // A draft tried at its provider is no longer changed (the provider may hold it with these values). Task 92-5 fix round 1: a Manual draft is
