@@ -16,10 +16,11 @@ import { businessEmail } from "@/lib/signing/mail";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { scopedDb } from "@/lib/sync/scoped-db";
+import { INTROS } from "@/lib/page-intros";
 
 export const metadata = { title: "Partners" };
 
-const INTRO = "People and firms who send you businesses to fund. They sign in to their own portal with an email link.";
+const INTRO = INTROS.partners;
 
 // The partner portal's staff side (Task 94a; spec §5, mockup mock-partners-list): a funding client's partner program and its partners.
 // Funding clients only (EN182); any other client gets a 404. Whoever reaches the client reads; owners and admins start the program, add,

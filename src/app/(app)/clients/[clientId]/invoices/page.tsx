@@ -20,6 +20,7 @@ import { Chip } from "@/components/ui/chip";
 import { nextChargeCell, planName, priceWords, providerName, SUBSCRIPTION_VIEW_COLUMNS, type SubscriptionView, subscriptionState } from "@/lib/payments/subscription-view";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
+import { INTROS } from "@/lib/page-intros";
 
 export const metadata = { title: "Payments" };
 
@@ -27,7 +28,7 @@ export const metadata = { title: "Payments" };
 const dueCents = (i: { status: string; total_cents: number; amount_paid_cents: number }) =>
   ["void", "uncollectible"].includes(i.status) ? 0 : Math.max(i.total_cents - i.amount_paid_cents, 0);
 
-const INTRO = "Invoices you sent, what is owed and what came in.";
+const INTRO = INTROS.payments;
 
 const PAGE_SIZE = 100;
 const SUBSCRIPTIONS_SHOWN = 100; // [A]

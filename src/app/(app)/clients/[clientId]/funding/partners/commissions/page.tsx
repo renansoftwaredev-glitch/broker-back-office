@@ -15,10 +15,11 @@ import { firstPerson, lineName, methodWord, onFileWords, type OnFile, paidWithou
 import { Collapsible } from "@/components/collapsible";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
+import { INTROS } from "@/lib/page-intros";
 
 export const metadata = { title: "Commissions" };
 
-const INTRO = "What partners earn when a fee from their referral is paid. Approve each line, then record the payouts you make by check or bank transfer. Partners see amounts only, never the rate or the fee.";
+const INTRO = INTROS.commissions;
 const day = (ymd: string) => new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${ymd.slice(0, 10)}T00:00:00Z`));
 
 // Partner commissions and payouts, staff side (Task 94d; spec §11.4; mockup mock-staff-commissions): lines to approve, approved lines ready to

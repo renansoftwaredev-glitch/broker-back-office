@@ -17,6 +17,7 @@ import { loadHq } from "@/lib/hq/load";
 import { filterHq, parseShow } from "@/lib/hq/summary";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { localDate } from "@/lib/time";
+import { INTROS } from "@/lib/page-intros";
 
 export const metadata = { title: "HQ" };
 
@@ -56,7 +57,7 @@ export default async function HqPage({ searchParams }: PageProps<"/hq">) {
     <div className="flex flex-col gap-7">
       <PageHeader
         title="Agency HQ"
-        intro="What needs you today, then how every client is doing."
+        intro={INTROS.hq}
         meta={
           <>
             <span>{`${count.toLocaleString("en-US")} active client${count === 1 ? "" : "s"}`}</span>

@@ -9,6 +9,7 @@ import { getClient, param, parseId, rows, signingRows } from "@/lib/data/load";
 import { formatCount, formatDateTime } from "@/lib/format";
 import { filterStatuses, SIGNING_FILTERS } from "@/lib/signing/state";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { INTROS } from "@/lib/page-intros";
 
 export const metadata = { title: "Documents" };
 
@@ -35,7 +36,7 @@ export default async function DocumentsPage({ params, searchParams }: PageProps<
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Documents"
-        intro="Documents sent for signature and the templates they come from. Send one from a contact or a deal, or a template to many contacts at once."
+        intro={INTROS.documents}
         // Task 85b; Task 87: Send to many
         actions={
           <>

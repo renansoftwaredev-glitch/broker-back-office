@@ -18,6 +18,7 @@ import {
   NOT_STATED, programHref, STATUS_BUTTONS,
 } from "@/lib/funding/lenders";
 import type { LenderStatus } from "@/lib/funding/match";
+import { INTROS } from "@/lib/page-intros";
 
 // The lenders list, the lender form, the lender page's header and the directory load of the lender screens (Funding Task 21; Task 98-3). Every code shows
 // in words (carry 3); each form says its result in a status line, and a failure shows under the form or under the field it names.
@@ -101,7 +102,7 @@ export function LendersHeader({ clientId, meta, canLoad, addForm, offboarded }: 
     <RecordHeader
       title="Lenders"
       meta={meta}
-      intro="The lenders you send files to, and the programs from the research you can still apply to."
+      intro={INTROS.lenders}
       extra={canLoad && <LoadLenderDirectory clientId={clientId} compact />}
       primary="add"
       panels={[{ key: "add", label: "Add a lender", title: "Add a lender", icon: <Plus aria-hidden="true" />, content: addForm }]}

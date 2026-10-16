@@ -14,11 +14,12 @@ import { formatMoney } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
 import { ownerInitials } from "@/lib/pipelines/board";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { INTROS } from "@/lib/page-intros";
 
 export const metadata = { title: "Deals" };
 
 // "Deals" on screen (Task 96g, direction §3.6); the address, the tables and the board's pipeline tabs keep their names.
-const INTRO = "Every job or sale in progress, by stage. Drag a deal or use its menu to move it.";
+const INTRO = INTROS.deals;
 
 const DEAL_LIMIT = 500;
 const VIEWS = [

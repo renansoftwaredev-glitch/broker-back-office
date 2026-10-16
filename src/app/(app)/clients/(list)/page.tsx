@@ -6,6 +6,7 @@ import { buttonVariants } from "@/components/ui/button";
 import type { DeletedClient } from "@/lib/clients/trash";
 import { canManageBilling, getClients, getDeletedClients, getMemberRoles, param, rows } from "@/lib/data/load";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { INTROS } from "@/lib/page-intros";
 
 export const metadata = { title: "Clients" };
 
@@ -35,7 +36,7 @@ export default async function ClientsPage({ searchParams }: PageProps<"/clients"
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Clients"
-        intro="Every business this agency runs. Open one to work inside it."
+        intro={INTROS.clients}
         actions={
           admin && (
             <Link href="/clients/new" className={buttonVariants()}>

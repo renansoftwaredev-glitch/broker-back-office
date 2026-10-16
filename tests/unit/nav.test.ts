@@ -84,7 +84,8 @@ describe("menuHome", () => {
 
   it("finds the pages", () => expect(pages.length).toBeGreaterThan(40));
   it.each(pages)("/%s has a menu home", (page) => {
-    const path = `/${page}`.replace(/\[[^\]]+\]/g, (segment) => (segment === "[clientId]" ? "1" : "2"));
+    // a route group ("(list)", Task 99) is not part of the address
+    const path = `/${page}`.replace(/\/\([^)]+\)/g, "").replace(/\[[^\]]+\]/g, (segment) => (segment === "[clientId]" ? "1" : "2"));
     const home = /^\/clients\/1(\/|$)/.test(path) ? menuHome(path, clientItems) : menuHome(path, agencyItems);
     expect(home, path).toBeDefined();
   });

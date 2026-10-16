@@ -17,6 +17,7 @@ import { getClientTeam } from "@/lib/data/team";
 import { positiveInt } from "@/lib/ids";
 import { monthPeriod, monthWords, shownMonth } from "@/lib/results/month";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { INTROS } from "@/lib/page-intros";
 
 export const metadata = { title: "Contacts" };
 
@@ -137,7 +138,7 @@ export default async function ContactsPage({ params, searchParams }: PageProps<"
       <PageHeader
         title="Contacts"
         back={leadsMonth ? { href: `/clients/${clientId}/results?month=${leadsMonth}`, label: "Results" } : undefined}
-        intro="Everyone this business talks to: leads, customers and past customers."
+        intro={INTROS.contacts}
         actions={
           <>
             <Link href={`${base}/import`} className={buttonVariants({ variant: "outline" })}>

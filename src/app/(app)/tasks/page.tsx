@@ -13,6 +13,7 @@ import { contactName } from "@/lib/contacts/phone";
 import { formatDateTime } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { INTROS } from "@/lib/page-intros";
 
 export const metadata = { title: "My tasks" };
 
@@ -47,7 +48,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="My tasks" intro="Your open tasks across every client, soonest due first." />
+      <PageHeader title="My tasks" intro={INTROS.tasks} />
       <form aria-label="Filter tasks" action="/tasks" method="get" className="flex flex-wrap items-end gap-3">
         <SelectField label="Client" id="client" defaultValue={clientId ? String(clientId) : ""}>
           <option value="">All clients</option>

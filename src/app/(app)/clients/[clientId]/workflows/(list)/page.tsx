@@ -14,6 +14,7 @@ import { needsLines, problemLines, type ProblemRow } from "@/lib/automation/prob
 import { getClientPowers, parseId, row, rows as resultRows } from "@/lib/data/load";
 import { formatCount } from "@/lib/format";
 import { createServerSupabase } from "@/lib/supabase/server";
+import { INTROS } from "@/lib/page-intros";
 
 export const metadata = { title: "Workflows" };
 
@@ -85,7 +86,7 @@ export default async function WorkflowsPage({ params, searchParams }: PageProps<
     <div className="flex min-w-0 flex-col gap-6 max-md:pb-20">
       <PageHeader
         title="Workflows"
-        intro="Workflows do your follow-up on their own: texts, emails, tasks and reminders that run when something happens."
+        intro={INTROS.workflows}
         actions={
           <Link
             href={`${base}/new${node ? `?folder=${node.id}` : ""}`}

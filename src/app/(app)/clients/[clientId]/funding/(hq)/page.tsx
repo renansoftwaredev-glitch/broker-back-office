@@ -15,6 +15,7 @@ import { moduleOn } from "@/lib/plans/entitlements";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { addDays, daysBetween, localDate } from "@/lib/time";
 import { ACCESS_WORDS } from "@/lib/vault/access-log";
+import { INTROS } from "@/lib/page-intros";
 
 export const metadata = { title: "Funding HQ" };
 
@@ -132,7 +133,7 @@ export default async function FundingHqPage({ params }: PageProps<"/clients/[cli
     <div className="flex min-w-0 flex-col gap-7">
       <PageHeader
         title="Funding HQ"
-        intro="What needs you on the funding files today, then how the files and lenders are doing."
+        intro={INTROS.fundingHq}
         meta={`As of ${dayWords(today)}, in ${client.name}’s time zone.${files.length === 1000 ? " Showing the first 1,000 files; some may be missing." : ""}`}
         actions={
           pipeline && (

@@ -76,7 +76,7 @@ const ALLOWED = [
   "src/app/(public)/partners/**",
   "src/lib/partners/**",
   "src/lib/actions/partners.ts",
-  "src/app/(app)/clients/*/funding/partners/page.tsx", // [clientId] reads as a glob class, so *: whether an email sender is connected
+  "src/app/(app)/clients/*/funding/partners/(list)/page.tsx", // [clientId] reads as a glob class, so *: whether an email sender is connected
   // Task 69: the connect invite link has no user, like /s/; its page, start and callback call the connect_invite_* steps (service role
   // only), which take a token's hash or an invite's state and decide everything; the connection is then written for that client only,
   // through scopedDb, by the same code as the owner's own connect
