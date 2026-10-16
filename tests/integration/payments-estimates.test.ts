@@ -550,3 +550,24 @@ test("an open estimate is extended; a declined one is copied into a new draft es
     sent_at: null,
   });
 });
+
+// Task 92-5 fix round 1 (review M-1): the hourly sweep expires the estimate (or the customer answers it) between the extend's read and its
+// write: the extend changes nothing and says so
+test("an estimate swept to expired while it is being extended keeps its day, and the member is told it changed", async () => {
+  const shop = await stripeShop("Extend raced");
+  const { ana, deal } = await customer(shop.c);
+  const est = await sent(shop.c, ana, deal, { expires_on: addDays(today(), 2) });
+  const real = owner.client as unknown as { from: (table: string) => unknown };
+  session.client = new Proxy(real, {
+    get(target, key, receiver) {
+      if (key !== "from") return Reflect.get(target, key, receiver);
+      return (table: string) => {
+        // the extend reads the client's default days after the estimate: the sweep lands in between
+        if (table === "payment_settings") superuserQuery(`update public.invoices set status = 'expired' where id = ${est.id} returning id`);
+        return real.from(table);
+      };
+    },
+  });
+  expect(await extendEstimate({ invoice_id: est.id })).toEqual({ ok: false, error: "This estimate changed meanwhile. Reload the page and try again." });
+  expect(ok(await admin.from("invoices").select("status, expires_on").eq("id", est.id).single(), "read the estimate")).toEqual({ status: "expired", expires_on: addDays(today(), 2) });
+});
