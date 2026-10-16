@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(76);
+select plan(78);
 
 -- Self-contained: these fixtures must be the only tenant data, whatever the local database already holds (e2e or integration
 -- runs, manual use). Deleting every agency deletes all client data with it (on delete cascade); the rollback at the end puts it back.
@@ -236,10 +236,13 @@ reset role;
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 reset role;
 create temp table ca_due as select due_on from public.state_deadlines_due((select b from fx)) where state = 'CA';
+select is(private.state_deadline_alerts('2027-01-14', (select b from fx)), 2, 'B''s California report, 60 days out: an alert to each owner, and its task');
 do $$ begin perform pg_temp.as('11111111-1111-1111-1111-111111111111', 'aal2'); end $$;
 select is(state_deadline_done((select b from fx), 'CA', 'annual_report'), true, 'an owner marks California''s report done for B');
 select is(state_deadline_done((select b from fx), 'CA', 'annual_report'), false, 'marking it again changes nothing: it is no longer open');
 reset role;
+select is((select array_agg(engine_key || ' ' || (done_at = now())) from tasks where client_id = (select b from fx) and engine_key like 'deadline:CA:%'),
+  array['deadline:CA:annual_report:2027-03-15 true'], 'marking it done closes its open task in the same transaction, as a skip does');
 select is((select status || ' ' || (renews_on = (select (due_on + interval '1 year')::date from ca_due)) || ' ' || done_by || ' ' || (done_at = now())
            from registrations where client_id = (select b from fx) and state = 'CA'),
   'active true 11111111-1111-1111-1111-111111111111 true', 'the record is active, renews a year after the date it was due, and says who marked it and when');
