@@ -19,6 +19,7 @@ export const PDF = Buffer.from("%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\nt
 
 // The page has no WCAG 2.2 AA violations, skipping Next's dev tools; `exclude` names more selectors to leave out.
 export async function axe(page: Page, ...exclude: string[]) {
+  await expect(page).toHaveTitle(/\S/); // the title arrives with the page's content, after its loading state (Task 99)
   const { violations } = await exclude
     .reduce((builder, selector) => builder.exclude(selector), new AxeBuilder({ page }).exclude("nextjs-portal"))
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
@@ -45,12 +46,13 @@ export async function createClientInUi(page: Page, name: string, options?: { zon
 // Waits until React has taken over every form and every button on the page. A form filled and sent before that does a plain browser
 // submit instead of running its handler, which can put what was typed into the address bar; a button clicked before that does nothing
 // (the menus and switches of the app shell are buttons on pages without a form). Call it after each navigation and before the first
-// fill or click.
+// fill or click. A page's loading state (Task 99: a busy region with a hidden "Loading ..." line) must have given way to the page too.
 export async function hydrated(page: Page) {
   await page.waitForFunction(() => {
     const live = (element: Element) => Object.keys(element).some((key) => key.startsWith("__reactProps$"));
     const controls = [...document.querySelectorAll("form, button")];
-    return controls.length > 0 && controls.every(live);
+    const loading = document.querySelector('[aria-busy="true"] > p[role="status"]');
+    return !loading && controls.length > 0 && controls.every(live);
   });
 }
 

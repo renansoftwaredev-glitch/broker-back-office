@@ -141,6 +141,7 @@ test.describe.serial("client settings and packs", () => {
     await open(page, `${clientUrl}/settings/pipelines`);
     const pipeline = page.getByRole("region", { name: "Service and install", exact: true });
     const stages = pipeline.getByRole("list", { name: "Stages of Service and install" });
+    await expect(stages.getByRole("heading", { level: 3 }).first()).toBeVisible(); // the tab streams in after its loading state
     const before = await names(stages);
     expect(before.slice(0, 2)).toEqual(["New Lead", "Dispatched / Diagnostic Booked"]);
     await expect(stages.getByRole("listitem").filter({ hasText: "Sold" })).toContainText("Won stage"); // the kind is shown, not editable

@@ -272,6 +272,7 @@ test.describe.serial("design pass", () => {
   test("contact detail at 1440 shows two columns", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/clients/${clientA}/contacts/${seeded.contactId}`);
+    await expect(page.getByRole("region", { name: "Details", exact: true })).toBeVisible(); // the page streams in after its loading state
     const [about, timeline, deals] = await Promise.all(
       ["Details", "Activity", "Deals"].map((name) => page.getByRole("region", { name, exact: true }).boundingBox()),
     );
@@ -295,6 +296,7 @@ test.describe.serial("design pass", () => {
 
   test("tables: 40 px header, 52 px rows", async ({ page }) => {
     await page.goto("/clients");
+    await expect(page.locator("table.data-table thead th").first()).toBeVisible(); // the list streams in after its loading state
     expect(Math.round((await page.locator("table.data-table thead th").first().boundingBox())!.height)).toBe(40);
     // the empty client's row, whose name is short (a row with a long name can wrap to more lines)
     const row = page.locator("table.data-table tbody tr").filter({ hasText: "E2E Design Empty" }).first();
