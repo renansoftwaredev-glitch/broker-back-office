@@ -71,8 +71,8 @@ export function ProgramCard({ clientId, timeZone, canOpen, kit, program: p }: { 
           ) : (
             (p.url ?? NOT_STATED)
           )}
+          <span className="text-muted-foreground">{` · Last verified ${p.verified_on ? dayWords(p.verified_on) : NOT_STATED}`}</span>
         </p>
-        <p>Last verified {p.verified_on ? dayWords(p.verified_on) : NOT_STATED}</p>
         <p>
           {PRODUCTS_HEADING}: {p.products.length > 0 ? p.products.join(", ") : NOT_STATED}
         </p>
@@ -124,13 +124,11 @@ function Tracker({ clientId, timeZone, program: p }: { clientId: number; timeZon
   return (
     <div className="flex flex-col gap-2 border-t pt-3 text-sm">
       {p.deal === null ? (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <Button type="button" variant="outline" disabled={busy} aria-describedby={`program-${p.key}-start`} onClick={() => void start()}>
+        <div>
+          {/* what it does is said once, at the top of the page (Task 98-3d) */}
+          <Button type="button" variant="outline" disabled={busy} aria-label={`${PROGRAM_WORDS.start}: ${p.name}`} onClick={() => void start()}>
             {PROGRAM_WORDS.start}
           </Button>
-          <span id={`program-${p.key}-start`} className="text-muted-foreground">
-            {PROGRAM_WORDS.startHint}
-          </span>
         </div>
       ) : (
         <>

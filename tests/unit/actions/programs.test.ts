@@ -285,6 +285,7 @@ describe("ProgramCard", () => {
       const html = renderToStaticMarkup(createElement(ProgramCard, { clientId: 7, timeZone: "UTC", canOpen: true, kit, program: card(p, { gaps: ["needs 12 months in business; you have 7"], deal }) }));
       const text = html.replace(/<[^>]+>/g, " ");
       expect(text, p.key).toContain(deal ? PROGRAM_WORDS.markSubmitted : PROGRAM_WORDS.start);
+      expect(text, p.key).not.toContain("as a deal in Lender programs"); // Task 98-3d: said once, at the top of the page, not on every card
       expect(claimProblems(text), p.key).toEqual([]);
       expect(text, p.key).not.toMatch(/vault:|funded_30d|submissions_30d|trade_references|months_in_business|prospect\b|_partner|\bnull\b|undefined/);
       expect(text, p.key).toContain(PRODUCTS_HEADING);

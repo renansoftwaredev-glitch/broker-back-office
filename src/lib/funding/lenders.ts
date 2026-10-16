@@ -256,6 +256,8 @@ export const CRITERIA_COLUMNS =
 
 // The hub's own words; each passes claimProblems (a test checks). Gaps are gateGap's sentences, unchanged.
 export const PROGRAM_WORDS = {
+  // the page's one help sentence (Task 98-3d): what starting an application does, said once instead of on every card
+  intro: "Lender programs from the research, grouped by whether your figures meet their entry gates. Starting an application tracks it as a deal in Lender programs, and a lender not applied to yet becomes applying.",
   open: "Open now",
   notPublished: "Gates not published",
   notYet: "Not yet",
@@ -263,7 +265,6 @@ export const PROGRAM_WORDS = {
   none: "None.",
   missing: "What is missing",
   start: "Start the application",
-  startHint: "Tracks the application as a deal in Lender programs; a lender not applied to yet becomes applying.",
   started: "Application started. It is tracked as a deal.",
   markSubmitted: "Mark submitted",
   pack: "Application pack",
