@@ -42,6 +42,7 @@ import {
   type DemoClient,
   type DemoRunStep,
   type DemoWorkflowPlan,
+  demoConversations,
   demoKek,
   demoFolders,
   demoWorkflows,
@@ -640,6 +641,48 @@ async function seedFunding(db: Db, owner: DemoUser, agencyId: number, plan: Demo
 
 // ---------------------------------------------------------------- workflow folders (Task 97)
 
+// The client's conversations (demoConversations, Task R4a-1), stored as the app stores them: an inbound text as handleInboundSms does (its
+// timeline line comes from the inbound_message_activity trigger), the owner's text as a one-off message the demo records but never sends
+// ("Demo: not sent", sent_by the owner) with its timeline line, a call as call_record leaves it with its line. The conversations triggers
+// keep the inbox; the ones the owner has read are marked read as the inbox does, through conversation_read.
+async function seedConversations(db: Db, owner: DemoUser, plan: DemoClient, ids: Seeded, now: Date): Promise<string> {
+  const entries = demoConversations(plan, now);
+  if (entries.length === 0) return "none";
+  const { clientId } = ids;
+  const contactOf = (i: number) => ids.contactIds[i] ?? missing(`the contact ${i}`);
+  for (const [n, e] of entries.entries()) {
+    const at = { created_at: e.at, updated_at: e.at };
+    if (e.kind === "call") {
+      const call = must(
+        await db
+          .from("calls")
+          .insert({ client_id: clientId, contact_id: contactOf(e.contact), provider: "demo", provider_call_id: `demo-${n}`, direction: "in", started_at: e.at, answered: e.answered, duration_seconds: e.durationSeconds, ...at })
+          .select("id")
+          .single(),
+        "record a demo call",
+      );
+      must(await db.from("activities").insert({ client_id: clientId, contact_id: contactOf(e.contact), type: "call", body: { call_id: call.id }, ...at }).select("id"), "add the call to the timeline");
+    } else if (e.direction === "in") {
+      must(await db.from("messages").insert({ client_id: clientId, contact_id: contactOf(e.contact), channel: "sms", direction: "in", status: "received", provider: "demo", body: e.body, ...at }).select("id"), "record a demo text in");
+    } else {
+      const sent = must(
+        await db
+          .from("messages")
+          .insert({ client_id: clientId, contact_id: contactOf(e.contact), channel: "sms", direction: "out", purpose: "transactional", status: "demo", provider: "demo", body: e.body, sent_by: owner.userId, sent_at: e.at, request_id: crypto.randomUUID(), ...at })
+          .select("id")
+          .single(),
+        "record a demo text out",
+      );
+      must(await db.from("activities").insert({ client_id: clientId, contact_id: contactOf(e.contact), type: "sms", body: { message_id: sent.id }, ...at }).select("id"), "add the text to the timeline");
+    }
+  }
+  const read = [...new Set(entries.filter((e) => e.read).map((e) => contactOf(e.contact)))];
+  const opened = must(await db.from("conversations").select("id").eq("client_id", clientId).in("contact_id", read), "read the demo conversations");
+  for (const { id } of opened) done(await owner.session.rpc("conversation_read", { p_id: id }), "mark a demo conversation read");
+  const unread = must(await db.from("conversations").select("id").eq("client_id", clientId).gt("unread", 0), "count the unread conversations");
+  return `${new Set(entries.map((e) => e.contact)).size} with texts and calls, ${unread.length} unread`;
+}
+
 // The client's folders (demoFolders), made and filled by the owner as the Workflows page does: a folder insert, then the workflows' folder.
 async function seedFolders(owner: DemoUser, plan: DemoClient, clientId: number): Promise<string> {
   const folders = demoFolders(plan);
@@ -1038,6 +1081,7 @@ async function main() {
     console.log(`${plan.name}: ${counts.contacts} contacts, ${counts.deals} deals, ${counts.tasks} tasks, ${counts.notes} notes, ${counts.stageChanges} stage changes, ${counts.consents} consents, ${plan.plan === "own" ? "own account" : `${plan.plan} plan`}`);
     console.log(`  Workflows: ${await seedWorkflows(db, owner, plan, workflows.get(plan.key)!, counts.ids)}`);
     console.log(`  Workflow folders: ${await seedFolders(owner, plan, counts.ids.clientId)}`);
+    console.log(`  Conversations: ${await seedConversations(db, owner, plan, counts.ids, now)}`);
   }
   console.log(`Demo workspace "${AGENCY_NAME}": ${plans.length} clients, ${total.contacts} contacts, ${total.deals} deals, ${total.tasks} tasks, ${total.notes} notes, ${total.stageChanges} stage changes, ${total.consents} consents`);
 

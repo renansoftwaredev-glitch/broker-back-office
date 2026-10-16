@@ -1587,6 +1587,52 @@ export function demoFolders(client: DemoClient): DemoFolder[] {
   ];
 }
 
+// ---------------------------------------------------------------- conversations (Task R4a-1)
+
+/** A text or a call in a demo conversation. `contact`: an index into the client's hand-made contacts. A text `byOwner` was sent by the demo
+ *  owner from the inbox (recorded, never sent: "Demo: not sent"); an inbound one came in. `read`: the owner has opened the conversation. */
+export type DemoConversationEntry = { contact: number; at: string; read: boolean } & (
+  | { kind: "text"; direction: "in" | "out"; body: string }
+  | { kind: "call"; answered: boolean; durationSeconds: number | null }
+);
+
+/**
+ * The Conversations inbox the demo opens with (Task R4a-1): Northside's customers texting and calling back, three unread (a question waiting
+ * since this morning, a reply to the owner's booking text, a missed call) and two already read (a thank-you the owner answered, an answered
+ * call). Two of the five are the owner's own contacts, so Mine is not empty. Contacts with a phone, made at least three days before now, so
+ * every entry comes after the contact. Other clients start with none.
+ */
+export function demoConversations(client: DemoClient, now: Date): DemoConversationEntry[] {
+  if (client.key !== "northside") return [];
+  const t = now.getTime();
+  const ready = client.contacts
+    .map((c, i) => ({ c, i }))
+    .filter(({ c }) => !c.delivered && c.phone !== null && !c.tags.includes("do_not_contact") && Date.parse(c.createdAt) <= t - 3 * DAY)
+    .sort((a, b) => Date.parse(b.c.createdAt) - Date.parse(a.c.createdAt));
+  const mine = ready.filter(({ c }) => c.mine);
+  const theirs = ready.filter(({ c }) => !c.mine);
+  const [a, c, e] = theirs;
+  const [b, d] = mine;
+  if (!a || !b || !c || !d || !e) return fail(`${client.name}: not enough contacts with a phone for the demo conversations`);
+  const ago = (minutes: number) => iso(Math.round((t - minutes * 60_000) / 1000) * 1000);
+  return [
+    { contact: e.i, at: ago(2 * 24 * 60), read: true, kind: "call", answered: true, durationSeconds: 260 },
+    { contact: d.i, at: ago(27 * 60), read: true, kind: "text", direction: "in", body: "Thanks again, the AC is running great now." },
+    { contact: d.i, at: ago(24 * 60), read: true, kind: "text", direction: "out", body: `Glad to hear it, ${d.c.firstName}. Call or text us any time.` },
+    {
+      contact: b.i,
+      at: ago(190),
+      read: false,
+      kind: "text",
+      direction: "out",
+      body: `Hi ${b.c.firstName}, this is ${client.name.replace(" (Demo)", "")}. Your tune-up is booked for Thursday between 8 and 10 am. Reply here if that time does not work.`,
+    },
+    { contact: b.i, at: ago(120), read: false, kind: "text", direction: "in", body: "Thursday works. Should I clear some space around the furnace?" },
+    { contact: c.i, at: ago(50), read: false, kind: "call", answered: false, durationSeconds: null },
+    { contact: a.i, at: ago(25), read: false, kind: "text", direction: "in", body: "Hi, is anyone free to look at my furnace today? It bangs loudly every time it kicks on." },
+  ];
+}
+
 // ---------------------------------------------------------------- the vault's placeholder documents (Funding Tasks 6 to 8)
 
 /** A one-page PDF that reads "Demo placeholder": every demo vault document is this file. Its cross-reference table gives each object's

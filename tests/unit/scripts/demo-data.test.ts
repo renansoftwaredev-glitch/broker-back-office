@@ -25,6 +25,7 @@ import {
   type DemoClient,
   type DemoRunStep,
   type DemoRunTask,
+  demoConversations,
   demoFolders,
   demoKek,
   demoWorkflows,
@@ -576,6 +577,37 @@ describe("workflows", () => {
           }
         }
       }
+    }
+  });
+});
+
+// Task R4a-1: the Conversations inbox opens with Northside's customers, three of them unread, two of the five the owner's own (Mine)
+describe("conversations", () => {
+  test.each(NOWS.map((now) => [now.toISOString(), now] as const))("at %s: Northside only, after each contact was made, some unread", (_, now) => {
+    const clients = plan(now);
+    for (const c of clients) if (c.key !== "northside") expect(demoConversations(c, now)).toEqual([]);
+    const northside = client(clients, "northside");
+    const entries = demoConversations(northside, now);
+    const people = new Set(entries.map((e) => e.contact));
+    expect(people.size).toBe(5);
+    for (const e of entries) {
+      const person = northside.contacts[e.contact]!;
+      expect(person.delivered).toBeUndefined(); // a hand-made contact, which has its id before the seed reaches this
+      expect(person.phone).not.toBeNull();
+      expect(ms(e.at)).toBeGreaterThan(ms(person.createdAt));
+      expect(ms(e.at)).toBeLessThan(now.getTime());
+      if (e.kind === "text") expect(e.body).not.toMatch(/\$|\d{3}-\d{2}-\d{4}/); // no money, nothing the mask would remove
+    }
+    expect(entries.map((e) => ms(e.at))).toEqual(entries.map((e) => ms(e.at)).sort((a, b) => a - b)); // in the order they happened
+    const unreadPeople = new Set(entries.filter((e) => !e.read).map((e) => e.contact));
+    expect(unreadPeople.size).toBe(3);
+    expect([...people].filter((i) => northside.contacts[i]!.mine).length).toBe(2);
+    // each conversation is read or not as a whole, and an unread one ends with something from the customer (a text in or a missed call)
+    for (const i of people) {
+      const own = entries.filter((e) => e.contact === i);
+      expect(new Set(own.map((e) => e.read)).size).toBe(1);
+      const last = own.at(-1)!;
+      if (!last.read) expect(last.kind === "call" ? !last.answered : last.direction === "in").toBe(true);
     }
   });
 });
