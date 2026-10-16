@@ -367,9 +367,11 @@ describe("MarkFundedForm", () => {
     expect(claimProblems(textOf(html))).toEqual([]);
   });
 
-  test("submissions with none accepted: the form is not offered, the sentence says why", () => {
+  // Task 98-3e: the form is the deal header's Mark funded panel; while it waits, the deal's Details say why (the page renders the sentence)
+  test("submissions with none accepted: the form is not offered, and the sentence the page shows says why", () => {
     const text = textOf(form({ state: "waiting" }));
-    expect(text).toContain("Mark funded opens once the client has chosen an offer and the submission is marked accepted.");
+    expect(MONEY_WORDS.waitAccepted).toBe("Mark funded opens once the client has chosen an offer and the submission is marked accepted.");
+    expect(claimProblems(MONEY_WORDS.waitAccepted)).toEqual([]);
     expect(text).not.toContain(MONEY_WORDS.fundedOn);
     expect(claimProblems(textOf(form({})))).toEqual([]);
   });

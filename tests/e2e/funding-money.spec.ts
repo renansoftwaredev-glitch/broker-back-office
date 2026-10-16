@@ -4,7 +4,7 @@ import { dayWords } from "../../src/lib/funding/lenders";
 import { MONEY_WORDS, NO_FEE_TEXT } from "../../src/lib/funding/money";
 import { READINESS_LABEL, READINESS_WORDS } from "../../src/lib/funding/readiness";
 import { localDate } from "../../src/lib/time";
-import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, openMoveForm } from "./helpers";
+import { axe, type Credentials, deleteE2eAuthorizations, expand, hydrated, localQuery, loginWithMfa, openMoveForm, openMarkFunded } from "./helpers";
 import {
   createPackClient, deleteClientsNamed, deleteDealAs, deleteUserByEmail, grantAccess, seedClosingDeal, seedDeal, seedFundingLenders, signedUp,
   storeFundingConfirmation,
@@ -34,7 +34,7 @@ async function dealPage(who: keyof typeof emails, id: number) {
 }
 
 async function markFunded(page: Page, funded: string, net: string) {
-  const form = await expand(page, MONEY_WORDS.markFunded);
+  const form = await openMarkFunded(page);
   await expect(form.getByLabel(MONEY_WORDS.lender)).toHaveValue(String((await lenderId())));
   await expect(form.getByLabel(MONEY_WORDS.fundedOn)).toHaveValue(today);
   await form.getByLabel(MONEY_WORDS.funded, { exact: true }).fill(funded);
@@ -113,6 +113,8 @@ test.describe.serial("money on the deal", () => {
 
   test("Mark funded at Closing creates the To invoice fee of $5,000.00 on a $50,000 deal", async () => {
     const page = await dealPage("owner", deals.bakery);
+    // Task 98-3e (98-2 carry): Mark funded is the funding deal's one primary action, the header's, pinned on a phone
+    await expect(page.locator('[data-slot="page-header"] [data-pinned-bar]')).toHaveText([MONEY_WORDS.markFunded]);
     // the lender's confirmation is not in the vault yet: CR025 in words, focus kept in the form
     let form = await markFunded(page, "50,000.00", "50000");
     const refused = form.getByRole("alert");
@@ -125,7 +127,7 @@ test.describe.serial("money on the deal", () => {
     await expect(done).toHaveText(`${MONEY_WORDS.marked} ${MONEY_WORDS.feeMade} ${MONEY_WORDS.commissionMade}`);
     await expect(done).toBeFocused();
     await expect(page.getByRole("region", { name: "Details" })).toContainText("Funded");
-    await expect(page.locator("summary", { hasText: MONEY_WORDS.markFunded })).toHaveCount(0); // the deal is won: no form
+    await expect(page.getByRole("button", { name: MONEY_WORDS.markFunded, exact: true })).toHaveCount(0); // the deal is won: no form
     // fix round 1, M1: the move form follows the deal to Funded, so one click cannot send it back to Closing
     await expect((await openMoveForm(page)).getByLabel("Move to stage").locator("option:checked")).toHaveText("Funded");
     await expect(page.getByRole("button", { name: "Move", exact: true })).toBeDisabled();
@@ -255,7 +257,7 @@ test.describe.serial("money on the deal", () => {
   test("an owner sets the client fee in Settings; Mark funded starts from it for money holders only, and the fee line takes it", async () => {
     // staff without the money grant: no fee field at Mark funded, and no Fees page
     let page = await dealPage("staff", deals.fee);
-    let form = await expand(page, MONEY_WORDS.markFunded);
+    let form = await openMarkFunded(page);
     await expect(form.getByLabel(MONEY_WORDS.funded, { exact: true })).toBeVisible();
     await expect(form.getByLabel(MONEY_WORDS.feeInput)).toHaveCount(0);
     expect((await page.goto(`/clients/${clientId}/settings/fees`))!.status()).toBe(404);
@@ -281,12 +283,12 @@ test.describe.serial("money on the deal", () => {
 
     // staff with the money grant get the field, prefilled from the default
     page = await dealPage("grant", deals.fee);
-    form = await expand(page, MONEY_WORDS.markFunded);
+    form = await openMarkFunded(page);
     await expect(form.getByLabel(MONEY_WORDS.feeInput)).toHaveValue("12.5");
 
     // the owner marks the deal funded at the default: 12.5% of the $40,000 disbursed
     page = await dealPage("owner", deals.fee);
-    form = await expand(page, MONEY_WORDS.markFunded);
+    form = await openMarkFunded(page);
     await expect(form.getByLabel(MONEY_WORDS.feeInput)).toHaveValue("12.5");
     await form.getByLabel(MONEY_WORDS.funded, { exact: true }).fill("40,000");
     await form.getByLabel(MONEY_WORDS.net, { exact: true }).fill("40,000");
@@ -307,7 +309,7 @@ test.describe.serial("money on the deal", () => {
     await page.goto(`/clients/${otherId}/opportunities/${deals.other}`);
     await hydrated(page);
     expect(await stageOptions(page)).toEqual(expect.arrayContaining(["Closing", "Funded"]));
-    await expect(page.locator("summary", { hasText: MONEY_WORDS.markFunded })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: MONEY_WORDS.markFunded, exact: true })).toHaveCount(0);
     await (await openMoveForm(page)).getByLabel("Move to stage").selectOption({ label: "Funded" });
     await page.getByRole("button", { name: "Move", exact: true }).click();
     await expect(page.getByRole("region", { name: "Move to another stage" }).getByRole("status").filter({ hasText: /^Moved to / })).toHaveText("Moved to Funded.");

@@ -6,7 +6,7 @@ import { CHOICE_FIRST, OFFER_WORDS } from "../../src/lib/funding/offers";
 import { MATCH_WORDS, PACKAGE_WORDS, SUBMISSION_STATUS_WORDS } from "../../src/lib/funding/submissions";
 import { LINK_COPY } from "../../src/lib/funding/templates";
 import { localDate } from "../../src/lib/time";
-import { axe, type Credentials, deleteE2eAuthorizations, expand, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openMoveForm, PDF } from "./helpers";
+import { axe, type Credentials, deleteE2eAuthorizations, expand, headerPanel, hydrated, localQuery, loginWithMfa, menuAction, openMoveForm, PDF, openMarkFunded } from "./helpers";
 import {
   assignClients, createClientAsAdmin, createPackClient, deleteClientsNamed, deleteUserByEmail, publishAuthorizationTexts, seedDeal,
   seedFundingLenders, signedUp, stateExampleSoftPull, SUBMISSION_TEXTS, waitPastPeriodBoundary,
@@ -271,7 +271,7 @@ test.describe.serial("Funding HQ", () => {
     await moveTo(page, "Closing");
     await upload(page, "Documents", "Funding confirmation", "Funded wire.pdf");
     page = await dealPage();
-    const mark = await expand(page, MONEY_WORDS.markFunded);
+    const mark = await openMarkFunded(page);
     await expect(mark.getByLabel(MONEY_WORDS.lender)).toHaveValue(String(lenderId));
     await expect(mark.getByLabel(MONEY_WORDS.fundedOn)).toHaveValue(today);
     await mark.getByLabel(MONEY_WORDS.funded, { exact: true }).fill("50,000");

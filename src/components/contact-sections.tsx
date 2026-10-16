@@ -30,16 +30,31 @@ export function Section({ id, title, action, children }: { id: string; title: st
 }
 
 // The label column is 8.5 rem, so labels such as "Equipment install year" take at most two lines (audit: they wrapped at 100 px).
-export function Details({ items }: { items: [label: string, value: ReactNode][] }) {
+// `wide` (custom fields, Task 98-3e): a 12 rem column for pack labels, and a label's closing words in brackets on a smaller line under it
+// ("State" over "business: principal place of business; …"), so no label runs down seven lines.
+export function Details({ items, wide = false }: { items: [label: string, value: ReactNode][]; wide?: boolean }) {
   return (
-    <dl className="grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-4 gap-y-3 text-sm max-md:grid-cols-[7rem_minmax(0,1fr)]">
+    <dl className={`grid gap-x-4 gap-y-3 text-sm max-md:grid-cols-[7rem_minmax(0,1fr)] ${wide ? "grid-cols-[12rem_minmax(0,1fr)]" : "grid-cols-[8.5rem_minmax(0,1fr)]"}`}>
       {items.map(([label, value]) => (
         <div key={label} className="contents">
-          <dt className="text-muted-foreground break-words">{label}</dt>
+          <dt className="text-muted-foreground break-words">{wide ? <LabelWords label={label} /> : label}</dt>
           <dd className="min-w-0 break-words">{value || "Not set"}</dd>
         </div>
       ))}
     </dl>
+  );
+}
+
+// "State (business: principal place of business; personal: where the person lives)": the words before the brackets, then the bracketed
+// note on a small line of its own. A short bracket ("Monthly revenue (client-stated)") stays in the label.
+function LabelWords({ label }: { label: string }) {
+  const match = /^(.+?) \((.{25,})\)$/.exec(label);
+  if (!match) return label;
+  return (
+    <>
+      {match[1]}{" "}
+      <span className="block text-xs leading-4">{match[2]}</span>
+    </>
   );
 }
 
@@ -61,7 +76,7 @@ export function CustomFields({ defs, values }: { defs: FieldDef[]; values: Recor
   const empty = defs.filter(isEmpty);
   return (
     <div className="flex flex-col gap-3">
-      {filled.length > 0 && <Details items={filled.map((def) => [def.label, fieldValue(def, values[def.key])])} />}
+      {filled.length > 0 && <Details wide items={filled.map((def) => [def.label, fieldValue(def, values[def.key])])} />}
       {empty.length > 0 && <EmptyFields labels={empty.map((def) => def.label)} />}
     </div>
   );

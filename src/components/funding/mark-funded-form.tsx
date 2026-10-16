@@ -2,7 +2,6 @@
 
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
-import { Collapsible } from "@/components/collapsible";
 import { FocusedError } from "@/components/focused-error";
 import { SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -15,7 +14,8 @@ import { markFundedWords, MONEY_WORDS } from "@/lib/funding/money";
 // submissions have none accepted gets the sentence instead of the form (FR46b, FR47). The result line stays on the page after the deal
 // moves to Funded and the form goes. A holder of the money power also gets the client fee, in percent, prefilled from the client's default
 // (`fee`, Task 36, FR59); anyone else gets no field, and the database uses the default. Without the lender hub (`lenders` null, ruling
-// PL16) there is no lender field: the deal is marked funded with its figures and fee line, and no commission is kept.
+// PL16) there is no lender field: the deal is marked funded with its figures and fee line, and no commission is kept. Task 98-3e: it is the
+// deal page header's "Mark funded" panel (the deal's primary action), so the form is shown as it is; the waiting sentence is the page's.
 export function MarkFundedForm({ opportunityId, state, lenders, preselected, today, fee = null }: {
   opportunityId: number;
   state: "form" | "waiting" | "hidden";
@@ -55,9 +55,7 @@ export function MarkFundedForm({ opportunityId, state, lenders, preselected, tod
 
   return (
     <div className="flex flex-col gap-2">
-      {state === "waiting" && <p className="text-sm">{MONEY_WORDS.waitAccepted}</p>}
       {state === "form" && (
-        <Collapsible flat title={MONEY_WORDS.markFunded}>
           <form ref={formRef} method="post" onSubmit={onSubmit} noValidate className="flex flex-col gap-3">
             <p className="text-sm">{MONEY_WORDS.markHint}</p>
             <div className="grid gap-3 sm:grid-cols-2">
@@ -85,7 +83,6 @@ export function MarkFundedForm({ opportunityId, state, lenders, preselected, tod
               </Button>
             </div>
           </form>
-        </Collapsible>
       )}
       <p ref={doneRef} role="status" tabIndex={-1} className="min-h-5 text-sm">
         {done}

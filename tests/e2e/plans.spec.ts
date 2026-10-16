@@ -5,7 +5,7 @@ import { MONEY_WORDS } from "../../src/lib/funding/money";
 import { OFFER_HELP } from "../../src/lib/proposals/offer";
 import { addDays, localDate } from "../../src/lib/time";
 import { draft, live, offer, roiPack } from "../fixtures/proposal";
-import { axe, type Credentials, expand, fillNewClient, hydrated, loginWithMfa, script } from "./helpers";
+import { axe, type Credentials, fillNewClient, hydrated, loginWithMfa, openMarkFunded, script } from "./helpers";
 import {
   addLocation,
   addMemberToAgency,
@@ -718,7 +718,7 @@ test.describe.serial("plans and entitlements", () => {
     await loginWithMfa(page, owner);
     await page.goto(`/clients/${lenderClient}/opportunities/${dealId}`);
     await hydrated(page);
-    const form = await expand(page, MONEY_WORDS.markFunded);
+    const form = await openMarkFunded(page);
     await expect(form.getByLabel(MONEY_WORDS.lender)).toHaveCount(0); // no lender, so no commission
     await expect(form.getByLabel(MONEY_WORDS.feeInput)).toHaveValue("10"); // the client's fee starts from its default
     await form.getByLabel(MONEY_WORDS.funded, { exact: true }).fill("40,000");

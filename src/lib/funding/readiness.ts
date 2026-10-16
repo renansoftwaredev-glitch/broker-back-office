@@ -33,6 +33,7 @@ export const READINESS_WORDS = {
   stale: "Needs refresh",
   shown: "Shown without pass or fail",
   update: "Update the checklist inputs",
+  updateShort: "Update the inputs",
   updateHint: "Fill in only what you checked. Blank fields keep their saved value. Each value you enter is dated with the date below; a report review is dated by its own date.",
   clear: "Clear the saved value",
   asOf: "As of",
@@ -58,7 +59,14 @@ export type ReadinessFacts = {
   monthlyDebtCents: number | null;
 };
 
-export type Lane = { ready: number; total: number; blockers: string[]; notYet: string[]; shown: { label: string; value: string }[]; stale: string[] };
+// `blockedBy`: the checklist item of each blocker, in the same order (Task 98-3e: the card offers where to fix it).
+export type Lane = { ready: number; total: number; blockers: string[]; blockedBy: string[]; notYet: string[]; shown: { label: string; value: string }[]; stale: string[] };
+
+// The items the checklist's own inputs decide (the card's "Update the checklist inputs" form); the others read the file's facts.
+export const INPUT_ITEMS: readonly string[] = [
+  "Total utilization", "Highest card utilization", "Open late or collection items", "Report reviewed and errors disputed", "Business entity, EIN and bank account",
+  "Address and phone consistent", "D-U-N-S number", "Payments past terms",
+];
 
 // "Personal: 3 of 8 ready"
 export const laneText = (name: string, lane: Lane) => `${name}: ${lane.ready} of ${lane.total} ready`;
@@ -78,7 +86,7 @@ export function readiness(
   settings: { minVerified: number; refreshDays: number } = { minVerified: TIER2_MIN_VERIFIED, refreshDays: READINESS_REFRESH_DAYS },
 ): { label: string; personal: Lane; business: Lane } {
   const isStale = (input: Dated<unknown>) => daysBetween(input.as_of, today) > settings.refreshDays;
-  const lane = (): Lane => ({ ready: 0, total: 0, blockers: [], notYet: [], shown: [], stale: [] });
+  const lane = (): Lane => ({ ready: 0, total: 0, blockers: [], blockedBy: [], notYet: [], shown: [], stale: [] });
 
   // One checklist item. Its dated inputs come first: one not entered yet is not judged, and one older than the refresh age needs a
   // refresh; neither counts as ready. Only then does the rule decide (it reads the inputs it named).
@@ -90,6 +98,7 @@ export function readiness(
       const verdict = rule();
       if (verdict.kind === "ready") into.ready += 1;
       else into[verdict.kind].push(verdict.text);
+      if (verdict.kind === "blockers") into.blockedBy.push(name);
     }
   }
   // An input with no sourced cutoff: its value and date, never a pass or fail.

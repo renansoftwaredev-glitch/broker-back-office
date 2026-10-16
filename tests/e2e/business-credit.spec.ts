@@ -139,9 +139,13 @@ test.describe.serial("business credit tradelines", () => {
     const card = page.getByRole("region", { name: "Readiness checklist" });
     await expect(card.locator("p").first()).toHaveText(label); // the label first
     const items = (lane: string, list: string) => card.getByRole("region", { name: lane }).getByRole("list", { name: list }).getByRole("listitem");
-    await expect(items("Personal: 0 of 8 ready", "Blockers")).toHaveText(["No soft-pull authorization on file"]);
+    // Task 98-3e: each blocker is a row with where to fix it; its words are the blocker's own
+    const blockers = (lane: string) => items(lane, "Blockers").locator('[data-slot="blocker"]');
+    await expect(blockers("Personal: 0 of 8 ready")).toHaveText(["No soft-pull authorization on file"]);
+    await expect(items("Personal: 0 of 8 ready", "Blockers").getByRole("link", { name: "Request documents" })).toHaveAttribute("href", "#documents");
+    await expect(items("Business: 0 of 6 ready", "Blockers").getByRole("link", { name: "Open tradelines" })).toHaveAttribute("href", "#tradelines");
     await expect(items("Personal: 0 of 8 ready", "Not judged yet")).toContainText(["Total utilization: not entered yet", "Debt-to-income: needs a chosen lender"]);
-    await expect(items("Business: 0 of 6 ready", "Blockers")).toHaveText(["1 verified tradeline, 2 needed", "No business bureau score on file yet"]);
+    await expect(blockers("Business: 0 of 6 ready")).toHaveText(["1 verified tradeline, 2 needed", "No business bureau score on file yet"]);
 
     const form = await expand(page, "Update the checklist inputs");
     await form.getByLabel("Total utilization (%)").fill("150");
@@ -156,7 +160,7 @@ test.describe.serial("business credit tradelines", () => {
     await form.getByRole("button", { name: "Save inputs" }).click();
     await expect(form.getByText("Enter the score as a whole number")).toBeVisible();
     await expect(form.getByLabel("Score", { exact: true })).toBeFocused();
-    await expect(items("Personal: 0 of 8 ready", "Blockers")).toHaveText(["No soft-pull authorization on file"]);
+    await expect(blockers("Personal: 0 of 8 ready")).toHaveText(["No soft-pull authorization on file"]);
 
     await form.getByLabel("Score", { exact: true }).fill("712");
     await form.getByLabel("Business entity formed").selectOption({ label: "Yes" });
@@ -166,12 +170,12 @@ test.describe.serial("business credit tradelines", () => {
     await form.getByRole("button", { name: "Save inputs" }).click();
     await expect(form.getByRole("status")).toHaveText("Saved the readiness inputs.");
     const asOf = String.raw`\(as of [A-Z][a-z]{2} \d{1,2}, \d{4}\)$`;
-    await expect(items("Personal: 0 of 8 ready", "Blockers")).toHaveText(["Total utilization is 31%, above 30%", "No soft-pull authorization on file"]);
+    await expect(blockers("Personal: 0 of 8 ready")).toHaveText(["Total utilization is 31%, above 30%", "No soft-pull authorization on file"]);
     await expect(items("Personal: 0 of 8 ready", "Shown without pass or fail")).toHaveText([
       new RegExp(`^Hard inquiries in the last 12 months: 2 ${asOf}`),
       new RegExp(`^Score on file: 712, Experian, FICO 8 ${asOf}`),
     ]);
-    await expect(items("Business: 1 of 6 ready", "Blockers")).toHaveText(["1 verified tradeline, 2 needed", "No business bureau score on file yet"]);
+    await expect(blockers("Business: 1 of 6 ready")).toHaveText(["1 verified tradeline, 2 needed", "No business bureau score on file yet"]);
     await expect(card).not.toContainText(/out of 100|\/100|percent/i);
     await axe(page);
 

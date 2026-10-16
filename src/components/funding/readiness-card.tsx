@@ -1,14 +1,19 @@
 "use client";
 
+import { CircleDashed, RefreshCw, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useState } from "react";
+import { AppLink } from "@/components/app-link";
 import { Collapsible } from "@/components/collapsible";
 import { FormError, SelectField, TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { useSubmit } from "@/components/use-submit";
 import { saveReadinessInputs } from "@/lib/actions/readiness";
 import { dayWords } from "@/lib/format";
-import { type Dated, type Lane, laneText, READINESS_LABEL, READINESS_WORDS as W, type ReadinessInputs, type ReadinessLane } from "@/lib/funding/readiness";
+import { type Dated, INPUT_ITEMS, type Lane, laneText, READINESS_LABEL, READINESS_WORDS as W, type ReadinessInputs, type ReadinessLane } from "@/lib/funding/readiness";
+
+/** Where a blocker the inputs do not hold is fixed on the page that shows the card ("Documents for the lender" → the deal's Documents). */
+export type ReadinessFixes = Record<string, { label: string; href: string }>;
 
 type Result = { personal: Lane; business: Lane };
 type Personal = NonNullable<ReadinessInputs["personal"]>;
@@ -58,58 +63,111 @@ function valueOf(kind: Kind, text: string): unknown {
   return kind === "percent" ? n / 100 : n;
 }
 
-// The funding-readiness checklist of one contact (Funding Task 15, spec §8): the label first, then each lane as "N of M ready" with its
-// blockers, the inputs not judged yet, the ones that need a refresh and the ones shown without a pass or fail. Counts and words only.
+// The funding-readiness checklist of one contact (Funding Task 15, spec §8): the label first, then each lane as "N of M ready" with a bar
+// that shows the same count (Task 98-3e), its blockers as rows with where to fix each one (the inputs below, or `fixes` on the page), the
+// inputs not judged yet, the ones that need a refresh and the ones shown without a pass or fail. Counts and words only, never a score.
 // `lanes` picks the lanes shown, and the inputs asked for: a business funding deal shows the business lane only (Task 36).
-export function ReadinessCard({ clientId, contactId, today, result, inputs, lanes = ["personal", "business"] }: {
+export function ReadinessCard({ clientId, contactId, today, result, inputs, lanes = ["personal", "business"], fixes = {} }: {
   clientId: number;
   contactId: number;
   today: string;
   result: Result;
   inputs: ReadinessInputs;
   lanes?: readonly ReadinessLane[];
+  fixes?: ReadinessFixes;
 }) {
   const p = `readiness-${contactId}`;
+  // a blocker the inputs hold opens the inputs form and puts focus in its first field
+  const openInputs = () => {
+    const details = document.getElementById(`${p}-inputs`)?.querySelector("details");
+    if (!details) return;
+    details.open = true;
+    details.querySelector<HTMLElement>("input:not([type=hidden]), select")?.focus();
+  };
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm">{READINESS_LABEL}</p>
-      {lanes.includes("personal") && <LaneView id={`${p}-personal`} name="Personal" lane={result.personal} />}
-      {lanes.includes("business") && <LaneView id={`${p}-business`} name="Business" lane={result.business} />}
-      <Collapsible flat title={W.update}>
-        <ReadinessForm clientId={clientId} contactId={contactId} today={today} inputs={inputs} lanes={lanes} />
-      </Collapsible>
+      {lanes.includes("personal") && <LaneView id={`${p}-personal`} name="Personal" lane={result.personal} fixes={fixes} openInputs={openInputs} />}
+      {lanes.includes("business") && <LaneView id={`${p}-business`} name="Business" lane={result.business} fixes={fixes} openInputs={openInputs} />}
+      <div id={`${p}-inputs`}>
+        <Collapsible flat title={W.update}>
+          <ReadinessForm clientId={clientId} contactId={contactId} today={today} inputs={inputs} lanes={lanes} />
+        </Collapsible>
+      </div>
     </div>
   );
 }
 
-function LaneView({ id, name, lane }: { id: string; name: string; lane: Lane }) {
-  const lists: [string, string, string[]][] = [
-    ["blockers", W.blockers, lane.blockers],
-    ["not-yet", W.notYet, lane.notYet],
-    ["stale", W.stale, lane.stale],
-    ["shown", W.shown, lane.shown.map((s) => `${s.label}: ${s.value}`)],
+const ROW = "flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-3 py-2";
+
+function LaneView({ id, name, lane, fixes, openInputs }: { id: string; name: string; lane: Lane; fixes: ReadinessFixes; openInputs: () => void }) {
+  const others: [string, string, string[], typeof CircleDashed][] = [
+    ["not-yet", W.notYet, lane.notYet, CircleDashed],
+    ["stale", W.stale, lane.stale, RefreshCw],
   ];
+  const fix = (item: string) => {
+    if (INPUT_ITEMS.includes(item))
+      return (
+        <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={openInputs}>
+          {W.updateShort}
+        </Button>
+      );
+    const to = fixes[item];
+    return to ? <AppLink href={to.href} className="text-sm whitespace-nowrap">{to.label}</AppLink> : null;
+  };
+  const share = lane.total === 0 ? 0 : lane.ready / lane.total;
   return (
-    <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-2">
-      <h3 id={`${id}-heading`} className="font-medium">
-        {laneText(name, lane)}
-      </h3>
-      {lists
+    <section aria-labelledby={`${id}-heading`} className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-1.5">
+        <h3 id={`${id}-heading`} className="font-semibold">
+          {laneText(name, lane)}
+        </h3>
+        {/* the heading says the count in words; the bar shows the same count */}
+        <div aria-hidden="true" className="h-1.5 overflow-hidden rounded-full bg-secondary">
+          <div className="h-full rounded-full bg-success" style={{ width: `${Math.round(share * 100)}%` }} />
+        </div>
+      </div>
+      {lane.blockers.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <h4 id={`${id}-blockers`} className="text-sm font-medium">{W.blockers}</h4>
+          <ul aria-labelledby={`${id}-blockers`} className="divide-y rounded-md border text-sm">
+            {lane.blockers.map((text, i) => (
+              <li key={text} className={ROW}>
+                <span className="flex min-w-0 items-start gap-2 break-words">
+                  <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-destructive" />
+                  <span data-slot="blocker">{text}</span>
+                </span>
+                {fix(lane.blockedBy[i] ?? "")}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {others
         .filter(([, , items]) => items.length > 0)
-        .map(([key, title, items]) => (
+        .map(([key, title, items, Icon]) => (
           <div key={key} className="flex flex-col gap-1">
-            <h4 id={`${id}-${key}`} className="text-sm font-medium">
-              {title}
-            </h4>
-            <ul aria-labelledby={`${id}-${key}`} className="flex list-disc flex-col gap-0.5 pl-5 text-sm">
+            <h4 id={`${id}-${key}`} className="text-sm font-medium">{title}</h4>
+            <ul aria-labelledby={`${id}-${key}`} className="flex flex-col gap-1 text-sm">
               {items.map((item) => (
-                <li key={item} className="break-words">
+                <li key={item} className="flex items-start gap-2 break-words text-muted-foreground">
+                  <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
                   {item}
                 </li>
               ))}
             </ul>
           </div>
         ))}
+      {lane.shown.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <h4 id={`${id}-shown`} className="text-sm font-medium">{W.shown}</h4>
+          <ul aria-labelledby={`${id}-shown`} className="flex list-disc flex-col gap-0.5 pl-5 text-sm">
+            {lane.shown.map((s) => (
+              <li key={s.label} className="break-words">{`${s.label}: ${s.value}`}</li>
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }

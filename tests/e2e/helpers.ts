@@ -162,6 +162,14 @@ export async function headerPanel(page: Page, title: string): Promise<Locator> {
   return panel;
 }
 
+// Task 98-3e: a lender deal's "Mark funded" is the page header's primary; its form opens in the header's panel. Opens it unless it is open.
+export async function openMarkFunded(page: Page): Promise<Locator> {
+  const panel = page.getByRole("region", { name: "Mark funded", exact: true });
+  if (!(await panel.isVisible())) await page.getByRole("button", { name: "Mark funded", exact: true }).click();
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
 // The disclosure with this summary, opened. Forms in the settings screens start closed; their summaries are unique on a page.
 export async function expand(page: Page, title: string): Promise<Locator> {
   const escaped = title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

@@ -1,3 +1,4 @@
+import { Banknote } from "lucide-react";
 import { notFound } from "next/navigation";
 import { AppLink } from "@/components/app-link";
 import { MoveNextButton } from "@/components/move-next-button";
@@ -33,7 +34,7 @@ import { type AuthKind, givenGrants, isFundingPack } from "@/lib/funding/authori
 import { dealFacts, submissionLenderIds } from "@/lib/funding/deal-facts";
 import { programHref } from "@/lib/funding/lenders";
 import { matchLenders } from "@/lib/funding/match";
-import { feePercent, markFundedState } from "@/lib/funding/money";
+import { feePercent, markFundedState, MONEY_WORDS } from "@/lib/funding/money";
 import { DEFAULT_FEE_BP } from "@/lib/funding/thresholds";
 import { clocks, comparisonOffers, declineWords, NO_DISCLOSURE_WORDS, stipDeletable } from "@/lib/funding/offers";
 import { READINESS_WORDS, readinessLanes } from "@/lib/funding/readiness";
@@ -299,7 +300,9 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
   // Task 98-2c: the next stage the primary button moves the deal to in one press: the stage right after its own, and only when that is an
   // open stage (98-2 review I-3). Winning or losing a deal closes it and starts its workflows (a review request goes out), so it is always
   // a choice under ⋮ "Move to another stage", never one press of the pinned button; on a funding pipeline Mark funded stays the way to
-  // Funded (CR024).
+  // Funded (CR024). Task 98-3e: on a lender deal Mark funded is the one primary action (at the marking stage, it opens its form under the
+  // header); the next-stage move is an outline button there. The Mark funded panel stays while the page shows it, so its result line
+  // outlives the move to Funded.
   const at = stages.findIndex((s) => s.id === deal.stage_id);
   const after = stages[at + 1];
   const next = stage?.kind === "open" && after?.kind === "open" ? after : null;
@@ -327,8 +330,20 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
             {client.pack_key === "funding" && <ReferredBy clientId={clientId} opportunityId={deal.id} />}
           </span>
         }
-        extra={next && <MoveNextButton id={id} next={{ id: next.id, name: next.name }} />}
+        extra={next && <MoveNextButton id={id} next={{ id: next.id, name: next.name }} primary={!lenderDeal} />}
+        primary={lenderDeal && mark.state === "form" ? "funded" : undefined}
         panels={[
+          ...(lenderDeal
+            ? [
+                {
+                  key: "funded",
+                  label: MONEY_WORDS.markFunded,
+                  title: MONEY_WORDS.markFunded,
+                  icon: <Banknote aria-hidden="true" />,
+                  content: <MarkFundedForm opportunityId={id} state={mark.state} lenders={lenderHub ? mark.lenders : null} preselected={mark.preselected} today={today} fee={feeDefault} />,
+                },
+              ]
+            : []),
           {
             key: "move",
             label: "Move to another stage",
@@ -359,9 +374,7 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
                 ["Added", when(deal.created_at)],
               ]}
             />
-            {lenderDeal && (
-              <MarkFundedForm opportunityId={id} state={mark.state} lenders={lenderHub ? mark.lenders : null} preselected={mark.preselected} today={today} fee={feeDefault} />
-            )}
+            {lenderDeal && mark.state === "waiting" && <p className="text-sm">{MONEY_WORDS.waitAccepted}</p>}
           </Section>
 
           <Section id="signing" title="Documents for signature">
@@ -399,7 +412,18 @@ export default async function OpportunityPage({ params }: PageProps<"/clients/[c
 
           {readinessContact !== null && readinessCard && (
             <Section id="readiness" title={READINESS_WORDS.title}>
-              <ReadinessCard clientId={clientId} contactId={readinessContact} lanes={lanes ?? undefined} {...readinessCard} />
+              <ReadinessCard
+                clientId={clientId}
+                contactId={readinessContact}
+                lanes={lanes ?? undefined}
+                // where a blocker that the checklist's own inputs do not hold is fixed on this page (Task 98-3e)
+                fixes={{
+                  ...(vault && link ? { "Documents for the lender": { label: "Open documents", href: "#documents" }, "Soft-pull authorization": { label: "Request documents", href: "#documents" } } : {}),
+                  ...(businessCredit ? { "Verified tradelines": { label: "Open tradelines", href: "#tradelines" } } : {}),
+                  ...(dealLenders ? { "Debt-to-income": { label: "Open lenders", href: "#lenders" }, "Minimum income": { label: "Open lenders", href: "#lenders" } } : {}),
+                }}
+                {...readinessCard}
+              />
             </Section>
           )}
 

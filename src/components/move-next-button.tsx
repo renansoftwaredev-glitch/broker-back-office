@@ -10,7 +10,8 @@ import { moveOpportunity } from "@/lib/actions/opportunities";
 
 // The deal page's primary action (Task 98-2c): move the deal to the next stage of its pipeline in one press, the same move the board and
 // "Move to another stage" make. What happened is said in the status line; on a phone the button is pinned to the bottom of the screen.
-export function MoveNextButton({ id, next }: { id: number; next: { id: number; name: string } }) {
+// `primary` false (a lender deal, Task 98-3e: Mark funded is its primary): an outline button, not pinned.
+export function MoveNextButton({ id, next, primary = true }: { id: number; next: { id: number; name: string }; primary?: boolean }) {
   const router = useRouter();
   const { busy, error, submit } = useSubmit();
   const [moved, setMoved] = useState("");
@@ -28,10 +29,10 @@ export function MoveNextButton({ id, next }: { id: number; next: { id: number; n
     <div className="flex flex-col items-end gap-1 max-md:items-start">
       <Button
         type="button"
+        variant={primary ? "default" : "outline"}
         disabled={busy}
         onClick={onClick}
-        data-pinned-bar
-        className="max-w-full max-md:fixed max-md:inset-x-4 max-md:bottom-4 max-md:z-20 max-md:h-12 max-md:shadow-md"
+        {...(primary ? { "data-pinned-bar": true, className: "max-w-full max-md:fixed max-md:inset-x-4 max-md:bottom-4 max-md:z-20 max-md:h-12 max-md:shadow-md" } : { className: "max-w-full" })}
       >
         <ArrowRight aria-hidden="true" />
         <span className="truncate">Move to {next.name}</span>

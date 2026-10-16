@@ -225,7 +225,7 @@ test("the result is counts and words, never a number out of 100", () => {
   expect(full).not.toMatch(/"score":\s*\d|percent|out of 100|\/100/i);
   const result = readiness(allReady, readyFacts, TODAY);
   expect(Object.keys(result).sort()).toEqual(["business", "label", "personal"]);
-  expect(Object.keys(result.personal).sort()).toEqual(["blockers", "notYet", "ready", "shown", "stale", "total"]);
+  expect(Object.keys(result.personal).sort()).toEqual(["blockedBy", "blockers", "notYet", "ready", "shown", "stale", "total"]);
 });
 
 test("every word the card shows passes the claims check", () => {
@@ -424,4 +424,27 @@ describe("readiness on the deal page", () => {
     expect(html).toContain(laneText("Business", result.business));
     expect(html).toContain(">Personal</legend>");
   });
+});
+
+// Task 98-3e: each blocker carries its checklist item, so the card offers where to fix it: the inputs form for an item the inputs hold,
+// the page's own place (`fixes`) for one that reads the file's facts; the lane's count is drawn as a bar beside its words.
+test("blockers name their item; the card offers Update the inputs or the page's fix, and draws the count as a bar", () => {
+  const result = readiness(
+    { ...allReady, personal: { ...allReady.personal, total_utilization: now(0.31) } },
+    { ...readyFacts, softPullAuthorized: false, verifiedTradelines: 0 },
+    TODAY,
+  );
+  expect(result.personal.blockedBy).toEqual(["Total utilization", "Soft-pull authorization"]);
+  expect(result.business.blockedBy).toEqual(["Verified tradelines"]);
+  expect(result.personal.blockers).toHaveLength(result.personal.blockedBy.length);
+  const html = renderToStaticMarkup(
+    createElement(ReadinessCard, {
+      clientId: 1, contactId: 2, today: TODAY, result, inputs: allReady,
+      fixes: { "Soft-pull authorization": { label: "Request documents", href: "#documents" } },
+    }),
+  );
+  expect(html).toContain(">Update the inputs</button>");
+  expect(html).toMatch(/<a [^>]*href="#documents"[^>]*>Request documents<\/a>/);
+  expect(html).toContain('style="width:75%"'); // Personal: 6 of 8 ready
+  expect(claimProblems(html.replace(/<[^>]+>/g, " "))).toEqual([]);
 });
