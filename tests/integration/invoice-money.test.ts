@@ -253,6 +253,29 @@ test("a late fee becomes a draft invoice on its invoice's contact, once; owners 
 
 });
 
+// Task 92-5 (C88, 34b review M-4): the hourly job drafts a late fee on the default provider even when it is not connected; sending it then
+// says which provider and what to do.
+test("a late fee drafted on a default provider that is not connected says why when it is sent", async () => {
+  const c = await client("Late on Stripe");
+  const ana = await contact(c);
+  as(owner);
+  expect(await saveLateFeePolicy({ client_id: c, kind: "flat", value: "25", grace_days: "0", every_days: "", max_count: "", cap: "" })).toEqual({ ok: true, data: { id: c } });
+  // Stripe was the default; its connection is gone
+  ok(await admin.from("payment_settings").update({ default_provider: "stripe" }).eq("client_id", c).select("client_id"), "make Stripe the default");
+  const parent = ok(
+    await admin.from("invoices").insert({ client_id: c, contact_id: ana, provider: "manual", status: "open", total_cents: 10_000, description: "Old job", due_on: addDays(today(), -3) }).select("id").single(),
+    "an overdue invoice",
+  );
+  superuserQuery(`update public.invoices set sent_at = now() where id = ${parent.id} returning id`);
+  superuserQuery("select private.invoice_late_fees() as n");
+  const fee = ok(await admin.from("invoices").select("id, provider, status").eq("parent_invoice_id", parent.id).single(), "read the late fee");
+  expect(fee).toMatchObject({ provider: "stripe", status: "draft" });
+  expect(await sendInvoice({ invoice_id: fee.id, channel: "email", request_id: randomUUID() })).toEqual({
+    ok: false,
+    error: "Stripe, this client's default payment provider, is not connected, so nothing can be made or sent through it. Connect it on the Connections page, or choose another default in Settings → Payments.",
+  });
+});
+
 test("{{invoice.link}} gives a Manual invoice's reminder the invoice's own page, and the stored copy masks it", async () => {
   const c = await client("Invoice link");
   const ana = await contact(c);

@@ -76,6 +76,17 @@ async function defaultProvider(db: Db, pack: string | null): Promise<Provider | 
   }
 }
 
+// Why the client's default provider cannot be used, in words (Task 92-5, C88: the hourly job drafts a late fee on the default provider even
+// when it is not connected, so sending it names the provider and what to do).
+async function notConnected(db: Db, pack: string | null): Promise<string> {
+  const { data } = await db.select("payment_settings", "default_provider").maybeSingle();
+  const key = (data as { default_provider: string } | null)?.default_provider ?? "manual";
+  if (!isPaymentProvider(key) || key === "manual") return NOT_CONNECTED;
+  if (key === "stripe" && isStatusOnly(pack)) return `${CODE_MESSAGES.PY001} Choose another default in Settings → Payments.`;
+  if (!paymentProvider(key)) return `${PROVIDER_NAMES[key]} cannot be used here yet. Choose another default in Settings → Payments.`;
+  return `${PROVIDER_NAMES[key]}, this client's default payment provider, is not connected, so nothing can be made or sent through it. Connect it on the Connections page, or choose another default in Settings → Payments.`;
+}
+
 // The invoice as the member's own session reads it: row-level security applies the money rule (EN10), so one the member may not see is
 // "not found".
 const INVOICE_COLUMNS =
@@ -162,7 +173,7 @@ export async function createInvoice(input: {
     const defaults = await invoiceDefaults(supabase, data.client_id);
     const db = scopedDb(createAdminSupabase(), data.client_id);
     const provider = await defaultProvider(db, client.pack_key);
-    if (!provider) throw fail(NOT_CONNECTED); // fail closed: never Manual in a provider's place
+    if (!provider) throw fail(await notConnected(db, client.pack_key)); // fail closed: never Manual in a provider's place
     const { data: row, error } = await db
       .insert("invoices", {
         contact_id: data.contact_id,
@@ -519,7 +530,7 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
       }
     } else {
       const provider = await defaultProvider(db, client.pack_key);
-      if (!provider) throw fail(NOT_CONNECTED); // fail closed: never Manual in a provider's place
+      if (!provider) throw fail(await notConnected(db, client.pack_key)); // fail closed: never Manual in a provider's place
       const { data: row, error } = await db
         .insert("invoices", {
           ...money.columns,
@@ -647,7 +658,7 @@ export async function copyInvoice(input: { invoice_id: number }): Promise<Action
     const defaults = await invoiceDefaults(supabase, invoice.client_id);
     const db = scopedDb(createAdminSupabase(), invoice.client_id);
     const provider = await defaultProvider(db, client.pack_key);
-    if (!provider) throw fail(NOT_CONNECTED);
+    if (!provider) throw fail(await notConnected(db, client.pack_key));
     // Task 34b: the lines, discount and taxes go with it; a coupon does not (it is used again only when typed again)
     const money =
       invoice.lines.length > 0
@@ -791,7 +802,8 @@ export async function sendInvoice(input: { invoice_id: number; channel: "sms" | 
     const toHost = invoice.status === "draft" && !invoice.provider_invoice_id;
     const provider = toHost ? await defaultProvider(db, client.pack_key) : null;
     if (toHost) {
-      if (!provider || (provider.key !== "manual" && !provider.createInvoice)) throw fail(NOT_CONNECTED);
+      if (!provider) throw fail(await notConnected(db, client.pack_key));
+      if (provider.key !== "manual" && !provider.createInvoice) throw fail(NOT_CONNECTED);
       if (invoice.provider_tried_at && provider.key !== invoice.provider)
         throw fail(`This draft was started on ${PROVIDER_NAMES[invoice.provider as keyof typeof PROVIDER_NAMES] ?? "another provider"}. Remove it and make a new one.`);
     }
@@ -1079,7 +1091,8 @@ export async function invoiceFee(input: { fee_id: number; due_on?: string }): Pr
     if (!fee) throw fail("Fee line not found.");
     const pack = await clientPack(supabase, fee.client_id);
     if (pack === "credit-repair") throw fail(CREDIT_REPAIR_HOLD);
-    if (!(await defaultProvider(scopedDb(createAdminSupabase(), fee.client_id), pack))) throw fail(NOT_CONNECTED);
+    const feeDb = scopedDb(createAdminSupabase(), fee.client_id);
+    if (!(await defaultProvider(feeDb, pack))) throw fail(await notConnected(feeDb, pack));
     const { data: id, error } = await supabase.rpc("fee_invoice", { p_fee_id: data.fee_id, p_due_on: (data.due_on ?? null) as string });
     if (error?.code === "22023") throw fail(feeWords(error.message));
     if (error) throw dbFailure(error, "invoice the fee");
@@ -1142,7 +1155,7 @@ export async function requestPayment(input: {
     const db = scopedDb(createAdminSupabase(), to.clientId);
     const provider = await defaultProvider(db, pack);
     if (provider?.key === "manual") throw fail(NO_LINKS);
-    if (!provider) throw fail(NOT_CONNECTED);
+    if (!provider) throw fail(await notConnected(db, pack));
     const text =
       data.channel === "sms"
         ? `{{business.name}}: ${data.description}, {{event.amount}}. Pay here: {{invoice.pay_link}}`
