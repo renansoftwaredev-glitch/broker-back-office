@@ -553,10 +553,22 @@ export async function saveInvoiceDraft(input: InvoiceDraftInput): Promise<Action
       } catch {
         console.error("invoice: coupon not used", { code: "UNREACHABLE", clientId: data.client_id });
       }
+      // Task 92-5 (C91): an answer lost after the use was recorded: the use is found, so the coupon goes on (a failed read leaves it off;
+      // saving again finds it then)
+      if (!used) {
+        const { data: use } = await db.select("coupon_redemptions", "id").eq("invoice_id", id).eq("coupon_id", coupon.id).maybeSingle();
+        used = !!use;
+      }
       if (used) {
         money = moneyColumns(lines, data.discount, coupon, rates, data.tax_inclusive);
-        const { error } = await db.update("invoices", money.columns).eq("id", id).eq("status", "draft");
+        const { data: rows, error } = await db.update("invoices", money.columns).eq("id", id).eq("status", "draft").is("provider_tried_at", null).select("id");
         if (error) throw dbFailure(error, "put the coupon on the invoice");
+        if (!rows?.length) {
+          // sent (or started at the provider) meanwhile from another tab, at the total without the coupon: its use is freed
+          const { error: freeError } = await db.delete("coupon_redemptions").eq("invoice_id", id).eq("coupon_id", coupon.id);
+          if (freeError) throw dbFailure(freeError, "take off the coupon");
+          throw fail("This invoice changed meanwhile. Reload the page and try again.");
+        }
       } else couponDropped = true;
     }
     return { ok: true, data: { id, number, total_cents: money.totals.total, couponDropped } };
