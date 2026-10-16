@@ -487,6 +487,18 @@
           ],
           "else": []
         },
+        {
+          "id": "n_partpay1",
+          "type": "if_else",
+          "branches": [
+            {
+              "label": "A part payment",
+              "when": {"any": [{"all": [{"field": "invoice.part_payment", "op": "eq", "value": "true"}]}]},
+              "nodes": [{"id": "n_partpay1x", "type": "exit"}]
+            }
+          ],
+          "else": []
+        },
         {"id": "n_onerun01", "type": "action", "kind": "workflow.remove", "params": {"from": "other_runs"}},
         {"id": "n_tagged01", "type": "action", "kind": "add_tag", "params": {"tag": "review_requested"}},
         {
@@ -506,18 +518,6 @@
               "nodes": [{"id": "n_days0002", "type": "wait", "wait": {"kind": "duration", "minutes": 4320}, "max_days": 3}]
             }
           ]
-        },
-        {
-          "id": "n_dealopn1",
-          "type": "if_else",
-          "branches": [
-            {
-              "label": "The job is still open",
-              "when": {"any": [{"all": [{"field": "deal.status", "op": "eq", "value": "open"}]}]},
-              "nodes": [{"id": "n_dealopn1x", "type": "exit"}]
-            }
-          ],
-          "else": []
         },
         {
           "id": "n_sent0001",

@@ -171,7 +171,7 @@ const TEMPLATE_GOALS: Record<string, TemplateGoal> = {
     goal: "Win new leads",
     title: "Check in after a storm",
     when: "When you tag a contact as a storm lead, or start it for them",
-    rest: ", email them an offer to look at their roof, text them 2 days later, and give your team a call task for those who agreed to calls.",
+    rest: ", email them an offer to look at their roof, text them 2 days later, and give your team a call task for those who agreed to marketing calls.",
   },
   conflict_check_notice: {
     goal: "Win new leads",

@@ -1,6 +1,6 @@
 {
   "key": "appointment",
-  "version": 10,
+  "version": 11,
   "name": "Appointment-based business",
   "archetype": "appointment",
   "pipelines": [
@@ -233,7 +233,10 @@
               {
                 "label": "A visit is booked",
                 "when": {"any": [{"all": [{"field": "appointment.status", "op": "not_empty"}]}]},
-                "nodes": [{"id": "n_rbbookedx", "type": "exit"}]
+                "nodes": [
+                  {"id": "n_rbuntag1", "type": "action", "kind": "remove_tag", "params": {"tag": "rebook_asked"}},
+                  {"id": "n_rbbookedx", "type": "exit"}
+                ]
               }
             ],
             "else": []

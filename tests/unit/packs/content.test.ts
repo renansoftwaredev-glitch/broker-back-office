@@ -6,6 +6,7 @@ import { A2P_STATUS_LABELS } from "@/lib/connectors/twilio/a2p-checks";
 import { clientCopyProblem, isStatusOnly } from "@/lib/automation/content";
 import { parseDefinition, walkNodes } from "@/lib/automation/definition";
 import { connectionProviders, neededConnectors } from "@/lib/automation/needs";
+import { type PlaceholderContext, renderText } from "@/lib/automation/placeholders";
 import { publishErrors } from "@/lib/automation/publish-check";
 import { textValue } from "@/lib/automation/registry";
 import { claimProblems } from "@/lib/funding/claims";
@@ -929,10 +930,15 @@ test("review request: once the work is done or paid, once per contact, a text th
   expect(ask).toMatchObject({ purpose: "marketing", params: { body: expect.stringContaining("{{review.link}}"), email_fallback: { body: expect.stringContaining("{{business.address}}") } } });
   expect(again).toMatchObject({ kind: "send_email", purpose: "marketing", on_fail: { mode: "continue" }, params: { body: expect.stringContaining("{{review.link}}") } });
   expect(JSON.stringify(def)).not.toMatch(/yelp|discount|gift|reward/i);
-  // the visit pack's (the shared one, on an invoice paid): a job still open is not done
+  // the visit pack's (the shared one, on an invoice paid): a deposit or another part payment of a split invoice is not the work paid for;
+  // that is read before the asked tag is set (fix round 2, R1-I1), so a run that does not ask leaves the customer to be asked later
   const visit = parseDefinition(pack("visit").workflows!.review_request!.definition, "strict");
   if (!visit.ok) throw new Error("visit review_request does not parse");
-  expect(visit.def.nodes[4]).toMatchObject({ type: "if_else", branches: [{ when: { any: [{ all: [{ field: "deal.status", op: "eq", value: "open" }] }] }, nodes: [{ type: "exit" }] }] });
+  expect(visit.def.nodes.slice(1, 4)).toMatchObject([
+    { type: "if_else", branches: [{ when: { any: [{ all: [{ field: "invoice.part_payment", op: "eq", value: "true" }] }] }, nodes: [{ type: "exit" }] }], else: [] },
+    { kind: "workflow.remove", params: { from: "other_runs" } },
+    { kind: "add_tag", params: { tag: "review_requested" } },
+  ]);
   // the trigger each pack's own work ends on
   const trigger = (key: string) => (pack(key).workflows!.review_request!.definition as { triggers: { kind: string; params: unknown }[] }).triggers.map((t) => [t.kind, t.params]);
   expect(Object.fromEntries(packs.map((p) => [p.key, trigger(p.key)]))).toEqual({
@@ -966,9 +972,10 @@ test("the 100c templates ask once, skip people who already booked or cancelled, 
   // second visit (I1, I3): per person, the asked tag before the wait, nobody with a visit booked, a sent mark before the text
   const rebook = def("appointment", "second_visit_rebook");
   expect(rebook.settings.subject).toBe("contact");
-  expect(kinds(rebook)).toEqual(["0:if_else", "1:exit", "0:add_tag", "0:wait", "0:if_else", "1:exit", "0:if_else", "1:exit", "0:add_tag", "0:send_sms", "0:wait", "0:if_else", "1:exit", "0:create_task"]);
+  expect(kinds(rebook)).toEqual(["0:if_else", "1:exit", "0:add_tag", "0:wait", "0:if_else", "1:remove_tag", "1:exit", "0:if_else", "1:exit", "0:add_tag", "0:send_sms", "0:wait", "0:if_else", "1:exit", "0:create_task"]);
   expect([tagOf(rebook.nodes[1]), tagOf(rebook.nodes[5])]).toEqual(["rebook_asked", "rebook_sent"]);
-  expect(rebook.nodes[3]).toMatchObject({ branches: [{ when: hasVisit, nodes: [{ type: "exit" }] }] });
+  // booked already: the run takes its asked tag back before it ends (fix round 2), so a later visit can ask
+  expect(rebook.nodes[3]).toMatchObject({ branches: [{ when: hasVisit, nodes: [{ kind: "remove_tag", params: { tag: "rebook_asked" } }, { type: "exit" }] }] });
   expect(rebook.nodes[8]).toMatchObject({ branches: [{ when: hasVisit, nodes: [{ type: "exit" }] }] });
   expect(pack("appointment").tags).toEqual(expect.arrayContaining(["rebook_asked", "rebook_sent"]));
   // referral (I1, M6): the asked tag before the 14-day wait, a sent mark before the text, the email may fail quietly
@@ -983,7 +990,7 @@ test("the 100c templates ask once, skip people who already booked or cancelled, 
   const storm = def("roofing", "storm_check_in");
   expect(storm.nodes.at(-1)).toMatchObject({
     type: "if_else",
-    branches: [{ when: { any: [{ all: [{ field: "contact.call_consent", op: "eq", value: "true" }] }] }, nodes: [{ kind: "create_task" }] }],
+    branches: [{ when: { any: [{ all: [{ field: "contact.marketing_calls", op: "eq", value: "true" }] }] }, nodes: [{ kind: "create_task" }] }], // a marketing call (R1-m3)
     else: [{ type: "exit" }],
   });
   // seasonal tune-up (M12): no call when the plan moved on or a visit is booked
@@ -1000,6 +1007,34 @@ test("the 100c templates ask once, skip people who already booked or cancelled, 
   expect(nurture.nodes.filter((n) => n.type === "wait").map((n) => (n.type === "wait" && n.wait.kind === "duration" ? n.wait.minutes / 1440 : 0))).toEqual([30, 30, 30, 30, 30]);
   expect(JSON.stringify(nurture)).not.toMatch(/keep in touch\\"|something useful/);
   for (const n of nurture.nodes) if (n.type === "action" && n.kind === "send_email") expect(n.on_fail).toEqual({ mode: "continue" });
+});
+
+// Fix round 2 (R1-m2): a metered or tiered plan's amount (private.subscription_vars: "an amount that varies with your use", pgTAP
+// template_quality) reads in the renewal text and after "Amount:" in its emails.
+test("a renewal for a plan whose amount varies reads naturally", () => {
+  const ctx: PlaceholderContext = {
+    client: { name: "Northside", timezone: "America/Chicago", booking_url: null, review_url: null },
+    location: { phone: "(312) 555-0100", address: null },
+    contact: { first_name: "Ana" },
+    appointment: null,
+    invoice: null,
+    owner: null,
+    drafts: {},
+    vars: {},
+    event: { renews_on: "Friday, November 14", amount: "an amount that varies with your use", frequency: "every month" },
+  };
+  const said = (key: string) =>
+    sendSteps(pack("hvac").workflows![key]!.definition).flatMap((node) =>
+      (actionSpec(node.kind)!.textFields ?? []).flatMap((field) => {
+        const value = textValue(node.params as Record<string, unknown>, field);
+        const out = value === undefined ? null : renderText(value, ctx);
+        return out?.ok ? [out.text] : [];
+      }),
+    );
+  const all = [...said("subscription_reminder"), ...said("renewal_notice_annual")].join(" | ");
+  expect(all).toContain("your plan renews Friday, November 14 for an amount that varies with your use (every month).");
+  expect(all).toContain("Amount: an amount that varies with your use");
+  expect(all).not.toMatch(/for varies|\$0\.00/);
 });
 
 test("daily summary: every day at 7:00, one summary to the owners and admins that skips a day with nothing", () => {
@@ -1159,7 +1194,9 @@ test("no pack's never list asks the AI to take card numbers", () => {
 // version 6 (version 5 as it was at 27e7d3ff).
 test("every pack carries Task 30's templates as version 4 or later, and every pack has the web_lead tag Speed to lead adds", () => {
   for (const p of packs) {
-    expect(p.version, p.key).toBe(p.key === "ai-agency" ? 13 : p.key === "funding" || JOB_ESTIMATE(p.key) ? 11 : 10); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
+    // Task 100 fix round 2: the packs whose templates changed again (visit's review, appointment's rebook, roofing's storm check-in)
+    const again = { appointment: 11, visit: 11, roofing: 12 } as Record<string, number>;
+    expect(p.version, p.key).toBe(again[p.key] ?? (p.key === "ai-agency" ? 13 : p.key === "funding" || JOB_ESTIMATE(p.key) ? 11 : 10)); // Task 93: the missed-call reply bumped every pack; Task 94b funding (EN64); Task 35 every pack (the reminders, the chaser's link), then the job-estimate packs again (the deposit's balance, fix round 1); Task 36 every pack (the estimate follow-up); Task 37 every pack (the subscription templates); Task 100 every pack (template quality), then again (its fix round 1)
     expect(p.tags, p.key).toContain("web_lead");
   }
 });

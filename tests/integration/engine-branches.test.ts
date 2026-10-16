@@ -127,25 +127,48 @@ test("a deal is in its first stage until it moves on", async () => {
   expect(matchesWhen(moved, await facts())).toBe(true);
 });
 
-// Task 100 fix round 1 (I5): "Agreed to calls" is the contact's newest call (voice) consent, granted; Do not disturb on calls overrides it.
-test("a contact agreed to calls when their newest call consent is granted and calls are not on Do not disturb", async () => {
+// Task 100 fix rounds 1 and 2 (I5, R1-m3): "Agreed to marketing calls" and "Agreed to service calls" are the contact's newest call (voice)
+// consent of that purpose, granted, as the send gate reads a channel and purpose; Do not disturb on calls overrides both.
+test("a contact agreed to marketing or service calls by their newest call consent of that purpose, unless calls are on Do not disturb", async () => {
   const c = await client("Call consent");
   const ana = await contact(c.id);
   const all = () => loadFacts(admin, { client_id: c.id, contact_id: ana, subject_type: "contact", subject_id: ana, trigger_id: null }, Date.now(), "America/Chicago");
-  const facts = async () => (await all()).contact;
-  const consent = (status: string, minutesAgo: number, channel = "voice") =>
-    ({ client_id: c.id, contact_id: ana, channel, purpose: "marketing", status, source: "form", captured_at: new Date(Date.now() - minutesAgo * 60_000).toISOString() });
-  expect(await facts()).toMatchObject({ call_consent: false }); // none recorded
-  ok(await admin.from("consents").insert([consent("granted", 30, "sms")]).select("id"), "record a text consent");
-  expect(await facts()).toMatchObject({ call_consent: false }); // a text consent is not a call consent
-  ok(await admin.from("consents").insert([consent("granted", 20)]).select("id"), "record a call consent");
-  expect(await facts()).toMatchObject({ call_consent: true });
-  expect(matchesWhen({ any: [{ all: [{ field: "contact.call_consent", op: "eq", value: "true" }] }] }, await all())).toBe(true);
+  const facts = async () => {
+    const contact = (await all()).contact!;
+    return { marketing: contact.marketing_calls, service: contact.service_calls };
+  };
+  const consent = (purpose: string, status: string, minutesAgo: number, channel = "voice") =>
+    ({ client_id: c.id, contact_id: ana, channel, purpose, status, source: "form", captured_at: new Date(Date.now() - minutesAgo * 60_000).toISOString() });
+  const record = async (row: ReturnType<typeof consent>) => ok(await admin.from("consents").insert(row).select("id"), "record a consent");
+  expect(await facts()).toEqual({ marketing: false, service: false }); // none recorded
+  await record(consent("marketing", "granted", 40, "sms"));
+  expect(await facts()).toEqual({ marketing: false, service: false }); // a text consent is not a call consent
+  await record(consent("transactional", "granted", 30));
+  expect(await facts()).toEqual({ marketing: false, service: true }); // service calls only: no marketing call
+  expect(matchesWhen({ any: [{ all: [{ field: "contact.marketing_calls", op: "eq", value: "true" }] }] }, await all())).toBe(false);
+  await record(consent("marketing", "granted", 20));
+  expect(await facts()).toEqual({ marketing: true, service: true });
+  expect(matchesWhen({ any: [{ all: [{ field: "contact.marketing_calls", op: "eq", value: "true" }] }] }, await all())).toBe(true);
   ok(await admin.from("contact_dnd").insert({ client_id: c.id, contact_id: ana, channel: "voice", source: "manual" }).select("id"), "turn on Do not disturb for calls");
-  expect(await facts()).toMatchObject({ call_consent: false });
+  expect(await facts()).toEqual({ marketing: false, service: false });
   ok(await admin.from("contact_dnd").delete().eq("contact_id", ana).select("id"), "turn it off");
-  ok(await admin.from("consents").insert([consent("revoked", 10)]).select("id"), "revoke the call consent");
-  expect(await facts()).toMatchObject({ call_consent: false });
+  await record(consent("marketing", "revoked", 10));
+  expect(await facts()).toEqual({ marketing: false, service: true }); // the newest marketing row decides; the service one stands
+});
+
+// Task 100 fix round 2 (R1-I1): "Part payment of a plan" is whether the run's invoice is one payment of a split invoice (its deposit, or a
+// later part); the split invoice itself is not one.
+test("an invoice is a part payment when it is one payment of a split invoice", async () => {
+  const c = await client("Parts");
+  const ana = await contact(c.id);
+  const parent = ok(await admin.from("invoices").insert({ client_id: c.id, contact_id: ana, provider: "stripe", kind: "invoice", status: "open", total_cents: 10_000 }).select("id").single(), "make an invoice");
+  const deposit = ok(
+    await admin.from("invoices").insert({ client_id: c.id, contact_id: ana, provider: "stripe", kind: "invoice", status: "open", total_cents: 3_000, installment_of: parent.id, installment_seq: 1 }).select("id").single(),
+    "make its deposit",
+  );
+  const part = async (id: number) => (await loadFacts(admin, { client_id: c.id, contact_id: ana, subject_type: "invoice", subject_id: id, trigger_id: null }, Date.now(), "America/Chicago")).invoice;
+  expect(await part(deposit.id)).toMatchObject({ part_payment: true });
+  expect(await part(parent.id)).toMatchObject({ part_payment: false });
 });
 
 test("a branch on which trigger started the run", async () => {

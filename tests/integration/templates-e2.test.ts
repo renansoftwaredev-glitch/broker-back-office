@@ -24,6 +24,7 @@ import type { EmailSender } from "@/lib/connectors/email";
 import type { Json, TablesInsert } from "@/lib/database.types";
 import { loadAllPacks } from "@/lib/packs/load";
 import { addDays, localDate, wallClockToIso } from "@/lib/time";
+import { scopedDb } from "@/lib/sync/scoped-db";
 import { Fixture, localAdmin, type Member, ok } from "./db";
 import { publishWorkflow, tick } from "./engine-fixture";
 import { type CalendarMock, startCalendarMock } from "./mocks/calendar";
@@ -43,6 +44,7 @@ let calendar: CalendarMock;
 const hvac = loadAllPacks().find((p) => p.key === "hvac")!;
 const template = (key: string, pack = hvac) => pack.workflows![key]!.definition as WorkflowDefinition;
 const roofing = loadAllPacks().find((p) => p.key === "roofing")!;
+const visit = loadAllPacks().find((p) => p.key === "visit")!;
 
 type Sent = Parameters<EmailSender["send"]>[0];
 function fakeEmail(): { sender: EmailSender; sent: Sent[] } {
@@ -451,13 +453,89 @@ test("review request: two paid jobs together, or the second inside the wait, ask
   ]);
 });
 
+// Fix round 2 (review R1-I1): the visit pack asks when an invoice is paid. A deposit (a part payment of a split invoice) is not the work
+// paid for: its run ends before the asked tag, so nothing is asked and nothing is marked. The last payment pays the whole invoice, and that
+// asks once. A later invoice paid asks nothing: the customer was asked.
+test("review request (visit pack): a deposit asks nothing and marks nothing, the final payment asks once, a later invoice asks nothing", async () => {
+  const c = await client("Deposit");
+  ok(await admin.from("locations").update({ address: "1 Main St, Chicago, IL 60601" }).eq("client_id", c).select("id"), "give the shop an address");
+  const ana = await contact(c);
+  ok(
+    await admin.from("consents").insert({ client_id: c, contact_id: ana, channel: "email", purpose: "marketing", status: "granted", source: "form", captured_at: iso(Date.now() - MINUTE) }).select("id"),
+    "record consent",
+  );
+  const { workflowId } = await publishWorkflow(fx, { id: c }, template("review_request", visit));
+  const email = fakeEmail();
+  const tagsOf = async () => ok(await admin.from("contacts").select("tags").eq("id", ana).single(), "read the tags").tags;
+  const ref = () => `in_${randomUUID().slice(0, 12)}`;
+  const today = localDate(new Date(), ZONE);
+  // a $300 special order split into a 30% deposit and one payment, as invoice_installments_make leaves it
+  const parent = ok(
+    await admin
+      .from("invoices")
+      .insert({ client_id: c, contact_id: ana, provider: "stripe", kind: "invoice", status: "open", total_cents: 30_000, subtotal_cents: 30_000, split_plan: { deposit_bp: 3000, count: 1, first_due: today, every_days: 30 } })
+      .select("id")
+      .single(),
+    "make the split invoice",
+  );
+  const part = (seq: number, cents: number) => ({ client_id: c, contact_id: ana, provider: "stripe", provider_invoice_id: ref(), kind: "invoice", status: "open", total_cents: cents, subtotal_cents: cents, installment_of: parent.id, installment_seq: seq });
+  const parts = ok(await admin.from("invoices").insert([part(1, 9_000), part(2, 21_000)]).select("provider_invoice_id, installment_seq"), "make its two payments");
+  const [deposit, balance] = parts.sort((a, b) => a.installment_seq! - b.installment_seq!);
+  const pay = async (providerInvoiceId: string, cents: number) =>
+    ok(
+      await scopedDb(admin, c).rpc("payment_record", { p_event: { provider: "stripe", type: "succeeded", providerPaymentId: `pi_${randomUUID().slice(0, 12)}`, providerInvoiceId, amountCents: cents, method: "card", occurredAt: new Date().toISOString() } }),
+      "record the payment",
+    );
+  const runs = async () => ok(await admin.from("enrollments").select("id, status, node_id").eq("workflow_id", workflowId).order("id"), "read the runs");
+  let at = minute(Date.now());
+  const finish = async () => {
+    for (let i = 0; i < 6; i++) {
+      const live = (await runs()).filter((r) => r.status === "active");
+      if (!live.length) break;
+      for (const r of live) await due(r.id);
+      at += 4 * DAY;
+      await tick({ now: () => at, providers: { email: email.sender } });
+    }
+  };
+
+  // the deposit: its run ends at the part-payment check, before the asked tag
+  await pay(deposit!.provider_invoice_id!, 9_000);
+  await tick({ now: () => at, providers: { email: email.sender } });
+  expect((await runs()).map((r) => [r.status, r.node_id])).toEqual([["exited", "n_partpay1x"]]);
+  expect(await tagsOf()).toEqual([]);
+  expect(email.sent).toEqual([]);
+
+  // the last payment: its own run ends the same way, and the whole invoice, now paid, asks once (and reminds once)
+  await pay(balance!.provider_invoice_id!, 21_000);
+  expect(ok(await admin.from("invoices").select("status").eq("id", parent.id).single(), "read the invoice").status).toBe("paid");
+  at += MINUTE;
+  await tick({ now: () => at, providers: { email: email.sender } });
+  await finish();
+  expect((await runs()).map((r) => r.status).sort()).toEqual(["completed", "exited", "exited"]);
+  expect(email.sent.map((s) => s.to)).toEqual(["ana@example.test", "ana@example.test"]);
+  expect([...(await tagsOf())].sort()).toEqual(["review_requested", "review_sent"]);
+
+  // a later visit, paid in one invoice: she was asked already
+  const later = ok(
+    await admin.from("invoices").insert({ client_id: c, contact_id: ana, provider: "stripe", provider_invoice_id: ref(), kind: "invoice", status: "open", total_cents: 4_500, subtotal_cents: 4_500 }).select("provider_invoice_id").single(),
+    "a later invoice",
+  );
+  await pay(later.provider_invoice_id!, 4_500);
+  at += MINUTE;
+  await tick({ now: () => at, providers: { email: email.sender } });
+  await finish();
+  expect((await runs()).at(-1)).toMatchObject({ status: "exited", node_id: "n_asked0x" });
+  expect(email.sent).toHaveLength(2);
+});
+
 // Fix round 1 (review I5): the storm check-in makes a call task only for a contact whose newest call consent is granted, never for the rest
-// of an imported storm list.
+// of an imported storm list. Fix round 2 (R1-m3): a marketing call consent; one for service calls only does not allow it.
 test("storm check-in: a call task only for a contact who agreed to calls", async () => {
   const c = await client("Storm");
   ok(await admin.from("locations").update({ address: "1 Main St, Chicago, IL 60601" }).eq("client_id", c).select("id"), "give the office an address");
   const [ana, bo] = [await contact(c), await contact(c, { first_name: "Bo", email: "bo@example.test" })];
-  ok(await admin.from("consents").insert({ client_id: c, contact_id: ana, channel: "voice", purpose: "marketing", status: "granted", source: "form", captured_at: iso(Date.now() - MINUTE) }).select("id"), "Ana agreed to calls");
+  ok(await admin.from("consents").insert({ client_id: c, contact_id: ana, channel: "voice", purpose: "marketing", status: "granted", source: "form", captured_at: iso(Date.now() - MINUTE) }).select("id"), "Ana agreed to marketing calls");
+  ok(await admin.from("consents").insert({ client_id: c, contact_id: bo, channel: "voice", purpose: "transactional", status: "granted", source: "form", captured_at: iso(Date.now() - MINUTE) }).select("id"), "Bo agreed to service calls only");
   const { workflowId } = await publishWorkflow(fx, { id: c }, template("storm_check_in", roofing));
   const email = fakeEmail();
   const T0 = minute(Date.now());
@@ -476,7 +554,7 @@ test("storm check-in: a call task only for a contact who agreed to calls", async
     [ana, "completed"],
     [bo, "exited"],
   ]);
-  expect((await tasksOf(c)).filter((t) => t.includes("roof check"))).toEqual(["Call Ana about a roof check after the storm: they agreed to calls; check the do-not-call list first"]);
+  expect((await tasksOf(c)).filter((t) => t.includes("roof check"))).toEqual(["Call Ana about a roof check after the storm: they agreed to marketing calls; check the do-not-call list first"]);
 });
 
 test("the daily summary skips a day with nothing and sends the sentence otherwise", async () => {

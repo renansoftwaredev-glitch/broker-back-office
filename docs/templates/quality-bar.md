@@ -64,15 +64,18 @@ Each rule says what a template must do, how the test checks it, and why.
 - **Q15 Once is enough (checked).** Invoice, estimate and failed-payment templates never start twice for one record. Review, referral,
   rebook and win-back templates check a tag first and set it before any wait or message, so a second start inside the wait stops at once.
   One that runs per record (a job, an invoice, a visit) also ends the person's other runs of itself before it waits ("End their other
-  runs of this workflow"), because two runs started together both pass the check. The review, referral and rebook asks also read and set
-  a second tag just before the message (`review_sent`, `referral_sent`, `rebook_sent`).
+  runs of this workflow"), because two runs started together both pass the check. The order is checked: the asked check, then "End their
+  other runs", then the tag (ended first, a second start would end the waiting run and stop at the check, and nobody would be asked). A
+  check that ends the run after the tag, before the message, takes the tag back first, so a person a run did not ask can be asked later.
+  The review, referral and rebook asks also read and set a second tag just before the message (`review_sent`, `referral_sent`,
+  `rebook_sent`).
 - **Q29 Speed (checked).** Speed to lead, missed calls and partner referrals tell the team by email and in the app and make a call task due
   now. Why: contact odds fall about 5 times between minute 5 and minute 10 (S1).
 
 ### By type
 
 - **Q19 Reviews (checked).** One message for everyone: no sorting by rating or mood before the review link (a branch reads only the
-  asked tags, or whether the job is still open), no incentive, at most two asks, and the ask starts when the work is done or paid, never
+  asked tags, or whether the paid invoice is a part payment of a plan: a deposit is not the work paid for), no incentive, at most two asks, and the ask starts when the work is done or paid, never
   when a deal is won: a visit completed, an invoice paid, or a deal entering one of the listed done-or-paid stages (Delivery's Paid,
   Completed or Live, Onboarding's eight visits, Past client's review requested, Funded). Why: Google forbids selective asking and
   incentives (S33, S35); the FTC reviews rule (S38).

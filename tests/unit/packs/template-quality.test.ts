@@ -341,6 +341,24 @@ function problems(p: PackDefinition, key: string, raw: unknown, from: string): s
     const firstWait = nodes.findIndex((n) => n.type === "wait");
     const oneRun = nodes.findIndex((n) => n.type === "action" && n.kind === "workflow.remove" && (n.params as { from?: unknown }).from === "other_runs");
     if (def.settings.subject !== "contact" && (oneRun < 0 || (firstWait >= 0 && oneRun > firstWait))) add("Q15", "runs per record and does not end the person's other runs before it waits");
+    // fix round 2 (R1-m1): the asked check, then "end their other runs", then the tag. Ended first, a second start inside the wait would end
+    // the waiting run and then stop at the check, and nobody would be asked.
+    const claimTag = claim >= 0 ? (textValue((nodes[claim] as Action).params, "tag") ?? "") : "";
+    const exits = (b: { nodes: WorkflowNode[] }) => b.nodes.some((x) => x.type === "exit");
+    const reads = (n: WorkflowNode, tag: string) => n.type === "if_else" && n.branches.some((b) => exits(b) && b.when.any.some((set) => set.all.some((c) => c.field === "contact.tags" && c.op === "contains" && c.value === tag)));
+    const asked = nodes.findIndex((n) => reads(n, claimTag));
+    if (claim >= 0 && !(asked >= 0 && asked < claim && (oneRun < 0 || (asked < oneRun && oneRun < claim)))) add("Q15", "does not check, end its other runs and set the tag in that order");
+    // fix round 2 (R1-I1): between the tag and the message, a step that ends the run without asking takes the tag back first (the "sent"
+    // check is the one exception: someone was asked), so a person a run did not ask can be asked later
+    const firstSend = nodes.findIndex((n) => n.type === "action" && sends(n));
+    for (const n of nodes.slice(claim + 1, firstSend < 0 ? nodes.length : firstSend)) {
+      if (n.type !== "if_else") continue;
+      for (const b of n.branches.filter(exits)) {
+        const sentCheck = b.when.any.every((set) => set.all.every((c) => c.field === "contact.tags" && c.op === "contains" && c.value !== claimTag));
+        const untags = b.nodes.some((x) => x.type === "action" && x.kind === "remove_tag" && textValue(x.params, "tag") === claimTag);
+        if (claim >= 0 && !sentCheck && !untags) add("Q15", `${n.id} ends the run after the asked tag without taking it back`);
+      }
+    }
   }
   // Q16, the part a check can make: a reminder never waits until after the visit (review M1)
   if (type === "reminders") {
@@ -349,9 +367,9 @@ function problems(p: PackDefinition, key: string, raw: unknown, from: string): s
   // Q19
   if (type === "review") {
     if (actions.some((n) => n.kind === "ai_classify")) add("Q19", "sorts people before asking");
-    // the asked-once tags, and whether the job is still open (a deposit paid in full is not the work done: review M11)
-    const otherConditions = nodes.some((n) => n.type === "if_else" && n.branches.some((b) => b.when.any.some((s) => s.all.some((c) => !["contact.tags", "deal.status"].includes(c.field)))));
-    if (otherConditions) add("Q19", "branches on something other than the already-asked tag or an open job");
+    // the asked-once tags, and whether the paid invoice is a part payment (a deposit is not the work done: review M11, R1-I1)
+    const otherConditions = nodes.some((n) => n.type === "if_else" && n.branches.some((b) => b.when.any.some((s) => s.all.some((c) => !["contact.tags", "invoice.part_payment"].includes(c.field)))));
+    if (otherConditions) add("Q19", "branches on something other than the already-asked tag or a part payment");
     for (const path of paths) if (messagesOn(path).filter((h) => placeholderKeys(allText(h.node)).includes("review.link")).length > 2) add("Q19", "more than two asks");
     for (const trigger of def.triggers) {
       const params = (trigger.params ?? {}) as { pipeline_key?: string; stage_key?: string; stage_kind?: string };

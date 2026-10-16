@@ -219,7 +219,7 @@
       },
       "storm_check_in": {
         "n_stormw01": {"why": "2 days after the email, a text", "sources": [], "assumption": true, "test": "compare replies with a same-day and a 2-day text"},
-        "n_stormw02": {"why": "3 days later a call task, only for a contact whose newest call consent is granted (Agreed to calls); texts and emails go only with consent, by the send gate", "sources": [], "assumption": true, "test": "measure inspections booked per touch"}
+        "n_stormw02": {"why": "3 days later a call task, only for a contact whose newest marketing call consent is granted (Agreed to marketing calls); texts and emails go only with consent, by the send gate", "sources": [], "assumption": true, "test": "measure inspections booked per touch"}
       }
     },
     "hvac": {

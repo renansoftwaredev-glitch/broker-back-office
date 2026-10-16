@@ -4,6 +4,7 @@
 // only "is empty". No server imports (the builder reads this file); loadFacts reads through the client it is given.
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
+import { consentsInForce } from "@/lib/consents";
 import type { Database } from "@/lib/database.types";
 import type { ScopedDb } from "@/lib/sync/scoped-db";
 import { addDays, localDate, wallClockToIso } from "@/lib/time";
@@ -35,8 +36,10 @@ export const CONDITION_FIELDS: ConditionField[] = [
   { key: "contact.created_at", label: "Contact created", record: "contact", type: "date" },
   // Task 71: the contact's lead score (contact_scores; 0 without a row)
   { key: "contact.score", label: "Score", record: "contact", type: "number" },
-  // Task 100 fix round 1 (I5): the contact's newest call consent is granted (consents, channel voice); No without one, or with Do not disturb on calls
-  { key: "contact.call_consent", label: "Agreed to calls", record: "contact", type: "choice", options: ["true", "false"] },
+  // Task 100 fix rounds 1 and 2 (I5, R1-m3): the contact's newest call (voice) consent for that purpose is granted, as the send gate reads
+  // a channel and purpose; No without one, or with Do not disturb on calls. Marketing calls (an offer) and service calls (their own job).
+  { key: "contact.marketing_calls", label: "Agreed to marketing calls", record: "contact", type: "choice", options: ["true", "false"] },
+  { key: "contact.service_calls", label: "Agreed to service calls", record: "contact", type: "choice", options: ["true", "false"] },
   { key: "deal.pipeline_key", label: "Deal pipeline", record: "deal", type: "choice" },
   { key: "deal.stage_key", label: "Deal stage", record: "deal", type: "choice" },
   { key: "deal.stage_kind", label: "Deal stage type", record: "deal", type: "choice", options: ["open", "won", "lost"] },
@@ -52,6 +55,8 @@ export const CONDITION_FIELDS: ConditionField[] = [
   // Task 24: the run's invoice (its subject), else the contact's most recent open or partly paid invoice [A]
   { key: "invoice.status", label: "Invoice status", record: "invoice", type: "choice", options: [...INVOICE_STATUSES] },
   { key: "invoice.kind", label: "Invoice type", record: "invoice", type: "choice", options: ["invoice", "payment_link", "estimate"] },
+  // Task 100 fix round 2 (R1-I1): one payment of a split invoice (its deposit or a part); the whole invoice is paid when the last one is
+  { key: "invoice.part_payment", label: "Part payment of a plan", record: "invoice", type: "choice", options: ["true", "false"] },
   { key: "invoice.total_cents", label: "Invoice total", record: "invoice", type: "money" },
   { key: "invoice.amount_paid_cents", label: "Invoice amount paid", record: "invoice", type: "money" },
   { key: "invoice.due_on", label: "Invoice due date", record: "invoice", type: "date" },
@@ -314,7 +319,7 @@ export async function loadAppointmentById(db: Db, clientId: number, id: number):
   return (data as RunAppointment | null) ?? null;
 }
 
-const INVOICE_COLUMNS = "id, number, contact_id, opportunity_id, provider, provider_invoice_id, kind, status, total_cents, amount_paid_cents, due_on, hosted_url, subscription_id";
+const INVOICE_COLUMNS = "id, number, contact_id, opportunity_id, provider, provider_invoice_id, kind, status, total_cents, amount_paid_cents, due_on, hosted_url, subscription_id, installment_of";
 export type RunInvoice = {
   id: number;
   number: string | null; // INV-0001 (Task 26: {{invoice.number}})
@@ -329,6 +334,7 @@ export type RunInvoice = {
   due_on: string | null;
   hosted_url: string | null;
   subscription_id: number | null; // Task 37: a provider subscription's renewal kept here (its retry charges the saved card)
+  installment_of: number | null; // Task 35: the split invoice this is one payment of
 };
 /** Whether an invoice still waits for money: a draft, open or partly paid. */
 export const invoiceOpen = (invoice: Pick<RunInvoice, "status">): boolean => invoice.status === "draft" || invoice.status === "open" || invoice.status === "partially_paid";
@@ -384,16 +390,15 @@ export async function loadFacts(
   const found = run.contact_id === null ? null : await got(from("contacts", "email, phone, source, tags, created_at, custom").eq("id", run.contact_id).maybeSingle(), "read the contact");
   // Task 71: the contact's score (0 without a row)
   const scored = found && (await got(fromClient(db, run.client_id, "contact_scores", "score").eq("contact_id", run.contact_id).maybeSingle(), "read the score"));
-  // Task 100 fix round 1 (I5): the newest call (voice) consent decides, as the send gate reads a channel's newest row; Do not disturb on
-  // calls (Task 28b) overrides it
-  const called =
-    found &&
-    (await got(
-      fromClient(db, run.client_id, "consents", "status").eq("contact_id", run.contact_id).eq("channel", "voice").order("captured_at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle(),
-      "read the call consent",
-    ));
-  const quiet = called?.status === "granted" && (await got(fromClient(db, run.client_id, "contact_dnd", "id").eq("contact_id", run.contact_id).eq("channel", "voice").limit(1).maybeSingle(), "read Do not disturb"));
-  const contact = found && { ...found, score: typeof scored?.score === "number" ? scored.score : 0, call_consent: called?.status === "granted" && !quiet };
+  // Task 100 fix rounds 1 and 2 (I5, R1-m3): the newest call (voice) consent of each purpose decides, as the send gate reads a channel and
+  // purpose (consentsInForce); Do not disturb on calls (Task 28b) overrides both
+  type CallConsent = { id: number; channel: string; purpose: string; status: string; captured_at: string };
+  const voice = found ? await fromClient(db, run.client_id, "consents", "id, channel, purpose, status, captured_at").eq("contact_id", run.contact_id).eq("channel", "voice") : { data: [], error: null };
+  if (voice.error) throw new DbError("read the call consents", voice.error.code);
+  const calls = consentsInForce((voice.data ?? []) as CallConsent[]);
+  const quiet = calls.length > 0 && (await got(fromClient(db, run.client_id, "contact_dnd", "id").eq("contact_id", run.contact_id).eq("channel", "voice").limit(1).maybeSingle(), "read Do not disturb"));
+  const agreed = (purpose: string) => !quiet && calls.some((c) => c.purpose === purpose && c.status === "granted");
+  const contact = found && { ...found, score: typeof scored?.score === "number" ? scored.score : 0, marketing_calls: agreed("marketing"), service_calls: agreed("transactional") };
   const columns = "pipeline_id, stage_id, status, value_cents, created_at, custom, pipelines(key), pipeline_stages(key, kind)";
   const row =
     run.subject_type === "opportunity"
@@ -424,7 +429,7 @@ export async function loadFacts(
   const booked = await loadAppointment(db, run, now);
   const appointment = booked && { status: booked.status, starts_at: booked.starts_at, title: booked.title };
   const billed = await loadInvoice(db, run);
-  const invoice = billed && { status: billed.status, kind: billed.kind, total_cents: billed.total_cents, amount_paid_cents: billed.amount_paid_cents, due_on: billed.due_on };
+  const invoice = billed && { status: billed.status, kind: billed.kind, total_cents: billed.total_cents, amount_paid_cents: billed.amount_paid_cents, due_on: billed.due_on, part_payment: typeof billed.installment_of === "number" };
   return { now, zone, contact, deal, appointment, invoice, run: { trigger: run.trigger_id } };
 }
 

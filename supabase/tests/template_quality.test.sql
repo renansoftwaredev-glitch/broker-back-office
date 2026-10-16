@@ -82,9 +82,10 @@ select is(private.subscription_sweep(), 1, 'the funding client''s notice');
 select is((select payload -> 'vars' ? 'amount' from private.automation_events e join clients c on c.id = e.client_id
            where c.name = 'FD' and e.kind = 'subscription.renewal_notice'), false, 'a status-only client''s event has no amount');
 
--- fix round 1 (I4, ruling M-4): a metered or tiered plan never shows "$0.00": its amount reads in words
+-- fix rounds 1 and 2 (I4, R1-m2, ruling M-4): a metered or tiered plan never shows "$0.00": its amount reads in words that fit "renews
+-- <day> for <amount>" and "Amount: <amount>"
 update subscriptions set amount_varies = true, amount_cents = 0 where id = (select sub_a from fx);
-select is((select private.subscription_vars(s) ->> 'amount' from subscriptions s where s.id = (select sub_a from fx)), 'varies with your use',
+select is((select private.subscription_vars(s) ->> 'amount' from subscriptions s where s.id = (select sub_a from fx)), 'an amount that varies with your use',
           'a varying amount is said in words, never $0.00');
 update subscriptions set amount_varies = false, amount_cents = 120000 where id = (select sub_a from fx);
 select is((select private.subscription_vars(s) ->> 'amount' from subscriptions s where s.id = (select sub_a from fx)), '$1,200.00', 'a fixed amount as before');
