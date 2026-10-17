@@ -213,6 +213,7 @@ const TRIGGER_SAMPLES: Record<string, { params: unknown; reads: string }> = {
   "a2p.status_changed": { params: {}, reads: "Starts when the texting registration changes status." },
   "message.replied": { params: {}, reads: "Starts when a contact replies." },
   "call.missed": { params: {}, reads: "Starts when a call to one of your numbers is not answered." },
+  "call.outcome": { params: {}, reads: "Starts when a call's outcome is chosen." },
   "document.sent": { params: {}, reads: "Starts when a document is sent for signature." },
   "document.viewed": { params: {}, reads: "Starts when the signer opens a document sent for signature." },
   "document.signed": { params: {}, reads: "Starts when a document sent for signature is signed." },

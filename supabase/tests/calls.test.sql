@@ -68,8 +68,9 @@ select lives_ok($$select pg_temp.rec('CA1', false)$$, 'the same end again');
 reset role;
 select is((select count(*) from private.automation_events where kind = 'call.missed'), 1::bigint, 'an unanswered call emits call.missed once');
 select is((select array[source, external_id, subject_type, subject_id::text, contact_id::text, payload::text] from private.automation_events where kind = 'call.missed'),
-  array['twilio', 'call:CA1', 'contact', (select k from fx)::text, (select k from fx)::text, '{"vars": {"caller": "Ann"}, "match": {"provider": "twilio"}}'],
-  'call.missed is the contact''s, keyed on the call, matched on the provider, and names the caller for the alert');
+  array['twilio', 'call:CA1', 'contact', (select k from fx)::text, (select k from fx)::text,
+        jsonb_build_object('vars', jsonb_build_object('caller', 'Ann', 'call_id', (select id from calls where provider_call_id = 'CA1')::text), 'match', jsonb_build_object('provider', 'twilio'))::text],
+  'call.missed is the contact''s, keyed on the call, matched on the provider, and names the caller for the alert and the call (R4b-1: its length is a condition)');
 select is((select count(*) from activities where type = 'call' and body = jsonb_build_object('call_id', (select id from calls where provider_call_id = 'CA1'))), 1::bigint,
   'the call is on the contact''s timeline once');
 set local role service_role;

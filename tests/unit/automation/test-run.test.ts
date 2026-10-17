@@ -36,6 +36,7 @@ const facts = (over: Partial<ConditionFacts> = {}): ConditionFacts => ({
   deal: null,
   appointment: null,
   invoice: null,
+  call: null,
   run: { trigger: null },
   ...over,
 });

@@ -64,7 +64,7 @@ describe("the score as a filter", () => {
 });
 
 describe("the score as a branch condition", () => {
-  const facts = (score: number): ConditionFacts => ({ now: Date.now(), zone: "UTC", contact: { score }, deal: null, appointment: null, invoice: null, run: { trigger: null } });
+  const facts = (score: number): ConditionFacts => ({ now: Date.now(), zone: "UTC", contact: { score }, deal: null, appointment: null, invoice: null, call: null, run: { trigger: null } });
   const hot = branchWhenSchema.parse({ any: [{ all: [{ field: "contact.score", op: "gte", value: 30 }] }] });
   test("contact.score is a number field", () => {
     expect(CONDITION_FIELDS.find((f) => f.key === "contact.score")).toEqual({ key: "contact.score", label: "Score", record: "contact", type: "number" });

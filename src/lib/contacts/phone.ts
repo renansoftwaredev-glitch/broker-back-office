@@ -19,6 +19,12 @@ export function formatPhone(e164: string | null): string {
   return phone.country === "US" ? phone.formatNational() : phone.formatInternational();
 }
 
+// A number as a log may hold it (Task R4b-1): the country code and the last four digits, the rest starred; "none" without one.
+export function maskPhone(e164: string | null | undefined): string {
+  if (!e164) return "none";
+  return e164.length > 6 ? `${e164.slice(0, 2)}${"*".repeat(e164.length - 6)}${e164.slice(-4)}` : "****";
+}
+
 type Named = { first_name: string | null; last_name: string | null; email: string | null; phone: string | null };
 
 export const contactName = (c: Named) =>

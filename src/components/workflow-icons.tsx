@@ -1,6 +1,6 @@
 import {
   Bell, CalendarCheck, Gauge, CalendarClock, CalendarPlus, CalendarX, Calculator, CircleCheck, CircleDollarSign, CircleStop, Clock, CreditCard, FileCheck, FileClock, FilePen, FileText,
-  FileX, GitBranch, Hand, HandCoins, Handshake, Kanban, Link, ListChecks, type LucideIcon, Mail, MessageSquare, MessageSquareReply, Newspaper, PhoneMissed, Receipt, ReceiptText, Redo2,
+  FileX, GitBranch, Hand, HandCoins, Handshake, Kanban, Link, ListChecks, type LucideIcon, Mail, MessageSquare, MessageSquareReply, Newspaper, PhoneCall, PhoneMissed, Receipt, ReceiptText, Redo2,
   RotateCcw, ShieldCheck, Split, Star, StickyNote, Tag, Tags, Timer, Undo2, UserCheck, UserPlus, UserRoundPlus, Webhook, Workflow, Zap,
   Hourglass, PencilLine, Plug, Send, Users, Bot, ListFilter, NotebookPen, Repeat, RefreshCw,
 } from "lucide-react";
@@ -21,6 +21,7 @@ const TRIGGERS: Record<string, LucideIcon> = {
   "opportunity.stale": Timer,
   "message.replied": MessageSquareReply,
   "call.missed": PhoneMissed,
+  "call.outcome": PhoneCall,
   "appointment.booked": CalendarPlus,
   "appointment.changed": CalendarClock,
   "appointment.no_show": CalendarX,

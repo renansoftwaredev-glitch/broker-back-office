@@ -17,7 +17,7 @@ const OPS = ["eq", "neq", "contains", "gte", "lte", "older_than_days", "newer_th
 export type ConditionField = {
   key: string;
   label: string;
-  record: "contact" | "deal" | "appointment" | "invoice" | "run";
+  record: "contact" | "deal" | "appointment" | "invoice" | "call" | "run";
   type: "text" | "number" | "money" | "date" | "tags" | "choice";
   options?: string[];
 };
@@ -60,6 +60,8 @@ export const CONDITION_FIELDS: ConditionField[] = [
   { key: "invoice.total_cents", label: "Invoice total", record: "invoice", type: "money" },
   { key: "invoice.amount_paid_cents", label: "Invoice amount paid", record: "invoice", type: "money" },
   { key: "invoice.due_on", label: "Invoice due date", record: "invoice", type: "date" },
+  // Task R4b-1 (F15 "Better"): the length of the call that started the run (Missed call or After a call: the event's call_id); no call otherwise
+  { key: "call.duration_seconds", label: "Call length (seconds)", record: "call", type: "number" },
   { key: "run.trigger", label: "Workflow trigger", record: "run", type: "choice" },
 ];
 
@@ -155,6 +157,7 @@ export type ConditionFacts = {
   deal: Record<string, unknown> | null;
   appointment: Record<string, unknown> | null;
   invoice: Record<string, unknown> | null;
+  call: Record<string, unknown> | null;
   run: { trigger: string | null };
 };
 
@@ -168,7 +171,7 @@ const own = (row: unknown, key: string | undefined): unknown =>
 // The value a field names, or NO_RECORD when the run has no such record.
 function read(field: string, facts: ConditionFacts): unknown {
   const [record, name, key] = field.split(".");
-  const row = record === "run" ? facts.run : record === "contact" || record === "deal" || record === "appointment" || record === "invoice" ? facts[record] : null;
+  const row = record === "run" ? facts.run : record === "contact" || record === "deal" || record === "appointment" || record === "invoice" || record === "call" ? facts[record] : null;
   if (row === null) return NO_RECORD;
   return name === "custom" ? own(own(row, "custom"), key) : own(row, name);
 }
@@ -276,7 +279,7 @@ const first = (value: unknown): Row | null => {
 
 type Db = ScopedDb | SupabaseClient<Database>;
 // Rows of the run's client: through scopedDb, or a member's client (the test run) filtered to the client, under row-level security.
-const fromClient = (db: Db, clientId: number, table: "contacts" | "contact_scores" | "consents" | "contact_dnd" | "opportunities" | "pipeline_stages" | "appointments" | "invoices", columns: string): Query =>
+const fromClient = (db: Db, clientId: number, table: "contacts" | "contact_scores" | "consents" | "contact_dnd" | "opportunities" | "pipeline_stages" | "appointments" | "invoices" | "calls", columns: string): Query =>
   ("from" in db ? db.from(table).select(columns).eq("client_id", clientId) : db.select(table, columns)) as unknown as Query;
 
 const APPOINTMENT_COLUMNS = "id, contact_id, title, starts_at, ends_at, status, source, external_id";
@@ -376,7 +379,7 @@ export async function loadInvoiceById(db: Db, clientId: number, id: number): Pro
  *  (Task 24); the contact's score is contact_scores' (Task 71); whether they agreed to calls is their newest voice consent's, and whether the deal is in its first stage is read from its pipeline (Task 100). */
 export async function loadFacts(
   db: Db,
-  run: { client_id: number; contact_id: number | null; subject_type: SubjectType; subject_id: number; trigger_id: string | null },
+  run: { client_id: number; contact_id: number | null; subject_type: SubjectType; subject_id: number; trigger_id: string | null; vars?: unknown },
   now: number,
   zone: string,
 ): Promise<ConditionFacts> {
@@ -430,7 +433,10 @@ export async function loadFacts(
   const appointment = booked && { status: booked.status, starts_at: booked.starts_at, title: booked.title };
   const billed = await loadInvoice(db, run);
   const invoice = billed && { status: billed.status, kind: billed.kind, total_cents: billed.total_cents, amount_paid_cents: billed.amount_paid_cents, due_on: billed.due_on, part_payment: typeof billed.installment_of === "number" };
-  return { now, zone, contact, deal, appointment, invoice, run: { trigger: run.trigger_id } };
+  // Task R4b-1: the call that started the run (call.missed and call.outcome carry its id in the event's vars, which the run keeps)
+  const callId = Number(typeof run.vars === "object" && run.vars !== null ? (run.vars as Record<string, unknown>).call_id : undefined);
+  const call = Number.isSafeInteger(callId) && callId > 0 ? await got(fromClient(db, run.client_id, "calls", "duration_seconds").eq("id", callId).maybeSingle(), "read the call") : null;
+  return { now, zone, contact, deal, appointment, invoice, call, run: { trigger: run.trigger_id } };
 }
 
 // ---------------------------------------------------------------- in words

@@ -5,7 +5,7 @@ import { type BranchWhen, branchWhenSchema, type Condition, type ConditionFacts,
 const NOW = Date.parse("2026-10-11T15:00:00Z");
 const DAY = 86_400_000;
 
-type Over = { [K in "contact" | "deal" | "appointment" | "invoice"]?: Record<string, unknown> | null } & { run?: ConditionFacts["run"]; now?: number; zone?: string };
+type Over = { [K in "contact" | "deal" | "appointment" | "invoice" | "call"]?: Record<string, unknown> | null } & { run?: ConditionFacts["run"]; now?: number; zone?: string };
 
 // A contact tagged vip, a deal at sales/won worth $5,000.00, a run started by the trigger t_form01.
 function facts(over: Over = {}): ConditionFacts {
@@ -20,6 +20,7 @@ function facts(over: Over = {}): ConditionFacts {
     deal: merge({ pipeline_key: "sales", stage_key: "won", stage_kind: "won", status: "won", value_cents: 500000, created_at: new Date(NOW - 2 * DAY).toISOString(), custom: {} }, over.deal),
     appointment: over.appointment ?? null,
     invoice: over.invoice ?? null,
+    call: over.call ?? null,
     run: over.run ?? { trigger: "t_form01" },
   };
 }
@@ -260,4 +261,16 @@ test("loadInvoice: a contact's most recent open or partly paid invoice, else the
   await loadInvoice(db as never, { client_id: 7, contact_id: 4, subject_type: "invoice", subject_id: 31 });
   expect(calls).toContainEqual(["eq", "id", 31]);
   expect(calls.some(([name]) => name === "in")).toBe(false);
+});
+
+// Task R4b-1 (F15 "Better"): a run a call started reads that call's length; any other run has no call, so only "is empty" holds
+test("call.duration_seconds: the length of the call that started the run", () => {
+  const long: Condition = { field: "call.duration_seconds", op: "gte", value: 60 };
+  expect(matchesWhen(one(long), facts({ call: { duration_seconds: 185 } }))).toBe(true);
+  expect(matchesWhen(one(long), facts({ call: { duration_seconds: 42 } }))).toBe(false);
+  expect(matchesWhen(one({ field: "call.duration_seconds", op: "is_empty" }), facts({ call: { duration_seconds: null } }))).toBe(true);
+  expect(matchesWhen(one(long), facts())).toBe(false);
+  expect(matchesWhen(one({ field: "call.duration_seconds", op: "is_empty" }), facts())).toBe(true);
+  expect(label("call.duration_seconds")).toBe("Call length (seconds)");
+  expect(branchWhenSchema.safeParse(one(long)).success).toBe(true);
 });

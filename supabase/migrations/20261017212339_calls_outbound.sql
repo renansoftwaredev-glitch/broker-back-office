@@ -12,7 +12,8 @@
 --    Twilio's call id; a replay, an unknown call or another call's id gets null (the route answers 404, never a second dial).
 --  * public.call_record re-created from its newest body (20261014131506_missed_call_consent_transactional.sql): call.missed and the
 --    missed-call consent only for a call IN (a call out nobody answered is no missed call); "ended" closes a call out (connecting -> ended,
---    ringing_agent -> not_connected). Grants restated.
+--    ringing_agent -> not_connected); call.missed carries the call's id in its vars, so a run reads its length (call.duration_seconds).
+--    Grants restated.
 --  * private.call_preview re-created from its newest body (20261017031025_conversations.sql): "Demo call" and "Call, not connected".
 --  * public.call_outcome_set (members): reach first (CL005, the same for another client's call and an unknown one), then the outcome; a
 --    call made or answered only (CL006); changeable for 15 minutes [A] after it is first chosen (CL007); each change fires call.outcome once.
@@ -144,8 +145,9 @@ grant execute on function public.call_connect(bigint, bigint, text) to service_r
 
 -- ---------------------------------------------------------------- call_record (newest body: 20261014131506)
 
--- As before, with two changes: call.missed and the missed-call consent only for a call in; and p_call.ended (Twilio's end of the call)
--- closes a call out: one that was connecting has ended, one still ringing the caller's cell was never connected.
+-- As before, with three changes: call.missed and the missed-call consent only for a call in; p_call.ended (Twilio's end of the call)
+-- closes a call out: one that was connecting has ended, one still ringing the caller's cell was never connected; and call.missed's vars
+-- name the call (call_id), so a run it starts reads the call's length.
 create or replace function public.call_record(p_client_id bigint, p_call jsonb) returns bigint
 language plpgsql security definer set search_path = ''
 as $$
@@ -210,7 +212,8 @@ begin
   if c.direction = 'in' and c.answered is false and v_was is null and c.contact_id is not null then
     select coalesce(nullif(btrim(k.first_name), ''), k.phone, 'a caller') into v_caller from public.contacts k where k.id = c.contact_id and k.client_id = p_client_id;
     perform public.engine_event_add(p_client_id, 'call.missed', c.provider, 'call:' || c.provider_call_id, 'contact', c.contact_id, c.contact_id,
-                                    jsonb_build_object('match', jsonb_build_object('provider', c.provider), 'vars', jsonb_build_object('caller', v_caller)));
+                                    jsonb_build_object('match', jsonb_build_object('provider', c.provider),
+                                                       'vars', jsonb_build_object('caller', v_caller, 'call_id', c.id::text)));
     -- Task 93 (EN32, EN179): the caller asked for an answer by calling; their transactional SMS consent for the missed-call reply, unless
     -- their latest SMS consent is revoked or their number texted STOP (the gate checks both again before any text)
     insert into public.consents (client_id, contact_id, channel, purpose, status, source, evidence)

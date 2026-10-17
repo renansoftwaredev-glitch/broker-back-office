@@ -52,6 +52,7 @@ const CORE_TRIGGERS = {
   // Task 30
   "message.replied": "Reply received",
   "call.missed": "Missed call",
+  "call.outcome": "After a call", // Task R4b-1
   // Task 84b
   "document.sent": "Document sent for signature",
   "document.viewed": "Document opened",
@@ -174,7 +175,7 @@ test("records change only our own data (internal delivery) and every spec names 
   expect(triggerSpec("review.received")).toMatchObject({ connector: "google", subjects: ["review"], vars: ["review_id"] });
   expect(triggerSpec("review.received")?.help).toBe("Each new review starts its own run, so reviews that come in together each get one.");
   // Task 37: a subscription is the provider's, not a repeating invoice; the reminder's day is a value the builder offers
-  expect(TRIGGERS.filter((spec) => spec.help).map((spec) => spec.kind).sort()).toEqual(["contact.score_changed", "partner.commission_earned", "referral.received", "review.received", "subscription.charge_upcoming", "subscription.created", "subscription.renewal_notice"]); // Task 71 fix round 1 (I1); Task 92-10b (C52): the partner triggers say whose run it is
+  expect(TRIGGERS.filter((spec) => spec.help).map((spec) => spec.kind).sort()).toEqual(["call.outcome", "contact.score_changed", "partner.commission_earned", "referral.received", "review.received", "subscription.charge_upcoming", "subscription.created", "subscription.renewal_notice"]); // Task 71 fix round 1 (I1); Task 92-10b (C52): the partner triggers say whose run it is
   expect(triggerSpec("partner.commission_earned")?.help).toBe("This runs for the business that was referred, not the partner: a text or email in it goes to that business.");
   for (const spec of TRIGGERS) {
     expect(CONNECTOR_KEYS).toContain(spec.connector);
@@ -526,6 +527,8 @@ const TRIGGER_SAMPLES: [string, unknown][] = [
   ["a2p.status_changed", {}],
   ["message.replied", {}],
   ["call.missed", {}],
+  ["call.outcome", {}], // Task R4b-1
+  ["call.outcome", { outcome: "booked", direction: "out" }],
   ["document.sent", {}],
   ["document.viewed", {}],
   ["document.signed", {}],
@@ -750,10 +753,15 @@ describe("other workflows and calculations (Task 76)", () => {
   });
 
   // EN32b (Task 83): call.missed is the one call trigger. The send gate's text-back block (gate 1) reads the workflow's trigger kinds
-  // (call.*) and, for a run that "Add to another workflow" started from a call-started run, enrollments.from_call (calls.test.sql).
-  test("call.missed is the only call trigger, and it counts as one for the text-back block (EN32b)", () => {
+  // (call.* but call.outcome) and, for a run that "Add to another workflow" started from a call-started run, enrollments.from_call
+  // (calls.test.sql). Task R4b-1: After a call (call.outcome) texts under the normal consent rules, so it is no call trigger there and the
+  // publish check (calls_outbound.test.sql holds the gate's side).
+  test("call.missed is the only call trigger, and it counts as one for the text-back block (EN32b); After a call is not one", () => {
     const isCall = (spec: { kind: string; call?: true }) => !!spec.call || spec.kind.startsWith("call.");
-    expect(TRIGGERS.filter(isCall).map((spec) => [spec.kind, spec.call])).toEqual([["call.missed", true]]);
+    expect(TRIGGERS.filter(isCall).map((spec) => [spec.kind, spec.call])).toEqual([["call.missed", true], ["call.outcome", undefined]]);
     expect(triggerSpec("call.missed")).toMatchObject({ label: "Missed call", subjects: ["contact"], vars: ["caller"] });
+    expect(triggerSpec("call.outcome")).toMatchObject({ label: "After a call", subjects: ["contact"], vars: ["caller", "outcome"] });
+    expect(triggerSpec("call.outcome")?.describe({ outcome: "booked", direction: "out" })).toBe(`A call's outcome is set to "Booked" (calls made only)`);
+    expect(triggerSpec("call.outcome")?.help).toBe("Starts when someone chooses a call's outcome. Changing the outcome within 15 minutes starts it again with the new one.");
   });
 });

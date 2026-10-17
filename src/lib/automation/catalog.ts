@@ -1,6 +1,7 @@
 // The one registry of what a workflow can do and what can start it: the core specs, plus one spread line per connector.
 // Records and stages are named by key, never by id, so a definition is portable across clients and packs.
 import { z } from "zod";
+import { OUTCOME_KEYS } from "@/lib/calls/words";
 import { DND_CHANNEL_WORDS, DND_CHANNELS } from "@/lib/contacts/dnd";
 import { CALC_OPS, CALC_TYPES, calcSentence } from "./calc";
 import { type ActionSpec, type ConnectorKey, defineAction, defineTrigger, type DescribeNames, OPTION_WORDS, type ParamField, type TriggerSpec } from "./registry";
@@ -698,6 +699,24 @@ const coreTriggers: TriggerSpec[] = [
     vars: ["caller"],
     fields: [],
     describe: () => "A call to one of your numbers is not answered",
+  }),
+  // Task R4b-1: a person chose a call's outcome (call_outcome_set, once per change; changed within 15 minutes, once more with the new one).
+  // Not a call trigger for gate 1 (no `call`): its texts meet the normal consent rules, and the missed-call reply's exception does not extend
+  // to it. {{event.outcome}}: the outcome in words; the run reads the call's length (call.duration_seconds).
+  defineTrigger({
+    kind: "call.outcome",
+    connector: "core",
+    label: "After a call",
+    subjects: ["contact"],
+    params: z.strictObject({ outcome: z.enum(OUTCOME_KEYS).optional(), direction: z.enum(["out", "in"]).optional() }),
+    vars: ["caller", "outcome"],
+    help: "Starts when someone chooses a call's outcome. Changing the outcome within 15 minutes starts it again with the new one.",
+    fields: [
+      { key: "outcome", label: "Only this outcome (optional)", input: "select", options: [...OUTCOME_KEYS], help: "Empty starts it for any outcome." },
+      { key: "direction", label: "Only these calls (optional)", input: "select", options: ["out", "in"], help: "Empty starts it for calls made and calls answered." },
+    ],
+    describe: ({ outcome, direction }) =>
+      `${outcome ? `A call's outcome is set to "${OPTION_WORDS[outcome]}"` : "A call's outcome is chosen"}${direction ? ` (${OPTION_WORDS[direction]!.toLowerCase()} only)` : ""}`,
   }),
   // Task 29: a2p_status_set adds one event per change, in the client (subject the client) and on its onboarding deal in the agency's alert
   // client (subject that deal), with the status's label for {{event.status_label}}.

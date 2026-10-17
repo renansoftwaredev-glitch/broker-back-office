@@ -739,6 +739,7 @@ const RECORDS = [
   ["deal", "Deal"],
   ["appointment", "Appointment"],
   ["invoice", "Invoice"],
+  ["call", "Call"],
   ["run", "This run"],
 ] as const;
 const NEW_CONDITION: Condition = { field: "contact.tags", op: "contains", value: "" };

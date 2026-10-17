@@ -109,6 +109,14 @@ export const OPTION_WORDS: Readonly<Record<string, string>> = {
   subtract_days: "Subtract days",
   subtract_months: "Subtract months",
   subtract_years: "Subtract years",
+  // "After a call" (Task R4b-1): a call's outcomes, and which calls
+  connected: "Connected",
+  left_voicemail: "Left voicemail",
+  no_answer: "No answer",
+  wrong_number: "Wrong number",
+  booked: "Booked",
+  out: "Calls made",
+  in: "Calls answered",
 };
 
 /** A workflow as a step names it: a pack template by its key, a workflow built in the client by its id (Task 76). */

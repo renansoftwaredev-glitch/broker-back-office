@@ -23,6 +23,7 @@ const PICKS: Record<string, Pick> = {
   "opportunity.stale": { group: "Deals", title: "A deal has not moved", does: "It sat in one stage for a number of days", also: "pipeline opportunity stuck stale", top: true },
   "message.replied": { group: "Calls and messages", title: "They reply", does: "A text or email reply comes in", also: "sms answer response", top: true },
   "call.missed": { group: "Calls and messages", title: "A call is missed", does: "Nobody picked up one of your numbers", also: "phone", top: true },
+  "call.outcome": { group: "Calls and messages", title: "After a call", does: "Someone chooses the call's outcome, like Booked or No answer", also: "phone outcome booked voicemail" },
   "appointment.booked": { group: "Appointments", title: "An appointment is booked", does: "A new appointment is set for a contact", also: "calendar booking visit", top: true },
   "appointment.changed": { group: "Appointments", title: "An appointment moves", does: "Its date or time changes", also: "calendar reschedule" },
   "appointment.no_show": { group: "Appointments", title: "Someone does not show up", does: "An appointment is marked as a no-show", also: "calendar missed", top: true },
