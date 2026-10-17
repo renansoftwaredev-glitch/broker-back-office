@@ -225,3 +225,24 @@ test("the saved contracts leave out every written version, and a refused save re
   const written = ok(await admin.from("signing_written_files").select("document_id").eq("client_id", clientId), "read the written files").map((w) => w.document_id);
   expect(written).toEqual(expect.arrayContaining([first, second]));
 });
+
+// Task 92-11 (C73): the written files are left out in the query, before its limit of 50, so 50 newer written versions never hide older uploads
+test("with 60 contracts whose newest 50 are written versions, the 10 uploads under them are still offered", async () => {
+  const made = ok(
+    await admin
+      .from("vault_documents")
+      .insert(Array.from({ length: 60 }, () => ({ client_id: clientId, class: "contract", file_name: "contract-1.pdf", mime: "application/pdf", size_bytes: 1, status: "stored", source: "staff", storage_path: `${clientId}/${randomUUID()}` })))
+      .select("id"),
+    "store 60 contracts",
+  )
+    .map((d) => d.id)
+    .sort((a, b) => b - a);
+  const [written, uploads] = [made.slice(0, 50), made.slice(50)];
+  ok(await admin.from("signing_written_files").insert(written.map((id) => ({ client_id: clientId, document_id: id }))).select("document_id"), "list 50 as written");
+  try {
+    const offered = (await signingContracts(owner.client as never, clientId, true, owner.id)).map((c) => c.id);
+    expect(offered.filter((id) => made.includes(id))).toEqual(uploads);
+  } finally {
+    ok(await admin.from("vault_documents").delete().in("id", made).select("id"), "remove the 60 contracts");
+  }
+});
