@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { type ReactElement, useEffect, useState } from "react";
 import { cn } from "cn";
 import { DetailsButton } from "@/components/conversations/details";
+import { leaveThread } from "@/components/conversations/thread-focus";
 import { buttonVariants } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { archiveConversation, markConversationRead, markConversationUnread, starConversation } from "@/lib/actions/conversations";
@@ -13,7 +14,7 @@ import type { ActionResult } from "@/lib/actions/result";
 import { CONVERSATIONS_CHANGED } from "@/lib/conversations/words";
 
 // The thread's header actions (Task R4a-1): Star (each person's own), Mark unread, Archive (or Bring back), Open contact, and Details below
-// 1280 px. Opening a thread marks it read once (GHL: one shared count), up to the newest inbound the page showed (`seen`, Ruling EN261);
+// 1280 px. Opening a thread marks it read once (GHL: one shared count), up to the inbound events the page showed (`seen`, Ruling EN261);
 // Mark unread and Archive then close it, back to the list. The page keys this by conversation, so nothing carries over from the last one.
 // While a change is on its way the buttons stay where they are, focusable, marked aria-disabled, and ignore presses (review L5).
 // Each change tells the list and the sidebar's badge ("conversations:changed"); the page refreshes itself (the actions call refresh).
@@ -22,7 +23,7 @@ const told = (id: number, unread: number) => window.dispatchEvent(new CustomEven
 export function ThreadActions({ id, unread, seen, starred, archived, contactHref, listHref }: {
   id: number;
   unread: number;
-  seen: string | null;
+  seen: number;
   starred: boolean;
   archived: boolean;
   contactHref: string;
@@ -76,6 +77,7 @@ export function ThreadActions({ id, unread, seen, starred, archived, contactHref
               () => markConversationUnread({ id }),
               () => {
                 told(id, 1);
+                leaveThread(id, "Marked unread.");
                 router.push(listHref);
               },
             )
@@ -90,7 +92,15 @@ export function ThreadActions({ id, unread, seen, starred, archived, contactHref
           className={icon}
           aria-label={archived ? "Bring back" : "Archive"}
           aria-disabled={busy || undefined}
-          onClick={() => run(() => archiveConversation({ id, on: !archived }), () => router.push(listHref))}
+          onClick={() =>
+            run(
+              () => archiveConversation({ id, on: !archived }),
+              () => {
+                leaveThread(id, archived ? "Brought back to the inbox." : "Archived. Show archived lists it.");
+                router.push(listHref);
+              },
+            )
+          }
         >
           {archived ? <ArchiveRestore aria-hidden="true" /> : <Archive aria-hidden="true" />}
         </button>

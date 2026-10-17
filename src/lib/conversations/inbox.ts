@@ -79,7 +79,7 @@ const THREAD_LIMIT = 200;
  *  shows. null when the member cannot read it or it does not exist (the same answer). */
 export async function readThread(supabase: Supabase, clientId: number, conversationId: number) {
   const conversation = rows(
-    await supabase.from("conversations").select("id, contact_id, unread, archived_at, last_inbound_at").eq("client_id", clientId).eq("id", conversationId).limit(1),
+    await supabase.from("conversations").select("id, contact_id, unread, archived_at, inbound_seq").eq("client_id", clientId).eq("id", conversationId).limit(1),
     "load the conversation",
   )[0];
   if (!conversation) return null;

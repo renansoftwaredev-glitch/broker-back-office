@@ -877,14 +877,14 @@ isOneToOne: false
                   ]
                 },"conversations": {
                   Row: {
-                    "archived_at": string | null,"client_id": number,"contact_id": number,"created_at": string,"id": number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at": string | null,"preview": string,"unread": number,"updated_at": string
+                    "archived_at": string | null,"client_id": number,"contact_id": number,"created_at": string,"id": number,"inbound_seq": number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at": string | null,"preview": string,"unread": number,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "archived_at"?: string | null,"client_id": number,"contact_id": number,"created_at"?: string,"id"?: never,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at"?: string | null,"preview"?: string,"unread"?: number,"updated_at"?: string
+                    "archived_at"?: string | null,"client_id": number,"contact_id": number,"created_at"?: string,"id"?: never,"inbound_seq"?: number,"last_at": string,"last_channel": string,"last_direction": string,"last_inbound_at"?: string | null,"preview"?: string,"unread"?: number,"updated_at"?: string
                   }
                   Update: {
-                    "archived_at"?: string | null,"client_id"?: number,"contact_id"?: number,"created_at"?: string,"id"?: never,"last_at"?: string,"last_channel"?: string,"last_direction"?: string,"last_inbound_at"?: string | null,"preview"?: string,"unread"?: number,"updated_at"?: string
+                    "archived_at"?: string | null,"client_id"?: number,"contact_id"?: number,"created_at"?: string,"id"?: never,"inbound_seq"?: number,"last_at"?: string,"last_channel"?: string,"last_direction"?: string,"last_inbound_at"?: string | null,"preview"?: string,"unread"?: number,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -3326,7 +3326,7 @@ isOneToOne: false
             }[]
                            },
 "conversation_read":
-{ Args: { "p_id": number,"p_seen": string }; Returns: number
+{ Args: { "p_id": number,"p_seen_seq": number }; Returns: number
                            },
 "conversation_unread":
 { Args: { "p_id": number }; Returns: undefined

@@ -5,8 +5,9 @@
 --    as in GHL), last_inbound_at, archived_at. Members read the conversations of the clients they reach (accessible_client_ids: aal2); nobody
 --    but the definers below writes them.
 --  * private.conversation_touch (definer): the upsert both triggers use. An entry at or after the conversation's newest moves last_* and the
---    preview; an older one (a call's later callback after a text came in) changes nothing there. A new inbound entry adds 1 to unread, sets
---    last_inbound_at and clears archived_at.
+--    preview; an older one (a call's later callback after a text came in) changes nothing there. A new inbound entry adds 1 to unread and
+--    to inbound_seq (in the same statement, under the row's lock, so inbound_seq counts the conversation's inbound events in commit order),
+--    sets last_inbound_at and clears archived_at.
 --  * messages, after insert: every message with a contact (a staff notice has none, purpose internal). Inbound adds to unread; outbound
 --    moves last_* only.
 --  * calls, after insert or update: call_record inserts a call with its direction only and sets the contact, the answer and the voicemail
@@ -19,9 +20,10 @@
 --    first, correlated version took 255 s, review M2).
 --  * public.conversation_stars (user_id, conversation_id): each person's own, on conversations they can see.
 --  * conversation_read / conversation_unread / conversation_archive (definers): a conversation of a client the caller reaches; any other id,
---    and one that does not exist, is the same CV001 (no oracle). conversation_read(p_id, p_seen) clears only what the reader saw: p_seen is
---    the newest inbound time the page showed, and a conversation with a newer inbound keeps its count (Ruling EN261: an unread message is
---    never lost).
+--    and one that does not exist, is the same CV001 (no oracle). conversation_read(p_id, p_seen_seq) clears only what the reader saw:
+--    p_seen_seq is the inbound_seq the page showed, and every inbound event counted after it stays unread (Ruling EN261: an unread message is
+--    never lost). A count, not a time: a missed call becomes inbound at its no-answer callback, dated at its ring, and a text can commit after
+--    a later-dated one (re-review R1-M1); the counter moves in the order the events reach the row.
 --  * conversation_list / conversation_counts (invoker, under RLS): the list by tab (mine: I own the contact; unassigned: nobody does; all;
 --    archived), chips, channel, tag, a search on name, phone or email, newest first, 50 at most, then (p_before, p_before_id) for the next 50;
 --    and each tab's count of unread conversations, for the tab badges and the menu badge.
@@ -37,6 +39,8 @@ create table public.conversations (
   last_channel text not null check (last_channel in ('sms', 'email', 'call')),
   preview text not null default '' check (char_length(preview) <= 140),
   unread int not null default 0 check (unread >= 0),
+  -- how many inbound events (texts in, missed calls) reached this row, in the order they did: what a read compares with what its page showed
+  inbound_seq bigint not null default 0 check (inbound_seq >= 0),
   last_inbound_at timestamptz,
   archived_at timestamptz,
   created_at timestamptz not null default now(),
@@ -108,14 +112,16 @@ create function private.conversation_touch(p_client_id bigint, p_contact_id bigi
 language plpgsql security definer set search_path = ''
 as $$
 begin
-  insert into public.conversations as c (client_id, contact_id, last_at, last_direction, last_channel, preview, unread, last_inbound_at)
-  values (p_client_id, p_contact_id, p_at, p_direction, p_channel, coalesce(p_preview, ''), p_new_inbound::int, case when p_new_inbound then p_at end)
+  insert into public.conversations as c (client_id, contact_id, last_at, last_direction, last_channel, preview, unread, inbound_seq, last_inbound_at)
+  values (p_client_id, p_contact_id, p_at, p_direction, p_channel, coalesce(p_preview, ''), p_new_inbound::int, p_new_inbound::int,
+          case when p_new_inbound then p_at end)
   on conflict (client_id, contact_id) do update set
     last_at = greatest(c.last_at, excluded.last_at),
     last_direction = case when excluded.last_at >= c.last_at then excluded.last_direction else c.last_direction end,
     last_channel = case when excluded.last_at >= c.last_at then excluded.last_channel else c.last_channel end,
     preview = case when excluded.last_at >= c.last_at then excluded.preview else c.preview end,
     unread = c.unread + excluded.unread,
+    inbound_seq = c.inbound_seq + excluded.inbound_seq,
     last_inbound_at = case when p_new_inbound then greatest(c.last_inbound_at, excluded.last_inbound_at) else c.last_inbound_at end,
     archived_at = case when p_new_inbound then null else c.archived_at end;
 end;
@@ -209,18 +215,22 @@ end;
 $$;
 revoke execute on function private.conversation_mine(bigint) from public, anon, authenticated, service_role;
 
--- p_seen: the newest inbound time the reader's page showed (its conversation's last_inbound_at); null when it showed none. Returns the
--- unread count after: 0, or what came in after the page (Ruling EN261).
-create function public.conversation_read(p_id bigint, p_seen timestamptz) returns integer
+-- p_seen_seq: the inbound_seq the reader's page showed (null reads as 0: it showed none). Unread becomes the inbound events counted after
+-- the page, never more than it was (a read never brings back what another read cleared). Returns the unread count after: 0, or what came in
+-- after the page (Ruling EN261).
+create function public.conversation_read(p_id bigint, p_seen_seq bigint) returns integer
 language plpgsql security definer set search_path = ''
 as $$
 declare
   v_id bigint := private.conversation_mine(p_id);
   v_unread integer;
 begin
-  update public.conversations c set unread = 0
-  where c.id = v_id and c.unread <> 0 and (c.last_inbound_at is null or c.last_inbound_at <= p_seen);
-  select c.unread into v_unread from public.conversations c where c.id = v_id;
+  update public.conversations c set unread = least(c.unread, greatest(0, c.inbound_seq - coalesce(p_seen_seq, 0)))::int
+  where c.id = v_id and c.unread <> 0
+  returning c.unread into v_unread;
+  if not found then
+    select c.unread into v_unread from public.conversations c where c.id = v_id;
+  end if;
   return v_unread;
 end;
 $$;
@@ -249,9 +259,9 @@ begin
 end;
 $$;
 
-revoke execute on function public.conversation_read(bigint, timestamptz), public.conversation_unread(bigint), public.conversation_archive(bigint, boolean)
+revoke execute on function public.conversation_read(bigint, bigint), public.conversation_unread(bigint), public.conversation_archive(bigint, boolean)
   from public, anon;
-grant execute on function public.conversation_read(bigint, timestamptz), public.conversation_unread(bigint), public.conversation_archive(bigint, boolean)
+grant execute on function public.conversation_read(bigint, bigint), public.conversation_unread(bigint), public.conversation_archive(bigint, boolean)
   to authenticated;
 
 -- ---------------------------------------------------------------- the list and its counts

@@ -58,7 +58,7 @@ export function ConversationThread({ clientId, userId, timeZone, now, thread, te
         <ThreadActions
           id={conversation.id}
           unread={conversation.unread}
-          seen={conversation.last_inbound_at}
+          seen={conversation.inbound_seq}
           starred={thread.starred}
           archived={conversation.archived_at !== null}
           contactHref={contactHref}

@@ -43,15 +43,14 @@ export async function loadConversations(input: z.input<typeof listSchema>): Prom
 }
 
 const idSchema = z.object({ id: recordId() });
-const readSchema = z.object({ id: recordId(), seen: z.iso.datetime({ offset: true }).nullable() });
+const readSchema = z.object({ id: recordId(), seen: z.int().nonnegative() });
 
-/** Opening a thread marks it read (GHL: one shared count), up to the newest inbound the page showed (`seen`): a text that came in after the
- *  page was drawn stays unread (Ruling EN261). */
-export async function markConversationRead(input: { id: number; seen: string | null }): Promise<ActionResult<{ unread: number }>> {
+/** Opening a thread marks it read (GHL: one shared count), up to the inbound events the page showed (`seen`, the conversation's inbound_seq
+ *  as drawn): a text or a missed call counted after the page stays unread (Ruling EN261). */
+export async function markConversationRead(input: { id: number; seen: number }): Promise<ActionResult<{ unread: number }>> {
   return attempt(async () => {
     const { data, supabase } = await begin(readSchema, input);
-    // the generated types call every argument non-null; null means the page showed no inbound
-    const { data: unread, error } = await supabase.rpc("conversation_read", { p_id: data.id, p_seen: data.seen as string });
+    const { data: unread, error } = await supabase.rpc("conversation_read", { p_id: data.id, p_seen_seq: data.seen });
     if (error) throw dbFailure(error, "mark the conversation read");
     refresh();
     return { ok: true, data: { unread: unread ?? 0 } };
