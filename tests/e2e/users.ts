@@ -1773,3 +1773,26 @@ export async function seedConversations(clientId: number, ownerEmail: string): P
   );
   return { rosa, theo, uma };
 }
+
+// Task R4a-1 fix round 2: `n` conversations for the Load more test, "Bulk 1" (newest) to "Bulk n", each one text out a minute apart; and a
+// new contact who texts now, so the first page gains a row. Removed with the client.
+export async function seedBulkConversations(clientId: number, n: number): Promise<void> {
+  const admin = adminClient();
+  const contacts = must(
+    await admin.from("contacts").insert(Array.from({ length: n }, (_, i) => ({ client_id: clientId, first_name: "Bulk", last_name: String(i + 1) }))).select("id, last_name"),
+    "add the bulk contacts",
+  );
+  const at = (i: number) => new Date(Date.now() - (i + 1) * 60_000).toISOString();
+  must(
+    await admin
+      .from("messages")
+      .insert(contacts.map((c) => ({ client_id: clientId, contact_id: c.id, channel: "sms", direction: "out", purpose: "transactional", status: "sent", provider: "twilio", body: `Hello ${c.last_name}`, created_at: at(Number(c.last_name) - 1) })))
+      .select("id"),
+    "text the bulk contacts",
+  );
+}
+export async function textFromNewContact(clientId: number, firstName: string): Promise<void> {
+  const admin = adminClient();
+  const contact = must(await admin.from("contacts").insert({ client_id: clientId, first_name: firstName, phone: "+13125550169" }).select("id").single(), "add the new contact");
+  must(await admin.from("messages").insert({ client_id: clientId, contact_id: contact.id, channel: "sms", direction: "in", status: "received", provider: "twilio", body: "Are you open today?" }).select("id"), "text from the new contact");
+}

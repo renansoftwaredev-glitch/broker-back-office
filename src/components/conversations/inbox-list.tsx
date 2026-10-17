@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type KeyboardEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "cn";
-import { takeCameFrom } from "@/components/conversations/thread-focus";
+import { takeCameFrom, THREAD_CLOSED } from "@/components/conversations/thread-focus";
 import { EmptyState } from "@/components/empty-state";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -48,8 +48,13 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
       const { id, unread: n } = (event as CustomEvent<{ id: number; unread: number }>).detail;
       setUnread((m) => new Map(m).set(id, n));
     };
+    const closed = (event: Event) => setStatus((event as CustomEvent<string>).detail);
     window.addEventListener(CONVERSATIONS_CHANGED, heard);
-    return () => window.removeEventListener(CONVERSATIONS_CHANGED, heard);
+    window.addEventListener(THREAD_CLOSED, closed);
+    return () => {
+      window.removeEventListener(CONVERSATIONS_CHANGED, heard);
+      window.removeEventListener(THREAD_CLOSED, closed);
+    };
   }, []);
   // the page's own rows come again with every refresh (each change refreshes), so they are always current; what the thread said applies to
   // the rows loaded here (Load more, a search), which no refresh brings
@@ -127,12 +132,22 @@ export function InboxList({ clientId, base, filters, rows, more, counts, selecte
     setSeenEnd(pageEnd);
     setExtra(null);
   }
-  // back from a thread on a phone: focus the row it came from (review M4)
+  // a thread just closed (its back link on a phone, Mark unread, Archive, Bring back): focus the row it came from, or the row now in its place
+  // (it left this view), or the tabs; and say what happened (review M4, re-review R1-L1)
+  const before = useRef<number[]>([]); // the rows of the last render, for the place of a row that has gone
   useEffect(() => {
     if (selected !== null) return;
     const from = takeCameFrom();
-    if (from !== null) document.querySelector<HTMLElement>(`[data-conversation="${from}"]`)?.focus();
+    if (from === null) return;
+    const at = before.current.indexOf(from);
+    const target = shown.some((row) => row.id === from) ? from : (shown[Math.max(at, 0)] ?? shown.at(-1))?.id;
+    const row = target === undefined ? null : document.querySelector<HTMLElement>(`[data-conversation="${target}"]`);
+    (row ?? document.querySelector<HTMLElement>('[role="tab"][tabindex="0"]'))?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per closing; `shown` is this render's
   }, [selected]);
+  useEffect(() => {
+    before.current = shown.map((row) => row.id);
+  });
   function go(change: Partial<InboxFilters>) {
     asked.current = { ...asked.current, ...change };
     setUi(asked.current);

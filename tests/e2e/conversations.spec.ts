@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
 import { axe, type Credentials, hydrated, loginWithMfa } from "./helpers";
-import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedConversations, seedSigningSender, signedUp } from "./users";
+import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedBulkConversations, seedConversations, seedSigningSender, signedUp, textFromNewContact } from "./users";
 
 // The Conversations inbox (Task R4a-1, GHL-PARITY §E). This spec's owner joins the suite's single agency with an HVAC client on no plan (the
 // inbox is core, Ruling EN260) whose three
@@ -12,6 +12,7 @@ import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedConversati
 // the list fills the screen and a conversation opens on its own. axe and no sideways scroll throughout.
 const ownerEmail = "e2e-conversations-owner@example.com";
 const CLIENT = "E2E Conversations";
+const BULK = "E2E Conversations Bulk"; // 55 conversations, for Load more
 let owner: Credentials;
 let clientId = 0;
 let people: Awaited<ReturnType<typeof seedConversations>>;
@@ -31,12 +32,14 @@ const fits = (page: Page) => page.evaluate(() => document.documentElement.scroll
 test.describe.serial("conversations", () => {
   test.beforeAll(async () => {
     await deleteClientsNamed(CLIENT); // left by an interrupted run
+    await deleteClientsNamed(BULK);
     owner = await signedUp(ownerEmail, { role: "owner" });
     clientId = await createPackClient(owner, CLIENT, "hvac");
     people = await seedConversations(clientId, ownerEmail);
   });
   test.afterAll(async () => {
     await deleteClientsNamed(CLIENT);
+    await deleteClientsNamed(BULK);
     await deleteUserByEmail(ownerEmail);
   });
 
@@ -90,10 +93,13 @@ test.describe.serial("conversations", () => {
     await hydrated(page);
     await expect(page.getByRole("region", { name: "Messages and calls with Rosa Inbound, oldest first" })).toBeVisible();
 
-    // Mark unread: back to the list, the dot and the badge come back
-    await page.getByRole("button", { name: "Mark unread" }).click();
+    // Mark unread, by keyboard: back to the list with focus on the row and the change said; the dot and the badge come back (re-review R1-L1)
+    await page.getByRole("button", { name: "Mark unread" }).focus();
+    await page.keyboard.press("Enter");
     await expect(page).toHaveURL(new RegExp(`${inbox()}$`));
     await expect(row(page, "Rosa Inbound, unread")).toBeVisible();
+    await expect(row(page, "Rosa Inbound")).toBeFocused();
+    await expect(page.getByText("Marked unread.")).toBeVisible();
     await expect(badge(page)).toHaveAccessibleName("Conversations (2 unread)");
   });
 
@@ -207,13 +213,19 @@ test.describe.serial("conversations", () => {
       await expect(page.getByRole("region", { name: new RegExp(`^Messages and calls with ${name}`) })).toBeVisible();
     };
     await openThread("Uma Emailed");
-    await page.getByRole("button", { name: "Archive" }).click();
+    await page.getByRole("button", { name: "Archive" }).focus();
+    await page.keyboard.press("Enter");
     await expect.poll(() => shownNames(page)).toEqual(["Rosa Inbound", "Theo Missed"]);
+    await expect(row(page, "Theo Missed")).toBeFocused(); // Uma was the last row: focus goes to the row now last (re-review R1-L1)
+    await expect(page.getByText("Archived. Show archived lists it.")).toBeVisible();
     await page.getByRole("link", { name: "Show archived" }).click();
     await expect.poll(() => shownNames(page)).toEqual(["Uma Emailed"]);
     await openThread("Uma Emailed");
-    await page.getByRole("button", { name: "Bring back" }).click();
+    await page.getByRole("button", { name: "Bring back" }).focus();
+    await page.keyboard.press("Enter");
     await expect.poll(() => shownNames(page)).toEqual([]);
+    await expect(page.getByRole("tab", { name: /^All/ })).toBeFocused(); // no row left: the tabs
+    await expect(page.getByText("Brought back to the inbox.")).toBeVisible();
     await page.getByRole("link", { name: "Back to all" }).click();
     await expect.poll(() => shownNames(page)).toEqual(["Rosa Inbound", "Theo Missed", "Uma Emailed"]);
     await axe(page);
@@ -277,6 +289,14 @@ test.describe.serial("conversations", () => {
     await expect(list(page)).toBeVisible();
     await expect(thread).toBeHidden();
 
+    // Mark unread on a phone, by keyboard: the list returns with focus on the row (re-review R1-L1)
+    await row(page, "Theo Missed").click();
+    await page.getByRole("button", { name: "Mark unread" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(list(page)).toBeVisible();
+    await expect(row(page, "Theo Missed")).toBeFocused();
+    await expect(page.getByText("Marked unread.")).toBeVisible();
+
     // by keyboard (review M4): Enter on a row puts focus on the thread's heading; Enter on the back link puts it back on that row
     await row(page, "Rosa Inbound").focus();
     await page.keyboard.press("Enter");
@@ -285,6 +305,29 @@ test.describe.serial("conversations", () => {
     await page.keyboard.press("Enter");
     await expect(list(page)).toBeVisible();
     await expect(row(page, "Rosa Inbound")).toBeFocused();
+  });
+
+  // review L1 / re-review R1-L2: Load more, then a refresh whose first page gains a row: no row falls between the pages
+  test("Load more stays whole when a refresh brings a new conversation", async ({ page }) => {
+    const bulk = await createPackClient(owner, BULK, "hvac");
+    await seedBulkConversations(bulk, 55);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginWithMfa(page, owner);
+    await open(page, `/clients/${bulk}/conversations`);
+    await expect.poll(() => shownNames(page)).toHaveLength(50);
+    await page.getByRole("button", { name: "Load more" }).click();
+    await expect.poll(() => shownNames(page)).toHaveLength(55);
+    await expect(page.getByRole("button", { name: "Load more" })).toHaveCount(0); // exactly 55: no more
+    await textFromNewContact(bulk, "Newcomer");
+    await row(page, "Bulk 3,").click(); // opening a conversation draws the page again, now with the newcomer first
+    await expect.poll(async () => (await shownNames(page))[0]).toBe("Newcomer");
+    const loadMore = page.getByRole("button", { name: "Load more" });
+    if (await loadMore.isVisible()) await loadMore.click();
+    await expect.poll(() => shownNames(page)).toHaveLength(56);
+    const names = await shownNames(page);
+    expect(new Set(names).size).toBe(56);
+    expect(names).toContain("Bulk 50"); // the old first page's last row, which the refresh pushed to the second page
+    expect(names).toContain("Bulk 55");
   });
 });
 
