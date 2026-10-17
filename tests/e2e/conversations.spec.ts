@@ -6,6 +6,7 @@ import {
   createMemberInDemoAgency,
   createPackClient,
   deleteAgency,
+  emailConnected,
   deleteClientsNamed,
   deleteUserByEmail,
   enrollTotp,
@@ -345,6 +346,17 @@ test.describe.serial("conversations", () => {
   test("the composer starts on the last channel; / inserts a saved reply; the counter counts; a draft survives leaving", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginWithMfa(page, owner);
+    // fix round 4, R2 (M5): with no email account connected, Email is off and says why, as Text does
+    await emailConnected(composerClient, false);
+    try {
+      await open(page, `${composerInbox()}?c=${await conversationId(page, composerInbox(), "Cara Both")}`);
+      const off = composerOf(page, "Cara Both");
+      await expect(off.getByRole("radio", { name: "Email" })).toBeDisabled();
+      await expect(off).toContainText("Email is off: email is not connected.");
+      await expect(off.getByRole("radio", { name: "Text" })).toBeChecked(); // she was emailed last; Text is what she can get
+    } finally {
+      await emailConnected(composerClient, true);
+    }
     await open(page, `${composerInbox()}?c=${await conversationId(page, composerInbox(), "Dex Texter")}`);
     const dex = composerOf(page, "Dex Texter");
     await expect(dex.getByRole("radio", { name: "Text" })).toBeChecked(); // he texted last
@@ -537,14 +549,24 @@ test.describe.serial("conversations", () => {
       const texted = page.getByRole("region", { name: /^Messages and calls with Mara Demo/ });
       await expect(texted).toContainText("We can come at 9."); // with the business name and STOP line its first text gets
       await expect(texted.getByText("Demo: not sent", { exact: true })).toHaveCount(2); // the seeded email and this text
-      await mara.locator("label", { hasText: /^Email$/ }).click();
-      await mara.getByLabel("Subject").fill("Your visit");
+      // fix round 4, R3 (M7): words typed as a text and sent as an email never come back as a Text draft
       await mara.getByRole("combobox", { name: "Message" }).fill("See you Thursday.");
+      await mara.locator("label", { hasText: /^Email$/ }).click();
+      await expect(mara.getByRole("combobox", { name: "Message" })).toHaveValue("See you Thursday."); // the words go with the switch
+      await mara.getByLabel("Subject").fill("Your visit");
       await mara.getByRole("button", { name: "Send", exact: true }).click();
-      await expect(mara.getByText("Demo: not sent.", { exact: true })).toBeVisible();
       const thread = page.getByRole("region", { name: /^Messages and calls with Mara Demo/ });
       await expect(thread).toContainText("See you Thursday.");
       await expect(thread.getByText("Demo: not sent", { exact: true })).toHaveCount(3);
+      await expect(mara.getByRole("combobox", { name: "Message" })).toHaveValue("");
+      await mara.locator("label", { hasText: /^Text$/ }).click();
+      await expect(mara.getByRole("radio", { name: "Text" })).toBeChecked();
+      await expect(mara.getByRole("combobox", { name: "Message" })).toHaveValue(""); // no draft of the words that went
+      await page.reload();
+      await hydrated(page);
+      await expect(composerOf(page, "Mara Demo").getByText("Your unsent draft is back.")).toHaveCount(0);
+      await composerOf(page, "Mara Demo").locator("label", { hasText: /^Text$/ }).click();
+      await expect(composerOf(page, "Mara Demo").getByRole("combobox", { name: "Message" })).toHaveValue("");
       await axe(page);
     } finally {
       await deleteAgency(made.agencyId);

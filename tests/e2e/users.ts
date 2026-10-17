@@ -1857,3 +1857,16 @@ export async function seedDemoConversation(clientId: number): Promise<number> {
   );
   return mara;
 }
+
+// Fix round 4 (M5): the composer's client with its email account connected (Resend, marked connected, as seedComposer leaves it) or not
+// (no connection and no email provider), for the test that Email is off with why.
+export async function emailConnected(clientId: number, on: boolean): Promise<void> {
+  const admin = adminClient();
+  if (on) {
+    must(await admin.from("messaging_settings").update({ email_provider: "resend" }).eq("client_id", clientId).select("client_id"), "email through Resend");
+    must(await admin.from("connections").upsert({ client_id: clientId, provider: "resend", status: "connected", account_ref: "hello@composer.example.test" }, { onConflict: "client_id,provider" }).select("id"), "connect Resend");
+    return;
+  }
+  must(await admin.from("connections").delete().eq("client_id", clientId).eq("provider", "resend").select("id"), "disconnect Resend");
+  must(await admin.from("messaging_settings").update({ email_provider: null }).eq("client_id", clientId).select("client_id"), "no email provider");
+}

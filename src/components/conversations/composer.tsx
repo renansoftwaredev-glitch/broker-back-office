@@ -64,7 +64,8 @@ function readDraft(key: string): Draft | null {
 }
 function writeDraft(key: string, draft: Draft) {
   try {
-    if (draft.body.trim() || draft.subject.trim() || draft.cc.trim() || draft.bcc.trim()) window.localStorage.setItem(key, JSON.stringify(draft));
+    // fix round 4: a subject alone (the "Re: …" a reply starts with) is no draft, so an empty box never says "Your unsent draft is back."
+    if (draft.body.trim() || draft.cc.trim() || draft.bcc.trim()) window.localStorage.setItem(key, JSON.stringify(draft));
     else window.localStorage.removeItem(key);
   } catch {
     // storage blocked: the draft lives only on this page
