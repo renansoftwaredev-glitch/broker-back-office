@@ -1493,14 +1493,14 @@ isOneToOne: false
                   ]
                 },"messages": {
                   Row: {
-                    "body": string | null,"channel": string,"client_id": number,"client_number": string | null,"contact_id": number | null,"created_at": string,"direction": string,"enrollment_id": number | null,"error_code": string | null,"id": number,"kind": string | null,"provider": string | null,"provider_id": string | null,"purpose": string | null,"request_id": string | null,"sent_at": string | null,"sent_by": string | null,"status": string,"step_run_id": number | null,"subject": string | null,"updated_at": string
+                    "bcc": (string)[] | null,"body": string | null,"cc": (string)[] | null,"channel": string,"client_id": number,"client_number": string | null,"contact_id": number | null,"created_at": string,"direction": string,"enrollment_id": number | null,"error_code": string | null,"id": number,"kind": string | null,"provider": string | null,"provider_id": string | null,"purpose": string | null,"request_id": string | null,"sent_at": string | null,"sent_by": string | null,"status": string,"step_run_id": number | null,"subject": string | null,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "body"?: string | null,"channel": string,"client_id": number,"client_number"?: string | null,"contact_id"?: number | null,"created_at"?: string,"direction": string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status": string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
+                    "bcc"?: (string)[] | null,"body"?: string | null,"cc"?: (string)[] | null,"channel": string,"client_id": number,"client_number"?: string | null,"contact_id"?: number | null,"created_at"?: string,"direction": string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status": string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
                   }
                   Update: {
-                    "body"?: string | null,"channel"?: string,"client_id"?: number,"client_number"?: string | null,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status"?: string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
+                    "bcc"?: (string)[] | null,"body"?: string | null,"cc"?: (string)[] | null,"channel"?: string,"client_id"?: number,"client_number"?: string | null,"contact_id"?: number | null,"created_at"?: string,"direction"?: string,"enrollment_id"?: number | null,"error_code"?: string | null,"id"?: never,"kind"?: string | null,"provider"?: string | null,"provider_id"?: string | null,"purpose"?: string | null,"request_id"?: string | null,"sent_at"?: string | null,"sent_by"?: string | null,"status"?: string,"step_run_id"?: number | null,"subject"?: string | null,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -3737,6 +3737,9 @@ isOneToOne: false
                            },
 "message_begin":
 { Args: { "p_client_id": number,"p_contact_id": number,"p_send": Json }; Returns: Json
+                           },
+"message_copies_check":
+{ Args: { "p_addresses": (string)[],"p_client_id": number }; Returns: Json
                            },
 "message_finish":
 { Args: { "p_client_id": number,"p_error_code": string,"p_message_id": number,"p_provider_ref": string,"p_status": string }; Returns: boolean

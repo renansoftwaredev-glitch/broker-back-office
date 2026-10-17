@@ -1,6 +1,6 @@
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(67);
+select plan(92);
 
 -- Self-contained (as conversations.test.sql): every agency deleted inside this file's transaction, put back by the rollback.
 do $$ begin
@@ -272,6 +272,94 @@ reset role;
 select results_eq($$select name, folder, body, channel from snippets where client_id = (select a from fx) order by name$$,
   $$values ('On my way', null::text, 'Hi {{contact.first_name}}, I am on my way.', 'any'), ('Running late', 'Visits', 'Running 15 minutes late.', 'sms')$$,
   'each name once: the client''s own reply stays, the new one is added');
+
+-- ---------------------------------------------------------------- fix round 1 (20261017085503_composer_fixes.sql)
+
+-- I2: no sensitive number in what members type into Send later or a saved reply (CR020, as on workflow drafts)
+delete from scheduled_messages;
+insert into contacts (client_id, first_name, phone, email, timezone)
+  select a, v.f, v.p, v.e, 'America/Chicago' from fx
+  join (values ('Gil', '+13125550116', 'gil@example.com'), ('Hana', null, 'hana@example.com'), ('Ivo', '+13125550117', 'ivo@example.com')) v (f, p, e) on true;
+set local role service_role;
+insert into messages (client_id, contact_id, channel, direction, status, provider, provider_id, body)
+  select k.client_id, k.id, 'sms', 'in', 'received', 'twilio', 'SMfix' || k.id, 'Hello' from contacts k where k.first_name in ('Gil', 'Hana', 'Ivo');
+reset role;
+create temp table fx2 as
+select (select id from contacts where first_name = 'Gil') as gil, (select id from contacts where first_name = 'Hana') as hana,
+       (select id from contacts where first_name = 'Ivo') as ivo;
+grant select on fx2 to authenticated, service_role;
+
+select pg_temp.as_user((select m from fx));
+set local role authenticated;
+select throws_ok($$select public.scheduled_message_add((select gil from fx2), 'email', null, 'Re: 078-05-1120', 'Hi', '{}', '{}', pg_temp.chicago(2, '10:30'))$$,
+  'CR020', null, 'Send later refuses a sensitive number in the subject');
+select throws_ok($$select public.scheduled_message_add((select gil from fx2), 'email', null, 'Hi', 'My SSN is 078-05-1120', '{}', '{}', pg_temp.chicago(2, '10:30'))$$,
+  'CR020', null, 'and in the words');
+select throws_ok($$insert into snippets (client_id, name, body) select a, 'Card 4111 1111 1111 1111', 'x' from fx$$, 'CR020', null, 'a saved reply''s name');
+select throws_ok($$insert into snippets (client_id, folder, name, body) select a, '078-05-1120', 'F', 'x' from fx$$, 'CR020', null, 'its folder');
+select throws_ok($$insert into snippets (client_id, name, body) select a, 'B', 'Card 4111 1111 1111 1111' from fx$$, 'CR020', null, 'its words');
+select throws_ok($$update snippets set body = 'SSN 078-05-1120' where name = 'On my way'$$, 'CR020', null, 'and an edit');
+reset role;
+
+-- M8: an opt-out cancels the contact's scheduled messages at once, with why
+select pg_temp.as_user((select m from fx));
+set local role authenticated;
+create temp table m8 as
+select (public.scheduled_message_add((select gil from fx2), 'sms', null, '', 'Text to Gil', '{}', '{}', pg_temp.chicago(2, '10:30')) ->> 'id')::bigint as gil_sms,
+       (public.scheduled_message_add((select gil from fx2), 'email', null, 'S', 'Email to Gil', '{}', '{}', pg_temp.chicago(2, '10:30')) ->> 'id')::bigint as gil_email,
+       (public.scheduled_message_add((select hana from fx2), 'email', null, 'S', 'Email to Hana', '{}', '{}', pg_temp.chicago(2, '10:30')) ->> 'id')::bigint as hana_email,
+       (public.scheduled_message_add((select ivo from fx2), 'sms', null, '', 'Text to Ivo', '{}', '{}', pg_temp.chicago(2, '10:30')) ->> 'id')::bigint as ivo_sms;
+reset role;
+select isnt((select gil_sms from m8), null, 'four scheduled (Gil text and email, Hana email, Ivo text)');
+insert into consents (client_id, contact_id, channel, purpose, status, source) select a, gil, 'sms', 'marketing', 'revoked', 'manual' from fx, fx2;
+select is((select status from scheduled_messages where id = (select gil_sms from m8)), 'scheduled', 'a marketing text opt-out leaves a member''s text');
+set local role service_role;
+select public.sms_opt_out((select a from fx), '+13125550116', 'stop');
+reset role;
+select results_eq($$select status, error_code from scheduled_messages where id = (select gil_sms from m8)$$, $$values ('cancelled', 'OPTED_OUT')$$,
+  'a STOP cancels the contact''s scheduled text in the same transaction');
+select is((select status from scheduled_messages where id = (select gil_email from m8)), 'scheduled', 'and leaves their email');
+insert into consents (client_id, contact_id, channel, purpose, status, source) select a, hana, 'email', 'marketing', 'revoked', 'unsubscribe_link' from fx, fx2;
+select results_eq($$select status, error_code from scheduled_messages where id = (select hana_email from m8)$$, $$values ('cancelled', 'OPTED_OUT')$$,
+  'an email unsubscribe cancels the scheduled email');
+insert into contact_dnd (client_id, contact_id, channel, source) select a, gil, 'email', 'manual' from fx, fx2;
+select results_eq($$select status, error_code from scheduled_messages where id = (select gil_email from m8)$$, $$values ('cancelled', 'DND')$$,
+  'Do not disturb on email cancels the scheduled email');
+update scheduled_messages set status = 'sending', locked_until = now() + interval '1 minute' where id = (select ivo_sms from m8);
+insert into contact_dnd (client_id, contact_id, channel, source) select a, ivo, 'sms', 'manual' from fx, fx2;
+select is((select status from scheduled_messages where id = (select ivo_sms from m8)), 'sending', 'one already going is left to the gate');
+select is((select count(*) from scheduled_messages where status = 'cancelled' and error_code is not null), 3::bigint, 'nothing else was touched');
+
+-- EN279: a copy that is a contact's address follows that contact's email opt-out and Do not disturb; any other address goes
+set local role service_role;
+select is(public.message_copies_check((select a from fx), array['someone@else.test', 'GIL@example.com']),
+  '{"code": "COPY_DND", "address": "GIL@example.com"}'::jsonb, 'a copy to a contact with Do not disturb on email (any case)');
+select is(public.message_copies_check((select a from fx), array['hana@example.com']), '{"code": "COPY_OPTED_OUT", "address": "hana@example.com"}'::jsonb,
+  'a copy to a contact who unsubscribed');
+select is(public.message_copies_check((select a from fx), array['someone@else.test', 'ivo@example.com']), null::jsonb, 'an address that is no one''s, or a contact who may get email, goes');
+select is(public.message_copies_check((select c from fx), array['hana@example.com']), null::jsonb, 'another client''s contacts do not count');
+reset role;
+insert into consents (client_id, contact_id, channel, purpose, status, source) select a, hana, 'email', 'marketing', 'granted', 'form' from fx, fx2;
+set local role service_role;
+select is(public.message_copies_check((select a from fx), array['hana@example.com']), null::jsonb, 'a newer consent lifts it');
+reset role;
+
+-- EN280: a row more than a day late is cancelled, never sent; N1: the scan reads due rows only
+delete from scheduled_messages;
+select pg_temp.due((select fay from fx), 'sms', 'Late');
+select pg_temp.due((select eli from fx), 'sms', 'Not so late');
+update scheduled_messages set send_at = now() - interval '25 hours' where body = 'Late';
+update scheduled_messages set send_at = now() - interval '23 hours' where body = 'Not so late';
+set local role service_role;
+select results_eq($$select body from public.scheduled_messages_claim(10)$$, $$values ('Not so late')$$, 'the claim hands out a row 23 hours late');
+reset role;
+select results_eq($$select status, error_code from scheduled_messages where body = 'Late'$$, $$values ('cancelled', 'TOO_LATE')$$, 'and cancels one 25 hours late');
+select ok((select prosrc ~ 'where s\.send_at <= now\(\)' from pg_proc where proname = 'scheduled_messages_claim'), 'the claim''s scan is bounded by send_at');
+
+-- M2 and N3
+select has_column('public', 'messages', 'cc', 'messages keep the CC addresses');
+select has_column('public', 'messages', 'bcc', 'and the BCC ones');
+select is((select convalidated from pg_constraint where conname = 'messages_client_number_check'), true, 'the client number check is validated');
 
 -- ---------------------------------------------------------------- security
 
