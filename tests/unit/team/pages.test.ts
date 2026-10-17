@@ -20,6 +20,7 @@ import AuditLogPage from "@/app/(app)/agency/audit/page";
 import TeamPage from "@/app/(app)/agency/team/page";
 import { EmptyState } from "@/components/empty-state";
 import { TeamTable } from "@/components/team-table";
+import { DataList } from "@/components/ui/data-list";
 import { fake } from "../actions/fake-supabase";
 
 const ME = "11111111-1111-1111-1111-111111111111";
@@ -34,6 +35,16 @@ function find(node: ReactNode, type: unknown): { props: Record<string, unknown> 
   return node.type === type ? node : find(node.props.children as ReactNode, type);
 }
 const audit = (query: Record<string, string> = {}) => AuditLogPage({ searchParams: Promise.resolve(query) } as Parameters<typeof AuditLogPage>[0]);
+// Task 98-4c: the entries are a DataList, so a row's words are its cells' words (and its day's heading); the code is the action's tooltip
+type List = { rows: unknown[]; columns: { cell: (row: unknown) => ReactNode }[]; group?: (row: unknown) => string };
+const entries = (tree: ReactNode) => {
+  const list = find(tree, DataList)?.props as List | undefined;
+  return (list?.rows ?? []).map((row) => [list!.group?.(row) ?? "", ...list!.columns.map((column) => text(column.cell(row)))].join(" | ")).join("\n");
+};
+const codes = (tree: ReactNode) => {
+  const list = find(tree, DataList)?.props as List | undefined;
+  return (list?.rows ?? []).map((row) => (list!.columns[0]!.cell(row) as { props: Record<string, unknown> }).props);
+};
 
 beforeEach(() => {
   fake.reset();
@@ -93,11 +104,17 @@ test("the Audit log names each action in words with its code, and lists the chan
     row(5, "settings.client_billing.update", { client_id: 7, monthly_fee_cents: 50000 }, { client_id: 7, monthly_fee_cents: 60000 }),
     { ...row(6, "settings.agency_offer.update", { annual_discount_bp: 1000 }, { annual_discount_bp: 1500 }), client_id: null },
   ]);
-  const page = text(await audit());
+  const tree = await audit();
+  const page = entries(tree);
   for (const words of ["Saved the GoHighLevel connection", "Changed a client", "Changed a pipeline", "Invited a member", "Changed billing", "Changed plans and prices"])
     expect(page).toContain(words);
-  for (const code of ["ghl.connection_saved", "client.updated", "settings.pipelines.update", "member.invited", "settings.client_billing.update", "settings.agency_offer.update"])
-    expect(page).toContain(code);
+  // the code is the tooltip only: never words on the page (Task 98-4c)
+  const actions = ["ghl.connection_saved", "client.updated", "settings.pipelines.update", "member.invited", "settings.client_billing.update", "settings.agency_offer.update"];
+  expect(codes(tree).map((props) => props.title)).toEqual(actions);
+  expect(codes(tree).map((props) => props["data-code"])).toEqual(actions);
+  for (const code of actions) expect(page + text(tree)).not.toContain(code);
+  expect(page).toContain("Oct 9, 2026"); // the rows sit under their UTC day
+  expect(page).toContain("12:00 PM"); // the time alone on the row
   expect(page).toContain("monthly_fee_cents: 50000 → 60000");
   expect(page).toContain("annual_discount_bp: 1000 → 1500");
   expect(page).toContain("ghl_location_id: loc-old → loc-new");
@@ -113,8 +130,8 @@ test("a grant row names the member and the grant, never the bare user id (Fundin
   });
   const GONE = "99999999-9999-9999-9999-999999999999";
   fake.ok("audit_log.select", [grant(1, "grant.added", OTHER, null, { grant: "vault" }), grant(2, "grant.removed", GONE, { grant: "money" }, null)]);
-  const page = text(await audit());
-  for (const words of ["Gave access", "Removed access", "owner@example.com (vault)", "Former member (money)"]) expect(page).toContain(words);
+  const page = entries(await audit());
+  for (const words of ["Gave access", "Removed access", "owner@example.com (Vault)", "Former member (Money)"]) expect(page).toContain(words);
   expect(page).not.toContain(GONE);
 });
 

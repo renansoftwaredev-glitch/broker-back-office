@@ -4,13 +4,14 @@ import { AppLink } from "@/components/app-link";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader } from "@/components/page-header";
 import { SelectField, TextField } from "@/components/text-field";
-import { Button } from "@/components/ui/button";
+import { FilterForm } from "@/components/filter-form";
+import { type DataColumn, DataList } from "@/components/ui/data-list";
 import { auditDiff } from "@/lib/audit/diff";
-import { auditLabel, SETTINGS_ACTION, TEAM_ACTION } from "@/lib/audit/labels";
+import { auditDay, auditLabel, auditPlace, auditTime, objectWords, SETTINGS_ACTION, TEAM_ACTION } from "@/lib/audit/labels";
 import { administeredAgencies } from "@/lib/data/administered";
 import { param, rows } from "@/lib/data/load";
 import { getAgencyTeam } from "@/lib/data/team";
-import { formatDateTime } from "@/lib/format";
+import { humanize } from "@/lib/format";
 import { positiveInt } from "@/lib/ids";
 import { createServerSupabase } from "@/lib/supabase/server";
 import { addDays } from "@/lib/time";
@@ -75,17 +76,45 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
   const found = rows(entryRows, "load the audit log");
   const clients = rows(clientRows, "load the clients");
 
+  const shown = found.slice(0, PER_PAGE);
   const emails = new Map(members.map((m) => [m.userId, m.email]));
   const clientNames = new Map(clients.map((c) => [c.id, c.name]));
   const who = (id: string | null) => (id === null ? "System" : (emails.get(id) ?? "Former member"));
-  // A team row names the member it is about, a grant row the member and the grant (object_id is their user id); any other row its table
-  // and id.
-  const object = (entry: (typeof found)[number]) => {
-    const subject = [entry.after, entry.before].find((side) => side && typeof side === "object" && !Array.isArray(side) && typeof side.user_id === "string");
-    if (entry.object_type === "agency_members" && subject) return who((subject as { user_id: string }).user_id);
-    const grant = [entry.after, entry.before].find((side) => side && typeof side === "object" && !Array.isArray(side) && typeof side.grant === "string");
-    if (entry.object_type === "client_grant" && entry.object_id && grant) return `${who(entry.object_id)} (${(grant as { grant: string }).grant})`;
-    return [entry.object_type?.replaceAll("_", " "), entry.object_id && `#${entry.object_id}`].filter(Boolean).join(" ");
+
+  // Task 98-4c: About links to the record while it still exists. The records with a page of their own are read here, by id (the
+  // member's own row-level security: a record the member cannot see is not linked); a workflow in Deleted is not linked.
+  const ids = (type: string) => [...new Set(shown.filter((e) => e.object_type === type && e.object_id !== null).map((e) => Number(e.object_id)).filter(Number.isSafeInteger))];
+  const named = async (table: "workflows" | "lenders" | "partners", type: string) => {
+    const wanted = ids(type);
+    if (wanted.length === 0) return new Map<number, string>();
+    const read = await supabase.from(table).select(table === "workflows" ? "id, name, deleted_at" : "id, name").in("id", wanted);
+    const live = (rows(read, `load the ${table}`) as unknown as { id: number; name: string; deleted_at?: string | null }[]).filter((r) => !r.deleted_at);
+    return new Map(live.map((r) => [r.id, r.name]));
+  };
+  const [workflows, lenders, partners] = await Promise.all([named("workflows", "workflow"), named("lenders", "lender"), named("partners", "partner")]);
+  const RECORDS: Record<string, { names: Map<number, string>; href: (client: number, id: number) => string }> = {
+    workflow: { names: workflows, href: (c, id) => `/clients/${c}/workflows/${id}` },
+    lender: { names: lenders, href: (c, id) => `/clients/${c}/funding/lenders/${id}` },
+    partner: { names: partners, href: (c, id) => `/clients/${c}/funding/partners/${id}` },
+  };
+
+  // A team row names the member it is about, a grant row the member and the grant (object_id is their user id); a record names itself;
+  // any other row says what it is in words (objectWords) and links to the page it lives on (auditPlace) while its client is there.
+  type Entry = (typeof shown)[number];
+  const about = (entry: Entry): { words: string; href: string | null } => {
+    const sides = [entry.after, entry.before].filter((side) => side && typeof side === "object" && !Array.isArray(side)) as Record<string, unknown>[];
+    const subject = sides.find((side) => typeof side.user_id === "string")?.user_id as string | undefined;
+    if (entry.object_type === "agency_members" && subject) return { words: who(subject), href: emails.has(subject) ? "/agency/team" : null };
+    const grant = sides.find((side) => typeof side.grant === "string")?.grant as string | undefined;
+    if (entry.object_type === "client_grant" && entry.object_id && grant) return { words: `${who(entry.object_id)} (${humanize(grant)})`, href: null };
+    const client = entry.client_id !== null && clientNames.has(entry.client_id) ? entry.client_id : null;
+    const id = Number(entry.object_id);
+    const record = entry.object_type ? RECORDS[entry.object_type] : undefined;
+    if (record && client !== null && record.names.has(id)) return { words: record.names.get(id)!, href: record.href(client, id) };
+    if (entry.object_type === "client" && client !== null) return { words: clientNames.get(client)!, href: `/clients/${client}` };
+    const place = auditPlace(entry.object_type, client);
+    const words = [objectWords(entry.object_type), !place && entry.object_id && `#${entry.object_id}`].filter(Boolean).join(" ");
+    return { words, href: place };
   };
   const filters = { member, client: client && String(client), area: area === "all" ? null : area, from, to };
   const href = (pageNumber: number) => {
@@ -93,11 +122,56 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
     return `/agency/audit${search.size ? `?${search}` : ""}`;
   };
   const filtered = Object.values(filters).some(Boolean);
+  const now = new Date();
+
+  const columns: DataColumn<Entry>[] = [
+    {
+      header: "What happened",
+      phone: "title",
+      // the sentence only; the code is its tooltip, for whoever maintains the app (no dotted code on screen, Task 98-4c)
+      cell: (entry) => <span title={entry.action} data-code={entry.action} className="font-semibold">{auditLabel(entry.action)}</span>,
+    },
+    { header: "Time", phone: "aside", className: "whitespace-nowrap text-muted-foreground", cell: (entry) => auditTime(entry.created_at) },
+    { header: "Who", phone: "meta", className: "[overflow-wrap:anywhere] max-md:font-normal", cell: (entry) => who(entry.actor_user_id) },
+    {
+      header: "Client",
+      phone: "meta",
+      className: "[overflow-wrap:anywhere] max-md:font-normal",
+      cell: (entry) => (entry.client_id === null ? "None" : (clientNames.get(entry.client_id) ?? "Deleted client")),
+    },
+    {
+      header: "About",
+      phone: "below",
+      className: "[overflow-wrap:anywhere]",
+      cell: (entry) => {
+        const { words, href: to } = about(entry);
+        // Settings-area rows only: a team row's before and after hold ids, which the Who and About columns already name.
+        const changes = SETTINGS_ACTION.test(entry.action) ? auditDiff(entry.before, entry.after) : [];
+        return (
+          <div className="flex flex-col gap-0.5">
+            {to ? <AppLink href={to}>{words}</AppLink> : <span className="text-muted-foreground">{words}</span>}
+            {changes.length > 0 && (
+              <details>
+                <summary className="w-fit cursor-pointer rounded-sm py-0.5 text-sm">Show changes</summary>
+                <ul className="mt-1 flex flex-col gap-0.5 text-sm">
+                  {changes.map((change) => (
+                    <li key={change.field} className="[overflow-wrap:anywhere]">
+                      {change.field}: {change.from || "(empty)"} → {change.to || "(empty)"}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        );
+      },
+    },
+  ];
 
   return (
-    <div className="flex flex-col gap-6">
-      <PageHeader title="Audit log" intro={INTRO} meta="Times are in UTC." />
-      <form aria-label="Filter the audit log" action="/agency/audit" method="get" className="flex flex-wrap items-end gap-3">
+    <div className="flex min-w-0 flex-col gap-6">
+      <PageHeader title="Audit log" intro={INTRO} meta="Times are in UTC. Point at an action to see its code." />
+      <FilterForm action="/agency/audit" label="Filter the audit log" filtered={filtered} quiet={shown.length === 0} className="card p-4">
         <SelectField label="Who" id="member" defaultValue={member ?? ""}>
           <option value="">Anyone</option>
           {members.map((m) => (
@@ -117,59 +191,14 @@ export default async function AuditLogPage({ searchParams }: PageProps<"/agency/
         </SelectField>
         <TextField label="From (UTC)" id="from" type="date" defaultValue={from ?? ""} />
         <TextField label="To (UTC)" id="to" type="date" defaultValue={to ?? ""} />
-        <Button type="submit" variant="secondary">Apply</Button>
-        {filtered && <AppLink href="/agency/audit" className="self-center text-sm">Clear filters</AppLink>}
-      </form>
+      </FilterForm>
 
-      {found.length === 0 ? (
+      {shown.length === 0 ? (
         <EmptyState icon={ScrollText} title={filtered ? "No entries match these filters" : "No entries yet"}>
           Changes to the team and to client settings show here.
         </EmptyState>
       ) : (
-        <div className="card overflow-x-auto">
-          <table className="data-table">
-            <caption className="sr-only">Audit log entries</caption>
-            <thead>
-              <tr>
-                {["Time", "Who", "Action", "Client", "About", "Changes"].map((heading) => (
-                  <th key={heading} scope="col">{heading}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {found.slice(0, PER_PAGE).map((entry) => {
-                // Settings-area rows only: a team row's before and after hold ids, which the Who and About columns already name.
-                const changes = SETTINGS_ACTION.test(entry.action) ? auditDiff(entry.before, entry.after) : [];
-                return (
-                  <tr key={entry.id}>
-                    <td className="whitespace-nowrap">{formatDateTime(entry.created_at, "UTC")}</td>
-                    <td className="[overflow-wrap:anywhere]">{who(entry.actor_user_id)}</td>
-                    <td>
-                      <span className="block">{auditLabel(entry.action)}</span>
-                      <code className="text-xs text-muted-foreground">{entry.action}</code>
-                    </td>
-                    <td className="[overflow-wrap:anywhere]">{entry.client_id === null ? "None" : (clientNames.get(entry.client_id) ?? "Deleted client")}</td>
-                    <td className="[overflow-wrap:anywhere]">{object(entry)}</td>
-                    <td>
-                      {changes.length > 0 && (
-                        <details>
-                          <summary className="cursor-pointer rounded-sm py-0.5 text-sm">Show changes</summary>
-                          <ul className="mt-1 flex flex-col gap-0.5 text-sm">
-                            {changes.map((change) => (
-                              <li key={change.field} className="[overflow-wrap:anywhere]">
-                                {change.field}: {change.from || "(empty)"} → {change.to || "(empty)"}
-                              </li>
-                            ))}
-                          </ul>
-                        </details>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <DataList caption="Audit log entries" rows={shown} rowKey={(entry) => entry.id} columns={columns} group={(entry) => auditDay(entry.created_at, now)} />
       )}
       {(page > 0 || found.length > PER_PAGE) && (
         <nav aria-label="Audit log pages" className="flex gap-4 text-sm">

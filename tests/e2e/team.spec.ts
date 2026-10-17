@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { axe, createClientInUi, type Credentials, expand, hydrated, loginWithMfa, savePassword, script, submitCode } from "./helpers";
+import { auditRows, axe, createClientInUi, type Credentials, hydrated, loginWithMfa, savePassword, script, submitCode } from "./helpers";
 import { type MockGhl, startMockGhl } from "./mock-ghl";
 import { clearMail, deleteClientsNamed, deleteUserByEmail, randomPassword, signedUp, totp, waitForTokenLink } from "./users";
 
@@ -19,7 +19,8 @@ let mock: MockGhl;
 let clientA = 0;
 
 const memberRow = (page: Page, email: string) => page.getByRole("table", { name: "Team members" }).getByRole("row").filter({ hasText: email });
-const noControls = (page: Page) => expect(page.locator("main").locator("button, input, select, textarea, summary")).toHaveCount(0);
+// a field's "Details" (its key, to read: Task 98-4e) is the one disclosure staff may open
+const noControls = (page: Page) => expect(page.locator("main").locator("button, input, select, textarea, summary:not([aria-label^='Details of '])")).toHaveCount(0);
 
 test.describe.serial("team and audit log", () => {
   test.beforeAll(async () => {
@@ -77,7 +78,9 @@ test.describe.serial("team and audit log", () => {
 
     await page.goto(`/clients/${clientA}/settings/pipelines`);
     await hydrated(page);
-    const rename = await expand(page, "Rename pipeline Service and install");
+    await page.getByRole("button", { name: "More actions for pipeline Service and install" }).click(); // Task 98-4e: in the pipeline's menu
+    await page.getByRole("menuitem", { name: "Rename pipeline" }).click();
+    const rename = page.getByRole("region", { name: "Rename pipeline Service and install" });
     await rename.getByLabel("Name (required)").fill("Service and repair");
     await rename.getByRole("button", { name: "Save name" }).click();
     await expect(page.getByRole("region", { name: "Service and repair", exact: true })).toBeVisible();
@@ -167,31 +170,40 @@ test.describe.serial("team and audit log", () => {
     await axe(page);
 
     const log = page.getByRole("table", { name: "Audit log entries" });
+    // Task 98-4c: a filter applies as it is chosen (no Apply); the action is a sentence, its code only the tooltip; rows sit under their day
+    await hydrated(page);
+    await expect(page.getByRole("button", { name: "Apply" })).toHaveCount(0);
     await page.getByLabel("Area").selectOption("team");
-    await page.getByRole("button", { name: "Apply" }).click();
     await expect(page).toHaveURL(/area=team/);
-    const invited = log.getByRole("row").filter({ hasText: "member.invited" }).filter({ hasText: staffEmail });
+    const invited = auditRows(log, "member.invited").filter({ hasText: staffEmail });
     await expect(invited).toHaveCount(1); // inviting again sent an email and wrote nothing
-    await expect(invited).toContainText("Invited a member"); // the action in words, its code beside it
+    await expect(invited).toContainText("Invited a member"); // the action in words
+    await expect(invited.locator('[data-code="member.invited"]')).toHaveAttribute("title", "member.invited"); // its code in the tooltip
     await expect(invited).toContainText(adminEmail); // who invited
-    await expect(log.getByRole("row").filter({ hasText: "settings." })).toHaveCount(0);
+    await expect(log.getByRole("columnheader", { name: /^Today, [A-Z][a-z]{2} \d{1,2}, \d{4}$/ })).toHaveCount(1);
+    const codes = await log.locator("[data-code]").evaluateAll((all) => all.map((el) => el.getAttribute("data-code")!));
+    const text = await log.innerText();
+    for (const code of codes) expect(text, code).not.toContain(code); // no dotted code on screen
+    await expect(auditRows(log, "settings.")).toHaveCount(0);
 
     await page.getByLabel("Area").selectOption("settings");
-    await page.getByLabel("Client", { exact: true }).selectOption({ label: CLIENT_A });
-    await page.getByRole("button", { name: "Apply" }).click();
     await expect(page).toHaveURL(/area=settings/);
-    const renamed = log.getByRole("row").filter({ hasText: "settings.pipelines.update" });
+    await page.getByLabel("Client", { exact: true }).selectOption({ label: CLIENT_A });
+    await expect(page).toHaveURL(/client=\d+/);
+    const renamed = auditRows(log, "settings.pipelines.update");
     await expect(renamed).toHaveCount(1);
     await expect(renamed).toContainText(adminEmail);
     await renamed.getByText("Show changes").click();
     await expect(renamed).toContainText("name: Service and install → Service and repair");
     // The GHL save lists the location it connected, never the token.
-    const connected = log.getByRole("row").filter({ hasText: "ghl.connection_saved" });
+    const connected = auditRows(log, "ghl.connection_saved");
     await expect(connected).toHaveCount(1);
     await connected.getByText("Show changes").click();
     await expect(connected).toContainText(`ghl_location_id: (empty) → ${LOCATION}`);
     expect(await page.content()).not.toContain(TOKEN);
-    await expect(log.getByRole("row").filter({ hasText: "member." })).toHaveCount(0);
+    await expect(auditRows(log, "member.")).toHaveCount(0);
+    // About links to where the change lives: the pipeline rename to the client's pipeline settings
+    await expect(renamed.getByRole("link", { name: "Pipeline" })).toHaveAttribute("href", /\/clients\/\d+\/settings\/pipelines$/);
     await axe(page);
   });
 
@@ -223,7 +235,10 @@ test.describe.serial("team and audit log", () => {
     await expect(row).toContainText("All clients");
     await expect(changeRole).toBeFocused(); // closing the dialog hands focus back to its button
 
-    await row.getByRole("button", { name: `Remove ${zeroEmail}` }).click();
+    // Task 98-4: Remove waits in the row's menu
+    await expect(row.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
+    await row.getByRole("button", { name: `More actions for ${zeroEmail}` }).click();
+    await page.getByRole("menuitem", { name: "Remove from the team" }).click();
     await page.getByRole("dialog", { name: `Remove ${zeroEmail} from the team?` }).getByRole("button", { name: "Remove member" }).click();
     const removed = page.getByRole("status").filter({ hasText: `${zeroEmail} was removed from the team.` });
     await expect(removed).toBeVisible();

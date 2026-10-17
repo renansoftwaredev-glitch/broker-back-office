@@ -1,3 +1,5 @@
+import { humanize } from "@/lib/format";
+
 // Every action the database writes to audit_log today, in plain words for the Audit log page: the team functions (member.*), the settings
 // trigger (settings.<table>.<insert|update|delete> and client.*), the agency_offer trigger (settings.agency_offer.<insert|update>),
 // ghl_connection_save (ghl.*), the client_grants trigger (grant.*), vault_legal_hold_set (vault.*), the authorization triggers
@@ -5,7 +7,7 @@
 // (security_incident.*, read by owners only), lender_set_status (lender.*), the state deadline functions (deadline.*) and the money audit
 // trigger on fees, commissions, commission events, commission rules and the default client fee (money.*), client_plan_set, client_internal_set and the launch backfill (plan.*), the
 // engine's workflow and run functions (workflow.*, runs.*), its webhook endpoints (webhook.*), its connections (connection.*), its
-// settings tables (closed days, sending rules) and Documents & Contracts (signing.*). A code without a label (a later feature's) shows as the code itself.
+// settings tables (closed days, sending rules) and Documents & Contracts (signing.*). A code without a label (a later feature's) reads "Another change", its code in a tooltip (Task 98-4c).
 const SETTINGS = {
   field_definitions: "a custom field",
   pipelines: "a pipeline",
@@ -161,7 +163,60 @@ export const AUDIT_LABELS: Record<string, string> = {
   ),
 };
 
-export const auditLabel = (action: string): string => AUDIT_LABELS[action] ?? action;
+// Task 98-4c: no dotted code on screen. A code with no label yet (a later feature's) reads as this; the page keeps the code in a tooltip.
+export const auditLabel = (action: string): string => AUDIT_LABELS[action] ?? "Another change";
+
+// What a row is about, in words (Task 98-4c), by the row's object_type; any other type reads as its words ("some_table" → "Some table").
+// `page`: where it lives on the client's pages (or the agency's), so About can link there. A record with a page of its own (a workflow, a
+// lender, a partner, a contact, a client) is linked by the Audit log page itself, once it has read that the record still exists.
+const OBJECTS: Record<string, { words: string; page?: string }> = {
+  agency_offer: { words: "Plans and prices", page: "/agency/offer" },
+  pipelines: { words: "Pipeline", page: "settings/pipelines" },
+  pipeline_stages: { words: "Stage", page: "settings/pipelines" },
+  field_definitions: { words: "Custom field", page: "settings/fields" },
+  locations: { words: "Location", page: "settings/locations" },
+  client_billing: { words: "Billing", page: "settings/billing" },
+  client_plans: { words: "Plan", page: "settings/plan" },
+  client_closed_days: { words: "Closed day", page: "settings/closed-days" },
+  messaging_settings: { words: "Sending rules", page: "settings/connections" },
+  connection: { words: "Connection", page: "settings/connections" },
+  webhook_endpoint: { words: "Webhook", page: "settings/connections" },
+  phone_number: { words: "Phone number", page: "settings/connections" },
+  scoring_rules: { words: "Scoring rule", page: "settings/scoring" },
+  authorization_text: { words: "Authorization text", page: "settings/authorizations" },
+  signing_templates: { words: "Signing template", page: "documents" },
+  signing_template: { words: "Signing template", page: "documents" },
+  signing_fields: { words: "Field of a signing template", page: "documents" },
+  signing_request: { words: "Signing request", page: "documents" },
+  deal_fees: { words: "Fee line" },
+  lender_commission_rules: { words: "Commission rule" },
+  client_fee_defaults: { words: "Default client fee" },
+  state_deadline: { words: "State deadline" },
+  workflow: { words: "Workflow" },
+  agency_members: { words: "Member" },
+  client_grant: { words: "Access" },
+};
+export const objectWords = (type: string | null): string => (type ? (OBJECTS[type]?.words ?? humanize(type)) : "");
+// The page a row's object lives on: a client's page ("/clients/7/settings/pipelines") while the row names a client, or the agency's own.
+export function auditPlace(type: string | null, clientId: number | null): string | null {
+  const page = type ? OBJECTS[type]?.page : undefined;
+  if (!page) return null;
+  if (page.startsWith("/")) return page;
+  return clientId === null ? null : `/clients/${clientId}/${page}`;
+}
+
+// The UTC day a row's group is headed with ("Today, Oct 17, 2026"), and its time on the row ("8:17 PM"). The page says times are in UTC.
+const UTC_DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const UTC_WEEKDAY = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" });
+const UTC_TIME = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
+export function auditDay(iso: string, now: Date): string {
+  const at = new Date(iso);
+  const day = (d: Date) => Date.parse(d.toISOString().slice(0, 10)); // midnight UTC of that day
+  const days = Math.round((day(at) - day(now)) / 86_400_000);
+  const name = days === 0 ? "Today" : days === -1 ? "Yesterday" : UTC_WEEKDAY.format(at);
+  return `${name}, ${UTC_DAY.format(at)}`;
+}
+export const auditTime = (iso: string): string => UTC_TIME.format(new Date(iso));
 
 // The actions of the Settings area (A27), and the ones whose changes the page can list field by field.
 export const SETTINGS_ACTION = /^(settings|client|ghl|connection)\./;

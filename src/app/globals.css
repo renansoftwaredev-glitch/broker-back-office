@@ -301,6 +301,18 @@
     text-align: right;
     font-variant-numeric: tabular-nums;
   }
+  /* Task 98-4c: a group's heading row inside a DataList (the Audit log's day), on the second surface, in the section face */
+  .data-table tbody tr[data-group] {
+    height: auto;
+    background: var(--surface-2);
+  }
+  .data-table tbody tr[data-group] > th {
+    padding: 0.875rem 0.75rem 0.375rem;
+    font-family: var(--font-petrona), serif;
+    font-size: 0.9375rem;
+    line-height: 1.25rem;
+    font-weight: 600;
+  }
   /* Task 98-1d (audit S1): DataList (src/components/ui/data-list.tsx). Under 768 px each row stacks: the title cell with its aside on the
      right, then the meta cells on one line ("6 leads · $26,541 open"), then the "below" cells; "hide" cells go. The table keeps its roles
      (given in the markup); only its boxes change. */
@@ -357,6 +369,13 @@
     }
     .data-list [data-phone="hide"] {
       display: none;
+    }
+    /* Task 98-4c: a group's heading row on a phone: the row's own padding is the heading's */
+    .data-list tbody tr[data-group] {
+      padding-block: 0.75rem 0.375rem;
+    }
+    .data-list tbody tr[data-group] > th {
+      padding: 0;
     }
   }
   /* Task 98-2a: a row whose name link carries `row-link` is a link as a whole (the link's box stretches over the row; the name stays the

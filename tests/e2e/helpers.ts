@@ -151,6 +151,29 @@ export async function menuAction(page: Page, menu: string | RegExp, item: string
   await page.getByRole("menuitem", { name: item, exact: typeof item === "string" }).click();
 }
 
+// Task 98-4c: an Audit log row by its action code, which is the action's tooltip (data-code), never words on screen. A code ending in "."
+// matches every action that starts with it ("settings.").
+export const auditRows = (log: Locator, code: string) =>
+  log.getByRole("row").filter({ has: log.page().locator(code.endsWith(".") ? `[data-code^="${code}"]` : `[data-code="${code}"]`) });
+
+// Task 98-4e: a Connections row (an outside account), opened: its forms and facts wait under the row until its first button that opens
+// (Connect, Manage or "Details for …") is pressed. A row already open stays open.
+export async function openConnection(card: Locator) {
+  const toggle = card.locator("button[aria-expanded]").first();
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+}
+// Every button in a Connections row but its "Details for …" (what staff may press to read).
+export const changeButtons = (card: Locator) => card.getByRole("button", { name: /^(?!Details for )/ });
+
+// Task 98-4a: a part of Plans and prices (a plan by its name, or "Add-ons", "Terms" …), opened by its Edit (or an admin's View) button;
+// opening one closes the one open before. A part already open stays open.
+export async function openPart(page: Page, name: string) {
+  const button = page.getByRole("button", { name: new RegExp(`^(Edit|View|Close) ${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) });
+  if ((await button.getAttribute("aria-expanded")) !== "true") await button.click();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+}
+
 // Task 98-2b: an invoice row on a contact's or deal's page: its state is a chip (`state`), its amounts the line under its name.
 export async function expectInvoiceRow(row: Locator, state: string, amounts: string | RegExp) {
   await expect(row.locator('[data-slot="chip"]').first()).toHaveText(state);

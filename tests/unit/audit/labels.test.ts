@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { AUDIT_LABELS, auditLabel, SETTINGS_ACTION } from "@/lib/audit/labels";
+import { AUDIT_LABELS, auditDay, auditLabel, auditPlace, auditTime, objectWords, SETTINGS_ACTION } from "@/lib/audit/labels";
 
 // Every action code the database writes today: the team functions, ghl_connection_save, the settings trigger on its six tables, the
 // agency_offer trigger (insert and update only), the client_grants trigger and vault_legal_hold_set, and later features' triggers and
@@ -124,8 +124,9 @@ test("plan actions read in words", () => {
   expect(auditLabel("plan.internal_set")).toBe("Changed the own-account setting");
 });
 
-test("a code without a label shows as itself, and the Settings area is settings, client, ghl and connection", () => {
-  expect(auditLabel("grant.created")).toBe("grant.created");
+test("a code without a label never shows a dotted code (Task 98-4c), and the Settings area is settings, client, ghl and connection", () => {
+  expect(auditLabel("grant.created")).toBe("Another change");
+  expect(auditLabel("grant.created")).not.toContain(".");
   expect(CODES.filter((code) => SETTINGS_ACTION.test(code))).toHaveLength(41); // Task 85b: signing templates and their fields, 3 each; Task 71: scoring rules, 3; Task 92-11: client.files_removed
   expect(SETTINGS_ACTION.test("connection.connected")).toBe(true); // engine Task 20: connecting Google (provider only)
   expect(auditLabel("connection.connected")).toBe("Connected an outside account");
@@ -137,4 +138,24 @@ test("scoring rule changes read in words", () => {
   expect(auditLabel("settings.scoring_rules.insert")).toBe("Added a scoring rule");
   expect(auditLabel("settings.scoring_rules.update")).toBe("Changed a scoring rule");
   expect(auditLabel("settings.scoring_rules.delete")).toBe("Deleted a scoring rule");
+});
+
+// Task 98-4c: the Audit log groups rows by UTC day, shows the time alone, and says what a row is about in words, with its page
+test("days, times and what a row is about read in words", () => {
+  const now = new Date("2026-10-17T22:00:00Z");
+  expect(auditDay("2026-10-17T20:17:10Z", now)).toBe("Today, Oct 17, 2026");
+  expect(auditDay("2026-10-16T23:59:00Z", now)).toBe("Yesterday, Oct 16, 2026");
+  expect(auditDay("2026-10-14T01:00:00Z", now)).toBe("Wednesday, Oct 14, 2026");
+  expect(auditDay("2026-10-18T00:30:00Z", new Date("2026-10-17T23:00:00Z"))).toBe("Sunday, Oct 18, 2026"); // a row ahead of the clock
+  expect(auditTime("2026-10-17T20:17:10Z")).toBe("8:17 PM");
+  expect(objectWords("deal_fees")).toBe("Fee line");
+  expect(objectWords("messaging_settings")).toBe("Sending rules");
+  expect(objectWords("some_new_table")).toBe("Some new table");
+  expect(objectWords(null)).toBe("");
+  for (const words of ["workflow", "pipeline_stages", "client_plans", "webhook_endpoint", "signing_request"].map(objectWords)) expect(words).not.toMatch(/[_.]/);
+  expect(auditPlace("pipeline_stages", 7)).toBe("/clients/7/settings/pipelines");
+  expect(auditPlace("messaging_settings", 7)).toBe("/clients/7/settings/connections");
+  expect(auditPlace("agency_offer", null)).toBe("/agency/offer");
+  expect(auditPlace("pipeline_stages", null)).toBeNull(); // no client, no page
+  expect(auditPlace("deal_fees", 7)).toBeNull();
 });
