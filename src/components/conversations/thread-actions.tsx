@@ -42,8 +42,11 @@ export function ThreadActions({ id, unread, seen, starred, archived, contactHref
 
   // once per opened conversation, and again when a live update shows a new inbound text or call (`seen` grew) while the page is in view;
   // never on a refresh that brings nothing new in (Mark unread keeps `seen`): only an unread one is written to
+  const opened = useRef(false);
   useEffect(() => {
-    if (unread === 0 || document.visibilityState !== "visible") return;
+    const later = opened.current; // a live update, not the opening (which marks it read even in a tab opened in the background, as before)
+    opened.current = true;
+    if (unread === 0 || (later && document.visibilityState !== "visible")) return;
     void markConversationRead({ id, seen }).then((result) => result.ok && told(id, result.data.unread));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a refresh with a new unread count but nothing new seen is not a new opening
   }, [id, seen]);
