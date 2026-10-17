@@ -1598,12 +1598,12 @@ export async function setAiAddon(clientId: number, tier: "growth" | "unlimited" 
   must(await admin.from("ai_usage").upsert({ client_id: clientId, month, cost_microcents: usedCents * 1_000_000, calls: 1 }, { onConflict: "client_id,month" }).select("client_id"), "set this month's AI use");
 }
 
-/** The id of the client's workflow made from a pack template, by its key. */
 /** A workflow folder at the top (Task 92-10a, C70: a client with folders and no workflow). */
 export async function seedWorkflowFolder(clientId: number, name: string): Promise<number> {
   return must(await adminClient().from("workflow_folders").insert({ client_id: clientId, name }).select("id").single(), `make the folder ${name}`).id;
 }
 
+/** The id of the client's workflow made from a pack template, by its key. */
 export async function workflowIdByKey(clientId: number, key: string): Promise<number> {
   return must(await adminClient().from("workflows").select("id").eq("client_id", clientId).eq("key", key).single(), `find the ${key} workflow`).id;
 }
