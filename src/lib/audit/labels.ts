@@ -33,6 +33,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "client.deleted": "Removed a client for good", // the client-purge job (EN100); no member deletes a client row (EN101)
   "client.delete": "Moved a client to Deleted", // client_delete and client_restore (EN100)
   "client.restore": "Restored a client from Deleted",
+  "client.files_removed": "Removed a deleted client's files", // the daily vault run, once a purged client's last file is gone (Task 92-11)
   "ghl.connection_saved": "Saved the GoHighLevel connection",
   "settings.agency_offer.insert": "Added plans and prices",
   "settings.agency_offer.update": "Changed plans and prices",

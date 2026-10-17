@@ -39,6 +39,8 @@ revoke all on private.purged_clients from public, anon, authenticated, service_r
 
 -- C115: once per delete statement, every object in each deleted client's own folder. 'like <id>/%' never reaches another folder (an id
 -- is digits only, and the slash ends it), and the name must have the vault's path shape.
+-- ponytail: a pattern from a column cannot use the name index, so each delete statement scans the vault's objects once (the purge deletes
+-- one client a statement); a range on name collate "C" ('<id>/' to '<id>0') if the bucket grows into the millions.
 create function private.clients_list_files() returns trigger
 language plpgsql security definer set search_path = ''
 as $$
@@ -89,8 +91,8 @@ begin
         insert into private.vault_removals (storage_path, client_id) values (v.storage_path, v.client_id) on conflict (storage_path) do nothing;
         v_count := v_count + 1;
       end if;
-    exception when foreign_key_violation or object_not_in_prerequisite_state then
-      null; -- something points at it now (23503), or a legal hold was set (55000): it stays, row, key and object
+    exception when foreign_key_violation or object_not_in_prerequisite_state or check_violation then
+      null; -- something points at it now (23503), a legal hold was set (55000) or its path is not a vault path (23514): it stays, row, key and object
     end;
   end loop;
   return v_count;
