@@ -108,6 +108,7 @@ export const COMPOSE_WORDS = {
   emailDnd: "Do not disturb is on for email",
   textingOff: "texting is not connected",
   emailingOff: "email is not connected", // fix round 1, M5
+  demoNumber: "Demo number", // EN283: a demo client's texts, which are never sent
   shortener: "Carriers often filter texts with public short links. Use the full address.",
   past: "Choose a time after now",
   noTime: "Choose a date and time",

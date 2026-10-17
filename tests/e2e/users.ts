@@ -1831,3 +1831,18 @@ export async function seedComposer(clientId: number): Promise<{ dex: number; car
   );
   return { dex, cara, number };
 }
+
+// Fix round 2 (EN283): in a demo agency's client, Mara (a phone and an email, emailed last), so her conversation opens on Email with Text
+// also on. Removed with the agency.
+export async function seedDemoConversation(clientId: number): Promise<number> {
+  const admin = adminClient();
+  const mara = must(await admin.from("contacts").insert({ client_id: clientId, first_name: "Mara", last_name: "Demo", phone: "+13125550181", email: "mara.e2e@example.test" }).select("id").single(), "add Mara").id;
+  must(
+    await admin
+      .from("messages")
+      .insert({ client_id: clientId, contact_id: mara, channel: "email", direction: "out", purpose: "transactional", status: "demo", provider: "demo", subject: "Your estimate", body: "Here it is." })
+      .select("id"),
+    "email Mara",
+  );
+  return mara;
+}

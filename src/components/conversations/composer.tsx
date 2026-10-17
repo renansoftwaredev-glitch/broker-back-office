@@ -42,6 +42,8 @@ export type ComposerProps = {
   replySubject: string;
   // the business name when this will be the contact's first text (the send adds it and the STOP line), else null (fix round 1, M1)
   firstFrom: string | null;
+  // Ruling EN283: a demo agency, whose sends are recorded and never sent; with no number of its own, a text goes from "Demo number"
+  demo: boolean;
   snippets: Snippet[];
   statusOnly: boolean;
   name: string;
@@ -281,11 +283,11 @@ export function Composer(props: ComposerProps) {
         )}
       </div>
 
-      {channel === "sms" && numbers.length > 0 && (
+      {channel === "sms" && (numbers.length > 0 || props.demo) && (
         <SelectField label="From" id={`${id}-from`} value={from} onChange={(e) => setFrom(e.target.value)} error={fieldErrors.from}>
-          {numbers.map((n) => (
+          {(numbers.length > 0 ? numbers : [""]).map((n) => (
             <option key={n} value={n}>
-              {formatPhone(n)}
+              {n ? formatPhone(n) : COMPOSE_WORDS.demoNumber}
             </option>
           ))}
         </SelectField>

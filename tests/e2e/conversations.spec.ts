@@ -2,7 +2,21 @@ import { expect, type Page, test } from "@playwright/test";
 import { type MockResendAccount, startResendMock } from "../integration/mocks/resend";
 import { RESEND_MOCK_PORT } from "./app-url";
 import { axe, type Credentials, hydrated, loginWithMfa } from "./helpers";
-import { createPackClient, deleteClientsNamed, deleteUserByEmail, seedBulkConversations, seedComposer, seedConversations, seedSigningSender, signedUp, textFromNewContact } from "./users";
+import {
+  createMemberInDemoAgency,
+  createPackClient,
+  deleteAgency,
+  deleteClientsNamed,
+  deleteUserByEmail,
+  enrollTotp,
+  seedBulkConversations,
+  seedComposer,
+  seedConversations,
+  seedDemoConversation,
+  seedSigningSender,
+  signedUp,
+  textFromNewContact,
+} from "./users";
 
 // The Conversations inbox (Task R4a-1, GHL-PARITY §E). This spec's owner joins the suite's single agency with an HVAC client on no plan (the
 // inbox is core, Ruling EN260) whose three
@@ -496,6 +510,39 @@ test.describe.serial("conversations", () => {
     await cara.getByRole("button", { name: "Send later" }).click();
     expect(await fits(page)).toBe(true);
     await axe(page);
+  });
+
+  // Fix round 2, Ruling EN283: a demo agency (the suite's own, as demo-badge.spec makes it, never the demo script's) texts and emails as if
+  // connected: Text is on with "Demo number", and a send is recorded "Demo: not sent", never sent
+  test("a demo agency's composer offers Text and records a send as Demo: not sent", async ({ page }) => {
+    const demoEmail = "e2e-conversations-demo@example.com";
+    const made = await createMemberInDemoAgency(demoEmail);
+    try {
+      const demo = { email: demoEmail, password: made.password, totpSecret: await enrollTotp(demoEmail, made.password) };
+      await seedDemoConversation(made.clientId);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await loginWithMfa(page, demo);
+      const demoInbox = `/clients/${made.clientId}/conversations`;
+      await open(page, `${demoInbox}?c=${await conversationId(page, demoInbox, "Mara Demo")}`);
+      await expect(page.getByText("Texting is not connected yet.")).toBeVisible(); // the notice still says so
+      const mara = composerOf(page, "Mara Demo");
+      await expect(mara.getByRole("radio", { name: "Email" })).toBeChecked(); // emailed last
+      await expect(mara.getByRole("radio", { name: "Text" })).toBeEnabled();
+      await mara.locator("label", { hasText: /^Text$/ }).click();
+      await expect(mara.getByLabel("From")).toHaveText("Demo number");
+      await mara.locator("label", { hasText: /^Email$/ }).click();
+      await mara.getByLabel("Subject").fill("Your visit");
+      await mara.getByRole("combobox", { name: "Message" }).fill("See you Thursday.");
+      await mara.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(mara.getByText("Demo: not sent.", { exact: true })).toBeVisible();
+      const thread = page.getByRole("region", { name: /^Messages and calls with Mara Demo/ });
+      await expect(thread).toContainText("See you Thursday.");
+      await expect(thread.getByText("Demo: not sent", { exact: true }).last()).toBeVisible();
+      await axe(page);
+    } finally {
+      await deleteAgency(made.agencyId);
+      await deleteUserByEmail(demoEmail);
+    }
   });
 
   // review L1 / re-review R1-L2: Load more, then a refresh whose first page gains a row: no row falls between the pages

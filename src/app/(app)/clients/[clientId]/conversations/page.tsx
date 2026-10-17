@@ -46,12 +46,17 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
     selected ? readThread(supabase, client.id, selected) : null,
     getClientTeam(client.id),
     getMemberRoles(),
-    supabase.from("clients").select("messaging_settings(email_provider, sms_provider), connections(provider, status, scopes)").eq("id", client.id).single(),
+    supabase
+      .from("clients")
+      .select("messaging_settings(email_provider, sms_provider), connections(provider, status, scopes), agencies!clients_agency_id_fkey(is_demo)")
+      .eq("id", client.id)
+      .single(),
     getUserId(),
   ]);
   // texting set up and connected, as the Workflows list reads it (sendingReady): otherwise the inbox says so, with the way to connect it
   const setup = row(sending, "load the texting setup");
   const settings = one(setup?.messaging_settings);
+  const demo = one(setup?.agencies)?.is_demo === true;
   const ready = sendingReady(settings ? { email_provider: settings.email_provider, sms_provider: settings.sms_provider } : null, setup?.connections ?? []);
   const texting = ready.sms;
   const admin = canManageBilling(roles, client.agency_id);
@@ -62,8 +67,11 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
     ? composerProps(thread, await readComposer(supabase, client.id, thread.contact.id, settings?.email_provider ?? null), {
         userId,
         timeZone: client.timezone,
-        texting,
-        emailing: ready.email, // fix round 1, M5: Email is off, with why, when no email account is connected
+        // Ruling EN283 (fix round 2): a demo agency's sends are recorded "Demo: not sent" and never sent, so it texts and emails as if
+        // connected; the notices above still say what is not connected, and every gate still runs
+        texting: texting || demo,
+        emailing: ready.email || demo, // fix round 1, M5: Email is off, with why, when no email account is connected
+        demo,
         statusOnly: isStatusOnly(client.pack_key),
         business: client.name,
       })
@@ -144,7 +152,7 @@ export default async function ConversationsPage({ params, searchParams }: PagePr
 function composerProps(
   thread: Thread,
   data: Awaited<ReturnType<typeof readComposer>>,
-  { userId, timeZone, texting, emailing, statusOnly, business }: { userId: string; timeZone: string; texting: boolean; emailing: boolean; statusOnly: boolean; business: string },
+  { userId, timeZone, texting, emailing, statusOnly, business, demo }: { userId: string; timeZone: string; texting: boolean; emailing: boolean; statusOnly: boolean; business: string; demo: boolean },
 ): ComposerProps {
   const { contact, conversation, messages } = thread;
   const sms = !contact.phone
@@ -175,6 +183,7 @@ function composerProps(
     statusOnly,
     name: contactName(contact),
     firstFrom: first ? business : null,
+    demo,
   };
 }
 
