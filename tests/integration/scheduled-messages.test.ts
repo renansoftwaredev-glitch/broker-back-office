@@ -11,7 +11,7 @@ vi.mock("@/lib/supabase/server", () => ({ createServerSupabase: async () => sess
 vi.mock("next/cache", () => ({ refresh: () => undefined })); // the composer's page refresh; no page here
 
 import { attachTwilioNumbers, connectTwilio } from "@/lib/actions/connections";
-import { scheduleMessage } from "@/lib/actions/messages";
+import { scheduleMessage, sendContactMessage } from "@/lib/actions/messages";
 import { drainScheduled } from "@/lib/conversations/drain";
 import { isoToWallClock } from "@/lib/time";
 import { Fixture, localAdmin, type Member, ok } from "./db";
@@ -127,4 +127,41 @@ test("a text the provider refuses records the provider's code, on the row and on
   expect(account.messages).toHaveLength(0);
   expect(await drain()).toBe(0); // never tried again
   expect(sendsOf(account)).toHaveLength(1);
+});
+
+// Fix round 1, EN279 and M2: a CC or BCC address that is a contact's follows that contact's email Do not disturb and opt-out, refused by
+// name at Send now and at Send later; any other address goes, and the sent message keeps who it was copied to.
+test("an email's copies: a contact's opt-out is refused by name; another address goes and is kept on the message", async () => {
+  const { clientId, contactId } = await texting("Send later copies");
+  ok(await admin.from("contacts").update({ email: "ana.copies@example.test" }).eq("id", contactId).select("id"), "give Ana an email");
+  ok(await admin.from("messaging_settings").update({ email_provider: "resend" }).eq("client_id", clientId).select("client_id"), "email through Resend");
+  const bea = ok(await admin.from("contacts").insert({ client_id: clientId, first_name: "Bea", email: "bea.copies@example.test" }).select("id").single(), "add Bea").id;
+  ok(await admin.from("contact_dnd").insert({ client_id: clientId, contact_id: bea, channel: "email", source: "manual" }).select("id"), "Bea: Do not disturb on email");
+  const { timezone } = ok(await admin.from("clients").select("timezone").eq("id", clientId).single(), "read the zone");
+  const at = isoToWallClock(new Date(Date.now() + 120_000).toISOString(), timezone);
+  const refusedWords = "A copy goes to a contact with Do not disturb on for email: bea.copies@example.test. Take it out of CC and BCC.";
+  session.client = owner.client;
+
+  expect(await scheduleMessage({ contact_id: contactId, channel: "email", subject: "Visit", body: "See you Friday.", cc: "bea.copies@example.test", at })).toMatchObject({
+    ok: false,
+    fieldErrors: { cc: refusedWords },
+  });
+  expect(await sendContactMessage({ contact_id: contactId, channel: "email", subject: "Visit", body: "See you Friday.", bcc: "bea.copies@example.test", request_id: randomUUID() })).toEqual({
+    ok: false,
+    error: refusedWords,
+  });
+  expect(await admin.from("messages").select("id").eq("client_id", clientId).eq("direction", "out")).toMatchObject({ data: [] });
+
+  const result = await scheduleMessage({ contact_id: contactId, channel: "email", subject: "Visit", body: "See you Friday.", cc: "boss@else.example.test", bcc: "files@else.example.test", at });
+  if (!result.ok || !("id" in result.data)) throw new Error(`not scheduled: ${JSON.stringify(result)}`);
+  ok(await admin.from("scheduled_messages").update({ send_at: new Date(Date.now() - 1_000).toISOString() }).eq("id", result.data.id).select("id"), "make it due");
+  const sent: { to: string; cc?: string[]; bcc?: string[] }[] = [];
+  const email = { send: async (input: { to: string; cc?: string[]; bcc?: string[] }) => (sent.push({ to: input.to, cc: input.cc, bcc: input.bcc }), { providerId: `fake-${randomUUID()}` }) };
+  expect(await drainScheduled(admin, { providers: { email }, deadline: Date.now() + 20_000, log: console })).toBe(1);
+  expect(sent).toEqual([{ to: "ana.copies@example.test", cc: ["boss@else.example.test"], bcc: ["files@else.example.test"] }]);
+  expect(ok(await admin.from("messages").select("status, cc, bcc").eq("client_id", clientId).eq("direction", "out").single(), "read the message")).toEqual({
+    status: "sent",
+    cc: ["boss@else.example.test"],
+    bcc: ["files@else.example.test"],
+  });
 });

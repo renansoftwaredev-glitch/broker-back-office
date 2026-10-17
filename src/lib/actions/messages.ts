@@ -9,12 +9,12 @@
 // time; the engine's tick sends it through the same path with every gate.
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { oneOffAction, oneOffProblem, type Recipient, recipientOf } from "@/lib/automation/one-off";
+import { oneOffAction, oneOffProblem, oneOffWords, type Recipient, recipientOf } from "@/lib/automation/one-off";
 import { addressList } from "@/lib/conversations/compose";
 import { createAdminSupabase } from "@/lib/supabase/admin";
 import { scopedDb } from "@/lib/sync/scoped-db";
 import { wallClockToIso } from "@/lib/time";
-import { attempt, begin, dbFailure, fail, invalid, recordId, type Supabase } from "./common";
+import { attempt, begin, CODE_MESSAGES, dbFailure, fail, invalid, recordId, type Supabase } from "./common";
 import type { ActionResult } from "./result";
 
 const copies = z
@@ -85,17 +85,34 @@ const editSchema = z.object({ id: recordId(), subject: words.subject, body: word
 
 export type Scheduled = { id: number } | { quietUntil: string };
 
+const YEAR_MS = 365 * 86_400_000;
+// fix round 1, M4: every refusal of the time is said under the date field (CV003's words for "within a year", as the database's)
 function sendAt(local: string, timeZone: string): string {
   const iso = wallClockToIso(local, timeZone);
   if (!iso) throw invalid({ at: "Choose a date and time" });
   if (Date.parse(iso) <= Date.now()) throw invalid({ at: "Choose a time after now" });
+  if (Date.parse(iso) > Date.now() + YEAR_MS) throw invalid({ at: CODE_MESSAGES.CV003! });
   return iso;
 }
+// the database's refusals that belong to a field (CV003 the time, CR020 a sensitive number in the words), there
+function refusal(error: { code?: string; message?: string }, what: string) {
+  if (error.code === "CV003") return invalid({ at: CODE_MESSAGES.CV003! });
+  if (error.code === "CR020") return invalid({ body: CODE_MESSAGES.CR020! });
+  return dbFailure(error, what);
+}
 
-// The checks a send makes before the gate (copy rules, placeholders, the content gate, the length, a connected sender), now
-function precheck(to: Recipient, m: { channel: "sms" | "email"; subject: string; body: string }) {
-  const problem = oneOffProblem(scopedDb(createAdminSupabase(), to.clientId), to, { ...m, requestId: crypto.randomUUID(), userId: null });
+// The checks a send makes before the gate (copy rules, placeholders, the content gate, the length, a connected sender), and EN279's copies
+// (a copy to a contact who opted out of email or has Do not disturb on), now
+async function precheck(to: Recipient, m: { channel: "sms" | "email"; subject: string; body: string; cc?: string[]; bcc?: string[] }) {
+  const db = scopedDb(createAdminSupabase(), to.clientId);
+  const problem = oneOffProblem(db, to, { channel: m.channel, subject: m.subject, body: m.body, requestId: crypto.randomUUID(), userId: null });
   if (problem) throw fail(problem.error);
+  const copies = m.channel === "email" ? [...(m.cc ?? []), ...(m.bcc ?? [])] : [];
+  if (copies.length === 0) return;
+  const { data, error } = await db.rpc("message_copies_check", { p_addresses: copies });
+  if (error) throw dbFailure(error, "check the copies");
+  const stop = data as { code?: string; address?: string } | null;
+  if (stop?.code) throw invalid({ cc: oneOffWords({ ok: false, code: stop.code, key: stop.address, emailInstead: false }, "email", to.client.timezone) });
 }
 
 const answer = (data: unknown): Scheduled => {
@@ -110,7 +127,7 @@ export async function scheduleMessage(input: Omit<MessageInput, "request_id"> & 
     const to = await recipientOf(supabase, data.contact_id);
     await checkNumber(supabase, to.clientId, data.from);
     const when = sendAt(data.at, to.client.timezone);
-    precheck(to, data);
+    await precheck(to, data);
     const { data: added, error } = await supabase.rpc("scheduled_message_add", {
       p_contact_id: data.contact_id,
       p_channel: data.channel,
@@ -121,7 +138,7 @@ export async function scheduleMessage(input: Omit<MessageInput, "request_id"> & 
       p_bcc: data.bcc ?? [],
       p_send_at: when,
     });
-    if (error) throw dbFailure(error, "schedule the message");
+    if (error) throw refusal(error, "schedule the message");
     const scheduled = answer(added);
     if ("id" in scheduled) refresh();
     return { ok: true, data: scheduled };
@@ -140,7 +157,7 @@ export async function editScheduledMessage(input: { id: number; subject: string;
     if (channel === "sms" && (data.cc?.length || data.bcc?.length)) throw invalid({ cc: "A text has no copies" });
     const to = await recipientOf(supabase, row.contact_id);
     const when = sendAt(data.at, to.client.timezone);
-    precheck(to, { channel, subject: data.subject, body: data.body });
+    await precheck(to, { channel, subject: data.subject, body: data.body, cc: data.cc, bcc: data.bcc });
     const { data: edited, error } = await supabase.rpc("scheduled_message_edit", {
       p_id: data.id,
       p_subject: channel === "email" ? data.subject : "",
@@ -149,7 +166,7 @@ export async function editScheduledMessage(input: { id: number; subject: string;
       p_bcc: data.bcc ?? [],
       p_send_at: when,
     });
-    if (error) throw dbFailure(error, "change the scheduled message");
+    if (error) throw refusal(error, "change the scheduled message");
     const scheduled = answer(edited);
     if ("id" in scheduled) refresh();
     return { ok: true, data: scheduled };

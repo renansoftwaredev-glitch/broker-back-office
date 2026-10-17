@@ -5,7 +5,8 @@
 // made one. A name is used once per client (23505 says so on the name).
 import { refresh } from "next/cache";
 import { z } from "zod";
-import { attempt, begin, blankText, dbFailure, invalid, recordId, requiredText, writtenId } from "./common";
+import { hasCardNumber } from "@/lib/automation/content";
+import { attempt, begin, blankText, CODE_MESSAGES, dbFailure, invalid, recordId, requiredText, writtenId } from "./common";
 import type { ActionResult } from "./result";
 
 const snippetSchema = z.object({
@@ -22,10 +23,14 @@ export async function saveSnippet(input: z.input<typeof snippetSchema>): Promise
   return attempt(async () => {
     const { data, supabase } = await begin(snippetSchema, input);
     const row = { name: data.name, folder: data.folder, channel: data.channel, body: data.body };
+    // fix round 1, I2: a card or Social Security number is refused on the field that holds it (the database's CR020 trigger is the backstop)
+    const sensitive = (["name", "folder", "body"] as const).find((field) => row[field] && hasCardNumber(row[field]!));
+    if (sensitive) throw invalid({ [sensitive]: CODE_MESSAGES.CR020! });
     const { data: rows, error } = data.id
       ? await supabase.from("snippets").update(row).eq("client_id", data.client_id).eq("id", data.id).select("id")
       : await supabase.from("snippets").insert({ ...row, client_id: data.client_id }).select("id");
     if (error?.code === "23505") throw invalid({ name: "A saved reply already has this name" });
+    if (error?.code === "CR020") throw invalid({ body: CODE_MESSAGES.CR020! });
     const saved = writtenId(rows, error, "save the saved reply", "This saved reply was not found. Open the page again.");
     refresh();
     return saved;

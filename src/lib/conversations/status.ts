@@ -29,6 +29,7 @@ export function scheduledWords(row: { send_at: string; status: string; error_cod
   const why = (row.error_code && REASON_TEXT[row.error_code]) || null;
   if (row.status === "sending") return "Sending";
   if (row.status === "failed") return `Failed: ${why ?? REASON_TEXT.SEND_FAILED}`;
+  if (row.status === "cancelled" && row.error_code === "TOO_LATE") return `Too late: ${why}`; // EN280
   if (row.status === "cancelled") return why ? `Cancelled: ${why}` : "Cancelled";
   return `Scheduled for ${laterWords(row.send_at, now, timeZone)}${why ? ` (moved: ${why})` : ""}`;
 }

@@ -1,5 +1,6 @@
 // The Conversations composer's rules and words (Task R4a-2). Pure, with no server imports: the composer (a client component), the actions,
 // the template lint (tests/unit/packs/template-quality.test.ts) and the tests read the same lists.
+import { firstSmsText } from "@/lib/automation/first-sms";
 import { cityOf } from "@/lib/time";
 import { localDay } from "./words";
 
@@ -14,8 +15,7 @@ export type Segments = { encoding: "gsm" | "ucs2"; segments: number; left: numbe
 /**
  * How many texts a message takes: GSM-7 holds 160 units in one text, 153 in each of several; any character outside GSM-7 makes it UCS-2,
  * 70 UTF-16 units in one, 67 in each of several. An extension character (2 units) or an emoji (a surrogate pair) is never split across two
- * texts. `left`: the units still free in the last text. Placeholders count as typed; the business name and STOP line a contact's first
- * text gets are not counted (ponytail: the send adds them; count them here if the counter must be exact for a first text).
+ * texts. `left`: the units still free in the last text. Placeholders count as typed.
  */
 export function smsSegments(text: string): Segments {
   const chars = [...text];
@@ -37,10 +37,22 @@ export function smsSegments(text: string): Segments {
   return { encoding, segments, left: part - used };
 }
 
-/** The counter under a text: "1 text · 98 left", or "3 texts". */
-export function counterWords(text: string): string {
-  const { segments, left } = smsSegments(text);
-  return segments === 1 ? `1 text · ${left} left` : `${segments} texts`;
+// fix round 1, M1: `firstFrom` is the business name when this will be the contact's first text, which goes with the business name and the
+// STOP line (firstSmsText, the send path's own rule); null otherwise
+const counted = (text: string, firstFrom: string | null) => smsSegments(firstFrom === null ? text : firstSmsText(text, firstFrom));
+const ADDED = " (includes the business name and STOP line)";
+
+/** The counter under a text: "1 text · 98 left", or "3 texts"; a first text's says it counts what the send adds. */
+export function counterWords(text: string, firstFrom: string | null = null): string {
+  const { segments, left } = counted(text, firstFrom);
+  const added = firstFrom !== null && firstSmsText(text, firstFrom) !== text ? ADDED : "";
+  return `${segments === 1 ? `1 text · ${left} left` : `${segments} texts`}${added}`;
+}
+
+/** What a screen reader hears (M6): the number of texts only, so it is read out when that number changes, not on every key. */
+export function textsWords(text: string, firstFrom: string | null = null): string {
+  const { segments } = counted(text, firstFrom);
+  return segments === 1 ? "1 text" : `${segments} texts`;
 }
 
 // ---- links
@@ -95,6 +107,7 @@ export const COMPOSE_WORDS = {
   textsDnd: "Do not disturb is on for texts",
   emailDnd: "Do not disturb is on for email",
   textingOff: "texting is not connected",
+  emailingOff: "email is not connected", // fix round 1, M5
   shortener: "Carriers often filter texts with public short links. Use the full address.",
   past: "Choose a time after now",
   noTime: "Choose a date and time",

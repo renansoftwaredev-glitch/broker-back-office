@@ -188,6 +188,19 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     user_id: message.userId,
     send_anyway: message.sendAnyway ?? true, // review M7 (EN187): a member's own send is not held by a closed day; quiet hours, consent and caps still apply
   };
+  // EN279: a copy to a contact of this client follows that contact's email opt-out and Do not disturb, refused like the gate refuses (an
+  // address that is no contact's goes). Checked for a new request only: one already begun is message_begin's to answer.
+  const copies = channel === "email" ? [...(message.cc ?? []), ...(message.bcc ?? [])] : [];
+  if (copies.length > 0) {
+    const made = await db.select("messages", "id").eq("request_id", message.requestId).limit(1);
+    if (made.error) throw new DbError("check the copies", made.error.code);
+    if (!made.data?.length) {
+      const { data: blocked, error: copyError } = await db.rpc("message_copies_check", { p_addresses: copies });
+      if (copyError) throw new DbError("check the copies", copyError.code);
+      const stop = blocked as { code?: string; address?: string } | null;
+      if (stop?.code) return refused(stop.code, { key: stop.address });
+    }
+  }
   const { data, error } = await db.rpc("message_begin", { p_contact_id: to.contactId, p_send: send as Json });
   if (error) throw new DbError("check the sending rules", error.code);
   const begun = data as { go?: boolean; existing?: string; message_id?: number; first_sms?: boolean; to?: string; decision?: string; reason?: string; until?: string; fallback?: string };
@@ -200,10 +213,12 @@ export async function sendOneOff(db: ScopedDb, to: Recipient, message: OneOff, s
     return refused(reason, { until: begun.decision === "hold" ? begun.until : undefined, emailInstead: offer });
   }
   const messageId = begun.message_id!;
-  // the number this text goes from, so the composer starts from it next time (Task R4a-2); only a hint, so a failure never stops the send
-  if (channel === "sms" && message.from) {
-    const { error: numberError } = await db.update("messages", { client_number: message.from }).eq("id", messageId);
-    if (numberError) console.error("one-off message: its number was not recorded", { code: numberError.code, clientId: to.clientId, messageId });
+  // the number this text goes from, so the composer starts from it next time (Task R4a-2), and who an email was copied to (fix round 1,
+  // M2), shown in the thread; a failure to record them never stops the send
+  const extra = channel === "sms" ? (message.from ? { client_number: message.from } : null) : copies.length > 0 ? { cc: message.cc?.length ? message.cc : null, bcc: message.bcc?.length ? message.bcc : null } : null;
+  if (extra) {
+    const { error: extraError } = await db.update("messages", extra).eq("id", messageId);
+    if (extraError) console.error("one-off message: its number or copies were not recorded", { code: extraError.code, clientId: to.clientId, messageId });
   }
 
   // the contact's first text gets the business name and the STOP line, in the sent text and the stored copy alike
@@ -267,6 +282,7 @@ export function oneOffWords(result: Extract<OneOffResult, { ok: false }>, channe
   else if (result.until) words = `${capital(reasonText(result.code))}, so it cannot go now. It can go ${formatDateTime(result.until, timeZone)}.`;
   else if (result.key && (result.code === "MISSING_VALUE" || result.code === "UNKNOWN_PLACEHOLDER")) words = `${capital(reasonText(result.code))}: {{${result.key}}}.`;
   else if (result.code === "SEND_FAILED") words = `The ${what} was not sent: ${reasonText(result.key)}.`;
+  else if (result.key && (result.code === "COPY_DND" || result.code === "COPY_OPTED_OUT")) words = `${capital(reasonText(result.code))}: ${result.key}. Take it out of CC and BCC.`; // EN279
   else words = `${capital(reasonText(result.code))}.`;
   return result.emailInstead ? `${words} Send it by email instead?` : words;
 }

@@ -46,6 +46,9 @@ export const REASON_TEXT: Record<string, string> = {
   GATE_ERROR: "the sending rules could not be checked",
   NO_CONTACT: "the run has no contact to send it to",
   SCHEDULED_BY_GONE: "the person who scheduled it no longer works on this client", // Send later (Task R4a-2)
+  TOO_LATE: "it was due over a day ago", // Send later, EN280: a row claimed more than 24 hours late is never sent
+  COPY_OPTED_OUT: "a copy goes to a contact who opted out of email", // EN279: a CC or BCC address
+  COPY_DND: "a copy goes to a contact with Do not disturb on for email", // EN279
   NO_PHONE: "they have no phone number",
   NO_EMAIL: "they have no email address",
   // a one-off message's outcome (Task 38, one-off.ts): never stored, said in the form

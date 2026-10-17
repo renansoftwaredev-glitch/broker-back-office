@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { claimProblems } from "@/lib/funding/claims";
-import { addressList, COMPOSE_WORDS, counterWords, laterWords, quietWords, shortenerIn, smsSegments } from "@/lib/conversations/compose";
+import { addressList, COMPOSE_WORDS, counterWords, laterWords, quietWords, shortenerIn, smsSegments, textsWords } from "@/lib/conversations/compose";
 import { scheduledWords } from "@/lib/conversations/status";
 
 const repeat = (ch: string, n: number) => ch.repeat(n);
@@ -57,6 +57,25 @@ describe("counterWords", () => {
     [repeat("a", 307), "3 texts"],
     ["Hi 😀", "1 text · 65 left"],
   ])("%#", (text, words) => expect(counterWords(text)).toBe(words));
+
+  // fix round 1, M1: a contact's first text gets the business name and the STOP line at send (firstSmsText, the send path's own rule)
+  it.each([
+    // "Ace Plumbing: " (14) + 2 + " Reply STOP to opt out." (23) = 39
+    ["Hi", "1 text · 121 left (includes the business name and STOP line)"],
+    // 14 + 140 + 23 = 177
+    [repeat("a", 140), "2 texts (includes the business name and STOP line)"],
+    // it names the business and says Reply STOP: counted as typed
+    ["Ace Plumbing here. Reply STOP to opt out.", "1 text · 119 left"],
+  ])("a first text: %s", (text, words) => expect(counterWords(text, "Ace Plumbing")).toBe(words));
+  it("the same text that is not a first one counts as typed", () => expect(counterWords(repeat("a", 140), null)).toBe("1 text · 20 left"));
+});
+
+describe("textsWords (M6: what is read out, only when the number of texts changes)", () => {
+  it.each([
+    ["", null, "1 text"],
+    [repeat("a", 161), null, "2 texts"],
+    [repeat("a", 140), "Ace Plumbing", "2 texts"],
+  ])("%#", (text, business, words) => expect(textsWords(text, business)).toBe(words));
 });
 
 describe("shortenerIn (Task 100's list)", () => {
@@ -114,6 +133,7 @@ describe("scheduledWords", () => {
     [{ ...row, status: "failed", error_code: null }, "Failed: the message was not sent"],
     [{ ...row, status: "cancelled", error_code: "OPTED_OUT" }, "Cancelled: they opted out"],
     [{ ...row, status: "cancelled", error_code: "DND" }, "Cancelled: Do not disturb is on for this channel"],
+    [{ ...row, status: "cancelled", error_code: "TOO_LATE" }, "Too late: it was due over a day ago"], // EN280
   ])("%#", (r, words) => expect(scheduledWords(r, now, zone)).toBe(words));
 });
 

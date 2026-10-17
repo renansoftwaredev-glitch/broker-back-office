@@ -6,6 +6,7 @@
 import { claimProblems } from "@/lib/funding/claims";
 import { findSensitive } from "@/lib/funding/sensitive";
 import { fold, normalise } from "@/lib/proposals/modules";
+import { firstSmsText } from "./first-sms";
 
 // Clients whose customers get status updates only (F rule 14). The SQL twin is private.status_only_sms (Task 5); content.test.ts reads
 // the newest migration that defines it and fails if the two lists differ.
@@ -39,10 +40,6 @@ const REVENUE_PROMISES: readonly RegExp[] = [
   /\bwe(?:\s+will|['’]ll)\s+make\s+you\b/i,
 ];
 
-// The name as a whole word or phrase, in any case: "Ace" is in "ACE here" but not in "Your place".
-const escapeRegExp = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
-const hasWord = (text: string, name: string) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(name)}(?![\\p{L}\\p{N}])`, "iu").test(text);
-
 const anyMatch = (patterns: readonly RegExp[], text: string) => patterns.some((pattern) => pattern.test(text));
 
 export type ContentCheck = { ok: true; text: string } | { ok: false; code: "CARD_NUMBER" | "REG_Z_TERM" | "REVENUE_PROMISE" };
@@ -59,11 +56,7 @@ export function contentCheck(
   if (opts.purpose === "marketing" && anyMatch(REG_Z_TERMS, folded)) return { ok: false, code: "REG_Z_TERM" };
   if (anyMatch(REVENUE_PROMISES, folded)) return { ok: false, code: "REVENUE_PROMISE" };
   if (opts.channel !== "sms" || !opts.firstSms) return { ok: true, text };
-
-  const name = opts.businessName.trim();
-  let result = name === "" || hasWord(text, name) ? text : `${name}: ${text}`;
-  if (!/reply\s+stop/i.test(result)) result = `${result.trimEnd()} Reply STOP to opt out.`;
-  return { ok: true, text: result };
+  return { ok: true, text: firstSmsText(text, opts.businessName) }; // the composer's counter uses the same rule (Task R4a-2)
 }
 
 // "{{key}}" tokens are names of values, not copy: a key such as {{event.crm_id}} is not a tool word. Malformed ones are refused elsewhere.
