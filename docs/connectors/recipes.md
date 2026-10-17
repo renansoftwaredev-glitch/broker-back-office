@@ -26,8 +26,8 @@ presets in `src/lib/automation/webhooks.ts` cannot drift apart.
   other inbound lead). Emails follow the client's sending rules.
 - **Answers.** `200` saved (or already saved), `400` not JSON, `401` wrong key, `404` no such address or switched off, `413` larger than
   256 KB, `422` no name, email or phone came through (check the names), `500` a fault on our side (safe to send again), `503` with
-  `Retry-After: 60` when an address had more than 120 refused posts (wrong key or not JSON) in one minute (send again after a minute; a
-  sender with the right key is never slowed down otherwise).
+  `Retry-After: 60` when an address had more than 120 refused posts (a wrong key, or for Google Ads lead forms a body that is not
+  JSON) in one minute (send again after a minute; a sender with the right key is never slowed down otherwise).
 - **A leaked address.** A new key does not change the address. If someone floods your address, delete this lead source and set it up
   again for a new address and key.
 - **A test lead** (`test` true, or Google's "Send test data") is saved with the tag `test_lead` and starts nothing; the card says "Test
